@@ -61,18 +61,13 @@ namespace {
     }
 
     /// <summary>
-    /// The active scene when 'typeId' is its Parent component and the call is on the main thread with a world;
-    /// nullptr for every other component write, which the component interposers only forward.
+    /// Look up the scene once per interposed call. The underlying slot handles a missing world or wrong thread.
     /// </summary>
-    [[nodiscard]] scene::scene *parent_write_scene(uint32_t typeId) noexcept {
+    [[nodiscard]] scene::scene *component_write_scene() noexcept {
         if (sActiveContext.world == nullptr || !core::jobs::is_main_thread()) {
             return nullptr;
         }
-        scene::scene *active = detail::active_scene();
-        if (active == nullptr || typeId != static_cast<uint32_t>(active->ids().parent.value)) {
-            return nullptr;
-        }
-        return active;
+        return detail::active_scene();
     }
 
     /// <summary>
@@ -99,24 +94,22 @@ namespace {
     /// to ids reserved in a query scope, before the core entry can apply or queue them.
     /// </summary>
     [[nodiscard]] std::optional<int32_t> write_transform_component(
+      const scene::scene *active,
       native_function_id id,
       uint64_t entity,
       uint32_t typeId,
       const void *data
     ) noexcept {
-        if (data == nullptr || !core::jobs::is_main_thread()) {
-            return std::nullopt;
-        }
-        const scene::scene *active = detail::active_scene();
-        if (active == nullptr || !active->ids().localTransform.is_valid()
+        if (active == nullptr || data == nullptr || !active->ids().localTransform.is_valid()
           || typeId != active->ids().localTransform.value) {
             return std::nullopt;
         }
         conjure_transform storage = {};
         std::memcpy(&storage, data, sizeof(storage));
         int32_t status = 0;
-        const auto pose = detail::storable_pose(id, storage, status);
-        if (!pose.has_value()) {
+        conjure_transform scratch = {};
+        const auto *pose = detail::storable_pose(id, storage, scratch, status);
+        if (pose == nullptr) {
 #if !CONJURE_DISTRIBUTION
             // The interposer is outside the counting thunk and cannot forward a refused call.
             ++detail::counter_storage()[static_cast<usize>(id)];
@@ -124,7 +117,7 @@ namespace {
             return 0;
         }
         const auto target = id == native_function_id::component_add ? sComponentAddTarget : sComponentSetTarget;
-        const int32_t written = target != nullptr ? target(entity, typeId, &*pose) : 0;
+        const int32_t written = target != nullptr ? target(entity, typeId, pose) : 0;
         // A missing or duplicate component returns zero without recording a native error. An earlier
         // refusal of this same entry must not be presented as the reason for the current failure.
         if (written == 0 && last_error_message().starts_with(function_name(id))) {
@@ -137,21 +130,23 @@ namespace {
     /// Installed over component_add by wrap_with_counters. A Parent add is marked as reported before it is
     /// forwarded (an unlocked world fires the scene's ADDED observer inside the call; a locked one at the flush), so
     /// the scene repairs it without its own C++-worded WARN and the script gets report_parent_write instead.
+    /// LocalTransform is checked first, with a last error on refusal or a normalised copy when needed.
     /// </summary>
     int32_t component_add_interposer(uint64_t entity, uint32_t typeId, const void *data) {
-        const auto pose = write_transform_component(native_function_id::component_add, entity, typeId, data);
+        scene::scene *active = component_write_scene();
+        const auto pose = write_transform_component(active, native_function_id::component_add, entity, typeId, data);
         if (pose.has_value()) {
             return *pose;
         }
-        scene::scene *active = parent_write_scene(typeId);
-        if (active != nullptr) {
+        const bool parent = active != nullptr && typeId == active->ids().parent.value;
+        if (parent) {
             const ecs::entity target = marshal::to_entity(entity);
             if (!sActiveContext.world->has_raw(target, active->ids().parent)) {
                 active->expect_reported_parent_edit(target);
             }
         }
         const int32_t written = sComponentAddTarget != nullptr ? sComponentAddTarget(entity, typeId, data) : 0;
-        if (active != nullptr && written > 0) {
+        if (parent && written > 0) {
             report_parent_write(entity);
         }
         return written;
@@ -161,15 +156,16 @@ namespace {
     /// Installed over component_remove by wrap_with_counters: the REMOVED twin of component_add_interposer.
     /// </summary>
     int32_t component_remove_interposer(uint64_t entity, uint32_t typeId) {
-        scene::scene *active = parent_write_scene(typeId);
-        if (active != nullptr) {
+        scene::scene *active = component_write_scene();
+        const bool parent = active != nullptr && typeId == active->ids().parent.value;
+        if (parent) {
             const ecs::entity target = marshal::to_entity(entity);
             if (sActiveContext.world->has_raw(target, active->ids().parent)) {
                 active->expect_reported_parent_edit(target);
             }
         }
         const int32_t removed = sComponentRemoveTarget != nullptr ? sComponentRemoveTarget(entity, typeId) : 0;
-        if (active != nullptr && removed > 0) {
+        if (parent && removed > 0) {
             report_parent_write(entity);
         }
         return removed;
@@ -177,15 +173,18 @@ namespace {
 
     /// <summary>
     /// Installed over component_set by wrap_with_counters. A set fires no scene observer, so there is nothing to
-    /// mark; the script still gets report_parent_write.
+    /// mark; the script still gets report_parent_write. LocalTransform is checked first, with a last error
+    /// on refusal or a normalised copy when needed.
     /// </summary>
     int32_t component_set_interposer(uint64_t entity, uint32_t typeId, const void *data) {
-        const auto pose = write_transform_component(native_function_id::component_set, entity, typeId, data);
+        const scene::scene *active = component_write_scene();
+        const auto pose = write_transform_component(active, native_function_id::component_set, entity, typeId, data);
         if (pose.has_value()) {
             return *pose;
         }
+        const bool parent = active != nullptr && typeId == active->ids().parent.value;
         const int32_t written = sComponentSetTarget != nullptr ? sComponentSetTarget(entity, typeId, data) : 0;
-        if (written > 0 && parent_write_scene(typeId) != nullptr) {
+        if (parent && written > 0) {
             report_parent_write(entity);
         }
         return written;
@@ -588,23 +587,31 @@ int32_t conjure::bindings::detail::refuse_vector(
     return refuse_component(id, componentIndex, std::string_view(text.data(), length));
 }
 
-std::optional<conjure_transform> conjure::bindings::detail::storable_pose(
+const conjure_transform *conjure::bindings::detail::check_slow_pose(
   native_function_id id,
   const conjure_transform &value,
+  conjure_transform &scratch,
   int32_t &status,
-  int32_t componentIndex
+  int32_t componentIndex,
+  const scene::local_transform *live
 ) noexcept {
     if (!finite_vec3(value.position)) {
         status = refuse_vector(id, "position", value.position, componentIndex);
-        return std::nullopt;
+        return nullptr;
     }
     if (!finite_vec3(value.scale)) {
         status = refuse_vector(id, "scale", value.scale, componentIndex);
-        return std::nullopt;
+        return nullptr;
     }
     const conjure_quat_xyzw &q = value.rotation;
     const auto rotation = scene::storable_rotation(marshal::to_quat(q));
     if (!rotation.has_value()) {
+        // Position, Scale and Translate write back the entire local pose. Preserve a pre-existing
+        // unusable rotation only when every bit (including a NaN payload or the sign of zero) matches.
+        static_assert(sizeof(q) == sizeof(live->rotation));
+        if (live != nullptr && std::memcmp(&q, &live->rotation, sizeof(q)) == 0) {
+            return &value;
+        }
         std::array<char, 128> text = {};
         const auto written = std::format_to_n(
           text.data(),
@@ -617,11 +624,11 @@ std::optional<conjure_transform> conjure::bindings::detail::storable_pose(
         );
         const usize length = std::min(static_cast<usize>(written.size), text.size());
         status = refuse_component(id, componentIndex, std::string_view(text.data(), length));
-        return std::nullopt;
+        return nullptr;
     }
-    conjure_transform pose = value;
-    pose.rotation = marshal::from_quat(*rotation);
-    return pose;
+    scratch = value;
+    scratch.rotation = marshal::from_quat(*rotation);
+    return &scratch;
 }
 
 int32_t conjure::bindings::detail::fail_entry(native_function_id id, const core::error &failure) noexcept {

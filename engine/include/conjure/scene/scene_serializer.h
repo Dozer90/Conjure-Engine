@@ -89,6 +89,8 @@ namespace conjure::scene {
             /// registry (unknown components preserved, SERIALIZATION_FAILED for malformed ones). A component
             /// field renamed since the file was written is read under its current name first: an old file's
             /// character_controller maxSlopeAngleDegrees becomes maxSlopeAngleRadians, converted to radians.
+            /// A non-finite local rotation or one of length at most 1e-6 becomes identity with a warning.
+            /// Every other rotation keeps its exact components.
             /// </summary>
             [[nodiscard]] static core::result<scene_document> parse_document(
               const core::json::value &in,

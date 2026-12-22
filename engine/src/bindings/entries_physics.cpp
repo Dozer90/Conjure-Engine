@@ -583,8 +583,9 @@ int32_t conjure::bindings::entries::physics_move_kinematic(uint64_t entity, cons
     if (!active_world()->has<physics::rigid_body>(body)) {
         return fail_entry(ID, bindings_error::COMPONENT_MISSING, RIGID_BODY);
     }
-    const auto pose = storable_pose(ID, *target, status);
-    return pose.has_value() ? finish(ID, world()->move_kinematic(body, marshal::to_transform(*pose))) : status;
+    conjure_transform scratch = {};
+    const auto *pose = storable_pose(ID, *target, scratch, status);
+    return pose != nullptr ? finish(ID, world()->move_kinematic(body, marshal::to_transform(*pose))) : status;
 }
 
 int32_t conjure::bindings::entries::physics_teleport(uint64_t entity, const conjure_transform *target) {
@@ -604,8 +605,9 @@ int32_t conjure::bindings::entries::physics_teleport(uint64_t entity, const conj
     if (!active_world()->has<physics::rigid_body>(body)) {
         return fail_entry(ID, bindings_error::COMPONENT_MISSING, RIGID_BODY);
     }
-    const auto pose = storable_pose(ID, *target, status);
-    return pose.has_value() ? finish(ID, world()->teleport(body, marshal::to_transform(*pose))) : status;
+    conjure_transform scratch = {};
+    const auto *pose = storable_pose(ID, *target, scratch, status);
+    return pose != nullptr ? finish(ID, world()->teleport(body, marshal::to_transform(*pose))) : status;
 }
 
 int32_t conjure::bindings::entries::physics_is_sleeping(uint64_t entity) {

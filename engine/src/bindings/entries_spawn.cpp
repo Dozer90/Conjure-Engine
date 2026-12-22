@@ -138,12 +138,14 @@ namespace {
             // Caller strides need not preserve float alignment.
             conjure_transform value = {};
             std::memcpy(&value, value_of(part, index).data(), sizeof(value));
-            const auto pose = storable_pose(id, value, status, static_cast<int32_t>(plan.localTransformIndex));
-            if (!pose.has_value()) {
+            conjure_transform scratch = {};
+            const auto *pose =
+              storable_pose(id, value, scratch, status, static_cast<int32_t>(plan.localTransformIndex));
+            if (pose == nullptr) {
                 return false;
             }
             if (!staged) {
-                if (std::memcmp(&pose->rotation, &value.rotation, sizeof(value.rotation)) == 0) {
+                if (pose == &value) {
                     continue;
                 }
                 buffer.resize(static_cast<usize>(count) * part.size);
@@ -153,7 +155,7 @@ namespace {
                 }
                 staged = true;
             }
-            std::memcpy(buffer.data() + static_cast<usize>(index) * part.size, &*pose, sizeof(*pose));
+            std::memcpy(buffer.data() + static_cast<usize>(index) * part.size, pose, sizeof(*pose));
         }
         if (staged) {
             part.data = buffer.data();

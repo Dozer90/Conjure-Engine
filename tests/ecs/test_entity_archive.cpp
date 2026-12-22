@@ -74,6 +74,31 @@ namespace {
 
 TEST_SUITE("ecs/entity_archive") {
 
+    TEST_CASE("entity_archive - only plain data can be repaired in place before sharing") {
+        ecs_fixture fixture = {};
+        const linked_set set = make_linked_set(fixture);
+        auto captured = entity_archive::capture(fixture.world, set.captured);
+        CONJURE_REQUIRE_OK(captured);
+        entity_archive &archive = captured.value();
+        const component_id id = fixture.id<position>();
+        const auto original = archive.component_bytes(0, id);
+        const auto writable = archive.mutable_component_bytes(0, id);
+        REQUIRE(writable.size() == sizeof(position));
+        CHECK(writable.data() == original.data());
+        const position updated = {7.0f, 8.0f, 9.0f};
+        std::memcpy(writable.data(), &updated, sizeof(updated));
+        position read = {};
+        std::memcpy(&read, original.data(), sizeof(read));
+        CHECK(read == updated);
+        CHECK(archive.mutable_component_bytes(0, fixture.id<name_component>()).empty());
+        CHECK_FALSE(archive.component_bytes(0, fixture.id<name_component>()).empty());
+        CHECK(archive.mutable_component_bytes(2, fixture.id<player_tag>()).empty());
+        CHECK(archive.mutable_component_bytes(2, id).empty());
+        CHECK(archive.mutable_component_bytes(3, id).empty());
+        CHECK(archive.mutable_component_bytes(0, component_id{}).empty());
+        CONJURE_CHECK_OK(archive.validate());
+    }
+
     TEST_CASE("entity_archive - capture three linked entities") {
         ecs_fixture fixture = {};
         const linked_set set = make_linked_set(fixture);

@@ -12,7 +12,6 @@
 #include <atomic>
 #include <cstddef>
 #include <memory>
-#include <optional>
 #include <span>
 #include <vector>
 
@@ -158,13 +157,12 @@ int32_t conjure::bindings::entries::prefab_instantiate(
     if (!resolve_parent(ID, parent, parentEntity, status)) {
         return status;
     }
-    std::optional<conjure_transform> pose = {};
+    conjure_transform scratch = {};
     if (localOrNull != nullptr) {
-        pose = storable_pose(ID, *localOrNull, status);
-        if (!pose.has_value()) {
+        localOrNull = storable_pose(ID, *localOrNull, scratch, status);
+        if (localOrNull == nullptr) {
             return status;
         }
-        localOrNull = &*pose;
     }
     marshal::structural_guard guard = structural();
     if (guard.deferred()) {

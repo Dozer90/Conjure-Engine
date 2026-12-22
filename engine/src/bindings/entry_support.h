@@ -12,13 +12,13 @@
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/entity.h"
 #include "conjure/ecs/world.h"
+#include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scripting/script_runtime.h"
 
 #include <cmath>
 #include <cstdint>
-#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -65,14 +65,47 @@ namespace conjure::bindings::detail {
     ) noexcept;
 
     /// <summary>
-    /// Validates the whole pose before writing any field. On failure records the reason and sets status.
+    /// The usual pose can be stored as supplied. The sum of six finite floats always fits in a double.
+    /// Use the same precision and order as scene::storable_rotation for the tolerance boundary.
     /// </summary>
-    [[nodiscard]] std::optional<conjure_transform> storable_pose(
+    [[nodiscard]] inline bool pose_ready(const conjure_transform &value) noexcept {
+        const conjure_vec3 &p = value.position;
+        const conjure_vec3 &s = value.scale;
+        const f64 vectors = static_cast<f64>(p.x) + static_cast<f64>(p.y) + static_cast<f64>(p.z)
+          + static_cast<f64>(s.x) + static_cast<f64>(s.y) + static_cast<f64>(s.z);
+        const f64 x = static_cast<f64>(value.rotation.x);
+        const f64 y = static_cast<f64>(value.rotation.y);
+        const f64 z = static_cast<f64>(value.rotation.z);
+        const f64 w = static_cast<f64>(value.rotation.w);
+        const f64 squared = x * x + y * y + z * z + w * w;
+        return std::isfinite(vectors) && std::abs(squared - 1.0) <= static_cast<f64>(scene::ROTATION_UNIT_TOLERANCE);
+    }
+
+    /// <summary>
+    /// Normalise into scratch or diagnose the invalid field. Only a local edit may carry an existing
+    /// unusable rotation through unchanged. On failure records the reason, sets status and returns nullptr.
+    /// </summary>
+    [[nodiscard]] const conjure_transform *check_slow_pose(
       native_function_id id,
       const conjure_transform &value,
+      conjure_transform &scratch,
+      int32_t &status,
+      int32_t componentIndex,
+      const scene::local_transform *live = nullptr
+    ) noexcept;
+
+    /// <summary>
+    /// Borrows the input for a ready pose, otherwise the caller's scratch space for a normalised copy.
+    /// </summary>
+    [[nodiscard]] inline const conjure_transform *storable_pose(
+      native_function_id id,
+      const conjure_transform &value,
+      conjure_transform &scratch,
       int32_t &status,
       int32_t componentIndex = -1
-    ) noexcept;
+    ) noexcept {
+        return pose_ready(value) ? &value : check_slow_pose(id, value, scratch, status, componentIndex);
+    }
 
     /// <summary>
     /// The packed id as a live entity of the active world; records ENTITY_NOT_ALIVE and yields

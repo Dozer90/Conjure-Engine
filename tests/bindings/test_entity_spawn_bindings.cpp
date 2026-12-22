@@ -718,6 +718,33 @@ TEST_SUITE("bindings/entity_spawn") {
         CHECK(created == std::array<uint64_t, 2>{});
     }
 
+    TEST_CASE("regression - code sweep F591 deferred spawn handles a 41-byte stride across a repaired row") {
+        spawn_fixture fixture = {};
+        constexpr u32 STRIDE = 41;
+        static_assert(sizeof(scene::local_transform) + 1 == STRIDE);
+        std::array<std::byte, 3 * STRIDE> bytes = {};
+        for (usize index = 0; index < 3; ++index) {
+            scene::local_transform local = {};
+            local.position.x = static_cast<f32>(index + 1);
+            local.rotation.w = index == 1 ? 2.0f : 1.0f;
+            std::memcpy(bytes.data() + index * STRIDE, &local, sizeof(local));
+        }
+        const auto original = bytes;
+        std::array<part, 1> parts = {part{fixture.ids().localTransform.value, STRIDE, bytes.data()}};
+        std::array<uint64_t, 3> created = {};
+        fixture.base.inside_scope([&](const conjure_query_scope &) {
+            REQUIRE(spawn(fixture.base.api(), parts, created) == 3);
+            CHECK(bytes == original);
+            bytes.fill(std::byte{});
+        });
+        for (usize index = 0; index < created.size(); ++index) {
+            const ecs::entity entity = ecs::entity::from_u64(created[index]);
+            const auto &local = CONJURE_REQUIRE_NOT_NULL(fixture.base.world.get<const scene::local_transform>(entity));
+            CHECK(local.position.x == static_cast<f32>(index + 1));
+            CHECK(local.rotation == math::quat(1.0f, 0.0f, 0.0f, 0.0f));
+        }
+    }
+
     TEST_CASE("regression - code sweep F591 spawn normalises strided or shared poses without changing caller data") {
         spawn_fixture fixture = {};
         conjure_native_api &api = fixture.base.api();

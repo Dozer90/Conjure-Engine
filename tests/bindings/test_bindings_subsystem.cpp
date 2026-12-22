@@ -112,6 +112,10 @@ TEST_SUITE("bindings/bindings_subsystem") {
         value.position.x = 42.0f;
         value.rotation = math::quat(0.0f, 0.0f, 0.0f, 0.0f);
         const auto check = [&](bool add, u64 id) {
+#if !CONJURE_DISTRIBUTION
+            const auto entry = add ? native_function_id::component_add : native_function_id::component_set;
+            const u32 before = call_count(entry);
+#endif
             if (add) {
                 CHECK(api.component_add(id, type, &value) == 0);
                 CHECK(last_error_message().starts_with("component_add: rotation (0, 0, 0, 0)"));
@@ -120,6 +124,9 @@ TEST_SUITE("bindings/bindings_subsystem") {
                 CHECK(last_error_message().starts_with("component_set: rotation (0, 0, 0, 0)"));
             }
             CHECK(last_error_code() == bindings_error::INVALID_ARGUMENT);
+#if !CONJURE_DISTRIBUTION
+            CHECK(call_count(entry) == before + 1u);
+#endif
         };
         SUBCASE("live entities") {
             const u64 bare = api.entity_create(nullptr, 0);

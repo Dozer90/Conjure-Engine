@@ -268,6 +268,63 @@ TEST_SUITE("scene/scene_serializer") {
         }
     }
 
+    TEST_CASE("regression - code sweep F591 repairing one rotation preserves its neighbours without cloning") {
+        scene_fixture fixture = {};
+        static u32 sCopies = 0;
+        ecs::component_type_desc desc = ecs::describe_component<scripted>();
+        desc.ops.copy = [](void *destination, const void *source, u32 count) {
+            sCopies += count;
+            ecs::make_component_ops<scripted>().copy(destination, source, count);
+        };
+        CONJURE_REQUIRE_OK(fixture.registry.register_described(desc));
+
+        constexpr std::string_view ZERO = "[0,0,0,0]";
+        std::string text = rotation_document(ZERO, false, 3);
+        text.replace(text.find(ZERO), ZERO.size(), "[0,1,0,0]");
+        text.replace(text.rfind(ZERO), ZERO.size(), "[0,0,0,2]");
+        text.insert(
+          text.find("\"conjure.scene.guid\""),
+          R"("com.studio.spinner":{"speed":2.5},"test.scripted":{"text":"spin fast","target":1},)"
+        );
+        const auto parsed = core::json::document::parse(text);
+        CONJURE_REQUIRE_OK(parsed);
+        testing::log_capture logs = {};
+        sCopies = 0;
+        const auto document = scene::scene_serializer::parse_document(parsed.value().root(), fixture.registry);
+        CONJURE_REQUIRE_OK(document);
+        CHECK(sCopies == 0);
+        CHECK(logs.count(core::log_level::WARN) == 2);
+        CHECK(logs.contains(core::log_level::WARN, "1 unknown component"));
+        CHECK(logs.contains(core::log_level::WARN, "Wheel-2"));
+        CHECK(logs.contains(core::log_level::WARN, "is now unrotated"));
+
+        core::json::writer out = {};
+        CONJURE_REQUIRE_OK(scene::scene_serializer::write_document(document.value(), out));
+        const auto saved = core::json::document::parse(out.finish());
+        CONJURE_REQUIRE_OK(saved);
+        const auto entities = saved.value().root()["archive"]["entities"];
+        REQUIRE(entities.size() == 3);
+        const auto first = entities[0]["components"];
+        CHECK(first["com.studio.spinner"]["speed"].as_f64() == doctest::Approx(2.5));
+        CHECK(first["test.scripted"]["text"].as_string() == "spin fast");
+        CHECK(first["test.scripted"]["target"].as_i64() == 1);
+        const auto reopened = scene::scene_serializer::parse_document(saved.value().root(), fixture.registry);
+        CONJURE_REQUIRE_OK(reopened);
+        // Only the unknown component warns again. The saved rotation already holds the repair.
+        CHECK(logs.count(core::log_level::WARN) == 3);
+        const auto loaded = scene::scene_serializer::load_scene(
+          fixture.active(), reopened.value(), scene::SCENE_ID_AUTHORED, scene::guid_policy::KEEP
+        );
+        CONJURE_REQUIRE_OK(loaded);
+        REQUIRE(loaded.value().entities.size() == 3);
+        const auto &rotated = CONJURE_REQUIRE_NOT_NULL(
+          fixture.world.get<const scene::local_transform>(loaded.value().entities[0])
+        );
+        CHECK(rotated.rotation == math::quat(0.0f, 0.0f, 1.0f, 0.0f));
+        check_wheel(fixture, loaded.value().entities[1]);
+        check_wheel(fixture, loaded.value().entities[2], 2.0f);
+    }
+
     TEST_CASE("regression - code sweep F591 a zero prefab rotation opens unrotated and names the object") {
         scene_fixture fixture = {};
         const auto parsed = core::json::document::parse(rotation_document("[0,0,0,0]", true));

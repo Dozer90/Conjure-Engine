@@ -17643,7 +17643,7 @@
         "public readonly struct Transform"
       ],
       "doc": {
-        "summary": "The transform facade of an entity: the local pose through transform_get_local / set_local, the world pose through\ntransform_get_world / set_world (composed up the parent chain by native) and the hierarchy edits of\ntransform_set_parent_ex. Position, Rotation and Scale are two native calls each (a get and a set); batch edits\nthrough Local. Forward, Right and Up are the local axes in parent space, WorldForward, WorldRight and WorldUp the\nsame axes in world space. Every pose getter and setter, the axes and SetParent throw EntityNotAliveException on a\ndead entity; Parent, ChildCount and GetChildren answer Null / 0. On an entity Entity.Create or Prefab.Instantiate\nreserved in the current ComponentQuery scope the writes (the pose setters, SetParent, Translate, Rotate and LookAt;\nalso SetParent to such a parent) never throw: they are kept and made in call order once the scope closed and the\nentity exists, after every component request of the scope, so they see the pose those requests gave it. The getters\nand axes throw EntityNotAliveException until then.\nOn a live entity a pose write throws ArgumentException if any component is non-finite or the rotation\nlength is at most 1e-6. On a reserved entity that check runs at scope close and logs failures."
+        "summary": "The transform facade of an entity: the local pose through transform_get_local / set_local, the world pose through\ntransform_get_world / set_world (composed up the parent chain by native) and the hierarchy edits of\ntransform_set_parent_ex. Position, Rotation and Scale are two native calls each (a get and a set); batch edits\nthrough Local. Forward, Right and Up are the local axes in parent space, WorldForward, WorldRight and WorldUp the\nsame axes in world space. Every pose getter and setter, the axes and SetParent throw EntityNotAliveException on a\ndead entity; Parent, ChildCount and GetChildren answer Null / 0. On an entity Entity.Create or Prefab.Instantiate\nreserved in the current ComponentQuery scope the writes (the pose setters, SetParent, Translate, Rotate and LookAt;\nalso SetParent to such a parent) never throw: they are kept and made in call order once the scope closed and the\nentity exists, after every component request of the scope, so they see the pose those requests gave it. The getters\nand axes throw EntityNotAliveException until then.\nOn a live entity a pose write throws ArgumentException for a non-finite position or scale, or a rotation\nthat is non-finite or at most 1e-6 long. A local edit may keep an existing invalid rotation bit for bit.\nOn a reserved entity the check runs at scope close and logs failures."
       },
       "members": [
         {
@@ -17783,7 +17783,7 @@
             " Local { get; set; }"
           ],
           "doc": {
-            "summary": "The pose relative to the parent (or to the world for a root).\nThrows ArgumentException if any component is non-finite or the rotation length is at most 1e-6.\nRotations outside the unit tolerance are normalised."
+            "summary": "The pose relative to the parent (or to the world for a root).\nPosition and scale must be finite. A non-finite rotation or one at most 1e-6 long throws\nArgumentException unless it matches the existing local rotation bit for bit. This lets Position,\nScale and Translate work on an object whose rotation needs repair. Other rotations outside the\nunit tolerance are normalised."
           }
         },
         {

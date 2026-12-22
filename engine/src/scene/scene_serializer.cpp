@@ -13,6 +13,7 @@
 #include "conjure/ecs/serialization.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 #include <memory>
 #include <optional>
@@ -47,8 +48,8 @@ namespace {
         return document;
     }
 
-    // Most archives need only the scan. Clone the append-only archive only if an entry needs repair,
-    // keeping finite non-unit rotations exactly as authored.
+    // The parser still owns the whole archive. Leave script sets, unknown components and all recoverable
+    // rotations alone, including finite non-unit rotations authored in a file.
     void repair_rotations(
       ecs::entity_archive &archive,
       const scene_component_ids &ids,
@@ -59,21 +60,28 @@ namespace {
             return;
         }
         constexpr usize WARNING_LIMIT = 10;
-        std::vector<u32> invalid = {};
+        usize repaired = 0;
         for (u32 index = 0; index < archive.entity_count(); ++index) {
-            const auto local = detail::read_component<local_transform>(archive, index, ids.localTransform);
-            if (!local.has_value() || storable_rotation(local->rotation).has_value()) {
+            const auto local = archive.mutable_component_bytes(index, ids.localTransform);
+            if (local.size() != sizeof(local_transform)) {
                 continue;
             }
-            invalid.push_back(index);
-            if (invalid.size() <= WARNING_LIMIT) {
+            std::byte *bytes = local.data() + offsetof(local_transform, rotation);
+            math::quat rotation = {};
+            std::memcpy(static_cast<void *>(&rotation), bytes, sizeof(rotation));
+            if (storable_rotation(rotation).has_value()) {
+                continue;
+            }
+            const math::quat identity(1.0f, 0.0f, 0.0f, 0.0f);
+            std::memcpy(bytes, &identity, sizeof(identity));
+            ++repaired;
+            if (repaired <= WARNING_LIMIT) {
                 const auto label = detail::read_component<name>(archive, index, ids.name);
                 const auto id = detail::entry_guid(archive, index, ids);
-                const math::quat &rotation = local->rotation;
                 CONJURE_LOG_WARN(
                   LOG_SCENE,
-                  "{} '{}': '{}' ({}) has an invalid rotation ({}, {}, {}, {}). "
-                  "It opens unrotated. Save to keep the fix.",
+                  "{} '{}': '{}' ({}) has an invalid rotation ({}, {}, {}, {}) and is now unrotated. "
+                  "Save to keep the fix.",
                   kind,
                   documentName,
                   label.has_value() ? label->value.to_string() : "<unnamed>",
@@ -85,27 +93,15 @@ namespace {
                 );
             }
         }
-        if (invalid.empty()) {
-            return;
-        }
-        if (invalid.size() > WARNING_LIMIT) {
+        if (repaired > WARNING_LIMIT) {
             CONJURE_LOG_WARN(
               LOG_SCENE,
-              "{} '{}': {} more objects with invalid rotations open unrotated. Save to keep the fixes.",
+              "{} '{}': {} more objects with invalid rotations are now unrotated. Save to keep the fixes.",
               kind,
               documentName,
-              invalid.size() - WARNING_LIMIT
+              repaired - WARNING_LIMIT
             );
         }
-        usize next = 0;
-        archive = detail::clone_archive(archive, [&](u32 index, ecs::archive_entry &entry) {
-            if (next < invalid.size() && invalid[next] == index) {
-                local_transform fixed = *detail::read_component<local_transform>(archive, index, ids.localTransform);
-                fixed.rotation = math::quat(1.0f, 0.0f, 0.0f, 0.0f);
-                detail::set_entry_component(entry, ids.localTransform, fixed);
-                ++next;
-            }
-        });
     }
 
     void write_roots(const std::vector<core::uuid> &roots, core::json::writer &out) {

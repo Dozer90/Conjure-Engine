@@ -107,17 +107,25 @@ int32_t conjure::bindings::entries::transform_set_local(uint64_t entity, const c
         return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "value");
     }
     int32_t status = 0;
+    conjure_transform scratch = {};
+    if (!pose_ready(*value)) {
+        // A refused write must not stamp the column. Read first only on the exceptional path.
+        const auto *live = component_for_read<scene::local_transform>(ID, entity, LOCAL_TRANSFORM, status);
+        if (live == nullptr) {
+            return status;
+        }
+        value = check_slow_pose(ID, *value, scratch, status, -1, live);
+        if (value == nullptr) {
+            return status;
+        }
+    }
     scene::local_transform *local = component_for_write<scene::local_transform>(ID, entity, LOCAL_TRANSFORM, status);
     if (local == nullptr) {
         return status;
     }
-    const auto pose = storable_pose(ID, *value, status);
-    if (!pose.has_value()) {
-        return status;
-    }
     // Non-structural: the column is stamped by the write and the value lands even inside a query scope.
     // Through void *: see bindings::to_transform (GCC's class-memaccess check).
-    std::memcpy(static_cast<void *>(local), &*pose, sizeof(conjure_transform));
+    std::memcpy(static_cast<void *>(local), value, sizeof(conjure_transform));
     return 0;
 }
 
@@ -160,14 +168,14 @@ int32_t conjure::bindings::entries::transform_set_world(uint64_t entity, const c
         return status;
     }
     // Let the scene report a missing transform before diagnosing the supplied pose.
-    std::optional<conjure_transform> pose = {};
+    conjure_transform scratch = {};
     if (active_world()->has<scene::local_transform>(target)) {
-        pose = storable_pose(ID, *value, status);
-        if (!pose.has_value()) {
+        value = storable_pose(ID, *value, scratch, status);
+        if (value == nullptr) {
             return status;
         }
     }
-    const auto written = active_scene()->set_world_transform(target, marshal::to_transform(pose.value_or(*value)));
+    const auto written = active_scene()->set_world_transform(target, marshal::to_transform(*value));
     if (!written.has_value()) {
         return fail_entry(ID, written.get_error());
     }

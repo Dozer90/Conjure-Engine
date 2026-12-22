@@ -149,13 +149,14 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
 - **Files.** Header keys `format`, `version`, `name`, `settings` (canonical), `roots` (guid strings),
   `archive` (`ecs::write_archive_json` of every entity in hierarchy order, each entity's component keys
   in name order: UTF-8 byte order, as in the canonical cooked form, so a file does not depend on the
-  component ids of the build that saved it). Unknown components survive through `unresolved_components`
-  and are written in the same order; save -> load -> save is byte-identical. A file from before code
-  sweep F606 (keys in id order) is reordered once, by its next save.
-  Scene and prefab parsing replaces a non-finite or near-zero local rotation (length at most 1e-6) with
-  identity before the archive becomes immutable. The first ten warnings identify the document and each
-  affected entity. A final warning counts any remaining repairs. Saving keeps the repair. Old cached
-  payloads are repaired in memory on each load until reimported. All other file rotations stay as written.
+  component ids of the build that saved it). Scene and prefab parsing replaces a non-finite or near-zero
+  local rotation (length at most 1e-6) with identity in place before the archive becomes immutable.
+  The first ten warnings identify the document and each affected entity. A final warning counts any
+  remaining repairs. Saving keeps the repair. Old cached payloads are repaired in memory on each load
+  until reimported. All other file rotations stay as written.
+  Unknown components survive through `unresolved_components` and are written in the same order. After
+  repairs, save -> load -> save is byte-identical. A file from before code sweep F606 (keys in id order)
+  is reordered once, by its next save.
   On load, a guid index matches roots to the file header. Repeated guids consume roots in archive order
   when the load policy allows regeneration. The order check detects duplicate slots in the sorted positions
   before moving any roots.

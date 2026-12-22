@@ -260,6 +260,8 @@ reused, so a stale id can never alias another type and every world on the same r
   nothing; an unregistered `maybe<T>` is simply absent everywhere. A tag in a view pack (plain or
   `maybe<Tag>`) and `chunk_view::get<Tag>()` / `get_optional<Tag>()` do not compile: a tag has no
   column, so it is required with `with<Tag>()`.
+- **Archive repair.** Before sharing an archive, its sole owner can use `mutable_component_bytes` to repair
+  plain data in place. The function refuses non-trivial payloads so their copy and destruction hooks stay in control.
 - **Archives.** `entity_archive::capture` copies every non-`TRANSIENT` component with `ops.copy` (or
   memcpy) and rewrites entity fields: inside the set they become `entity::archive_local(index)`, outside
   `NULL_ENTITY` unless `keepExternalReferences`. A reflection-less type with a `serializer.remapEntities`

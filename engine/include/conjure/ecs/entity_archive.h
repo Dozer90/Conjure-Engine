@@ -122,6 +122,13 @@ namespace conjure::ecs {
             [[nodiscard]] std::span<const std::byte> component_bytes(u32 entryIndex, component_id id) const noexcept;
 
             /// <summary>
+            /// Writable bytes for in-place repair before sharing. The caller must be the archive's only owner.
+            /// Only plain-data components are writable. Returns an empty span for absent components, tags and
+            /// non-trivial values, whose copy and destruction functions a byte write would bypass.
+            /// </summary>
+            [[nodiscard]] std::span<std::byte> mutable_component_bytes(u32 entryIndex, component_id id) noexcept;
+
+            /// <summary>
             /// A copy of the archive without the components 'components' names: their mask bits and payloads are
             /// left out of every entry, and every other component is copied (ops.copy, or memcpy) with its entity
             /// fields as they are. nullopt when no entry holds any of them, so the caller keeps this archive.

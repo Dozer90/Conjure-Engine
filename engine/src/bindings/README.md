@@ -87,8 +87,9 @@ The component hooks answer a script that writes the `Parent` component itself (`
 `SetComponent` of `Parent`) instead of calling `Transform.SetParent`. An add or a remove is marked on the active
 scene before it is forwarded (`scene::expect_reported_parent_edit`), so the scene still repairs the hierarchy but
 leaves the edit out of its C++-worded "use set_parent" WARN; the hook logs one WARN per frame in C# words instead,
-naming `Transform.SetParent`. A set fires no scene observer and is only reported. Every other component write is
-forwarded untouched.
+naming `Transform.SetParent`. A Parent set fires no scene observer and is only reported. The add and set
+hooks also check `LocalTransform` first. They record a last error on refusal and normalise the rotation in
+a copy when needed. All other component writes pass through unchanged.
 
 The core slots are still null when the subsystem's `startup` (step 16) wraps the table: `script_runtime::initialise`
 fills them at step 17. `startup` therefore binds `script_runtime::on_core_entries_filled` to `wrap_with_counters`,
@@ -115,9 +116,11 @@ Getters have no side effects: `entity_get_guid` reports `COMPONENT_MISSING` for 
 `scene::create_entity`, the serializer and `scene::ensure_guid`.
 
 Pose writes validate all fields before changing a transform, queuing a physics operation or instantiating a
-prefab. `storable_pose` requires finite positions and scales and uses `scene::storable_rotation` for the
-quaternion. A rejected value is included in the error. Raycast origins must be finite. Shape queries still
-require a unit quaternion within the same squared-length tolerance.
+prefab. `storable_pose` borrows the input when position and scale are finite and the rotation is within unit
+tolerance. Otherwise it checks each vector and calls `scene::storable_rotation`. A local edit can preserve
+an unusable rotation already on the entity if all 16 bytes match and position and scale are finite. Refused
+edits leave the column unstamped and name the rejected value in the error. Raycast origins must be finite.
+Shape queries still require a unit quaternion within the same squared-length tolerance.
 The component add and set hooks check `local_transform` before forwarding its bytes, including reserved
 entities. They count a refusal directly because it bypasses the original counting thunk. A failed core
 write cannot reuse a previous pose error. Spawning checks every supplied pose before binding assets,

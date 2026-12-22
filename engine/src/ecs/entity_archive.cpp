@@ -186,6 +186,18 @@ void entity_archive::push_entry(archive_entry entry) {
     mEntries.push_back(std::move(entry));
 }
 
+std::span<std::byte> entity_archive::mutable_component_bytes(u32 entryIndex, component_id id) noexcept {
+    if (entryIndex >= mEntries.size() || !mRegistry->is_registered(id) || !mRegistry->info(id).is_trivial()) {
+        return {};
+    }
+    for (archive_component &component : mEntries[entryIndex].components) {
+        if (component.id == id) {
+            return component.bytes;
+        }
+    }
+    return {};
+}
+
 std::span<const std::byte> entity_archive::component_bytes(u32 entryIndex, component_id id) const noexcept {
     if (entryIndex >= mEntries.size()) {
         return {};

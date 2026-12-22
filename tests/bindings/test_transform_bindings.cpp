@@ -10,6 +10,7 @@
 #include "conjure/bindings/marshal.h"
 #include "conjure/bindings/native_api_entries.h"
 #include "conjure/core/math/math.h"
+#include "conjure/ecs/view.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
 
@@ -71,6 +72,9 @@ TEST_SUITE("bindings/transform_bindings") {
         const u64 player = fixture.create("player").to_u64();
         const conjure_transform initial = at(1.0f, 2.0f, 3.0f);
         REQUIRE(api.transform_set_local(player, &initial) == 0);
+        const u64 since = fixture.world.version();
+        fixture.world.bump_version();
+        auto changed = fixture.world.view<const scene::local_transform>().changed<scene::local_transform>(since);
         conjure_transform value = at(4.0f, 5.0f, 6.0f);
         value.scale.y = 8.0f;
         std::string_view reason = {};
@@ -100,6 +104,45 @@ TEST_SUITE("bindings/transform_bindings") {
         };
         check(api.transform_set_local, "transform_set_local: ");
         check(api.transform_set_world, "transform_set_world: ");
+        CHECK(changed.entity_count() == 0);
+        value = at(7.0f, 8.0f, 9.0f);
+        REQUIRE(api.transform_set_local(player, &value) == 0);
+        CHECK(changed.entity_count() == 1);
+    }
+
+    TEST_CASE("regression - code sweep F591 local edits can leave an unusable rotation byte identical") {
+        bare_fixture fixture = {};
+        conjure_native_api &api = fixture.api();
+        const ecs::entity player = fixture.create("player");
+        auto &live = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<scene::local_transform>(player));
+        SUBCASE("zero with a signed component") {
+            live.rotation = math::quat(0.0f, -0.0f, 0.0f, 0.0f);
+        }
+        SUBCASE("a non-finite component") {
+            live.rotation = math::quat(std::numeric_limits<f32>::quiet_NaN(), -0.0f, 0.0f, 0.0f);
+        }
+        const u64 id = player.to_u64();
+        conjure_transform local = {};
+        REQUIRE(api.transform_get_local(id, &local) == 0);
+        local.position.x = 8.0f;
+        REQUIRE(api.transform_set_local(id, &local) == 0);
+        local.scale.y = 3.0f;
+        REQUIRE(api.transform_set_local(id, &local) == 0);
+        local.position.z += 2.0f;
+        REQUIRE(api.transform_set_local(id, &local) == 0);
+        CHECK(live.position == math::vec3(8.0f, 0.0f, 2.0f));
+        CHECK(live.scale == math::vec3(1.0f, 3.0f, 1.0f));
+        CHECK(std::memcmp(&live.rotation, &local.rotation, sizeof(local.rotation)) == 0);
+
+        local.position.x = std::numeric_limits<f32>::infinity();
+        CHECK(api.transform_set_local(id, &local) == to_status(bindings_error::INVALID_ARGUMENT));
+        local.position.x = 42.0f;
+        local.rotation.x = 0.0f;
+        CHECK(api.transform_set_local(id, &local) == to_status(bindings_error::INVALID_ARGUMENT));
+        CHECK(live.position.x == 8.0f);
+        local.rotation = {0.0f, 0.0f, 0.0f, 2.0f};
+        REQUIRE(api.transform_set_local(id, &local) == 0);
+        CHECK(live.rotation.w == 1.0f);
     }
 
     TEST_CASE("regression - code sweep F591 transform_set_local normalises only outside the unit tolerance") {
@@ -113,6 +156,12 @@ TEST_SUITE("bindings/transform_bindings") {
         REQUIRE(api.transform_get_local(player, &read) == 0);
         CHECK(marshal::to_quat(read.rotation) == math::quat(0.5f, 0.5f, -0.5f, 0.5f));
         value.rotation = {0.0f, -0.0f, 0.0f, 1.0005f};
+        REQUIRE(api.transform_set_local(player, &value) == 0);
+        REQUIRE(api.transform_get_local(player, &read) == 0);
+        CHECK(std::memcmp(&value, &read, sizeof(read)) == 0);
+        const f32 largest = std::numeric_limits<f32>::max();
+        value.position = {largest, largest, largest};
+        value.scale = {largest, largest, largest};
         REQUIRE(api.transform_set_local(player, &value) == 0);
         REQUIRE(api.transform_get_local(player, &read) == 0);
         CHECK(std::memcmp(&value, &read, sizeof(read)) == 0);

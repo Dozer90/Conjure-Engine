@@ -283,13 +283,11 @@ public readonly partial struct Entity : IEquatable<Entity>
     }
 
     /// <summary>
-    /// The exception of a failed component_add, component_get or component_set of T: EntityNotAliveException
-    /// when the entity is not alive, otherwise InvalidOperationException saying "&lt;entry&gt;: entity &lt;id&gt;
-    /// already has T" (add) or "... has no T" (get, set), as HasComponent answers. When the component is in the
-    /// state the call needed, native refused for another reason (a structural change the world does not allow at
-    /// that moment) and the message says "could not add / read / write T" instead of naming a false cause. The
-    /// core entries answer 0 without a reason, so IsAlive and HasComponent are asked only on this failure path;
-    /// a success pays nothing extra.
+    /// A failed component read or write on a dead entity gives EntityNotAliveException. When an add or set
+    /// of LocalTransform (including a custom mirror) rejects a pose on a live or reserved entity, the
+    /// InvalidOperationException names the rejected value and includes the native reason. Other failures
+    /// report a duplicate or missing component when HasComponent confirms it, or say the operation failed
+    /// when the component is in the expected state. Only a failure needs these extra checks.
     /// </summary>
     internal Exception ComponentFailure<T>(NativeFunction function) where T : unmanaged
     {

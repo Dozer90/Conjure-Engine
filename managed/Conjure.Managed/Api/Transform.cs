@@ -17,8 +17,9 @@ namespace Conjure;
 /// also SetParent to such a parent) never throw: they are kept and made in call order once the scope closed and the
 /// entity exists, after every component request of the scope, so they see the pose those requests gave it. The getters
 /// and axes throw EntityNotAliveException until then.
-/// On a live entity a pose write throws ArgumentException if any component is non-finite or the rotation
-/// length is at most 1e-6. On a reserved entity that check runs at scope close and logs failures.
+/// On a live entity a pose write throws ArgumentException for a non-finite position or scale, or a rotation
+/// that is non-finite or at most 1e-6 long. A local edit may keep an existing invalid rotation bit for bit.
+/// On a reserved entity the check runs at scope close and logs failures.
 /// </summary>
 public readonly struct Transform
 {
@@ -31,8 +32,10 @@ public readonly struct Transform
 
     /// <summary>
     /// The pose relative to the parent (or to the world for a root).
-    /// Throws ArgumentException if any component is non-finite or the rotation length is at most 1e-6.
-    /// Rotations outside the unit tolerance are normalised.
+    /// Position and scale must be finite. A non-finite rotation or one at most 1e-6 long throws
+    /// ArgumentException unless it matches the existing local rotation bit for bit. This lets Position,
+    /// Scale and Translate work on an object whose rotation needs repair. Other rotations outside the
+    /// unit tolerance are normalised.
     /// </summary>
     public unsafe TransformData Local
     {

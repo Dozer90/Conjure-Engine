@@ -88,6 +88,14 @@ class CONJURE_API entity_archive
 
 <p>The entries in capture order (entry 0 is the root).</p>
 
+#### `mutable_component_bytes` {#function-mutable-component-bytes}
+
+<div class="function-declaration" id="function-mutable-component-bytes-1"><pre><code>[[<span class="na">nodiscard</span>]] std::span&lt;std::byte&gt; mutable_component_bytes(
+    <a href="../../core/types.html#symbol-u32">u32</a> entryIndex,
+    <a href="../component/component-id.html">component_id</a> id) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Writable bytes for in-place repair before sharing. The caller must be the archive&#x27;s only owner. Only plain-data components are writable. Returns an empty span for absent components, tags and non-trivial values, whose copy and destruction functions a <code><a href="../../core/types.html#symbol-byte">byte</a></code> write would bypass.</p>
+
 #### `push_entry` {#function-push-entry}
 
 <div class="function-declaration" id="function-push-entry-1"><pre><code><span class="k">void</span> push_entry(
