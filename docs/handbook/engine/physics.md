@@ -198,13 +198,34 @@ parent world pose inverse times body pose). `pull_transforms(system_context *)` 
 
 ### Jobs and memory
 
-`core::jobs::job_system::schedule` allocates a counter per call, which would break the allocation-free step, so
-the adapter uses `parallel_for_slots`: `run_parallel` dispatches `worker_count()` helper ranges that pop Jolt jobs from
-a fixed ring while range 0 (always the caller) runs `PhysicsSystem::Update`; helpers wait on a generation counter with
+`core::jobs::job_system::schedule` allocates a counter per call, which would break the allocation-free step, so the
+adapter uses `parallel_for_slots`: `run_parallel` dispatches `worker_count()` helper ranges that pop Jolt jobs from a
+ring while range 0 (always the caller) runs `PhysicsSystem::Update`; helpers wait on a generation counter with
 `std::atomic::wait`. With 0 workers every job runs inline inside `QueueJob`, and both paths are bit-identical
 (`slow/test_determinism_parallel.cpp`, 0 versus 4 workers, in `conjure_physics_slow_tests`, labelled `physics;slow`).
-`maxJobs` must be a power of two (the pool is a `JPH::FixedSizeFreeList` paged by it) large enough for one update's
-jobs.
+
+The job pool and its ring are the adapter's own: blocks of slots with a free list. An update holds every job it builds
+before the step runs until it returns, so a step that needs more slots than the pool has cannot wait for one, and a job
+with open dependencies cannot run in place. The pool and the ring double instead, with a WARN that names the old and the
+new size, and keep what they gained. That is an allocation inside a step, like a scratch overflow, and
+`stats().jobPoolGrowths` counts it. Growth stops at `jolt_job_system::MAX_JOBS`, Jolt's `cMaxPhysicsJobs` (2,048):
+`Update` copies the handle of every job it builds into a stack array of that size and a barrier holds as many, so one
+job more is a fatal assert in the adapter, before Jolt writes past either.
+
+The world keeps the jobs one update builds within half of that limit, `BUILT_JOBS_LIMIT` (1,024). They are
+`collisionSteps` times eleven single jobs plus about eight for each job of a kind (`jolt_job_system::built_jobs`), and
+Jolt builds as many jobs of a kind as `GetMaxConcurrency()` reports. The world stores the most jobs of a kind that fit
+its collision steps (`concurrency_for`), and the adapter reports the smaller of that and the threads there are. Up to 3
+collision steps that is 32, the most Jolt uses; from 4 on a step is split into fewer jobs of a kind (4 steps: 31, 8: 15,
+16: 7), with a WARN when the world is built on more threads than fit. The steps stay as the game set them, and the
+result is the same bit for bit. Because the limit depends on the steps alone, workers that start after the world was
+built are used. A `collisionSteps` above 53 does not fit even with one job of a kind, and `maxJobs` cannot pass 2,048:
+the world lowers each with a WARN.
+
+`maxJobs` is any number from 64 on. The pool starts with that many slots, or with room for every job one update builds
+on the threads the world is built on when that is more, so growing is a fallback for workers that start later and for
+the jobs Jolt creates while a step runs. Those use the other half of Jolt's limit and are not bounded: collision jobs
+that start again depend on the scene, and a step that needs more of them than the limit leaves is the fatal assert.
 
 ### Contacts, commands and queries
 
@@ -311,10 +332,10 @@ Distribution neither; `Jolt/Core/Core.h` checks them at `RegisterTypes` through 
 - `core::jobs`: an allocation-free fire-and-forget `schedule` (a counter owned by the caller) would let the
   adapter drop the `parallel_for_slots` helper ranges, but it would also need another way to give each contact
   listener its own slot; otherwise two threads could again write one contact buffer.
-- The planned unit test of the job adapter (10,000 dependent jobs through a barrier with 0 and 4 workers) is not
-  written. A case of `test_contact_events.cpp` drives the adapter on its own for the contact slots, and whole-world
-  steps with 0 and 4 workers (`slow/test_determinism_parallel.cpp`) cover the rest. The physics test target links
-  Jolt, so the test can be written.
+- The job adapter's test at its planned size (10,000 dependent jobs through a barrier with 0 and 4 workers) is not
+  written: `test_jolt_job_system.cpp` drives the adapter on its own with a smaller graph of dependent jobs through a
+  barrier with 0 and 4 workers, and covers the pool's growth, Jolt's job limit, the order of queued jobs that wrap the
+  ring and the concurrency limit. The physics test target links Jolt, so the test can be written.
 - `tests/benchmarks/bench_physics.cpp` (`physics.step_10k_active`, `physics.step_10k_sleeping`,
   `physics.step_10k_sleeping_1k_triggers`, `physics.sync_10k`, `physics.step_2k_settling`) and
   `bench_full_frame_10k.cpp` (`engine.full_frame_10k_physics`) hold the physics scenarios; the raycast batch
@@ -354,17 +375,18 @@ contact budget and Jolt's maximum concurrency do not change with them. Change th
 ## Testing
 
 <!-- doc-content:testing:start -->
-`tests/physics/` (`conjure_physics_tests`, headless; it links Jolt for the contact cases that drive the job adapter and
-the collector directly): one `test_<header>.cpp` per public header plus topic files (`test_layers`, `test_rigid_body`,
-`test_colliders`, `test_fixed_step`, `test_component_sync`, `test_resting_bodies`, `test_physics_stack`,
-`test_determinism`). `physics_test_fixture.h` builds a registry, world and attached physics world with small budgets and
-runs push / step / pull / collect; `for_each_job_mode` runs a body with 0 and 4 workers. Spawn helpers and
-`trigger_tally` live in the fixture; a helper two test files need goes there, never into both. The free-fall and
-`collisionSteps` tests compare against Jolt's semi-implicit Euler closed form; the stack test allows 2 cm at the top
-(Jolt's solver residual); the GLB and OBJ fixtures of `test_collision_mesh_asset.cpp` are generated in memory.
-`test_physics_world.cpp` holds the command tables of : every command is sent to a body of every kind, once existing
-(queued or `WRONG_BODY_KIND`) and once pending (accepted, the inapplicable ones dropped and counted), `character_move`
-included with its own code (`NOT_A_CHARACTER`); a new command or kind extends its `command` list and `spawn_each_kind`.
+`tests/physics/` (`conjure_physics_tests`, headless; it links Jolt for the cases that drive the job adapter and the
+contact collector directly): one `test_<header>.cpp` per public header plus topic files (`test_layers`,
+`test_rigid_body`, `test_colliders`, `test_fixed_step`, `test_component_sync`, `test_resting_bodies`,
+`test_jolt_job_system`, `test_physics_stack`, `test_determinism`). `physics_test_fixture.h` builds a registry, world and
+attached physics world with small budgets and runs push / step / pull / collect; `for_each_job_mode` runs a body with 0
+and 4 workers. Spawn helpers and `trigger_tally` live in the fixture; a helper two test files need goes there, never
+into both. The free-fall and `collisionSteps` tests compare against Jolt's semi-implicit Euler closed form; the stack
+test allows 2 cm at the top (Jolt's solver residual); the GLB and OBJ fixtures of `test_collision_mesh_asset.cpp` are
+generated in memory. `test_physics_world.cpp` holds the command tables of : every command is sent to a body of every
+kind, once existing (queued or `WRONG_BODY_KIND`) and once pending (accepted, the inapplicable ones dropped and
+counted), `character_move` included with its own code (`NOT_A_CHARACTER`); a new command or kind extends its `command`
+list and `spawn_each_kind`.
 
 ```
 python tools/build.py --build-dir build/mod_physics --target conjure_physics_tests --test -R physics

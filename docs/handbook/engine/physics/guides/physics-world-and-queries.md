@@ -259,6 +259,18 @@ the heap: `stats().tempAllocatorOverflows` counts those requests, and a WARN nam
 memory in use so far (the first eight steps that overflow, then every 1024th). Raise the setting past that figure. A
 step that fits allocates nothing.
 
+`maxJobs` is the first size of the pool of Jolt jobs, any number from 64 on. The world uses at most 2,048, Jolt's own
+limit, and lowers a larger value with a WARN. The pool starts larger when one update on the threads the world is built
+on builds more jobs than that. A step that still needs more doubles the pool inside the step: `stats().jobPoolGrowths`
+counts those growths, beside `tempAllocatorOverflows`, and a WARN names the old and the new size. Raise `maxJobs` when
+it counts.
+
+`collisionSteps` from 4 on splits each step into fewer jobs of a kind on a machine with many threads, so that the jobs
+one update builds stay within half of Jolt's limit: at most 31 at 4 steps, 15 at 8 and 7 at 16, where up to 3 steps Jolt
+builds one for each thread, up to 32. The steps stay as set and so does the result, but fewer threads share the work of
+each step, and a world built on more threads than fit says so with a WARN. Above 53 steps the world uses 53, with a
+WARN.
+
 ### The gravity bound
 
 [`MAX_GRAVITY_MAGNITUDE`](../physics-settings.md#variable-MAX_GRAVITY_MAGNITUDE)
