@@ -22,6 +22,7 @@ namespace conjure::assets {
         std::atomic<void *> object = nullptr;                      // published payload, also during same-type reload
         std::atomic<u32> version = 0;                              // bumped on every publish and every unload
         std::atomic<asset_state> state = asset_state::UNLOADED;
+        std::atomic<bool> componentValuesStripped = false;         // module change, until replacement or withdrawal
         std::atomic<i32> strongRefs = 0;                           // live asset_handle count
         std::atomic<asset_type_id> type = asset_type_id::INVALID;  // may change after the old payload is withdrawn
         asset_id id = {};

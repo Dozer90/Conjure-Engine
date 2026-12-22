@@ -90,7 +90,8 @@ CONJURE_NATIVE_FN(scene,     loaded_path,          int32_t,   (int32_t index, ch
 CONJURE_NATIVE_FN(scene,     entity_count,         int32_t,   (void))
 CONJURE_NATIVE_FN(scene,     structure_version,    uint64_t,  (void))
 CONJURE_NATIVE_FN(scene,     roots,                int32_t,   (uint64_t *out, int32_t capacity))
-// prefab_*  (conjure.scene.prefab assets; the asset must be LOADED, else ASSET_NOT_LOADED)
+// prefab_*  (conjure.scene.prefab assets; spawns need a complete published payload, including during reload,
+// else ASSET_NOT_LOADED)
 CONJURE_NATIVE_FN(prefab,    instantiate,          int32_t,
   (const conjure_uuid *prefab, uint64_t parent, const conjure_transform *localOrNull, uint64_t *outRoot))
 CONJURE_NATIVE_FN(prefab,    instantiate_many,     int32_t,

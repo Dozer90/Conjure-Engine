@@ -611,7 +611,6 @@ P:Conjure.ModuleInfo.State
 P:Conjure.ModuleInfo.Version
 P:Conjure.NativeComponentAttribute.RegisteredName
 P:Conjure.NativeStructAttribute.RegisteredName
-P:Conjure.Prefab.IsLoaded
 P:Conjure.Prefab.IsValid
 P:Conjure.RangeAttribute.Max
 P:Conjure.RangeAttribute.Min

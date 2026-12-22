@@ -167,6 +167,13 @@ slot exists for; like the others it refuses a null uuid with `INVALID_ARGUMENT`.
 the loads create slots, and only once every check passed: an `asset_ref_bind` refused with
 `ASSET_TYPE_MISMATCH` and an `asset_load` without a `script_residency` (`NOT_SUPPORTED`) leave no slot behind.
 
+A successful `asset_ref_get` fills the record and returns 0, or 1 if a code module change removed values
+from the published payload. `AssetRef<T>.State` and `Version` accept both results. On 1, `IsLoaded` is false
+and single and batch prefab spawns report `ASSET_NOT_LOADED` until another read succeeds. If that read fails,
+`asset_ref_get` and `asset_state_of` report `FAILED` to scripts. The manager keeps the incomplete payload
+resident for a retry on the next module change. A blocking load that ends with an incomplete payload
+also reports `ASSET_NOT_LOADED` before taking a script hold. An ordinary reload keeps the old version usable.
+
 A group whose service is missing from the context (physics disabled, no window, no module registry) or
 compiled out gets `stubs::stub_thunk` in every slot: `NOT_SUPPORTED` with the entry name in the last-error
 buffer, so the table is never incomplete and the managed `NotSupportedException` names the entry. The

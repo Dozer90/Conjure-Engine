@@ -107,7 +107,10 @@ from outputs waiting for finalise; an output that held some is destroyed and its
 again, for either reason, and for `MODULE_CHANGE` a LOADED asset that held some reloads (one WARN), while for `SHUTDOWN`
 it keeps the stripped payload (one DEBUG line in all). The engine runs no `update` or `load_blocking` between a
 `SHUTDOWN` release and `shutdown`, which drops the queue with every other in-flight load, so at shutdown nothing decodes
-again. A pointer to a payload stays valid across it; a pointer into the archive the payload held does not. Known gap (a
+again. A pointer to a payload stays valid across it, but a pointer into the archive the payload held does not.
+For `MODULE_CHANGE` the slot's `componentValuesStripped` flag marks a published payload that lost values.
+It stays set through a failed reload until the manager replaces or withdraws the payload. A loader that
+only discarded intermediate values leaves the published version usable. Known gap (a
 LATER item): a job that has left its loader's registry read scope but not yet queued its completion escapes the drain,
 so its output can still hold the closing binary's values when it lands.
 

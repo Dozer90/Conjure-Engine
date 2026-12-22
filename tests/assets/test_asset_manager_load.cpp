@@ -2089,6 +2089,7 @@ TEST_SUITE("assets/asset_manager_load") {
 
         const std::array<u16, 1> unrelated = {HELD_COMPONENT + 1};
         CHECK(manager->release_component_values(unrelated, reason) == 0);
+        CHECK_FALSE(first.slot()->componentValuesStripped.load());
         CHECK(sHeldValuesDestroyed == 0);
         CHECK(first.state() == asset_state::LOADED);
 
@@ -2099,6 +2100,8 @@ TEST_SUITE("assets/asset_manager_load") {
         CHECK(sHeldReleases[PUBLISHED_STAGE] == 1);
         // The output waiting for finalise was dropped: the first load goes back to its blob, out of the finalise list.
         CHECK(second.state() == asset_state::QUEUED);
+        CHECK(first.slot()->componentValuesStripped.load() == decodeAgain);
+        CHECK_FALSE(second.slot()->componentValuesStripped.load());
         const holding_asset &stripped = CONJURE_REQUIRE_NOT_NULL(first.get<holding_asset>());
         CHECK(stripped.held == nullptr);
         if (decodeAgain) {
@@ -2118,6 +2121,7 @@ TEST_SUITE("assets/asset_manager_load") {
         CHECK(first.state() == asset_state::LOADED);
         const holding_asset &published = CONJURE_REQUIRE_NOT_NULL(first.get<holding_asset>());
         CHECK((published.held != nullptr) == decodeAgain);
+        CHECK_FALSE(first.slot()->componentValuesStripped.load());
         // The dropped output was finalised never, the second load once; a module change reloads the first.
         CHECK(sHoldingLoads == (decodeAgain ? 4u : 3u));
         CHECK(sHoldingFinalises == (decodeAgain ? 3u : 2u));
@@ -2126,6 +2130,28 @@ TEST_SUITE("assets/asset_manager_load") {
         CHECK(manager->stats().pending == 0);
         first.reset();
         second.reset();
+        manager->shutdown();
+    }
+
+    TEST_CASE("asset_manager - withdrawing a stripped payload clears its mark after a failed reload") {
+        conjure::testing::log_capture logs = {};
+        load_fixture fixture = {};
+        std::unique_ptr<asset_manager> manager = make_holding_manager(fixture);
+        reset_holding_counters();
+        asset_handle handle = manager->load(test_id(1));
+        manager->flush();
+        REQUIRE(handle.state() == asset_state::LOADED);
+        const asset_slot &slot = CONJURE_REQUIRE_NOT_NULL(handle.slot());
+        const std::array<u16, 1> held = {HELD_COMPONENT};
+        CHECK(manager->release_component_values(held, component_release_reason::MODULE_CHANGE) == 1);
+        manager->swap_source(nullptr);
+        manager->flush();
+        REQUIRE(manager->last_error(test_id(1)) != nullptr);
+        CHECK(slot.componentValuesStripped.load());
+        handle.reset();
+        CHECK(manager->collect() == 1);
+        CHECK(slot.state.load() == asset_state::UNLOADED);
+        CHECK_FALSE(slot.componentValuesStripped.load());
         manager->shutdown();
     }
 
@@ -2194,6 +2220,8 @@ TEST_SUITE("assets/asset_manager_load") {
         CHECK(sHeldReleases[INTERMEDIATE_STAGE] == 1);
         CHECK(sHeldReleases[PUBLISHED_STAGE] == 4);
         CHECK(fallback.held == nullptr);
+        CHECK(first.slot()->componentValuesStripped.load());
+        CHECK(second.slot()->componentValuesStripped.load());
         // The second stays a reload with its old payload published; the first reloads.
         CHECK(second.state() == asset_state::RELOADING);
         CHECK(CONJURE_REQUIRE_NOT_NULL(second.get<holding_asset>()).held == nullptr);
@@ -2207,6 +2235,8 @@ TEST_SUITE("assets/asset_manager_load") {
         const holding_asset &reloaded = CONJURE_REQUIRE_NOT_NULL(second.get<holding_asset>());
         CHECK(reloaded.held != nullptr);
         CHECK(reloaded.content == "two");
+        CHECK_FALSE(first.slot()->componentValuesStripped.load());
+        CHECK_FALSE(second.slot()->componentValuesStripped.load());
         CHECK(sHoldingLoads == loadsBefore + 2);
         CHECK(sHeldValuesDestroyed == 5);
         first.reset();

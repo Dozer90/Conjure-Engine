@@ -211,6 +211,7 @@ struct asset_manager::state {
         const asset_type_id old = slot.type.load(std::memory_order_acquire);
         const bool published = data.payload != nullptr;
         slot.object.store(next.has_value() ? next->get() : nullptr, std::memory_order_release);
+        slot.componentValuesStripped.store(false, std::memory_order_release);
         if (published && !destroying) {
             retired.push_back(retired_payload{std::move(data.payload), frameIndex, old});
             if (!next.has_value()) {
@@ -968,11 +969,18 @@ struct asset_manager::state {
             }
             if (data.payload != nullptr &&
                 loader->release_component_values(data.payload, asset_payload_stage::PUBLISHED, componentIds)) {
-                // A RELOADING asset decodes again already (its job has not run, or its stage restarted above).
-                if (decodeAgain && current == asset_state::LOADED) {
-                    reload(slot.id);
+                if (decodeAgain) {
+                    // The old payload is no longer a complete copy. A failed reload retains it, so only
+                    // write_slot can clear this mark. A RELOADING asset already has another decode pending.
+                    slot.componentValuesStripped.store(true, std::memory_order_release);
                 }
                 held = true;
+            }
+            // After a failed read the old payload has no more values to release. A later module change
+            // can make the file readable again, so retry even when this pass released nothing.
+            if (decodeAgain && current == asset_state::LOADED &&
+                slot.componentValuesStripped.load(std::memory_order_acquire)) {
+                reload(slot.id);
             }
             if (!held) {
                 continue;

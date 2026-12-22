@@ -296,6 +296,38 @@ public sealed class BindingAssetRefProbe : ScriptBehaviour
 }
 
 /// <summary>
+/// Checks the same id through clip, prefab and untyped references across reloads.
+/// </summary>
+public sealed class BindingAssetReloadProbe : ScriptBehaviour
+{
+    public string Path = "assets://audio/tone.wav";
+    public string Error = "";
+    public int State;
+    public long Version;
+    public int UntypedLoaded;
+    public int ClipLoaded;
+    public int PrefabLoaded;
+    private AssetRef<AudioClipAsset> _clip;
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        Error = ProbeSupport.Catch(() =>
+        {
+            if (_clip.IsNull)
+            {
+                _clip = AssetRef<AudioClipAsset>.Find(Path);
+            }
+            AssetRef<object> untyped = new(_clip.Id);
+            State = (int)untyped.State;
+            Version = untyped.Version;
+            UntypedLoaded = untyped.IsLoaded ? 1 : 0;
+            ClipLoaded = _clip.IsLoaded ? 1 : 0;
+            PrefabLoaded = new Prefab(_clip.Id).IsLoaded ? 1 : 0;
+        });
+    }
+}
+
+/// <summary>
 /// Exercises the script helpers whose text or hashes cross the native boundary.
 /// </summary>
 public sealed class BindingHelperProbe : ScriptBehaviour

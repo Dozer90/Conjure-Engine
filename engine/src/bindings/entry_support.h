@@ -5,6 +5,7 @@
 #include "conjure/bindings/marshal.h"
 #include "conjure/bindings/native_api_entries.h"
 
+#include "conjure/assets/asset_slot.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/string_id.h"
@@ -39,6 +40,11 @@ namespace conjure::bindings::detail {
     /// The scene of the active context, or nullptr when the scene manager is absent.
     /// </summary>
     [[nodiscard]] scene::scene *active_scene() noexcept;
+
+    /// <summary>
+    /// Refuses a payload missing component values after a code module change. Otherwise returns zero.
+    /// </summary>
+    [[nodiscard]] int32_t check_asset_payload(native_function_id id, const assets::asset_slot *slot) noexcept;
 
     /// <summary>
     /// The world of the active context, or nullptr.

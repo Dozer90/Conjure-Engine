@@ -667,7 +667,7 @@
             " State { get; }"
           ],
           "doc": {
-            "summary": "The slot state; Unloaded for a null id or an unknown asset; throws like IsLoaded on a type mismatch or\nwithout an asset manager."
+            "summary": "The slot state, or Unloaded for a null or unknown id. Failed also covers a failed reload when a\ncode module change left the previous version incomplete. Throws ConjureNativeException on a type\nmismatch and NotSupportedException without an asset manager."
           }
         },
         {
@@ -679,7 +679,7 @@
             "public bool IsLoaded { get; }"
           ],
           "doc": {
-            "summary": "True when the slot is LOADED; false for a null id or an asset no source knows. Like State and Version it\nthrows ConjureNativeException (AssetTypeMismatch) when the id names an asset of another type than T, and\nNotSupportedException when no asset manager runs (every call goes through ThrowIfFailed; the dead-entity\nexemption of the entity predicates, finders and identity getters does not apply here)."
+            "summary": "True while a matching asset is loaded or its complete previous version remains available during\nreload. Returns false for a null id, an unknown asset, a different type or an asset waiting for a\nfresh copy after a code module removed component values. Throws NotSupportedException without an\nasset manager."
           }
         },
         {
@@ -691,7 +691,7 @@
             "public uint Version { get; }"
           ],
           "doc": {
-            "summary": "The slot's reload counter; 0 for a null id or an asset no source knows. Throws like IsLoaded on a type\nmismatch or without an asset manager."
+            "summary": "The slot's reload counter, or 0 for a null or unknown id. Throws like State on a type mismatch or\nwithout an asset manager."
           }
         },
         {
@@ -15588,7 +15588,10 @@
           "access": "public",
           "declaration": [
             "public bool IsLoaded { get; }"
-          ]
+          ],
+          "doc": {
+            "summary": "True when you can spawn the prefab. During reload you can use the previous version unless a code\nmodule change removed component values. In that case wait for a successful read. Instantiate and\nInstantiateMany use the version available at the call, so a reload that finishes after this check\nbut before the call gives you the new version. Reloading leaves existing instances unchanged."
+          }
         }
       ]
     },

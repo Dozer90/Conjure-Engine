@@ -57,8 +57,9 @@ public readonly struct AssetRef<T> : IAssetRef, IEquatable<AssetRef<T>>
     public static ulong TypeId => AssetTypeId<T>.Value;
 
     /// <summary>
-    /// The slot state; Unloaded for a null id or an unknown asset; throws like IsLoaded on a type mismatch or
-    /// without an asset manager.
+    /// The slot state, or Unloaded for a null or unknown id. Failed also covers a failed reload when a
+    /// code module change left the previous version incomplete. Throws ConjureNativeException on a type
+    /// mismatch and NotSupportedException without an asset manager.
     /// </summary>
     public unsafe AssetState State
     {
@@ -74,16 +75,30 @@ public readonly struct AssetRef<T> : IAssetRef, IEquatable<AssetRef<T>>
     }
 
     /// <summary>
-    /// True when the slot is LOADED; false for a null id or an asset no source knows. Like State and Version it
-    /// throws ConjureNativeException (AssetTypeMismatch) when the id names an asset of another type than T, and
-    /// NotSupportedException when no asset manager runs (every call goes through ThrowIfFailed; the dead-entity
-    /// exemption of the entity predicates, finders and identity getters does not apply here).
+    /// True while a matching asset is loaded or its complete previous version remains available during
+    /// reload. Returns false for a null id, an unknown asset, a different type or an asset waiting for a
+    /// fresh copy after a code module removed component values. Throws NotSupportedException without an
+    /// asset manager.
     /// </summary>
-    public bool IsLoaded => State == AssetState.Loaded;
+    public unsafe bool IsLoaded
+    {
+        get
+        {
+            // Ask for the actual type in this read. A stale reference is a normal false result here.
+            AssetInfo info = default;
+            if (!TryGetInfo(&info, forIsLoaded: true))
+            {
+                return false;
+            }
+            ulong expected = TypeId;
+            return (expected == 0 || info.TypeId == expected)
+                && (AssetState)info.State is AssetState.Loaded or AssetState.Reloading;
+        }
+    }
 
     /// <summary>
-    /// The slot's reload counter; 0 for a null id or an asset no source knows. Throws like IsLoaded on a type
-    /// mismatch or without an asset manager.
+    /// The slot's reload counter, or 0 for a null or unknown id. Throws like State on a type mismatch or
+    /// without an asset manager.
     /// </summary>
     public unsafe uint Version
     {
@@ -176,7 +191,7 @@ public readonly struct AssetRef<T> : IAssetRef, IEquatable<AssetRef<T>>
         return new AssetRef<T>(found);
     }
 
-    private unsafe bool TryGetInfo(AssetInfo* info)
+    private unsafe bool TryGetInfo(AssetInfo* info, bool forIsLoaded = false)
     {
         if (Id.IsNull)
         {
@@ -185,10 +200,11 @@ public readonly struct AssetRef<T> : IAssetRef, IEquatable<AssetRef<T>>
         NativeApi* api = NativeBridge.RequireApi();
         NativeBridge.Require(api->AssetRefGet, NativeFunction.AssetRefGet);
         UuidData id = Id;
-        int status = api->AssetRefGet(&id, AssetTypeId<T>.Value, info);
+        int status = api->AssetRefGet(&id, forIsLoaded ? 0 : TypeId, info);
         if (status >= 0)
         {
-            return true;
+            // Status 1 still gives State and Version, but a module change left the payload incomplete.
+            return !forIsLoaded || status == 0;
         }
         if (NativeCheck.Is(status, BindingStatus.InvalidArgument) || NativeCheck.Is(status, BindingStatus.NotFound))
         {

@@ -11,17 +11,24 @@
 #include "conjure/audio/clip.h"
 #include "conjure/audio/clip_asset.h"
 #include "conjure/audio/components.h"
+#include "conjure/bindings/bindings_error.h"
 #include "conjure/bindings/bindings_subsystem.h"
 #include "conjure/bindings/call_counters.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/json/writer.h"
+#include "conjure/core/reflect/reflect.h"
 #include "conjure/core/reflect/type_info.h"
 #include "conjure/core/reflect/type_registry.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/uuid.h"
+#include "conjure/ecs/component.h"
+#include "conjure/ecs/component_registry.h"
+#include "conjure/ecs/component_type_desc.h"
+#include "conjure/ecs/serialization.h"
 #include "conjure/ecs/system_phase.h"
+#include "conjure/ecs/world.h"
 #include "conjure/engine/application.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/prefab.h"
@@ -51,6 +58,7 @@
 #include <cctype>
 #include <charconv>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <format>
 #include <memory>
@@ -71,11 +79,21 @@ using namespace conjure::testing;
 using namespace bindings_test;
 
 namespace {
+    struct reload_label {
+        std::string text = {};
+    };
+}
+
+CONJURE_REFLECT_STRUCT(reload_label, "test.reload.label", CONJURE_FIELD(text));
+CONJURE_COMPONENT(reload_label, "test.reload.label");
+
+namespace {
 
     constexpr std::string_view FACADE_PROBE = "Conjure.TestScripts.BindingFacadeProbe";
     constexpr std::string_view EXCEPTION_PROBE = "Conjure.TestScripts.BindingExceptionProbe";
     constexpr std::string_view PREDICATE_PROBE = "Conjure.TestScripts.BindingPredicateProbe";
     constexpr std::string_view ASSET_PROBE = "Conjure.TestScripts.BindingAssetRefProbe";
+    constexpr std::string_view ASSET_RELOAD_PROBE = "Conjure.TestScripts.BindingAssetReloadProbe";
     constexpr std::string_view HELPER_PROBE = "Conjure.TestScripts.BindingHelperProbe";
     constexpr std::string_view MIRROR_PROBE = "Conjure.TestScripts.BindingMirrorProbe";
     constexpr std::string_view BIND_PROBE = "Conjure.TestScripts.BindingAssetBindProbe";
@@ -100,6 +118,22 @@ namespace {
     constexpr std::string_view LAMP_PREFAB_PATH = "assets://prefabs/lamp.prefab";
     constexpr std::string_view CLIP_PATH = "assets://audio/tone.wav";
     constexpr std::string_view OTHER_PREFAB_PATH = "assets://prefabs/other.prefab";
+
+    [[nodiscard]] assets::cooked_blob prefab_blob(scene::scene &active, ecs::entity root, assets::asset_id id) {
+        const auto lamp = scene::prefab::build_document(active, root, "lamp");
+        CONJURE_REQUIRE_OK(lamp);
+        core::json::writer writer = {};
+        CONJURE_REQUIRE_OK(scene::scene_serializer::write_prefab(lamp.value(), writer));
+        const std::string text = writer.finish();
+        const auto bytes = std::as_bytes(std::span<const char>(text.data(), text.size()));
+        const assets::cooked_blob_header header = {
+          .type = assets::asset_type_traits<scene::prefab_asset>::id(),
+          .typeVersion = 1,
+          .importerVersion = 1,
+          .id = id,
+        };
+        return assets::make_cooked_blob(header, {}, {bytes.begin(), bytes.end()});
+    }
 
     /// <summary>
     /// managed_app in PLAY mode with a clip asset published under CLIP_PATH.
@@ -555,6 +589,175 @@ TEST_SUITE("bindings/bindings_managed") {
         fixture.step(1);
         CHECK(fixture.field_i64(probe, "Released") == 1);
         CHECK_FALSE(bindings->residency().holds(fixture.clip));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE(
+      "regression - F661 IsLoaded follows the published asset type across reloads [dotnet]" * doctest::timeout(120)
+    ) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        managed_fixture fixture = {};
+        assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(fixture.app().context().assets);
+        const auto loaded = manager.load_blocking(fixture.clip);
+        CONJURE_REQUIRE_OK(loaded);
+        const auto probe = fixture.attach(fixture.create("probe"), ASSET_RELOAD_PROBE, 0);
+        fixture.runtime().flush_pending();
+        const auto check = [&](assets::asset_state state, int clipLoaded, int prefabLoaded) {
+            // Run only the script phase so the asset manager cannot finish a pending reload before the probe.
+            fixture.runtime().run_phase(scripting::script_phase::UPDATE, 0.016f);
+            CHECK(fixture.field_string(probe, "Error") == "none");
+            CHECK(fixture.field_i64(probe, "State") == static_cast<i64>(state));
+            CHECK(fixture.field_i64(probe, "UntypedLoaded") == 1);
+            CHECK(fixture.field_i64(probe, "ClipLoaded") == clipLoaded);
+            CHECK(fixture.field_i64(probe, "PrefabLoaded") == prefabLoaded);
+        };
+        manager.reload(fixture.clip);
+        check(assets::asset_state::RELOADING, 1, 0);
+        manager.flush();
+        check(assets::asset_state::LOADED, 1, 0);
+
+        scene::scene &active = CONJURE_REQUIRE_NOT_NULL(fixture.app().context().scenes).active();
+        auto replacement = std::make_unique<assets::memory_asset_source>();
+        replacement->add(prefab_blob(active, fixture.create("lamp"), fixture.clip), LAMP_PREFAB_PATH);
+        manager.swap_source(std::move(replacement));
+        manager.reload(fixture.clip);
+        manager.flush();
+        check(assets::asset_state::LOADED, 0, 1);
+        manager.reload(fixture.clip);
+        check(assets::asset_state::RELOADING, 0, 1);
+        manager.flush();
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE(
+      "regression - F661 a prefab waits for its module values to be read again [dotnet]" * doctest::timeout(120)
+    ) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        managed_fixture fixture = {};
+        auto &context = fixture.app().context();
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(context.assets);
+        auto &registry = CONJURE_REQUIRE_NOT_NULL(context.components);
+        auto &world = CONJURE_REQUIRE_NOT_NULL(context.world);
+        auto &active = CONJURE_REQUIRE_NOT_NULL(context.scenes).active();
+        const auto descriptor = ecs::describe_component<reload_label>();
+        const auto label = registry.register_described(descriptor);
+        CONJURE_REQUIRE_OK(label);
+        const ecs::entity root = fixture.create("lamp");
+        CONJURE_REQUIRE_OK(world.add<reload_label>(root, {"from the file"}));
+        const auto lamp = test_uuid(4);
+        const auto other = test_uuid(5);
+        const auto original = prefab_blob(active, root, lamp);
+        CONJURE_REQUIRE_OK(active.destroy_now(root));
+        auto owned = std::make_unique<assets::memory_asset_source>();
+        auto &source = *owned;
+        source.add(original, LAMP_PREFAB_PATH);
+        source.add(prefab_blob(active, fixture.create("plain"), other), OTHER_PREFAB_PATH);
+        manager.add_source(std::move(owned));
+        const auto loaded = manager.load_blocking(lamp);
+        CONJURE_REQUIRE_OK(loaded);
+        const auto plain = manager.load_blocking(other);
+        CONJURE_REQUIRE_OK(plain);
+        const u32 version = loaded.value().version();
+
+        const auto attach = [&](std::string_view path) {
+            const auto fields = std::format(R"({{"Path":"{}"}})", path);
+            return fixture.attach(fixture.create("probe"), ASSET_RELOAD_PROBE, 0, fields);
+        };
+        const auto probe = attach(LAMP_PREFAB_PATH);
+        const auto otherProbe = attach(OTHER_PREFAB_PATH);
+        fixture.runtime().flush_pending();
+        auto &api = fixture.runtime().native_api();
+        const auto id = uuid_of(lamp);
+        const auto otherId = uuid_of(other);
+        const auto check = [&](
+          const conjure_uuid &asset,
+          scripting::script_entry_id script,
+          assets::asset_state state,
+          u32 expectedVersion,
+          bool ready
+        ) {
+            conjure_asset_info info = {};
+            CHECK(api.asset_ref_get(&asset, static_cast<uint64_t>(original.header.type), &info) == (ready ? 0 : 1));
+            CHECK(api.asset_state_of(&asset) == static_cast<int32_t>(state));
+            CHECK(info.state == static_cast<uint8_t>(state));
+            CHECK(info.version == expectedVersion);
+            CHECK(fixture.field_string(script, "Error") == "none");
+            CHECK(fixture.field_i64(script, "State") == static_cast<i64>(state));
+            CHECK(fixture.field_i64(script, "Version") == expectedVersion);
+            CHECK(fixture.field_i64(script, "UntypedLoaded") == static_cast<i64>(ready));
+            CHECK(fixture.field_i64(script, "PrefabLoaded") == static_cast<i64>(ready));
+        };
+        const auto checkMessage = [&]() {
+            CHECK(last_error_message().find(lamp.to_string()) != std::string_view::npos);
+            CHECK(last_error_message().find("code module changed") != std::string_view::npos);
+        };
+        const auto refused = [&](assets::asset_state state) {
+            fixture.runtime().run_phase(scripting::script_phase::UPDATE, 0.016f);
+            check(id, probe, state, version, false);
+            const u32 before = world.entity_count();
+            const int32_t unavailable = to_status(bindings_error::ASSET_NOT_LOADED);
+            std::array<uint64_t, 2> roots = {};
+            CHECK(api.prefab_instantiate(&id, 0, nullptr, &roots[0]) == unavailable);
+            checkMessage();
+            CHECK(api.prefab_instantiate_many(&id, 0, 2, roots.data()) == unavailable);
+            checkMessage();
+            CHECK(world.entity_count() == before);
+        };
+
+        // The module releases its non-trivial values before detaching its code. Both assets now reload.
+        manager.reload(other);
+        const std::array<u16, 1> ids = {label.value().value};
+        CHECK(manager.release_component_values(ids, assets::component_release_reason::MODULE_CHANGE) == 1);
+        CONJURE_REQUIRE_OK(registry.detach_ops(label.value()));
+        refused(assets::asset_state::RELOADING);
+        check(otherId, otherProbe, assets::asset_state::RELOADING, plain.value().version(), true);
+        std::array<uint64_t, 2> copies = {};
+        CHECK(api.prefab_instantiate(&otherId, 0, nullptr, &copies[0]) == 0);
+        CHECK(api.prefab_instantiate_many(&otherId, 0, 2, copies.data()) == 2);
+
+        SUBCASE("the code module stays unloaded") {
+            CHECK_FALSE(registry.is_available(label.value()));
+        }
+        SUBCASE("a failed read is retried after the module returns") {
+            source.add(assets::make_cooked_blob(original.header, {}, {std::byte{'{'}}), LAMP_PREFAB_PATH);
+            const auto blockingRefused = [&]() {
+                CHECK(api.asset_load_blocking(&id, static_cast<uint64_t>(original.header.type)) ==
+                  to_status(bindings_error::ASSET_NOT_LOADED));
+                checkMessage();
+                CHECK(api.asset_release(&id) == 0);
+            };
+            SUBCASE("the background read fails first") {
+                manager.flush();
+            }
+            SUBCASE("the blocking read encounters the malformed file") {
+                blockingRefused();
+            }
+            refused(assets::asset_state::FAILED);
+            blockingRefused();
+
+            CONJURE_REQUIRE_OK(registry.rebind_ops(label.value(), descriptor));
+            source.add(original, LAMP_PREFAB_PATH);
+            // The previous read already dropped the component. The module change still retries that asset.
+            CHECK(manager.release_component_values(ids, assets::component_release_reason::MODULE_CHANGE) == 0);
+            refused(assets::asset_state::RELOADING);
+        }
+        manager.flush();
+        fixture.runtime().run_phase(scripting::script_phase::UPDATE, 0.016f);
+        check(id, probe, assets::asset_state::LOADED, version + 1, true);
+        uint64_t spawned = 0;
+        REQUIRE(api.prefab_instantiate(&id, 0, nullptr, &spawned) == 0);
+        const ecs::entity instance = ecs::entity::from_u64(spawned);
+        if (registry.is_available(label.value())) {
+            CHECK(CONJURE_REQUIRE_NOT_NULL(world.get<reload_label>(instance)).text == "from the file");
+        } else {
+            const void *raw = world.get_raw(instance, ecs::component_id{0}, false);
+            const auto &kept = CONJURE_REQUIRE_NOT_NULL(static_cast<const ecs::unresolved_components *>(raw));
+            REQUIRE(kept.entries.size() == 1);
+            CHECK(kept.entries[0].name == "test.reload.label");
+            CHECK(kept.entries[0].json.find("from the file") != std::string::npos);
+        }
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 

@@ -32,6 +32,12 @@ public readonly struct Prefab
 
     public bool IsValid => Asset.IsValid;
 
+    /// <summary>
+    /// True when you can spawn the prefab. During reload you can use the previous version unless a code
+    /// module change removed component values. In that case wait for a successful read. Instantiate and
+    /// InstantiateMany use the version available at the call, so a reload that finishes after this check
+    /// but before the call gives you the new version. Reloading leaves existing instances unchanged.
+    /// </summary>
     public bool IsLoaded => Asset.IsLoaded;
 
     /// <summary>

@@ -50,7 +50,7 @@ public readonly struct Prefab
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="property-isloaded"><td><code class="signature"><span class="k">bool</span> IsLoaded { <span class="k">get</span>; }</code></td><td></td></tr>
+<tr id="property-isloaded"><td><code class="signature"><span class="k">bool</span> IsLoaded { <span class="k">get</span>; }</code></td><td><p>True when you can spawn the prefab. During reload you can use the previous version unless a code module change removed component values. In that case wait for a successful read. Instantiate and <code><a href="Prefab.html#function-instantiatemany">InstantiateMany</a></code> use the version available at the call, so a reload that finishes after this check but before the call gives you the new version. Reloading leaves existing instances unchanged.</p></td></tr>
 <tr id="property-isvalid"><td><code class="signature"><span class="k">bool</span> IsValid { <span class="k">get</span>; }</code></td><td></td></tr>
 </tbody>
 </table>

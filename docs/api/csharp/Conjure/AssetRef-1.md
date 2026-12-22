@@ -34,15 +34,18 @@ Do what it says: call [`Load`](#function-load) early, such as in `OnStart`, and 
 [`IsLoaded`](#property-isloaded) is `true` on a later frame. Keep `LoadBlocking` for the moments when a pause does not
 matter, such as a loading screen.
 
-When an asset that is loaded is imported again in the editor, its references pick up the new version by themselves: once
-it has loaded, [`Version`](#property-version) goes up and the reference keeps working. If it cannot be loaded, the old
-version stays. Copies already made from a prefab do not change; the next
-[`Prefab.Instantiate`](Prefab.md#function-instantiate) uses the new one.
+When the editor imports a loaded asset again, its references pick up the new version automatically.
+[`Version`](#property-version) goes up when the new version is ready. You can keep using the previous
+version in the meantime, even if the import fails. [`Prefab.Instantiate`](Prefab.md#function-instantiate)
+uses the version available when you call it. Existing copies stay as they are.
+
+If a code module change removes component values from the loaded prefab, `IsLoaded` returns `false` until
+the engine reads the prefab again successfully. If that read fails, `State` reports `Failed`.
 
 Importing an asset as another kind of asset, such as a model imported again as a collision mesh, keeps its UUID but
-changes what it is. An `AssetRef<T>` of the old kind then throws a `ConjureNativeException` (`AssetTypeMismatch`) from
-`State`, `IsLoaded`, `Version`, `Load` and `LoadBlocking`; use an `AssetRef<T>` of the new kind instead. If your
-scripts held the asset with `Load`, it loads again as the new kind without another call.
+changes what it is. An `AssetRef<T>` of the old kind now returns `false` from `IsLoaded`. Its `State`, `Version`,
+`Load` and `LoadBlocking` throw a `ConjureNativeException` (`AssetTypeMismatch`). Use an `AssetRef<T>` of the
+new kind instead. If your scripts held the asset with `Load`, it loads again as the new kind automatically.
 <!-- doc-content:notes:end -->
 
 ## Constructors
@@ -72,13 +75,13 @@ scripts held the asset with `Load`, it loads again as the new kind without anoth
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
 <tr id="property-isbound"><td><code class="signature"><span class="k">bool</span> IsBound { <span class="k">get</span>; }</code></td><td><p>True once native bound the slot (the reference came out of a component).</p></td></tr>
-<tr id="property-isloaded"><td><code class="signature"><span class="k">bool</span> IsLoaded { <span class="k">get</span>; }</code></td><td><p>True when the slot is LOADED; <code>false</code> for a <code>null</code> id or an asset no source knows. Like <code><a href="AssetRef-1.html#property-state">State</a></code> and <code><a href="AssetRef-1.html#property-version">Version</a></code> it throws <code><a href="../Conjure.Interop/ConjureNativeException.html">ConjureNativeException</a></code> (AssetTypeMismatch) when the id names an asset of another type than T, and <code><a href="https://learn.microsoft.com/dotnet/api/system.notsupportedexception">NotSupportedException</a></code> when no asset manager runs (every call goes through ThrowIfFailed; the dead-entity exemption of the entity predicates, finders and identity getters does not apply here).</p></td></tr>
+<tr id="property-isloaded"><td><code class="signature"><span class="k">bool</span> IsLoaded { <span class="k">get</span>; }</code></td><td><p>True while a matching asset is loaded or its complete previous version remains available during reload. Returns <code>false</code> for a <code>null</code> id, an unknown asset, a different type or an asset waiting for a fresh copy after a code module removed component values. Throws <code><a href="https://learn.microsoft.com/dotnet/api/system.notsupportedexception">NotSupportedException</a></code> without an asset manager.</p></td></tr>
 <tr id="property-isnull"><td><code class="signature"><span class="k">bool</span> IsNull { <span class="k">get</span>; }</code></td><td></td></tr>
 <tr id="property-isvalid"><td><code class="signature"><span class="k">bool</span> IsValid { <span class="k">get</span>; }</code></td><td><p>True for a non-<code>null</code> id.</p></td></tr>
 <tr id="property-path"><td><code class="signature"><span class="k">string</span> Path { <span class="k">get</span>; }</code></td><td><p>The asset path; "" when no source knows the id. Throws <code><a href="https://learn.microsoft.com/dotnet/api/system.notsupportedexception">NotSupportedException</a></code> where there is no asset database: a cooked or exported project has no path table and <code>asset_path_of</code> answers NOT_SUPPORTED. Use it for editor tooling and logging, not for gameplay logic that must run in a shipped build.</p></td></tr>
-<tr id="property-state"><td><code class="signature"><a href="AssetState.html">AssetState</a> State { <span class="k">get</span>; }</code></td><td><p>The slot state; Unloaded for a <code>null</code> id or an unknown asset; throws like <code><a href="AssetRef-1.html#property-isloaded">IsLoaded</a></code> on a type mismatch or without an asset manager.</p></td></tr>
+<tr id="property-state"><td><code class="signature"><a href="AssetState.html">AssetState</a> State { <span class="k">get</span>; }</code></td><td><p>The slot state, or Unloaded for a <code>null</code> or unknown id. Failed also covers a failed reload when a code module change left the previous version incomplete. Throws <code><a href="../Conjure.Interop/ConjureNativeException.html">ConjureNativeException</a></code> on a type mismatch and <code><a href="https://learn.microsoft.com/dotnet/api/system.notsupportedexception">NotSupportedException</a></code> without an asset manager.</p></td></tr>
 <tr id="property-typeid"><td><code class="signature"><span class="k">static</span> <span class="k">ulong</span> TypeId { <span class="k">get</span>; }</code></td><td><p>The native asset type id of T (0 for an untyped reference).</p></td></tr>
-<tr id="property-version"><td><code class="signature"><span class="k">uint</span> Version { <span class="k">get</span>; }</code></td><td><p>The slot's reload counter; 0 for a <code>null</code> id or an asset no source knows. Throws like <code><a href="AssetRef-1.html#property-isloaded">IsLoaded</a></code> on a type mismatch or without an asset manager.</p></td></tr>
+<tr id="property-version"><td><code class="signature"><span class="k">uint</span> Version { <span class="k">get</span>; }</code></td><td><p>The slot's reload counter, or 0 for a <code>null</code> or unknown id. Throws like <code><a href="AssetRef-1.html#property-state">State</a></code> on a type mismatch or without an asset manager.</p></td></tr>
 </tbody>
 </table>
 

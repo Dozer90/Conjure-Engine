@@ -15,7 +15,7 @@
 #include <span>
 #include <vector>
 
-// prefab_* (docs/design/15_bindings.md 2.3, 3.3, B7): instantiation of LOADED conjure.scene.prefab assets
+// prefab_* (docs/design/15_bindings.md 2.3, 3.3, B7): instantiation of published conjure.scene.prefab assets
 // through scene::prefab while the world is unlocked and through command_buffer::instantiate while a query
 // scope holds it (the root id is real at once, components appear at the flush, scene.apply_hierarchy_changes
 // links the parent the same frame).
@@ -38,7 +38,7 @@ namespace {
     };
 
     /// <summary>
-    /// The LOADED prefab behind a uuid; records INVALID_ARGUMENT, NOT_SUPPORTED, ASSET_TYPE_MISMATCH,
+    /// The published prefab behind a uuid. Records INVALID_ARGUMENT, NOT_SUPPORTED, ASSET_TYPE_MISMATCH,
     /// ASSET_NOT_LOADED or PREFAB_INVALID.
     /// </summary>
     [[nodiscard]] bool resolve_prefab(
@@ -73,11 +73,12 @@ namespace {
             status = fail_entry(id, bindings_error::ASSET_TYPE_MISMATCH, "not a conjure.scene.prefab asset");
             return false;
         }
-        if (out.slot == nullptr || out.slot->state.load(std::memory_order_acquire) != assets::asset_state::LOADED) {
-            status = fail_entry(id, bindings_error::ASSET_NOT_LOADED, "prefab is not resident");
+        status = check_asset_payload(id, out.slot);
+        if (status < 0) {
             return false;
         }
-        out.asset = static_cast<const scene::prefab_asset *>(out.slot->object.load(std::memory_order_acquire));
+        // An ordinary reload keeps the old archive intact. A deferred spawn keeps the archive read here.
+        out.asset = assets::asset_ref<scene::prefab_asset>(out.id, out.slot).get();
         if (out.asset == nullptr) {
             status = fail_entry(id, bindings_error::ASSET_NOT_LOADED, "prefab is not resident");
             return false;

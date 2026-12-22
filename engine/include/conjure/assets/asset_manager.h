@@ -336,7 +336,8 @@ namespace conjure::assets {
             /// SHUTDOWN release the engine calls shutdown() before any update() or load_blocking(), and shutdown()
             /// drops that queue entry with every other in-flight load. For MODULE_CHANGE, a LOADED asset that held some
             /// is reloaded, so it decodes again once the module is back (or keeps the data unresolved when it is not),
-            /// and logs one WARN; until that reload publishes, the published payload lacks those components. A
+            /// and logs one WARN. The slot marks the stripped payload with componentValuesStripped until the manager
+            /// replaces or withdraws it. A failed reload keeps the mark along with the incomplete payload. A
             /// RELOADING asset whose job has not run decodes again anyway. For SHUTDOWN, a LOADED asset keeps the
             /// payload without them, and one DEBUG line counts the assets. A pointer to a payload stays valid; a
             /// pointer into the archive it held does not. Returns the assets that held such values; 0 after shutdown().

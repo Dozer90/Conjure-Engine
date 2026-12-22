@@ -14,7 +14,7 @@
 #include <string>
 
 // scene_* and prefab_* (docs/design/15_bindings.md 10): deferred scene loads, additive loads, the path and
-// root protocols, and prefab instantiation of LOADED assets with its failure paths.
+// root protocols, and prefab instantiation of resident assets with its failure paths.
 
 using namespace conjure;
 using namespace conjure::bindings;
@@ -254,7 +254,7 @@ TEST_SUITE("bindings/prefab_scene_bindings") {
         CHECK(api.scene_structure_version() >= 1);
     }
 
-    TEST_CASE("prefab - instantiate requires a LOADED prefab") {
+    TEST_CASE("prefab - instantiate requires a resident prefab") {
         prefab_fixture fixture = {};
         conjure_native_api &api = fixture.base.api();
         const conjure_uuid spare = uuid_of(fixture.unloaded);
@@ -274,6 +274,31 @@ TEST_SUITE("bindings/prefab_scene_bindings") {
         std::array<uint64_t, 2> roots = {};
         CHECK(api.prefab_instantiate_many(&unknown, 0, 2, roots.data()) == to_status(bindings_error::ASSET_NOT_LOADED));
         CHECK(fixture.base.assets.stats().slots == slotsBefore);
+    }
+
+    TEST_CASE("regression - F661 single and batch spawns use the published prefab during reload") {
+        prefab_fixture fixture = {};
+        bare_fixture &base = fixture.base;
+        const conjure_uuid prefab = uuid_of(fixture.prefab);
+        // The replacement lamp has no bulb. Until publication both entry points must still copy the bulb.
+        const ecs::entity lamp = base.create("replacement");
+        CHECK(base.publish_prefab(lamp, "lamp", 1, "assets://prefabs/lamp.prefab.json") == fixture.prefab);
+        base.assets.reload(fixture.prefab);
+        CHECK(base.assets.state_of(fixture.prefab) == assets::asset_state::RELOADING);
+        std::array<uint64_t, 3> roots = {};
+        CHECK(base.api().prefab_instantiate(&prefab, 0, nullptr, &roots[0]) == 0);
+        CHECK(base.api().prefab_instantiate_many(&prefab, 0, 2, &roots[1]) == 2);
+
+        base.assets.flush();
+        CHECK(base.assets.state_of(fixture.prefab) == assets::asset_state::LOADED);
+        uint64_t latest = 0;
+        REQUIRE(base.api().prefab_instantiate(&prefab, 0, nullptr, &latest) == 0);
+        CHECK(base.active().tree().children_of(marshal::to_entity(latest)).empty());
+        for (const uint64_t root : roots) {
+            CAPTURE(root);
+            REQUIRE(root != 0);
+            CHECK(base.active().tree().children_of(marshal::to_entity(root)).size() == 1);
+        }
     }
 
     TEST_CASE("regression - code sweep F591 an invalid prefab root pose creates or queues nothing") {

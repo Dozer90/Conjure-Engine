@@ -16,6 +16,7 @@ TEST_SUITE("assets/asset_slot") {
         CHECK(slot.object.load() == nullptr);
         CHECK(slot.version.load() == 0);
         CHECK(slot.state.load() == asset_state::UNLOADED);
+        CHECK_FALSE(slot.componentValuesStripped.load());
         CHECK(slot.strongRefs.load() == 0);
         CHECK(slot.type.load() == asset_type_id::INVALID);
         CHECK(slot.id.is_null());
@@ -25,6 +26,7 @@ TEST_SUITE("assets/asset_slot") {
     TEST_CASE("asset_slot - every shared field is an atomic and the struct is not copyable") {
         static_assert(std::is_same_v<decltype(asset_slot::object), std::atomic<void *>>);
         static_assert(std::is_same_v<decltype(asset_slot::state), std::atomic<asset_state>>);
+        static_assert(std::is_same_v<decltype(asset_slot::componentValuesStripped), std::atomic<bool>>);
         static_assert(std::is_same_v<decltype(asset_slot::type), std::atomic<asset_type_id>>);
         static_assert(!std::is_copy_constructible_v<asset_slot>);
         CHECK(std::atomic<asset_state>::is_always_lock_free);
