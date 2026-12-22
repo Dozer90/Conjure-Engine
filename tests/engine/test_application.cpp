@@ -638,6 +638,22 @@ namespace {
     };
 
     /*-----------------------------------------------------------------------*/
+    // A static module that registers nothing: something to load.
+
+    modules::module_entry_status plain_module_entry(modules::module_context &context) {
+        CONJURE_UNUSED(context);
+        return modules::module_entry_status::OK;
+    }
+
+    [[nodiscard]] modules::static_module_desc plain_module_desc() {
+        modules::static_module_desc desc = {};
+        desc.identifier = "test.plain_module";
+        desc.manifestJson = R"({"schema": 1, "name": "test.plain_module", "version": "1.0.0", "engine": "*"})";
+        desc.entry = &modules::detail::entry_thunk<&plain_module_entry>;
+        return desc;
+    }
+
+    /*-----------------------------------------------------------------------*/
     // A static module that posts a task to core's main-thread queue as it deactivates.
 
     /// <summary>
@@ -1883,6 +1899,37 @@ TEST_SUITE("engine/application") {
         app.shutdown();
         expected.push_back("of_module.destroyed");
         CHECK(log == expected);
+    }
+
+    TEST_CASE("application - its module manager refuses a load inside a frame and loads between frames") {
+        // The descriptor must outlive the manager (module_manager.h), so it is declared first.
+        const modules::static_module_desc moduleDesc = plain_module_desc();
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        modules::module_manager &manager = CONJURE_REQUIRE_NOT_NULL(app.context().modules);
+        const core::result<modules::module_id> added = manager.add_static_module(moduleDesc);
+        CONJURE_REQUIRE_OK(added);
+
+        // The manager asks the application that owns it (module_manager_desc::isInsideFrame with the application
+        // as its user pointer, code sweep F632). A main-thread task runs inside the frame (frame step 4).
+        bool ran = false;
+        core::result<void> loadedInFrame = {};
+        const expect_assert asserts;
+        app.post_to_main_thread([&]() {
+            ran = true;
+            loadedInFrame = manager.load(added.value());
+        });
+        CONJURE_REQUIRE_OK(app.step_frame());
+        REQUIRE(ran);
+        CHECK(asserts.count() == testing::expected_asserts(1));
+        CONJURE_CHECK_ERROR(loadedInFrame, core::error_code::INVALID_STATE);
+        CHECK(manager.registry().state(added.value()) != modules::module_state::LOADED);
+
+        // Between frames the same call loads the module.
+        CONJURE_CHECK_OK(manager.load(added.value()));
+        CHECK(asserts.count() == testing::expected_asserts(1));
+        CHECK(manager.registry().state(added.value()) == modules::module_state::LOADED);
+        app.shutdown();
     }
 
     TEST_CASE("regression - code sweep F582 a task left in core's main-thread queue does not run in the next "

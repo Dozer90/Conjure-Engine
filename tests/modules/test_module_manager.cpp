@@ -42,6 +42,7 @@ TEST_SUITE("modules/module_manager") {
         CHECK(desc.shadowCopyDirectory.empty());
         CHECK(desc.defaultUnloadPolicy == unload_policy::REFUSE_IF_IN_USE);
         CHECK(desc.isInsideFrame == nullptr);
+        CHECK(desc.insideFrameUser == nullptr);
     }
 
     TEST_CASE("module_manager - an empty manager has nothing registered, loaded or pending") {

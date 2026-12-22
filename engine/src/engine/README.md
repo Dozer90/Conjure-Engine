@@ -359,10 +359,8 @@ Everything the engine itself does happens on the main thread: the event pump, th
 layer callbacks, `render_frame`, the swapchain resize. The scheduler fans PARALLEL systems out over
 `core::jobs`; the main thread executes jobs while it waits for a phase (D2). `post_to_main_thread()` is the
 one thread-safe entry point: tasks run at frame step 4, a task posted during the drain waits for the next
-frame. The module manager refuses loads inside a frame through its `isInsideFrame` hook; the hook carries no
-user data, so `modules_subsystem` keeps a mutex-guarded process-wide list of the applications whose modules
-subsystem is running and answers "inside a frame" when any of them is (two applications in one process never
-silence each other).
+frame. The module manager refuses loads inside a frame through its `isInsideFrame` hook; `modules_subsystem` gives
+the hook its application as the user pointer, so the manager asks the engine that owns it.
 
 `frame_memory::reset()` asserts (and refuses) when the frame loop has marked a scheduler phase in flight
 (`set_phase_in_flight`, D6).

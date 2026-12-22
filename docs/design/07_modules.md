@@ -722,7 +722,9 @@ struct module_manager_desc {
     bool keepBinariesResident = false;                      // debug aid: never dlclose
     std::filesystem::path shadowCopyDirectory = {};
     unload_policy defaultUnloadPolicy = unload_policy::REFUSE_IF_IN_USE;
-    bool (*isInsideFrame)() = nullptr;                      // engine loop hook; null = always outside
+    bool (*isInsideFrame)(void *user) = nullptr;            // engine loop hook; null = always outside
+    void *insideFrameUser = nullptr;                        // handed to isInsideFrame; each manager asks its own
+                                                            // host (amended 2026-12-23, code sweep F632)
 };
 
 class CONJURE_API module_manager {
@@ -916,8 +918,8 @@ umbrella lives in `cmake/ConjureSharedLibrary.cmake`.
 ## 6. Threading and ownership
 
 **Threading.** Every `module_manager` mutator and every consumer callback runs on the main thread with
-no jobs in flight (`CONJURE_ASSERT(core::jobs::is_main_thread())` and `CONJURE_ASSERT(!desc.isInsideFrame())`
-when the hook is set). `apply_pending()` costs one `mHasPending.load(std::memory_order_relaxed)` when
+no jobs in flight (`CONJURE_ASSERT(core::jobs::is_main_thread())` and
+`CONJURE_ASSERT(!desc.isInsideFrame(desc.insideFrameUser))` when the hook is set). `apply_pending()` costs one `mHasPending.load(std::memory_order_relaxed)` when
 idle. `request_*` is main-thread only (the editor's command executor). `module_registry` and
 `service_table` are read-only between sync points and may be read from job threads. `dlopen` runs
 module static initialisers and is never put on a job. Module systems run wherever the ECS scheduler
@@ -1030,7 +1032,8 @@ consumers; `provide_service` for `engine::engine_context`, `engine::application`
 `add_static_module` for built-ins; `discover(<engine>/plugins)` when `engine_plugins`, `discover` for
 each `search_paths` entry, `add_manifest(<project>/module.json)`; `load_all()`. `apply_pending()` between frames,
 called by `application::run_frame` before the frame opens with the component registry held (3.6), and
-`isInsideFrame` wired (amended 2026-12-11, code sweep A14-1, A14-3). Under the runtime-loading gate, which is
+`isInsideFrame` wired with the application as its user pointer (amended 2026-12-11, code sweep A14-1, A14-3;
+amended 2026-12-23, code sweep F632). Under the runtime-loading gate, which is
 enforced in Distribution builds (`docs/CONVENTIONS.md` section 9), the modules subsystem adds only the project's own
 manifests (`<project>/module.json` and the modules under the project's search paths): it discovers no engine plugins
 beside the executable and, without a project, no configured search paths, and says so in one `INFO` line when it

@@ -349,7 +349,8 @@ platform, or `FAULTED` (with its error).
 
 <!-- doc-content:threading:start -->
 Every `module_manager` mutator and every consumer callback runs on the main thread with no jobs in flight:
-`CONJURE_ASSERT(core::jobs::is_main_thread())` and, when `isInsideFrame` is set, `CONJURE_ASSERT(!isInsideFrame())`;
+`CONJURE_ASSERT(core::jobs::is_main_thread())` and, when `isInsideFrame` is set,
+`CONJURE_ASSERT(!isInsideFrame(insideFrameUser))`;
 a violated precondition returns `core::error_code::INVALID_STATE` (or returns early for the `void` operations,
 keeping the request queue). `request_*` is main thread only and drops a request made elsewhere. `apply_pending()`
 costs one `mHasPending.load(std::memory_order_relaxed)` when idle; requests made while applying wait for the next

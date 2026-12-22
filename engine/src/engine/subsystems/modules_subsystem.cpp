@@ -21,7 +21,6 @@
 #include <algorithm>
 #include <format>
 #include <functional>
-#include <mutex>
 #include <span>
 #include <system_error>
 #include <utility>
@@ -32,36 +31,14 @@ using namespace conjure::engine;
 
 namespace {
 
-    // The module_manager_desc::isInsideFrame hook carries no user data, so the applications of this process
-    // register here for as long as their modules subsystem runs. The hook answers for all of them: a load is
-    // refused while any registered application is inside a frame, and one application's shutdown never
-    // silences another's answer (two applications in one process: tests, an editor hosting a runtime).
-    std::mutex sInsideFrameOwnersMutex = {};
-    std::vector<const application *> sInsideFrameOwners = {};
-
-    void register_inside_frame_owner(const application *owner) {
-        if (owner == nullptr) {
-            return;
-        }
-        const std::scoped_lock lock(sInsideFrameOwnersMutex);
-        if (std::find(sInsideFrameOwners.begin(), sInsideFrameOwners.end(), owner) == sInsideFrameOwners.end()) {
-            sInsideFrameOwners.push_back(owner);
-        }
-    }
-
-    void unregister_inside_frame_owner(const application *owner) {
-        const std::scoped_lock lock(sInsideFrameOwnersMutex);
-        std::erase(sInsideFrameOwners, owner);
-    }
-
     /// <summary>
-    /// The module_manager_desc::isInsideFrame hook: module loading is refused while a frame runs (R19).
+    /// The module_manager_desc::isInsideFrame hook: module loading is refused while a frame of the application
+    /// that owns the manager runs (R19). 'user' is that application, so each engine of a process answers for
+    /// itself (code sweep F632).
     /// </summary>
-    [[nodiscard]] bool is_inside_frame() {
-        const std::scoped_lock lock(sInsideFrameOwnersMutex);
-        return std::any_of(sInsideFrameOwners.begin(), sInsideFrameOwners.end(), [](const application *owner) {
-            return owner->is_inside_frame();
-        });
+    [[nodiscard]] bool is_inside_frame(void *user) {
+        const application *owner = static_cast<const application *>(user);
+        return owner != nullptr && owner->is_inside_frame();
     }
 
     /// <summary>
@@ -123,7 +100,7 @@ core::result<void> modules_subsystem::startup(engine_context &context) {
     }
     desc.allowSharedLibraries = !config.headless || context.project != nullptr;
     desc.isInsideFrame = &is_inside_frame;
-    register_inside_frame_owner(context.app);
+    desc.insideFrameUser = context.app;
     mServices->modules = std::make_unique<modules::module_manager>(desc, mServices->events);
     modules::module_manager &manager = *mServices->modules;
 
@@ -335,7 +312,6 @@ void modules_subsystem::shutdown(engine_context &context) {
     mServices->scriptingConsumer.reset();
     mServices->assetsConsumer.reset();
     mServices->ecsConsumer.reset();
-    unregister_inside_frame_owner(context.app);
     mRequired.clear();
 }
 

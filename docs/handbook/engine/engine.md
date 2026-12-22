@@ -377,8 +377,8 @@ is queued, the extraction keeps its camera list as a member and sorts it without
 asset watcher is opt-in (`engine/src/engine/README.md` "Allocation-free frames"). Separately, the asset manager keeps
 its finalise list in order without a sort, so frames that wait on a dependency allocate nothing either.
 `post_to_main_thread()` is the one thread-safe entry: tasks run at frame step 4, a task posted during the drain waits a
-frame. `modules_subsystem` keeps a mutex-guarded process-wide list of the applications whose modules are running to
-answer "inside a frame" for the module manager's refusal hook. No render thread exists in v1.
+frame. `modules_subsystem` gives the module manager's refusal hook its application as the user pointer, so the manager
+asks the engine that owns it whether a frame is running. No render thread exists in v1.
 <!-- doc-content:threading:end -->
 
 ## Extension Points

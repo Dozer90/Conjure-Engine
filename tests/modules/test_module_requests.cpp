@@ -26,8 +26,16 @@ using namespace conjure::modules::testing;
 namespace {
     bool sInsideFrame = false;
 
-    bool inside_frame() {
+    bool inside_frame(void *user) {
+        CONJURE_UNUSED(user);
         return sInsideFrame;
+    }
+
+    /// <summary>
+    /// The frame hook of a host that keeps its "inside a frame" answer in a bool of its own: 'user' is that bool.
+    /// </summary>
+    bool inside_frame_of(void *user) {
+        return *static_cast<const bool *>(user);
     }
 
     struct request_fixture {
@@ -113,6 +121,44 @@ TEST_SUITE("modules/module_requests") {
         host.manager.apply_pending();
         CHECK(host.manager.pending_count() == 0);
         CHECK(host.manager.registry().state(id) == module_state::LOADED);
+    }
+
+    TEST_CASE("regression - code sweep F632 each manager asks the frame hook with its own user pointer, so one "
+              "host's frame does not block another host's load") {
+        // Two hosts in one process, as two engines would be. Each manager is given its own host's answer.
+        bool firstInsideFrame = false;
+        bool secondInsideFrame = false;
+        module_manager_desc firstDesc = static_host::make_desc();
+        firstDesc.isInsideFrame = &inside_frame_of;
+        firstDesc.insideFrameUser = &firstInsideFrame;
+        module_manager_desc secondDesc = static_host::make_desc();
+        secondDesc.isInsideFrame = &inside_frame_of;
+        secondDesc.insideFrameUser = &secondInsideFrame;
+        static_module_source alpha("alpha", manifest_json("alpha"), REGISTERING_ENTRY);
+        static_host first(firstDesc);
+        static_host second(secondDesc);
+        const module_id inFirst = first.manager.add_static_module(alpha.desc()).value();
+        const module_id inSecond = second.manager.add_static_module(alpha.desc()).value();
+
+        // The first host is inside a frame: its own manager refuses, the second host's manager loads.
+        firstInsideFrame = true;
+        CONJURE_CHECK_ASSERTS(CONJURE_CHECK_ERROR(first.manager.load(inFirst), error_code::INVALID_STATE));
+        CHECK(first.manager.registry().state(inFirst) == module_state::DISCOVERED);
+        {
+            const conjure::testing::expect_assert asserts;
+            CONJURE_CHECK_OK(second.manager.load(inSecond));
+            CHECK(asserts.count() == 0);
+        }
+        CHECK(second.manager.registry().state(inSecond) == module_state::LOADED);
+
+        // And the other way round.
+        firstInsideFrame = false;
+        secondInsideFrame = true;
+        CONJURE_CHECK_OK(first.manager.load(inFirst));
+        CHECK(first.manager.registry().state(inFirst) == module_state::LOADED);
+        CONJURE_CHECK_ASSERTS(CONJURE_CHECK_ERROR(second.manager.unload(inSecond), error_code::INVALID_STATE));
+        CHECK(second.manager.registry().state(inSecond) == module_state::LOADED);
+        secondInsideFrame = false;   // the managers unload their modules as they go, outside any frame
     }
 
     TEST_CASE("module_manager - a request made off the main thread asserts and is dropped") {

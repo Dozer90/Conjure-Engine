@@ -93,7 +93,7 @@ Types, fields, and state are described in the reference sections below.
 | `shadowCopyBinaries`, `shadowCopyDirectory` | `false` | copy each binary before opening it so a rebuild can overwrite the original (the editor on Windows) |
 | `keepBinariesResident` | `false` | debug aid: never close a binary |
 | `defaultUnloadPolicy` | `REFUSE_IF_IN_USE` | what `unload(id)` without a policy uses |
-| `isInsideFrame` | `nullptr` | engine hook; when set, mutators assert it returns false |
+| `isInsideFrame`, `insideFrameUser` | `nullptr` | engine hook, called with `insideFrameUser`; when set, mutators assert it returns false |
 
 Before anything is loaded, add consumers (`add_consumer()`, applied in add order) and services
 (`provide_service()`); both assert once a module is `LOADED`.

@@ -61,7 +61,10 @@ namespace conjure::modules {
         // root.
         std::filesystem::path shadowCopyDirectory = {};
         unload_policy defaultUnloadPolicy = unload_policy::REFUSE_IF_IN_USE;
-        bool (*isInsideFrame)() = nullptr;                      // engine loop hook; null = always outside
+        // The engine loop's hook: whether a frame of the loop that owns this manager is running. It is called with
+        // insideFrameUser, so each manager asks its own host; null = always outside.
+        bool (*isInsideFrame)(void *user) = nullptr;
+        void *insideFrameUser = nullptr;                        // handed to isInsideFrame as it is; not owned
     };
 
     class CONJURE_API module_manager {

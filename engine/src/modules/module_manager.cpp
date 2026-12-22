@@ -962,7 +962,7 @@ result<void> module_manager::export_layout(
 bool module_manager::check_sync_point(const char *operation) const {
     const bool mainThread = jobs::is_main_thread();
     CONJURE_ASSERT(mainThread, "module_manager::{} must run on the main thread", operation);
-    const bool insideFrame = mDesc.isInsideFrame != nullptr && mDesc.isInsideFrame();
+    const bool insideFrame = mDesc.isInsideFrame != nullptr && mDesc.isInsideFrame(mDesc.insideFrameUser);
     CONJURE_ASSERT(!insideFrame, "module_manager::{} must run outside a frame", operation);
     return mainThread && !insideFrame;
 }

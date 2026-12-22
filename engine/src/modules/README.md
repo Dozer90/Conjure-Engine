@@ -205,7 +205,7 @@ their manifests in the source tree.
 
 Every `module_manager` mutator and every consumer callback runs on the main thread with no jobs in
 flight: `CONJURE_ASSERT(core::jobs::is_main_thread())` and, when the hook is set,
-`CONJURE_ASSERT(!desc.isInsideFrame())`; a violated precondition returns
+`CONJURE_ASSERT(!desc.isInsideFrame(desc.insideFrameUser))`; a violated precondition returns
 `core::error_code::INVALID_STATE` (or returns early for the `void` operations). `request_*` is main
 thread only. `module_registry` and `service_table` are immutable between sync points and may be read
 from job threads. `dlopen` runs module static initialisers on the main thread.
