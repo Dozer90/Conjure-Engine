@@ -869,6 +869,141 @@ TEST_SUITE("physics/collision_mesh_asset") {
         CONJURE_CHECK_OK(fixture.physics.validate());
     }
 
+    TEST_CASE("regression - code sweep F412 a mesh body made dynamic or no longer dynamic gets its new shape") {
+        core::jobs::job_system jobs = {};
+        // A plate one unit wide, two units to the side of the entity: only the mesh_collider is there.
+        const std::array<math::vec3, 4> positions = {
+            math::vec3(2.0f, 0.0f, -1.0f),
+            math::vec3(4.0f, 0.0f, -1.0f),
+            math::vec3(4.0f, 0.0f, 1.0f),
+            math::vec3(2.0f, 0.0f, 1.0f),
+        };
+        // Counter-clockwise seen from above, so a ray from above meets the front face.
+        const std::array<u32, 6> indices = {0, 2, 1, 0, 3, 2};
+        const core::result<physics::collision_mesh_asset> geometry = physics::collision_mesh_asset::from_geometry(
+          positions,
+          indices
+        );
+        CONJURE_REQUIRE_OK(geometry);
+        const loaded_mesh loaded(geometry.value());
+        physics::physics_settings settings = test_settings();
+        settings.allowSleeping = false;
+        physics_fixture fixture(jobs, settings);
+        const ecs::entity prop = fixture.create_at(math::vec3(0.0f, 5.0f, 0.0f));
+        physics::mesh_collider plate = {};
+        plate.mesh = loaded.ref();
+        const auto plate_hit = [&] {
+            math::ray ray = {};
+            ray.origin = math::vec3(3.0f, 20.0f, 0.0f);
+            ray.direction = math::vec3(0.0f, -1.0f, 0.0f);
+            const std::optional<physics::raycast_hit> hit = fixture.physics.raycast(ray, 100.0f);
+            return hit.has_value() && hit->entity == prop;
+        };
+        const auto ball_hit = [&] {
+            math::ray ray = {};
+            ray.origin = math::vec3(0.0f, 20.0f, 0.0f);
+            ray.direction = math::vec3(0.0f, -1.0f, 0.0f);
+            const std::optional<physics::raycast_hit> hit = fixture.physics.raycast(ray, 100.0f);
+            return hit.has_value() && hit->entity == prop;
+        };
+        const auto set_motion = [&](physics::motion_type motion) {
+            physics::rigid_body *body = fixture.world.get<physics::rigid_body>(prop);
+            REQUIRE(body != nullptr);
+            body->motionType = motion;
+        };
+        testing::log_capture logs = {};
+
+        SUBCASE("a kinematic body of a mesh and a sphere made dynamic drops the mesh and falls") {
+            physics::rigid_body body = {};
+            body.motionType = physics::motion_type::KINEMATIC;
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(prop, body));
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::mesh_collider>(prop, plate));
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::sphere_collider>(prop));
+            fixture.run_steps(2);
+            REQUIRE(plate_hit());
+            REQUIRE(ball_hit());
+            REQUIRE(warnings_with(logs, "UNSUPPORTED_SHAPE_FOR_MOTION") == 0);
+            set_motion(physics::motion_type::DYNAMIC);
+            fixture.run_step();
+            CHECK(fixture.physics.has_body(prop));
+            CHECK_FALSE(plate_hit());
+            CHECK(ball_hit());
+            fixture.run_steps(30);
+            CHECK(fixture.position_of(prop).y < 4.5f);
+            CHECK(warnings_with(logs, "UNSUPPORTED_SHAPE_FOR_MOTION") == 1);
+            CHECK(fixture.physics.stats().bodiesWithoutShape == 0);
+        }
+        SUBCASE("a kinematic body of a mesh alone made dynamic has no body until it is kinematic again") {
+            physics::rigid_body body = {};
+            body.motionType = physics::motion_type::KINEMATIC;
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(prop, body));
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::mesh_collider>(prop, plate));
+            fixture.run_steps(2);
+            REQUIRE(plate_hit());
+            set_motion(physics::motion_type::DYNAMIC);
+            fixture.run_steps(5);
+            CHECK_FALSE(fixture.physics.has_body(prop));
+            CHECK_FALSE(plate_hit());
+            CHECK(fixture.physics.stats().bodiesWithoutShape == 1);
+            CHECK(warnings_with(logs, "UNSUPPORTED_SHAPE_FOR_MOTION") == 1);
+            set_motion(physics::motion_type::KINEMATIC);
+            fixture.run_step();
+            CHECK(fixture.physics.has_body(prop));
+            CHECK(plate_hit());
+            CHECK(fixture.physics.stats().bodiesWithoutShape == 0);
+        }
+        SUBCASE("a dynamic body of a mesh and a sphere made static gets the mesh") {
+            physics::rigid_body body = {};
+            body.gravityFactor = 0.0f;
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(prop, body));
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::mesh_collider>(prop, plate));
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::sphere_collider>(prop));
+            fixture.run_steps(2);
+            REQUIRE_FALSE(plate_hit());
+            REQUIRE(ball_hit());
+            REQUIRE(warnings_with(logs, "UNSUPPORTED_SHAPE_FOR_MOTION") == 1);
+            set_motion(physics::motion_type::STATIC);
+            fixture.run_step();
+            CHECK(fixture.physics.has_body(prop));
+            CHECK(plate_hit());
+            CHECK(ball_hit());
+            CHECK(warnings_with(logs, "UNSUPPORTED_SHAPE_FOR_MOTION") == 1);
+        }
+        SUBCASE("a dynamic body of a mesh and a sphere made kinematic gets the mesh") {
+            physics::rigid_body body = {};
+            body.gravityFactor = 0.0f;
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(prop, body));
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::mesh_collider>(prop, plate));
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::sphere_collider>(prop));
+            fixture.run_steps(2);
+            REQUIRE_FALSE(plate_hit());
+            set_motion(physics::motion_type::KINEMATIC);
+            fixture.run_step();
+            CHECK(plate_hit());
+            CHECK(ball_hit());
+        }
+        SUBCASE("a kinematic body made dynamic while a collider waits for its asset is built once it is loaded") {
+            physics::rigid_body body = {};
+            body.motionType = physics::motion_type::KINEMATIC;
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(prop, body));
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::mesh_collider>(prop, plate));
+            fixture.run_steps(2);
+            REQUIRE(plate_hit());
+            physics::convex_collider convex = {};
+            convex.mesh = assets::asset_ref<physics::collision_mesh_asset>(core::uuid(3, 4));
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::convex_collider>(prop, convex));
+            fixture.run_steps(2);
+            REQUIRE(fixture.physics.has_body(prop));
+            set_motion(physics::motion_type::DYNAMIC);
+            fixture.run_steps(3);
+            // No body is better than a dynamic one with a mesh in its shape.
+            CHECK_FALSE(fixture.physics.has_body(prop));
+            CHECK_FALSE(plate_hit());
+            CHECK(fixture.physics.stats().bodiesWithoutShape == 1);
+        }
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
     TEST_CASE("collision_mesh_asset - a collider on an unloaded asset keeps the body pending") {
         core::jobs::job_system jobs = {};
         physics_fixture fixture(jobs);

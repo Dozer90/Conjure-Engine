@@ -230,7 +230,12 @@ void physics_world::state::push_collider_changes(u64 since) {
             // longer the ones it was parked with (code sweep F061).
             const bool retriesHere = !parked.empty()
               && (shapeEdited || chunk.column_version(ids.rigidBody) > since);
-            if (!shapeEdited && !surfaceEdited && !followsHere && !retriesHere) {
+            // A mesh_collider is left out of a DYNAMIC body's shape, so for a body that has one a change of
+            // motion type to or from DYNAMIC is a change of shape too (code sweep F412). It is found here,
+            // before apply_rebuilds, so that the shape and the motion type change in the same push.
+            const bool meshMotionHere = chunk.has(ids.mesh) && chunk.has(ids.rigidBody)
+              && chunk.column_version(ids.rigidBody) > since;
+            if (!shapeEdited && !surfaceEdited && !followsHere && !retriesHere && !meshMotionHere) {
                 // Only local_transform or rigid_body was stamped, which the pull does to every awake body's
                 // chunk.
                 return;
@@ -269,6 +274,17 @@ void physics_world::state::push_collider_changes(u64 since) {
                 }
                 if (shapeEdited && collider_signature(collidersOf(index)) != row->colliderSignature) {
                     mark_rebuild(row->entity, record_dirty_flags::SHAPE);
+                }
+                if (meshMotionHere) {
+                    const motion_type wanted = bodies[index].motionType;
+                    const bool becomesDynamic = wanted == motion_type::DYNAMIC;
+                    const bool isDynamic = row->motion == motion_type::DYNAMIC;
+                    if (becomesDynamic != isDynamic && !row->implicitStatic) {
+                        mark_rebuild(
+                          row->entity,
+                          record_dirty_flags::MOTION | record_dirty_flags::PROPERTIES | record_dirty_flags::SHAPE
+                        );
+                    }
                 }
                 if (surfaceEdited) {
                     const physics_material surface = materials.empty() ? physics_material() : materials[index];

@@ -973,7 +973,14 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
             mark_pending_create(target);
             continue;
         }
-        if (has_flag(dirty, record_dirty_flags::MOTION) || has_flag(dirty, record_dirty_flags::LAYER)) {
+        // A body that turns DYNAMIC takes its new shape first, every other body its motion type first (code
+        // sweep F412): a mesh_collider is left out of a DYNAMIC body's shape, and Jolt must never hold a
+        // dynamic body with a mesh in its shape.
+        const bool motionDirty = has_flag(dirty, record_dirty_flags::MOTION)
+          || has_flag(dirty, record_dirty_flags::LAYER);
+        const bool shapeFirst = motionDirty && has_flag(dirty, record_dirty_flags::SHAPE) && !row->implicitStatic
+          && authored.motionType == motion_type::DYNAMIC && row->motion != motion_type::DYNAMIC;
+        if (motionDirty && !shapeFirst) {
             apply_motion_type(*row, authored, deferred);
             row = find_row(target);
             if (row == nullptr) {
@@ -982,7 +989,8 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
         }
         if (has_flag(dirty, record_dirty_flags::SHAPE)) {
             const math::transform pose = compose_world_pose(target);
-            const shape_build_input input = gather_colliders(target, row->motion, pose.scale);
+            const motion_type shapeMotion = shapeFirst ? authored.motionType : row->motion;
+            const shape_build_input input = gather_colliders(target, shapeMotion, pose.scale);
             const shape_build_result built = build_shape(input, shapes);
             // Whatever the build made of them, these colliders have been read: a build that failed keeps the
             // body's shape and is not tried again until a collider changes.
@@ -997,6 +1005,20 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
                 destroy_body(index, &deferred, true);
                 if (body != nullptr) {
                     mark_pending_create(target);
+                }
+                continue;
+            }
+            if (shapeFirst && built.shape == nullptr) {
+                // The body cannot keep a shape that was built for another motion type, so it goes, as it
+                // would not have been created: with an asset still loading the entity waits in the pending
+                // list, otherwise it is parked until its colliders or its motion type change (code sweep
+                // F061). Its contacts end with EXIT.
+                const u32 index = static_cast<u32>(row - records.data());
+                destroy_body(index, &deferred, true);
+                if (built.pendingAsset) {
+                    mark_pending_create(target);
+                } else {
+                    park(target, input);
                 }
                 continue;
             }
@@ -1023,6 +1045,10 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
                 // Mass properties follow separately: SetShape alone would either keep the stale inertia
                 // (false) or discard the authored mass (true).
                 bodies.SetShape(row->bodyId, built.shape.GetPtr(), false, JPH::EActivation::Activate);
+                if (shapeFirst) {
+                    // Not an implicit static body, so the row stays.
+                    apply_motion_type(*row, authored, deferred);
+                }
                 apply_mass_properties(*row, authored);
                 row->shapeKey = built.leafKey;
                 row->lastScale = pose.scale;

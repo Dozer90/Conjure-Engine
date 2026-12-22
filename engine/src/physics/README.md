@@ -145,6 +145,16 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   sees a chunk without a `rigid_body`. `apply_rebuilds` copies into the row's mirror only the `rigid_body` fields
   it applied (`mirror_applied_fields`): it runs before the `rigid_body` diff, so a whole copy would hide a
   velocity or motion type written in the frame of a collider or material edit.
+- **Motion type and the mesh (code sweep F412).** A `mesh_collider` is left out of a DYNAMIC body's shape, so
+  for a body that has one, a `motionType` that changes to or from DYNAMIC changes the shape too. The same
+  pass finds it (a chunk with `mesh_collider` and a stamped `rigid_body` column; the row's `motion` against
+  the component's) and marks MOTION, PROPERTIES and SHAPE, so `apply_rebuilds` changes both in this push,
+  before the `rigid_body` diff would set the motion type alone. The order keeps a mesh off a dynamic body
+  at every moment: a body that turns DYNAMIC takes its new shape first (`shapeFirst`, built for the new
+  type), every other body its motion type first. When turning DYNAMIC leaves no shape, the body is
+  destroyed as it would not have been created: parked when the mesh was its only collider, pending while
+  another collider's asset is still loading (its contacts end with `EXIT`). Changing the type back brings
+  the body back through the parked retry.
 - **Pull.** `pull_transforms` acquires a chunk's non-const spans at the first row that needs writing
   (awake, first pull, teleported), so chunks of sleeping bodies are left unstamped and every row resolves
   its record once; the pull that first sees a row asleep writes `previous = current`, so a sleeping body's
