@@ -22,7 +22,11 @@
 #include "conjure/ecs/query.h"
 #include "conjure/ecs/world.h"
 
+#include <Jolt/Geometry/AABox.h>
+#include <Jolt/Math/Quat.h>
+#include <Jolt/Math/Real.h>
 #include <Jolt/Physics/Body/BodyID.h>
+#include <Jolt/Physics/Collision/Shape/Shape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
 #include <array>
@@ -219,6 +223,33 @@ namespace conjure::physics {
         ecs::entity entity = {};
     };
 
+    /// <summary>
+    /// What a body is to the bodies around it (#348): where it is, the shape it has there, the layer it
+    /// collides on and whether it is solid, which a trigger is not. Read from Jolt
+    /// (physics_world::state::support_state_of), so it is the body before a change when it is read before the
+    /// Jolt call that makes the change, and the body after it when it is read after.
+    /// </summary>
+    struct support_state {
+        JPH::AABox bounds = {};   // of the shape, in the world
+        JPH::RVec3 position = JPH::RVec3::sZero();
+        JPH::Quat rotation = JPH::Quat::sIdentity();
+        const JPH::Shape *shape = nullptr;
+        u8 layer = 0;
+        bool solid = false;       // false also for a row that has no body in the broad phase
+        JPH::BodyID body = {};    // the body this is about, set for every BODY row
+    };
+
+    /// <summary>
+    /// A space in which what bodies rest on, or lie inside, has changed (physics_world::state::supportChanges).
+    /// The body that changed lies in that space itself and is left out: whatever changed it woke it where
+    /// that was needed, and a sleep() queued for it in the same push has to hold.
+    /// </summary>
+    struct support_change {
+        JPH::AABox bounds = {};
+        u8 layer = 0;               // of the body that changed: only what collides with it is woken
+        JPH::BodyID changed = {};   // the body that changed
+    };
+
     struct physics_world::state {
         /// <summary>
         /// Marker in rowOfEntity for an entity waiting in pendingCreate.
@@ -330,8 +361,21 @@ namespace conjure::physics {
         // Entities whose MOVE_KINEMATIC the last push applied, once each (the row's moveExpires flags say what
         // is left to zero). At most one per applied command, so it is reserved to maxQueuedCommands.
         std::vector<ecs::entity> kinematicMoves = {};
+        // The entities whose move the running push has ended (expire_kinematic_moves), until the push knows
+        // which of them got no new move or velocity and so stand still (settle_ended_moves, #348). Reserved
+        // like kinematicMoves, with which it swaps.
+        std::vector<ecs::entity> endedMoves = {};
         std::vector<JPH::BodyID> activateBatch = {};
         std::vector<JPH::BodyID> sleepBatch = {};
+        // #348: where a solid body was taken away, moved, reshaped, made a trigger or put on another layer,
+        // or where a kinematic one starts to move, since the bodies resting there were last woken
+        // (wake_resting_bodies), and the bodies that pass found. Both are emptied by the pass; a push adds
+        // at most a few entries for each body it changes.
+        std::vector<support_change> supportChanges = {};
+        std::vector<JPH::BodyID> wakeScratch = {};
+        // push_transforms is running: it wakes for all of its changes at once, at its end. A body destroyed
+        // at any other time has its neighbours woken at once.
+        bool pushRunning = false;
         shape_cache shapes = {};
         u32 characterCount = 0;
         // The rows the per-step row passes act on (code sweep F417), in row order, so those passes do not
@@ -504,8 +548,76 @@ namespace conjure::physics {
         void flush_pending_creates(ecs::command_buffer &deferred);
         void apply_rebuilds(ecs::command_buffer &deferred);
         [[nodiscard]] bool create_body(ecs::entity target, ecs::command_buffer &deferred);
-        void destroy_body(u32 row, ecs::command_buffer *deferred, bool synthesiseExits);
+        /// <summary>
+        /// Destroys the body or character of a row and frees the row. 'worldLivesOn' is false only for the
+        /// teardown of destroy_all_bodies: there the body's contact pairs end without an EXIT event and no
+        /// neighbour is woken, since every body goes.
+        /// </summary>
+        void destroy_body(u32 row, ecs::command_buffer *deferred, bool worldLivesOn);
         void destroy_all_bodies();
+
+        /// <summary>
+        /// What the row's body is to the bodies around it at this moment. Not solid for a character and for
+        /// a body that is not in the broad phase. Owner thread, outside PhysicsSystem::Update: the body is
+        /// read without a lock.
+        /// </summary>
+        [[nodiscard]] support_state support_state_of(const body_record &row) const noexcept;
+
+        /// <summary>
+        /// Notes that the body 'before' describes is leaving the place it is in (#348): removed, or a
+        /// kinematic body that starts to move. A sleeping body is woken by Jolt only through a contact with
+        /// a body that is awake, and no contact follows when what it rests on is gone.
+        /// </summary>
+        void note_support_gone(const support_state &before);
+
+        /// <summary>
+        /// Notes what a change to a body took from the bodies resting on it and put in the way of the ones
+        /// asleep where it is now (#348): the space it left when it was solid, the space it takes up when it
+        /// is solid, as one box when the two overlap. Nothing is noted when the body is as it was, nor for a
+        /// body that was a trigger and still is one: nothing rests on a trigger.
+        /// </summary>
+        void note_support_change(const support_state &before, const support_state &after);
+
+        /// <summary>
+        /// Notes the space of a KINEMATIC body in the push in which it starts to move (#348); does nothing
+        /// for any other row. 'linearSpeed' (m/s) and 'angularSpeed' (rad/s) are those the body is about to
+        /// get, from a move or from the caller; a negative one leaves that half as it was. A body moves when
+        /// a point of it is faster than twice pointVelocitySleepThreshold: slower than that, what rides on it
+        /// can go calm, so its sleep timer may have run out, and it would fall asleep in the air when the body
+        /// then leaves faster than it falls. What rides on a body that keeps going one way is not calm, so
+        /// only the start is noted and a body that keeps moving costs the wake pass nothing. A body that
+        /// shakes back and forth counts as moving too, although what rides on it can go calm: its drop is
+        /// not noted (README, "Not covered"). Call it before the row's pose changes.
+        /// </summary>
+        void note_kinematic_start(body_record &row, f32 linearSpeed, f32 angularSpeed);
+
+        /// <summary>
+        /// Ends the push's look at the moves it ended: a body whose move was not followed by a new move or
+        /// a velocity stands still from here on, so its next move is a start again.
+        /// </summary>
+        void settle_ended_moves();
+
+        /// <summary>
+        /// Wakes the DYNAMIC bodies within reach of a noted space that collide with the layer noted for it,
+        /// then forgets the notes. The body a note is about is not woken for it. A body that is awake is
+        /// woken too, which starts its sleep timer anew: one that is calm and awake only through what it
+        /// rests on would fall asleep as soon as that is gone. One call wakes them in the order of their
+        /// body ids, whatever order the changes and the broad phase gave, so a run repeats (P16). Nothing is
+        /// allocated once the two lists have grown to the most a push changes.
+        /// </summary>
+        void wake_resting_bodies();
+
+        /// <summary>
+        /// Wakes one body whose own state changed so that it may have to move (#348). A body that is awake
+        /// has its sleep timer started anew.
+        /// </summary>
+        void wake_body(const JPH::BodyID &bodyId);
+
+        /// <summary>
+        /// Wakes every DYNAMIC body, in the order of their body ids: for a change that reaches all of them
+        /// (a new gravity).
+        /// </summary>
+        void wake_dynamic_bodies();
         [[nodiscard]] body_record &claim_row(const JPH::BodyID &bodyId, ecs::entity target);
         [[nodiscard]] shape_build_input gather_colliders(
           ecs::entity target,

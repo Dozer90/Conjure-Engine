@@ -1,7 +1,7 @@
 # physics tests: one test_<header>.cpp per public header of conjure/physics plus the topic files of
 # docs/design/14_physics.md 10 (test_layers, test_rigid_body, test_colliders, test_fixed_step,
-# test_component_sync, test_physics_stack, test_determinism). Everything is headless; the world-level
-# cases run under for_each_job_mode (0 workers inline, 4 workers parallel).
+# test_component_sync, test_physics_stack, test_determinism, test_resting_bodies). Everything is headless;
+# the world-level cases run under for_each_job_mode (0 workers inline, 4 workers parallel).
 #
 # The [slow] cases (the 0-versus-4-workers determinism run and the 10,000-body allocation gate, seconds
 # each in Debug and far longer under the sanitizer legs) live in the second executable
@@ -35,6 +35,7 @@ conjure_add_test_module(physics
         test_physics_world.cpp
         test_queries.cpp
         test_register.cpp
+        test_resting_bodies.cpp
         test_rigid_body.cpp
     # The #298 bridge and collector cases drive Jolt types directly.
     DEPS conjure::thirdparty::jolt

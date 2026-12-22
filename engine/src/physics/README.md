@@ -153,9 +153,9 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   SHAPE rebuild wakes the body it is made on, unless that body is static. Jolt does so when it is given a
   new shape; a change of `isTrigger` alone on a single collider at the origin gets the shape the body
   already has back from the shape cache, for which `SetShape` does nothing, so `apply_rebuilds` wakes the
-  body itself. A PROPERTIES rebuild (friction, restitution) wakes nothing. No rebuild wakes another body: one
-  asleep on a collider that shrank, moved or became a trigger stays where it is until something else wakes
-  it (#348). And a body that already touches a collider when it becomes a trigger in place gets no
+  body itself. A PROPERTIES rebuild wakes nothing for friction, restitution, mass, damping or the speed limit; a
+  new `gravityFactor` or lock flag wakes the body they are set on ("Supports that change" below). The bodies asleep on a collider
+  that shrank, moved or became a trigger are woken by the push (see "Supports that change" below). And a body that already touches a collider when it becomes a trigger in place gets no
   `TRIGGER_ENTER` for that contact, which later ends with the `EXIT` of the solid contact it began as. A chunk
   where only `local_transform` was stamped, which is every chunk of awake bodies after a pull, is left after
   eight column lookups. The same pass is where a root body made of colliders alone follows its
@@ -173,6 +173,83 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   destroyed as it would not have been created: parked when the mesh was its only collider, pending while
   another collider's asset is still loading (its contacts end with `EXIT`). Changing the type back brings
   the body back through the parked retry.
+- **Supports that change (#348).** A body that has come to rest sleeps, and Jolt wakes a sleeping body only
+  through a contact with a body that is awake. `SetShape`, `SetPositionAndRotation`, `SetObjectLayer`, the
+  sensor flag and `RemoveBody` wake nobody but the body they are called on, so a crate asleep on a floor
+  that was moved, shrunk, opened as a trigger or destroyed would hang in the air, and one asleep where a
+  static platform arrives would stay inside it. `physics_world` wakes them. Every place that makes such a
+  change reads the body from Jolt before and after it (`support_state_of`: bounds, pose, shape, layer,
+  solid or sensor) and notes the space the body left and the space it took (`note_support_change`,
+  `note_support_gone`), as one box when the two overlap, which is the usual short move. Those places are
+  `destroy_body`, `teleport_row`, the `teleport` command, the shape branch of `apply_rebuilds` (the trigger
+  flag changes there too) and `apply_motion_type` (the layer). Nothing is noted for a body that was a
+  trigger and still is one, since nothing rests on a trigger, nor for a body that is as it was.
+  `wake_resting_bodies` then asks the broad phase for the bodies in each noted box, grown by the distance
+  at which Jolt sees two bodies touch (`speculativeContactDistance + penetrationSlop`). It looks in the layer
+  of the moving bodies only, and takes the hits from the rows without locking a body: DYNAMIC, no trigger,
+  and on a layer that collides with the noted one. The bodies found are sorted by body id and woken with
+  one `ActivateBodies` call, so the order in Jolt's list of active bodies, which the solver follows, does
+  not depend on the order of the changes or of the broad phase (P16). `push_transforms` runs the pass once,
+  at its end, for everything it changed; a body destroyed outside a push (an entity destroyed, its last
+  body component removed) runs it at once. The teardown of `detach` notes nothing.
+  - **Awake is not lively.** The pass takes a body whether it sleeps or not. A body can be calm and awake:
+    Jolt puts an island to sleep as a whole, so a crate on a kinematic plate without `ALLOW_SLEEPING`, or
+    one whose neighbour still moves, stays awake with a sleep timer that ran out long ago, and on an
+    ordinary floor the timer has nearly run out in the last steps before a body sleeps. Such a body falls
+    3 mm in the first step without its support, and Jolt puts it to sleep there, in the air.
+    `ActivateBodies` also starts the timer of a body that is awake anew, so the one call serves the
+    sleepers and the calm.
+  - **Kinematic bodies that start to move.** A kinematic body that is moved (`KINEMATIC_MOVES_WITH_TRANSFORM`,
+    `move_kinematic`) or given a velocity (`set_linear_velocity`, `set_angular_velocity`, `rigid_body`)
+    still touches what rests on it when the step that carries it away starts. That contact wakes a rider
+    that is asleep and does nothing for one that is awake and calm, which every rider on a plate without
+    `ALLOW_SLEEPING` is: a lift that went down at 1 m/s or more left its crate in the air. So the push in
+    which a kinematic body starts to move notes the space the body is in (`note_kinematic_start`). A
+    body moves when a point of it is faster than twice `pointVelocitySleepThreshold`: Jolt lets a body
+    sleep once its test points have stayed within `pointVelocitySleepThreshold * timeBeforeSleepSeconds`
+    of where they were for `timeBeforeSleepSeconds`, and a point that moves in a line widens that sphere at
+    half its speed, so a rider on a body that keeps going one way faster than that cannot be calm (one on
+    a body that shakes can: see "Not covered"). The row holds one flag for the linear
+    and one for the angular half (`movingLinear`, `movingAngular`; a turn is measured at the farthest
+    corner of the body's bounds), set from the velocity the body gets. A body that keeps moving is
+    therefore noted once, at its start, and moving plates cost the pass nothing however many there are.
+    That counts on a transform that changes before every push. A plate that a script moves once a frame
+    stands still in the second fixed step of a frame that runs two, so the next frame's push is a start
+    again: whatever lies in the plate's bounding box is woken and reports `ENTER` anew, at 30 frames a
+    second in every second push. Move such plates in the fixed update. A
+    move lasts one step, so `expire_kinematic_moves` hands the entities whose move ended to
+    `settle_ended_moves`, which runs after the commands and clears the flags of those that got no new
+    move and no velocity: after a wait the next move is a start again. A teleport, `sleep()` and a change
+    of motion type clear the flags too.
+  - **The body's own state.** What holds a body where it sleeps can be its own: the layer it collides on, a
+    `gravityFactor` of 0, a locked axis, or the gravity of the world. `apply_motion_type` wakes a DYNAMIC
+    body whose layer changed (the note for its neighbours would find the body itself only when its new
+    layer collides with itself), `apply_body_properties` one whose `gravityFactor` or lock flags changed
+    (`wake_body`). When the gravity that a push's `set_gravity` commands leave differs from the one before
+    them, the push wakes every DYNAMIC body in the order of the body ids (`wake_dynamic_bodies`). It asks
+    once, after the commands, so two systems that set the gravity in turn and end on the old value wake
+    nobody.
+  - **What it costs.** The space searched is the bounding box of the whole body before and after the
+    change, not the body: a turned bar, an L shape or a mesh collider reaches far more than it touches,
+    and a large static collider that is edited every frame keeps every body in its box awake. A body the
+    pass wakes reports its contacts as any body that wakes does, with `ENTER`, then `STAY`, then `EXIT`
+    when it sleeps again, so a game that plays a sound on `ENTER` hears every crate on a floor that was
+    edited in place land once more. A `sleep()` queued in the push that changes a body's support, or the
+    gravity, is undone, because the pass runs after the commands. One queued for the body that was
+    changed itself holds: the pass leaves that body out of its own note, so a body can be teleported to a
+    store and put to sleep there in one frame.
+  - **Not covered.** A new body is not noted, so a static body created where a body sleeps leaves it asleep
+    inside. A body that changes motion type stays where it is and notes nothing. A sleeping KINEMATIC body
+    is left asleep. A character is no support for the pass (`support_state_of` returns nothing for a
+    CHARACTER row): a crate on a character's head is awake there, because the character's inner body may
+    not sleep, and falls asleep in the air when the character is destroyed or teleported (#359). And only
+    kinematic bodies are watched for their start: a DYNAMIC body shot away from under calm, awake bodies
+    with an impulse or a velocity (the lowest crate of a stack on a plate without `ALLOW_SLEEPING`, or of
+    any stack in the steps before it sleeps) leaves them hanging. Nor is a kinematic body that shakes and
+    then drops: back and forth within about 3 cm it is faster than twice the threshold in every push and
+    counts as moving, yet what rides on it stays inside its sleep sphere and goes calm, and the drop that
+    follows is no start, so it is not noted. The same holds for what lies near the axis of a plate that
+    turns slowly and then snaps away.
 - **Pull.** `pull_transforms` acquires a chunk's non-const spans at the first row that needs writing
   (awake, first pull, teleported), so chunks of sleeping bodies are left unstamped and every row resolves
   its record once; the pull that first sees a row asleep writes `previous = current`, so a sleeping body's

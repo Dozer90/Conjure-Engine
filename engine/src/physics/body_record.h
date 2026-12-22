@@ -63,6 +63,12 @@ namespace conjure::physics {
         // written into rigid_body, clears its flag: that velocity is the caller's, not the move's.
         bool moveExpiresLinear = false;
         bool moveExpiresAngular = false;
+        // BODY rows, KINEMATIC only (#348): the linear / angular velocity the body last got, from a move or
+        // from the caller, is fast enough that nothing riding on a body that keeps going that way can have
+        // gone calm (state::note_kinematic_start). The push in which a flag turns true is the one in which
+        // the body starts to move.
+        bool movingLinear = false;
+        bool movingAngular = false;
         record_dirty_flags dirty = record_dirty_flags::NONE;
         rigid_body mirror = {};                      // last pushed / pulled component value (field diffing)
         math::transform lastPulled = {};             // world pose written by the last pull (teleport detection)

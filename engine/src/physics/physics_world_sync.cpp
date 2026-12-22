@@ -64,6 +64,28 @@ namespace {
         return std::max(std::abs(value.x), std::max(std::abs(value.y), std::abs(value.z)));
     }
 
+    /// <summary>
+    /// The speed in m/s that takes a point from 'from' to 'to' in 'seconds'.
+    /// </summary>
+    [[nodiscard]] f32 linear_pace(const math::vec3 &from, const math::vec3 &to, f32 seconds) noexcept {
+        return seconds > 0.0f ? glm::length(to - from) / seconds : 0.0f;
+    }
+
+    /// <summary>
+    /// The turn rate in rad/s that takes a body from the rotation 'from' to 'to' in 'seconds'. Taken as
+    /// 2 sin(angle / 2), the length of the vector part of the rotation between the two: that is the angle
+    /// itself for the small turn of one step, 0 for two equal rotations where the arc cosine of their dot
+    /// product is all rounding, and it costs no trigonometry. A wide turn comes out up to a third low, which
+    /// is still far above any rate it is compared with.
+    /// </summary>
+    [[nodiscard]] f32 angular_pace(const math::quat &from, const math::quat &to, f32 seconds) noexcept {
+        if (!(seconds > 0.0f)) {
+            return 0.0f;
+        }
+        const math::quat between = glm::conjugate(from) * to;
+        return 2.0f * glm::length(math::vec3(between.x, between.y, between.z)) / seconds;
+    }
+
     [[nodiscard]] u64 microseconds_since(u64 startTicks) noexcept {
         return static_cast<u64>(core::ticks_to_seconds(core::ticks_now() - startTicks) * 1.0e6);
     }
@@ -83,6 +105,7 @@ void physics_world::push_transforms(f32 fixedDeltaTime, ecs::command_buffer *def
     // The row tables change below (creation, rebuilds, destruction through the flush), so queries
     // from other threads are refused until the end (STEP_IN_PROGRESS).
     s.busy.store(true, std::memory_order_release);
+    s.pushRunning = true;
 
     // R6: the previous step's span dies here.
     s.events.clear();
@@ -119,11 +142,17 @@ void physics_world::push_transforms(f32 fixedDeltaTime, ecs::command_buffer *def
     s.expire_kinematic_moves();
     s.push_hierarchy_rows(fixedDeltaTime);
     s.apply_commands(fixedDeltaTime);
+    s.settle_ended_moves();
 
     if (deferred == nullptr && !s.ownDeferred->empty() && !s.world->is_locked()) {
         const ecs::flush_report report = s.world->flush(*s.ownDeferred);
         CONJURE_UNUSED(report);
     }
+    // Every body this push took away, moved, reshaped, made a trigger or put on another layer is as the step
+    // will see it, and a kinematic body that starts to move has its velocity: what rests on the space such
+    // a body left or leaves, or in the space it took, is woken now, once (#348).
+    s.wake_resting_bodies();
+    s.pushRunning = false;
     s.busy.store(false, std::memory_order_release);
     s.stats.pushMicroseconds = microseconds_since(start);
 }
@@ -331,6 +360,12 @@ void physics_world::state::push_changed_components(ecs::command_buffer &deferred
                 if (body.angularVelocity != row->mirror.angularVelocity) {
                     row->moveExpiresAngular = false;
                 }
+                if (!row->movesWithTransform) {
+                    // A kinematic body started with a velocity leaves what rests on it behind like one that
+                    // is moved (#348). One that follows its transform is moved to it below, whatever is
+                    // written here.
+                    note_kinematic_start(*row, glm::length(body.linearVelocity), glm::length(body.angularVelocity));
+                }
                 bodies.SetLinearAndAngularVelocity(
                   row->bodyId,
                   jolt::to_jolt(body.linearVelocity),
@@ -451,6 +486,13 @@ void physics_world::state::push_hierarchy_rows(f32 fixedDeltaTime) {
         }
         if (row.kind == record_kind::BODY && row.movesWithTransform) {
             const math::transform pose = compose_world_pose(row.entity);
+            // The push in which the plate starts to move tells the wake pass, while the plate is still where
+            // the bodies on it rest (#348). lastPulled is the pose the last push moved it to.
+            note_kinematic_start(
+              row,
+              linear_pace(row.lastPulled.position, pose.position, fixedDeltaTime),
+              angular_pace(row.lastPulled.rotation, pose.rotation, fixedDeltaTime)
+            );
             bodies.MoveKinematic(
               row.bodyId,
               jolt::to_jolt(pose.position),
@@ -515,12 +557,15 @@ void physics_world::state::teleport_row(body_record &row, const math::transform 
             row.character->SetRotation(jolt::to_jolt(pose.rotation));
         }
     } else {
+        // The body takes itself from under what sleeps on it, and may land in what sleeps elsewhere (#348).
+        const support_state before = support_state_of(row);
         physicsSystem->GetBodyInterface().SetPositionAndRotation(
           row.bodyId,
           jolt::to_jolt(pose.position),
           jolt::to_jolt(pose.rotation),
           row.motion == motion_type::STATIC ? JPH::EActivation::DontActivate : JPH::EActivation::Activate
         );
+        note_support_change(before, support_state_of(row));
     }
     row.lastPulled.position = pose.position;
     row.lastPulled.rotation = pose.rotation;
@@ -573,6 +618,7 @@ void physics_world::state::apply_commands(f32 fixedDeltaTime) {
     }
     JPH::BodyInterface &bodies = physicsSystem->GetBodyInterface();
     commandsScratch.clear();
+    const math::vec3 gravityBefore = gravity;
     for (const body_command &command : commands) {
         if (command.type == body_command::kind::SET_GRAVITY) {
             gravity = command.vectorA;
@@ -622,26 +668,36 @@ void physics_world::state::apply_commands(f32 fixedDeltaTime) {
                 bodies.AddAngularImpulse(id, jolt::to_jolt(command.vectorA));
                 break;
             case body_command::kind::SET_LINEAR_VELOCITY:
+                if (!row->movesWithTransform) {
+                    note_kinematic_start(*row, glm::length(command.vectorA), -1.0f);   // as in visitBody (#348)
+                }
                 bodies.SetLinearVelocity(id, jolt::to_jolt(command.vectorA));
                 row->mirror.linearVelocity = command.vectorA;
                 row->moveExpiresLinear = false;   // queued after a move: the caller's velocity stays
                 break;
             case body_command::kind::SET_ANGULAR_VELOCITY:
+                if (!row->movesWithTransform) {
+                    note_kinematic_start(*row, -1.0f, glm::length(command.vectorA));
+                }
                 bodies.SetAngularVelocity(id, jolt::to_jolt(command.vectorA));
                 row->mirror.angularVelocity = command.vectorA;
                 row->moveExpiresAngular = false;
                 break;
             case body_command::kind::TELEPORT: {
+                const support_state before = support_state_of(*row);   // as in teleport_row (#348)
                 bodies.SetPositionAndRotation(
                   id,
                   jolt::to_jolt(command.vectorA),
                   jolt::to_jolt(command.rotation),
                   row->motion == motion_type::STATIC ? JPH::EActivation::DontActivate : JPH::EActivation::Activate
                 );
+                note_support_change(before, support_state_of(*row));
                 if (row->motion != motion_type::STATIC) {
                     bodies.SetLinearAndAngularVelocity(id, JPH::Vec3::sZero(), JPH::Vec3::sZero());
                     row->mirror.linearVelocity = math::vec3(0.0f);
                     row->mirror.angularVelocity = math::vec3(0.0f);
+                    row->movingLinear = false;
+                    row->movingAngular = false;
                 }
                 row->lastPulled.position = command.vectorA;
                 row->lastPulled.rotation = command.rotation;
@@ -661,6 +717,13 @@ void physics_world::state::apply_commands(f32 fixedDeltaTime) {
                 break;
             }
             case body_command::kind::MOVE_KINEMATIC:
+                // The push in which the body starts to move tells the wake pass, as for a plate that follows
+                // its transform (#348). lastPulled is where the last pull found the body.
+                note_kinematic_start(
+                  *row,
+                  linear_pace(row->lastPulled.position, command.vectorA, fixedDeltaTime),
+                  angular_pace(row->lastPulled.rotation, command.rotation, fixedDeltaTime)
+                );
                 // Plain kinematic rows only (command_applies): the pull writes the reached pose back.
                 bodies.MoveKinematic(
                   id,
@@ -686,6 +749,9 @@ void physics_world::state::apply_commands(f32 fixedDeltaTime) {
                 if (row->motion != motion_type::STATIC) {
                     bodies.DeactivateBody(id);
                     awake[id.GetIndex()].store(0, std::memory_order_relaxed);
+                    // Jolt takes the velocity of a body it puts to sleep.
+                    row->movingLinear = false;
+                    row->movingAngular = false;
                 }
                 break;
             case body_command::kind::CHARACTER_MOVE:
@@ -693,6 +759,12 @@ void physics_world::state::apply_commands(f32 fixedDeltaTime) {
                 // Neither reaches a body row: command_applies drops the first, the loop head takes the second.
                 break;
         }
+    }
+    if (gravity != gravityBefore) {
+        // Jolt wakes nobody for a new gravity, so what sleeps would stay where the old one put it. Asked
+        // once, of the gravity that all of the push's commands leave: two systems that set it in turn and
+        // end on the old value change nothing between two steps, and would keep every body awake.
+        wake_dynamic_bodies();
     }
     commands.swap(commandsScratch);
     commandsScratch.clear();
@@ -723,7 +795,34 @@ void physics_world::state::expire_kinematic_moves() {
         row->moveExpiresLinear = false;
         row->moveExpiresAngular = false;
     }
-    kinematicMoves.clear();
+    // The rows keep the moving flags of the move that ended: a move or a velocity that follows in this push
+    // is no start when it goes on at that pace. settle_ended_moves clears them for the bodies that stop.
+    endedMoves.clear();
+    endedMoves.swap(kinematicMoves);
+}
+
+void physics_world::state::settle_ended_moves() {
+    if (endedMoves.empty()) {
+        return;
+    }
+    // Without a lock, as in support_state_of: the owner thread, outside PhysicsSystem::Update.
+    const JPH::BodyInterface &bodies = physicsSystem->GetBodyInterfaceNoLock();
+    for (const ecs::entity target : endedMoves) {
+        body_record *row = find_row(target);
+        if (row == nullptr || row->kind != record_kind::BODY || row->motion != motion_type::KINEMATIC) {
+            continue;
+        }
+        // A half that no new move took over (its moveExpires flag is clear) was zeroed when the move ended.
+        // If it is zero still, nothing set a velocity since and the body stands still in that half; a
+        // velocity set since has put its own pace into the flag.
+        if (!row->moveExpiresLinear && bodies.GetLinearVelocity(row->bodyId) == JPH::Vec3::sZero()) {
+            row->movingLinear = false;
+        }
+        if (!row->moveExpiresAngular && bodies.GetAngularVelocity(row->bodyId) == JPH::Vec3::sZero()) {
+            row->movingAngular = false;
+        }
+    }
+    endedMoves.clear();
 }
 
 void physics_world::state::apply_character_command(body_record &row, const body_command &command) {

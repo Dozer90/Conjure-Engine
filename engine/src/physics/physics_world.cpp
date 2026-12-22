@@ -110,8 +110,11 @@ physics_world::state::state(const physics_settings &requested, core::jobs::job_s
     commands.reserve(settings.maxQueuedCommands);
     commandsScratch.reserve(settings.maxQueuedCommands);
     kinematicMoves.reserve(settings.maxQueuedCommands);
+    endedMoves.reserve(settings.maxQueuedCommands);
     activateBatch.reserve(initialRows);
     sleepBatch.reserve(initialRows);
+    supportChanges.reserve(initialRows);
+    wakeScratch.reserve(initialRows);
     shapes.reserve(256);
     // The pairs whose ENTER was reported and whose EXIT is still owed (code sweep F063): the larger of the two
     // settings a project sizes its contacts by. maxContactEventsPerStep limits what one step reports, not
@@ -463,6 +466,7 @@ void physics_world::detach() {
     }
     mState->commands.clear();
     mState->kinematicMoves.clear();
+    mState->endedMoves.clear();
 }
 
 bool physics_world::is_attached() const noexcept {

@@ -8,6 +8,7 @@
 #include "conjure/core/log.h"
 #include "conjure/scene/components.h"
 
+#include <Jolt/Geometry/AABox.h>
 #include <Jolt/Physics/Body/AllowedDOFs.h>
 #include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
@@ -20,11 +21,15 @@
 #include <Jolt/Physics/EActivation.h>
 
 #include <Jolt/Physics/Body/MassProperties.h>
+#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayer.h>
+#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseQuery.h>
+#include <Jolt/Physics/Collision/ObjectLayer.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 
 #include <algorithm>
 #include <span>
 #include <utility>
+#include <vector>
 
 namespace conjure::physics {
 
@@ -92,6 +97,16 @@ namespace {
             return EAllowedDOFs::All;
         }
         return static_cast<EAllowedDOFs>(bits);
+    }
+
+    /// <summary>
+    /// The lock flags among 'flags'.
+    /// </summary>
+    [[nodiscard]] constexpr rigid_body_flags lock_flags(rigid_body_flags flags) noexcept {
+        return flags
+          & (rigid_body_flags::LOCK_ROTATION | rigid_body_flags::LOCK_ROTATION_X | rigid_body_flags::LOCK_ROTATION_Y
+            | rigid_body_flags::LOCK_ROTATION_Z | rigid_body_flags::LOCK_TRANSLATION_X
+            | rigid_body_flags::LOCK_TRANSLATION_Y | rigid_body_flags::LOCK_TRANSLATION_Z);
     }
 
     /// <summary>
@@ -719,12 +734,14 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
     return true;
 }
 
-void physics_world::state::destroy_body(u32 rowIndex, ecs::command_buffer *deferred, bool synthesiseExits) {
+void physics_world::state::destroy_body(u32 rowIndex, ecs::command_buffer *deferred, bool worldLivesOn) {
     body_record &row = records[rowIndex];
     if (row.is_free()) {
         return;
     }
-    if (synthesiseExits) {
+    if (worldLivesOn) {
+        // What sleeps on this body has to fall (#348). Read here, while Jolt still has the body.
+        note_support_gone(support_state_of(row));
         synthesise_exits(row);
     } else if (row.activePairCount > 0 && !activePairs.empty()) {
         // Its pairs end without an event. Only a body that is part of pairs pays for the look at the table
@@ -776,6 +793,190 @@ void physics_world::state::destroy_body(u32 rowIndex, ecs::command_buffer *defer
     if (deferred != nullptr && world->is_alive(target)) {
         remove_interpolated(target, *deferred);
     }
+    if (worldLivesOn && !pushRunning) {
+        // An entity destroyed or stripped of its body components between two pushes: nothing else comes by
+        // before the next step.
+        wake_resting_bodies();
+    }
+}
+
+support_state physics_world::state::support_state_of(const body_record &row) const noexcept {
+    support_state result = {};
+    if (row.kind != record_kind::BODY) {
+        return result;
+    }
+    result.body = row.bodyId;
+    // Without a lock: only the owner thread changes a body outside PhysicsSystem::Update, and it is here.
+    const JPH::Body *body = physicsSystem->GetBodyLockInterfaceNoLock().TryGetBody(row.bodyId);
+    if (body == nullptr || !body->IsInBroadPhase()) {
+        return result;
+    }
+    result.bounds = body->GetWorldSpaceBounds();
+    result.position = body->GetPosition();
+    result.rotation = body->GetRotation();
+    result.shape = body->GetShape();
+    result.layer = jolt::physics_layer_of(body->GetObjectLayer());
+    result.solid = !body->IsSensor();
+    return result;
+}
+
+void physics_world::state::note_support_gone(const support_state &before) {
+    if (before.solid) {
+        supportChanges.push_back(support_change{before.bounds, before.layer, before.body});
+    }
+}
+
+void physics_world::state::note_support_change(const support_state &before, const support_state &after) {
+    if (!before.solid && !after.solid) {
+        return;
+    }
+    const bool asItWas = before.solid == after.solid && before.layer == after.layer && before.shape == after.shape
+      && before.position == after.position && before.rotation == after.rotation;
+    if (asItWas) {
+        return;
+    }
+    if (before.solid && after.solid && before.layer == after.layer && before.bounds.Overlaps(after.bounds)) {
+        // A short move or a resize in place, the usual case: one look at the broad phase covers both.
+        support_change both = {before.bounds, before.layer, before.body};
+        both.bounds.Encapsulate(after.bounds);
+        supportChanges.push_back(both);
+        return;
+    }
+    if (before.solid) {
+        supportChanges.push_back(support_change{before.bounds, before.layer, before.body});
+    }
+    if (after.solid) {
+        supportChanges.push_back(support_change{after.bounds, after.layer, after.body});
+    }
+}
+
+void physics_world::state::note_kinematic_start(body_record &row, f32 linearSpeed, f32 angularSpeed) {
+    if (row.kind != record_kind::BODY || row.motion != motion_type::KINEMATIC) {
+        return;
+    }
+    // Jolt lets a body sleep once its test points have stayed within pointVelocitySleepThreshold *
+    // timeBeforeSleepSeconds of where they were for timeBeforeSleepSeconds. A point that moves in a line
+    // widens that sphere at half its speed, so from twice the threshold on it is out of it in time.
+    const f32 calmSpeed = 2.0f * settings.pointVelocitySleepThreshold;
+    support_state space = {};
+    bool spaceRead = false;
+    bool starts = false;
+    if (linearSpeed >= 0.0f) {
+        const bool moving = linearSpeed > calmSpeed;
+        starts = moving && !row.movingLinear;
+        row.movingLinear = moving;
+    }
+    if (angularSpeed >= 0.0f) {
+        bool moving = false;
+        if (angularSpeed > 0.0f) {
+            // A turn moves a point by its distance from the body's origin. The farthest corner of the bounds
+            // stands for every point something can rest on, so a body that starts to turn is noted for all
+            // of them.
+            space = support_state_of(row);
+            spaceRead = true;
+            if (space.shape != nullptr) {
+                const JPH::Vec3 origin = JPH::Vec3(space.position);
+                const JPH::Vec3 farthest =
+                  JPH::Vec3::sMax((space.bounds.mMin - origin).Abs(), (space.bounds.mMax - origin).Abs());
+                moving = angularSpeed * farthest.Length() > calmSpeed;
+            }
+        }
+        starts = starts || (moving && !row.movingAngular);
+        row.movingAngular = moving;
+    }
+    if (starts) {
+        note_support_gone(spaceRead ? space : support_state_of(row));
+    }
+}
+
+void physics_world::state::wake_body(const JPH::BodyID &bodyId) {
+    physicsSystem->GetBodyInterface().ActivateBodies(&bodyId, 1);
+}
+
+void physics_world::state::wake_dynamic_bodies() {
+    // A row sits at its body's index, so the rows in their order are the bodies in the order of their ids.
+    wakeScratch.clear();
+    for (const body_record &row : records) {
+        if (!row.is_free() && row.kind == record_kind::BODY && row.motion == motion_type::DYNAMIC) {
+            wakeScratch.push_back(row.bodyId);
+        }
+    }
+    if (!wakeScratch.empty()) {
+        physicsSystem->GetBodyInterface().ActivateBodies(wakeScratch.data(), static_cast<int>(wakeScratch.size()));
+    }
+    wakeScratch.clear();
+}
+
+void physics_world::state::wake_resting_bodies() {
+    if (supportChanges.empty()) {
+        return;
+    }
+    // The bodies come straight from the rows: a row sits at its body's index and knows its motion type and
+    // layer, so no body is locked to tell which hits matter.
+    class resting_collector final : public JPH::CollideShapeBodyCollector {
+        private:
+            const state &mState;                 // no default: bound in the constructor
+            std::vector<JPH::BodyID> &mFound;    // no default: bound in the constructor
+
+        public:
+            u8 layer = 0;               // of the body that changed
+            JPH::BodyID changed = {};   // the body that changed: not woken for its own change
+
+        public:
+            resting_collector(const state &owner, std::vector<JPH::BodyID> &found) noexcept :
+                mState(owner),
+                mFound(found) {}
+
+        public:
+            void AddHit(const JPH::BodyID &bodyId) override {
+                if (bodyId == changed) {
+                    // It lies in the space its own change noted. What changed it woke it where that was
+                    // needed, and a sleep() queued behind the change in the same push has to hold.
+                    return;
+                }
+                const body_record *row = mState.row_of_body(bodyId.GetIndexAndSequenceNumber());
+                // A kinematic body stays where it is whatever goes from under it, and a trigger rests on
+                // nothing. A body that is awake is taken like one that sleeps: it may be calm and awake only
+                // through what it rests on (a plate that may not sleep, a neighbour that moves), with a sleep
+                // timer that ran out long ago. Jolt would put it to sleep in the first step after its support
+                // is gone, a few millimetres lower. Waking it starts that timer anew.
+                if (row == nullptr || row->kind != record_kind::BODY || row->motion != motion_type::DYNAMIC
+                  || row->isTrigger || !mState.settings.layers.collides(row->layer, layer)) {
+                    return;
+                }
+                mFound.push_back(bodyId);
+            }
+    };
+
+    // Two bodies rest on each other when Jolt sees them touch: closer than the speculative contact distance,
+    // or sunk into each other by the penetration it allows.
+    const JPH::Vec3 reach = JPH::Vec3::sReplicate(settings.speculativeContactDistance + settings.penetrationSlop);
+    const JPH::BroadPhaseQuery &broadPhase = physicsSystem->GetBroadPhaseQuery();
+    // A body that can sleep is never in the layer of the static bodies.
+    const JPH::SpecifiedBroadPhaseLayerFilter movingBodies(jolt::BROAD_PHASE_MOVING);
+    const JPH::ObjectLayerFilter everyLayer = {};
+    wakeScratch.clear();
+    resting_collector collector(*this, wakeScratch);
+    for (const support_change &change : supportChanges) {
+        JPH::AABox reached = change.bounds;
+        reached.ExpandBy(reach);
+        collector.layer = change.layer;
+        collector.changed = change.changed;
+        broadPhase.CollideAABox(reached, collector, movingBodies, everyLayer);
+    }
+    supportChanges.clear();
+    if (wakeScratch.empty()) {
+        return;
+    }
+    // By body id (P16): the order in which bodies wake is their order in Jolt's list of active bodies,
+    // which the solver follows. A body two changes reach is in the list twice. ActivateBodies also starts
+    // the sleep timer of a body that is awake anew.
+    std::sort(wakeScratch.begin(), wakeScratch.end(), [](const JPH::BodyID &a, const JPH::BodyID &b) {
+        return a.GetIndexAndSequenceNumber() < b.GetIndexAndSequenceNumber();
+    });
+    wakeScratch.erase(std::unique(wakeScratch.begin(), wakeScratch.end()), wakeScratch.end());
+    physicsSystem->GetBodyInterface().ActivateBodies(wakeScratch.data(), static_cast<int>(wakeScratch.size()));
+    wakeScratch.clear();
 }
 
 void physics_world::state::destroy_all_bodies() {
@@ -818,6 +1019,13 @@ void physics_world::state::apply_body_properties(body_record &row, const rigid_b
     row.surface = surface;
     if (row.motion == motion_type::STATIC) {
         return;
+    }
+    if (row.motion == motion_type::DYNAMIC
+      && (body.gravityFactor != row.mirror.gravityFactor || lock_flags(body.flags) != lock_flags(row.mirror.flags))) {
+        // What holds a body where it rests can be one of its own properties: a gravity factor of 0, or a
+        // locked axis. Jolt wakes nobody for a property, so the body would stay asleep in the air when that
+        // property changes (#348). The mirror still holds what the body had; before the body lock below.
+        wake_body(row.bodyId);
     }
     bodies.SetGravityFactor(row.bodyId, body.gravityFactor);
     bodies.SetMotionQuality(
@@ -896,6 +1104,9 @@ void physics_world::state::apply_motion_type(body_record &row, const rigid_body 
             return;
         }
         row.motion = body.motionType;
+        // Whatever the body's velocity was for, it is no kinematic move: the next one is a start (#348).
+        row.movingLinear = false;
+        row.movingAngular = false;
         if (body.motionType == motion_type::STATIC) {
             remove_interpolated(row.entity, deferred);
         } else if (previous == motion_type::STATIC) {
@@ -903,13 +1114,24 @@ void physics_world::state::apply_motion_type(body_record &row, const rigid_body 
             row.firstPull = true;
         }
     }
+    // A body that changes layer is gone for the layers that no longer collide with it, and new to the ones
+    // that now do (#348). A new motion type alone changes nothing around the body.
+    const support_state before = support_state_of(row);
     // A row that reaches this line was authored through rigid_body or kept its motion type, so its body can
     // take whatever the row asks of it and the call cannot fail (see sync_jolt_motion).
     const bool synced = sync_jolt_motion(row);
     CONJURE_ASSERT(synced, "physics_world: a body with a rigid_body has no motion properties");
     CONJURE_UNUSED(synced);
     bodies.SetObjectLayer(row.bodyId, jolt::object_layer(layer, row.motion));
+    const bool layerChanged = layer != row.layer;
     row.layer = layer;
+    if (layerChanged && row.motion == motion_type::DYNAMIC) {
+        // The body itself may no longer collide with what it sleeps on, and has to wake to fall. The note
+        // below is for the bodies around it: it finds the body itself only when its new layer collides with
+        // itself.
+        wake_body(row.bodyId);
+    }
+    note_support_change(before, support_state_of(row));
     listed_row_changed(row);
     row.movesWithTransform = row.motion == motion_type::KINEMATIC
       && has_flag(body.flags, rigid_body_flags::KINEMATIC_MOVES_WITH_TRANSFORM);
@@ -1075,6 +1297,9 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
                 mark_rebuild(target, record_dirty_flags::SHAPE);
             }
             if (built.shape != nullptr) {
+                // What rests on the body as it is, and what sleeps where it will be (#348). Read before the
+                // row and Jolt change; a body that is replaced below is noted by destroy_body.
+                const support_state before = support_state_of(*row);
                 // The sensor flags and, for a static body that became or stopped being a trigger, the motion
                 // type Jolt holds (code sweep F408).
                 const bool triggerChanged = row->isTrigger != built.isTrigger;
@@ -1109,6 +1334,7 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
                 row->lastScale = pose.scale;
                 row->convexAsset = built.convexAsset;
                 row->meshAsset = built.meshAsset;
+                note_support_change(before, support_state_of(*row));
             }
         }
         if (has_flag(dirty, record_dirty_flags::PROPERTIES)) {

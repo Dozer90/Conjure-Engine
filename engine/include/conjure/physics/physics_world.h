@@ -125,6 +125,16 @@ namespace conjure::physics {
             /// changed components and transforms into Jolt and applies the queued commands (3.4).
             /// 'deferred' receives the interpolated_transform add/remove of bodies whose motion type
             /// changed; nullptr uses an internal buffer flushed when the world is unlocked.
+            /// It ends by waking the DYNAMIC bodies that rest on, or inside, a solid body it changed: one
+            /// that was teleported, reshaped (a collider or the scale), made a trigger or solid again, put
+            /// on another layer or removed, and a KINEMATIC body that starts to move. Without that they would
+            /// hang where they rested: a body that is asleep, or awake with a sleep timer that has run out,
+            /// falls only when a contact with a moving body wakes it. The bodies within the bounding box of the
+            /// body before or after the change that collide with its layer are woken, so what sleeps on a
+            /// floor that is edited in place reports its contacts again: ENTER when it wakes, EXIT when it
+            /// sleeps. A body or entity removed outside this call wakes them at once. A character's own body
+            /// is no such support. A DYNAMIC body is also woken when its own layer, gravityFactor or lock
+            /// flags change.
             /// </summary>
             void push_transforms(f32 fixedDeltaTime, ecs::command_buffer *deferred = nullptr);
 
@@ -249,8 +259,10 @@ namespace conjure::physics {
             [[nodiscard]] core::result<void> move_kinematic(ecs::entity target, const math::transform &pose);
 
             /// <summary>
-            /// Queued PhysicsSystem::SetGravity at the next push (R49). INVALID_ARGUMENT for a vector longer than
-            /// MAX_GRAVITY_MAGNITUDE; the gravity stays.
+            /// Queued PhysicsSystem::SetGravity at the next push (R49). When the gravity that a push's calls
+            /// leave differs from the one before them, that push wakes every DYNAMIC body, so that what sleeps
+            /// falls the new way; a body that sleep() was called for in the same frame is woken with the rest.
+            /// INVALID_ARGUMENT for a vector longer than MAX_GRAVITY_MAGNITUDE; the gravity stays.
             /// </summary>
             [[nodiscard]] core::result<void> set_gravity(const math::vec3 &gravity);
 
@@ -268,7 +280,9 @@ namespace conjure::physics {
 
             /// <summary>
             /// Puts a body to sleep at the next push. Every kind of body takes it; it does nothing on a
-            /// static body, which is never awake, and on a character, which never sleeps.
+            /// static body, which is never awake, and on a character, which never sleeps. A support that
+            /// changes in the same push wakes the body again, and so does a new gravity. A change to the body
+            /// itself in that push (a teleport, a new shape or layer) does not.
             /// </summary>
             [[nodiscard]] core::result<void> sleep(ecs::entity target);
 

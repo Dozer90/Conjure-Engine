@@ -261,7 +261,7 @@ class CONJURE_API physics_world
     <a href="../../core/types.html#symbol-f32">f32</a> fixedDeltaTime,
     <a href="../../ecs/command-buffer/command-buffer.html">ecs::command_buffer</a> *deferred = nullptr);</code></pre></div>
 
-<p>Clears the previous step&#x27;s events, creates pending bodies, applies rebuilds, pushes changed components and transforms into Jolt and applies the queued commands. <code>deferred</code> receives the <code><a href="../../scene/components/interpolated-transform.html">interpolated_transform</a></code> add/remove of bodies whose motion type changed; <code>nullptr</code> uses an internal buffer flushed when the world is unlocked.</p>
+<p>Clears the previous step&#x27;s events, creates pending bodies, applies rebuilds, pushes changed components and transforms into Jolt and applies the queued commands. <code>deferred</code> receives the <code><a href="../../scene/components/interpolated-transform.html">interpolated_transform</a></code> add/remove of bodies whose motion type changed; <code>nullptr</code> uses an internal buffer flushed when the world is unlocked. It ends by waking the <code>DYNAMIC</code> bodies that rest on, or inside, a solid body it changed: one that was teleported, reshaped (a collider or the scale), made a trigger or solid again, put on another layer or removed, and a <code>KINEMATIC</code> body that starts to move. Without that they would hang where they rested: a body that is asleep, or awake with a sleep timer that has run out, falls only when a contact with a moving body wakes it. The bodies within the bounding box of the body before or after the change that collide with its layer are woken, so what sleeps on a floor that is edited in place reports its contacts again: <code>ENTER</code> when it wakes, <code>EXIT</code> when it sleeps. A body or entity removed outside this call wakes them at once. A character&#x27;s own body is no such support. A <code>DYNAMIC</code> body is also woken when its own layer, gravityFactor or lock flags change.</p>
 
 #### `raycast` {#function-raycast}
 
@@ -295,7 +295,7 @@ class CONJURE_API physics_world
 <div class="function-declaration" id="function-set-gravity-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; set_gravity(
     <span class="k">const</span> <a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a> &amp;gravity);</code></pre></div>
 
-<p>Queued <code>PhysicsSystem::SetGravity</code> at the next push. <code>INVALID_ARGUMENT</code> for a vector longer than <code>MAX_GRAVITY_MAGNITUDE</code>; the gravity stays.</p>
+<p>Queued <code>PhysicsSystem::SetGravity</code> at the next push. When the gravity that a push&#x27;s calls leave differs from the one before them, that push wakes every <code>DYNAMIC</code> body, so that what sleeps falls the new way; a body that <code><a href="#function-sleep-1">sleep</a>()</code> was called for in the same frame is woken with the rest. <code>INVALID_ARGUMENT</code> for a vector longer than <code>MAX_GRAVITY_MAGNITUDE</code>; the gravity stays.</p>
 
 #### `set_linear_velocity` {#function-set-linear-velocity}
 
@@ -325,7 +325,7 @@ class CONJURE_API physics_world
 <div class="function-declaration" id="function-sleep-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; sleep(
     <a href="../../ecs/entity/entity.html">ecs::entity</a> target);</code></pre></div>
 
-<p>Puts a body to sleep at the next push. Every kind of body takes it; it does nothing on a static body, which is never awake, and on a character, which never sleeps.</p>
+<p>Puts a body to sleep at the next push. Every kind of body takes it; it does nothing on a static body, which is never awake, and on a character, which never sleeps. A support that changes in the same push wakes the body again, and so does a new gravity. A change to the body itself in that push (a teleport, a new shape or layer) does not.</p>
 
 #### `stats` {#function-stats}
 
