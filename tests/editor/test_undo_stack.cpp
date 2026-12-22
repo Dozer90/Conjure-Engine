@@ -247,6 +247,37 @@ TEST_SUITE("editor/undo_stack") {
         CHECK_FALSE(stack.discard_at_cursor(false));
     }
 
+    TEST_CASE("undo_stack - a failed step gets one retry after each intervening change") {
+        undo_stack stack = {};
+        CHECK_FALSE(stack.keep_failed_step(true));
+        CHECK_FALSE(stack.keep_failed_step(false));
+        stack.record(replay_of("test.set", 1), inverse_of("test.set", 0), "drag", 1, 77);
+        REQUIRE(stack.pop_for_undo().has_value());
+        CHECK(stack.keep_failed_step(true));
+        CHECK(stack.cursor() == 1);
+        // Coalescing changes the attempt even when the size, label and cursor stay the same.
+        stack.record(replay_of("test.set", 2), inverse_of("test.set", 1), "drag", 1, 77);
+        REQUIRE(stack.size() == 1);
+        REQUIRE(stack.pop_for_undo().has_value());
+        CHECK(stack.keep_failed_step(true));
+        SUBCASE("the next undo fails again") {
+            REQUIRE(stack.pop_for_undo().has_value());
+            CHECK_FALSE(stack.keep_failed_step(true));
+        }
+        SUBCASE("redo after a successful undo has its own retry") {
+            REQUIRE(stack.pop_for_undo().has_value());
+            REQUIRE(stack.pop_for_redo().has_value());
+            CHECK(stack.keep_failed_step(false));
+            CHECK(stack.cursor() == 0);
+            REQUIRE(stack.pop_for_redo().has_value());
+            CHECK_FALSE(stack.keep_failed_step(false));
+        }
+        CHECK(stack.size() == 0);
+        CHECK(stack.cursor() == 0);
+        CHECK_FALSE(stack.can_undo());
+        CHECK_FALSE(stack.can_redo());
+    }
+
     TEST_CASE("transaction_scope - ends the transaction when it leaves scope") {
         undo_stack stack = {};
         {

@@ -187,10 +187,23 @@ namespace conjure::editor {
             /// <summary>
             /// Dispatches recorded inverses or replays with undo recording suppressed (history.undo/redo). The
             /// commands neither bump the revision nor emit scene.changed: the history command does both once per
-            /// step.
+            /// step. outUnchanged reports a failure before any part of the step changed anything, when the
+            /// failing command explicitly confirms this. A partially applied step can never be retried.
             /// </summary>
-            [[nodiscard]] core::result<void> dispatch_inverses(std::span<const command_inverse> inverses, u32 clientId);
-            [[nodiscard]] core::result<void> dispatch_replays(std::span<const command_request> replays, u32 clientId);
+            [[nodiscard]] core::result<void> dispatch_inverses(
+              std::span<const command_inverse> inverses,
+              u32 clientId,
+              bool *outUnchanged = nullptr
+            );
+
+            /// <summary>
+            /// Replays the commands forwards. Recording, revision and outUnchanged follow dispatch_inverses.
+            /// </summary>
+            [[nodiscard]] core::result<void> dispatch_replays(
+              std::span<const command_request> replays,
+              u32 clientId,
+              bool *outUnchanged = nullptr
+            );
 
             /// <summary>
             /// The most requests one client may leave parked. An ASYNC request beyond it answers BUSY, except one

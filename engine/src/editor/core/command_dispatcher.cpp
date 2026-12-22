@@ -17,16 +17,19 @@ namespace conjure::editor {
         constexpr usize MAX_ECHOED_NAME_BYTES = 128;
 
         /// <summary>
-        /// A metadata restore checks for its source before writing. If it was the first command in the step,
-        /// history can leave the step available for retry. A partially applied step is never safe to repeat.
+        /// Only the restore knows whether it wrote anything and whether rollback put the original sidecar
+        /// back. Its error code alone cannot tell us if it is safe to repeat the step.
         /// </summary>
         [[nodiscard]] protocol_error_code history_error(
           const protocol_request &request,
           const protocol_response &response,
-          bool first
+          bool first,
+          bool *outUnchanged
         ) {
-            if (first && response.errorCode == protocol_error_code::PATH_NOT_FOUND &&
-              request.command == "asset.restore" && !request.args.root().contains("contentBase64")) {
+            if (first && request.command == "asset.restore" && response.errorDetails.root()["unchanged"].as_bool()) {
+                if (outUnchanged != nullptr) {
+                    *outUnchanged = true;
+                }
                 return response.errorCode;
             }
             return protocol_error_code::INTERNAL;
@@ -426,7 +429,14 @@ namespace conjure::editor {
         entry.redo.erase(entry.redo.begin() + static_cast<isize>(std::min(first, entry.redo.size())), entry.redo.end());
     }
 
-    core::result<void> command_dispatcher::dispatch_inverses(std::span<const command_inverse> inverses, u32 clientId) {
+    core::result<void> command_dispatcher::dispatch_inverses(
+      std::span<const command_inverse> inverses,
+      u32 clientId,
+      bool *outUnchanged
+    ) {
+        if (outUnchanged != nullptr) {
+            *outUnchanged = false;
+        }
         ++mSuppressRecording;
         ++mSuppressRevision;
         core::result<void> outcome = core::result<void>::success();
@@ -440,7 +450,7 @@ namespace conjure::editor {
             const std::optional<protocol_response> response = dispatch_internal(request);
             if (response.has_value() && !response->ok) {
                 outcome = core::make_error(
-                  history_error(request, *response, index == inverses.size()),
+                  history_error(request, *response, index == inverses.size(), outUnchanged),
                   std::format("undo of '{}' failed: {}", inverse.name, response->errorMessage)
                 );
                 break;
@@ -451,7 +461,14 @@ namespace conjure::editor {
         return outcome;
     }
 
-    core::result<void> command_dispatcher::dispatch_replays(std::span<const command_request> replays, u32 clientId) {
+    core::result<void> command_dispatcher::dispatch_replays(
+      std::span<const command_request> replays,
+      u32 clientId,
+      bool *outUnchanged
+    ) {
+        if (outUnchanged != nullptr) {
+            *outUnchanged = false;
+        }
         ++mSuppressRecording;
         ++mSuppressRevision;
         core::result<void> outcome = core::result<void>::success();
@@ -464,7 +481,7 @@ namespace conjure::editor {
             const std::optional<protocol_response> response = dispatch_internal(request);
             if (response.has_value() && !response->ok) {
                 outcome = core::make_error(
-                  history_error(request, *response, &replay == replays.data()),
+                  history_error(request, *response, &replay == replays.data(), outUnchanged),
                   std::format("redo of '{}' failed: {}", replay.name, response->errorMessage)
                 );
                 break;

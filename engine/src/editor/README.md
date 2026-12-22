@@ -120,10 +120,14 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    `asset.import` that changes its settings, records only the before and after `.meta` bytes. Restoring
    an unassigned importer returns the record to `NO_IMPORTER` without a cook. Restoring keeps the exact saved
    bytes unless a later export added sub-asset ids. In that case the restore includes those ids so references
-   in saved scenes and prefabs keep resolving. A metadata-only
-   `asset.restore` cooks the current source without writing it. If a history step starts with this restore and
-   the source is missing, it returns `PATH_NOT_FOUND` and the step can be retried. Registering a file or
-   importing again with unchanged metadata records no undo entry.
+   in saved scenes and prefabs keep resolving. Registering a file or importing again with unchanged
+   metadata records no undo entry. Reimporting a sub-asset cooks its primary, reports any failure of that
+   source and refuses an importer switch because the two share a sidecar.
+   A metadata-only `asset.restore` never writes the source. On failure it reports `unchanged` if no write
+   took place or rollback restored the settings. When this is the first command of a step, undo or redo
+   leaves the scene clean and the entry available. A second consecutive failure skips the entry and continues
+   without counting it. Any intervening history change resets the retry. A partially executed step is discarded.
+   If earlier steps succeeded in the same call, error details include their `applied` count and `labels`.
    After a successful cook, `asset.import`, `asset.restore` and `asset.reimport` refresh the primary asset and
    changed sub-assets. They retry failed loads, including children whose cooked bytes are unchanged. Switching
    importers can change the type in the same slot, so references expecting the old type then read null.

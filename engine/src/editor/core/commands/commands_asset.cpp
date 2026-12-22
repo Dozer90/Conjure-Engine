@@ -608,12 +608,17 @@ namespace conjure::editor::support {
           const assets::asset_id &id,
           std::string_view metaPath,
           std::span<const std::byte> previous,
-          const core::error &failure
+          const core::error &failure,
+          bool *outUnchanged = nullptr
         ) {
             const auto settings = parse_metadata(previous);
             const bool unassigned = settings.has_value() && settings.value().importerId.empty();
             const auto restored = unassigned ? restore_unassigned(database, settings.value(), metaPath, previous) :
               database.vfs().write_file_atomic(metaPath, previous);
+            if (outUnchanged != nullptr) {
+                // History restores settings. Even a broken source can have its exact settings back on disk.
+                *outUnchanged = restored.has_value();
+            }
             if (!restored.has_value()) {
                 return with_note(
                   failure,
@@ -1257,7 +1262,8 @@ namespace conjure::editor::support {
           assets::asset_database &database,
           const std::string &assetPath,
           const std::string &filePath,
-          std::span<const std::byte> meta
+          std::span<const std::byte> meta,
+          bool &unchanged
         ) {
             const auto id = database.find_by_path(assetPath);
             if (!id.has_value()) {
@@ -1298,7 +1304,9 @@ namespace conjure::editor::support {
                     if (now.has_value() && now.value() == previous.value()) {
                         return core::error(restored.get_error());
                     }
-                    return roll_back_metadata(context, database, *id, metaPath, previous.value(), restored.get_error());
+                    return roll_back_metadata(
+                      context, database, *id, metaPath, previous.value(), restored.get_error(), &unchanged
+                    );
                 }
             } else {
                 const auto written = files.write_file_atomic(metaPath, meta);
@@ -1307,7 +1315,9 @@ namespace conjure::editor::support {
                 }
                 const auto imported = import_now(context, database, *id);
                 if (!imported.has_value()) {
-                    return roll_back_metadata(context, database, *id, metaPath, previous.value(), imported.get_error());
+                    return roll_back_metadata(
+                      context, database, *id, metaPath, previous.value(), imported.get_error(), &unchanged
+                    );
                 }
                 refresh_imported_asset(context, *id);
             }
@@ -1319,7 +1329,7 @@ namespace conjure::editor::support {
             return outcome;
         }
 
-        core::result<command_outcome> asset_restore(command_invocation &invocation) {
+        [[nodiscard]] core::result<command_outcome> restore_files(command_invocation &invocation, bool &unchanged) {
             editor_context &context = invocation.context;
             CONJURE_TRY_ASSIGN(assets::asset_database *database, require_database(context));
             CONJURE_TRY_ASSIGN(const std::string_view pathText, require_string(invocation.args, "path"));
@@ -1335,7 +1345,7 @@ namespace conjure::editor::support {
                 if (!meta.has_value()) {
                     return invalid_args("asset.restore requires contentBase64 or metaBase64");
                 }
-                return restore_import_settings(context, *database, assetPath, filePath, *meta);
+                return restore_import_settings(context, *database, assetPath, filePath, *meta, unchanged);
             }
             CONJURE_TRY_ASSIGN(const std::string_view contentText, require_string(invocation.args, "contentBase64"));
             CONJURE_TRY_ASSIGN(const std::vector<std::byte> content, base64_decode(contentText));
@@ -1383,6 +1393,17 @@ namespace conjure::editor::support {
             replay.args = std::move(replayInverse.value().args);
             outcome.replay = std::move(replay);
             return outcome;
+        }
+
+        core::result<command_outcome> asset_restore(command_invocation &invocation) {
+            // Metadata preflight and failed atomic writes leave the file intact. After a write, only
+            // rollback can confirm the previous settings. Full content restores have a different contract.
+            bool unchanged = invocation.args.contains("metaBase64") && !invocation.args.contains("contentBase64");
+            auto restored = restore_files(invocation, unchanged);
+            if (!restored.has_value() && unchanged) {
+                invocation.errorDetails.set("unchanged", true);
+            }
+            return restored;
         }
     }
 
@@ -1515,7 +1536,7 @@ namespace conjure::editor::support {
             "Requires contentBase64 or metaBase64 or both. Metadata alone restores only the .meta of a registered "
             "asset with the same uuid. It keeps later sub-asset ids and imports the current source unless "
             "the saved settings have no importer. "
-            "A missing source leaves history retryable. "
+            "A failed metadata restore reports unchanged when it preserved the previous settings. "
             "With content, replaces the source and optionally its .meta. A failed import restores previous files "
             "or keeps a new file marked failed for another attempt. Undo restores the replaced bytes or deletes "
             "a new asset. Refreshes it and changed sub-assets, retrying failed loads. "

@@ -55,6 +55,8 @@ class CONJURE_API undo_stack
 <tr><td>private</td><td><code class="signature">mEntries</code></td><td><code class="signature">std::deque&lt;<a href="undo-entry.html">undo_entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrozen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMaxDepth</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature">DEFAULT_<wbr>MAX_<wbr>DEPTH</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Retry<wbr>Revision</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mRetryUndo</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRevision</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSourceOf</code></td><td><code class="signature">std::<wbr>function&lt;<wbr><a href="../undo-stack.html#symbol-undo-source">undo_<wbr>source</a>(u32)&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Transactions</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>pair&lt;<wbr>u32,<wbr> <a href="undo-entry.html">undo_<wbr>entry</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -137,6 +139,13 @@ class CONJURE_API undo_stack
     <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True while the client has an open transaction.</p>
+
+#### `keep_failed_step` {#function-keep-failed-step}
+
+<div class="function-declaration" id="function-keep-failed-step-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> keep_failed_step(
+    <span class="k">bool</span> afterUndo);</code></pre></div>
+
+<p>Immediately after a popped step failed without changing anything, put the cursor back and return <code>true</code>. A second consecutive failure in the same direction discards the step and returns <code>false</code> so history can continue. Any intervening change to the entries or cursor resets the retry.</p>
 
 #### `max_depth` {#function-max-depth}
 

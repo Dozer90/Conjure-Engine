@@ -1169,6 +1169,187 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK_FALSE(editor.context().scene_dirty());
     }
 
+    TEST_CASE("regression - #341 a failed importer restore reports completed steps and leaves history usable") {
+        enum class restore_failure {
+            FIRST_COMMAND,
+            AFTER_HISTORY_MOVE,
+            LATER_COMMAND
+        };
+        const auto exercise = [](bool undo, restore_failure where) {
+            editor_test::headless_editor editor = {};
+            constexpr std::string_view PATH = "models/history.gltf";
+            const auto meta = import_triangle_with_settings(editor, PATH);
+            const auto file = editor.project_directory() / "assets" / PATH;
+            const std::string older = editor.create_entity("Older");
+            const std::string marker = editor.create_entity("Before");
+            (void) editor.ok("history.clear");
+
+            // Undo starts at Create and redo at Destroy. Both remove the selected entity before the missing file.
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", older}}));
+            const auto change = core::json::object({{"asset", PATH}, {"importer", "conjure.renderer.gltf"}});
+            if (where == restore_failure::LATER_COMMAND) {
+                const auto reimport = core::json::object({{"cmd", "asset.reimport"}, {"args", change}});
+                const auto rename = core::json::object({
+                  {"cmd", "entity.rename"},
+                  {"args", core::json::object({{"entity", marker}, {"name", "After"}})},
+                });
+                // Inverses run backwards, replays forwards. The rename must run before the restore in either case.
+                const auto commands =
+                  undo ? core::json::array({reimport, rename}) : core::json::array({rename, reimport});
+                (void) editor.ok("editor.batch", core::json::object({{"commands", commands}}));
+            } else {
+                (void) editor.ok("asset.reimport", change);
+            }
+            const std::string newer = editor.create_entity("Newer");
+            const undo_stack &history = editor.context().undo();
+            REQUIRE(history.size() == 3);
+            if (!undo) {
+                const auto reset = editor.ok("history.undo", core::json::object({{"count", 3}}));
+                REQUIRE(reset.root()["applied"].as_u64() == 3);
+            }
+            const std::string_view command = undo ? "history.undo" : "history.redo";
+            const std::string &selected = undo ? newer : older;
+            (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({selected})}}));
+            REQUIRE(editor.ok("selection.get").root()["count"].as_u64() == 1);
+            const std::string firstLabel = history.entries()[undo ? 2u : 0u]->label;
+            const std::string nextLabel = history.entries()[undo ? 0u : 2u]->label;
+            const std::string before = editor_test::read_text_file(meta);
+            std::error_code error = {};
+            REQUIRE(std::filesystem::remove(file, error));
+            if (where == restore_failure::LATER_COMMAND) {
+                const auto initial = editor.ok("entity.get", core::json::object({{"entity", marker}}));
+                REQUIRE(initial.root()["name"].as_string() == (undo ? "After" : "Before"));
+                editor.log().allow_errors();   // the dispatcher logs a partially applied step as an error
+            }
+            const protocol_response reply = editor.send(command, core::json::object({{"count", 2}}));
+            CHECK_FALSE(reply.ok);
+            CHECK(reply.errorDetails.root()["applied"].as_u64() == 1);
+            CHECK(reply.errorDetails.root()["labels"].size() == 1);
+            CHECK(reply.errorDetails.root()["labels"][0].as_string() == firstLabel);
+            CHECK(editor.ok("selection.get").root()["count"].as_u64() == 0);
+            const auto missing = editor.fail("entity.get", core::json::object({{"entity", selected}}));
+            CHECK(missing == protocol_error_code::ENTITY_NOT_FOUND);
+            CHECK(editor_test::read_text_file(meta) == before);
+
+            if (where == restore_failure::LATER_COMMAND) {
+                CHECK(reply.errorCode == protocol_error_code::INTERNAL);
+                const auto renamed = editor.ok("entity.get", core::json::object({{"entity", marker}}));
+                CHECK(renamed.root()["name"].as_string() == (undo ? "Before" : "After"));
+                CHECK(history.size() == 2);
+                CHECK(history.cursor() == 1);
+            } else {
+                CHECK(reply.errorCode == protocol_error_code::PATH_NOT_FOUND);
+                CHECK(reply.errorMessage.find("skip") != std::string::npos);
+                CHECK(history.size() == 3);
+                CHECK(history.cursor() == (undo ? 2u : 1u));
+                if (where == restore_failure::AFTER_HISTORY_MOVE) {
+                    // Return to the same cursor. A failure here is a fresh first attempt.
+                    (void) editor.ok(undo ? "history.redo" : "history.undo");
+                    (void) editor.ok(command);
+                    const auto again = editor.send(command);
+                    CHECK_FALSE(again.ok);
+                    CHECK(again.errorCode == protocol_error_code::PATH_NOT_FOUND);
+                    CHECK(again.errorMessage.find("skip") != std::string::npos);
+                    CHECK(history.size() == 3);
+                    CHECK(history.cursor() == (undo ? 2u : 1u));
+                }
+            }
+
+            // A partial step is already gone. A wholly blocked step is skipped on this consecutive failure.
+            const auto next = editor.ok(command);
+            CHECK(next.root()["applied"].as_u64() == 1);
+            CHECK(next.root()["labels"].size() == 1);
+            CHECK(next.root()["labels"][0].as_string() == nextLabel);
+            CHECK(history.size() == 2);
+            CHECK(history.cursor() == (undo ? 0u : 2u));
+            const auto restored = editor.ok("entity.get", core::json::object({{"entity", undo ? older : newer}}));
+            CHECK(restored.root()["name"].as_string() == (undo ? "Older" : "Newer"));
+            CHECK(editor_test::read_text_file(meta) == before);
+        };
+        SUBCASE("undo skips the second consecutive failure") {
+            exercise(true, restore_failure::FIRST_COMMAND);
+        }
+        SUBCASE("redo skips the second consecutive failure") {
+            exercise(false, restore_failure::FIRST_COMMAND);
+        }
+        SUBCASE("a history change resets the undo warning") {
+            exercise(true, restore_failure::AFTER_HISTORY_MOVE);
+        }
+        SUBCASE("a history change resets the redo warning") {
+            exercise(false, restore_failure::AFTER_HISTORY_MOVE);
+        }
+        SUBCASE("undo discards a partially applied group") {
+            exercise(true, restore_failure::LATER_COMMAND);
+        }
+        SUBCASE("redo discards a partially applied group") {
+            exercise(false, restore_failure::LATER_COMMAND);
+        }
+    }
+
+    TEST_CASE("regression - #341 a failed metadata cook keeps the step clean and retryable after rollback") {
+        editor_test::headless_editor editor = {};
+        constexpr std::string_view PATH = "models/restore_settings.gltf";
+        const auto file = editor.project_directory() / "assets" / PATH;
+        const auto meta = import_triangle_with_settings(editor, PATH);
+        const auto asset = core::json::object({{"asset", PATH}, {"importer", "conjure.renderer.gltf"}});
+        (void) editor.ok("asset.reimport", asset);
+        const undo_stack &history = editor.context().undo();
+        REQUIRE(history.cursor() == 1);
+
+        // The source became invalid after the change. Both the restore and the recovery cook will fail.
+        const auto before = editor_test::read_text_file(meta);
+        const u64 revision = editor.context().revision();
+        write_file(file, "incomplete export");
+        editor.log().allow_errors();
+        editor.clear_events();
+        const auto failed = editor.send("history.undo");
+        CHECK_FALSE(failed.ok);
+        CHECK(failed.errorMessage.find("skip") != std::string::npos);
+        CHECK(editor_test::read_text_file(file) == "incomplete export");
+        CHECK(editor_test::read_text_file(meta) == before);
+        CHECK_FALSE(editor.context().scene_dirty());
+        CHECK_FALSE(editor.saw_event("scene.changed"));
+        CHECK(editor.context().revision() == revision);
+        REQUIRE(history.cursor() == 1);
+        write_file(file, TRIANGLE_GLTF);
+        CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        CHECK(history.cursor() == 0);
+        CHECK_FALSE(editor.context().scene_dirty());
+    }
+
+    TEST_CASE("regression - #341 a locked sidecar leaves metadata undo clean and retryable") {
+        editor_test::headless_editor editor = {};
+        constexpr std::string_view PATH = "models/locked.gltf";
+        const auto meta = import_triangle_with_settings(editor, PATH);
+        const auto original = editor_test::read_text_file(meta);
+        (void) editor.ok("asset.reimport", core::json::object({
+          {"asset", PATH}, {"importer", "conjure.renderer.gltf"},
+        }));
+        const auto before = editor_test::read_text_file(meta);
+        REQUIRE(before != original);
+        const undo_stack &history = editor.context().undo();
+        const u64 revision = editor.context().revision();
+        editor.clear_events();
+        {
+            const editor_test::replace_blocker blocker(meta);
+            if (!blocker.active()) {
+                return;
+            }
+            const auto reply = editor.send("history.undo");
+            CHECK_FALSE(reply.ok);
+            CHECK(reply.errorCode == protocol_error_code::IO_ERROR);
+            CHECK(reply.errorMessage.find("skip") != std::string::npos);
+            CHECK(editor_test::read_text_file(meta) == before);
+            CHECK_FALSE(editor.context().scene_dirty());
+            CHECK_FALSE(editor.saw_event("scene.changed"));
+            CHECK(editor.context().revision() == revision);
+            REQUIRE(history.cursor() == 1);
+        }
+        CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        CHECK(history.cursor() == 0);
+        CHECK_FALSE(editor.context().scene_dirty());
+    }
+
     TEST_CASE("regression - #341 a reimport switch in Play becomes a file edit at stop") {
         editor_test::headless_editor editor = {};
         constexpr std::string_view PATH = "models/settings.gltf";

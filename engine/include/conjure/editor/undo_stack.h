@@ -62,6 +62,8 @@ namespace conjure::editor {
             usize mByteBudget = DEFAULT_BYTE_BUDGET;
             usize mBytes = 0;
             u64 mRevision = 0;                              // counts the changes of the entries and the cursor
+            u64 mRetryRevision = 0;                         // revision of the next pop if nothing else changes
+            bool mRetryUndo = false;
             bool mFrozen = false;
 
         public:
@@ -137,6 +139,13 @@ namespace conjure::editor {
             /// the one below it for a failed redo). False when there is no such entry.
             /// </summary>
             bool discard_at_cursor(bool afterUndo);
+
+            /// <summary>
+            /// Immediately after a popped step failed without changing anything, put the cursor back and
+            /// return true. A second consecutive failure in the same direction discards the step and returns
+            /// false so history can continue. Any intervening change to the entries or cursor resets the retry.
+            /// </summary>
+            [[nodiscard]] bool keep_failed_step(bool afterUndo);
 
             void set_frozen(bool frozen) noexcept {
                 mFrozen = frozen;

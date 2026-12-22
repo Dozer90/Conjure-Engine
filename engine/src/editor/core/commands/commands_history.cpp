@@ -35,23 +35,34 @@ namespace conjure::editor::support {
             }
             core::json::document labels = core::json::document::array();
             u32 applied = 0;
-            for (u32 step = 0; step < count; ++step) {
+            while (applied < count) {
                 std::optional<undo_entry> entry = undo ? stack.pop_for_undo() : stack.pop_for_redo();
                 if (!entry.has_value()) {
                     break;
                 }
+                bool unchanged = false;
                 const core::result<void> done = undo
-                  ? context.dispatcher().dispatch_inverses(entry->undo, invocation.clientId)
-                  : context.dispatcher().dispatch_replays(entry->redo, invocation.clientId);
+                  ? context.dispatcher().dispatch_inverses(entry->undo, invocation.clientId, &unchanged)
+                  : context.dispatcher().dispatch_replays(entry->redo, invocation.clientId, &unchanged);
                 if (!done.has_value()) {
-                    if (done.get_error().is(protocol_error_code::PATH_NOT_FOUND)) {
-                        // Nothing in this step ran. Put the cursor back so the user can bring the source back.
-                        if (undo) {
-                            (void) stack.pop_for_redo();
-                        } else {
-                            (void) stack.pop_for_undo();
-                        }
-                        return core::error(done.get_error());
+                    if (unchanged && !stack.keep_failed_step(undo)) {
+                        continue;   // a repeated failure skips the entry without counting it as applied
+                    }
+                    context.selection().rebuild(context.scene());
+                    if (applied != 0) {
+                        invocation.errorDetails.set("applied", applied);
+                        invocation.errorDetails.set("labels", labels);
+                    }
+                    if (unchanged) {
+                        return core::make_error(
+                          static_cast<protocol_error_code>(done.get_error().code()),
+                          std::format(
+                            "{}. {} again to skip '{}' if it still fails.",
+                            done.get_error().message(),
+                            verb,
+                            entry->label
+                          )
+                        );
                     }
                     stack.discard_at_cursor(undo);
                     CONJURE_LOG_ERROR(LOG_EDITOR, "history.{}: {}", undo ? "undo" : "redo", done.get_error().message());
@@ -156,7 +167,8 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "history.undo",
-            "Undoes the most recent entries.",
+            "Undoes the most recent entries. A blocked metadata restore can be retried. If it fails again "
+            "without a history change, skips that entry and continues. A partial error reports applied and labels.",
             R"({"type":"object","properties":{"count":{"type":"integer","minimum":1}}})",
             R"({"type":"object","properties":{"applied":{"type":"integer"},"labels":{"type":"array"}}})",
             command_flags::NOT_IN_BATCH,
@@ -167,7 +179,8 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "history.redo",
-            "Redoes the most recently undone entries.",
+            "Redoes the most recently undone entries. A blocked metadata restore can be retried. If it fails again "
+            "without a history change, skips that entry and continues. A partial error reports applied and labels.",
             R"({"type":"object","properties":{"count":{"type":"integer","minimum":1}}})",
             R"({"type":"object","properties":{"applied":{"type":"integer"},"labels":{"type":"array"}}})",
             command_flags::NOT_IN_BATCH,

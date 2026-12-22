@@ -120,15 +120,19 @@ class CONJURE_API command_dispatcher
 
 <div class="function-declaration" id="function-dispatch-inverses-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; dispatch_inverses(
     std::span&lt;<span class="k">const</span> <a href="../editor-command/command-inverse.html">command_inverse</a>&gt; inverses,
-    <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId);</code></pre></div>
+    <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId,
+    <span class="k">bool</span> *outUnchanged = nullptr);</code></pre></div>
 
-<p>Dispatches recorded inverses or replays with undo recording suppressed (<code>history.undo</code>/redo). The commands neither bump the revision nor emit <code>scene.changed</code>: the history command does both once per step.</p>
+<p>Dispatches recorded inverses or replays with undo recording suppressed (<code>history.undo</code>/redo). The commands neither bump the revision nor emit <code>scene.changed</code>: the history command does both once per step. <code>outUnchanged</code> reports a failure before any part of the step changed anything, when the failing command explicitly confirms this. A partially applied step can never be retried.</p>
 
 #### `dispatch_replays` {#function-dispatch-replays}
 
 <div class="function-declaration" id="function-dispatch-replays-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; dispatch_replays(
     std::span&lt;<span class="k">const</span> <a href="../editor-command/command-request.html">command_request</a>&gt; replays,
-    <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId);</code></pre></div>
+    <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId,
+    <span class="k">bool</span> *outUnchanged = nullptr);</code></pre></div>
+
+<p>Replays the commands forwards. Recording, revision and <code>outUnchanged</code> follow <code>dispatch_inverses</code>.</p>
 
 #### `exceeds_pending_limit` {#function-exceeds-pending-limit}
 
