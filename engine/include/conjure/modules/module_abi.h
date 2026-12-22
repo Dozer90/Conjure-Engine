@@ -17,41 +17,20 @@
 // before the signature has been compared field by field with the host's; conjure_module_entry()
 // runs after the comparison passed and from there the module uses ordinary C++ engine headers.
 //
-// The generated header conjure/modules/abi_identity.h (cmake/ConjureSharedLibrary.cmake) supplies
-// CONJURE_ABI_HEADER_HASH (hash of every public engine header) and the engine build's compiler
-// major and runtime facts (CONJURE_ABI_COMPILER_MAJOR, CONJURE_ABI_RUNTIME_DYNAMIC_CRT,
-// CONJURE_ABI_RUNTIME_ASAN, CONJURE_ABI_RUNTIME_UBSAN); the signature never reads compiler-defined
-// macros itself (only core/platform_detect.h may).
-//
-// The design (07_modules.md 2.2) wants compilerMajor and the CRT / ASan bits to describe the
-// translation unit being compiled, not the engine build: a module built against the installed SDK
-// ships the generated header frozen, so a different compiler major, a static CRT or a missing ASan
-// would otherwise report the engine's values and pass compare_abi(). Whenever platform_detect.h
-// defines CONJURE_COMPILER_VERSION_MAJOR, CONJURE_RUNTIME_DYNAMIC_CRT and CONJURE_SANITIZER_ADDRESS
-// (requested from core; see engine/src/modules/README.md) they take precedence below; UBSan has no
-// reliable compile-time macro and always comes from the generated header.
+// An installed SDK carries the engine's frozen abi_identity.h. Only the header hash and UBSan bit
+// (no reliable compiler macro) come from it. platform_detect.h supplies the module's compiler major,
+// CRT, ASan and ThreadSanitizer settings so the host can reject an incompatible game module.
 
 #define CONJURE_MODULE_ABI_VERSION 1u
 #define CONJURE_MODULE_ABI_MAGIC 0x444D4A43u                        // 'CJMD'
 #define CONJURE_MODULE_DESCRIBE_SYMBOL "conjure_module_describe"
 #define CONJURE_MODULE_ENTRY_SYMBOL "conjure_module_entry"
 
-#if defined(CONJURE_COMPILER_VERSION_MAJOR)
-    #define CONJURE_ABI_SIGNATURE_COMPILER_MAJOR CONJURE_COMPILER_VERSION_MAJOR
-#else
-    #define CONJURE_ABI_SIGNATURE_COMPILER_MAJOR CONJURE_ABI_COMPILER_MAJOR
-#endif
-#if defined(CONJURE_RUNTIME_DYNAMIC_CRT)
-    #define CONJURE_ABI_SIGNATURE_DYNAMIC_CRT CONJURE_RUNTIME_DYNAMIC_CRT
-#else
-    #define CONJURE_ABI_SIGNATURE_DYNAMIC_CRT CONJURE_ABI_RUNTIME_DYNAMIC_CRT
-#endif
-#if defined(CONJURE_SANITIZER_ADDRESS)
-    #define CONJURE_ABI_SIGNATURE_ASAN CONJURE_SANITIZER_ADDRESS
-#else
-    #define CONJURE_ABI_SIGNATURE_ASAN CONJURE_ABI_RUNTIME_ASAN
-#endif
+#define CONJURE_ABI_SIGNATURE_COMPILER_MAJOR CONJURE_COMPILER_VERSION_MAJOR
+#define CONJURE_ABI_SIGNATURE_DYNAMIC_CRT CONJURE_RUNTIME_DYNAMIC_CRT
+#define CONJURE_ABI_SIGNATURE_ASAN CONJURE_SANITIZER_ADDRESS
 #define CONJURE_ABI_SIGNATURE_UBSAN CONJURE_ABI_RUNTIME_UBSAN
+#define CONJURE_ABI_SIGNATURE_TSAN CONJURE_SANITIZER_THREAD
 
 // Exports the two entry symbols from a module binary whatever the engine's own linkage is.
 #define CONJURE_MODULE_EXPORT CONJURE_SYMBOL_EXPORT
@@ -74,7 +53,7 @@ extern "C" {
         std::uint32_t standardLibraryId = 0;    // 1 = MSVC STL, 2 = libstdc++, 3 = libc++
         std::uint32_t buildConfig = 0;          // build_config
         std::uint32_t architecture = 0;         // 1 = x64, 2 = arm64
-        std::uint32_t runtimeFlags = 0;         // bit0 dynamic CRT, bit1 ASan, bit2 UBSan
+        std::uint32_t runtimeFlags = 0;         // bit0 dynamic CRT, bit1 ASan, bit2 UBSan, bit3 TSan
         std::uint32_t featureFlags = 0;         // module_feature_flags compiled in
         std::uint32_t engineVersionMajor = 0;   // exact match required
         std::uint32_t engineVersionMinor = 0;
@@ -113,6 +92,7 @@ namespace conjure::modules {
     inline constexpr std::uint32_t ABI_RUNTIME_DYNAMIC_CRT = 1u << 0;
     inline constexpr std::uint32_t ABI_RUNTIME_ASAN = 1u << 1;
     inline constexpr std::uint32_t ABI_RUNTIME_UBSAN = 1u << 2;
+    inline constexpr std::uint32_t ABI_RUNTIME_TSAN = 1u << 3;
 
     /// <summary>
     /// The compiler major the signature of this translation unit reports (see the header comment).
@@ -122,12 +102,13 @@ namespace conjure::modules {
 
     /// <summary>
     /// The runtime flags the signature of this translation unit reports: bit0 dynamic CRT, bit1
-    /// ASan, bit2 UBSan.
+    /// ASan, bit2 UBSan, bit3 TSan.
     /// </summary>
     inline constexpr std::uint32_t ABI_SIGNATURE_RUNTIME_FLAGS =
       ((CONJURE_ABI_SIGNATURE_DYNAMIC_CRT) != 0 ? ABI_RUNTIME_DYNAMIC_CRT : 0u)
       | ((CONJURE_ABI_SIGNATURE_ASAN) != 0 ? ABI_RUNTIME_ASAN : 0u)
-      | ((CONJURE_ABI_SIGNATURE_UBSAN) != 0 ? ABI_RUNTIME_UBSAN : 0u);
+      | ((CONJURE_ABI_SIGNATURE_UBSAN) != 0 ? ABI_RUNTIME_UBSAN : 0u)
+      | ((CONJURE_ABI_SIGNATURE_TSAN) != 0 ? ABI_RUNTIME_TSAN : 0u);
 
     /// <summary>
     /// The signature of the translation unit that calls it. CONJURE_TEST_ABI_VERSION_OVERRIDE and

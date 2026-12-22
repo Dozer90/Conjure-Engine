@@ -36,6 +36,7 @@
 // Compiler
 
 #if defined(__clang__)
+    #define CONJURE_COMPILER_VERSION_MAJOR __clang_major__
     #define CONJURE_COMPILER_CLANG 1
     #define CONJURE_COMPILER_MSVC 0
     #define CONJURE_COMPILER_GCC 0
@@ -45,17 +46,42 @@
         #define CONJURE_COMPILER_APPLECLANG 0
     #endif
 #elif defined(_MSC_VER)
+    #define CONJURE_COMPILER_VERSION_MAJOR (_MSC_VER / 100)
     #define CONJURE_COMPILER_CLANG 0
     #define CONJURE_COMPILER_MSVC 1
     #define CONJURE_COMPILER_GCC 0
     #define CONJURE_COMPILER_APPLECLANG 0
 #elif defined(__GNUC__)
+    #define CONJURE_COMPILER_VERSION_MAJOR __GNUC__
     #define CONJURE_COMPILER_CLANG 0
     #define CONJURE_COMPILER_MSVC 0
     #define CONJURE_COMPILER_GCC 1
     #define CONJURE_COMPILER_APPLECLANG 0
 #else
     #error "Conjure: unsupported compiler"
+#endif
+
+// A game module can use the installed SDK with different compiler flags from the engine.
+#if defined(_MSC_VER) && !defined(_DLL)
+    #define CONJURE_RUNTIME_DYNAMIC_CRT 0
+#else
+    #define CONJURE_RUNTIME_DYNAMIC_CRT 1
+#endif
+
+#if CONJURE_COMPILER_CLANG
+    #define CONJURE_SANITIZER_ADDRESS __has_feature(address_sanitizer)
+    #define CONJURE_SANITIZER_THREAD __has_feature(thread_sanitizer)
+#else
+    #if defined(__SANITIZE_ADDRESS__)
+        #define CONJURE_SANITIZER_ADDRESS 1
+    #else
+        #define CONJURE_SANITIZER_ADDRESS 0
+    #endif
+    #if defined(__SANITIZE_THREAD__)
+        #define CONJURE_SANITIZER_THREAD 1
+    #else
+        #define CONJURE_SANITIZER_THREAD 0
+    #endif
 #endif
 
 /*===========================================================================*/

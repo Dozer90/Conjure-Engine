@@ -24,11 +24,14 @@ namespace {
         );
     }
 
-    error mismatch_hex(std::string_view field, std::uint64_t expected, std::uint64_t actual) {
+    error mismatch_hex(
+      std::string_view field, std::uint64_t expected, std::uint64_t actual, std::string_view detail = {}
+    ) {
         return core::make_error(
           module_error::ABI_MISMATCH,
-          "ABI field '{}' differs: expected 0x{:X}, actual 0x{:X}; {}",
+          "ABI field '{}'{} differs: expected 0x{:X}, actual 0x{:X}; {}",
           field,
+          detail,
           expected,
           actual,
           REBUILD_HINT
@@ -72,7 +75,10 @@ result<void> conjure::modules::compare_abi(
         return mismatch("architecture", hostSignature.architecture, moduleSignature.architecture);
     }
     if (moduleSignature.runtimeFlags != hostSignature.runtimeFlags) {
-        return mismatch_hex("runtimeFlags", hostSignature.runtimeFlags, moduleSignature.runtimeFlags);
+        const bool tsan = ((moduleSignature.runtimeFlags ^ hostSignature.runtimeFlags) & ABI_RUNTIME_TSAN) != 0;
+        return mismatch_hex(
+          "runtimeFlags", hostSignature.runtimeFlags, moduleSignature.runtimeFlags, tsan ? " (ThreadSanitizer)" : ""
+        );
     }
     if (moduleSignature.featureFlags != hostSignature.featureFlags) {
         return mismatch_hex("featureFlags", hostSignature.featureFlags, moduleSignature.featureFlags);

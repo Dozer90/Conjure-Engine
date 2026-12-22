@@ -10,7 +10,7 @@
 #                              modules/abi_identity.h: CONJURE_ABI_HEADER_HASH (hash over every public
 #                              header of every engine module, recomputed at build time whenever one
 #                              changes), CONJURE_ABI_COMPILER_MAJOR and the runtime facts
-#                              CONJURE_ABI_RUNTIME_DYNAMIC_CRT / _ASAN / _UBSAN of the engine build.
+#                              CONJURE_ABI_RUNTIME_DYNAMIC_CRT / _ASAN / _UBSAN / _TSAN of the engine build.
 #                              conjure_modules and conjure_shared depend on it.
 #       conjure_shared         SHARED library (alias conjure::shared) whole-archiving every static
 #                              library in the global property CONJURE_STATIC_LIBRARIES, so one copy of
@@ -76,6 +76,7 @@ if(CMAKE_SCRIPT_MODE_FILE AND DEFINED CONJURE_ABI_IDENTITY_OUTPUT)
     string(APPEND content "#define CONJURE_ABI_RUNTIME_DYNAMIC_CRT ${CONJURE_ABI_IDENTITY_DYNAMIC_CRT}\n")
     string(APPEND content "#define CONJURE_ABI_RUNTIME_ASAN ${CONJURE_ABI_IDENTITY_ASAN}\n")
     string(APPEND content "#define CONJURE_ABI_RUNTIME_UBSAN ${CONJURE_ABI_IDENTITY_UBSAN}\n")
+    string(APPEND content "#define CONJURE_ABI_RUNTIME_TSAN ${CONJURE_ABI_IDENTITY_TSAN}\n")
 
     # Only touch the output when it changed so dependents are not recompiled after every build.
     set(existing "")
@@ -126,6 +127,14 @@ function(conjure_abi_runtime_facts dynamicCrtVariable asanVariable ubsanVariable
     set(${dynamicCrtVariable} "${dynamicCrt}" PARENT_SCOPE)
     set(${asanVariable} "${asan}" PARENT_SCOPE)
     set(${ubsanVariable} "${ubsan}" PARENT_SCOPE)
+    # Only the ABI identity needs the optional fourth result. Packaging asks for the first three.
+    if(ARGC GREATER 3)
+        if(CONJURE_ENABLE_TSAN)
+            set(${ARGV3} 1 PARENT_SCOPE)
+        else()
+            set(${ARGV3} 0 PARENT_SCOPE)
+        endif()
+    endif()
 endfunction()
 
 
@@ -155,7 +164,7 @@ function(conjure_add_abi_identity libraries)
     if(NOT compilerMajor)
         set(compilerMajor 0)
     endif()
-    conjure_abi_runtime_facts(dynamicCrt asan ubsan)
+    conjure_abi_runtime_facts(dynamicCrt asan ubsan tsan)
 
     add_custom_command(
         OUTPUT "${output}"
@@ -167,6 +176,7 @@ function(conjure_add_abi_identity libraries)
             -DCONJURE_ABI_IDENTITY_DYNAMIC_CRT=${dynamicCrt}
             -DCONJURE_ABI_IDENTITY_ASAN=${asan}
             -DCONJURE_ABI_IDENTITY_UBSAN=${ubsan}
+            -DCONJURE_ABI_IDENTITY_TSAN=${tsan}
             -P "${CMAKE_CURRENT_FUNCTION_LIST_FILE}"
         DEPENDS ${headers} "${listFile}" "${CMAKE_CURRENT_FUNCTION_LIST_FILE}"
         COMMENT "Generating conjure/modules/abi_identity.h"

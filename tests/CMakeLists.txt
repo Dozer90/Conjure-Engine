@@ -250,6 +250,7 @@ add_test(NAME build.abi_identity_non_ascii_path
         -DCONJURE_ABI_IDENTITY_DYNAMIC_CRT=1
         -DCONJURE_ABI_IDENTITY_ASAN=0
         -DCONJURE_ABI_IDENTITY_UBSAN=0
+        -DCONJURE_ABI_IDENTITY_TSAN=0
         -P "${PROJECT_SOURCE_DIR}/cmake/ConjureSharedLibrary.cmake"
 )
 set_tests_properties(build.abi_identity_non_ascii_path PROPERTIES LABELS "build" TIMEOUT 60)

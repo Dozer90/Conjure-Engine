@@ -117,24 +117,13 @@ and keeps refusals in `last_error()` (except on a `FAULTED` module, which keeps 
   root and inside each dependency, with the JSON pointer of the dependency.
 - The public-header digest includes the two macro tables `native_api.inl` and `bindings_error.inl`
   through `CONJURE_ABI_EXTRA_HEADERS`. They are included by other headers and cannot compile on their own.
-- `make_abi_signature()` is `constexpr` and reads no compiler-defined macro itself: compiler and
-  standard library ids come from `platform_detect.h`; the compiler major, the runtime facts
-  (`CONJURE_ABI_RUNTIME_DYNAMIC_CRT`, `_ASAN`, `_UBSAN`) and the public-header hash come from the
-  generated `conjure/modules/abi_identity.h` (`cmake/ConjureSharedLibrary.cmake`, custom target
-  `conjure_abi_identity`, rewritten at build time whenever a public header of any engine module
-  changes). The design (07_modules.md 2.2) wants `compilerMajor`, the CRT bit and the ASan bit to
-  describe the translation unit being compiled (`_MSC_VER / 100`, `__GNUC__`, `__clang_major__`;
-  `_DLL`; `__SANITIZE_ADDRESS__` / `__has_feature(address_sanitizer)`), because a module built
-  against the installed SDK ships the generated header frozen and would otherwise report the
-  engine's values for a toolchain that differs. Only `platform_detect.h` may read those macros, so
-  `module_abi.h` prefers `CONJURE_COMPILER_VERSION_MAJOR`, `CONJURE_RUNTIME_DYNAMIC_CRT` and
-  `CONJURE_SANITIZER_ADDRESS` whenever core defines them and falls back to the generated values
-  until then (**open request to core**: add the three macros to `platform_detect.h`; nothing in
-  this module changes when they land). UBSan has no reliable compile-time macro and always comes
-  from the generated header. `ABI_SIGNATURE_COMPILER_MAJOR` and `ABI_SIGNATURE_RUNTIME_FLAGS` expose
-  what a translation unit reports. The hash is the first 64 bits of the SHA-256 over every header's
-  relative path and SHA-256 digest, sorted by path; the design's FNV-1a over the digests was
-  replaced because CMake has no unsigned 64-bit arithmetic to compute it with.
+- `make_abi_signature()` reads the compiler major, dynamic CRT (bit 0), ASan (bit 1) and ThreadSanitizer
+  (bit 3) settings of the translation unit via `platform_detect.h`. This also applies to plugins built with an
+  installed SDK. UBSan (bit 2) has no reliable compiler macro and uses the generated engine setting.
+  `compare_abi` names a ThreadSanitizer mismatch before a module can enter the engine.
+- `conjure_abi_identity` in `cmake/ConjureSharedLibrary.cmake` writes the engine build's facts and public-header
+  hash to `conjure/modules/abi_identity.h`. The hash is the first 64 bits of the SHA-256 over every header's
+  relative path and SHA-256 digest, sorted by path. CMake lacks unsigned 64-bit arithmetic for the design's FNV-1a.
   `CONJURE_TEST_ABI_VERSION_OVERRIDE` and
   `CONJURE_TEST_ENGINE_VERSION_OVERRIDE` (a major version) exist for the mismatch fixtures only.
 - `compare_abi` checks `structSize` first so a module built against another layout is refused before

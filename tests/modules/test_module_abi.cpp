@@ -59,7 +59,9 @@ TEST_SUITE("modules/module_abi") {
         CHECK(((host.runtimeFlags & ABI_RUNTIME_DYNAMIC_CRT) != 0) == (CONJURE_ABI_SIGNATURE_DYNAMIC_CRT != 0));
         CHECK(((host.runtimeFlags & ABI_RUNTIME_ASAN) != 0) == (CONJURE_ABI_SIGNATURE_ASAN != 0));
         CHECK(((host.runtimeFlags & ABI_RUNTIME_UBSAN) != 0) == (CONJURE_ABI_RUNTIME_UBSAN != 0));
-        CHECK((host.runtimeFlags & ~(ABI_RUNTIME_DYNAMIC_CRT | ABI_RUNTIME_ASAN | ABI_RUNTIME_UBSAN)) == 0);
+        constexpr std::uint32_t KNOWN_FLAGS =
+          ABI_RUNTIME_DYNAMIC_CRT | ABI_RUNTIME_ASAN | ABI_RUNTIME_UBSAN | ABI_RUNTIME_TSAN;
+        CHECK((host.runtimeFlags & ~KNOWN_FLAGS) == 0);
         CHECK(host.buildConfig == static_cast<std::uint32_t>(host_build_config()));
         CHECK(host.featureFlags == static_cast<std::uint32_t>(host_feature_flags()));
         CHECK(host.engineVersionMajor == host_engine_version().majorVersion);
@@ -83,6 +85,26 @@ TEST_SUITE("modules/module_abi") {
             CHECK(host.architecture == ABI_ARCH_X64);
         }
         CHECK(&host_abi_signature() == &host);
+    }
+
+    TEST_CASE("module_abi - compiler and runtime flags describe this translation unit") {
+        constexpr conjure_module_abi_signature MADE = make_abi_signature();
+        CHECK(MADE.compilerMajor == static_cast<std::uint32_t>(CONJURE_COMPILER_VERSION_MAJOR));
+        CHECK(((MADE.runtimeFlags & ABI_RUNTIME_DYNAMIC_CRT) != 0) == (CONJURE_RUNTIME_DYNAMIC_CRT != 0));
+        CHECK(((MADE.runtimeFlags & ABI_RUNTIME_ASAN) != 0) == (CONJURE_SANITIZER_ADDRESS != 0));
+        // The nightly TSan preset builds this target but filters its module cases out of CTest.
+        static_assert(((MADE.runtimeFlags & ABI_RUNTIME_TSAN) != 0) == (CONJURE_SANITIZER_THREAD != 0));
+        static_assert(CONJURE_ABI_RUNTIME_TSAN == CONJURE_SANITIZER_THREAD);
+    }
+
+    TEST_CASE("module_abi - a ThreadSanitizer mismatch names the runtime flag") {
+        conjure_module_abi_signature changed = host_abi_signature();
+        changed.runtimeFlags ^= 1u << 3;
+        const result<void> compared = compare_abi(changed, host_abi_signature());
+        CONJURE_CHECK_ERROR(compared, module_error::ABI_MISMATCH);
+        REQUIRE_FALSE(compared.has_value());
+        CHECK(compared.get_error().message().find("'runtimeFlags'") != std::string::npos);
+        CHECK(compared.get_error().message().find("ThreadSanitizer") != std::string::npos);
     }
 
     TEST_CASE("module_abi - each field mutated on its own is rejected naming that field") {

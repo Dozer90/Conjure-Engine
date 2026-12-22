@@ -42,6 +42,7 @@ included only through `conjure/core/math/glm_types.h`.
   anywhere else, the pipe readers of `system::process` included, is a `jobs::dedicated_thread`.
 - Platform code lives in per-platform translation units (`*_windows.cpp`, `*_posix.cpp`) selected by CMake, never
   behind `#ifdef` in shared code; `platform_detect.h` is the only header that reads compiler macros.
+  It reports the compiler major, dynamic CRT, ASan and ThreadSanitizer settings of the compiling translation unit.
 - With `using namespace conjure::core;` at global scope the unqualified name `clock` is ambiguous with the C
   library's `::clock()`: write `core::clock`.
 
