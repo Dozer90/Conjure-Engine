@@ -770,6 +770,8 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
       .for_each([&](ecs::entity, const renderer::sprite_component &sprite, const render_transform &transform) {
           renderer::sprite item = {};
           item.texture = instance.find_texture(sprite.texture.id());
+          const u64 hash = sprite.texture.id().hash();
+          item.textureKey = static_cast<u32>(hash ^ (hash >> 32)) & 0x7FFF'FFFFu;
           item.worldFromLocal = transform.matrix;
           item.uvRect = sprite.uvRect;
           item.colour = sprite.colour;

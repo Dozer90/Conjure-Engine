@@ -6,6 +6,7 @@
 
 #include "conjure/core/types.h"
 
+#include <initializer_list>
 #include <span>
 #include <vector>
 
@@ -101,7 +102,7 @@ TEST_SUITE("renderer/draw_list_builder") {
         );
     }
 
-    TEST_CASE("blend_key - orders by layer, then far to near, then material, above every opaque key") {
+    TEST_CASE("blend_key - orders by layer, then far to near, then entity, above every opaque key") {
         const u64 opaqueMax = draw_list_builder::opaque_key(draw_variant::MASKED, 0xFFFFF, 0xFFFFF, 15, 255.0f);
         CHECK(draw_list_builder::blend_key(0, 0.0f, 100.0f, 0) > opaqueMax);
         CHECK(
@@ -209,6 +210,47 @@ TEST_SUITE("renderer/draw_list_builder") {
         same.add(item(draw_variant::BLENDED, 1, 1, 0, 1), 10.0f, 100.0f);
         same.build();
         CHECK(same.batches().size() == 2);
+    }
+
+    TEST_CASE("regression - code sweep L-perf-2 one blended mesh keeps its part order when material slots swap") {
+        draw_list_builder builder = {};
+        for (const bool reloaded : {false, true}) {
+            CAPTURE(reloaded);
+            const u32 first = reloaded ? 2u : 1u;
+            const u32 second = reloaded ? 1u : 2u;
+            builder.clear();
+            builder.add(item(draw_variant::BLENDED, first, 1, 0, 4), 10.0f, 100.0f, 23);
+            builder.add(item(draw_variant::BLENDED, second, 1, 1, 4), 10.0f, 100.0f, 23);
+            builder.add(item(draw_variant::BLENDED, first, 1, 2, 4), 10.0f, 100.0f, 23);
+            builder.build();
+
+            const std::span<const draw_item> items = builder.items();
+            REQUIRE(items.size() == 3);
+            CHECK(items[0].submesh == 0);
+            CHECK(items[1].submesh == 1);
+            CHECK(items[2].submesh == 2);
+            const std::span<const draw_batch> batches = builder.batches();
+            REQUIRE(batches.size() == 3);
+            CHECK(batches[0].materialIndex == first);
+            CHECK(batches[1].materialIndex == second);
+            CHECK(batches[2].materialIndex == first);
+        }
+    }
+
+    TEST_CASE("draw_list_builder - blended depth ties use entity ids and keep input order on a key collision") {
+        draw_list_builder builder = {};
+        builder.add(item(draw_variant::BLENDED, 1, 1, 0, 0), 10.0f, 100.0f, 5);
+        builder.add(item(draw_variant::BLENDED, 3, 1, 0, 1), 10.0f, 100.0f, (1u << 24) + 2);
+        builder.add(item(draw_variant::BLENDED, 2, 1, 0, 2), 10.0f, 100.0f, 2);
+        builder.build();
+        const std::span<const draw_item> items = builder.items();
+        REQUIRE(items.size() == 3);
+        CHECK(items[0].instanceIndex == 1);
+        CHECK(items[1].instanceIndex == 2);
+        CHECK(items[2].instanceIndex == 0);
+        CHECK(items[0].sortKey == items[1].sortKey);
+        CHECK(items[1].sortKey < items[2].sortKey);
+        CHECK(builder.batches().size() == 3);
     }
 
     TEST_CASE("draw_list_builder - clear forgets the items and an empty build yields nothing") {

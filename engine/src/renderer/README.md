@@ -120,13 +120,15 @@ past the f32 range and non-finite vectors or transforms.
    every swapchain, because the capability is read each frame and a Vulkan resize may change it. The colour
    was converted to the swapchain's encoding once, by `set_back_buffer_clear` (`display_clear_value`), so the
    frame only records it; `render_stats::backBufferCleared` reports it.
-2. `prepare`: build sprites and debug lines once (past `MAX_SPRITES_PER_FRAME` the batcher keeps the
-   `SCREEN` sprites and drops the `WORLD` sprites last in sort order), allocate the local-light shadow
-   atlas scene-wide (importance measured from view 0; casters culled with `atlasLayerMask`, the union
-   of the layer masks of the views without `SKIP_SHADOWS`), then per view: cull on jobs, build
-   instanced draw lists (opaque / masked sorted by material and mesh, blended far to near), sort the
-   lights (directional first), build the cascades of the first shadowing sun (the view's own mask),
-   fill the view constants.
+2. `prepare` builds sprites and debug lines once. For ties on space, layer and order, sprites use the low
+   31 bits of the folded texture UUID hash. Equal keys keep input order and runs split on the actual GPU
+   texture. The batcher keeps `SCREEN` sprites first at `MAX_SPRITES_PER_FRAME` and drops the last `WORLD`
+   sprites in sort order. The renderer allocates the local-light shadow atlas across the scene. Importance
+   comes from view 0 and casters use `atlasLayerMask`, the union of view masks without `SKIP_SHADOWS`.
+   For each view, the renderer culls on jobs and builds draw lists. Opaque and masked items sort by material and
+   mesh. Blended items sort far to near. At equal layer and depth the low 24 bits of the entity index
+   break ties, so parts of one entity keep mesh order. The renderer sorts lights with directional lights
+   first, builds cascades for the first shadowing sun in the view's mask and fills the view constants.
 3. `render_view_graph`: one render graph per view, passes added only when they have work:
    `shadow_cascade_0..3`, `shadow_atlas`, `depth_prepass`, `light_cull`, `ssao_gtao`, `ssao_blur_h/v`,
    `forward_opaque`, `skybox`, `forward_blend`, `world_sprites`, `debug_draw`, `exposure_histogram`,

@@ -812,6 +812,27 @@ TEST_SUITE("engine/renderer_subsystem") {
         }
     }
 
+    TEST_CASE("regression - code sweep L-perf-2 sprite sorting uses asset identity even before its upload") {
+        log_capture logs = {};
+        direct_offscreen_startup fixture(math::uvec2(48, 24), rhi::device_desc{}.nullMaxTextureDimension2d);
+        CONJURE_REQUIRE_OK(fixture.started);
+        ecs::world world(*fixture.services.components);
+        for (const u64 high : {u64{1}, u64{2}}) {
+            const core::result<ecs::entity> created = world.create_entity();
+            CONJURE_REQUIRE_OK(created);
+            renderer::sprite_component sprite = {};
+            sprite.texture = assets::asset_ref<renderer::texture_asset>(core::uuid(high, 0));
+            CONJURE_REQUIRE_OK(world.add<renderer::sprite_component>(created.value(), sprite));
+            CONJURE_REQUIRE_OK(world.add<scene::render_world_transform>(created.value()));
+        }
+        renderer::render_scene target = {};
+        fixture.extract(world, target);
+        REQUIRE(target.sprites.size() == 2);
+        REQUIRE(target.sprites[0].texture == target.sprites[1].texture);
+        CHECK(renderer::sprite_batcher::sort_key(target.sprites[0]) !=
+              renderer::sprite_batcher::sort_key(target.sprites[1]));
+    }
+
     TEST_CASE("renderer_subsystem - the headless off-screen target is RGBA8_UNORM, drawn by tonemap then blit") {
         // docs/design/19_ui_system.md 13.3: the target stands in for the runtime's swapchain, so it has the swapchain's
         // display-referred format and the scene reaches it as it reaches a window: tonemapped into the renderer's

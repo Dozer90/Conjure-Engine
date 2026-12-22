@@ -37,12 +37,12 @@ u64 draw_list_builder::opaque_key(
       ((static_cast<u64>(meshIndex) & MASK_22) << 12) | ((static_cast<u64>(submesh) & 0xF) << 8) | depth;
 }
 
-u64 draw_list_builder::blend_key(u8 layer, f32 viewDepth, f32 farPlane, u32 materialIndex) noexcept {
+u64 draw_list_builder::blend_key(u8 layer, f32 viewDepth, f32 farPlane, u32 entityId) noexcept {
     // Far first: invert the normalised depth so the largest distance sorts lowest.
     const f32 normalised = farPlane > 0.0f ? math::saturate(viewDepth / farPlane) : 0.0f;
     const u64 inverseDepth = static_cast<u64>((1.0f - normalised) * static_cast<f32>(MASK_24 - 1));
     return variant_prefix(draw_variant::BLENDED) | (static_cast<u64>(layer) << 48) | (inverseDepth << 24) |
-      (static_cast<u64>(materialIndex) & MASK_24);
+      (static_cast<u64>(entityId) & MASK_24);
 }
 
 void draw_list_builder::clear() noexcept {
@@ -51,7 +51,7 @@ void draw_list_builder::clear() noexcept {
     mBatches.clear();
 }
 
-void draw_list_builder::add(const draw_item &item, f32 viewDepth, f32 farPlane) {
+void draw_list_builder::add(const draw_item &item, f32 viewDepth, f32 farPlane, u32 entityId) {
     CONJURE_ASSERT(
       item.materialIndex <= MAX_DRAW_KEY_INDEX && item.meshIndex <= MAX_DRAW_KEY_INDEX,
       "draw_list_builder: material / mesh index beyond the 22-bit key fields"
@@ -59,7 +59,7 @@ void draw_list_builder::add(const draw_item &item, f32 viewDepth, f32 farPlane) 
     CONJURE_ASSERT(item.submesh < MAX_DRAW_KEY_SUBMESH, "draw_list_builder: submesh index beyond the 4-bit key field");
     draw_item record = item;
     if (item.variant == draw_variant::BLENDED) {
-        record.sortKey = blend_key(item.layer, viewDepth, farPlane, item.materialIndex);
+        record.sortKey = blend_key(item.layer, viewDepth, farPlane, entityId);
     } else {
         const f32 bucket = farPlane > 0.0f ? math::saturate(viewDepth / farPlane) * 255.0f : 0.0f;
         record.sortKey = opaque_key(item.variant, item.materialIndex, item.meshIndex, item.submesh, bucket);

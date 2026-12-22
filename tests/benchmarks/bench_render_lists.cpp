@@ -3,6 +3,7 @@
 
 #include "conjure/bench/benchmark.h"
 #include "conjure/core/types.h"
+#include "conjure/core/uuid.h"
 #include "conjure/renderer/sprite_batch.h"
 #include "renderer/draw_list_builder.h"
 
@@ -20,13 +21,15 @@ namespace {
 }
 
 CONJURE_BENCHMARK(renderer.sprite_batch_10k) {
-    // Each layer and order contains all ten textures, already in texture order within that tie. Sorting
-    // still has to gather the scattered sprites for each layer and order before it can emit the quads.
+    // Every layer and order contains all ten textures in GPU slot order. Vary the low half of each
+    // fixed UUID so the same fold as extraction exercises all four bytes of the texture key.
     std::vector<renderer::sprite> sprites(ITEM_COUNT);
     for (u32 index = 0; index < ITEM_COUNT; ++index) {
         renderer::sprite &sprite = sprites[index];
         sprite.texture.index = index / (ITEM_COUNT / TEXTURE_COUNT);
         sprite.texture.generation = 1;
+        const u64 hash = core::uuid(0, sprite.texture.index + 1).hash();
+        sprite.textureKey = static_cast<u32>(hash ^ (hash >> 32)) & 0x7FFF'FFFFu;
         sprite.layer = static_cast<i16>(index % LAYER_COUNT);
         sprite.order = static_cast<i16>((index / LAYER_COUNT) % ORDER_COUNT);
     }
@@ -40,6 +43,9 @@ CONJURE_BENCHMARK(renderer.sprite_batch_10k) {
     if (batcher.sprite_count() != ITEM_COUNT || batcher.dropped_count() != 0 ||
         batcher.runs().size() != TEXTURE_COUNT * LAYER_COUNT * ORDER_COUNT) {
         context.fail("the sprite batch did not emit every sprite in the expected texture runs");
+    } else if (batcher.runs().front().texture.index != 3) {
+        // Slot 3 has the lowest folded key (0x05f416b1). Missing keys leave slot 0 first with the same run count.
+        context.fail("the sprite batch did not order the textures by their UUID keys");
     }
 }
 

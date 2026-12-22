@@ -34,6 +34,11 @@ namespace conjure::renderer {
         sprite_space space = sprite_space::WORLD;
         i16 layer = 0;
         i16 order = 0;
+        // Extraction uses the low 31 bits of the folded texture UUID hash. When submitting sprites
+        // directly, give each texture its own stable nonzero key to group it. Within a space, layer
+        // and order, equal keys (including the default 0) keep input order. Each texture change starts
+        // a new run and costs another draw call.
+        u32 textureKey = 0;
 
         [[nodiscard]] bool operator==(const sprite &other) const noexcept = default;
     };
@@ -67,10 +72,11 @@ namespace conjure::renderer {
     };
 
     /// <summary>
-    /// Sorts sprites by (space, layer, order, texture), emits 4 vertices and 6 indices per sprite
-    /// and splits the result into runs. The capacity is MAX_SPRITES_PER_FRAME and SCREEN sprites (the
-    /// HUD) take their slots first: beyond it the WORLD sprites last in sort order (the front-most) are
-    /// dropped, then, only when SCREEN sprites alone exceed the cap, the last SCREEN sprites. Dropped
+    /// Sorts sprites by (space, layer, order, textureKey), preserving input order for equal keys.
+    /// Emits 4 vertices and 6 indices per sprite and splits runs on the actual GPU texture and space.
+    /// SCREEN sprites (the HUD) take their slots first under MAX_SPRITES_PER_FRAME. Beyond the cap,
+    /// the WORLD sprites last in sort order (the front-most) are dropped first, then, only when
+    /// SCREEN sprites alone exceed the cap, the last SCREEN sprites. Dropped
     /// sprites are counted by every build (dropped_count()). A WARN naming the count per space is
     /// logged by the build in which the overflow starts: the builds that follow stay silent while they
     /// drop sprites, whatever the count becomes, and a build that drops none (an empty one included)
@@ -136,7 +142,7 @@ namespace conjure::renderer {
             void clear() noexcept;
 
             /// <summary>
-            /// The sort key of a sprite: space, then layer, order and texture, all ascending.
+            /// Orders by space, layer, order and the low 31 bits of textureKey, all ascending.
             /// </summary>
             [[nodiscard]] static u64 sort_key(const sprite &value) noexcept;
     };

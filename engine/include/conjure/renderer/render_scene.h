@@ -33,7 +33,7 @@ namespace conjure::renderer {
         std::array<gpu_material_id, MAX_MATERIAL_SLOTS> materials = {};
         math::mat4 worldFromLocal = math::mat4(1.0f);
         math::aabb worldBounds = {};                    // computed by extraction from the mesh bounds
-        u32 entityId = 0;                               // debug visualisation only (R11)
+        u32 entityId = 0;                               // debug visualisation and blended depth ties
         u32 layerMask = 1;
         bool castsShadows = true;
         bool receivesShadows = true;

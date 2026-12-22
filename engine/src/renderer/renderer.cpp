@@ -861,7 +861,7 @@ namespace {
                 if (shadowsOnly && item.variant == draw_variant::BLENDED) {
                     continue;
                 }
-                builder.add(item, viewDepth, farPlane);
+                builder.add(item, viewDepth, farPlane, source.entityId);
             }
         }
         builder.build();

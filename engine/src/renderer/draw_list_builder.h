@@ -13,8 +13,8 @@
 // Draw lists (docs/design/02_renderer.md 2.8). One draw item per (instance, submesh); opaque and
 // masked items sort ascending by [variant:8][material:22][mesh:22][submesh:4][depth:8] and runs with
 // equal (variant, material, mesh, submesh) collapse into one instanced draw; blended items sort by
-// [variant:8][layer:8][inverse depth:24][material:24] and are never instanced across different
-// depths. The material and mesh fields are 22 bits (the design's 24) so the submesh fits the key
+// [variant:8][layer:8][inverse depth:24][entity:24] and are never instanced. The stable sort keeps
+// the parts of a blended mesh in mesh order. The 22-bit material and mesh fields leave room for the submesh
 // (documented deviation, engine/src/renderer/README.md); add() asserts the ranges so an overflow can
 // never silently merge different meshes into one batch. The builder is pure CPU: the renderer feeds
 // it resolved ids and reads back batches.
@@ -93,11 +93,11 @@ namespace conjure::renderer {
             void clear() noexcept;
 
             /// <summary>
-            /// Adds one item; the sort key is computed here from the fields and the view depth. Asserts
+            /// Adds one item. Blended ties use the entity id, or input order for anonymous items. Asserts
             /// when materialIndex or meshIndex exceed MAX_DRAW_KEY_INDEX or submesh reaches
             /// MAX_DRAW_KEY_SUBMESH (the fields would alias in the key).
             /// </summary>
-            void add(const draw_item &item, f32 viewDepth, f32 farPlane);
+            void add(const draw_item &item, f32 viewDepth, f32 farPlane, u32 entityId = 0);
 
             /// <summary>
             /// Sorts and batches. Opaque / masked runs collapse; blended items get one batch each.
@@ -128,8 +128,8 @@ namespace conjure::renderer {
             ) noexcept;
 
             /// <summary>
-            /// The blended key: layer, inverse depth (far first), material.
+            /// The blended key orders by layer, inverse depth (far first) and the low 24 bits of the entity id.
             /// </summary>
-            [[nodiscard]] static u64 blend_key(u8 layer, f32 viewDepth, f32 farPlane, u32 materialIndex) noexcept;
+            [[nodiscard]] static u64 blend_key(u8 layer, f32 viewDepth, f32 farPlane, u32 entityId) noexcept;
     };
 }

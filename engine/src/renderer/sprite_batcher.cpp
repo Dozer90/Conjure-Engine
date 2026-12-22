@@ -44,10 +44,10 @@ sprite_batcher::sprite_batcher() {}
 sprite_batcher::~sprite_batcher() {}
 
 u64 sprite_batcher::sort_key(const sprite &value) noexcept {
-    // [space:1][layer:16][order:16][texture index:31], every field ascending.
+    // [space:1][layer:16][order:16][texture key:31]. GPU slots can change when a texture reloads.
     const u64 space = value.space == sprite_space::WORLD ? 0 : 1;
     return (space << 63) | (bias_i16(value.layer) << 47) | (bias_i16(value.order) << 31) |
-      (static_cast<u64>(value.texture.index) & 0x7FFFFFFFull);
+      (static_cast<u64>(value.textureKey) & 0x7FFFFFFFull);
 }
 
 void sprite_batcher::build(std::span<const sprite> sprites) {

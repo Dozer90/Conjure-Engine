@@ -12,6 +12,7 @@
 #include "conjure/core/types.h"
 
 #include <array>
+#include <initializer_list>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -69,10 +70,76 @@ TEST_SUITE("renderer/sprite_batch") {
         const u64 orderLow = sprite_batcher::sort_key(make_sprite(sprite_space::WORLD, 3, -1, 9));
         const u64 orderHigh = sprite_batcher::sort_key(make_sprite(sprite_space::WORLD, 3, 1, 0));
         CHECK(orderLow < orderHigh);
-        const u64 textureLow = sprite_batcher::sort_key(make_sprite(sprite_space::WORLD, 3, 1, 1));
-        const u64 textureHigh = sprite_batcher::sort_key(make_sprite(sprite_space::WORLD, 3, 1, 2));
-        CHECK(textureLow < textureHigh);
-        CHECK(sprite_batcher::sort_key(make_sprite(sprite_space::WORLD, 3, 1, 2)) == textureHigh);
+        sprite low = make_sprite(sprite_space::WORLD, 3, 1, 2);
+        low.textureKey = 1;
+        sprite high = make_sprite(sprite_space::WORLD, 3, 1, 1);
+        high.textureKey = 2;
+        CHECK(sprite_batcher::sort_key(low) < sprite_batcher::sort_key(high));
+        const u64 beforeReload = sprite_batcher::sort_key(high);
+        high.texture = texture(3);
+        CHECK(sprite_batcher::sort_key(high) == beforeReload);
+    }
+
+    TEST_CASE("regression - code sweep L-perf-2 tied sprites keep input order when texture slots swap") {
+        // The same two textures occupy opposite slots after reload. Equal keys must preserve all four
+        // overlapping quads, including the last one that returns to the first texture.
+        sprite_batcher batcher = {};
+        for (const bool reloaded : {false, true}) {
+            CAPTURE(reloaded);
+            const u32 first = reloaded ? 2u : 1u;
+            const u32 second = reloaded ? 1u : 2u;
+            std::array<sprite, 4> sprites = {
+              make_sprite(sprite_space::WORLD, 3, 1, first),
+              make_sprite(sprite_space::WORLD, 3, 1, first),
+              make_sprite(sprite_space::WORLD, 3, 1, second),
+              make_sprite(sprite_space::WORLD, 3, 1, first)
+            };
+            for (usize index = 0; index < sprites.size(); ++index) {
+                sprites[index].uvRect.x = static_cast<f32>(index) * 0.25f;
+            }
+            batcher.build(sprites);
+
+            REQUIRE(batcher.vertices().size() == 4 * sprites.size());
+            for (usize index = 0; index < sprites.size(); ++index) {
+                CAPTURE(index);
+                CONJURE_CHECK_APPROX(batcher.vertices()[4 * index].uv.x, sprites[index].uvRect.x);
+            }
+            const std::span<const sprite_run> runs = batcher.runs();
+            REQUIRE(runs.size() == 3);
+            CHECK(runs[0].texture == texture(first));
+            CHECK(runs[0].indexCount == 12);
+            CHECK(runs[1].texture == texture(second));
+            CHECK(runs[1].indexCount == 6);
+            CHECK(runs[2].texture == texture(first));
+            CHECK(runs[2].indexCount == 6);
+
+            // Distinct keys group the three quads for the first texture, regardless of its slot.
+            for (sprite &value : sprites) {
+                value.textureKey = value.texture == texture(first) ? 9u : 7u;
+            }
+            batcher.build(sprites);
+            REQUIRE(batcher.runs().size() == 2);
+            CHECK(batcher.runs()[0].texture == texture(second));
+            CHECK(batcher.runs()[0].indexCount == 6);
+            CHECK(batcher.runs()[1].texture == texture(first));
+            CHECK(batcher.runs()[1].indexCount == 18);
+        }
+    }
+
+    TEST_CASE("sprite_batcher - colliding texture keys keep separate runs for different GPU generations") {
+        sprite first = make_sprite(sprite_space::WORLD, 3, 2, 6);
+        first.textureKey = 0x80000001u;
+        sprite second = first;
+        second.textureKey = 1;
+        second.texture.generation = 2;
+        CHECK(sprite_batcher::sort_key(first) == sprite_batcher::sort_key(second));
+
+        const std::array<sprite, 2> sprites = {first, second};
+        sprite_batcher batcher = {};
+        batcher.build(sprites);
+        REQUIRE(batcher.runs().size() == 2);
+        CHECK(batcher.runs()[0].texture == first.texture);
+        CHECK(batcher.runs()[1].texture == second.texture);
     }
 
     TEST_CASE("sprite_batcher - emits four vertices and six indices per sprite in sorted order") {

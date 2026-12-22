@@ -95,7 +95,7 @@ class CONJURE_API sprite_batcher
 <div class="function-declaration" id="function-sort-key-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/types.html#symbol-u64">u64</a> sort_key(
     <span class="k">const</span> <a href="sprite.html">sprite</a> &amp;value) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The sort key of a <code><a href="sprite.html">sprite</a></code>: space, then layer, order and texture, all ascending.</p>
+<p>Orders by space, layer, order and the low 31 bits of <code>textureKey</code>, all ascending.</p>
 
 #### `sprite_count` {#function-sprite-count}
 
