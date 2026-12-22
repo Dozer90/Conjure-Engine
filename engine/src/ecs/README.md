@@ -375,7 +375,9 @@ reused, so a stale id can never alias another type and every world on the same r
   take-over nor as a registration: until the engine restarts, the component keeps the description and the
   starting values of the first build, the rebuilt module does not own it (`components_of` leaves it out,
   and unloading the module leaves its instances), and reloading the module again ends the same way. The
-  consumer's `WARN` says so. The record is part of the module ABI: the header
+  consumer's `WARN` says so. That is the type without code; a type with code (a component with a
+  `std::string` member, for one) stays unavailable until the restart, since nothing can take its code
+  over, and the consumer logs an `ERROR`. The record is part of the module ABI: the header
   hash in `conjure/modules/abi_identity.h` covers this header, so a module built against an earlier
   record is refused with `ABI_MISMATCH` on `headerHash` before its entry runs.
 - **Module code (code sweep A14-3).** A type registered from a module record keeps its id across the module's
