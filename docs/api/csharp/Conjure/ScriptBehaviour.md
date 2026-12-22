@@ -56,7 +56,7 @@ public abstract class ScriptBehaviour
     <span class="k">in</span> T value)
     <span class="k">where</span> T : <span class="k">unmanaged</span></code></pre></div>
 
-<p><code><a href="Entity.html#function-addcomponent">Entity.AddComponent</a></code>: <code><a href="../Conjure.Interop/EntityNotAliveException.html">EntityNotAliveException</a></code> for a dead entity, <code><a href="https://learn.microsoft.com/dotnet/api/system.invalidoperationexception">InvalidOperationException</a></code> when the entity already has it (deferred inside a <code><a href="../Conjure.Dod/ComponentQuery.html">ComponentQuery</a></code> scope, where it cannot fail at the call).</p>
+<p><code><a href="Entity.html#function-addcomponent">Entity.AddComponent</a></code>: <code><a href="../Conjure.Interop/EntityNotAliveException.html">EntityNotAliveException</a></code> for a dead entity, <code><a href="https://learn.microsoft.com/dotnet/api/system.invalidoperationexception">InvalidOperationException</a></code> when the entity already has it. Inside a <code><a href="../Conjure.Dod/ComponentQuery.html">ComponentQuery</a></code> scope the add waits for the scope end and then writes over a component the entity holds by then; an invalid <code><a href="../Conjure.Components/LocalTransform.html">LocalTransform</a></code> throws <code><a href="https://learn.microsoft.com/dotnet/api/system.invalidoperationexception">InvalidOperationException</a></code> at the call, even there.</p>
 
 #### `Destroy` {#function-destroy}
 

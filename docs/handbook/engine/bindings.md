@@ -151,10 +151,12 @@ re-entrancy is unchanged (a nested apply is refused, observers queue into the em
 
 Outside Distribution every slot (core entries included, wrapped inside `script_runtime::initialise` through
 `on_core_entries_filled`) is `counting_thunk<Id, Ret(Args...)>::invoke`, incrementing `call_counters()[Id]` and
-forwarding. `native_function_id` has one enumerator per `.inl` line,
-`native_entry_descriptors()` the table in order, `is_bindings_owned(id)` the ownership split, `reset_call_counters`
-clears between cases. `Diagnostics.CallCount(NativeFunction.X)` reads the same span from C#. In Distribution only the
-`query_end` interposer the fix-ups need is installed.
+forwarding. `native_function_id` has one enumerator per `.inl` line, `native_entry_descriptors()` the table in order,
+`is_bindings_owned(id)` the ownership split, `reset_call_counters` clears between cases.
+`Diagnostics.CallCount(NativeFunction.X)` reads the same span from C#. In Distribution only the four interposers are
+installed: the `query_end` one the fix-ups need and the three component write hooks, of which add and set also check a
+`LocalTransform` pose. The `log_write` counter alone is shared across threads, since a script may log from any thread:
+its increment, read and reset are relaxed atomics, so read it live through `call_count`; the rest are main-thread only.
 
 The counters measure how much of the table the `samples/feature_test` scripts reach. `tests/binding_exclusions.json`
 lists the entries a clean run of that sample cannot reach, each with a one-line reason that names the test covering
@@ -215,14 +217,15 @@ scope answers `STRUCTURE_LOCKED` because `entity_archive::capture` refuses a loc
 ## Threading Model
 
 <!-- doc-content:threading:start -->
-Main thread only: every entry asserts `core::jobs::is_main_thread()` and fails softly with `WRONG_THREAD`
-otherwise (logged at ERROR, without touching the last-error buffer). Managed code runs inside the seven `EXCLUSIVE`
+Main thread only: every bindings-owned entry asserts `core::jobs::is_main_thread()` and fails softly with `WRONG_THREAD`
+otherwise (logged at ERROR, without touching the last-error buffer); the core entry `log_write` runs on any thread.
+Managed code runs inside the seven `EXCLUSIVE`
 scripting systems, so a correct host never hits it. The thread is the only check: no entry looks at
 `script_runtime::current_phase()`, because the `OnCreate` / `OnDestroy` that the flushes of `frame_begin`,
 `frame_end` and `set_mode` run have no phase and must reach every entry; `NOT_IN_PHASE` stays in
 `bindings_error.inl` as a reserved code (removing it would renumber the C# statuses) and is never returned
-(sweep). The counters are plain `u32`. The table is owned by
-`script_runtime`; the bindings only write its slots. `binding_context` pointers are non-owning views valid from
+(sweep). The counters are plain `u32`; the `log_write` one is incremented, read and reset atomically. The table is owned
+by `script_runtime`; the bindings only write its slots. `binding_context` pointers are non-owning views valid from
 `initialise()` to `shutdown()`; `script_residency` owns the asset handles scripts request through `asset_load`
 (`asset_release` drops one). A hold records no scene, so `on_before_unload` drops them all only when
 `scene_manager::unload_leaves_nothing_alive` answers true (`unload_all`'s final pass, or an unload whose subtrees are

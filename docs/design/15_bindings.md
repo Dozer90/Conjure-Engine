@@ -464,8 +464,16 @@ void reset_call_counters() noexcept;
 [[nodiscard]] std::string_view function_name(native_function_id id) noexcept;   // "transform_get_local"
 ```
 
-Storage: `static std::array<u32, NATIVE_FUNCTION_COUNT> sCounters` (plain `u32`: every call is main-thread). A
-function's index is its `.inl` line order, identical to the C# `NativeFunction` enum and the manifest's `index`.
+Storage: `static std::array<u32, NATIVE_FUNCTION_COUNT> sCounters` (plain `u32`: every call but `log_write` is
+main-thread, below). A function's index is its `.inl` line order, identical to the C# `NativeFunction` enum and the
+manifest's `index`.
+
+One slot is shared across threads: `log_write`, a core entry that a script may call on a worker while the main thread
+logs too. Its increment, its read and its reset use a relaxed `std::atomic_ref<u32>` on the same `u32`, so the layout
+and every other slot stay as they are, and the count publishes no other state. Read it live through
+`call_count(native_function_id::log_write)` (C# `Diagnostics.CallCount`); read the raw span's slot only while no script
+can log. `reset_call_counters()` clears that slot atomically, but the table as a whole is no snapshot (amended
+2026-12-23, #83, foundation sweep L-conc-2).
 
 ---
 
@@ -543,6 +551,26 @@ stays reserved in `bindings_error.inl`, since removing it would renumber the cod
 phase guard (a "managed callback in progress" depth on `script_runtime`) is the follow-up if a main-thread
 `SynchronizationContext` is ever installed.
 
+Every entry that takes a pose checks it after its existing lookups and before it writes, queues a physics operation or
+instantiates: `transform_set_local`, `transform_set_world`, `physics_teleport`, `physics_move_kinematic`, and the local
+transform of `prefab_instantiate`, before both its immediate and its deferred path (amended 2026-12-23, #105, #110, code
+sweep F591, F682).
+Position and scale must be finite and the rotation usable (`13_scene.md` 2.1). The usual pose passes one inline test,
+`pose_ready` (the six vector components summed in double are finite, and the rotation's squared length is within
+`scene::ROTATION_UNIT_TOLERANCE` of 1), and is stored as supplied. Any other goes through `check_slow_pose`, which
+either normalises a usable rotation into a copy or returns `-INVALID_ARGUMENT` naming the first bad field: "position (x,
+y, z) must be finite", then the scale, then "rotation (x, y, z, w) is not a rotation". A refused call changes nothing,
+so a bad rotation leaves position and scale as they were. `transform_set_local` reads the live component only on that
+slow path, through a read that stamps nothing, and keeps an unusable rotation already on the entity when all 16 bytes
+match: `Position`, `Scale` and `Translate` write the whole pose back, so they still work on an object whose rotation
+needs repair, and a refused write leaves the column unstamped. `transform_set_world` lets the scene report a missing
+transform before it judges the pose. `physics_raycast` and `physics_raycast_all` refuse a non-finite origin; shape
+queries still require a rotation within the same tolerance. The check allocates nothing, and the 10,000-write allocation
+test of `transform_set_local` is unchanged. The velocity, force, torque, gravity and character entries leave the check
+to the physics world, whose command queue refuses a non-finite value with `INVALID_ARGUMENT` (14 P18), and the
+shape-cast and overlap entries check their own floats and rotation; only writes through a `ComponentQuery` span bypass
+every check.
+
 ### 3.3 Structural routing while a query scope is open (R5)
 
 ```cpp
@@ -569,6 +597,26 @@ The buffer is `script_runtime::deferred_commands()` (one `ecs::command_buffer` o
 flushes it too. Commands on an entity dead at flush are skipped and counted (01 6). A locked request whose
 result cannot be expressed as commands (`entity_duplicate` today) returns `-STRUCTURE_LOCKED`.
 
+Generic component writes check a pose too (amended 2026-12-23, #105, #110, code sweep F591, F682). `component_add` and
+`component_set` are core entries, and scripting does not depend on scene, so the bindings put interposers in front of
+them that check a `scene::local_transform` payload first, also for an id reserved in the open scope, before the core
+entry applies or queues it. The payload is copied before it is read, since a caller's pointer need not be aligned. A
+refused pose records `-INVALID_ARGUMENT` with the reason and is counted once without reaching the target, because the
+interposer sits outside the counting thunk; a rotation outside tolerance is normalised in the copy; every other
+component passes through unchanged. The scene is looked up once per call. A core entry that fails for a missing or
+duplicate component records no error, so the C# side reads the detail only when the status is `INVALID_ARGUMENT` and the
+message starts with this entry's name, and the interposer clears a last error left by the same entry when the core entry
+fails: an earlier refusal is never given as the reason for a later failure. It compares
+the resolved component id, not the C# type, so a script's own mirror of `LocalTransform` gets the same
+`InvalidOperationException`, "... rejected <T>: <reason>", and on a reserved entity the hint that the entity will exist
+when the query closes and needs a valid pose.
+
+`entity_spawn` checks every supplied local transform, with the caller's stride or a broadcast, before it binds an asset,
+reserves an id or creates an entity; a bad one is `-INVALID_ARGUMENT` "components[i]: ..." and nothing is created.
+Nothing is staged unless a rotation needs normalising; the first such row copies every row into the per-part staging
+buffer, and a broadcast stays a broadcast. The caller's memory is never changed, and each row is copied into an aligned
+local before it is read (amended 2026-12-23, #105, #110).
+
 ### 3.4 Error propagation to managed exceptions
 
 1. Native entry fails: `fail(code, detail)` formats `"<entry>: <detail>"` into the 512-byte buffer, stores the
@@ -589,14 +637,15 @@ result cannot be expressed as commands (`entity_duplicate` today) returns `-STRU
 
 ### 3.5 Incrementing and reading a counter
 
-Increment: `counting_thunk<Id, Ret(Args...)>::invoke(Args... args) { ++sCounters[Id]; return sTarget(args...); }`,
-one relaxed `u32` increment, blittable args forwarded by value, inlined target call through a static pointer.
-Read: C++ `bindings::call_count(native_function_id::transform_set_local)` or the span; C#
+Increment: `counting_thunk<Id, Ret(Args...)>::invoke(Args... args) { ++sCounters[Id]; return sTarget(args...); }`, one
+plain `u32` increment (a relaxed atomic one for `log_write`, 2.7; amended 2026-12-23, foundation sweep L-conc-2),
+blittable args forwarded by value, inlined target call through a static pointer. Read: C++
+`bindings::call_count(native_function_id::transform_set_local)` or the span; C#
 `Diagnostics.CallCount(NativeFunction.TransformSetLocal)`. On frame 600 the `feature_test` `FeatureChecklist` script
-reports the informational `feature_test.call_counts`, whose detail names every entry not called so far; it fails
-nothing and never reads the exclusions. The gate is `tests/downloaded/test_feature_test_scene.cpp` (10): it reads
-the native span after its 600-frame run and applies `tests/binding_exclusions.json`. The core slots get their thunks
-inside `script_runtime::initialise` (3.1 step 7), so the handshake and the game assembly load are counted too.
+reports the informational `feature_test.call_counts`, whose detail names every entry not called so far; it fails nothing
+and never reads the exclusions. The gate is `tests/downloaded/test_feature_test_scene.cpp` (10): it reads the native
+span after its 600-frame run and applies `tests/binding_exclusions.json`. The core slots get their thunks inside
+`script_runtime::initialise` (3.1 step 7), so the handshake and the game assembly load are counted too.
 `reset_call_counters()` is called by `headless_engine` fixtures between cases. Overflow at 2^32 is irrelevant (10k
 calls/frame = 119 h).
 
@@ -754,15 +803,16 @@ Shared, scripting-owned and consumed here: `Interop/NativeApi.g.cs` (whole table
 
 ## 5. Threading and ownership
 
-- **Threading.** Every entry runs on the main thread inside one of the `EXCLUSIVE` scripting systems (seven since U1;
-  R27, 03 D10) or the flushes of `frame_begin`, `frame_end` and `set_mode`; `WRONG_THREAD` off the main thread, the only
-  check (3.2: no entry returns `NOT_IN_PHASE`). The world is unlocked there (01 4.7) except inside a DOD scope (B7).
-  Counters, the last-error buffer and the per-frame log bits are plain statics because nothing else touches them;
-  `module_registry` reads happen at a sync point (07 4.6); debug draw appends are mutex-guarded by the renderer. No
-  bindings code runs on a job thread; no threads are created. Amended 2026-12-10 (doc 19 binding): U1 adds a seventh
-  `EXCLUSIVE` scripting system, `scripting.ui_dispatch` (UPDATE, before `scripting.update`), which delivers UI events to
-  Game scripts and is needed with or without UI scripts; the `ui` entries UI scripts call run inside `engine.ui_update`,
-  an `EXCLUSIVE` engine system in SYNC (19 4.3, 9.10, 9.11).
+- **Threading.** Every bindings-owned entry runs on the main thread inside one of the `EXCLUSIVE` scripting systems
+  (seven since U1; R27, 03 D10) or the flushes of `frame_begin`, `frame_end` and `set_mode`; `WRONG_THREAD` off the main
+  thread, the only check (3.2: no entry returns `NOT_IN_PHASE`). The world is unlocked there (01 4.7) except inside a
+  DOD scope (B7). Counters, the last-error buffer and the per-frame log bits are plain statics because nothing else
+  touches them; the one exception is the `log_write` counter, which that core entry bumps from any thread through an
+  atomic reference (2.7); `module_registry` reads happen at a sync point (07 4.6); debug draw appends are mutex-guarded
+  by the renderer. No bindings code runs on a job thread; no threads are created. Amended 2026-12-10 (doc 19 binding):
+  U1 adds a seventh `EXCLUSIVE` scripting system, `scripting.ui_dispatch` (UPDATE, before `scripting.update`), which
+  delivers UI events to Game scripts and is needed with or without UI scripts; the `ui` entries UI scripts call run
+  inside `engine.ui_update`, an `EXCLUSIVE` engine system in SYNC (19 4.3, 9.10, 9.11).
 - **Ownership.** `engine::application` owns the subsystem (step 16); the subsystem owns `script_residency` and one
   event subscription. `binding_context` pointers are non-owning and stable from `initialise()` to `shutdown()`
   (06 2.5). Thunk targets point into `conjure_scripting`/`conjure_bindings` code, never into managed memory (03 D9).
@@ -782,6 +832,7 @@ Shared, scripting-owned and consumed here: `Interop/NativeApi.g.cs` (whole table
 | Body request the entity's kind of body cannot take (force or torque on a non-dynamic body, velocity on a static body, `physics_move_kinematic` on anything but a kinematic body without `KINEMATIC_MOVES_WITH_TRANSFORM`; `physics_error::WRONG_BODY_KIND`, 14 P18) | `-INVALID_ARGUMENT`, C# `ArgumentException`; nothing is queued and the `rigid_body` mirror is not written. A body still pending accepts the request and the push drops it, counted in `physics_stats::droppedCommands` |
 | Subsystem compiled out / disabled / backend cannot answer (e.g. `physics_*` with `CONJURE_WITH_PHYSICS=OFF`, `asset_path_of` on a cooked pack; the `null` window answers clipboard and cursor calls, R57) | stub returns `-NOT_SUPPORTED` naming the entry; C# `NotSupportedException`; counter still increments. A facade's `Exists` (`AudioSource`, `Rigidbody`, `CharacterController`, `Camera`) answers false when its component type does not resolve (not registered, or a drifted mirror), while `Entity.HasComponent<T>` keeps throwing and drift logs a native ERROR, so a drifted mirror stays loud (sweep F676) |
 | Null pointer with non-zero length, negative capacity, enum out of range, `count < 0` | `-INVALID_ARGUMENT` |
+| Pose with a non-finite position or scale, or a rotation that is non-finite or 1e-6 long or less, to a transform, teleport, kinematic, prefab, spawn or generic `LocalTransform` write; a non-finite raycast origin | `-INVALID_ARGUMENT` naming the field and its value, nothing written, queued or created (the generic writes return 0 and record it; C# `InvalidOperationException`); a usable rotation off unit length is normalised instead (3.2, 3.3; amended 2026-12-23, #105, #110) |
 | Output buffer too small (strings, arrays) | writes what fits, returns the full needed length/count; never an error |
 | Structural request inside a query scope | deferred to `deferred_commands()` (B7); `-STRUCTURE_LOCKED` only for a request with no command form |
 | Request on an entity dead at flush time | skipped and counted in `flush_report::skipped` (01), DEBUG log |

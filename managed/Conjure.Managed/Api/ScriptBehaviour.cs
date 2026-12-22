@@ -91,7 +91,9 @@ public abstract class ScriptBehaviour
 
     /// <summary>
     /// Entity.AddComponent: EntityNotAliveException for a dead entity, InvalidOperationException when the entity
-    /// already has it (deferred inside a ComponentQuery scope, where it cannot fail at the call).
+    /// already has it. Inside a ComponentQuery scope the add waits for the scope end and then writes over a
+    /// component the entity holds by then; an invalid LocalTransform throws InvalidOperationException at the
+    /// call, even there.
     /// </summary>
     public void AddComponent<T>(in T value) where T : unmanaged => EntityValue.AddComponent(in value);
 

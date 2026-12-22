@@ -135,6 +135,26 @@ returns any one of the live entities a script named.
 `SetParent(parent, keepWorld = true, index = -1)`, `ChildCount`, `GetChildren(Span<Entity>)`, `Entity.Root`,
 `Enabled`, `Tag`, `HasTag`, `Layer`, `Guid`, `Duplicate()`, `Entity.CreateMany(count, span, parent)`.
 
+Every pose a script hands over is checked before anything changes: `Transform`'s `Local`, `World`, `Position`,
+`Rotation` and `Scale`, `Rigidbody.Teleport` and `MoveKinematic`, `Prefab.Instantiate(parent, local)` and `Entity.Spawn`
+with a `LocalTransform`. Position and scale must be finite, and the rotation must be usable: finite, and longer than
+1e-6. Anything else throws `ArgumentException` naming the field and its value, and nothing is written, moved or created;
+`Spawn` checks every entity's pose before it creates the first. On an entity that `Entity.Create` or
+`Prefab.Instantiate` reserved in the open `ComponentQuery` scope, `Transform` and `Rigidbody` writes wait until the
+scope closes; a refused one is then logged as an error instead of thrown. A usable rotation whose squared length is more
+than 2e-3 from 1 is normalised; a closer one is stored as given. Start a pose from `TransformData.Identity`, or
+`LocalTransform.Identity` for the component: the default struct has an all-zero rotation, which is refused. `Rotate`
+throws when the rotation it computes is not finite, a zero quaternion included. A rotation already unusable on the
+entity, such as one written through a `ComponentQuery` span or the editor's generic `component.set`, is kept when the
+write carries it back bit for bit, so `Position`, `Scale` and `Translate` still work on that entity. A scene or prefab
+file's unusable rotations are replaced with identity as the file is parsed ([scene files and
+prefabs](../../scene/guides/scene-files-and-prefabs.md#scene-files)). `Physics.Raycast` and `RaycastAll` throw
+`ArgumentException` for a non-finite origin.
+
+`Name` and `Tag` keep their text: set them through `Entity.Name` and `Entity.Tag` (or `SetName` and `SetTag`).
+`StringId.Of(text)` only hashes the text and never registers it, so a `Name` or `Tag` component written with that id
+shows and saves as `#` and 16 hexadecimal digits unless the engine already knows the text.
+
 > [!TIP]
 > `Position` is a get or a set, one native call each. For a batch of entities use `Local` once per entity, or a
 > `ComponentQuery` over `LocalTransform` and write the spans.
@@ -158,6 +178,12 @@ dynamic ECS component the editor can show and scene files can save. Its fields m
 `StringId`, `AssetId`, `NativeBool` or an enum (stored as its underlying integer); a struct with an `AssetRef<T>`
 or a nested struct field is skipped at load with a warning naming the field. Every field counts, including one
 named like mirror padding (`Pad1`): only a `[NativeComponent]` mirror treats `Pad<digits>` fields as padding.
+
+`AddComponent` and `SetComponent` check a `LocalTransform` by the rules above and throw `InvalidOperationException` for
+an invalid one, "... rejected LocalTransform: rotation (0, 0, 0, 0) is not a rotation", with the same check for a mirror
+of your own that maps the same native component. The check runs at the call, also inside a `ComponentQuery` scope on an
+entity `Entity.Create` reserved there; the message then adds that the entity will exist when the query closes and needs
+a valid pose.
 
 > [!CAUTION]
 > `WorldTransform`, `InterpolatedTransform` and the `[runtime]` fields of `RigidBodyData` (velocities,
@@ -305,15 +331,16 @@ it is read-only, loading is the editor's and the project's business.
 ## Data-oriented scopes
 
 `ComponentQuery.Begin<T1, T2>()` locks the world and walks every chunk that holds the requested components:
-`NextChunk(out ChunkView chunk)`, then `chunk.Get<T1>(0)`, `chunk.Get<T2>(1)` as `Span<T>` and
-`chunk.Entities`. Writes through the spans are writes into the engine's memory, no copies. `Get<T>(column)`
-throws `InvalidOperationException` when `T` is not the component requested at that position of `Begin`, so a wrong
-type or index never reinterprets another component's memory. The scope ends with `Dispose()` (a `using` block),
-which also flushes every structural request made meanwhile. The compiler keeps the query, its chunks and their
-spans on the stack (no class field, box or capture), not inside the scope: a span taken before `Dispose()` or a
-copy of the query must not be used after it. Doing so is undefined; outside Distribution the engine overwrites the
-chunk views when the scope ends, which catches some of these mistakes, never all. `Begin` is available inside
-`OnFixedUpdate`, `OnUpdate`, `OnLateUpdate`, the collision callbacks and the `OnCreate` / `OnDestroy` the end of
+`NextChunk(out ChunkView chunk)`, then `chunk.Get<T1>(0)`, `chunk.Get<T2>(1)` as `Span<T>` and `chunk.Entities`. Writes
+through the spans are writes into the engine's memory, no copies. They are not checked: a `LocalTransform` written
+through a span with a zero or non-finite rotation reaches the engine as it is, so start such values from
+`LocalTransform.Identity`. `Get<T>(column)` throws `InvalidOperationException` when `T` is not the component requested
+at that position of `Begin`, so a wrong type or index never reinterprets another component's memory. The scope ends with
+`Dispose()` (a `using` block), which also flushes every structural request made meanwhile. The compiler keeps the query,
+its chunks and their spans on the stack (no class field, box or capture), not inside the scope: a span taken before
+`Dispose()` or a copy of the query must not be used after it. Doing so is undefined; outside Distribution the engine
+overwrites the chunk views when the scope ends, which catches some of these mistakes, never all. `Begin` is available
+inside `OnFixedUpdate`, `OnUpdate`, `OnLateUpdate`, the collision callbacks and the `OnCreate` / `OnDestroy` the end of
 those phases runs; elsewhere (an `OnCreate` at scene start, frame end or a mode change) it throws
 `InvalidOperationException` naming `NOT_IN_PHASE`.
 

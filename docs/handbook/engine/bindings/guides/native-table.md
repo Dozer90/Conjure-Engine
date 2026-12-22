@@ -89,15 +89,26 @@ and compiled, `stubs::stub_thunk` otherwise, so the table is always complete and
 | Slot | What the interposer adds |
 |---|---|
 | `query_end` | once the scope has closed and the runtime flushed its deferred commands, applies the scene fix-ups the locked entries queued |
-| `component_add` | for the active scene's `Parent` component on an entity without one, marks the entity with `scene::expect_reported_parent_edit` before forwarding, then reports the write |
+| `component_add` | checks a `LocalTransform` payload first (below); then, for the active scene's `Parent` component on an entity without one, marks the entity with `scene::expect_reported_parent_edit` before forwarding, then reports the write |
 | `component_remove` | the same for removing the `Parent` component of an entity that has one |
-| `component_set` | forwards, then reports a `Parent` write; a set fires no scene observer, so there is nothing to mark |
+| `component_set` | checks a `LocalTransform` payload first (below); then forwards, and reports a `Parent` write; a set fires no scene observer, so there is nothing to mark |
 
-The three component hooks act only on the main thread, with a world and an active scene, and only for that scene's
-`Parent` component; every other component write is forwarded untouched. An unlocked world fires the scene's
-observer inside the forwarded call, a locked one at the flush, and the mark makes the scene repair the edit without
-its own C++-worded WARN ([raw parent edits](../../scene/guides/scenes-and-hierarchy.md#raw-parent-edits)). A
-successful write is reported once per frame, in the script's own words:
+Before anything else, `component_add` and `component_set` check a `LocalTransform` payload, also for an entity reserved
+in the open query scope, before the core entry applies or queues it. Position and scale must be finite and the rotation
+usable: finite, and longer than 1e-6. A refused write records `INVALID_ARGUMENT` with the field and its value, for
+example "component_set: rotation (0, 0, 0, 0) is not a rotation", and is counted once without reaching the core entry. A
+usable rotation that is not of unit length is normalised in a copy; the payload is copied before it is read, so the
+script's pointer need not be aligned. The core entries record no error of their own for a missing or duplicate
+component, so the C# side uses this message only when the status is `INVALID_ARGUMENT` and the message names this entry,
+and the hook clears an earlier error of the same entry when the core entry fails: a refusal earlier in the frame is
+never given as the reason for a later failure.
+
+The `Parent` handling of the three component hooks acts only on the main thread, with a world and an active scene, and
+only for that scene's `Parent` component; every other write that passes the pose check is forwarded untouched. An
+unlocked world fires the scene's observer inside the forwarded call, a locked one at the flush, and the mark makes the
+scene repair the edit without its own C++-worded WARN ([raw parent
+edits](../../scene/guides/scenes-and-hierarchy.md#raw-parent-edits)). A successful write is reported once per frame, in
+the script's own words:
 
 ```text
 a script wrote the Parent component of entity 5:1; use Transform.SetParent(parent, keepWorld, index) to parent entities (reported once per frame)
@@ -126,8 +137,9 @@ hands it to C#, where `NativeCheck.ThrowIfFailed` maps codes to exceptions. Arra
 protocol: a capacity of 0 asks for the count, a larger capacity fills the caller's buffer completely.
 
 > [!WARNING]
-> Every entry asserts the main thread and fails softly with `WRONG_THREAD` elsewhere. Managed code runs inside
-> the `EXCLUSIVE` scripting systems, so a correct host never hits it; a tool calling entries from a job does.
+> Every bindings-owned entry asserts the main thread and fails softly with `WRONG_THREAD` elsewhere. Managed code runs
+> inside the `EXCLUSIVE` scripting systems, so a correct host never hits it; a tool calling entries from a job does.
+> The core entry `log_write` is the exception: a script may log from any thread.
 
 ## Call counters
 
@@ -136,6 +148,11 @@ Outside Distribution each slot is a `counting_thunk<Id, Ret(Args...)>::invoke` t
 (`NATIVE_FUNCTION_COUNT` of them), `native_entry_descriptors()` lists `{ id, group, name, signature, ownedByBindings }`,
 `function_name(id)` and `find_function("transform_set_local")` translate, `is_bindings_owned(id)` separates the fifteen
 bindings groups from scripting's 21 core entries. `Diagnostics.CallCount` reads the same span from C#.
+
+One counter is shared across threads: `log_write`, the core logging entry, which a script may call from a worker while
+the main thread logs too. Its increment, read and reset are atomic, so its count is never lost, but read it through
+`call_count(id)` while scripts can log and from the raw span only when no writer runs. The other counters stay
+main-thread only, and the table as a whole is never one snapshot.
 
 The counters show which entries the feature-test sample's scripts reach. A few entries no clean run can reach are
 listed, each with a one-line reason, in `tests/binding_exclusions.json`; the bindings tests check that every name in

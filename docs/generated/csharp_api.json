@@ -17036,7 +17036,7 @@
             "public void AddComponent<T>(\n    in T value)\n    where T : unmanaged"
           ],
           "doc": {
-            "summary": "Entity.AddComponent: EntityNotAliveException for a dead entity, InvalidOperationException when the entity\nalready has it (deferred inside a ComponentQuery scope, where it cannot fail at the call)."
+            "summary": "Entity.AddComponent: EntityNotAliveException for a dead entity, InvalidOperationException when the entity\nalready has it. Inside a ComponentQuery scope the add waits for the scope end and then writes over a\ncomponent the entity holds by then; an invalid LocalTransform throws InvalidOperationException at the\ncall, even there."
           }
         },
         {

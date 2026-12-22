@@ -192,6 +192,7 @@ The `Transform` of a script is the transform of its entity:
 | Member | What it does |
 |---|---|
 | `Position`, `Rotation`, `Scale` | the entity's place, turn and size relative to its parent, or to the world when it has none |
+| `Local` | the position, rotation and scale together, as one `TransformData` |
 | `Forward`, `Right`, `Up` | the entity's own axes: forward is its -Z axis, right +X, up +Y |
 | `Translate(Vector3 delta)` | moves the position by `delta` |
 | `Rotate(Quaternion rotation)` | turns the entity by `rotation` |
@@ -203,6 +204,22 @@ Conjure's world has Y pointing up, X to the right and -Z forward.
 > `Transform.Position = Vector3.Zero;` does not compile (error CS1612). Copy the transform to a local variable
 > first, then set the property on the copy: `Transform transform = Transform;` then
 > `transform.Position = Vector3.Zero;`. Methods such as `Transform.Translate(...)` need no copy.
+
+To set a whole pose, start from `TransformData.Identity`, which sits at the origin, unturned and at full size, and
+change what you need:
+
+```csharp
+TransformData pose = TransformData.Identity;
+pose.Position = new Vector3(0.0f, 1.0f, 0.0f);
+Transform transform = Transform;
+transform.Local = pose;
+```
+
+A `new TransformData()` has a rotation of all zeros, which is no rotation at all, and Conjure refuses it. Conjure checks
+the position, rotation and size of every pose you set through `Transform`: each number must be an ordinary one, not
+infinity or NaN, and a rotation must not be all zeros or so close to them that it points nowhere. A value it refuses
+throws an exception and changes nothing ([Exceptions while playing](#exceptions-while-playing)). Any other rotation is
+accepted, and Conjure scales it back to length 1 for you when its length is off by more than about 0.1 %.
 
 ### Steering with the keyboard
 
@@ -543,6 +560,19 @@ The game keeps running.
   `Game.Mover.Update disabled after 3 consecutive faults`.
 - An exception in `OnCreate` or `OnReload` stops every method of that script on that entity at once.
 
+Some exceptions mean Conjure refused a value your script gave it. The message names the value, for example
+`rotation (0, 0, 0, 0) is not a rotation`.
+
+- `ArgumentException`: a position, rotation or size Conjure cannot use, given to `Transform`, `Rigidbody.Teleport`,
+  `Rigidbody.MoveKinematic`, `Prefab.Instantiate` or `Entity.Spawn`. `Entity.Spawn` checks every entity before it
+  creates the first. `Physics.Raycast` throws it too for a start position that holds infinity or NaN.
+- `InvalidOperationException`: such a pose in a `LocalTransform` given to `AddComponent` or `SetComponent`. On an entity
+  you created inside a `ComponentQuery`, the message adds that the entity will exist when the query closes: give it a
+  valid pose.
+
+Writes through the spans of a `ComponentQuery` are not checked, so start the `LocalTransform` values you write there
+from `LocalTransform.Identity`.
+
 Fix the code and compile again, or stop and press Play again: both start the script afresh.
 
 ### The usual mistakes
@@ -561,6 +591,7 @@ Fix the code and compile again, or stop and press Play again: both start the scr
 | **Compile scripts** is greyed | The project has no `scripts/Game.csproj` yet, or a build is running. | Make your first script with **Assets** > **New script...**, or wait for the build. |
 | **Attach script...** is greyed | No entity is selected, or scripting could not start. | Select an entity. Check the Console for a scripting warning, and the .NET SDK. |
 | The Console says a class `has no public parameterless constructor; skipped` | Conjure cannot create the class. | Remove the constructor's parameters, or add a public constructor without any. |
+| An entity's name or tag shows as `#` and 16 letters and digits | The script wrote a `StringId` to the `Name` or `Tag` component, and a `StringId` keeps only a number made from the text. | Copy the entity first, then set its name or tag, which keep the text: `Entity self = Entity;` then `self.Name = "Door";`. |
 
 If you want to know how scripts run inside the engine, [Scripting in Learn the Source](../handbook/engine/scripting.md)
 explains it.
