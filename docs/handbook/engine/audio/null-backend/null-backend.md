@@ -110,6 +110,18 @@ class CONJURE_API null_backend final : public audio_backend
 
 <p>Tests: publishes <code>device_state::LOST</code>, as the miniaudio notification callback does when the OS stops a device. Nothing renders until the next successful <code><a href="#function-start-1">start</a>()</code>, which is how the engine&#x27;s recovery path is exercised headlessly.</p>
 
+#### `simulate_device_return` {#function-simulate-device-return}
+
+<div class="function-declaration" id="function-simulate-device-return-1"><pre><code><span class="k">void</span> simulate_device_return() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Tests: publishes <code>device_state::RUNNING</code> again after <code><a href="#function-simulate-device-loss-1">simulate_device_loss</a>()</code>, without a <code><a href="#function-start-1">start</a>()</code>, as the miniaudio notification callback does once the OS has moved a device by itself (a new default output). Rendering goes on where it stopped. Does nothing unless the state is <code>LOST</code>.</p>
+
+#### `simulate_failed_device_move` {#function-simulate-failed-device-move}
+
+<div class="function-declaration" id="function-simulate-failed-device-move-1"><pre><code><span class="k">void</span> simulate_failed_device_move() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Tests: reports what the miniaudio notification callback gets when the OS moves the device to another output and the device does not start there: a stop and a move, and no start. The state is <code>LOST</code> afterwards, so the engine&#x27;s recovery still reopens the device.</p>
+
 #### `start` {#function-start}
 
 <div class="function-declaration" id="function-start-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; start(

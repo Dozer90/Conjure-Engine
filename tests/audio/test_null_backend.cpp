@@ -132,6 +132,30 @@ TEST_SUITE("audio/null_backend") {
         CHECK(backend.captured().empty());
     }
 
+    TEST_CASE("null_backend - simulate_device_return runs a lost device again without a start") {
+        recording_callback recorder = {};
+        null_backend backend = {};
+        CONJURE_REQUIRE_OK(backend.start(desc_for(recorder)));
+        backend.update(testing::FRAME_SECONDS);
+        CHECK(recorder.totalFrames == 800);
+
+        backend.simulate_device_return();   // nothing to return from
+        CHECK(backend.state() == device_state::RUNNING);
+
+        backend.simulate_device_loss();
+        backend.render_frames(100);
+        CHECK(recorder.totalFrames == 800);
+        backend.simulate_device_return();
+        CHECK(backend.state() == device_state::RUNNING);
+        backend.render_frames(100);
+        CHECK(recorder.totalFrames == 900);
+        CHECK(backend.stats().framesRendered == 900);   // the clock went on; a start() would have reset it
+
+        backend.stop();
+        backend.simulate_device_return();   // a stopped device is not a lost one
+        CHECK(backend.state() == device_state::STOPPED);
+    }
+
     TEST_CASE("null_backend - simulate_device_loss publishes LOST and stops rendering until the next start") {
         recording_callback recorder = {};
         null_backend backend = {};

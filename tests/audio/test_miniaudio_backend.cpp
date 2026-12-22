@@ -8,6 +8,15 @@
 #include "conjure/audio/audio_backend.h"
 #include "conjure/audio/audio_engine.h"
 
+#include "conjure/core/jobs/dedicated_thread.h"
+#include "conjure/core/platform_detect.h"
+
+#if CONJURE_PLATFORM_WINDOWS
+    #include <Windows.h>
+
+    #include <objbase.h>
+#endif
+
 #include <atomic>
 #include <memory>
 #include <vector>
@@ -38,6 +47,35 @@ namespace {
     // device can take to start, while a healthy one answers within a single 10 ms period.
     constexpr u32 CALLBACK_SPIN_LIMIT = 400000000;
     constexpr u32 ENGINE_UPDATE_LIMIT = 5000000;
+
+#if CONJURE_PLATFORM_WINDOWS
+    /// <summary>
+    /// Makes the calling thread apartment-threaded for the scope, as a program's main thread is after it showed a
+    /// system file dialog. entered() is false when the thread already had another COM mode.
+    /// </summary>
+    class apartment_thread_scope {
+        private:
+            HRESULT mResult = E_FAIL;
+
+        public:
+            apartment_thread_scope() noexcept :
+                mResult(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)) {}
+
+            ~apartment_thread_scope() {
+                if (entered()) {
+                    CoUninitialize();
+                }
+            }
+
+            apartment_thread_scope(const apartment_thread_scope &) = delete;
+            apartment_thread_scope &operator=(const apartment_thread_scope &) = delete;
+
+        public:
+            [[nodiscard]] bool entered() const noexcept {
+                return mResult == S_OK || mResult == S_FALSE;
+            }
+    };
+#endif
 }
 
 TEST_SUITE("audio/miniaudio_backend") {
@@ -92,6 +130,40 @@ TEST_SUITE("audio/miniaudio_backend") {
         CHECK(logs.contains(core::log_level::WARN, "not found"));
         created.value()->stop();
     }
+
+#if CONJURE_PLATFORM_WINDOWS
+    TEST_CASE("regression - #118 miniaudio_backend - [audio_device] a thread without COM of its own opens the device") {
+        // The engine reopens a lost device on a job worker. miniaudio creates the device enumerator of WASAPI on the
+        // thread that opens the device and does not set up COM there, so the worker leaned on another thread that
+        // kept the multithreaded apartment alive. Here none does: the main thread is apartment-threaded, and the
+        // first device, whose thread held that apartment, is closed before the second one is opened.
+        CONJURE_TEST_REQUIRE(testing::precondition::AUDIO_DEVICE);
+        testing::log_capture logs = {};
+        const apartment_thread_scope apartment = {};
+        REQUIRE(apartment.entered());
+
+        core::result<std::unique_ptr<audio_backend>> created = create_backend(audio_backend_kind::MINIAUDIO);
+        CONJURE_REQUIRE_OK(created);
+        audio_backend &backend = *created.value();
+        backend_desc desc = {};
+        desc.callback = &silence_callback;
+        desc.format.sampleRate = 48000;
+        CONJURE_REQUIRE_OK(backend.start(desc));
+        backend.stop();
+
+        core::result<void> reopened = core::make_error(core::error_code::INVALID_STATE, "the thread did not run");
+        {
+            core::jobs::dedicated_thread opener("audio-reopen", [&backend, &desc, &reopened](std::stop_token) {
+                reopened = backend.start(desc);
+            });
+            opener.join();
+        }
+        CONJURE_CHECK_OK(reopened);
+        CHECK(backend.state() == device_state::RUNNING);
+        backend.stop();
+        CHECK(backend.state() == device_state::STOPPED);
+    }
+#endif
 
     TEST_CASE("miniaudio_backend - [audio_device] the engine plays a 100 ms tone through the real device") {
         CONJURE_TEST_REQUIRE(testing::precondition::AUDIO_DEVICE);

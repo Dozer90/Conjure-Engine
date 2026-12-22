@@ -139,6 +139,20 @@ namespace conjure::audio {
             void simulate_device_loss() noexcept;
 
             /// <summary>
+            /// Tests: publishes device_state::RUNNING again after simulate_device_loss(), without a start(), as
+            /// the miniaudio notification callback does once the OS has moved a device by itself (a new default
+            /// output). Rendering goes on where it stopped. Does nothing unless the state is LOST.
+            /// </summary>
+            void simulate_device_return() noexcept;
+
+            /// <summary>
+            /// Tests: reports what the miniaudio notification callback gets when the OS moves the device to
+            /// another output and the device does not start there: a stop and a move, and no start. The state
+            /// is LOST afterwards, so the engine's recovery still reopens the device.
+            /// </summary>
+            void simulate_failed_device_move() noexcept;
+
+            /// <summary>
             /// Tests: the next 'count' start() calls fail with DEVICE_START_FAILED and leave the
             /// backend STOPPED, like a device that cannot be reopened after a loss.
             /// </summary>

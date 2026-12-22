@@ -12,7 +12,10 @@
 
 // The backend interface (docs/design/12_audio.md 4.3): the piece that owns a device (or a virtual
 // clock) and drives the mix callback. Implementations: miniaudio (real devices, device thread)
-// and null (headless, main thread). Every method is main-thread only except state().
+// and null (headless, main thread). Every method is main-thread only, with two exceptions: state() is
+// safe from any thread, and the engine calls stop() and start() on a job worker while it reopens a lost
+// device. Such a restart never overlaps another call except state() and kind(), but a backend must not
+// rely on start() running on the main thread.
 
 namespace conjure::audio {
 

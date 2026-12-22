@@ -30,6 +30,12 @@ set(CONJURE_AUDIO_PUBLIC_HEADERS
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/audio/voice.h
 )
 
+# ole32: miniaudio_backend.cpp sets up COM on the thread that opens a device (CoInitializeEx).
+set(CONJURE_AUDIO_PRIVATE_DEPS conjure::thirdparty::miniaudio)
+if(WIN32)
+    list(APPEND CONJURE_AUDIO_PRIVATE_DEPS ole32)
+endif()
+
 conjure_add_module(audio
     PUBLIC_HEADERS
         ${CONJURE_AUDIO_PUBLIC_HEADERS}
@@ -44,6 +50,7 @@ conjure_add_module(audio
         commands.h
         components.cpp
         decoder_impl.cpp
+        device_notification.h
         group_table.cpp
         group_table.h
         log_category.cpp
@@ -62,5 +69,8 @@ conjure_add_module(audio
         conjure::core
         conjure::assets
     PRIVATE_DEPS
-        conjure::thirdparty::miniaudio
+        ${CONJURE_AUDIO_PRIVATE_DEPS}
 )
+
+# A unity build compiles this source alone: it includes <windows.h> (see conjure_apply_build_speed_options).
+set_source_files_properties(miniaudio_backend.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)

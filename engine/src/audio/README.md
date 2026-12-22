@@ -106,11 +106,24 @@ files that include `miniaudio.h`), one `.cpp` per public header.
   not exist before construction.
 - **Device loss.** The miniaudio notification callback only stores `device_state`. The first LOST
   that `update()` observes puts the engine into its own `recovering` state (a failed `start()`
-  leaves a backend STOPPED, not LOST, so the backend's state cannot drive the loop); it then
-  retries `start()` every `recoveryBackoffSeconds` of frame time, with voices frozen and
-  `stats().deviceState == LOST`, until a start succeeds (`deviceRestarts`) or `maxRecoveryAttempts`
-  failures swap in a `null_backend` (`fellBackToNull`, WARN) so voices keep finishing (A14).
-  `null_backend::simulate_device_loss()` / `fail_next_starts()` exercise the path headlessly.
+  leaves a backend STOPPED, not LOST, so the backend's state cannot drive the loop). A loss the
+  backend ends by itself ends the recovery without a restart, and the next loss gets a backoff of
+  its own: miniaudio moves a device to the new default output and reports the stop and the start
+  around it (#118). Otherwise the engine restarts the device every `recoveryBackoffSeconds` of frame
+  time, with voices frozen and `stats().deviceState == LOST`, until a start succeeds
+  (`deviceRestarts`) or `maxRecoveryAttempts` failures swap in a `null_backend` (`fellBackToNull`,
+  WARN) so voices keep finishing (A14). A restart (stop and start) runs as a job when
+  `audio_settings::jobs` is set, because the operating system can take seconds to open a device:
+  `update()` returns at once and takes the result in a later frame, no second restart begins while
+  one is under way, and `select_device()`, `enumerate_devices()` and the destructor wait for it
+  first. The job is `LOW`, so a main thread that waits for other jobs of the frame never picks it up.
+  Without a job system it runs inside `update()`. On Windows the miniaudio `start()` sets up
+  COM for its own thread while it opens the device, since a job worker has none.
+  A move alone does not count as running (`device_notification.h`): WASAPI reports it before it
+  starts the device again, and nothing more when that start fails, so the state stays LOST until the
+  device really runs and the restart still follows.
+  `null_backend::simulate_device_loss()` / `simulate_device_return()` /
+  `simulate_failed_device_move()` / `fail_next_starts()` exercise the path headlessly.
   Construction never fails: invalid settings or a backend that cannot start fall back to null with
   `last_backend_error()` set; so does `select_device()` when neither the new nor the previous
   device starts. The miniaudio `start()` turns `STARTING` into `RUNNING` with a compare-exchange,
@@ -172,8 +185,8 @@ through `precondition::AUDIO_DEVICE`; its waits are bounded spins on conditions 
 in-test by `wav_builder.h` (16-bit and float WAV, sine / square / ramp); `.ogg` / `.mp3` / `.flac`
 decode runs behind `precondition::DOWNLOADED_ASSETS` and expects
 `tests/.downloaded/audio/tone.{ogg,mp3,flac}`. Everything runs on the null backend, whose
-`simulate_device_loss()` / `fail_next_starts()` hooks cover device-loss recovery and the null
-fallback. The `regression - audio review N ...` cases pin the bugs the module review found
+`simulate_device_loss()` / `simulate_device_return()` / `simulate_failed_device_move()` / `fail_next_starts()` hooks cover device-loss
+recovery and the null fallback. The `regression - audio review N ...` cases pin the bugs the module review found
 (recovery stall, stream slot leak, forged WAV length, STOP on a paused voice, stereo `set_spatial`,
 streamed seeks racing a decode job or a pending PAUSE); the `regression - code sweep Fnnn ...`
 cases pin the code sweep fixes (STOP under a paused group or master, `resume()` of a waiting

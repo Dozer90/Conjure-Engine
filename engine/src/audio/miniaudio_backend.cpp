@@ -1,12 +1,21 @@
 #include "audio/miniaudio_backend.h"
+#include "audio/device_notification.h"
 #include "conjure/audio/audio_error.h"
 #include "conjure/audio/log_category.h"
 
 #include "conjure/core/error.h"
+#include "conjure/core/platform_detect.h"
 
 #include <miniaudio.h>
 
+#if CONJURE_PLATFORM_WINDOWS
+    #include <Windows.h>
+
+    #include <objbase.h>
+#endif
+
 #include <algorithm>
+#include <optional>
 #include <string>
 
 // The second translation unit of the module that includes miniaudio.h.
@@ -39,18 +48,25 @@ struct conjure::audio::miniaudio_callbacks {
         if (backend == nullptr) {
             return;
         }
+        detail::device_notification reported = detail::device_notification::STOPPED;
         switch (notification->type) {
             case ma_device_notification_type_started:
+                reported = detail::device_notification::STARTED;
+                break;
             case ma_device_notification_type_rerouted:
             case ma_device_notification_type_interruption_ended:
             case ma_device_notification_type_unlocked:
-                backend->mDeviceState.store(device_state::RUNNING, std::memory_order_release);
-                return;
+                reported = detail::device_notification::MOVED;
+                break;
             case ma_device_notification_type_stopped:
             case ma_device_notification_type_interruption_began:
                 // ma_device_stop() notifies too; stop() overwrites LOST with STOPPED right after.
-                backend->mDeviceState.store(device_state::LOST, std::memory_order_release);
-                return;
+                break;
+        }
+        const bool deviceRuns = ma_device_get_state(notification->pDevice) == ma_device_state_started;
+        const std::optional<device_state> after = detail::state_after(reported, deviceRuns);
+        if (after.has_value()) {
+            backend->mDeviceState.store(*after, std::memory_order_release);
         }
     }
 };
@@ -59,6 +75,39 @@ namespace {
     [[nodiscard]] core::error backend_error(audio_error code, const char *what, ma_result result) {
         return core::make_error(code, "{}: {}", what, ma_result_description(result));
     }
+
+    /// <summary>
+    /// COM on the calling thread while a device is opened (Windows; nothing elsewhere). ma_device_init creates the
+    /// device enumerator of WASAPI on the thread it is called from and does not set up COM there. The engine
+    /// reopens a lost device on a job worker, which has no COM of its own, and whether another thread keeps the
+    /// multithreaded apartment alive at that moment is not ours to know (#118). A thread that already has COM in
+    /// either mode keeps it.
+    /// </summary>
+    class device_open_com_scope {
+#if CONJURE_PLATFORM_WINDOWS
+        private:
+            HRESULT mResult = E_FAIL;
+
+        public:
+            device_open_com_scope() noexcept :
+                mResult(CoInitializeEx(nullptr, COINIT_MULTITHREADED)) {}
+
+            ~device_open_com_scope() {
+                // S_FALSE: the thread had this mode already, and the count went up all the same.
+                if (mResult == S_OK || mResult == S_FALSE) {
+                    CoUninitialize();
+                }
+            }
+#else
+        public:
+            device_open_com_scope() noexcept = default;
+            ~device_open_com_scope() = default;
+#endif
+
+        public:
+            device_open_com_scope(const device_open_com_scope &) = delete;
+            device_open_com_scope &operator=(const device_open_com_scope &) = delete;
+    };
 
     [[nodiscard]] audio_device_info describe(const ma_device_info &info) {
         audio_device_info described = {};
@@ -126,6 +175,7 @@ core::result<void> miniaudio_backend::start(const backend_desc &desc) {
     }
 
     stop();
+    [[maybe_unused]] const device_open_com_scope comForThisThread = {};   // empty off Windows
     CONJURE_TRY(ensure_context());
 
     mDesc = desc;

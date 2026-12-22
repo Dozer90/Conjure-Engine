@@ -1470,6 +1470,303 @@ TEST_SUITE("audio/audio_engine") {
         CHECK(engine.is_playing(voice.value()));
     }
 
+    TEST_CASE("regression - #118 a device that returns by itself before the first retry is not restarted") {
+        testing::log_capture logs = {};
+        audio_settings settings = testing::null_settings();
+        settings.recoveryBackoffSeconds = 2.0f * testing::FRAME_SECONDS;
+        audio_engine engine(settings);
+        null_backend &backend = *engine.null_backend_instance();
+        const core::result<voice_id> voice = engine.play(testing::make_sine_pcm(440.0, 1.0), retained(true));
+        CONJURE_REQUIRE_OK(voice);
+        testing::step_frames(engine, 2);
+        const u64 frozenCursor = engine.voice(voice.value())->cursorFrames;
+        CHECK(frozenCursor == 1600);
+
+        // What miniaudio does when the default output changes: it stops the device, moves it and starts it
+        // again, and its notifications read LOST and then RUNNING.
+        backend.simulate_device_loss();
+        testing::step_frames(engine, 1);
+        CHECK(engine.stats().deviceState == device_state::LOST);
+        CHECK(engine.voice(voice.value())->cursorFrames == frozenCursor);
+        CHECK(logs.contains(core::log_level::WARN, "audio device lost"));
+        backend.simulate_device_return();
+        testing::step_frames(engine, 1);
+        CHECK(engine.stats().deviceState == device_state::RUNNING);
+        CHECK(engine.voice(voice.value())->cursorFrames == frozenCursor + testing::FRAME_FRAMES);
+        CHECK(logs.contains(core::log_level::INFO, "runs again without a restart"));
+
+        // Long past the backoff nothing has reopened the device, and the voice played on.
+        testing::step_frames(engine, 10);
+        CHECK(engine.stats().deviceRestarts == 0);
+        CHECK(engine.stats().deviceState == device_state::RUNNING);
+        CHECK(engine.voice(voice.value())->cursorFrames == frozenCursor + 11 * testing::FRAME_FRAMES);
+        CHECK_FALSE(logs.contains(core::log_level::INFO, "recovered after"));
+        CHECK_FALSE(engine.stats().fellBackToNull);
+    }
+
+    TEST_CASE("regression - #118 the backoff of a device restart counts from the loss that is still there") {
+        testing::log_capture logs = {};
+        audio_settings settings = testing::null_settings();
+        settings.recoveryBackoffSeconds = 2.0f * testing::FRAME_SECONDS;
+        audio_engine engine(settings);
+        null_backend &backend = *engine.null_backend_instance();
+
+        // A first loss ends by itself after one frame; the second one stays.
+        backend.simulate_device_loss();
+        testing::step_frames(engine, 1);
+        backend.simulate_device_return();
+        testing::step_frames(engine, 1);
+        REQUIRE(engine.stats().deviceState == device_state::RUNNING);
+        backend.simulate_device_loss();
+        testing::step_frames(engine, 1);
+        CHECK(engine.stats().deviceState == device_state::LOST);
+        CHECK(engine.stats().deviceRestarts == 0);   // one frame into the second loss, not three into the first
+        testing::step_frames(engine, 1);
+        CHECK(engine.stats().deviceRestarts == 1);
+        CHECK(engine.stats().deviceState == device_state::RUNNING);
+        CHECK(logs.contains(core::log_level::INFO, "recovered after 1 attempt"));
+    }
+
+    TEST_CASE("regression - #118 a device move that ends without a start stays lost and is reopened") {
+        // WASAPI reports the move before it starts the device again, and reports nothing more when that start
+        // fails. Taking the move for a running device ended the recovery, and the game stayed silent for good.
+        testing::log_capture logs = {};
+        audio_settings settings = testing::null_settings();
+        settings.recoveryBackoffSeconds = 3.0f * testing::FRAME_SECONDS;
+        audio_engine engine(settings);
+        null_backend &backend = *engine.null_backend_instance();
+        const core::result<voice_id> voice = engine.play(testing::make_sine_pcm(440.0, 1.0), retained(true));
+        CONJURE_REQUIRE_OK(voice);
+        testing::step_frames(engine, 2);
+        const u64 frozenCursor = engine.voice(voice.value())->cursorFrames;
+
+        backend.simulate_device_loss();
+        testing::step_frames(engine, 1);
+        backend.simulate_failed_device_move();   // once more, as the OS reports the change once per device role
+        CHECK(backend.state() == device_state::LOST);
+        testing::step_frames(engine, 1);
+        CHECK(engine.stats().deviceState == device_state::LOST);
+        CHECK(engine.stats().deviceRestarts == 0);
+        CHECK(engine.voice(voice.value())->cursorFrames == frozenCursor);
+        CHECK_FALSE(logs.contains(core::log_level::INFO, "runs again without a restart"));
+
+        testing::step_frames(engine, 1);   // the backoff has passed
+        CHECK(engine.stats().deviceRestarts == 1);
+        CHECK(engine.stats().deviceState == device_state::RUNNING);
+        CHECK(logs.contains(core::log_level::INFO, "recovered after 1 attempt"));
+        testing::step_frames(engine, 1);
+        CHECK(engine.voice(voice.value())->cursorFrames > frozenCursor);
+    }
+
+    TEST_CASE("regression - #118 the main thread does not reopen the device while it waits for another job") {
+        // The frame waits for its own jobs after update() and helps with queued ones meanwhile. Picking up the
+        // restart there would stall the frame after all.
+        testing::log_capture logs = {};
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = 1;
+        CONJURE_REQUIRE_OK(jobs.start(desc));
+        {
+            audio_settings settings = testing::null_settings();
+            settings.jobs = &jobs;
+            settings.recoveryBackoffSeconds = 2.0f * testing::FRAME_SECONDS;
+            audio_engine engine(settings);
+            null_backend &backend = *engine.null_backend_instance();
+            held_worker worker(jobs);
+            backend.simulate_device_loss();
+            testing::step_frames(engine, 3);
+            REQUIRE(jobs.stats().queuedNow == 1);
+
+            bool stageRan = false;
+            const core::jobs::job_handle stage = jobs.schedule([&stageRan]() {
+                stageRan = true;
+            });
+            jobs.wait(stage);   // the only worker is held, so this thread runs the job
+            CHECK(stageRan);
+            CHECK(backend.state() == device_state::LOST);
+            CHECK(jobs.stats().queuedNow == 1);
+
+            worker.release();
+            jobs.wait_idle();
+            testing::step_frames(engine, 1);
+            CHECK(engine.stats().deviceRestarts == 1);
+            CHECK(engine.stats().deviceState == device_state::RUNNING);
+        }
+        jobs.stop();
+    }
+
+    TEST_CASE("regression - #118 a lost device is reopened by a job, and update does not wait for it") {
+        // Reopening a device takes the operating system from tens of milliseconds to seconds. update() did it
+        // itself, once per backoff, and the frame stood still for that long.
+        testing::log_capture logs = {};
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = 1;
+        CONJURE_REQUIRE_OK(jobs.start(desc));
+        {
+            audio_settings settings = testing::null_settings();
+            settings.jobs = &jobs;
+            settings.recoveryBackoffSeconds = 2.0f * testing::FRAME_SECONDS;
+            audio_engine engine(settings);
+            null_backend &backend = *engine.null_backend_instance();
+            const core::result<voice_id> voice = engine.play(testing::make_sine_pcm(440.0, 1.0), retained(true));
+            CONJURE_REQUIRE_OK(voice);
+            testing::step_frames(engine, 2);
+            const u64 frozenCursor = engine.voice(voice.value())->cursorFrames;
+
+            // The only worker is busy, so the restart stays queued for as long as the case needs.
+            held_worker worker(jobs);
+            backend.simulate_device_loss();
+            testing::step_frames(engine, 3);   // the loss is seen, and the backoff of two frames has passed
+            CHECK(jobs.stats().queuedNow == 1);
+            CHECK(backend.state() == device_state::LOST);   // update() has not touched the device
+            CHECK(engine.stats().deviceRestarts == 0);
+            CHECK(engine.stats().deviceState == device_state::LOST);
+
+            // The frames go on meanwhile, with the voice frozen as during any loss.
+            testing::step_frames(engine, 5);
+            CHECK(jobs.stats().queuedNow == 1);
+            CHECK(engine.is_playing(voice.value()));
+            CHECK(engine.voice(voice.value())->cursorFrames == frozenCursor);
+            CHECK(engine.stats().deviceState == device_state::LOST);
+
+            worker.release();
+            jobs.wait_idle();
+            CHECK(backend.state() == device_state::RUNNING);   // the job reopened the device
+            CHECK(engine.stats().deviceRestarts == 0);         // and the next update takes its result
+            testing::step_frames(engine, 1);
+            CHECK(engine.stats().deviceRestarts == 1);
+            CHECK(engine.stats().deviceState == device_state::RUNNING);
+            CHECK(logs.contains(core::log_level::INFO, "recovered after 1 attempt"));
+            CHECK_FALSE(engine.stats().fellBackToNull);
+            testing::step_frames(engine, 2);
+            CHECK(engine.voice(voice.value())->cursorFrames > frozenCursor);
+        }
+        jobs.stop();
+    }
+
+    TEST_CASE("regression - #118 a loss reported while a restart is under way starts no second restart") {
+        testing::log_capture logs = {};
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = 1;
+        CONJURE_REQUIRE_OK(jobs.start(desc));
+        {
+            audio_settings settings = testing::null_settings();
+            settings.jobs = &jobs;
+            settings.recoveryBackoffSeconds = 2.0f * testing::FRAME_SECONDS;
+            audio_engine engine(settings);
+            null_backend &backend = *engine.null_backend_instance();
+
+            held_worker worker(jobs);
+            backend.simulate_device_loss();
+            testing::step_frames(engine, 3);
+            REQUIRE(jobs.stats().queuedNow == 1);
+            const u64 scheduled = jobs.stats().scheduled;
+
+            SUBCASE("before the job has reopened the device") {
+                // Five more backoffs pass and the device reports its loss again: the one restart stays the only one.
+                backend.simulate_device_loss();
+                testing::step_frames(engine, 10);
+                CHECK(jobs.stats().scheduled == scheduled);
+                CHECK(jobs.stats().queuedNow == 1);
+                worker.release();
+                jobs.wait_idle();
+                testing::step_frames(engine, 1);
+                CHECK(engine.stats().deviceRestarts == 1);
+                CHECK(engine.stats().deviceState == device_state::RUNNING);
+                testing::step_frames(engine, 10);
+                CHECK(jobs.stats().scheduled == scheduled);
+                CHECK(engine.stats().deviceRestarts == 1);
+            }
+
+            SUBCASE("after the job has reopened it and before the engine took the result") {
+                // That is a new loss of the reopened device: the first restart counts, and a second one follows
+                // after a backoff of its own.
+                worker.release();
+                jobs.wait_idle();
+                REQUIRE(backend.state() == device_state::RUNNING);
+                backend.simulate_device_loss();
+                testing::step_frames(engine, 1);
+                CHECK(engine.stats().deviceRestarts == 1);
+                CHECK(engine.stats().deviceState == device_state::LOST);
+                CHECK(jobs.stats().scheduled == scheduled);
+                testing::step_frames(engine, 2);
+                jobs.wait_idle();
+                testing::step_frames(engine, 1);
+                CHECK(jobs.stats().scheduled == scheduled + 1);
+                CHECK(engine.stats().deviceRestarts == 2);
+                CHECK(engine.stats().deviceState == device_state::RUNNING);
+            }
+            CHECK_FALSE(engine.stats().fellBackToNull);
+        }
+        jobs.stop();
+    }
+
+    TEST_CASE("regression - #118 a restart that is still queued ends with the engine") {
+        testing::log_capture logs = {};
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = 1;
+        CONJURE_REQUIRE_OK(jobs.start(desc));
+        {
+            // The worker stays held until after the engine has gone, so nothing but the engine can run the job.
+            held_worker worker(jobs);
+            {
+                audio_settings settings = testing::null_settings();
+                settings.jobs = &jobs;
+                settings.recoveryBackoffSeconds = 2.0f * testing::FRAME_SECONDS;
+                audio_engine engine(settings);
+                engine.null_backend_instance()->simulate_device_loss();
+                testing::step_frames(engine, 3);
+                REQUIRE(jobs.stats().queuedNow == 1);
+            }
+            CHECK(jobs.stats().queuedNow == 0);   // a job left behind would use the engine after it is gone
+        }
+        jobs.stop();
+    }
+
+    TEST_CASE("regression - #118 select_device and enumerate_devices let a queued restart finish first") {
+        testing::log_capture logs = {};
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = 1;
+        CONJURE_REQUIRE_OK(jobs.start(desc));
+        {
+            held_worker worker(jobs);
+            audio_settings settings = testing::null_settings();
+            settings.jobs = &jobs;
+            settings.recoveryBackoffSeconds = 2.0f * testing::FRAME_SECONDS;
+            audio_engine engine(settings);
+            null_backend &backend = *engine.null_backend_instance();
+            backend.simulate_device_loss();
+            testing::step_frames(engine, 3);
+            REQUIRE(jobs.stats().queuedNow == 1);
+
+            SUBCASE("enumerate_devices") {
+                const core::result<std::vector<audio_device_info>> devices = engine.enumerate_devices();
+                CONJURE_REQUIRE_OK(devices);
+                CHECK(devices.value().size() == 1);
+                CHECK(jobs.stats().queuedNow == 0);
+                CHECK(backend.state() == device_state::RUNNING);
+                testing::step_frames(engine, 1);
+                CHECK(engine.stats().deviceRestarts == 1);
+            }
+
+            SUBCASE("select_device") {
+                CONJURE_REQUIRE_OK(engine.select_device("Null Output"));
+                CHECK(jobs.stats().queuedNow == 0);
+                CHECK(backend.state() == device_state::RUNNING);
+                CHECK(engine.stats().deviceRestarts == 1);   // the selection's own start; the ended restart adds none
+                testing::step_frames(engine, 4);
+                CHECK(engine.stats().deviceRestarts == 1);
+                CHECK(engine.stats().deviceState == device_state::RUNNING);
+            }
+            CHECK_FALSE(engine.stats().fellBackToNull);
+        }
+        jobs.stop();
+    }
+
     TEST_CASE("regression - audio review 1 device loss falls back to the null backend after maxRecoveryAttempts") {
         testing::log_capture logs = {};
         audio_settings settings = testing::null_settings();

@@ -152,7 +152,8 @@ AMERICAN_LIFECYCLE_NAMES = frozenset({
     # GLFW, Vulkan and Jolt.
     "GLFW_NOT_INITIALIZED", "VK_ERROR_INITIALIZATION_FAILED", "AddBodiesFinalize",
     # Win32.
-    "InitializeAcl", "InitializeSecurityDescriptor", "InitializeProcThreadAttributeList",
+    "InitializeAcl", "InitializeSecurityDescriptor", "InitializeProcThreadAttributeList", "CoInitializeEx",
+    "CoUninitialize",
     # .NET hosting (hostfxr.h). A Conjure name that re-spells one of the runtime's (hostfxr_api.h's host_status) is
     # Conjure's own and follows the rule.
     "hostfxr_initialize_parameters", "hostfxr_initialize_for_runtime_config",

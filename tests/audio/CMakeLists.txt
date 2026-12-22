@@ -7,6 +7,12 @@ if(NOT TARGET conjure::audio)
     return()
 endif()
 
+# ole32: test_miniaudio_backend.cpp sets the COM mode of its own thread (CoInitializeEx).
+set(CONJURE_AUDIO_TESTS_DEPS "")
+if(WIN32)
+    list(APPEND CONJURE_AUDIO_TESTS_DEPS ole32)
+endif()
+
 conjure_add_test_module(audio
     SOURCES
         audio_test_support.cpp
@@ -31,6 +37,8 @@ conjure_add_test_module(audio
         test_source_listener.cpp
         test_spatialisation.cpp
         test_voice.cpp
+    DEPS
+        ${CONJURE_AUDIO_TESTS_DEPS}
 )
 
 conjure_header_check(conjure_audio)

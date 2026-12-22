@@ -1,4 +1,5 @@
 #include "conjure/audio/null_backend.h"
+#include "audio/device_notification.h"
 #include "conjure/audio/audio_error.h"
 
 #include "conjure/core/assert.h"
@@ -6,6 +7,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
+#include <optional>
 
 using namespace conjure;
 using namespace conjure::audio;
@@ -134,6 +137,21 @@ void null_backend::set_capture_frames(u32 frames) {
 
 void null_backend::simulate_device_loss() noexcept {
     mState.store(device_state::LOST, std::memory_order_release);
+}
+
+void null_backend::simulate_device_return() noexcept {
+    device_state expected = device_state::LOST;
+    static_cast<void>(mState.compare_exchange_strong(expected, device_state::RUNNING, std::memory_order_acq_rel));
+}
+
+void null_backend::simulate_failed_device_move() noexcept {
+    for (const detail::device_notification reported :
+         {detail::device_notification::STOPPED, detail::device_notification::MOVED}) {
+        const std::optional<device_state> after = detail::state_after(reported, false);
+        if (after.has_value()) {
+            mState.store(*after, std::memory_order_release);
+        }
+    }
 }
 
 void null_backend::fail_next_starts(u32 count) noexcept {

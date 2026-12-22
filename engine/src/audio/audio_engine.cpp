@@ -168,6 +168,10 @@ struct audio_engine::state {
     bool recovering = false;                              // LOST observed; retries driven by the engine
     f32 recoveryTimer = 0.0f;
     u32 recoveryAttempts = 0;
+    bool restartPending = false;                          // a restart was begun; its result is not taken yet
+    core::jobs::job_handle restartJob = {};
+    std::optional<core::error> restartError = std::nullopt;   // its failure, set before restartInFlight clears
+    std::atomic<bool> restartInFlight = false;            // the restart runs, and it alone uses the backend
     u32 activeVoices = 0;                                 // live voices that have not ended
     std::atomic<u32> voicesDropped = 0;
     std::atomic<u32> peakVoices = 0;
@@ -949,8 +953,8 @@ struct conjure::audio::detail::audio_engine_helpers {
     }
 
     static void write_null_stats(engine_state &state) {
-        if (state.nullBackend == nullptr) {
-            return;
+        if (state.nullBackend == nullptr || state.restartPending) {
+            return;   // no null backend, or a restart that is under way has it
         }
         null_backend_stats &stats = state.nullBackend->mutable_stats();
         stats.listener = state.listener;
@@ -995,12 +999,107 @@ struct conjure::audio::detail::audio_engine_helpers {
     }
 
     /// <summary>
+    /// Closes the lost device and opens it again: the body of one restart, on a job worker when the engine has
+    /// a job system and inline otherwise. Until it clears restartInFlight it alone uses the backend.
+    /// </summary>
+    static void restart_device(engine_state &state) {
+        state.backend->stop();
+        const core::result<void> restarted = state.backend->start(state.desc);
+        if (restarted.has_value()) {
+            state.restartError.reset();
+        } else {
+            state.restartError = restarted.get_error();
+        }
+        state.restartInFlight.store(false, std::memory_order_release);
+    }
+
+    /// <summary>
+    /// Begins one restart. Opening a device takes the operating system from tens of milliseconds to seconds, so
+    /// it runs as a job and update() goes on without it (#118). The job is LOW, so a main thread that waits for
+    /// other jobs of the frame never picks it up.
+    /// </summary>
+    static void begin_device_restart(engine_state &state) {
+        state.restartPending = true;
+        state.restartInFlight.store(true, std::memory_order_release);
+        if (state.settings.jobs == nullptr) {
+            restart_device(state);
+            return;
+        }
+        engine_state *target = &state;
+        state.restartJob = state.settings.jobs->schedule(
+          [target]() {
+              restart_device(*target);
+          },
+          core::jobs::job_priority::LOW
+        );
+    }
+
+    /// <summary>
+    /// Waits for a restart that is under way, helping with the job meanwhile. Afterwards the backend is the main
+    /// thread's again, and the next recover_device() takes the result. Every use of the backend outside update()
+    /// calls this first, and so does the destructor: the job holds the engine's state.
+    /// </summary>
+    static void await_device_restart(engine_state &state) {
+        if (state.restartPending && state.settings.jobs != nullptr) {
+            state.settings.jobs->wait(state.restartJob);
+        }
+    }
+
+    /// <summary>
+    /// Takes the result of a restart that has finished: the device runs again, the next attempt follows after
+    /// another backoff, or the attempts have run out and the null backend takes over so voices keep finishing.
+    /// </summary>
+    static void finish_device_restart(engine_state &state) {
+        state.restartPending = false;
+        state.restartJob.reset();
+        if (!state.restartError.has_value()) {
+            state.recovering = false;
+            state.deviceRestarts.fetch_add(1, std::memory_order_relaxed);
+            CONJURE_LOG_INFO(LOG_AUDIO, "audio device recovered after {} attempt(s)", state.recoveryAttempts);
+            state.recoveryAttempts = 0;
+            return;
+        }
+        const core::error failure = *state.restartError;
+        state.restartError.reset();
+        if (state.recoveryAttempts < state.settings.maxRecoveryAttempts) {
+            CONJURE_LOG_DEBUG(
+              LOG_AUDIO,
+              "audio device restart {}/{} failed: {}",
+              state.recoveryAttempts,
+              state.settings.maxRecoveryAttempts,
+              failure
+            );
+            return;
+        }
+        CONJURE_LOG_WARN(
+          LOG_AUDIO,
+          "audio device could not be recovered after {} attempt(s) ({}); falling back to the null backend",
+          state.recoveryAttempts,
+          failure
+        );
+        state.backendError = failure;
+        state.fellBackToNull.store(true, std::memory_order_relaxed);
+        state.recovering = false;
+        state.recoveryAttempts = 0;
+        adopt_null_backend(state);
+    }
+
+    /// <summary>
     /// Device loss (docs/design/12_audio.md 3.8, A14). The backend reports LOST once; from then on
     /// the engine owns the retry loop, whatever state the backend publishes after a failed
     /// restart (a failed start() leaves it STOPPED), until a start succeeds or the attempts run
-    /// out and the null backend takes over so voices keep finishing.
+    /// out and the null backend takes over so voices keep finishing. A loss the backend ends by
+    /// itself needs no restart: miniaudio moves a device to the new default output on its own and
+    /// reports the stop and the start around it. Each restart runs as a job (begin_device_restart),
+    /// and no second one begins while it is under way.
     /// </summary>
     static void recover_device(engine_state &state, f32 deltaSeconds) {
+        if (state.restartPending) {
+            if (state.restartInFlight.load(std::memory_order_acquire)) {
+                return;   // the job has the backend; a loss reported meanwhile is the one it is ending
+            }
+            finish_device_restart(state);
+        }
         if (!state.recovering) {
             if (state.backend->state() != device_state::LOST) {
                 state.recoveryTimer = 0.0f;
@@ -1015,6 +1114,14 @@ struct conjure::audio::detail::audio_engine_helpers {
               state.settings.recoveryBackoffSeconds,
               state.settings.maxRecoveryAttempts
             );
+        } else if (state.backend->state() == device_state::RUNNING) {
+            // Reopening a device that runs would stall its sound for nothing, and the next loss gets a backoff
+            // of its own.
+            state.recovering = false;
+            state.recoveryAttempts = 0;
+            state.recoveryTimer = 0.0f;
+            CONJURE_LOG_INFO(LOG_AUDIO, "audio device runs again without a restart");
+            return;
         }
 
         state.recoveryTimer += deltaSeconds;
@@ -1023,36 +1130,10 @@ struct conjure::audio::detail::audio_engine_helpers {
         }
         state.recoveryTimer = 0.0f;
         ++state.recoveryAttempts;
-        state.backend->stop();
-        const core::result<void> restarted = state.backend->start(state.desc);
-        if (restarted.has_value()) {
-            state.recovering = false;
-            state.deviceRestarts.fetch_add(1, std::memory_order_relaxed);
-            CONJURE_LOG_INFO(LOG_AUDIO, "audio device recovered after {} attempt(s)", state.recoveryAttempts);
-            state.recoveryAttempts = 0;
-            return;
+        begin_device_restart(state);
+        if (!state.restartInFlight.load(std::memory_order_acquire)) {
+            finish_device_restart(state);   // it ran inline, or a worker was done before this line
         }
-        if (state.recoveryAttempts < state.settings.maxRecoveryAttempts) {
-            CONJURE_LOG_DEBUG(
-              LOG_AUDIO,
-              "audio device restart {}/{} failed: {}",
-              state.recoveryAttempts,
-              state.settings.maxRecoveryAttempts,
-              restarted.get_error()
-            );
-            return;
-        }
-        CONJURE_LOG_WARN(
-          LOG_AUDIO,
-          "audio device could not be recovered after {} attempt(s) ({}); falling back to the null backend",
-          state.recoveryAttempts,
-          restarted.get_error()
-        );
-        state.backendError = restarted.get_error();
-        state.fellBackToNull.store(true, std::memory_order_relaxed);
-        state.recovering = false;
-        state.recoveryAttempts = 0;
-        adopt_null_backend(state);
     }
 
     /*-----------------------------------------------------------------------*/
@@ -1316,7 +1397,9 @@ audio_engine::audio_engine(audio_settings settings) :
 audio_engine::~audio_engine() {
     state &engine = *mState;
 
-    // Stop the device first: afterwards the callback is not running and the rings are ours.
+    // A restart that is under way holds this state: it ends here. Then stop the device: afterwards the callback
+    // is not running and the rings are ours.
+    helpers::await_device_restart(engine);
     engine.backend->stop();
 
     u32 retained = 0;
@@ -1360,12 +1443,19 @@ audio_format audio_engine::output_format() const noexcept {
 }
 
 core::result<std::vector<audio_device_info>> audio_engine::enumerate_devices() const {
+    helpers::await_device_restart(*mState);
     return mState->backend->enumerate_devices();
 }
 
 core::result<void> audio_engine::select_device(std::string_view deviceName) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "audio_engine::select_device is main-thread only");
     state &engine = *mState;
+    // A restart that is under way reads the desc and has the backend. It ends first, and its result is dropped:
+    // this call decides which device runs.
+    helpers::await_device_restart(engine);
+    engine.restartPending = false;
+    engine.restartJob.reset();
+    engine.restartError.reset();
     const std::string previous = engine.desc.deviceName;
     engine.desc.deviceName = std::string(deviceName);
     engine.backend->stop();
@@ -1406,7 +1496,9 @@ void audio_engine::update(f32 deltaSeconds) {
 
     helpers::recover_device(engine, deltaSeconds);
     helpers::flush_spill(engine);
-    engine.backend->update(deltaSeconds);
+    if (!engine.restartPending) {
+        engine.backend->update(deltaSeconds);   // a restart that is under way has the backend
+    }
     const device_state published = engine.recovering ? device_state::LOST : engine.backend->state();
     engine.deviceStateMirror.store(static_cast<u8>(published), std::memory_order_relaxed);
 
