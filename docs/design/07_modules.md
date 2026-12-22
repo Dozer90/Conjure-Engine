@@ -340,6 +340,19 @@ registration (validation precedes every attach; an attach failure is a programme
 the first failure (earlier successes stay loaded; they are valid alone). `load_all()` resolves
 everything, continues past failures, returns the first error.
 
+A host service can fail the load of the module whose code is running. `module_manager::loading()` names that module
+from its entry until its `onActivated` returned (or until the load was given up), and no module at any other time;
+`refuse_loading(reason)` fails its load. Told during the entry, the load ends as an entry failure that carries the
+reason (`ENTRY_FAILED`, nothing attached). Told from `onActivated`, where the load had succeeded, the module is taken
+out again as an unload takes one out: its `onDeactivating` runs, the consumers detach in reverse, its library closes
+(`module_binary_closing_event` first). It ends `FAILED` with the reason under the id it had, so a later `load` may try
+again, and no `module_loaded_event` is published for it. A load that had restored a reload's snapshot takes the module
+out as a reload does, with a new snapshot in `pendingSnapshot`, so the reload loses nothing (3.5). Either way none of
+the module's code runs afterwards. A module may load another one from its own code: `loading()` then names the inner
+module, and the outer one, with what it was refused for, again after it. The
+engine uses it for a module that adds an engine subsystem (`06_engine_loop.md` 2.9; amended 2026-12-23, code sweep
+F073).
+
 ### 3.4 Unload
 
 ```
@@ -381,7 +394,8 @@ sweep A14-1, A14-2). Then per module: `onDeactivating`, `module_unloading_event{
 Then forward: `load_one` (fresh shadow copy), `restore(id, snapshot)` per consumer, `onActivated`.
 `MANAGED_ONLY` skips close/open and runs only consumers with `participates_in_managed_reload()`. If a
 load in the cascade fails, that module and the rest stay `UNLOADED` with their snapshots kept in
-`pendingSnapshot`; the next successful `load_one` of that id restores them.
+`pendingSnapshot`; the next successful `load_one` of that id restores them. That holds for a load the host refuses
+from `onActivated` too (3.3).
 
 ### 3.6 ECS columns across a reload (owned by the ECS consumer)
 
@@ -719,6 +733,7 @@ class CONJURE_API module_manager {
     public:
         void add_consumer(module_consumer &consumer);       // asserts nothing LOADED; order = attach order
         void remove_consumer(module_consumer &consumer);    // asserts nothing LOADED
+        [[nodiscard]] core::result<void> add_late_consumer(module_consumer &consumer);  // joins the LOADED modules
         template <typename ServiceType>
         void provide_service(ServiceType &service);         // asserts nothing LOADED
 
@@ -740,6 +755,8 @@ class CONJURE_API module_manager {
 
         [[nodiscard]] const module_registry &registry() const noexcept;
         [[nodiscard]] const service_table &services() const noexcept;
+        [[nodiscard]] module_id loading() const noexcept;   // the module whose entry or onActivated is running (3.3)
+        void refuse_loading(std::string_view reason);       // fails the load of that module (3.3)
         [[nodiscard]] core::result<void> export_layout(
           const std::filesystem::path &outputDirectory,
           build_config targetConfig
@@ -749,6 +766,14 @@ class CONJURE_API module_manager {
 
 Members: `mDesc`, `mRegistry`, `mServices`, `std::vector<module_consumer *> mConsumers` (non-owning),
 `std::vector<pending_operation> mPending`, `std::atomic<bool> mHasPending`, `core::event_bus *mEvents`.
+
+`add_late_consumer` is for a consumer that exists only after modules have loaded, as the editor's does (the engine
+loads the project's plugins before the editor binds to it). It adds the consumer and then, for each `LOADED` module in
+load order, calls `validate` and `attach` with the registrations the module's entry made. No module is unloaded and no
+entry runs again. A module the consumer refuses stays `LOADED` for the other consumers and is never attached to this
+one; an `ERROR` names the module and the reason, and the first refusal is returned as `REGISTRATION_CONFLICT`. The
+consumer is added either way, and from then on it is a consumer like the others: it attaches after them and detaches
+before them (amended 2026-12-23, code sweep F073).
 
 ### 4.6 `module_registry.h` (read-only; thread-safe between sync points)
 

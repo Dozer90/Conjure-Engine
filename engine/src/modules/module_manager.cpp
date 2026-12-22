@@ -346,6 +346,34 @@ namespace {
         instance = std::move(created).value();
         return instance->directory();
     }
+
+    /// <summary>
+    /// Starts a load with no module named as loading and no refusal, and puts back what the manager held when the
+    /// load ends: a module may load another one from its entry or onActivated, and the outer load is still under
+    /// way after the inner one.
+    /// </summary>
+    class nested_load_scope {
+        private:
+            module_id &mLoading;                // no default: the manager's members, bound by the constructor
+            std::string &mRefusal;
+            module_id mOuterLoading = {};
+            std::string mOuterRefusal = {};
+
+        public:
+            nested_load_scope(module_id &loading, std::string &refusal) :
+                mLoading(loading),
+                mRefusal(refusal),
+                mOuterLoading(std::exchange(loading, {})),
+                mOuterRefusal(std::exchange(refusal, {})) {}
+
+            ~nested_load_scope() {
+                mLoading = mOuterLoading;
+                mRefusal = std::move(mOuterRefusal);
+            }
+
+            nested_load_scope(const nested_load_scope &) = delete;
+            nested_load_scope &operator=(const nested_load_scope &) = delete;
+    };
 }
 
 /*===========================================================================*/
@@ -405,6 +433,49 @@ void module_manager::remove_consumer(module_consumer &consumer) {
         return;
     }
     mConsumers.erase(std::remove(mConsumers.begin(), mConsumers.end(), &consumer), mConsumers.end());
+}
+
+result<void> module_manager::add_late_consumer(module_consumer &consumer) {
+    if (!check_sync_point("add_late_consumer")) {
+        return sync_point_error("add_late_consumer");
+    }
+    const bool present = std::find(mConsumers.begin(), mConsumers.end(), &consumer) != mConsumers.end();
+    CONJURE_ASSERT(!present, "add_late_consumer: consumer '{}' was already added", consumer.name());
+    if (present) {
+        return core::make_error(
+          error_code::INVALID_ARGUMENT,
+          "add_late_consumer: consumer '{}' was already added",
+          consumer.name()
+        );
+    }
+    mConsumers.push_back(&consumer);
+
+    result<void> first = {};
+    // A copy: nothing here changes the load order, but a consumer's attach() is free to read it.
+    const std::vector<module_id> loaded(mRegistry.load_order().begin(), mRegistry.load_order().end());
+    for (const module_id id : loaded) {
+        module_record *record = mRegistry.record(id);
+        if (record == nullptr || record->state != module_state::LOADED || record->context == nullptr) {
+            continue;
+        }
+        const result<void> validated = consumer.validate(id, record->registrations, mRegistry);
+        if (validated.has_value()) {
+            consumer.attach(id, *record->context, record->registrations);
+            continue;
+        }
+        error refusal = core::make_error(
+          module_error::REGISTRATION_CONFLICT,
+          "consumer '{}' refused loaded module '{}': {}; the module stays loaded without it",
+          consumer.name(),
+          record->manifest.name,
+          validated.get_error().message()
+        );
+        CONJURE_LOG_ERROR(LOG_MODULES, "{}", refusal.message());
+        if (first.has_value()) {
+            first = std::move(refusal);
+        }
+    }
+    return first;
 }
 
 
@@ -755,6 +826,23 @@ bool module_manager::any_loaded() const noexcept {
     return !mRegistry.load_order().empty();
 }
 
+module_id module_manager::loading() const noexcept {
+    return mLoading;
+}
+
+void module_manager::refuse_loading(std::string_view reason) {
+    const bool running = mRegistry.is_valid(mLoading);
+    CONJURE_ASSERT(running, "refuse_loading: no module is loading");
+    if (!running) {
+        return;
+    }
+    // load_one reads it when the module's code returns: after the entry, and after onActivated.
+    if (!mLoadRefusal.empty()) {
+        mLoadRefusal.append("; ");
+    }
+    mLoadRefusal.append(reason);
+}
+
 bool module_manager::binary_contains(module_id id, const void *address) const noexcept {
     const module_record *record = mRegistry.record(id);
     return record != nullptr && record->library.contains(address);
@@ -963,6 +1051,7 @@ result<void> module_manager::load_one(module_record &record) {
     if (record.state == module_state::LOADED) {
         return core::make_error(module_error::ALREADY_LOADED, "module '{}' is already loaded", record.manifest.name);
     }
+    const nested_load_scope outer(mLoading, mLoadRefusal);
 
     conjure_module_entry_fn entry = nullptr;
     if (record.staticDesc != nullptr) {
@@ -1011,8 +1100,13 @@ result<void> module_manager::load_one(module_record &record) {
     if (entry != nullptr) {
         module_registrar registrar(record.registrations);
         record.context->begin_entry(registrar);
+        mLoading = record.id;
         const u32 status = entry(record.context.get());
         record.context->end_entry();
+        if (!mLoadRefusal.empty()) {
+            // A host service refused the module during its entry (refuse_loading): one more reason it failed.
+            record.registrations.errors.push_back(std::exchange(mLoadRefusal, {}));
+        }
 
         if (status != static_cast<u32>(module_entry_status::OK) || !record.registrations.errors.empty()) {
             std::string reasons = {};
@@ -1031,6 +1125,7 @@ result<void> module_manager::load_one(module_record &record) {
               record.manifest.name,
               reasons
             );
+            mLoading = {};
             close_binary(record);
             fail_record(record, failure);
             return failure;
@@ -1047,6 +1142,7 @@ result<void> module_manager::load_one(module_record &record) {
               record.manifest.name,
               validated.get_error().message()
             );
+            mLoading = {};
             close_binary(record);
             fail_record(record, failure);
             return failure;
@@ -1064,7 +1160,8 @@ result<void> module_manager::load_one(module_record &record) {
     mRegistry.append_load_order(record.id);
     link_dependencies(record);
 
-    if (record.pendingSnapshot != nullptr) {
+    const bool restored = record.pendingSnapshot != nullptr;
+    if (restored) {
         for (module_consumer *consumer : mConsumers) {
             consumer->restore(record.id, *record.pendingSnapshot);
         }
@@ -1073,6 +1170,10 @@ result<void> module_manager::load_one(module_record &record) {
 
     if (record.registrations.lifecycle.onActivated != nullptr) {
         record.registrations.lifecycle.onActivated(*record.context);
+    }
+    mLoading = {};
+    if (!mLoadRefusal.empty()) {
+        return take_back_refused(record, std::exchange(mLoadRefusal, {}), restored);
     }
     CONJURE_LOG_INFO(
       LOG_MODULES,
@@ -1083,6 +1184,35 @@ result<void> module_manager::load_one(module_record &record) {
     );
     mEvents->publish(module_loaded_event{record.id});
     return {};
+}
+
+result<void> module_manager::take_back_refused(module_record &record, std::string_view reason, bool keepSnapshot) {
+    // The load had succeeded, so the module goes out as an unload takes it out: its onDeactivating answers the
+    // onActivated that ran, the consumers detach, and close_binary lets the listeners drop what points into the
+    // library. It ends FAILED with the reason, not UNLOADED, and nobody was told that it had loaded.
+    error failure = core::make_error(
+      module_error::ENTRY_FAILED,
+      "module '{}' was refused while it loaded: {}",
+      record.manifest.name,
+      reason
+    );
+    // A load that gave a reload's snapshot back takes one again, so that the consumers keep what they keep across a
+    // reload (the ECS consumer its component values): like every failed reload, it loses nothing, and the next
+    // successful load restores it.
+    std::unique_ptr<reload_context> snapshot = keepSnapshot ? std::make_unique<reload_context>() : nullptr;
+    detach_record(record, keepSnapshot, snapshot.get());
+    if (record.state == module_state::FAULTED) {
+        // A consumer kept live uses: the record says so, and the binary stays resident (detach_record).
+        CONJURE_LOG_ERROR(LOG_MODULES, "{}", failure.message());
+        return record.lastError;
+    }
+    close_binary(record);
+    unlink_dependencies(record);
+    mRegistry.remove_load_order(record.id);
+    record.pendingSnapshot = std::move(snapshot);
+    // The id stays, as after every other failed load: whoever asked for the load reads the reason under it.
+    fail_record(record, failure);
+    return failure;
 }
 
 result<void> module_manager::load_resolved(const std::vector<module_id> &order, bool stopAtFailure) {

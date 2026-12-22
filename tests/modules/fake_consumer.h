@@ -36,6 +36,7 @@ namespace conjure::modules::testing {
 
         public:
             core::result<void> validateResult = {};
+            std::string refusedModule = {};         // validate() refuses the module of this name only
             core::result<void> canDetachResult = {};
             u32 liveUses = 0;                       // reported while attached under REFUSE_IF_IN_USE
             u32 liveUsesAfterDetach = 0;            // reported after detach; non-zero faults the module
@@ -98,6 +99,14 @@ namespace conjure::modules::testing {
             ) override {
                 mRegistry = &registry;
                 record("validate", id);
+                if (!refusedModule.empty() && module_name(id) == refusedModule) {
+                    return core::make_error(
+                      module_error::REGISTRATION_CONFLICT,
+                      "consumer '{}' takes nothing of module '{}'",
+                      mTag,
+                      refusedModule
+                    );
+                }
                 return validateResult;
             }
 

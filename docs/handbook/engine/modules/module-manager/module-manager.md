@@ -53,6 +53,8 @@ class CONJURE_API module_manager
 <tr><td>private</td><td><code class="signature">mDesc</code></td><td><code class="signature"><a href="module-manager-desc.html">module_manager_desc</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEvents</code></td><td><code class="signature"><a href="../../core/event-bus/event-bus.html">core::event_bus</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mHasPending</code></td><td><code class="signature">std::atomic&lt;<span class="k">bool</span>&gt;</code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLoading</code></td><td><code class="signature"><a href="../module-types/module-id.html">module_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLoadRefusal</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Next<wbr>Load<wbr>Order</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">1</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPending</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="module-manager-pending-operation.html">pending_<wbr>operation</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRegistry</code></td><td><code class="signature"><a href="../module-registry/module-registry.html">module_registry</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -71,6 +73,13 @@ class CONJURE_API module_manager
     <a href="../module-consumer/module-consumer.html">module_consumer</a> &amp;consumer);</code></pre></div>
 
 <p>Adds a consumer; consumers attach in add order and detach in reverse. Asserts when a module is <code>LOADED</code> or the consumer was already added.</p>
+
+#### `add_late_consumer` {#function-add-late-consumer}
+
+<div class="function-declaration" id="function-add-late-consumer-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; add_late_consumer(
+    <a href="../module-consumer/module-consumer.html">module_consumer</a> &amp;consumer);</code></pre></div>
+
+<p>Adds a consumer to a manager that may have <code>LOADED</code> modules, without unloading any. For each loaded module in load order: <code>validate()</code>, then <code>attach()</code> with the registrations its entry made. A module the consumer refuses stays <code>LOADED</code> for the other consumers and is never attached to this one (one ERROR names the module and the reason); the first refusal is returned as <code>REGISTRATION_CONFLICT</code>, and the consumer is added either way. It is asked <code>can_detach()</code>, <code>detach()</code>, <code>restore()</code> and <code>live_use_count()</code> for a module it refused as for any other. Asserts, changes nothing and returns core <code>INVALID_ARGUMENT</code> when the consumer was already added. Main thread, outside a frame (asserted, and refused with core <code>INVALID_STATE</code>, as <code><a href="#function-load-1">load</a>()</code>).</p>
 
 #### `add_manifest` {#function-add-manifest}
 
@@ -138,6 +147,12 @@ class CONJURE_API module_manager
 
 <p>Resolves every registered module and loads them in order, continuing past failures. Returns the first error.</p>
 
+#### `loading` {#function-loading}
+
+<div class="function-declaration" id="function-loading-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../module-types/module-id.html">module_id</a> loading() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The module whose own code a load is running: from its entry until its onActivated returned, or until the load was given up. An invalid id at any other time. A host service reads it to tell a call made by a loading module from any other; the module&#x27;s state is <code>LOADED</code> during onActivated and not before. While a module loads another one from its own code this is the inner module, and the outer one again once that load has ended.</p>
+
 #### `pending_count` {#function-pending-count}
 
 <div class="function-declaration" id="function-pending-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-usize">usize</a> pending_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -150,6 +165,13 @@ class CONJURE_API module_manager
     ServiceType &amp;service);</code></pre></div>
 
 <p>Provides a host service to module contexts. Asserts when a module is <code>LOADED</code>.</p>
+
+#### `refuse_loading` {#function-refuse-loading}
+
+<div class="function-declaration" id="function-refuse-loading-1"><pre><code><span class="k">void</span> refuse_loading(
+    std::string_view reason);</code></pre></div>
+
+<p>Fails the load of the module <code><a href="#function-loading-1">loading</a>()</code> names, for a host service that cannot give that module what it asked for. Told during the entry, the load ends as if the entry had failed with <code>reason</code> (<code>ENTRY_FAILED</code>; nothing was attached). Told later, up to the end of onActivated, the load had succeeded, so the module is taken out again as an unload would (its onDeactivating runs, the consumers detach, its library closes) and ends <code>FAILED</code> with <code>reason</code>, never announced by <code><a href="../module-events/module-loaded-event.html">module_loaded_event</a></code>. In a reload it is taken out as a reload does it, with a new snapshot: like after any failed reload, the next successful load restores it. Either way no code of the module runs afterwards. Several reasons are joined. Asserts and does nothing when no module is loading.</p>
 
 #### `registry` {#function-registry}
 
@@ -301,6 +323,13 @@ class CONJURE_API module_manager
 
 <div class="function-declaration" id="function-reload-managed-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; reload_managed(
     <span class="k">const</span> std::vector&lt;<a href="../module-types/module-id.html">module_id</a>&gt; &amp;cascade);</code></pre></div>
+
+#### `take_back_refused` {#function-take-back-refused}
+
+<div class="function-declaration" id="function-take-back-refused-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; take_back_refused(
+    <a href="../module-manager.html">module_record</a> &amp;record,
+    std::string_view reason,
+    <span class="k">bool</span> keepSnapshot);</code></pre></div>
 
 #### `unlink_dependencies` {#function-unlink-dependencies}
 

@@ -76,6 +76,14 @@ which code and data inside it can be used, and `binary_contains(id, address)` te
 it (the engine drops the queued main-thread tasks whose code is there, issue #354). By then the consumers have
 detached and the context is gone; a handler must not load or unload modules. A managed-only reload, a static
 module, a `FAULTED` module and a manager with `keepBinariesResident` publish none.
+
+A consumer that exists only after modules have loaded joins them with `add_late_consumer`: each `LOADED` module is
+validated and attached in load order, none is unloaded, and a module the consumer refuses stays loaded without it
+(one `ERROR` names it). The editor's consumer joins this way. A host service can fail the load of the module whose
+code is running: `loading()` names it from its entry until its `onActivated` returned, and `refuse_loading(reason)`
+fails it, as an entry failure during the entry and by taking the module out again (as an unload does, or with a new
+snapshot in a reload, whose failure loses nothing) from `onActivated`; it ends `FAILED` with the reason either way.
+Both survive a load the module makes itself. The engine refuses a module's engine subsystem with it.
 A consumer still reporting live uses after
 detach puts the record in `FAULTED`: its binary stays resident, even after the manager is destroyed
 (`~module_manager` gives up its handle with `dynamic_library::leak()`, so code that outlives the manager, such as

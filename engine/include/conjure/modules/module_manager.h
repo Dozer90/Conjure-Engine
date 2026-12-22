@@ -16,6 +16,8 @@
 #include <atomic>
 #include <filesystem>
 #include <memory>
+#include <string>
+#include <string_view>
 #include <vector>
 
 // The module manager (docs/design/07_modules.md 3 and 4.5): discovers manifests, resolves
@@ -88,6 +90,8 @@ namespace conjure::modules {
             std::vector<pending_operation> mPending = {};
             std::atomic<bool> mHasPending = false;
             core::event_bus *mEvents = nullptr;
+            std::string mLoadRefusal = {};                      // what refuse_loading() was told about mLoading
+            module_id mLoading = {};                            // see loading()
             u32 mNextLoadOrder = 1;
 
         public:
@@ -111,6 +115,18 @@ namespace conjure::modules {
             /// Removes a consumer. Asserts when a module is LOADED.
             /// </summary>
             void remove_consumer(module_consumer &consumer);
+
+            /// <summary>
+            /// Adds a consumer to a manager that may have LOADED modules, without unloading any. For each loaded
+            /// module in load order: validate(), then attach() with the registrations its entry made. A module
+            /// the consumer refuses stays LOADED for the other consumers and is never attached to this one (one
+            /// ERROR names the module and the reason); the first refusal is returned as REGISTRATION_CONFLICT, and
+            /// the consumer is added either way. It is asked can_detach(), detach(), restore() and
+            /// live_use_count() for a module it refused as for any other. Asserts, changes nothing and returns
+            /// core INVALID_ARGUMENT when the consumer was already added. Main thread, outside a frame (asserted,
+            /// and refused with core INVALID_STATE, as load()).
+            /// </summary>
+            [[nodiscard]] core::result<void> add_late_consumer(module_consumer &consumer);
 
             /// <summary>
             /// Provides a host service to module contexts. Asserts when a module is LOADED.
@@ -219,6 +235,27 @@ namespace conjure::modules {
             [[nodiscard]] bool any_loaded() const noexcept;
 
             /// <summary>
+            /// The module whose own code a load is running: from its entry until its onActivated returned, or
+            /// until the load was given up. An invalid id at any other time. A host service reads it to tell a
+            /// call made by a loading module from any other; the module's state is LOADED during onActivated and
+            /// not before. While a module loads another one from its own code this is the inner module, and the
+            /// outer one again once that load has ended.
+            /// </summary>
+            [[nodiscard]] module_id loading() const noexcept;
+
+            /// <summary>
+            /// Fails the load of the module loading() names, for a host service that cannot give that module what
+            /// it asked for. Told during the entry, the load ends as if the entry had failed with 'reason'
+            /// (ENTRY_FAILED; nothing was attached). Told later, up to the end of onActivated, the load had
+            /// succeeded, so the module is taken out again as an unload would (its onDeactivating runs, the
+            /// consumers detach, its library closes) and ends FAILED with 'reason', never announced by
+            /// module_loaded_event. In a reload it is taken out as a reload does it, with a new snapshot: like after
+            /// any failed reload, the next successful load restores it. Either way no code of the module runs
+            /// afterwards. Several reasons are joined. Asserts and does nothing when no module is loading.
+            /// </summary>
+            void refuse_loading(std::string_view reason);
+
+            /// <summary>
             /// True when 'address' lies inside the shared library the module 'id' is loaded from. False for a
             /// stale id and for a module without a loaded library (one built into the program included). For a
             /// listener of module_binary_closing_event.
@@ -255,6 +292,11 @@ namespace conjure::modules {
               const static_module_desc *staticDesc
             );
             [[nodiscard]] core::result<void> load_one(module_record &record);
+            [[nodiscard]] core::result<void> take_back_refused(
+              module_record &record,
+              std::string_view reason,
+              bool keepSnapshot
+            );
             [[nodiscard]] core::result<void> load_resolved(const std::vector<module_id> &order, bool stopAtFailure);
             [[nodiscard]] core::result<void> unload_checked(module_record &record);
             [[nodiscard]] core::result<void> precheck_unload(module_record &record, unload_policy policy);

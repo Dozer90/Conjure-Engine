@@ -19,7 +19,10 @@ namespace conjure::modules {
 
     /// <summary>
     /// A module is about to detach. 'reloading' is true during a reload cascade, when the module
-    /// comes back under the same id.
+    /// comes back under the same id. Also published for a module that the host refused from its
+    /// onActivated (module_manager::refuse_loading): it is taken out as an unload takes one out, or
+    /// in a reload as a reload does ('reloading' is true again), although no module_loaded_event
+    /// announced it.
     /// </summary>
     struct module_unloading_event {
         module_id id = {};
@@ -32,7 +35,8 @@ namespace conjure::modules {
     /// tells what does. Published wherever the manager closes a library. In an unload or a full reload the
     /// order is: the module deactivates, module_unloading_event, the consumers detach, the module's context
     /// and registrations go, this event, the library closes. A load that fails after its entry ran publishes
-    /// it too, with no module_unloading_event before. Never for a module built into the program, a
+    /// it too, with no module_unloading_event before; only a load that the host refused from the module's
+    /// onActivated is taken back in the order of an unload. Never for a module built into the program, a
     /// managed-only reload, a FAULTED module (its library stays mapped) or a manager that keeps binaries
     /// resident. A handler must not load or unload modules.
     /// </summary>
@@ -49,7 +53,7 @@ namespace conjure::modules {
     };
 
     /// <summary>
-    /// A load attempt failed and applied nothing; the error is also module_registry::last_error().
+    /// A load attempt failed and left nothing applied; the error is also module_registry::last_error().
     /// </summary>
     struct module_load_failed_event {
         module_id id = {};

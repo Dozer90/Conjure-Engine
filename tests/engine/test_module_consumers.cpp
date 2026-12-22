@@ -9,6 +9,7 @@
 #include "conjure/assets/asset_type_registry.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/assets/cooked_blob.h"
+#include "conjure/core/event_bus.h"
 #include "conjure/core/jobs/dedicated_thread.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/reflect/reflect.h"
@@ -26,7 +27,9 @@
 #include "conjure/ecs/world.h"
 #include "conjure/modules/module_consumer.h"
 #include "conjure/modules/module_context.h"
+#include "conjure/modules/module_entry.h"
 #include "conjure/modules/module_error.h"
+#include "conjure/modules/module_manager.h"
 #include "conjure/modules/module_manifest.h"
 #include "conjure/modules/module_registrar.h"
 #include "conjure/modules/module_registration_set.h"
@@ -315,6 +318,24 @@ namespace {
         modules::module_registrar registrar(set);
         registrar.register_extension(ecs::describe_component<dial>());
         return set;
+    }
+
+    /// <summary>
+    /// The manager that refuses the static dial module below from its onActivated; nullptr: it activates.
+    /// </summary>
+    modules::module_manager *sDialRefusedBy = nullptr;
+
+    void dial_activated(modules::module_context &context) {
+        CONJURE_UNUSED(context);
+        if (sDialRefusedBy != nullptr) {
+            sDialRefusedBy->refuse_loading("the host refuses what it activates");
+        }
+    }
+
+    modules::module_entry_status dial_entry(modules::module_context &context) {
+        context.registrar().register_extension(ecs::describe_component<dial>());
+        context.registrar().set_lifecycle(modules::module_lifecycle{.onActivated = &dial_activated});
+        return modules::module_entry_status::OK;
     }
 
     /// <summary>
@@ -918,6 +939,49 @@ TEST_SUITE("engine/module_consumers") {
         CHECK(consumer.components_of(fixture.id)[0] == component);
         CHECK(consumer.live_use_count(fixture.id) == 1);
         consumer.detach(fixture.id, nullptr);
+    }
+
+    TEST_CASE("regression - code sweep F073 a reload the host refuses from onActivated leaves the component values "
+              "on the entities") {
+        // The descriptor and the consumer outlive the manager, whose destructor unloads the module.
+        modules::static_module_desc desc = {};
+        desc.identifier = "test.dial_module";
+        desc.manifestJson = R"({"schema": 1, "name": "test.dial_module", "version": "1.0.0", "engine": "*"})";
+        desc.entry = &modules::detail::entry_thunk<&dial_entry>;
+        consumer_fixture fixture = {};
+        ecs_module_consumer consumer(fixture.registry, fixture.world, fixture.scheduler);
+        log_capture logs = {};
+        logs.allow_errors();   // the refused reload is an ERROR line of the module manager
+        core::event_bus events = {};
+        modules::module_manager_desc managerDesc = {};
+        managerDesc.host = modules::module_host_kind::TEST;
+        managerDesc.allowSharedLibraries = false;
+        modules::module_manager manager(managerDesc, events);
+        manager.add_consumer(consumer);
+        const core::result<modules::module_id> added = manager.add_static_module(desc);
+        CONJURE_REQUIRE_OK(added);
+        sDialRefusedBy = nullptr;
+        CONJURE_REQUIRE_OK(manager.load(added.value()));
+        const ecs::component_id component = consumer.components_of(added.value()).at(0);
+        const core::result<ecs::entity> holder = fixture.world.create_entity();
+        CONJURE_REQUIRE_OK(holder);
+        const dial placed = {.speed = 5.0f, .scale = 6.0f};
+        CONJURE_REQUIRE_OK(fixture.world.add_raw(holder.value(), component, std::as_bytes(std::span(&placed, 1))));
+
+        // The game maker rebuilds the module with an onActivated the host refuses.
+        sDialRefusedBy = &manager;
+        const core::result<void> refused = manager.reload(added.value(), modules::reload_scope::FULL);
+        sDialRefusedBy = nullptr;
+        CONJURE_CHECK_ERROR(refused, modules::module_error::ENTRY_FAILED);
+        CHECK(manager.registry().state(added.value()) == modules::module_state::FAILED);
+        CHECK(fixture.world.instance_count(component) == 1);
+
+        // The repaired module loads: the entity still holds what was placed.
+        CONJURE_REQUIRE_OK(manager.load(added.value()));
+        REQUIRE(fixture.world.has_raw(holder.value(), component));
+        const dial *kept = static_cast<const dial *>(fixture.world.get_raw(holder.value(), component, false));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(kept).speed == 5.0f);
+        CHECK(kept->scale == 6.0f);
     }
 
     TEST_CASE("regression - code sweep A14-3 a reloaded module's non-trivial component runs the new binary's ops") {

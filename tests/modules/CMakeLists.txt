@@ -168,6 +168,7 @@ conjure_add_test_module(modules
         test_module_export_layout.cpp
         test_module_lifecycle_order.cpp
         test_module_manager.cpp
+        test_module_manager_loading.cpp
         test_module_manager_shared.cpp
         test_module_manager_static.cpp
         test_module_manifest.cpp
