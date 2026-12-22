@@ -79,3 +79,8 @@ conjure_add_module(bindings
     PRIVATE_DEPS
         ${CONJURE_BINDINGS_PRIVATE_DEPS}
 )
+
+# The module ABI covers the public status enum, including the table that bindings_error.h expands.
+set_property(TARGET conjure_bindings PROPERTY CONJURE_ABI_EXTRA_HEADERS
+    "${PROJECT_SOURCE_DIR}/engine/include/conjure/bindings/bindings_error.inl"
+)

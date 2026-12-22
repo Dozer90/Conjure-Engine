@@ -115,6 +115,8 @@ and keeps refusals in `last_error()` (except on a `FAULTED` module, which keeps 
   `"binary"` is a file name without `/`, `\` or `:`, and every `"managed"` / `"content"` entry stays
   inside the module root (no `..` segment, no leading separator, no drive). Unknown keys warn at the
   root and inside each dependency, with the JSON pointer of the dependency.
+- The public-header digest includes the two macro tables `native_api.inl` and `bindings_error.inl`
+  through `CONJURE_ABI_EXTRA_HEADERS`. They are included by other headers and cannot compile on their own.
 - `make_abi_signature()` is `constexpr` and reads no compiler-defined macro itself: compiler and
   standard library ids come from `platform_detect.h`; the compiler major, the runtime facts
   (`CONJURE_ABI_RUNTIME_DYNAMIC_CRT`, `_ASAN`, `_UBSAN`) and the public-header hash come from the

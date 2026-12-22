@@ -204,6 +204,27 @@ target_compile_definitions(conjure_modules_tests PRIVATE
 conjure_header_check(conjure_modules)
 add_dependencies(conjure_modules_header_check conjure_abi_identity)
 
+# Check the configured targets, since disabling a dependency can drop a module even when its own option is on.
+set(abiExcludedDirectories "")
+foreach(module IN ITEMS audio bindings engine physics renderer rhi scene scripting)
+    if(NOT TARGET conjure::${module})
+        list(APPEND abiExcludedDirectories "${module}")
+    endif()
+endforeach()
+if(NOT TARGET conjure::editor_core)
+    list(APPEND abiExcludedDirectories editor)
+elseif(NOT TARGET conjure::editor_ui)
+    list(APPEND abiExcludedDirectories editor/ui)
+endif()
+add_test(NAME modules.abi_header_list_complete
+    COMMAND "${CMAKE_COMMAND}"
+        "-DCONJURE_INCLUDE_ROOT=${PROJECT_SOURCE_DIR}/engine/include"
+        "-DCONJURE_ABI_HEADER_LIST=${PROJECT_BINARY_DIR}/generated/abi_identity/headers.txt"
+        "-DCONJURE_ABI_EXCLUDED_DIRECTORIES=${abiExcludedDirectories}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check_abi_headers.cmake"
+)
+set_tests_properties(modules.abi_header_list_complete PROPERTIES LABELS "modules;generated" TIMEOUT 30)
+
 #------------------------------------------------------------------------------
 # Export checks
 #------------------------------------------------------------------------------

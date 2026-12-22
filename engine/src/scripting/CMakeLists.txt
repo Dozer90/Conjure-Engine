@@ -92,6 +92,7 @@ conjure_add_module(scripting
     PRIVATE_DEPS
         ${CONJURE_SCRIPTING_NETHOST_DEPS}
 )
+set_property(TARGET conjure_scripting PROPERTY CONJURE_ABI_EXTRA_HEADERS "${CONJURE_SCRIPTING_TABLE}")
 
 if(MSVC)
     # The MSVC build links the nethost import library (see the note above conjure_add_module), so the
