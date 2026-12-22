@@ -150,7 +150,7 @@ void physics_world::state::sweep_pairs(bool countsSuspect) {
         const body_record *rowA = row_of_body(static_cast<u32>(key >> 32));
         const body_record *rowB = row_of_body(static_cast<u32>(key & 0xFFFFFFFFu));
         if (rowA == nullptr || rowB == nullptr) {
-            activePairs.erase(found);
+            untrack_pair(key);
             continue;
         }
         if (!reserve_transitions(1)) {
@@ -166,47 +166,110 @@ void physics_world::state::sweep_pairs(bool countsSuspect) {
         exit.kind = found->second.trigger ? contact_kind::TRIGGER_EXIT : contact_kind::EXIT;
         emit_transition(exit, key);
         eventsUnordered = true;
-        activePairs.erase(found);
+        untrack_pair(key);
     }
     pairScratch.clear();
 }
 
+void physics_world::state::track_pair(u64 key, const contact_pair_state &pairState) {
+    if (!activePairs.try_emplace(key, pairState).second) {
+        return;
+    }
+    for (const u32 body : {static_cast<u32>(key >> 32), static_cast<u32>(key & 0xFFFFFFFFu)}) {
+        body_record *row = row_of_body(body);
+        if (row != nullptr) {
+            ++row->activePairCount;
+        }
+    }
+}
+
+void physics_world::state::untrack_pair(u64 key) {
+    if (!activePairs.erase(key)) {
+        return;
+    }
+    for (const u32 body : {static_cast<u32>(key >> 32), static_cast<u32>(key & 0xFFFFFFFFu)}) {
+        body_record *row = row_of_body(body);
+        if (row != nullptr && row->activePairCount > 0) {
+            --row->activePairCount;
+        }
+    }
+}
+
 void physics_world::state::synthesise_exits(const body_record &row) {
-    const u32 bodyValue = row.bodyId.GetIndexAndSequenceNumber();
+    if (row.activePairCount == 0) {
+        return;
+    }
+    destroyed_body gone = {};
+    gone.body = row.bodyId.GetIndexAndSequenceNumber();
+    gone.layer = row.layer;
+    gone.entity = row.entity;
+    destroyedBodies.push_back(gone);
+}
+
+void physics_world::state::flush_destroyed_pairs() {
+    if (destroyedBodies.empty()) {
+        return;
+    }
+    if (activePairs.empty()) {
+        destroyedBodies.clear();
+        return;
+    }
+    std::sort(destroyedBodies.begin(), destroyedBodies.end(), [](const destroyed_body &a, const destroyed_body &b) {
+        return a.body < b.body;
+    });
+    const auto destroyed = [this](u32 body) -> const destroyed_body * {
+        const auto found = std::lower_bound(
+          destroyedBodies.begin(),
+          destroyedBodies.end(),
+          body,
+          [](const destroyed_body &entry, u32 value) { return entry.body < value; }
+        );
+        return found != destroyedBodies.end() && found->body == body ? &*found : nullptr;
+    };
     pairScratch.clear();
     for (const auto &pair : activePairs) {
         const u32 bodyA = static_cast<u32>(pair.first >> 32);
         const u32 bodyB = static_cast<u32>(pair.first & 0xFFFFFFFFu);
-        if (bodyA != bodyValue && bodyB != bodyValue) {
-            continue;
+        if (destroyed(bodyA) != nullptr || destroyed(bodyB) != nullptr) {
+            pairScratch.push_back(pair.first);
         }
-        pairScratch.push_back(pair.first);
-        const body_record *rowA = bodyA == bodyValue ? &row : row_of_body(bodyA);
-        const body_record *rowB = bodyB == bodyValue ? &row : row_of_body(bodyB);
+    }
+    // By key, so the order of the exits does not depend on the table's layout.
+    std::sort(pairScratch.begin(), pairScratch.end());
+    for (const u64 key : pairScratch) {
+        const u32 bodyA = static_cast<u32>(key >> 32);
+        const u32 bodyB = static_cast<u32>(key & 0xFFFFFFFFu);
         contact_event event = {};
-        event.kind = pair.second.trigger ? contact_kind::TRIGGER_EXIT : contact_kind::EXIT;
-        if (rowA != nullptr) {
-            event.a = rowA->entity;
-            event.layerA = rowA->layer;
+        event.kind = activePairs.find(key)->second.trigger ? contact_kind::TRIGGER_EXIT : contact_kind::EXIT;
+        if (const destroyed_body *gone = destroyed(bodyA); gone != nullptr) {
+            event.a = gone->entity;
+            event.layerA = gone->layer;
+        } else if (const body_record *row = row_of_body(bodyA); row != nullptr) {
+            event.a = row->entity;
+            event.layerA = row->layer;
         }
-        if (rowB != nullptr) {
-            event.b = rowB->entity;
-            event.layerB = rowB->layer;
+        if (const destroyed_body *gone = destroyed(bodyB); gone != nullptr) {
+            event.b = gone->entity;
+            event.layerB = gone->layer;
+        } else if (const body_record *row = row_of_body(bodyB); row != nullptr) {
+            event.b = row->entity;
+            event.layerB = row->layer;
         }
         if (pendingExits.size() >= pendingExits.capacity()) {
             ++stats.droppedContactEvents;
         } else {
             pendingExits.push_back(event);
-            pendingExitKeys.push_back(pair.first);
+            pendingExitKeys.push_back(key);
         }
-    }
-    for (const u64 key : pairScratch) {
-        activePairs.erase(key);
+        untrack_pair(key);
     }
     pairScratch.clear();
+    destroyedBodies.clear();
 }
 
 void physics_world::state::collect_events() {
+    // First of all: a record of a destroyed body's pair must find the pair gone, with its exit made.
+    flush_destroyed_pairs();
     ++contactStamp;
     stayEventIndices.clear();
     eventsUnordered = false;
@@ -308,7 +371,7 @@ void physics_world::state::collect_events() {
             if (rowA == nullptr || rowB == nullptr) {
                 // A body destroyed between steps got its synthesised exit already (3.3).
                 if (known != activePairs.end()) {
-                    activePairs.erase(known);
+                    untrack_pair(key);
                 }
                 continue;
             }
@@ -381,7 +444,7 @@ void physics_world::state::collect_events() {
                 event.impulse = trigger ? 0.0f : impulse;
                 emit_transition(event, key);
                 if (staysOn) {
-                    activePairs.try_emplace(key, entered);
+                    track_pair(key, entered);
                 } else {
                     emit_transition(exit, key);
                 }
@@ -416,7 +479,7 @@ void physics_world::state::collect_events() {
                 continue;
             }
             emit_transition(exit, key);
-            activePairs.erase(known);
+            untrack_pair(key);
         }
     }
 

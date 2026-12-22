@@ -55,6 +55,9 @@ namespace conjure::physics {
         bool hasDesiredVelocity = false;             // CHARACTER rows: a character_move waits in desiredVelocity
         bool skipGroundCarry = false;                // CHARACTER rows: moved by a teleport since its last step (below)
         bool staticSensor = false;                   // a static trigger: an active kinematic sensor in Jolt (F408)
+        // Entries of the contact pair table this row's body is part of (code sweep F416): kept by
+        // track_pair / untrack_pair, so destroying a body that touches nothing looks at no pair.
+        u32 activePairCount = 0;
         // BODY rows (L-hands-1): the linear / angular velocity a MOVE_KINEMATIC gave the body lasts one fixed
         // step, so the next push zeroes it (expire_kinematic_moves). A velocity set after the move, queued or
         // written into rigid_body, clears its flag: that velocity is the caller's, not the move's.

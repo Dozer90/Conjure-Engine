@@ -210,6 +210,15 @@ namespace conjure::physics {
         return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z) && std::isfinite(value.w);
     }
 
+    /// <summary>
+    /// What an exit event needs of a body whose row is gone (physics_world::state::destroyedBodies).
+    /// </summary>
+    struct destroyed_body {
+        u32 body = 0;   // JPH::BodyID::GetIndexAndSequenceNumber
+        u8 layer = 0;
+        ecs::entity entity = {};
+    };
+
     struct physics_world::state {
         /// <summary>
         /// Marker in rowOfEntity for an entity waiting in pendingCreate.
@@ -353,9 +362,13 @@ namespace conjure::physics {
         std::vector<u32> sortValues = {};
         std::vector<u32> sortScratchValues = {};
         std::vector<u64> pairScratch = {};
-        // synthesised at destruction, reported by the next collect (3.3)
+        // synthesised for destroyed bodies, reported by the next collect (3.3)
         std::vector<contact_event> pendingExits = {};
         std::vector<u64> pendingExitKeys = {};
+        // Bodies destroyed while they were part of contact pairs (code sweep F416). Their pairs leave the
+        // table, each with its exit, in one pass over the table for all of them (flush_destroyed_pairs)
+        // instead of one pass per body.
+        std::vector<destroyed_body> destroyedBodies = {};
 
         // Bookkeeping.
         physics_stats stats = {};
@@ -596,7 +609,27 @@ namespace conjure::physics {
         // Contacts (physics_world_contacts.cpp)
 
         void collect_events();
+
+        /// <summary>
+        /// Every insertion into the pair table and every removal from it: they keep the rows'
+        /// activePairCount (code sweep F416). A body without a row (destroyed) has no count to keep.
+        /// </summary>
+        void track_pair(u64 key, const contact_pair_state &pairState);
+        void untrack_pair(u64 key);
+
+        /// <summary>
+        /// Called for a body that is being destroyed: when it is part of contact pairs it is noted, and
+        /// flush_destroyed_pairs ends them. O(1).
+        /// </summary>
         void synthesise_exits(const body_record &row);
+
+        /// <summary>
+        /// Ends the pairs of the bodies destroyed since the last call: each leaves the table and gets its
+        /// exit in pendingExits, in order of pair key. One pass over the table however many bodies were
+        /// destroyed. Runs before anything reads the table for a step (step) and for its events
+        /// (collect_events).
+        /// </summary>
+        void flush_destroyed_pairs();
 
         /// <summary>
         /// Appends a STAY, or drops and counts it when the buffer is full.

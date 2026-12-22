@@ -1396,6 +1396,131 @@ TEST_SUITE("physics/contact_events") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("regression - code sweep F416 destroying many bodies at rest reports one EXIT for each contact") {
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = awake_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture fixture(jobs, settings);
+        const ecs::entity ground = fixture.spawn_ground();
+        const auto place_of = [](u32 index) {
+            const f32 x = static_cast<f32>(index % 20) * 1.5f - 14.0f;
+            const f32 z = static_cast<f32>(index / 20) * 1.5f - 7.0f;
+            return math::vec3(x, 0.5f, z);
+        };
+        std::array<ecs::entity, 200> boxes = {};
+        for (u32 index = 0; index < boxes.size(); ++index) {
+            boxes[index] = fixture.spawn_box(place_of(index));
+        }
+        pair_ledger ledger = {};
+        const auto run = [&](u32 steps) {
+            for (u32 step = 0; step < steps; ++step) {
+                fixture.run_step();
+                ledger.read(fixture.physics.contact_events());
+                CONJURE_CHECK_OK(fixture.physics.validate());
+            }
+        };
+        const auto exits_now = [&] {
+            return count_kind(fixture.physics.contact_events(), physics::contact_kind::EXIT);
+        };
+        run(3);
+        REQUIRE(ledger.open_count() == 200);
+
+        SUBCASE("every box in one frame") {
+            for (const ecs::entity box : boxes) {
+                CONJURE_REQUIRE_OK(fixture.world.destroy_entity(box));
+            }
+            // Before the next step too: the pairs of the destroyed bodies are still there, and known to be.
+            CONJURE_CHECK_OK(fixture.physics.validate());
+            run(1);
+            CHECK(exits_now() == 200);
+            CHECK(fixture.physics.contact_events().size() == 200);
+            for (const physics::contact_event &event : fixture.physics.contact_events()) {
+                CHECK((event.a == ground || event.b == ground));
+            }
+            CHECK(ledger.open_count() == 0);
+            run(2);
+            CHECK(fixture.physics.contact_events().empty());
+        }
+        SUBCASE("every second box and the ground") {
+            CONJURE_REQUIRE_OK(fixture.world.destroy_entity(ground));
+            for (u32 index = 0; index < boxes.size(); index += 2) {
+                CONJURE_REQUIRE_OK(fixture.world.destroy_entity(boxes[index]));
+            }
+            CONJURE_CHECK_OK(fixture.physics.validate());
+            run(1);
+            // A pair whose two bodies were destroyed ends once.
+            CHECK(exits_now() == 200);
+            CHECK(ledger.open_count() == 0);
+            run(2);
+            CHECK(fixture.physics.contact_events().empty());
+        }
+        SUBCASE("every second box, then the rest") {
+            for (u32 index = 0; index < boxes.size(); index += 2) {
+                CONJURE_REQUIRE_OK(fixture.world.destroy_entity(boxes[index]));
+            }
+            run(1);
+            CHECK(exits_now() == 100);
+            CHECK(count_kind(fixture.physics.contact_events(), physics::contact_kind::STAY) == 100);
+            CHECK(ledger.open_count() == 100);
+            for (u32 index = 1; index < boxes.size(); index += 2) {
+                CONJURE_REQUIRE_OK(fixture.world.destroy_entity(boxes[index]));
+            }
+            run(1);
+            CHECK(exits_now() == 100);
+            CHECK(ledger.open_count() == 0);
+        }
+        SUBCASE("boxes replaced in the frame they are destroyed in") {
+            std::array<ecs::entity, 50> replacements = {};
+            for (u32 index = 0; index < replacements.size(); ++index) {
+                CONJURE_REQUIRE_OK(fixture.world.destroy_entity(boxes[index]));
+                replacements[index] = fixture.spawn_box(place_of(index));
+            }
+            run(2);
+            for (u32 index = 0; index < replacements.size(); ++index) {
+                CAPTURE(index);
+                const pair_ledger::entry old = ledger.of(boxes[index]);
+                CHECK(old.exits == 1);
+                CHECK_FALSE(old.open);
+                const pair_ledger::entry replacement = ledger.of(replacements[index]);
+                CHECK(replacement.enters == 1);
+                CHECK(replacement.open);
+            }
+            CHECK(ledger.open_count() == 200);
+        }
+        SUBCASE("a body that touches nothing") {
+            const ecs::entity loner = fixture.spawn_box(math::vec3(0.0f, 20.0f, 0.0f));
+            run(2);
+            CONJURE_REQUIRE_OK(fixture.world.destroy_entity(loner));
+            run(1);
+            CHECK(exits_now() == 0);
+            CHECK(ledger.open_count() == 200);
+        }
+    }
+
+    TEST_CASE("regression - code sweep F416 bodies destroyed inside a static trigger each report TRIGGER_EXIT") {
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = awake_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture fixture(jobs, settings);
+        (void)fixture.spawn_static_trigger(math::vec3(0.0f, 0.5f, 0.0f), math::vec3(40.0f, 1.0f, 2.0f));
+        std::array<ecs::entity, 40> boxes = {};
+        for (u32 index = 0; index < boxes.size(); ++index) {
+            boxes[index] = fixture.spawn_box(math::vec3(static_cast<f32>(index) * 1.5f - 29.0f, 0.5f, 0.0f));
+        }
+        trigger_tally tally = {};
+        tally.run(fixture, 4);
+        REQUIRE(tally.enters == 40);
+        REQUIRE(tally.exits == 0);
+        for (u32 index = 0; index < 25; ++index) {
+            CONJURE_REQUIRE_OK(fixture.world.destroy_entity(boxes[index]));
+        }
+        CONJURE_CHECK_OK(fixture.physics.validate());
+        fixture.run_step();
+        CHECK(count_kind(fixture.physics.contact_events(), physics::contact_kind::TRIGGER_EXIT) == 25);
+        CHECK(fixture.physics.contact_events().size() == 25);
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
     TEST_CASE("regression - code sweep F063 a step over the contact budget allocates nothing") {
         core::jobs::job_system jobs = {};
         physics::physics_settings settings = awake_settings();

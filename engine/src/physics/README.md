@@ -185,6 +185,17 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   the component by the push (`write_local_pose`). `physics.step` reads `character_controller`, from which
   `step_characters` moves each character; bodies are stepped from what the push copied into Jolt.
   `tests/physics/test_register.cpp` pins the exact write set of the push and read set of the step.
+- **Destroyed bodies and the pair table (code sweep F416, F608).** Looking through the pair table costs
+  its whole capacity (`maxBodyPairs` slots), also when it is empty, so no body pays for it alone. Every
+  insert into the table and every erase from it goes through `track_pair` / `untrack_pair`, which keep
+  `body_record::activePairCount` for the two rows. Destroying a body that is part of no pair looks at
+  nothing. One that is part of pairs is noted in `destroyedBodies` (entity, layer, body id), and
+  `flush_destroyed_pairs` ends the pairs of all noted bodies in one pass: each leaves the table and gets
+  its EXIT / TRIGGER_EXIT in `pendingExits`, in order of pair key. The flush runs at the start of `step`
+  and of `collect_contact_events`, so nothing reads the table for a step with a destroyed body's pair in
+  it; the exits reach the same collect as before. `destroy_all_bodies` empties the table first.
+  `validate()` checks every row's count against the table, and that a pair without a row for one of its
+  bodies belongs to a noted body.
 - **The contact budget (code sweep F063).** `maxContactEventsPerStep` limits what one step reports and sizes
   the buffers of a step once: each slot's records, the merged records and the events. What is remembered
   across steps is sized by `maxBodyPairs` (`pairTableCapacity`, the one place that sets it): the pair table

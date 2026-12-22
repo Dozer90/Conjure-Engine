@@ -137,6 +137,7 @@ void physics_world::step(f32 fixedDeltaTime) {
     s.contacts.ensure_slots(s.jobSystem.contact_slot_count());
     // After a step that lost the start of a contact, the listener hands over the pairs that go on without
     // being in the table, as long as the table can take them (code sweep F063).
+    s.flush_destroyed_pairs();
     const bool tableFull = s.activePairs.size() >= s.pairTableCapacity;
     s.contactsPromoting = s.contactsUntracked && !tableFull;
     untracked_pairs untracked = untracked_pairs::AS_RECORDED;

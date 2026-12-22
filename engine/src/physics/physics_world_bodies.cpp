@@ -485,6 +485,8 @@ body_record &physics_world::state::claim_row(const JPH::BodyID &bodyId, ecs::ent
           ((static_cast<usize>(index) / ROW_BLOCK) + 1) * ROW_BLOCK
         );
         records.resize(std::max<usize>(grown, static_cast<usize>(index) + 1));
+        // One entry at most for each row between two flushes, so noting a destroyed body never allocates.
+        destroyedBodies.reserve(records.size());
     }
     body_record &row = records[index];
     CONJURE_ASSERT(row.is_free(), "physics_world: Jolt handed out the index of a live row");
@@ -720,7 +722,9 @@ void physics_world::state::destroy_body(u32 rowIndex, ecs::command_buffer *defer
     }
     if (synthesiseExits) {
         synthesise_exits(row);
-    } else {
+    } else if (row.activePairCount > 0 && !activePairs.empty()) {
+        // Its pairs end without an event. Only a body that is part of pairs pays for the look at the table
+        // (code sweep F416).
         pairScratch.clear();
         const u32 bodyValue = row.bodyId.GetIndexAndSequenceNumber();
         for (const auto &pair : activePairs) {
@@ -731,8 +735,9 @@ void physics_world::state::destroy_body(u32 rowIndex, ecs::command_buffer *defer
             }
         }
         for (const u64 key : pairScratch) {
-            activePairs.erase(key);
+            untrack_pair(key);
         }
+        pairScratch.clear();
     }
 
     JPH::BodyInterface &bodies = physicsSystem->GetBodyInterface();
@@ -769,6 +774,9 @@ void physics_world::state::destroy_body(u32 rowIndex, ecs::command_buffer *defer
 }
 
 void physics_world::state::destroy_all_bodies() {
+    // No pair outlives this, and none gets an event: emptied first, the table costs the loop nothing.
+    activePairs.clear();
+    destroyedBodies.clear();
     for (usize index = 0; index < records.size(); ++index) {
         if (!records[index].is_free()) {
             destroy_body(static_cast<u32>(index), nullptr, false);
@@ -780,7 +788,6 @@ void physics_world::state::destroy_all_bodies() {
     liveRowByEntityIndex.clear();
     pendingCreate.clear();
     pendingRebuild.clear();
-    activePairs.clear();
     contactsUntracked = false;
     contactsPromoting = false;
     contactSweepDue = false;

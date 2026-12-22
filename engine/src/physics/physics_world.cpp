@@ -131,6 +131,7 @@ physics_world::state::state(const physics_settings &requested, core::jobs::job_s
     // Every pair of the table can end with the destruction of a body, and none of those exits may be lost.
     pendingExits.reserve(pairTableCapacity);
     pendingExitKeys.reserve(pairTableCapacity);
+    destroyedBodies.reserve(initialRows);
 }
 
 physics_world::state::~state() {
@@ -449,6 +450,7 @@ void physics_world::detach() {
     mState->eventKeys.clear();
     mState->pendingExits.clear();
     mState->pendingExitKeys.clear();
+    mState->destroyedBodies.clear();
     mState->pullQuery.reset();
     mState->bodyChangeQuery.reset();
     mState->characterChangeQuery.reset();
@@ -866,11 +868,38 @@ core::result<void> physics_world::validate() const {
           std::format("{} contact pairs in a table sized for {}", s.activePairs.size(), s.pairTableCapacity)
         );
     }
+    // Each pair counts once for each of its bodies that has a row (code sweep F416). A body without a row
+    // was destroyed, and is then noted until flush_destroyed_pairs ends its pairs.
+    std::vector<u32> pairsOfRow(s.records.size(), 0);
     for (const auto &pair : s.activePairs) {
-        const u32 bodyA = static_cast<u32>(pair.first >> 32);
-        const u32 bodyB = static_cast<u32>(pair.first & 0xFFFFFFFFu);
-        if (s.row_of_body(bodyA) == nullptr || s.row_of_body(bodyB) == nullptr) {
-            return core::error(core::error_code::INVALID_STATE, "a contact pair references a free row");
+        for (const u32 body : {static_cast<u32>(pair.first >> 32), static_cast<u32>(pair.first & 0xFFFFFFFFu)}) {
+            const body_record *row = s.row_of_body(body);
+            if (row != nullptr) {
+                ++pairsOfRow[static_cast<usize>(row - s.records.data())];
+                continue;
+            }
+            const bool noted = std::any_of(
+              s.destroyedBodies.begin(),
+              s.destroyedBodies.end(),
+              [body](const destroyed_body &gone) { return gone.body == body; }
+            );
+            if (!noted) {
+                return core::error(core::error_code::INVALID_STATE, "a contact pair references a free row");
+            }
+        }
+    }
+    for (usize index = 0; index < s.records.size(); ++index) {
+        const body_record &row = s.records[index];
+        if (!row.is_free() && row.activePairCount != pairsOfRow[index]) {
+            return core::error(
+              core::error_code::INVALID_STATE,
+              std::format(
+                "row {} counts {} contact pairs but the table holds {}",
+                index,
+                row.activePairCount,
+                pairsOfRow[index]
+              )
+            );
         }
     }
     if (!s.shapes.validate()) {
