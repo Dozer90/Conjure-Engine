@@ -2270,6 +2270,161 @@ TEST_SUITE("audio/audio_engine") {
         jobs.stop();
     }
 
+    TEST_CASE("regression - code sweep F324 a streamed voice at pitch 4 does not underrun at 30 updates a second") {
+        // At pitch 4 a voice reads 6400 clip frames in every 1 / 30 s update. One 4096-frame chunk per update
+        // cannot keep up with that; a decode job that fills the ring can.
+        testing::log_capture logs = {};
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = 1;
+        CONJURE_REQUIRE_OK(jobs.start(desc));
+        {
+            audio_settings settings = testing::null_settings();
+            settings.jobs = &jobs;
+            audio_engine engine(settings);
+            play_params params = retained();
+            params.pitch = 4.0f;
+            const core::result<voice_id> voice = engine.play(streamed_clip(4.0), params);
+            CONJURE_REQUIRE_OK(voice);
+            const u32 primingFrames = step_until_primed(engine, jobs, voice.value(), 2000);
+            CAPTURE(primingFrames);
+            REQUIRE(engine.voice(voice.value())->state == voice_state::PLAYING);
+            const u64 startCursor = engine.voice(voice.value())->cursorFrames;
+
+            constexpr u32 UPDATES = 12;
+            constexpr u64 FRAMES_PER_UPDATE = 6400;   // 1600 output frames at four clip frames each
+            for (u32 update = 0; update < UPDATES; ++update) {
+                jobs.wait_idle();   // the refill the last update scheduled has landed
+                engine.update(1.0f / 30.0f);
+                engine.end_frame();
+            }
+            CHECK(engine.stats().underruns == 0);
+            CHECK(engine.voice(voice.value())->cursorFrames == startCursor + UPDATES * FRAMES_PER_UPDATE);
+            CHECK(engine.is_playing(voice.value()));
+        }
+        jobs.stop();
+    }
+
+    TEST_CASE("regression - code sweep F324 a streamed seek is decoded by the decode job, not by update") {
+        // A seek in a compressed stream decodes its way to the target, and update() did that itself. This clip
+        // refuses the seek, and the warning about it tells when the decoder was asked: while the only worker is
+        // held, it may not have been.
+        testing::log_capture logs = {};
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = 1;
+        CONJURE_REQUIRE_OK(jobs.start(desc));
+        {
+            audio_settings settings = testing::null_settings();
+            settings.jobs = &jobs;
+            audio_engine engine(settings);
+            const core::result<voice_id> voice = engine.play(truncated_streamed_clip(), retained());
+            CONJURE_REQUIRE_OK(voice);
+            const u32 primingFrames = step_until_primed(engine, jobs, voice.value(), 2000);
+            CAPTURE(primingFrames);
+            REQUIRE(engine.voice(voice.value())->state == voice_state::PLAYING);
+            jobs.wait_idle();
+
+            held_worker worker(jobs);
+            engine.seek(voice.value(), 0.9);
+            testing::step_frames(engine, 3);   // the mixer paused the voice and the ring was reset
+            CHECK(jobs.stats().queuedNow == 1);
+            CHECK_FALSE(logs.contains(core::log_level::WARN, "seek to frame 43200 failed"));
+
+            // Nor may this thread pick the seek up while it waits for another job of the frame.
+            const core::jobs::job_handle stage = jobs.schedule([]() {});
+            jobs.wait(stage);
+            CHECK(jobs.stats().queuedNow == 1);
+            CHECK_FALSE(logs.contains(core::log_level::WARN, "seek to frame 43200 failed"));
+
+            worker.release();
+            u32 frames = 0;
+            while (engine.is_playing(voice.value()) && frames < 2000) {
+                jobs.wait_idle();
+                testing::step_frames(engine, 1);
+                ++frames;
+            }
+            CHECK(frames < 2000);
+            CHECK(logs.contains(core::log_level::WARN, "seek to frame 43200 failed; continuing from frame 12000"));
+            CHECK(engine.voice(voice.value())->state == voice_state::FINISHED);
+            CHECK(engine.voice(voice.value())->cursorFrames == 12000);
+        }
+        jobs.stop();
+    }
+
+    TEST_CASE("regression - code sweep F324 a streamed voice's start offset is sought by the decode job, not by play") {
+        testing::log_capture logs = {};
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = 1;
+        CONJURE_REQUIRE_OK(jobs.start(desc));
+        {
+            audio_settings settings = testing::null_settings();
+            settings.jobs = &jobs;
+            audio_engine engine(settings);
+            held_worker worker(jobs);
+            play_params params = retained();
+            params.startSeconds = 0.9;   // past the bytes the clip has: the seek fails, and warns
+            const core::result<voice_id> voice = engine.play(truncated_streamed_clip(), params);
+            CONJURE_REQUIRE_OK(voice);
+            testing::step_frames(engine, 2);
+            CHECK(jobs.stats().queuedNow == 1);
+            CHECK_FALSE(logs.contains(core::log_level::WARN, "could not seek to its start"));
+            CHECK(engine.voice(voice.value())->state == voice_state::PRIMING);
+
+            worker.release();
+            u32 frames = 0;
+            while (engine.is_playing(voice.value()) && frames < 2000) {
+                jobs.wait_idle();
+                testing::step_frames(engine, 1);
+                ++frames;
+            }
+            CHECK(frames < 2000);
+            CHECK(logs.contains(core::log_level::WARN, "could not seek to its start"));
+            CHECK(engine.voice(voice.value())->state == voice_state::FINISHED);
+            CHECK(engine.stats().underruns == 0);
+        }
+        jobs.stop();
+    }
+
+    TEST_CASE("audio_engine - a streamed voice with a start offset starts there once its decode job has run") {
+        testing::log_capture logs = {};
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = 1;
+        CONJURE_REQUIRE_OK(jobs.start(desc));
+        {
+            audio_settings settings = testing::null_settings();
+            settings.jobs = &jobs;
+            audio_engine engine(settings);
+            held_worker worker(jobs);
+            play_params params = retained();
+            params.startSeconds = 0.25;
+            const core::result<voice_id> voice = engine.play(streamed_clip(0.5), params);
+            CONJURE_REQUIRE_OK(voice);
+            testing::step_frames(engine, 3);
+            CHECK(engine.voice(voice.value())->state == voice_state::PRIMING);
+            CHECK(engine.stats().underruns == 0);
+
+            worker.release();
+            const u32 primingFrames = step_until_primed(engine, jobs, voice.value(), 2000);
+            CAPTURE(primingFrames);
+            REQUIRE(engine.voice(voice.value())->state == voice_state::PLAYING);
+            CHECK(engine.voice(voice.value())->cursorFrames == 12000);
+            u32 frames = 0;
+            while (engine.is_playing(voice.value()) && frames < 2000) {
+                jobs.wait_idle();
+                testing::step_frames(engine, 1);
+                ++frames;
+            }
+            CHECK(frames == 15);   // 12000 frames are left, 800 a frame
+            CHECK(engine.voice(voice.value())->state == voice_state::FINISHED);
+            CHECK(engine.voice(voice.value())->cursorFrames == 24000);
+            CHECK(engine.stats().underruns == 0);
+        }
+        jobs.stop();
+    }
+
     /*-----------------------------------------------------------------------*/
     // Mixer slot reservations (code sweep F024)
 

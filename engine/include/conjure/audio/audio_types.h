@@ -19,7 +19,7 @@ namespace conjure::audio {
     inline constexpr u32 MIX_CHANNELS = 2;
     inline constexpr u32 MIX_BLOCK_FRAMES = 256;            // Ramp granularity inside the callback.
     inline constexpr u32 STREAM_RING_FRAMES = 16384;        // Per streaming voice, stereo f32 (128 KiB).
-    inline constexpr u32 STREAM_CHUNK_FRAMES = 4096;        // One decode job fills this many frames.
+    inline constexpr u32 STREAM_CHUNK_FRAMES = 4096;        // One decode step; a decode job fills the ring with them.
     inline constexpr u32 COMMAND_RING_CAPACITY = 8192;      // Commands per ring; spill beyond.
     inline constexpr u32 EVENT_RING_CAPACITY = 4096;        // Events per ring; reconciled from atomics beyond.
     inline constexpr f32 DEFAULT_RAMP_SECONDS = 0.005f;     // Gain / stop ramps (click suppression).

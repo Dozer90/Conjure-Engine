@@ -77,16 +77,23 @@ files that include `miniaudio.h`), one `.cpp` per public header.
   32 stream slots (attached to the voice before the open so a clip that fails to decode releases
   the slot again), each with a 16384-frame SPSC `stream_ring`. The open passes the clip's probed
   `frameCount`, so a Vorbis stream is not decoded once more on the main thread just to count it.
-  `decode_chunk` (4096 frames, loop-aware) runs as a `core::jobs` job when `audio_settings::jobs`
-  is set, or inline inside `update()` otherwise (the ring is then filled completely each frame, so
-  a frame of up to 16384 mix frames never underruns). Every streamed seek goes through the
-  `seek_phase` state machine in `streaming_pass()`: the ring and decoder are reset only once no
-  decode job is in flight and nothing reads the ring (the voice has no mixer slot yet, or the mixer
-  has *published* PAUSED for this occupant; the main-thread mirror alone is not enough while a
-  PAUSE is still in the command ring), then the voice re-primes and resumes. A voice without a
-  mixer slot restarts from the new decoder position (`streamStartFrame`). After the reset the
-  target becomes the decoder's `position()`, so a seek the decoder refuses (WARN) continues and
-  reports from where the decoder stands; a second seek during `WAIT_PRIME` resets the ring again.
+  The decode job (`run_decode_job`) runs through `core::jobs` when `audio_settings::jobs` is set, or
+  inline inside `update()` otherwise. It decodes chunks of 4096 frames (`decode_chunk`, loop-aware)
+  until the ring has no room for another, the stream ends or one ring length is done. It adds whole
+  chunks only, so a refill leaves at least 12288 frames (three chunks), and a frame that reads up to
+  that many clip frames does not underrun; with a job system that holds once the refill job has
+  finished (code sweep F324: one chunk per job starved any voice below 12 updates a second, and one
+  at pitch 4 below 47). A job that carries a seek is `LOW`, a plain refill `NORMAL`. Every streamed
+  seek goes through the `seek_phase` state machine in `streaming_pass()`: the ring is reset only
+  once no decode job is in flight and nothing reads the ring (the voice has no mixer slot yet, or
+  the mixer has *published* PAUSED for this occupant; the main-thread mirror alone is not enough
+  while a PAUSE is still in the command ring). The next decode job then seeks the decoder before
+  its first chunk (`WAIT_SEEK`), because a seek in a compressed stream decodes up to its target,
+  which is no work for a frame; then the voice re-primes and resumes. The start offset of `play()`
+  goes the same way, and the voice waits for it in PRIMING. A voice without a mixer slot starts
+  from the new decoder position (`streamStartFrame`). After that job the target becomes the
+  decoder's `position()`, so a seek the decoder refuses (WARN) continues and reports from where the
+  decoder stands; a second seek during `WAIT_SEEK` or `WAIT_PRIME` resets the ring again.
 - **Groups.** `group_table` keeps the tree (depth <= 8), recomputes effective gains depth-first on
   every change and reports the changed slots; `remove_group` reparents children and voices and
   retires the id (the slot gets a new generation when it is reused). Pause is hierarchical like
@@ -150,8 +157,8 @@ files that include `miniaudio.h`), one `.cpp` per public header.
 |---|---|
 | Main | every `audio_engine` call except the lock-free readers; every mutating member asserts `core::jobs::is_main_thread()`; the only writer of the `voice_mirror` seqlocks |
 | Device (miniaudio data callback) | `mixer::render` only: no allocation, lock, log, asset access or decoding; publishes a slot's generation last |
-| miniaudio notification callback | one atomic store of `device_state` |
-| Job workers | `decode_chunk` (one job per stream slot at a time, `jobInFlight` acquire/release), importer `import`, loader `load_cpu` |
+| miniaudio notification callback | at most one atomic store of `device_state` |
+| Job workers | `run_decode_job` (one job per stream slot at a time, `jobInFlight` acquire/release), `restart_device` (one at a time, `restartInFlight` acquire/release; it alone uses the backend meanwhile), importer `import`, loader `load_cpu` |
 | Any | `is_valid`, `is_playing` (atomics), `voice()` (atomics plus the seqlock snapshot), `stats()` (relaxed counters; `outputFormat` fixed at construction), `output_format()`, `pcm_buffer` reads, `compute_*` |
 
 The backend is stopped (device thread joined) before the engine's rings, slots and streams are
