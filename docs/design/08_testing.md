@@ -76,6 +76,10 @@ tests/<module>/test_<header>.cpp   one test file per public header (section 5)
 tests/modules/fixtures/         module discovery, loading and failure cases
 tests/integration/fixtures/sample_plugin/
                                 shared library registering plugin_counter and its system
+tests/integration/fixtures/posting_plugin/
+                                shared library queueing main-thread tasks as it activates and deactivates
+tests/integration/fixtures/failing_entry_plugin/
+                                shared library whose entry queues main-thread tasks, then fails
 managed/Conjure.TestScripts/    C# scripts for scripting, bindings and integration tests
 tests/{integration,downloaded}/ conjure_integration_tests (label integration), conjure_downloaded_tests (downloaded;
                                 ENGINE + LINK_ENGINE_SHARED, so no leak gate: its cases set checkMemory = false)
@@ -788,7 +792,7 @@ scenario, one case per file (so one CTest entry each).
 | `test_physics_stack.cpp` | 10 stacked boxes over a static plane, 180 frames: settled, top box y within 1 cm of analytic, sleeping bodies > 0. |
 | `test_prefab_spawn_destroy.cpp` | spawn `crate.prefab.json` 100x + destroy 100x per frame for 300 frames: entity count stable, handles invalid after destroy, zero per-frame allocations after frame 10. |
 | `test_scene_switch.cpp` | load A, additive B, unload A, reload A: A handles invalid, B intact, world empty after both unload, memory clean. |
-| `test_module_plugin.cpp` | load `sample_plugin`, entities with `plugin_counter` update 60 frames, unload: component gone, no ERROR. |
+| `test_module_plugin.cpp` | load `sample_plugin`, entities with `plugin_counter` update 60 frames, unload: component gone, no ERROR. `posting_plugin`, in a module root of its own, queues tasks on both main-thread queues as it activates and as it deactivates: unloading it in a running session drops its tasks alone, a full reload drops the closed library's tasks and runs the new library's, and a managed-only reload keeps and runs every task. `failing_entry_plugin`'s entry queues tasks and fails: they go before the library of the failed load closes, while the tasks of a plugin that stays loaded and of the host stay queued and run (amended 2026-12-23, #354). |
 | `test_determinism.cpp` | (a) same options, two runs of 300 frames of `assets/scenes/determinism.scene.json` (physics + scripting off) -> identical per-frame hash sequences; (b) threads 0, 2, 8 -> identical sequences with physics disabled; (c) physics enabled, same thread count, two runs -> identical. The scene spawns only from EXCLUSIVE / MAIN_THREAD systems and command buffers flushed in grain order, because entity id *values* reserved inside PARALLEL grains are not stable across worker counts (`01_ecs.md` 3.5; R41). |
 | `test_script_lifecycle.cpp` `[scripting]` | `LifecycleProbe` entity, 10 frames, destroy: checks `script.on_create`, `script.update_count==10`, `script.on_destroy`. "one update phase runs 10k instances": 10,000 `Mover` instances, a warm-up and one `UPDATE` phase, checking the live instances and their update count; its time is `scripting.update_10k`'s (7.1), not a gate here (amended 2026-12-22, #346). |
 | `test_hot_reload.cpp` `[scripting]` | rebuild `Conjure.TestScripts` variant B into a temp dir, trigger reload: `[Serialized]` field preserved, removed type -> component disabled with WARN. |

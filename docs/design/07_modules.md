@@ -339,7 +339,7 @@ unload(id, policy):
   lifecycle.onDeactivating(*context); publish module_unloading_event{ id, reloading = false }
   for consumer in reverse: detach(id, nullptr)          (REMOVE_INSTANCES: ecs strips owned components)
   context.reset(); registrations = {}                   (subscriptions and descriptor strings die before the binary)
-  if !desc.keepBinariesResident: library.close()
+  if !desc.keepBinariesResident: publish module_binary_closing_event{ id }; library.close()   (#354)
   generation++; state = UNLOADED; drop from load order and dependents; publish module_unloaded_event
 ```
 A `CONJURE_VERIFY` failure between `onDeactivating` and `close` puts the record in `FAULTED`: the
@@ -352,6 +352,12 @@ with an `ERROR` log (and an assert in builds that keep asserts). The binary outl
 loaders of the module's types) still runs mapped. On Windows the mapped shadow copy then stays in its instance folder
 until a later start removes it (amended 2026-12-11, code sweep A14-2, A14-3).
 
+Just before the library closes the manager publishes `module_binary_closing_event{ id }` (4.7): the last moment at which
+code and data inside it can be used, once the consumers have detached and the context and the registrations are gone.
+The engine drops there the queued main-thread tasks whose code is in the library (`06_engine_loop.md` 2.9). A `FAULTED`
+module and a manager with `keepBinariesResident` close no library and publish nothing, and neither does a static module
+or a managed-only reload (3.5) (amended 2026-12-23, #354).
+
 ### 3.5 Reload (editor)
 
 `request_reload(id, scope)` enqueues; `apply_pending()`, which `application::run_frame` calls before the next frame
@@ -361,7 +367,7 @@ instances are kept across the reload, so a veto anywhere reloads nothing; a cons
 still vetoes: the assets consumer answers `IN_USE` while an asset of one of the module's types is loaded or in
 flight (9), the ECS consumer `UNLOAD_BLOCKED` while the component registry is busy (3.6) (amended 2026-12-11, code
 sweep A14-1, A14-2). Then per module: `onDeactivating`, `module_unloading_event{ reloading = true }`,
-`detach(id, &snapshot)`, close.
+`detach(id, &snapshot)`, `module_binary_closing_event`, close (amended 2026-12-23, #354).
 Then forward: `load_one` (fresh shadow copy), `restore(id, snapshot)` per consumer, `onActivated`.
 `MANAGED_ONLY` skips close/open and runs only consumers with `participates_in_managed_reload()`. If a
 load in the cascade fails, that module and the rest stay `UNLOADED` with their snapshots kept in
@@ -503,7 +509,7 @@ actual ...; rebuild the module against this engine build", and had to be rebuilt
 | `module_service.h` | `service_id`, `make_service_id`, `CONJURE_MODULE_SERVICE`, `service_table` |
 | `module_context.h` | `module_context` |
 | `module_consumer.h` | `reload_context`, `module_consumer` |
-| `module_events.h` | `module_loaded_event`, `module_unloading_event`, `module_unloaded_event`, `module_load_failed_event` |
+| `module_events.h` | `module_loaded_event`, `module_unloading_event`, `module_binary_closing_event`, `module_unloaded_event`, `module_load_failed_event` |
 | `module_resolver.h` | `resolution_input`, `resolution_failure`, `resolution_result`, `resolve_load_order` |
 | `module_registry.h` | `module_registry` (read-only view) |
 | `module_manager.h` | `module_manager_desc`, `module_manager` |
@@ -752,6 +758,7 @@ const module_registry *registry; semantic_version engineVersion; module_feature_
 ```cpp
 struct module_loaded_event { module_id id = {}; };
 struct module_unloading_event { module_id id = {}; bool reloading = false; };
+struct module_binary_closing_event { module_id id = {}; };              // amended 2026-12-23, #354
 struct module_unloaded_event { module_id id = {}; core::string_id name = {}; };
 struct module_load_failed_event { module_id id = {}; core::error error = {}; };
 ```
@@ -759,13 +766,27 @@ struct module_load_failed_event { module_id id = {}; core::error error = {}; };
 `module_unloading_event` is published after the module's `onDeactivating` and before its binary closes. While the engine
 stops (`application::shutdown()`, and the clean-up of a failed start), the application listens for it and drops the
 queued main-thread tasks there, so what a task of that module holds is destroyed while its code is still loaded
-(`06_engine_loop.md` 3.5; amended 2026-12-22, code sweep F582). A reload in a running session keeps its tasks (#354).
+(`06_engine_loop.md` 3.5; amended 2026-12-22, code sweep F582). In a running session the tasks are dropped later, at
+`module_binary_closing_event`, and only those of the closing library (amended 2026-12-23, #354).
+
+`module_binary_closing_event` is published just before the manager closes a shared library: in an unload and in a full
+reload after `module_unloading_event`, the consumers' detach and the end of the context and the registrations, and in a
+load that fails after its entry ran, with no `module_unloading_event` before it. A managed-only reload, a static module,
+a `FAULTED` module and a manager with `keepBinariesResident` close no library and publish none. A handler must not load
+or unload modules. `[[nodiscard]] bool module_manager::binary_contains(module_id id, const void *address) const
+noexcept` tells a listener whether the module's library holds an address (false for a stale id and for a module without
+a loaded library), through `core::dynamic_library::contains`. From the start of the subsystems the application listens
+for the event and drops, from its own queue and from core's, the queued main-thread tasks whose code lives in that
+library, so a session that goes on past a plugin's unload or reload never calls into a closed library; every other task
+stays queued (`06_engine_loop.md` 2.9; amended 2026-12-23, #354).
 
 `core::dynamic_library` (`CONJURE_API`, move-only RAII over `LoadLibraryExW` / `dlopen`, `void *mHandle`,
 `std::filesystem::path mPath`): `[[nodiscard]] core::result<void> open(const std::filesystem::path &path)`
 (`RTLD_NOW | RTLD_LOCAL`), `void close() noexcept` (idempotent), `[[nodiscard]] bool is_open() const noexcept`,
 `[[nodiscard]] void *symbol(const char *name) const noexcept` (nullptr when missing),
 `[[nodiscard]] const std::filesystem::path &path() const noexcept`,
+`[[nodiscard]] bool contains(const void *address) const noexcept` (amended 2026-12-23, #354: the address
+lies in the library's image),
 `[[nodiscard]] static std::string decorate_name(std::string_view baseName)` (`lib` prefix, `.dll/.so/.dylib`).
 
 ### 4.8 Module author view (`samples/feature_test/source/feature_test_module.cpp`)

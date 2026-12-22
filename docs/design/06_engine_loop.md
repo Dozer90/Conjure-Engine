@@ -594,6 +594,21 @@ class engine_subsystem {
 on each `add_system`; the default adds nothing and succeeds. An error stops startup: it is never logged and
 skipped, so the engine never runs with part of its systems (amended 2026-12-11, code sweep F078).
 
+From the start of the subsystems the application also listens for `modules::module_binary_closing_event`
+(`07_modules.md` 4.7). When a module's shared library closes in a running session, on an unload or a full reload (a
+rebuilt plugin, the editor installing a module consumer, the plugins reloaded as a project opens) or in a load that
+fails after its entry ran, it drops unrun the queued main-thread tasks whose code lives in that library, from its own
+queue and from core's process-wide one, and keeps every other task queued in its order. It repeats until a pass finds
+none, since the destructor of a dropped task may post another, and logs the count at `DEBUG`. A task is recognised by an
+address: the function for a plain function pointer, else the type information of the callable's type, which the compiler
+emits in the binary that holds a lambda's or a functor's code (`module_manager::binary_contains`). No drain is under way
+then: the manager closes nothing inside a frame. A managed-only reload closes no library and drops nothing. Not
+recognised, and left queued: a task of engine code that holds a callback of the module, as the managed build's
+completion task does (engine code that takes a module's callback must not let it outlive the module), and, on Linux, a
+callable type the engine defines too, such as the same `std::bind` instantiation, whose type information the loader
+merges with the engine's. A plugin's task may therefore be dropped when the plugin reloads, so what it holds must be
+safe to destroy unrun (amended 2026-12-23, #354).
+
 ### 2.10 Project (`conjure/engine/project.h`)
 
 Modules are discovered by `module.json` manifests (`07_modules.md` 3.1): under each of `modules.searchPaths`,
@@ -937,8 +952,9 @@ A failed start drops the tasks too (amended 2026-12-22, code sweep F582). The fa
 same listener, because the modules step's clean-up unloads the modules that did load; `initialise()` then detaches the
 layers, drops the tasks before its collect, and stops the started subsystems and the core as above. Each drop goes on
 until both queues are empty, since what a dropped task holds may post again from its destructor. A posted task is
-therefore not sure to run, and what it holds must be safe to destroy unrun. A session that goes on while a module
-unloads (a hot reload, the plugins the editor reloads as a project opens) keeps its tasks (#354).
+therefore not sure to run, and what it holds must be safe to destroy unrun. A session that goes on while a module's
+library closes (a hot reload, the plugins the editor reloads as a project opens) drops that library's tasks alone (2.9;
+amended 2026-12-23, #354).
 
 ### 3.6 Export pipeline (`conjure/engine/export.h`, `engine/src/engine/export_pipeline.cpp`; R21)
 
@@ -1225,6 +1241,7 @@ Rules enforced or documented by the engine:
 | Startup scene missing | fatal in runtime, `WARN` + empty world in editor |
 | `post_to_main_thread` during drain | task deferred to the next frame (no re-entrancy) |
 | Main-thread task still queued at shutdown or in a failed start | destroyed without running, from both queues, while the modules are still loaded (3.5; amended 2026-12-22, code sweep F582) |
+| Main-thread task of a module whose library closes in a running session (unload, full reload, a load that fails after its entry ran) | destroyed without running, from both queues, before the library closes; every other task stays queued in its order. Not recognised and left queued: engine code holding a callback of the module, and on Linux a callable type the engine defines too (2.9; amended 2026-12-23, #354) |
 
 ---
 

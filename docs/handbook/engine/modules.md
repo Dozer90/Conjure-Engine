@@ -96,7 +96,7 @@ module is indistinguishable from an engine type at attach time.
 | `module_service.h` | `service_id`, `make_service_id`, `CONJURE_MODULE_SERVICE`, `service_table` | `test_module_service.cpp` |
 | `module_context.h` | `module_context` | `test_module_context.cpp` |
 | `module_consumer.h` | `reload_context`, `module_consumer` | `test_module_consumer.cpp` |
-| `module_events.h` | the four event structs | `test_module_events.cpp` |
+| `module_events.h` | the five event structs | `test_module_events.cpp` |
 | `module_resolver.h` | `resolution_input`, `resolution_failure`, `resolution_result`, `resolve_load_order` | `test_module_resolver.cpp` |
 | `module_registry.h` | `module_registry` | `test_module_registry.cpp` |
 | `module_manager.h` | `module_manager_desc`, `module_manager` | `test_module_manager*.cpp`, lifecycle, reload, requests, shadow copy, export |
@@ -154,19 +154,31 @@ first.
 
 `unload` pre-checks (`HAS_DEPENDENTS`, every consumer's `can_detach`) are side-effect free. Then: `onDeactivating`,
 `module_unloading_event`, detach in reverse consumer order, context and registration set destroyed (so retained
-subscriptions and descriptor strings die before the binary), the binary closed (unless `keepBinariesResident`), the
-generation incremented, `module_unloaded_event` with the old id and the name. A consumer still reporting live uses
-after `detach()` puts the record in `FAULTED`: its binary stays resident and every later operation on the id returns
-`FAULTED`. A leaked DLL beats a `dlclose` of unknown state. That error is the stored fault itself, unwrapped, and a
-refused request (`apply_one`) does not overwrite it, so `last_error(id)` keeps naming the consumer that faulted.
+subscriptions and descriptor strings die before the binary), `module_binary_closing_event`, the binary closed (unless
+`keepBinariesResident`), the generation incremented, `module_unloaded_event` with the old id and the name. A consumer
+still reporting live uses after `detach()` puts the record in `FAULTED`: its binary stays resident and every later
+operation on the id returns `FAULTED`. A leaked DLL beats a `dlclose` of unknown state. That error is the stored fault
+itself, unwrapped, and a refused request (`apply_one`) does not overwrite it, so `last_error(id)` keeps naming the
+consumer that faulted.
 
 `reload(id, FULL)` computes the cascade (the module plus its transitive loaded dependents, reverse load order),
 pre-checks every member, then per member `onDeactivating`, `module_unloading_event{ reloading = true }`, `detach(id,
-&snapshot)`, close. Forward: `load_one` (a fresh shadow copy), `restore(id, snapshot)` per consumer, `onActivated`.
-A load failing inside the cascade leaves that module `FAILED` and the rest `UNLOADED`, every snapshot kept in the
-record's `pendingSnapshot` until the next successful load restores it. `MANAGED_ONLY` skips close and open and runs
-only consumers with `participates_in_managed_reload()`, but the lifecycle callbacks bracket it exactly like a full
-reload. The id stays valid across any reload.
+&snapshot)`, `module_binary_closing_event`, close. Forward: `load_one` (a fresh shadow copy), `restore(id, snapshot)`
+per consumer, `onActivated`. A load failing inside the cascade leaves that module `FAILED` and the rest `UNLOADED`,
+every snapshot kept in the record's `pendingSnapshot` until the next successful load restores it. `MANAGED_ONLY` skips
+close and open and runs only consumers with `participates_in_managed_reload()`, but the lifecycle callbacks bracket it
+exactly like a full reload. The id stays valid across any reload.
+
+Just before a shared library closes, in an unload, a full reload or a load that fails after its entry ran, the manager
+publishes `module_binary_closing_event`: the last moment at which code and data inside the library can be used.
+`binary_contains(id, address)` tells a listener what points into it, through `core::dynamic_library::contains`. The
+engine drops there, from both main-thread queues, the queued tasks whose code is in the library, so the next frame never
+calls into a closed library; every other task stays queued. It knows a task by the function of a plain function pointer,
+or else by the type information of the callable's type, which the compiler emits beside a lambda's or a functor's code.
+Not recognised, and left queued: engine code that holds a callback of the module, and on Linux a callable type the
+engine defines too, whose type information the loader merges. A managed-only reload, a static module, a `FAULTED` module
+and `keepBinariesResident` close nothing and publish nothing. By then the consumers have detached and the context is
+gone, and a handler must not load or unload modules.
 
 ### 3.4 Shadow copies
 

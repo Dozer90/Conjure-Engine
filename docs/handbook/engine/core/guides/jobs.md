@@ -76,6 +76,7 @@ its own so it is complete on its own.
 | Run a batch of jobs and wait for all of them at once | `schedule(std::span<const std::function<void()>>)` |
 | Do something that must happen on the main thread (window, GPU, editor state) from a job | `post_to_main_thread(task)` (`conjure/core/jobs/main_thread.h`) |
 | Drop what is still queued for the main thread when your own loop ends (a tool, a test) | `clear_main_thread_queue()`: destroys the tasks without running them and returns how many |
+| Drop only some queued tasks while your loop goes on, because the code they run is about to go | `discard_main_thread_tasks(selects)`: drops the tasks `selects` returns true for, keeps the others in their order, and returns how many it dropped |
 | Check whether you are on the main thread or a worker | `is_main_thread()`, `job_system::thread_index()` |
 | Give each thread of a parallel loop its own scratch buffer | `job_system::parallel_for_slots` sized by `parallel_slot_count` |
 | Run a long-lived blocking loop (file watcher, pipe reader, audio streaming) or work that blocks for seconds (a child process, a network call) | `dedicated_thread` (`conjure/core/jobs/dedicated_thread.h`) |
@@ -344,6 +345,15 @@ opens next. A posted task is therefore not sure to run: what it captures must be
 run. The tasks are destroyed outside the queue's lock, so what a task holds may post from its destructor; a task posted
 that way is dropped too, and the call returns once it finds the queue empty.
 
+`discard_main_thread_tasks(selects)` drops only the queued tasks the predicate returns true for, without running them,
+keeps the others in their order and returns how many it dropped. It is for a loop that goes on while the code or data of
+some tasks is about to go. The engine calls it, for its own queue and this one, just before a module's shared library
+closes in a running session, and drops the tasks whose code lives in that library: a task a plugin queued may be dropped
+when the plugin is unloaded or reloaded, so here too what a task captures must be safe to destroy unrun. The predicate
+and the destructors of the dropped tasks run on the calling thread, outside the queue's lock, so the predicate may use
+the queue. It makes one pass: a task posted meanwhile, by another thread or by the destructor of a dropped task, queues
+behind the tasks that stay and is not looked at, so a caller that must catch those calls again until it returns 0.
+
 `is_main_thread()` is true on the designated main thread: the first thread that called `set_main_thread()` or
 constructed a `job_system` (the engine does this at startup), or, when neither has happened yet, the first thread
 to ask. `main_thread_id()` returns its id without claiming anything; `reset_main_thread()` forgets the designation
@@ -351,8 +361,8 @@ to ask. `main_thread_id()` returns its id without claiming anything; `reset_main
 
 > [!IMPORTANT]
 > `drain_main_thread_queue()` called off the designated main thread asserts, runs nothing and leaves the tasks queued.
-> `clear_main_thread_queue()` there likewise asserts, drops nothing and returns 0. In a standalone tool, call
-> `set_main_thread()` once at startup before draining.
+> `clear_main_thread_queue()` and `discard_main_thread_tasks()` there likewise assert, drop nothing and return 0. In
+> a standalone tool, call `set_main_thread()` once at startup before draining.
 
 > [!TIP]
 > For a *message* rather than a *task* ("asset X finished loading"), prefer `event_bus::enqueue` so the main thread
@@ -408,9 +418,9 @@ Safe from any thread, including inside jobs: `schedule`, `wait`, `wait_until`, `
 and `memory::counters` / `frame_allocator::allocate`.
 
 Main thread only: `event::emit`, `event::subscribe`, `event_bus::publish` / `subscribe` / `dispatch_queued`,
-`drain_main_thread_queue`, `clear_main_thread_queue`, window, input and GPU calls, and anything a module documents as
-main-thread. Not synchronised at all (one thread at a time, your choice which): `arena`, `pool_allocator`, `stopwatch`,
-`manual_clock`, containers.
+`drain_main_thread_queue`, `clear_main_thread_queue`, `discard_main_thread_tasks`, window, input and GPU calls, and
+anything a module documents as main-thread. Not synchronised at all (one thread at a time, your choice which):
+`arena`, `pool_allocator`, `stopwatch`, `manual_clock`, containers.
 <!-- doc-content:body:end -->
 
 ## Functions
@@ -439,7 +449,7 @@ main-thread. Not synchronised at all (one thread at a time, your choice which): 
 | `parallel_for_range(system, count, grain, body)` | Any callable `body(begin, end)` |
 | `parallel_for_each(system, span, [grain,] body)` | Any callable `body(element)` |
 | `bool is_main_thread()`, `void set_main_thread()`, `void reset_main_thread()`, `std::thread::id main_thread_id()` | Main-thread identity |
-| `void post_to_main_thread(std::function<void()>)`, `usize drain_main_thread_queue()`, `usize clear_main_thread_queue()`, `usize main_thread_queue_size()` | Main-thread queue |
+| `void post_to_main_thread(std::function<void()>)`, `usize drain_main_thread_queue()`, `usize clear_main_thread_queue()`, `usize discard_main_thread_tasks(const std::function<bool(const std::function<void()> &)> &selects)`, `usize main_thread_queue_size()` | Main-thread queue |
 | `dedicated_thread(std::string name, std::function<void(std::stop_token)> body)` | Start a named thread |
 | `void request_stop()`, `bool stop_requested() const`, `bool joinable() const`, `void join()` | Control |
 | `const std::string &name() const`, `std::thread::id get_id() const` | Identity |

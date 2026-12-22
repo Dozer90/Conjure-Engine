@@ -275,19 +275,27 @@ namespace {
 > inside descriptors (which subsystems remove on detach) or through `context.retain()` (released before the binary
 > closes). Never store a subscription or a `std::function` to module code anywhere else on the host side.
 
+Work your module queues for the main thread (`core::jobs::post_to_main_thread`, or the application's own queue) may
+never run: just before your library closes, on an unload or a reload in a running session, the engine drops the queued
+tasks whose code is in it, and shutdown drops every queued task. So what a task captures must be safe to destroy without
+the task having run. A task made of engine code that holds a callback of yours is not recognised as yours and stays
+queued: do not hand the engine such a callback. On Linux neither is a callable type the engine defines too, such as the
+same `std::bind` instantiation: queue a lambda instead.
+
 ## Module events
 
-The host publishes four events on its `core::event_bus` (`conjure/modules/module_events.h`) around every load and
+The host publishes five events on its `core::event_bus` (`conjure/modules/module_events.h`) around every load and
 unload; tools and other modules can watch them:
 
 | Event | When | Payload |
 |---|---|---|
 | `module_loaded_event` | every subsystem attached and `onActivated` ran | `id` |
 | `module_unloading_event` | about to detach | `id`, `reloading` (true inside a reload) |
+| `module_binary_closing_event` | the shared library is about to close (an unload, a full reload, or a load that failed after the entry ran); a handler must not load or unload modules | `id` |
 | `module_unloaded_event` | unloaded; the id is now stale | `id`, `name` (a `string_id`, for listeners keyed by name) |
 | `module_load_failed_event` | a load failed and applied nothing | `id`, `error` |
 
-All four are published synchronously on the main thread. A module listening to them retains its subscription
+All five are published synchronously on the main thread. A module listening to them retains its subscription
 through its context like any other.
 
 ## Handles, states and flags

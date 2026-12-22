@@ -68,7 +68,7 @@ Purpose: the engine's threading primitives, and the only area that creates `std:
 | `conjure/core/jobs/job_system.h` | `job_priority {HIGH, NORMAL, LOW}`, `job_system_desc {workerCount, maxQueuedJobs, threadNamePrefix}`, `job_system_stats`, `job_system`: `start`, `stop`, `is_running`, `worker_count`, `schedule(fn)` / `schedule(span)`, `wait`, `wait_until`, `wait_idle`, `parallel_for(count, grain, body)` / `parallel_for(count, body)`, `parallel_for_slots(count, grain, body)`, `parallel_slot_count(count, grain)`, static `current_parallel_slot()`, static `thread_index()`, `current()`, `stats()`; `JOB_HELP_DEPTH_LIMIT = 16` |
 | `conjure/core/jobs/job_handle.h` | `job_handle`: shared 64-bit completion counter, `valid`, `is_complete`, `pending`, `reset` |
 | `conjure/core/jobs/parallel_for.h` | `default_grain`, `range_count`, `parallel_for_range`, `parallel_for_each` (any callable, no `std::function` at the call site) |
-| `conjure/core/jobs/main_thread.h` | `is_main_thread`, `set_main_thread`, `reset_main_thread`, `main_thread_id`, `post_to_main_thread`, `drain_main_thread_queue`, `clear_main_thread_queue`, `main_thread_queue_size` |
+| `conjure/core/jobs/main_thread.h` | `is_main_thread`, `set_main_thread`, `reset_main_thread`, `main_thread_id`, `post_to_main_thread`, `drain_main_thread_queue`, `clear_main_thread_queue`, `discard_main_thread_tasks`, `main_thread_queue_size` |
 | `conjure/core/jobs/dedicated_thread.h` | `dedicated_thread(name, fn(std::stop_token))`: named `std::jthread`, destruction requests a stop and joins |
 | `conjure/core/jobs/jobs.h` | umbrella |
 

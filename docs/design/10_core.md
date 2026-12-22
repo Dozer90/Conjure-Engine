@@ -292,6 +292,7 @@ namespace conjure::core::jobs {
     void post_to_main_thread(std::function<void()> task); // thread-safe queue
     usize drain_main_thread_queue();                    // main thread only; runs every queued task once (tasks posted during drain run next drain); returns count
     usize clear_main_thread_queue();                    // main thread only; drops every queued task unrun, destroyed outside the lock (a task posted meanwhile goes too); returns count; the engine calls it at shutdown (code sweep F582)
+    usize discard_main_thread_tasks(const std::function<bool(const std::function<void()> &)> &selects); // main thread only; drops unrun the tasks selects chooses, keeps the others in their order; selects and the destructors run outside the lock; one pass (a task posted meanwhile is not looked at); returns count; the engine calls it before a module's library closes (#354)
     class dedicated_thread { public: dedicated_thread(std::string name, std::function<void(std::stop_token)> body); ~dedicated_thread(); /* request_stop + join */ void request_stop() noexcept; bool joinable() const noexcept; };
 }
 ```
@@ -473,6 +474,9 @@ Headers: `process.h`, `dynamic_library.h`, `image.h`.
   `dlopen(RTLD_NOW | RTLD_LOCAL)`; error message includes the OS error text), move-only RAII unload, `void *symbol(const char *name) const noexcept`,
   `template <typename Fn> Fn symbol_as(const char *name) const noexcept`, `is_loaded()`, `path()`, `static std::string decorate_name(std::string_view baseName)`
   (`conjure_foo` -> `conjure_foo.dll` / `libconjure_foo.so` / `libconjure_foo.dylib`), `static std::string_view extension()`, `static std::string_view prefix()`.
+  `[[nodiscard]] bool contains(const void *address) const noexcept`: the address lies inside the library's image (its
+  code, its data or the type information the compiler emitted there); false for nullptr, for an address of the program
+  or of another library, and when nothing is loaded (amended 2026-12-23, #354).
 - `class image` (RGBA8 only in core; the renderer has its own formats): `image()`, `image(u32 width, u32 height)`
   (zero-filled), `width()`, `height()`, `pixels() -> std::span<std::byte>` (row-major, 4 bytes per pixel), `pixel(x, y) -> rgba8 {u8 r, g, b, a}`,
   `set_pixel`, `[[nodiscard]] static result<image> load_png(std::span<const std::byte>)` (stb_image, any channel count
