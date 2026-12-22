@@ -1616,6 +1616,136 @@ TEST_SUITE("physics/contact_events") {
         CHECK(expected == actual);
     }
 
+    TEST_CASE("regression - code sweep F063 a contact that starts and ends inside one fixed step reports both events") {
+        // With several collision steps a bounce can be over before its fixed step is: the collect then holds
+        // the pair's ADDED, PERSISTED and REMOVED records at once. Each sphere starts at another height, so
+        // the bounces fall on every part of a fixed step.
+        struct shot {
+            f32 speed = 0.0f;
+            f32 clearance = 0.0f;
+            f32 stagger = 0.0f;
+            bool continuous = false;
+        };
+        const std::array<shot, 2> shots = {{{4.0f, 0.6f, 0.0041f, false}, {30.0f, 2.0f, 0.031f, true}}};
+        for (const shot &thrown : shots) {
+            for (const u32 collisionSteps : {1u, 2u, 3u, 4u}) {
+                CAPTURE(thrown.speed);
+                CAPTURE(collisionSteps);
+                core::jobs::job_system jobs = {};
+                physics::physics_settings settings = awake_settings();
+                settings.gravity = math::vec3(0.0f);
+                settings.collisionSteps = collisionSteps;
+                physics_fixture fixture(jobs, settings);
+                (void)fixture.spawn_ground();
+                std::array<ecs::entity, 40> spheres = {};
+                for (u32 index = 0; index < spheres.size(); ++index) {
+                    const f32 height = 0.5f + thrown.clearance + static_cast<f32>(index) * thrown.stagger;
+                    const f32 x = static_cast<f32>(index) * 2.0f - 39.0f;
+                    spheres[index] = fixture.create_at(math::vec3(x, height, 0.0f));
+                    physics::rigid_body body = {};
+                    body.linearDamping = 0.0f;
+                    body.linearVelocity = math::vec3(0.0f, -thrown.speed, 0.0f);
+                    if (thrown.continuous) {
+                        body.flags = body.flags | physics::rigid_body_flags::CONTINUOUS_COLLISION;
+                    }
+                    CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(spheres[index], body));
+                    CONJURE_REQUIRE_OK(fixture.world.add<physics::sphere_collider>(spheres[index]));
+                    physics::physics_material bouncy = {};
+                    bouncy.restitution = 0.5f;
+                    CONJURE_REQUIRE_OK(fixture.world.add<physics::physics_material>(spheres[index], bouncy));
+                }
+                pair_ledger ledger = {};
+                for (u32 step = 0; step < 40; ++step) {
+                    fixture.run_step();
+                    ledger.read(fixture.physics.contact_events());
+                }
+                const ecs::world &seen = fixture.world;
+                for (u32 index = 0; index < spheres.size(); ++index) {
+                    CAPTURE(index);
+                    // The sphere has bounced: it moves up, clear of the ground.
+                    const physics::rigid_body *body = seen.get<physics::rigid_body>(spheres[index]);
+                    REQUIRE(body != nullptr);
+                    REQUIRE(body->linearVelocity.y > 0.5f);
+                    REQUIRE(fixture.position_of(spheres[index]).y > 1.0f);
+                    const pair_ledger::entry pair = ledger.of(spheres[index]);
+                    CHECK(pair.enters == 1);
+                    CHECK(pair.exits == 1);
+                }
+                CHECK(fixture.physics.stats().droppedContactEvents == 0);
+            }
+        }
+    }
+
+    TEST_CASE("regression - code sweep F063 a pair that enters a full table late keeps the part it had before") {
+        // Room for four pairs and four events. A body of two parts has one part inside a trigger while the
+        // table is full, so the pair waits. Its second part enters in the step in which the table gets room:
+        // the pair is reported with two parts inside, and must not leave while one of them still is.
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = awake_settings();
+        settings.gravity = math::vec3(0.0f);
+        settings.maxContactEventsPerStep = 4;
+        settings.maxBodyPairs = 4;
+        physics_fixture fixture(jobs, settings);
+        (void)fixture.spawn_ground();
+        std::array<ecs::entity, 4> boxes = {};
+        for (u32 index = 0; index < boxes.size(); ++index) {
+            boxes[index] = fixture.spawn_box(math::vec3(static_cast<f32>(index) * 2.0f - 3.0f, 0.5f, 0.0f));
+        }
+        // The trigger spans x 28 to 32. The probe's box part is at its origin, its sphere part 3 m along x.
+        const math::vec3 zoneHalfExtents = math::vec3(2.0f, 1.0f, 1.0f);
+        const ecs::entity zone = fixture.spawn_static_trigger(math::vec3(30.0f, 5.0f, 0.0f), zoneHalfExtents);
+        const ecs::entity probe = fixture.create_at(math::vec3(31.5f, 20.0f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(probe));
+        physics::box_collider boxPart = {};
+        boxPart.halfExtents = math::vec3(0.25f);
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(probe, boxPart));
+        physics::sphere_collider spherePart = {};
+        spherePart.radius = 0.25f;
+        spherePart.offset = math::vec3(3.0f, 0.0f, 0.0f);
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::sphere_collider>(probe, spherePart));
+        const auto move_probe = [&](f32 x, f32 y) {
+            scene::local_transform *local = fixture.world.get<scene::local_transform>(probe);
+            REQUIRE(local != nullptr);
+            local->position = math::vec3(x, y, 0.0f);
+        };
+        u32 zoneEnters = 0;
+        u32 zoneExits = 0;
+        const auto run = [&](u32 steps) {
+            for (u32 step = 0; step < steps; ++step) {
+                fixture.run_step();
+                for (const physics::contact_event &event : fixture.physics.contact_events()) {
+                    if (!involves(event, zone, probe)) {
+                        continue;
+                    }
+                    zoneEnters += event.kind == physics::contact_kind::TRIGGER_ENTER ? 1u : 0u;
+                    zoneExits += event.kind == physics::contact_kind::TRIGGER_EXIT ? 1u : 0u;
+                }
+            }
+        };
+        run(3);
+        // The box part enters the zone: the table holds the four pairs of the ground, so nothing is reported.
+        move_probe(31.5f, 5.0f);
+        run(3);
+        REQUIRE(zoneEnters == 0);
+        // One box leaves the ground and the sphere part enters the zone, in one step.
+        move_to_height(fixture, boxes[0], 30.0f);
+        move_probe(28.6f, 5.0f);
+        run(1);
+        CHECK(zoneEnters == 1);
+        move_to_height(fixture, boxes[1], 30.0f);
+        run(4);
+        // Only the sphere part leaves.
+        move_probe(31.5f, 5.0f);
+        run(4);
+        CHECK(zoneEnters == 1);
+        CHECK(zoneExits == 0);
+        // The box part leaves too.
+        move_probe(31.5f, 20.0f);
+        run(4);
+        CHECK(zoneEnters == 1);
+        CHECK(zoneExits == 1);
+    }
+
     TEST_CASE("regression - code sweep F063 a full slot keeps the records that rank first in any arrival order") {
         const auto kept = [](std::span<const u32> order) {
             physics::contact_collector collector = {};

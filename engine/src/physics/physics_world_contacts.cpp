@@ -283,6 +283,9 @@ void physics_world::state::collect_events() {
     stats.droppedContactEvents += contacts.slot_drop_count();
     const u32 budgetDrops = contacts.budget_drop_count();
     const u32 transitionDrops = contacts.transition_drop_count();
+    // A pair the table does not hold began in this step, and all its ADDED and REMOVED records are here,
+    // unless an earlier step left a pair out (contactsUntracked) or this one dropped such a record.
+    const bool startsExact = !contactsUntracked && transitionDrops == 0;
     if (budgetDrops > 0) {
         stats.droppedContactEvents += budgetDrops;
         if (contactBufferWarnings.should_log()) {
@@ -405,18 +408,23 @@ void physics_world::state::collect_events() {
                 entered.trigger = trigger;
                 entered.liveStamp = contactStamp;
                 bool staysOn = false;
-                if (persisted == 0) {
-                    // Every record of the pair is here unless this step dropped one: the count starts exact.
+                if (startsExact && added > 0) {
+                    // The contact began in this step and every record of it is here: the count starts exact.
+                    // With several collision steps that includes PERSISTED records, and a contact that is
+                    // over already (a bounce inside the fixed step), which gets both its events below.
                     const u32 after = added > removed ? added - removed : 0;
                     staysOn = after > 0;
                     entered.subShapePairs = static_cast<u16>(std::min<u32>(after, 0xFFFFu));
                 } else {
-                    // The pair goes on although the table does not hold it: its ADDED record was dropped, or
-                    // its ENTER found no room. It enters now. How many sub-shape contacts it has is unknown.
+                    // The pair may have touched before this step without being in the table (its ADDED record
+                    // was dropped, or its ENTER found no room), or a record of this step is missing. How many
+                    // sub-shape contacts it has is unknown, so Jolt says whether it goes on.
                     staysOn = contact_is_live(bodyA, bodyB, true);
                     entered.subShapePairs = 1;
                     entered.approximate = true;
-                    if (!staysOn) {
+                    if (!staysOn && added == 0) {
+                        // Over, and nothing of it began in this step: its start was lost for good. Also a
+                        // contact only continuous collision finds, which Jolt keeps no body pair for.
                         continue;
                     }
                 }
