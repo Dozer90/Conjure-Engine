@@ -416,6 +416,15 @@ renderer runs, its `render_frame` verdict is replaced for the next `frames` fram
   unload or reload and before it shuts the engine down, so only a snapshot other code keeps across a detach is exposed
   (the undo history holds JSON inverses, no archive). And a load job between its registry read scope and its completion
   escapes the drain (LATER items).
+- A supplied type without code (code sweep F008). A trivially copyable component points at nothing in its module's
+  binary, so `ecs_module_consumer` leaves it usable when the module detaches: the registry keeps the starting values
+  (the member initialisers) and the field description that binary gave it. The next attach of a record of that name
+  takes the type over with `rebind_ops`, so a module rebuilt with other initialisers starts new components from the new
+  values after its reload; components that exist keep theirs. When the registry is busy the take-over waits for the
+  next reload, with a `WARN`. A member that was renamed, moved or retyped needs an engine restart: the process-wide
+  reflection registry keeps the first description of a name, the rebuilt module's record arrives without one, and it
+  is accepted neither as a take-over nor as a registration. Until the restart the component keeps its old description
+  and values and is not that module's, and the `WARN` says that a reload will not change it.
 - Extraction is serial on the main thread (R8 v1: job-parallel preparation lives inside the renderer).
 - `frame_memory` warns about overflow once per `OVERFLOW_WARNING_INTERVAL` (60) resets rather than once per
   wall-clock second, so the rule holds under a manual clock.

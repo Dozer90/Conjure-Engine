@@ -360,16 +360,20 @@ reused, so a stale id can never alias another type and every world on the same r
   components that exist keep the values they have. The engine's module consumer
   (`engine/src/engine/module_consumers/ecs_module_consumer`) calls it for a type whose supplier has
   closed, also for a type without code, which stays usable meanwhile: a module rebuilt with other
-  initialisers or renamed members applies them at its reload, and a module loaded after an unload brings
-  its own. A name that is registered again while its supplier is loaded (by a second module, or by a
+  initialisers applies them at its reload, and a module loaded after an unload brings its own. A member
+  that was renamed, moved or retyped needs an engine restart (the last limit below). A name that is registered again while its supplier is loaded (by a second module, or by a
   module after the engine) keeps the values it has, like its code, and when the second registration
   brings other ones a `WARN` names the component (an empty image equals an all-zero one;
   runtime-described types go through the same check). Limits: a scene or prefab archive that was decoded
   before the reload keeps the old values for the members its file left out, until the asset is loaded
   again. And the process-wide reflection registry (`core::reflect::registry()`) keeps the first
   description of a name, so `type_info_of<T>()` in a rebuilt binary returns the old one when only
-  initialisers changed (its `defaultValueJson` is then stale) and fails when a member was renamed or
-  moved; the record then arrives without a description. The record is part of the module ABI: the header
+  initialisers changed (its `defaultValueJson` is then stale) and fails when a member was renamed,
+  moved or retyped. The record then arrives without a description, and the registry accepts it neither as a
+  take-over nor as a registration: until the engine restarts, the component keeps the description and the
+  starting values of the first build, the rebuilt module does not own it (`components_of` leaves it out,
+  and unloading the module leaves its instances), and reloading the module again ends the same way. The
+  consumer's `WARN` says so. The record is part of the module ABI: the header
   hash in `conjure/modules/abi_identity.h` covers this header, so a module built against an earlier
   record is refused with `ABI_MISMATCH` on `headerHash` before its entry runs.
 - **Module code (code sweep A14-3).** A type registered from a module record keeps its id across the module's

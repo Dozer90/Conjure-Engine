@@ -310,8 +310,10 @@ void physics_world::state::collect_events() {
     if (count > 0) {
         // Two stable passes: by sub-shape pair first, then by body pair, so the run of a body pair has the
         // same inner order whatever thread recorded which callback. Two records of one sub-shape pair are
-        // the exception (an ordinary and a continuous contact in one step): they keep the order they were
-        // recorded in.
+        // the exception: an ordinary and a continuous contact in one step, or one record for each collision
+        // step when a fixed step has several. They keep the order they were recorded in, so the point and
+        // normal of a STAY, and with three or more collision steps those of an ENTER, depend on the threads
+        // (#349).
         sortKeys.resize(count);
         sortValues.resize(count);
         sortScratchKeys.resize(count);

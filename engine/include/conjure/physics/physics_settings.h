@@ -46,8 +46,9 @@ namespace conjure::physics {
         // an EXIT that still finds no room waits for a later step. While it waits, a contact can go unreported:
         // one that ends, or whose body is destroyed, before its ENTER was reported gets no event at all, and a
         // pair that parts and touches again before its EXIT was reported counts as one contact. A late ENTER
-        // has impulse 0. physics_stats::droppedContactEvents counts what a step left out. Each of the
-        // worker_count() + 1 slot buffers can hold this many raw records.
+        // has impulse 0, or only that of a part that touched in the step it is reported in.
+        // physics_stats::droppedContactEvents counts what a step left out. Each of the worker_count() + 1 slot
+        // buffers can hold this many raw records.
         u32 maxContactEventsPerStep = 16384;
         u32 maxQueuedCommands = 8192;           // P9 command queue
         u32 maxCharacters = 256;                // at least 1

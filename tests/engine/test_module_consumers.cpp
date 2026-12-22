@@ -100,10 +100,22 @@ namespace {
         f32 pace = 3.0f;
         f32 scale = 4.0f;
     };
+
+    /// <summary>
+    /// The dial as a rebuilt module really presents it: another type described under the same reflected name,
+    /// with its first member renamed. The process-wide reflection registry keeps the first description of a
+    /// name, so describe_component gives this one a record without a description (renamed_dial_set).
+    /// </summary>
+    struct dial_renamed {
+        f32 pace = 7.0f;
+        f32 scale = 8.0f;
+    };
 }
 
 CONJURE_REFLECT_STRUCT(dial, "test.module.dial", CONJURE_FIELD(speed), CONJURE_FIELD(scale));
 CONJURE_COMPONENT(dial, "test.module.dial");
+CONJURE_REFLECT_STRUCT(dial_renamed, "test.module.dial", CONJURE_FIELD(pace), CONJURE_FIELD(scale));
+CONJURE_COMPONENT(dial_renamed, "test.module.dial");
 CONJURE_COMPONENT(spinner, "test.module.spinner");
 CONJURE_REFLECT_STRUCT(module_label, "test.module.label", CONJURE_FIELD(text));
 CONJURE_COMPONENT(module_label, "test.module.label");
@@ -325,6 +337,17 @@ namespace {
         modules::module_registration_set set = {};
         modules::module_registrar registrar(set);
         registrar.register_extension(record);
+        return set;
+    }
+
+    /// <summary>
+    /// The dial as describe_component gives it in a module rebuilt with a renamed member. Call it after
+    /// dial_set(): the first description of the name is the one the reflection registry keeps.
+    /// </summary>
+    [[nodiscard]] modules::module_registration_set renamed_dial_set() {
+        modules::module_registration_set set = {};
+        modules::module_registrar registrar(set);
+        registrar.register_extension(ecs::describe_component<dial_renamed>());
         return set;
     }
 
@@ -1135,6 +1158,48 @@ TEST_SUITE("engine/module_consumers") {
         CHECK(new_dial(fixture, component) == std::array<f32, 2>{3.0f, 4.0f});
         CHECK(first_member(fixture, component) == "pace");
         consumer.detach(fixture.id, nullptr);
+    }
+
+    TEST_CASE("ecs_module_consumer - a module rebuilt with a renamed member keeps its old component until a restart") {
+        // What a real rebuilt module does, which rebuilt_dial_set() does not: its describe_component finds the
+        // name taken by the first build's description, so its record has none. This pins what happens today.
+        // The component stays as the first build made it, the module does not get it, and a second reload
+        // ends the same way: only a restart of the engine empties the reflection registry.
+        consumer_fixture fixture = {};
+        fixture.set = dial_set();
+        ecs_module_consumer consumer(fixture.registry, fixture.world, fixture.scheduler);
+        CONJURE_REQUIRE_OK(consumer.validate(fixture.id, fixture.set, fixture.moduleRegistry));
+        consumer.attach(fixture.id, *fixture.context, fixture.set);
+        const ecs::component_id component = consumer.components_of(fixture.id).at(0);
+        const core::result<ecs::entity> kept = fixture.world.create_entity();
+        CONJURE_REQUIRE_OK(kept);
+        CONJURE_REQUIRE_OK(fixture.world.add_raw(kept.value(), component));
+        const u32 before = fixture.world.instance_count(component);
+
+        log_capture logs = {};
+        logs.allow_errors();
+        for (u32 reload = 0; reload < 2; ++reload) {
+            CAPTURE(reload);
+            modules::reload_context snapshot = {};
+            consumer.detach(fixture.id, &snapshot);
+            fixture.set = renamed_dial_set();
+            REQUIRE(modules::extensions_of<ecs::component_type_desc>(fixture.set).size() == 1);
+            CHECK(modules::extensions_of<ecs::component_type_desc>(fixture.set)[0]->reflection == nullptr);
+            CONJURE_REQUIRE_OK(consumer.validate(fixture.id, fixture.set, fixture.moduleRegistry));
+            consumer.attach(fixture.id, *fixture.context, fixture.set);
+            consumer.restore(fixture.id, snapshot);
+
+            CHECK(consumer.components_of(fixture.id).empty());
+            CHECK(new_dial(fixture, component) == std::array<f32, 2>{1.0f, 2.0f});
+            CHECK(first_member(fixture, component) == "speed");
+        }
+        // The advice fits the cause: a reload is offered only when the registry was busy.
+        CHECK(logs.contains(core::log_level::WARN, "restart the engine"));
+        CHECK_FALSE(logs.contains("reload the module to apply"));
+        CHECK(logs.count(core::log_level::ERR) > 0);
+        // The module does not own the type, so its unload leaves the instances.
+        consumer.detach(fixture.id, nullptr);
+        CHECK(fixture.world.instance_count(component) == before + 2);
     }
 
     TEST_CASE("ecs_module_consumer - an engine component a module registers too keeps the engine's values") {

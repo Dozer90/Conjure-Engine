@@ -42,10 +42,6 @@ namespace {
     }
 
     /// <summary>
-    /// Chunks of the archetypes the pull visits in parallel: those holding rigid_body, interpolated_transform
-    /// and local_transform without a scene::parent (parented rows are written by the serial tail).
-    /// </summary>
-    /// <summary>
     /// Where a small probe sphere is put, from the body's centre, and how many bodies it finds ahead of an
     /// edit and in the step that follows it.
     /// </summary>
@@ -84,6 +80,10 @@ namespace {
         CONJURE_CHECK_OK(fixture.physics.validate());
     }
 
+    /// <summary>
+    /// Chunks of the archetypes the pull visits in parallel: those holding rigid_body, interpolated_transform
+    /// and local_transform without a scene::parent (parented rows are written by the serial tail).
+    /// </summary>
     [[nodiscard]] u32 parallel_pull_chunk_count(physics_fixture &fixture) {
         const ecs::component_id body = fixture.registry.id_of<physics::rigid_body>();
         const ecs::component_id interpolated = fixture.registry.id_of<scene::interpolated_transform>();

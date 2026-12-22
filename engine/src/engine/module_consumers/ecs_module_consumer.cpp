@@ -5,6 +5,7 @@
 #include "conjure/core/containers/small_vector.h"
 #include "conjure/core/log.h"
 #include "conjure/ecs/component_type_desc.h"
+#include "conjure/ecs/ecs_error.h"
 #include "conjure/ecs/system.h"
 #include "conjure/ecs/system_phase.h"
 #include "conjure/modules/module_context.h"
@@ -281,16 +282,33 @@ void ecs_module_consumer::attach(
                 );
                 continue;
             }
-            // A type without code stays usable as it is. The module registers it below and supplies it from
-            // now on, so its next reload tries again.
-            CONJURE_LOG_WARN(
-              LOG_ENGINE,
-              "ecs module consumer: module '{}': component '{}' keeps the starting values and the field "
-              "description it had before this module loaded; reload the module to apply its own: {}",
-              module,
-              desc->name,
-              rebound.get_error().to_string()
-            );
+            // A type without code stays usable as it is.
+            if (rebound.get_error().is(ecs::ecs_error::REGISTRY_BUSY)) {
+                // A matter of timing: the module registers the type below and supplies it from now on, so its
+                // next reload tries again.
+                CONJURE_LOG_WARN(
+                  LOG_ENGINE,
+                  "ecs module consumer: module '{}': component '{}' keeps the starting values and the field "
+                  "description it had before this module loaded; reload the module to apply its own: {}",
+                  module,
+                  desc->name,
+                  rebound.get_error().to_string()
+                );
+            } else {
+                // The record itself is refused, and it would be again: a member that was renamed, moved or
+                // retyped gives a record without a description, because the process-wide reflection registry
+                // keeps the first description of a name until the engine restarts. The registration below is
+                // refused for the same reason, so the module does not get the type.
+                CONJURE_LOG_WARN(
+                  LOG_ENGINE,
+                  "ecs module consumer: module '{}': component '{}' keeps the starting values and the field "
+                  "description it had before this module loaded, and reloading the module will not change that; "
+                  "restart the engine to apply the module's own: {}",
+                  module,
+                  desc->name,
+                  rebound.get_error().to_string()
+                );
+            }
         }
         core::result<ecs::component_id> registered = mRegistry->register_described(*desc);
         if (!registered.has_value()) {

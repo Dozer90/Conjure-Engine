@@ -862,6 +862,7 @@ TEST_SUITE("physics/collision_mesh_asset") {
         core::jobs::job_system jobs = {};
         const loaded_mesh small(box_mesh(math::vec3(0.5f)));
         const loaded_mesh large(box_mesh(math::vec3(2.0f)), core::uuid(0x5EEDu, 0x9u));
+        const loaded_mesh lengthwise(box_mesh(math::vec3(0.25f, 0.25f, 1.5f)), core::uuid(0x5EEDu, 0xAu));
         physics::physics_settings settings = test_settings();
         settings.gravity = math::vec3(0.0f);
         physics_fixture fixture(jobs, settings);
@@ -893,6 +894,29 @@ TEST_SUITE("physics/collision_mesh_asset") {
             edited->convexRadius = 0.2f;
             fixture.run_step();
             CHECK(fixture.physics.overlap_sphere(inCorner, 0.01f, out) == 0);
+        }
+        SUBCASE("the rotation") {
+            // A hull that is long along z, turned a quarter about y: its far end lies on the x axis afterwards.
+            edited->mesh = lengthwise.ref();
+            fixture.run_step();
+            const math::vec3 alongZ = math::vec3(0.0f, 5.0f, 1.3f);
+            const math::vec3 alongX = math::vec3(1.3f, 5.0f, 0.0f);
+            REQUIRE(fixture.physics.overlap_sphere(alongZ, 0.05f, out) == 1);
+            REQUIRE(fixture.physics.overlap_sphere(alongX, 0.05f, out) == 0);
+            edited = fixture.world.get<physics::convex_collider>(prop);
+            REQUIRE(edited != nullptr);
+            edited->rotation = math::quat(0.70710678f, 0.0f, 0.70710678f, 0.0f);
+            fixture.run_step();
+            CHECK(fixture.physics.overlap_sphere(alongZ, 0.05f, out) == 0);
+            CHECK(fixture.physics.overlap_sphere(alongX, 0.05f, out) == 1);
+        }
+        SUBCASE("the trigger flag") {
+            // A query leaves triggers out unless it asks for them.
+            const math::vec3 centre = math::vec3(0.0f, 5.0f, 0.0f);
+            REQUIRE(fixture.physics.overlap_sphere(centre, 0.05f, out) == 1);
+            edited->isTrigger = true;
+            fixture.run_step();
+            CHECK(fixture.physics.overlap_sphere(centre, 0.05f, out) == 0);
         }
         CHECK(fixture.physics.has_body(prop));
         CHECK(fixture.physics.body_count() == 1);

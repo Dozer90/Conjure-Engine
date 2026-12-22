@@ -2118,6 +2118,63 @@ TEST_SUITE("physics/contact_events") {
         }
     }
 
+    TEST_CASE("regression - code sweep F063 bounces over the budget leave no pair open with several collision steps") {
+        // The bouncing spheres again, with room for 8 events a step. About sixteen bounces fall in one fixed
+        // step, so the repair runs, and with several collision steps a bounce is over in the step that holds
+        // its live records. Two rules are on trial. The repair asks Jolt whether such a pair goes on instead
+        // of believing its live record, or the pair stays open for ever. And a contact that began in a step
+        // that lost records and is over already still gets both its events, or the step reports next to none.
+        for (const u32 collisionSteps : {2u, 3u, 4u}) {
+            CAPTURE(collisionSteps);
+            core::jobs::job_system jobs = {};
+            physics::physics_settings settings = awake_settings();
+            settings.gravity = math::vec3(0.0f);
+            settings.maxContactEventsPerStep = 8;
+            settings.collisionSteps = collisionSteps;
+            physics_fixture fixture(jobs, settings);
+            (void)fixture.spawn_ground();
+            std::array<ecs::entity, 40> spheres = {};
+            for (u32 index = 0; index < spheres.size(); ++index) {
+                const f32 height = 1.1f + static_cast<f32>(index) * 0.0041f;
+                const f32 x = static_cast<f32>(index) * 2.0f - 39.0f;
+                spheres[index] = fixture.create_at(math::vec3(x, height, 0.0f));
+                physics::rigid_body body = {};
+                body.linearDamping = 0.0f;
+                body.linearVelocity = math::vec3(0.0f, -4.0f, 0.0f);
+                CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(spheres[index], body));
+                CONJURE_REQUIRE_OK(fixture.world.add<physics::sphere_collider>(spheres[index]));
+                physics::physics_material bouncy = {};
+                bouncy.restitution = 0.5f;
+                CONJURE_REQUIRE_OK(fixture.world.add<physics::physics_material>(spheres[index], bouncy));
+            }
+            pair_ledger ledger = {};
+            for (u32 step = 0; step < 40; ++step) {
+                fixture.run_step();
+                CHECK(fixture.physics.contact_events().size() <= 8);
+                ledger.read(fixture.physics.contact_events());
+            }
+            const ecs::world &seen = fixture.world;
+            u32 reported = 0;
+            for (u32 index = 0; index < spheres.size(); ++index) {
+                CAPTURE(index);
+                // Every sphere has bounced and is in the air: no contact goes on.
+                const physics::rigid_body *body = seen.get<physics::rigid_body>(spheres[index]);
+                REQUIRE(body != nullptr);
+                REQUIRE(body->linearVelocity.y > 0.5f);
+                REQUIRE(fixture.position_of(spheres[index]).y > 1.0f);
+                const pair_ledger::entry pair = ledger.of(spheres[index]);
+                CHECK_FALSE(pair.open);
+                CHECK(pair.enters == pair.exits);
+                CHECK(pair.enters <= 1);
+                reported += pair.enters;
+            }
+            // A step has room for four whole bounces, and the first one that overflows reports that many. With
+            // the second rule broken the runs report one bounce or none.
+            CHECK(reported >= 2);
+            CONJURE_CHECK_OK(fixture.physics.validate());
+        }
+    }
+
     TEST_CASE("regression - code sweep F063 a full slot keeps the records that rank first in any arrival order") {
         const auto kept = [](std::span<const u32> order) {
             physics::contact_collector collector = {};

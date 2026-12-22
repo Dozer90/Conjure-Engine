@@ -53,14 +53,18 @@
 // and its columns stay in place across a reload, so its code is not taken out. Detach still hands it to another
 // loaded module that registered it; with none, the consumer remembers it as waiting for a supplier (mOrphaned).
 // The next attach of a record of that name takes it over through rebind_ops, as for a type with code: a module
-// rebuilt with other initialisers or renamed members starts new components from the new values and is described
-// by the new names after its reload, with no engine restart. A type the engine registered itself is never
-// supplied by a module and never taken over. When the registry refuses the take-over (it is busy), the type
-// keeps what it has, with a WARN, until the next reload. rebind_ops and detach_ops run only at a quiescent point,
-// so the engine holds the registry (component_registry::hold_for_redefinition) across every module request it
-// applies (application::run_frame) and across the unload at shutdown: an off-thread reader that starts between
-// can_detach and those steps waits instead of making them fail. A caller that drives the module_manager directly
-// (tests, tools) gets can_detach's snapshot check only.
+// rebuilt with other initialisers starts new components from the new values after its reload, with no engine
+// restart. A member that was renamed, moved or retyped does need one: the process-wide reflection registry keeps
+// the first description of a name, so the rebuilt module's record arrives without a description and is accepted
+// neither as a take-over nor as a registration. Until the restart the component keeps its old description and
+// values and is not this module's (components_of leaves it out), and a WARN says that a reload will not help.
+// A type the engine registered itself is never supplied by a module and never taken over. When the registry
+// refuses the take-over because it is busy, the type keeps what it has, with a WARN, until the next reload.
+// rebind_ops and detach_ops run only at a quiescent point, so the engine holds the registry
+// (component_registry::hold_for_redefinition) across every module request it applies (application::run_frame) and
+// across the unload at shutdown: an off-thread reader that starts between can_detach and those steps waits
+// instead of making them fail. A caller that drives the module_manager directly (tests, tools) gets can_detach's
+// snapshot check only.
 //
 // Decoded archives (before-U0 review W1 S3): an entity_archive decoded from a scene or prefab asset holds values
 // the supplying binary's code made, and a member that carries a code pointer into that binary (a std::function, a

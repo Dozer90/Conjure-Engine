@@ -23,8 +23,9 @@
 // and an ENTER that was reported gets its EXIT. What a short budget costs is whole contacts. One that ends,
 // or whose body is destroyed, before its late ENTER was reported gets neither event. A pair that parts and
 // touches again before its late EXIT was reported counts as one contact, without the EXIT and the second
-// ENTER. And an ENTER reported late has impulse 0, because the estimate is made in the step the contact
-// starts. physics_stats::droppedContactEvents counts what the budget kept out of a step.
+// ENTER. And an ENTER reported late has impulse 0, or only that of a part that touched in the step it is
+// reported in, because the estimate is made in the step a contact starts.
+// physics_stats::droppedContactEvents counts what the budget kept out of a step.
 //
 // Sleep (code sweep F408). A solid contact is reported only while one of its two bodies is awake: when the
 // last awake one falls asleep (a box on static ground, a stack come to rest) the pair reports EXIT, and ENTER
@@ -59,7 +60,8 @@ namespace conjure::physics {
         ecs::entity b = {};
         math::vec3 point = math::vec3(0.0f);              // world space, first manifold point (zero for exits)
         math::vec3 normal = math::vec3(0.0f);             // world space, points from a towards b (zero for exits)
-        // kg*m/s, estimated on ENTER when enabled; else 0, and 0 on an ENTER that the budget made late
+        // kg*m/s, estimated on ENTER when enabled; else 0. An ENTER that the budget made late has 0, or only
+        // the impulse of a part that touched in the step it is reported in
         f32 impulse = 0.0f;
         contact_kind kind = contact_kind::ENTER;
         u8 contactCount = 0;                              // manifold points summed over sub-shapes

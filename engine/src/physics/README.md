@@ -105,8 +105,11 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   DYNAMIC body is all that is left. `apply_rebuilds` destroys the body, its contacts end with `EXIT`, and
   the entity is parked, so it does not go on colliding with the shape of colliders it no longer has. Only a
   shape Jolt refused (`shape_build_result::refused`) leaves the body with the shape it has, with the
-  `WARN`: the row records the colliders and the scale it read and the assets the colliders name, so the
-  build is not run again until one of them changes or one of those assets reloads.
+  `WARN`, and only when no other collider of the entity builds: with one that does, the body gets the shape
+  of the colliders that build, as a new body would. The row records the colliders and the scale it read and
+  the assets the colliders name, so the build is not run again until one of them changes or one of those
+  assets reloads. While the shape is refused, the other edits of that collider do not reach the body
+  either, `isTrigger` included: a body that kept its shape stays solid while its collider says trigger.
 - **Change detection.** `push_transforms` visits the chunks whose `rigid_body`, `character_controller` or
   `local_transform` column was stamped since the previous push (persistent `ecs::query` objects with a
   `changed` filter), diffs each row against the mirror kept in its record (velocities, motion type,
@@ -121,8 +124,9 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   degrees). A character whose rotation alone differs is turned in place (`SetRotation`): only a new position
   goes through `reposition_character`, which ends what its ground carries it with. The push bumps the world
   version itself so that writes made between pushes always stamp above the remembered version. The chunk filter
-  only sees a row's own columns, so `push_hierarchy_rows` walks the records every push for the rows the
-  filter cannot cover: `KINEMATIC_MOVES_WITH_TRANSFORM` rows get `MoveKinematic` and their
+  only sees a row's own columns, so `push_hierarchy_rows` visits, every push, the rows the filter cannot
+  cover (the rows listed in `hierarchyRows`, not every record: see "The rows the per-step passes walk"):
+  `KINEMATIC_MOVES_WITH_TRANSFORM` rows get `MoveKinematic` and their
   `interpolated_transform` written (the pull never visits them), and parented bodies and characters are
   composed through their ancestors and teleported when an ancestor moved (a design gap of `14_physics.md`
   3.4, which only names the chunk filter). A parented row's position tolerance grows with its coordinates
@@ -188,10 +192,13 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   one `ENTER` / `STAY` / `EXIT` (or `TRIGGER_ENTER` / `TRIGGER_EXIT`) per step using a pair table, so the
   span is sorted by body id pair, and which events it holds does not depend on which thread recorded what.
   `ENTER` takes its point and normal from the run's first ADDED record, `STAY` from its first live (ADDED or
-  PERSISTED) one, never from a REMOVED record, whose point and normal are zero. One value does depend on the
-  threads: a body with continuous collision detection can have an ordinary and a continuous contact for the
-  same sub-shape pair in one step, the two records sort as equal, and the point and normal of the `STAY`
-  come from whichever was recorded first. Destroying a body in contact synthesises its exits, which the
+  PERSISTED) one, never from a REMOVED record, whose point and normal are zero. Some values do depend on the
+  threads. A sub-shape pair can have two records in one step: a body with continuous collision detection
+  can have an ordinary and a continuous contact for it, and with more than one collision step every contact
+  has one record for each of them. The records sort as equal and keep the order they were recorded in, so
+  the point and normal of a `STAY` come from whichever was recorded first, and with three or more collision
+  steps those of an `ENTER` or `TRIGGER_ENTER` can too (#349). Destroying a body in contact synthesises its
+  exits, which the
   next collect reports (a later one when the budget is short). The span dies at the next `push_transforms`.
   Jolt removes a contact when
   the last active body of its pair falls asleep, so a solid pair reports `EXIT` at sleep and `ENTER` at wake
@@ -204,7 +211,8 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   `step_characters` moves each character; bodies are stepped from what the push copied into Jolt.
   `tests/physics/test_register.cpp` pins the exact write set of the push and read set of the step.
 - **Destroyed bodies and the pair table (code sweep F416, F608).** Looking through the pair table costs
-  its whole capacity (`maxBodyPairs` slots), also when it is empty, so no body pays for it alone. Every
+  its whole capacity (`pairTableCapacity` slots: the larger of `maxBodyPairs` and
+  `maxContactEventsPerStep`), also when it is empty, so no body pays for it alone. Every
   insert into the table and every erase from it goes through `track_pair` / `untrack_pair`, which keep
   `body_record::activePairCount` for the two rows. Destroying a body that is part of no pair looks at
   nothing. One that is part of pairs is noted in `destroyedBodies` (entity, layer, body id), and
@@ -254,7 +262,8 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   of the step give way (`reserve_transitions`); when there are none left, the pair keeps its state and the
   event is reported by a later step. What the budget keeps out of a step is counted in
   `droppedContactEvents`, a late `ENTER` or `EXIT` once for each step it waits, and warned about (rate
-  limited).
+  limited). One exception: a trigger pair that a full pair table keeps out is counted in the step it first
+  touched only, because the listener skips its later records without counting them.
 
   The pair table is repaired after a loss. The counts of sub-shape contacts are exact as long as no ADDED
   or REMOVED record was dropped. After a step that dropped one, `sweep_pairs` asks Jolt about every pair of
@@ -273,16 +282,19 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   nothing in the pass allocates.
 
   What a short budget costs is whole contacts, each of them counted in `droppedContactEvents` while it
-  waited. A contact that ends before its late `ENTER` was reported gets neither event: its REMOVED record
+  waited (the trigger pair above once). A contact that ends before its late `ENTER` was reported gets neither event: its REMOVED record
   finds no entry in the table. So does one whose body is destroyed first, because `flush_destroyed_pairs`
   makes exits for the table's pairs only. Two contacts of a pair can count as one: when a pair's `EXIT`
   found no room and the bodies touch again before the sweep sent it, the pair is live again, and neither
   that `EXIT` nor the second `ENTER` is sent. And a late `ENTER` has impulse 0, since it is made from a
-  PERSISTED record and only an ADDED record carries the estimate.
+  PERSISTED record and only an ADDED record carries the estimate. When another part of the same body makes
+  contact in the step that reports it, the event has that part's impulse, point and normal, and no more.
 
   Further limits. Jolt links a contact that only continuous collision detection found to no body pair, so
   `WereBodiesInContact` is false for it: with one collision step a live record of the update answers
-  first, with more a fast body's pair can get an `EXIT` and a new `ENTER` on a repair step. A contact that
+  first, with more a fast body's pair can get an `EXIT` and a new `ENTER` on a repair step, or later in a contact
+  that was reported or checked during one (such a pair asks Jolt again whenever one of its contacts is
+  removed). A contact that
   starts and ends within one step (several collision steps make that possible) reports both events in
   that step when there is room for the two, and neither when there is not. The pair table fills up when more pairs
   touch at once than it has entries, pairs that ended and still wait for room for their `EXIT` included;
