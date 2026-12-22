@@ -70,6 +70,67 @@ TEST_SUITE("engine/frame_pacer") {
         CHECK(clock.now_seconds() == 0.0);
     }
 
+    TEST_CASE("regression - code sweep F726 a forced frame delta is paced to itself when paceForcedDelta asks for it") {
+        // Before the fix nothing could pace a run with a forced delta, so a headless editor serving the protocol
+        // used a whole core while idle and played a game as fast as the machine allowed.
+        core::manual_clock clock(5.0);
+        engine_config config = engine_config::headless_defaults();
+        REQUIRE(config.time.forcedFrameDeltaSeconds == 1.0f / 60.0f);
+        config.pacing.paceForcedDelta = true;
+        frame_pacer pacer(clock, config);
+        CHECK(pacer.is_active());
+        CHECK(pacer.effective_target_hz() == 60);
+        pacer.begin_frame();
+        clock.advance(0.002);
+        const f64 slept = pacer.end_frame(false);
+        CHECK(std::abs(slept - (1.0 / 60.0 - 0.002)) < 1.0e-9);
+        CHECK(std::abs(clock.now_seconds() - (5.0 + 1.0 / 60.0)) < 1.0e-9);
+        CHECK(pacer.sleep_count() == 1);
+
+        SUBCASE("the forced delta sets the rate, not the fixed step") {
+            // A 50 Hz project keeps the headless 1/60 forced delta: paced at 50 it would play at 0.83 of real time.
+            config.time.fixedDeltaSeconds = 1.0f / 50.0f;
+            frame_pacer fiftyHertzProject(clock, config);
+            CHECK(fiftyHertzProject.effective_target_hz() == 60);
+            config.time.forcedFrameDeltaSeconds = 1.0f / 30.0f;
+            frame_pacer slower(clock, config);
+            CHECK(slower.effective_target_hz() == 30);
+        }
+
+        SUBCASE("an explicit target wins over the forced delta") {
+            config.pacing.targetHz = 20;
+            frame_pacer explicitTarget(clock, config);
+            CHECK(explicitTarget.effective_target_hz() == 20);
+            explicitTarget.begin_frame();
+            CHECK(std::abs(explicitTarget.end_frame(false) - 0.05) < 1.0e-9);
+        }
+
+        SUBCASE("a frame that took longer than the delta is not slept after") {
+            pacer.begin_frame();
+            clock.advance(0.05);
+            CHECK(pacer.end_frame(false) == 0.0);
+            CHECK(pacer.sleep_count() == 1);
+        }
+
+        SUBCASE("a tiny forced delta clamps the target to the u32 range") {
+            config.time.forcedFrameDeltaSeconds = 1.0e-12f;
+            frame_pacer clamped(clock, config);
+            CHECK(clamped.effective_target_hz() == std::numeric_limits<u32>::max());
+        }
+
+        SUBCASE("without a forced delta the setting changes nothing") {
+            config.time.forcedFrameDeltaSeconds = 0.0f;
+            config.time.fixedDeltaSeconds = 1.0f / 30.0f;
+            frame_pacer wallClock(clock, config);
+            CHECK(wallClock.effective_target_hz() == 30);
+            engine_config windowed = paced_config(0, false);
+            windowed.pacing.paceForcedDelta = true;
+            frame_pacer unpaced(clock, windowed);
+            CHECK(unpaced.effective_target_hz() == 0);
+            CHECK_FALSE(unpaced.is_active());
+        }
+    }
+
     TEST_CASE("frame_pacer - inactive after a vsync present") {
         core::manual_clock clock(0.0);
         frame_pacer pacer(clock, paced_config(60, false));

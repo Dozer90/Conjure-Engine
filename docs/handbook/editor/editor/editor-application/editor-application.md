@@ -141,7 +141,7 @@ class CONJURE_API editor_application final : public editor_host
     <span class="k">const</span> <a href="../editor-options/editor-options.html">editor_options</a> &amp;options,
     <span class="k">const</span> std::filesystem::path &amp;projectPath);</code></pre></div>
 
-<p>The engine configuration the options produce for a project directory (empty = none): the merge of <code>engine_config::defaults()</code> (editor = <code>true</code>), --headless, <code>project.json</code> and the engine arguments, plus the editor&#x27;s scripting policy. Fails with <code>BAD_ARGUMENTS</code> naming every option neither the editor nor the engine knows, before the project is loaded. Exposed for tests.</p>
+<p>The engine configuration the options produce for a project directory (empty = none): the merge of <code>engine_config::defaults()</code> (editor = <code>true</code>), --headless, <code>project.json</code> and the engine arguments, plus the editor&#x27;s scripting policy and, for a headless session that serves the AI protocol (--ai-stdio or a TCP server, without --exec and --export), <code>pacing.paceForcedDelta</code>. Fails with <code>BAD_ARGUMENTS</code> naming every option neither the editor nor the engine knows, before the project is loaded. Exposed for tests.</p>
 
 #### `options` {#function-options}
 

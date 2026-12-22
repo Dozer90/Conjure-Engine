@@ -348,7 +348,7 @@ feature level 11_0). Settings structs (all fields initialised):
 |---|---|
 | `window_settings` | `std::string title = "Conjure"`, `uint32_t width = 1600`, `uint32_t height = 900`, `bool fullscreen = false`, `bool resizable = true`, `bool vsync = true` |
 | `time_settings` | `float fixedDeltaSeconds = 1/60`, `float maxFrameDeltaSeconds = 0.1f`, `uint32_t maxFixedStepsPerFrame = 8`, `float timeScale = 1`, `float forcedFrameDeltaSeconds = 0` (> 0 replaces the wall clock), `bool interpolatePhysics = true` |
-| `pacing_settings` | `uint32_t targetHz = 0` (0 = unpaced; used only when no vsync present happened), `bool sleepWhenUnfocused = true` |
+| `pacing_settings` | `uint32_t targetHz = 0` (0 = unpaced; used only when no vsync present happened), `bool sleepWhenUnfocused = true`, `bool paceForcedDelta = false` (a run with a forced frame delta is paced too, 3.3; no flag and no `project.json` key sets it) |
 | `rendering_settings` | `bool enabled = true`, `rhi_backend_choice backend = AUTO`, `gpu_validation_level gpuValidation = OFF` (`DEBUG_LAYER` in Debug by `defaults()`; `--gpu-validation off|debug|gpu`), `std::filesystem::path shaderDirectory = {}` (where `index.json` lies; empty = `<executable>/shaders`), `bool preferSoftwareAdapter = false` (WARP on D3D12, a CPU ICD on Vulkan through `rhi::device_desc::preferSoftwareAdapter`; the backend choice and the `AUTO` order stay, the null device ignores it; `--software-adapter`, no `project.json` key), `uint32_t offscreenWidth = 0`, `uint32_t offscreenHeight = 0` (the off-screen target of a headless runtime, not the editor, on a real backend, read back by `application::read_back_offscreen`; 0 x 0 = no target; set in code only), `offscreen_debug_view offscreenDebugView = NONE` (what that target's camera views show; `AMBIENT_OCCLUSION` is the SSAO term as grey, without shadows; needs a size; set in code only) (W5-GOLDEN-NIGHTLY-B) |
 | `physics_config` | `bool enabled = true`, `math::vec3 gravity = (0, -9.81, 0)`, `uint32_t maxBodies = 65536`. Engine-side summary only (D13): `physics_subsystem` builds the full `physics::physics_settings` with `physics::physics_settings::from_json(project.physics, project.extensions["physics_layers"])`, so every field of `14_physics.md` 2.1 is authorable under `"physics"` (snake_case) without the engine naming it (R53) |
 | `audio_config` | `bool enabled = true`, `audio_backend_choice backend = AUTO`, `uint32_t sampleRate = 48000`, `std::string deviceName = ""` (empty = default; the `project.json` key is `device`), `float masterGain = 1`, `float dopplerFactor = 0`, `float speedOfSound = 343`, `std::vector<audio_group_setting> groups` (`{ std::string name; std::string parent; float gain; }`); mapped one-to-one onto `audio::audio_settings` by `audio_subsystem` (`12_audio.md` 4.4, 8; `NULL_DEVICE` -> `audio_backend_kind::NULL_BACKEND`) (R52) |
@@ -881,10 +881,25 @@ RUNTIME_FAILURE; break; } }` then `shutdown()`; returns `static_cast<int>(mExitC
 
 ### 3.3 Frame pacing (`engine/src/engine/frame_pacer.{h,cpp}`)
 
-Active for a frame iff `forcedFrameDeltaSeconds == 0`, no vsync present happened this frame (headless, rendering
-disabled, minimised, or `vsync == false`) and the effective target is non-zero. Effective target:
+Active for a frame iff no vsync present happened this frame (headless, rendering disabled, minimised, or
+`vsync == false`) and the effective target is non-zero. Effective target, without a forced frame delta:
 `pacing.targetHz` when non-zero, else `1 / fixedDeltaSeconds` when headless (servers tick at simulation rate by
-default), else unpaced. `sleepWhenUnfocused` on an unfocused window forces 30 Hz. Implementation: hybrid sleep
+default), else unpaced. `sleepWhenUnfocused` on an unfocused window forces 30 Hz.
+
+With `forcedFrameDeltaSeconds > 0` the effective target is zero, whatever `targetHz` says: a test or a batch run
+that fixes its frame time wants its frames back to back. `pacing.paceForcedDelta` is the one exception, for a host
+that fixes the frame time and still waits on the outside world. With it, a run with a forced delta is paced: to
+`pacing.targetHz` when non-zero, else to `1 / forcedFrameDeltaSeconds` rounded to a whole rate, at which simulated
+time keeps step with real time (exactly for the headless 1/60; the fixed step is not used here: at a fixed rate of 50
+and a forced delta of 1/60, pacing to 50 would play at five sixths of real time). Every frame still simulates the
+forced delta, so any other rate changes the speed of the game and not only its frame rate: `--target-hz 30` beside a
+forced 1/60 plays at half speed, and so would the unfocused rule. Only the editor sets the flag, for a headless session
+that serves the AI protocol over TCP or standard input and output (`04_editor.md` 3.11): without it that session ran
+its frames back to back while it waited for a request, which used a whole core, a game played in it ran as fast as
+the machine allowed, and `--target-hz` did nothing. `--exec`, `--export`, a headless session without a transport and
+every test leave it off and run at full speed (amended 2026-12-22, code sweep F726).
+
+Implementation: hybrid sleep
 (`core::clock::sleep_until(deadline - 2 ms)` then spin), accurate to 0.1 ms, never sleeps when behind. With vsync
 the present inside `render_frame` is the back-pressure. `core::steady_clock` takes the sleep through a per-OS
 backend (`10_core.md` 2.6): on Windows a high-resolution waitable timer, because a plain sleep wakes on the system

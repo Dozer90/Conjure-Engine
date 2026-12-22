@@ -223,6 +223,11 @@ namespace conjure::editor {
             desc.config.scripting.enabled = !options.noScripting;
             desc.config.scripting.useNullHost = !options.dotnetHost;
             desc.config.scripting.required = false;
+            // A session that waits for protocol requests is paced like the window is: unpaced it used a whole core
+            // while idle, and a game played in it ran as fast as the machine allowed. A batch run (--exec,
+            // --export, or no transport at all, as a test's) has nobody to wait for and keeps full speed.
+            const bool batchRun = !options.execFile.empty() || !options.exportDirectory.empty();
+            desc.config.pacing.paceForcedDelta = !batchRun && (options.aiStdio || options.wants_tcp_server());
             if (options.offscreen) {
                 engine::engine_config attempt = desc.config;
                 attempt.rendering.enabled = true;

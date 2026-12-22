@@ -243,7 +243,10 @@ trust re-check dropped it) emits `warning {code: "PROJECT_OPEN_FAILED", message,
 in 64 KiB chunks through a `line_splitter` on a reader thread whose state is shared through a `shared_ptr`: the
 thread is left blocked at exit (documented) and never touches the destroyed transport. Once standard input
 ends, `protocol_server::stdio_closed()` turns true and a headless `--ai-stdio` editor without a TCP server quits
-with 0 (`editor_application::run`). Whenever standard output carries protocol data (`--ai-stdio`, `--exec`
+with 0 (`editor_application::run`). A headless session with a transport is paced
+(`make_engine_desc` sets `pacing.paceForcedDelta`, 06_engine_loop.md 3.3): 60 frames a second or `--target-hz`,
+so it sleeps between requests; `--exec`, `--export` and a session without a transport run unpaced (F726).
+Whenever standard output carries protocol data (`--ai-stdio`, `--exec`
 without `--out`, `--export`: `editor_options::stdout_carries_protocol`), `main` replaces the console sink with
 one that writes every log line to standard error, so each stdout line parses. The session files
 `<project>/.conjure/ai_port`, `ai_token` and `ai_token_inspect` follow `project.open`, and so does the audit log

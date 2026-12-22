@@ -661,6 +661,17 @@ restarts the engine; when the new project's startup scene fails, the application
 client, so it appears after the `project.open` response.
 `--ai-port`/`--ai-stdio` with `--headless` and no `--exec` keeps the process alive as a server.
 
+A headless session that serves the protocol is paced: `make_engine_desc` sets `pacing.paceForcedDelta`
+(`06_engine_loop.md` 3.3), so its frames come at the forced delta's rate, 60 a second, or at `--target-hz`. Between
+frames it sleeps, so an idle server no longer uses a whole core (the clock still spins for the last 2 ms before each
+frame, about an eighth of a core at 60 frames a second), and a request is answered within one frame, as in the
+window. At 60 a second a game played in it runs in real time; `--target-hz` changes the speed of the game with the
+frame rate, because every frame still simulates 1/60 s. A command that waits for frames (`editor.wait_frames`, a play
+test) now takes those frames in real time, and the asynchronous timeout (`--timeout-seconds`, 120) counts the same
+real seconds: more frames than fit into it answer `TIMEOUT`. `--exec`, `--export` and a headless session without a
+transport (`--ai-port 0` without `--ai-stdio`) are batch runs and keep running their frames back to back (amended
+2026-12-22, code sweep F726: every headless session ran unpaced).
+
 ### 3.12 Transports
 
 - `tcp_transport`: binds `127.0.0.1:<port>` (default 47820). If busy and the port was *not* given

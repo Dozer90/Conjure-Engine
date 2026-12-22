@@ -5,11 +5,15 @@
 #include "conjure/core/clock.h"
 #include "conjure/core/types.h"
 
-// Frame pacing (docs/design/06_engine_loop.md 3.3): active for a frame iff no forced frame delta, no vsync
-// present happened and the effective target rate is non-zero. The effective target is pacing.targetHz when
-// non-zero, else 1 / fixedDeltaSeconds when headless (servers tick at simulation rate), else unpaced;
-// sleepWhenUnfocused on an unfocused window forces 30 Hz. The sleep is the clock's sleep_until (the steady
-// clock sleeps until 2 ms before the deadline and spins the rest; a manual clock jumps), never when behind.
+// Frame pacing (docs/design/06_engine_loop.md 3.3): active for a frame iff no vsync present happened and the
+// effective target rate is non-zero. A forced frame delta makes the target zero, whatever targetHz says (a test
+// or a batch run that fixes its frame time wants its frames back to back), unless pacing.paceForcedDelta asks
+// for pacing all the same. The effective target is pacing.targetHz when non-zero, else
+// 1 / forcedFrameDeltaSeconds for a paced forced delta, else 1 / fixedDeltaSeconds when headless (servers tick
+// at simulation rate), else unpaced; sleepWhenUnfocused on an unfocused window forces 30 Hz. A paced forced delta
+// simulates the same time each frame at any rate, so a rate other than its own (targetHz, the unfocused rule)
+// plays slower or faster than real time. The sleep is the clock's sleep_until (the steady clock sleeps until
+// 2 ms before the deadline and spins the rest; a manual clock jumps), never when behind.
 
 namespace conjure::engine {
 
@@ -24,8 +28,8 @@ namespace conjure::engine {
             core::clock *mClock = nullptr;
             pacing_settings mPacing = {};
             f32 mFixedDeltaSeconds = 1.0f / 60.0f;
+            f32 mForcedDeltaSeconds = 0.0f;         // > 0: the frame time does not come from the clock
             bool mHeadless = false;
-            bool mForcedDelta = false;
             bool mUnfocused = false;
             f64 mFrameStartSeconds = 0.0;
             f64 mLastSleepSeconds = 0.0;
@@ -68,7 +72,7 @@ namespace conjure::engine {
             /// True when end_frame(false) would consider sleeping.
             /// </summary>
             [[nodiscard]] bool is_active() const noexcept {
-                return !mForcedDelta && effective_target_hz() != 0;
+                return effective_target_hz() != 0;
             }
 
             [[nodiscard]] f64 last_sleep_seconds() const noexcept {

@@ -29,6 +29,12 @@ build/<preset>/bin/conjure_editor --project <dir> --trust-project --headless --a
 build/<preset>/bin/conjure_editor --project <dir> --trust-project --headless --exec cmds.json --out out.ndjson
 ```
 
+A headless session started with `--ai-port` or `--ai-stdio` runs 60 frames a second, as the window does, so it
+idles cheaply and a game played in it runs in real time. `editor.wait_frames` and play tests then take real time
+(600 frames are 10 seconds, and more frames than fit into `--timeout-seconds` answer `TIMEOUT`); the engine option
+`--target-hz <n>` changes the rate, and with it the speed of the game. `--exec` and `--export` run their frames
+back to back.
+
 On Windows run `conjure_editor_cli.exe` for every line but the first: `conjure_editor.exe` is a GUI program, so
 PowerShell returns from it at once (before `--exec` or `--export` finishes, with no exit code) and shows nothing it
 prints.

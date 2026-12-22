@@ -203,6 +203,63 @@ TEST_SUITE("editor/editor_application") {
         CHECK_FALSE(editor_application::make_engine_desc(options, {}).has_value());
     }
 
+    TEST_CASE("regression - code sweep F726 editor_application::make_engine_desc - a headless session that serves the "
+      "protocol is paced to its forced delta, and batch runs are not") {
+        // Before the fix no headless session was paced: one that waits for protocol requests used a whole core
+        // while idle, and a game played in it ran as fast as the machine allowed.
+        const auto pacingOf = [](const editor_options &options) {
+            const core::result<engine::application_desc> desc = editor_application::make_engine_desc(options, {});
+            CONJURE_REQUIRE_OK(desc);
+            return desc.value().config.pacing;
+        };
+        editor_options options = {};
+        options.headless = true;
+
+        SUBCASE("served over stdio") {
+            options.aiStdio = true;
+            CHECK(pacingOf(options).paceForcedDelta);
+            CHECK(pacingOf(options).targetHz == 0);
+            // The delta the pacer then paces to.
+            const core::result<engine::application_desc> desc = editor_application::make_engine_desc(options, {});
+            CONJURE_REQUIRE_OK(desc);
+            CHECK(desc.value().config.time.forcedFrameDeltaSeconds == 1.0f / 60.0f);
+        }
+        SUBCASE("served over TCP, on the default port or a given one") {
+            REQUIRE(options.wants_tcp_server());
+            CHECK(pacingOf(options).paceForcedDelta);
+            options.aiPort = DEFAULT_AI_PORT;
+            CHECK(pacingOf(options).paceForcedDelta);
+        }
+        SUBCASE("an explicit --target-hz is kept beside it") {
+            options.aiStdio = true;
+            options.engineArguments = {"--target-hz", "30"};
+            CHECK(pacingOf(options).paceForcedDelta);
+            CHECK(pacingOf(options).targetHz == 30);
+        }
+        SUBCASE("no transport: nobody waits on it, so it runs at full speed") {
+            options.aiPort = u16{0};
+            REQUIRE_FALSE(options.wants_tcp_server());
+            CHECK_FALSE(pacingOf(options).paceForcedDelta);
+        }
+        SUBCASE("--exec is a batch run, with or without a server beside it") {
+            options.execFile = "commands.json";
+            CHECK_FALSE(pacingOf(options).paceForcedDelta);
+            options.aiPort = DEFAULT_AI_PORT;
+            CHECK_FALSE(pacingOf(options).paceForcedDelta);
+        }
+        SUBCASE("--export is a batch run, with or without a server beside it") {
+            options.exportDirectory = "out";
+            CHECK_FALSE(pacingOf(options).paceForcedDelta);
+            options.aiPort = DEFAULT_AI_PORT;
+            CHECK_FALSE(pacingOf(options).paceForcedDelta);
+        }
+        SUBCASE("a window has no forced delta to pace and keeps the pacer's own rules") {
+            options.headless = false;
+            options.aiStdio = true;
+            CHECK_FALSE(pacingOf(options).paceForcedDelta);
+        }
+    }
+
     TEST_CASE("regression - F079 editor_application an unrecognised engine argument fails with BAD_ARGUMENTS") {
         testing::log_capture logs = {};
         editor_options options = {};

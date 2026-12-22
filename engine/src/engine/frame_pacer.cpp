@@ -6,6 +6,20 @@
 using namespace conjure;
 using namespace conjure::engine;
 
+namespace {
+
+    /// <summary>
+    /// 1 / 'deltaSeconds' (> 0) as a whole number of frames a second: rounded to the nearest, and at least 1.
+    /// Clamped before the conversion: a tiny delta would otherwise convert a value above u32's range, which is
+    /// undefined behaviour.
+    /// </summary>
+    [[nodiscard]] u32 rate_of(f32 deltaSeconds) noexcept {
+        const f64 rate = 1.0 / static_cast<f64>(deltaSeconds);
+        const f64 maxRate = static_cast<f64>(std::numeric_limits<u32>::max());
+        return rate >= 1.0 ? static_cast<u32>(std::min(rate + 0.5, maxRate)) : 1u;
+    }
+}
+
 /*===========================================================================*/
 /*===========================================================================*/
 // Constructors and destructors
@@ -14,8 +28,8 @@ frame_pacer::frame_pacer(core::clock &clock, const engine_config &config) :
     mClock(&clock),
     mPacing(config.pacing),
     mFixedDeltaSeconds(config.time.fixedDeltaSeconds),
-    mHeadless(config.headless),
-    mForcedDelta(config.time.forcedFrameDeltaSeconds > 0.0f) {
+    mForcedDeltaSeconds(config.time.forcedFrameDeltaSeconds),
+    mHeadless(config.headless) {
     mFrameStartSeconds = mClock->now_seconds();
 }
 
@@ -54,16 +68,18 @@ f64 frame_pacer::end_frame(bool presentHappened) {
 }
 
 u32 frame_pacer::effective_target_hz() const noexcept {
-    if (mForcedDelta) {
+    const bool forcedDelta = mForcedDeltaSeconds > 0.0f;
+    if (forcedDelta && !mPacing.paceForcedDelta) {
         return 0;
     }
     u32 target = mPacing.targetHz;
-    if (target == 0 && mHeadless && mFixedDeltaSeconds > 0.0f) {
-        // Clamped before the conversion: a tiny fixed delta would otherwise convert a value above u32's
-        // range, which is undefined behaviour.
-        const f64 rate = 1.0 / static_cast<f64>(mFixedDeltaSeconds);
-        const f64 maxRate = static_cast<f64>(std::numeric_limits<u32>::max());
-        target = rate >= 1.0 ? static_cast<u32>(std::min(rate + 0.5, maxRate)) : 1u;
+    if (target == 0 && forcedDelta) {
+        // The delta each frame simulates, so simulated time keeps step with real time, to the nearest whole rate.
+        // Not the fixed step: at a fixed rate of 50 and a forced delta of 1/60 that would play at five sixths of
+        // real time.
+        target = rate_of(mForcedDeltaSeconds);
+    } else if (target == 0 && mHeadless && mFixedDeltaSeconds > 0.0f) {
+        target = rate_of(mFixedDeltaSeconds);
     }
     if (mUnfocused && mPacing.sleepWhenUnfocused) {
         target = target == 0 ? UNFOCUSED_HZ : std::min(target, UNFOCUSED_HZ);

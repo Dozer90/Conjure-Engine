@@ -90,6 +90,10 @@ namespace conjure::engine {
     struct pacing_settings {
         u32 targetHz = 0;                       // 0 = unpaced; used only when no vsync present happened
         bool sleepWhenUnfocused = true;
+        bool paceForcedDelta = false;           // true: a run with a forced frame delta is paced too, to targetHz or
+                                                // else to that delta's own rate, at which simulated time keeps step
+                                                // with real time (set in code only: a headless editor that serves
+                                                // the AI protocol)
 
         [[nodiscard]] bool operator==(const pacing_settings &) const = default;
     };
