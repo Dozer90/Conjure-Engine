@@ -152,7 +152,10 @@ namespace conjure::editor::support {
                 if (present) {
                     CONJURE_TRY(access::write_component(scene, entity, id, value));
                 } else {
-                    CONJURE_TRY(access::add_component(scene, entity, id, value));
+                    // A redo supplies the original seed as an object, even if the settings in effect changed.
+                    const bool snapshot = seed != nullptr || (settingsType && context.dispatcher().replaying());
+                    const auto source = snapshot ? access::write_source::SNAPSHOT : access::write_source::EDIT;
+                    CONJURE_TRY(access::add_component(scene, entity, id, value, source));
                 }
                 if (seeds) {
                     if (!seeded.has_value()) {
@@ -213,7 +216,8 @@ namespace conjure::editor::support {
         // Validate the component values before creating even the template. Destroying a rejected entity
         // afterwards would still stamp the columns of the other entities sharing its chunk.
         core::result<void> check_initial_values(command_invocation &invocation, const core::json::value &values) {
-            if (!values.is_object()) {
+            // A replay has already passed preflight and may now include a seed with a legacy enum.
+            if (!values.is_object() || invocation.context.dispatcher().replaying()) {
                 return core::result<void>::success();
             }
             const auto &registry = invocation.context.components();
@@ -227,6 +231,8 @@ namespace conjure::editor::support {
                 );
                 if (id == invocation.context.scene().ids().localTransform) {
                     CONJURE_TRY(access::read_pose(registry.info(id), entry.item, nullptr, access::write_source::EDIT));
+                } else if (registry.info(id).reflection != nullptr) {
+                    CONJURE_TRY(access::check_enum_fields(*registry.info(id).reflection, entry.item));
                 }
             }
             return core::result<void>::success();

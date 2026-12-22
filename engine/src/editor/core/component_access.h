@@ -67,7 +67,24 @@ namespace conjure::editor::access {
       ecs::component_id id
     );
 
-    // Only dispatcher history and a failed command's internal rollback put back a saved value.
+    /// <summary>
+    /// Check a direct enum edit, or the enum leaves in a component patch. Missing fields and unchanged
+    /// numbers in a whole-component Inspector edit retain their existing values.
+    /// </summary>
+    [[nodiscard]] core::status check_enum_number(
+      const core::reflect::enum_info &info,
+      const core::json::value &value,
+      std::string_view path
+    );
+
+    [[nodiscard]] core::status check_enum_fields(
+      const core::reflect::type_info &type,
+      const core::json::value &object,
+      const core::json::value &previous = {},
+      std::string_view prefix = {}
+    );
+
+    // Snapshots come only from dispatcher history, internal rollback or a seed from the render settings in effect.
     enum class write_source {
         EDIT,
         ROTATION_FIELD,

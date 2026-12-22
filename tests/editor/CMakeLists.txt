@@ -30,6 +30,7 @@ set(CONJURE_EDITOR_TEST_SOURCES
     test_commands_asset_prefab.cpp
     test_commands_component.cpp
     test_commands_entity.cpp
+    test_commands_enum.cpp
     test_commands_input.cpp
     test_commands_project_trust.cpp
     test_commands_render.cpp

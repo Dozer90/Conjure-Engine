@@ -363,6 +363,97 @@ namespace conjure::editor::access {
         return document;
     }
 
+    core::status check_enum_number(
+      const core::reflect::enum_info &info,
+      const core::json::value &value,
+      std::string_view path
+    ) {
+        if (!value.is_number()) {
+            return core::result<void>::success();
+        }
+        // Reflection stores unsigned 64-bit enumerators as their bit pattern in an i64. Keep the
+        // distinction between a genuine negative number and a positive number past INT64_MAX.
+        const bool negative = value.as_f64() < 0.0;
+        const i64 number = negative ? value.as_i64() : static_cast<i64>(value.as_u64());
+        const bool fitsSign = info.isSigned ? negative || number >= 0 : !negative;
+        if (value.is_integer() && fitsSign && info.is_representable(number)) {
+            if (info.isFlags) {
+                // format_value can only split combinations into single-bit names. A composite name
+                // such as XY still declares both bits, even when the writer needs a number for XY|Z.
+                u64 declared = 0;
+                for (const auto &entry : info.values) {
+                    declared |= static_cast<u64>(entry.second);
+                }
+                if ((static_cast<u64>(number) & ~declared) == 0) {
+                    return core::status::success();
+                }
+            } else if (info.format_value(number).has_value()) {
+                return core::status::success();
+            }
+        }
+        std::string names = {};
+        for (const auto &entry : info.values) {
+            if (!names.empty()) {
+                names += ", ";
+            }
+            names += entry.first;
+        }
+        return core::make_error(
+          protocol_error_code::INVALID_ARGS,
+          std::format(
+            "{}: {} is not a valid {}. Expected {}{}",
+            path,
+            core::json::document::from_value(value).to_string(),
+            info.name,
+            info.isFlags ? "a combination of " : "one of ",
+            names
+          )
+        );
+    }
+
+    core::status check_enum_fields(
+      const type_info &type,
+      const core::json::value &object,
+      const core::json::value &previous,
+      std::string_view prefix
+    ) {
+        if (!object.is_object()) {
+            return core::result<void>::success();
+        }
+        for (const core::json::member member : object.members()) {
+            const field_info *field = type.find_field(member.key);
+            if (field == nullptr ||
+                (field->value_kind() != field_kind::STRUCT && field->value_kind() != field_kind::ENUM)) {
+                continue;
+            }
+            const auto check = [&](const core::json::value &item, const core::json::value &old,
+                                   const std::string &path) -> core::result<void> {
+                if (field->value_kind() == field_kind::ENUM && field->enumType != nullptr) {
+                    if (old.is_integer() && item.is_integer() && old == item) {
+                        return core::status::success();
+                    }
+                    return check_enum_number(*field->enumType, item, path);
+                }
+                if (field->value_kind() == field_kind::STRUCT && field->structType != nullptr) {
+                    return check_enum_fields(*field->structType, item, old, path);
+                }
+                return core::result<void>::success();
+            };
+            const std::string path = std::format("{}.{}", prefix.empty() ? type.name : prefix, field->name);
+            const core::json::value old = previous[member.key];
+            if (field->is_array()) {
+                usize index = 0;
+                for (const core::json::value item : member.item) {
+                    CONJURE_TRY(check(item, old[index], std::format("{}[{}]", path, index)));
+                    ++index;
+                }
+            } else {
+                CONJURE_TRY(check(member.item, old, path));
+            }
+        }
+        return core::result<void>::success();
+    }
+
     core::result<scene::local_transform> read_pose(
       const ecs::component_info &info,
       const core::json::value &in,
@@ -451,6 +542,13 @@ namespace conjure::editor::access {
             if (id == scene.ids().guid) {
                 return write_guid(scene, entity, info, internal.root());
             }
+            if (source != write_source::SNAPSHOT && change == component_change::WRITE && info.reflection != nullptr) {
+                // Only pay for a second serialisation when a legacy value might have travelled back unchanged.
+                if (!check_enum_fields(*info.reflection, external).has_value()) {
+                    CONJURE_TRY_ASSIGN(const auto before, read_component(scene, entity, id));
+                    CONJURE_TRY(check_enum_fields(*info.reflection, external, before.root()));
+                }
+            }
             const core::result<void> applied = ecs::component_from_json(world, entity, id, internal.root());
             if (!applied.has_value()) {
                 return core::make_error(protocol_error_code::INVALID_ARGS, applied.get_error().message());
@@ -514,6 +612,9 @@ namespace conjure::editor::access {
             }
             CONJURE_TRY_ASSIGN(const auto pose, read_pose(info, initial, nullptr, source));
             return scene.add_transform(entity, pose);
+        }
+        if (source != write_source::SNAPSHOT && info.reflection != nullptr) {
+            CONJURE_TRY(check_enum_fields(*info.reflection, initial));
         }
         const core::result<void *> added = world.add_raw(entity, id);
         if (!added.has_value()) {

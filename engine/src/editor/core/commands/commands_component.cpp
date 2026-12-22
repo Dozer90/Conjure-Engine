@@ -143,12 +143,15 @@ namespace conjure::editor::support {
             const core::json::document &fallback = seeded.has_value() ? *seeded : empty;
             const core::json::value value = given.is_object() ? given : fallback.root();
             CONJURE_TRY_ASSIGN(const core::json::document written, with_entity_refs(invocation, value));
+            // Settings in effect can carry an old enum number. A client patch through entityRefs is still an edit.
+            const bool snapshot = context.dispatcher().replaying() ||
+              (seeded.has_value() && invocation.args["entityRefs"].size() == 0);
             CONJURE_TRY(access::add_component(
               scene,
               entity,
               id,
               written.root().is_object() ? written.root() : empty.root(),
-              context.dispatcher().replaying() ? access::write_source::SNAPSHOT : access::write_source::EDIT
+              snapshot ? access::write_source::SNAPSHOT : access::write_source::EDIT
             ));
             CONJURE_TRY_ASSIGN(const std::string guid, guid_string(scene, entity));
             CONJURE_TRY_ASSIGN(const core::json::document stored, access::read_component(scene, entity, id));
@@ -200,6 +203,16 @@ namespace conjure::editor::support {
             return outcome;
         }
 
+        // An explicit enum edit must be valid even if it re-sends an old, unknown number. A whole
+        // Inspector document, on the other hand, can carry that number while changing another field.
+        core::status check_number(const field_ref &field, const core::json::value &value) {
+            if (field.kind == core::reflect::field_kind::ENUM && field.field != nullptr &&
+                field.field->enumType != nullptr) {
+                return access::check_enum_number(*field.field->enumType, value, field.path);
+            }
+            return core::status::success();
+        }
+
         core::result<command_outcome> component_set(command_invocation &invocation) {
             CONJURE_TRY_ASSIGN(const ecs::entity entity, resolve_entity(invocation, invocation.args["entity"]));
             CONJURE_TRY_ASSIGN(const std::string_view pathText, require_string(invocation.args, "path"));
@@ -214,6 +227,9 @@ namespace conjure::editor::support {
             const bool rotation = pose && resolved.reference.pointer.starts_with("/rotation");
             core::json::document prior = {};
             CONJURE_TRY_ASSIGN(const core::json::document written, with_entity_refs(invocation, value));
+            if (!invocation.context.dispatcher().replaying()) {
+                CONJURE_TRY(check_number(resolved.reference, written.root()));
+            }
             CONJURE_TRY_ASSIGN(
               const core::json::document previous,
               apply_set(invocation, entity, resolved, written.root(), false, rotation ? &prior : nullptr)
@@ -247,6 +263,69 @@ namespace conjure::editor::support {
             resolved_path resolved = {};
             core::json::document value = {};
         };
+
+        // A reflected write leaves omitted members and the tail of a fixed array alone. Keep those
+        // values in the batch's copy too, including any unknown number an older file supplied.
+        core::json::document patched_value(const core::json::value &before, const core::json::value &patch) {
+            if (!patch.is_valid()) {
+                return core::json::document::from_value(before);
+            }
+            if (before.is_object() && patch.is_object()) {
+                auto result = core::json::document::object();
+                for (const core::json::member field : before.members()) {
+                    result.set(field.key, patched_value(field.item, patch[field.key]));
+                }
+                return result;
+            }
+            if (before.is_array() && patch.is_array()) {
+                auto result = core::json::document::array();
+                auto item = patch.begin();
+                for (const core::json::value original : before) {
+                    if (item == patch.end()) {
+                        result.push_back(original);
+                    } else {
+                        result.push_back(patched_value(original, *item));
+                        ++item;
+                    }
+                }
+                return result;
+            }
+            return core::json::document::from_value(patch);
+        }
+
+        // Catch a bad enum even in the last item before an earlier item gets write access. A scalar
+        // edit only needs the leaf's description. For a structured patch compare its leaves to the
+        // previous values at that point of the batch, which may include an earlier edit of this component.
+        core::status check_batch_enums(const scene::scene &scene, const std::vector<planned> &plan) {
+            using core::reflect::field_kind;
+            std::unordered_map<u64, std::unordered_map<u32, core::json::document>> copies = {};
+            for (const planned &item : plan) {
+                const field_ref &field = item.resolved.reference;
+                if (field.type == nullptr || item.resolved.component == scene.ids().localTransform) {
+                    continue;
+                }
+                if (field.kind != field_kind::ENUM && field.kind != field_kind::STRUCT &&
+                    field.kind != field_kind::ARRAY && !field.is_whole_component()) {
+                    continue;
+                }
+                CONJURE_TRY(check_number(field, item.value.root()));
+                auto &components = copies[item.entity.to_u64()];
+                auto [found, added] = components.try_emplace(item.resolved.component.value);
+                core::json::document &current = found->second;
+                if (added) {
+                    CONJURE_TRY_ASSIGN(current, access::read_component(scene, item.entity, item.resolved.component));
+                }
+                core::json::document next = current;
+                CONJURE_TRY(write_at(next, field, item.value.root()));
+                CONJURE_TRY(access::check_enum_fields(*field.type, next.root(), current.root()));
+                // Only a legacy component can have an invalid number to carry forward. Once corrected,
+                // an earlier value must not be allowed back in by a subsequent whole-component patch.
+                if (!access::check_enum_fields(*field.type, current.root()).has_value()) {
+                    current = patched_value(current.root(), next.root());
+                }
+            }
+            return core::status::success();
+        }
 
         // Match the component reader even for an unrelated infinite position or a NaN carried through a batch.
         core::result<core::json::document> pose_json(
@@ -373,6 +452,7 @@ namespace conjure::editor::support {
             }
             bool staged = false;
             if (!invocation.context.dispatcher().replaying()) {
+                CONJURE_TRY(check_batch_enums(invocation.context.scene(), plan));
                 CONJURE_TRY_ASSIGN(staged, stage_poses(invocation, plan));
             }
             std::vector<core::json::document> previous = {};
