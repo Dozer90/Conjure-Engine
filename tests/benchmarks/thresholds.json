@@ -68,6 +68,12 @@
             "ci": { "p50_ms": 9.00 },
             "allocs": 0
         },
+        "renderer.draw_list_10k": {
+            "allocs": 0
+        },
+        "renderer.sprite_batch_10k": {
+            "allocs": 0
+        },
         "renderer.extract_10k": {
             "desktop": { "p50_ms": 1.00 },
             "ci": { "p50_ms": 3.00 },

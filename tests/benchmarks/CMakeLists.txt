@@ -87,8 +87,10 @@ if(CONJURE_WITH_PHYSICS AND TARGET conjure::physics)
     list(APPEND CONJURE_BENCHMARK_DEPS conjure::physics)
 endif()
 if(CONJURE_WITH_RENDERER AND TARGET conjure::renderer)
-    list(APPEND CONJURE_BENCHMARK_SOURCES bench_render_null_frame.cpp bench_render_extract.cpp)
+    list(APPEND CONJURE_BENCHMARK_SOURCES bench_render_null_frame.cpp bench_render_extract.cpp bench_render_lists.cpp)
     list(APPEND CONJURE_BENCHMARK_SCENARIOS
+        renderer.draw_list_10k
+        renderer.sprite_batch_10k
         renderer.extract_10k
         renderer.null_frame_10k
         renderer.null_frame_10k_aa
