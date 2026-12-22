@@ -65,8 +65,8 @@ null_backend::null_backend(const window_desc &desc) :
     monitor.position = math::ivec2(0);
     monitor.currentMode = mode;
     monitor.contentScale = mContentScale;
-    monitor.workArea.width = VIRTUAL_MONITOR_WIDTH;
-    monitor.workArea.height = VIRTUAL_MONITOR_HEIGHT;
+    monitor.workAreaPosition = math::ivec2(0);
+    monitor.workAreaSize = math::uvec2(VIRTUAL_MONITOR_WIDTH, VIRTUAL_MONITOR_HEIGHT);
     mMonitors.push_back(monitor);
 
     if (mFullscreen) {

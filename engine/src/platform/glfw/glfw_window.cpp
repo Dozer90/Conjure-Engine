@@ -2,6 +2,7 @@
 #include "platform/glfw/glfw_context.h"
 #include "platform/glfw/glfw_native.h"
 #include "platform/key_modifiers.h"
+#include "platform/monitor_work_area.h"
 #include "conjure/platform/log_category.h"
 #include "conjure/platform/platform_error.h"
 
@@ -942,10 +943,9 @@ void glfw_window::rebuild_monitors() {
         int workWidth = 0;
         int workHeight = 0;
         glfwGetMonitorWorkarea(monitor, &workX, &workY, &workWidth, &workHeight);
-        info.workArea.x = clamp_dimension(workX);
-        info.workArea.y = clamp_dimension(workY);
-        info.workArea.width = clamp_dimension(workWidth);
-        info.workArea.height = clamp_dimension(workHeight);
+        const detail::monitor_work_area workArea = detail::work_area_of(workX, workY, workWidth, workHeight);
+        info.workAreaPosition = workArea.position;
+        info.workAreaSize = workArea.size;
 
         std::vector<video_mode> modes = {};
         int modeCount = 0;

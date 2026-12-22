@@ -36,7 +36,8 @@ struct monitor_info
 <tr><td>public</td><td><code class="signature">isPrimary</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">name</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">position</code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-ivec2">math::ivec2</a></code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-ivec2">math::ivec2</a>(<span class="mi">0</span>)</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">workArea</code></td><td><code class="signature"><a href="../../core/math/rect/urect.html">math::urect</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">work<wbr>Area<wbr>Position</code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-ivec2">math::ivec2</a></code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-ivec2">math::ivec2</a>(<span class="mi">0</span>)</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">workAreaSize</code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-uvec2">math::uvec2</a></code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-uvec2">math::uvec2</a>(<span class="mi">0</span>)</code></td><td></td></tr>
 </tbody>
 </table>
 

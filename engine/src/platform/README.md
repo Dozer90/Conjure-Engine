@@ -53,7 +53,10 @@ test harness - consumes three types: `window`, `event` and `input_state`.
   `glfw::expected_error_scope` names its code because the caller reports it in its own words) and the joystick /
   monitor callback dispatch; `glfw_window` holds the `GLFWwindow`, its callbacks, the gamepad poll (diff against
   the previous `glfwGetGamepadState`, triggers remapped to `[0, 1]`, no dead zone) and the monitor list (rebuilt
-  only when a monitor callback fires). `glfw_native.cpp` is the only file including `glfw3native.h`;
+  only when a monitor callback fires). A monitor's work area follows `monitor_work_area.h`: the position is kept as
+  the operating system reports it (`workAreaPosition`), which can be negative: on Windows and macOS the origin is
+  the primary monitor's corner, on X11 and Wayland the corner of the whole desktop. Only the size
+  is held at 0 or more (`workAreaSize`). `glfw_native.cpp` is the only file including `glfw3native.h`;
   `glfw_vulkan.cpp` the only one that sees Vulkan handle types (declared locally, no SDK dependency; 64-bit only,
   asserted, and an ODR caveat once the real `vulkan_core.h` is compiled into the same program - see the file
   header). A cursor mode the display server lacks (`CAPTURED` outside Win32/Cocoa, `DISABLED` on a Wayland

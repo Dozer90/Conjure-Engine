@@ -226,7 +226,8 @@ the next pump. `is_fullscreen()` reports the state; `MONITOR_NOT_FOUND` leaves e
 `monitors()` returns a `std::span<const monitor_info>`, primary first, refreshed by `pump_events()` when a monitor is
 plugged in or out. `monitor_info` (`conjure/platform/monitor.h`) carries `name`, `isPrimary`, `position` (logical
 desktop coordinates), `currentMode` (a `video_mode`: `width`, `height`, `refreshRateHz`, in pixels), `contentScale`
-and `workArea` (logical, excluding task bars). `video_modes(monitorIndex)` lists every mode a monitor supports, for a
+and the work area without task bars and docks, `workAreaPosition` (logical desktop coordinates, can be negative) and
+`workAreaSize`. `video_modes(monitorIndex)` lists every mode a monitor supports, for a
 settings screen; it is empty for an unknown index. The null window has one monitor, `"Null Monitor"`,
 1920 x 1080 at 60 Hz, whose `contentScale` starts as the window's (`nullContentScale`). `simulate_content_scale()`
 changes both together, `simulate_monitor_scale()` the monitor's alone.

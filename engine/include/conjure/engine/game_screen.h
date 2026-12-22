@@ -34,9 +34,8 @@ namespace conjure::engine {
     /// The UI scale (contentScale.y) of the first monitor whose bounds contain 'point': the rectangle from
     /// monitor_info::position spanning currentMode's width and height, in the virtual desktop coordinates that
     /// window::position() uses (screen coordinates: pixels, points on macOS). The bounds are used, not the work
-    /// area, because a backend clamps a negative work area origin to 0 (a monitor left of or above the primary
-    /// would then cover the wrong place) and a point over a task bar still belongs to its monitor. A monitor whose
-    /// current mode is 0 x 0 contains nothing. When no monitor contains the point, the primary monitor's scale
+    /// area, because a point over a task bar still belongs to its monitor. A monitor whose current mode is 0 x 0
+    /// contains nothing. When no monitor contains the point, the primary monitor's scale
     /// (the first monitor's when none is marked primary); 1 when there are no monitors or the scale found is not
     /// a positive finite number.
     /// </summary>

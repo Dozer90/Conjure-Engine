@@ -817,7 +817,8 @@ TEST_SUITE("platform/backend_conformance") {
         static_cast<void>(target.pump_events());
         REQUIRE(target.is_fullscreen());
         REQUIRE_FALSE(target.monitors().empty());
-        const math::urect workArea = target.monitors()[0].workArea;
+        const math::ivec2 workAreaPosition = target.monitors()[0].workAreaPosition;
+        const math::uvec2 workAreaSize = target.monitors()[0].workAreaSize;
         check_covers_monitor(target, target.monitors()[0]);
         if (target.native_handle().kind != native_handle_kind::WAYLAND) {
             CHECK(target.is_visible() == has_flag(desc.flags, window_flags::VISIBLE));
@@ -835,8 +836,8 @@ TEST_SUITE("platform/backend_conformance") {
             CHECK(positioned.get_error().is(platform_error::FEATURE_UNAVAILABLE));
             return;
         }
-        const i32 expectedX = static_cast<i32>(workArea.x) + (static_cast<i32>(workArea.width) - 640) / 2;
-        const i32 expectedY = static_cast<i32>(workArea.y) + (static_cast<i32>(workArea.height) - 360) / 2;
+        const i32 expectedX = workAreaPosition.x + (static_cast<i32>(workAreaSize.x) - 640) / 2;
+        const i32 expectedY = workAreaPosition.y + (static_cast<i32>(workAreaSize.y) - 360) / 2;
         CHECK(restored.x >= expectedX - 1);
         CHECK(restored.x <= expectedX + 1);
         CHECK(restored.y >= expectedY - 1);

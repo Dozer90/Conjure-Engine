@@ -28,7 +28,12 @@ namespace conjure::platform {
         // framebuffer / window ratio instead; the null backend makes the two equal. A change made while the
         // window is on another monitor can show late (window::monitors()).
         math::vec2 contentScale = math::vec2(1.0f);
-        math::urect workArea = {};                  // logical coordinates, excludes task bars
+        // The part of the monitor that task bars and docks leave free, in logical coordinates of the virtual
+        // desktop like 'position'. The position can be negative: on Windows and macOS the origin is the primary
+        // monitor's corner, so a monitor left of or above it has a negative one. On X11 and Wayland the origin is
+        // the corner of the whole desktop, wherever the primary monitor is.
+        math::ivec2 workAreaPosition = math::ivec2(0);
+        math::uvec2 workAreaSize = math::uvec2(0);
 
         [[nodiscard]] bool operator==(const monitor_info &) const noexcept = default;
     };

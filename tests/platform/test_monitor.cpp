@@ -35,12 +35,33 @@ TEST_SUITE("platform/monitor") {
         CHECK(info.position == math::ivec2(0));
         CHECK(info.currentMode == video_mode());
         CHECK(info.contentScale == math::vec2(1.0f));
-        CHECK(info.workArea == math::urect());
-        CHECK(info.workArea.is_empty());
+        CHECK(info.workAreaPosition == math::ivec2(0));
+        CHECK(info.workAreaSize == math::uvec2(0));
         monitor_info other = {};
         CHECK(info == other);
         other.name = "Second";
         CHECK_FALSE(info == other);
+    }
+
+    TEST_CASE("monitor_info - a work area left of the primary keeps its negative position") {
+        // The field was an unsigned rect, which has no place for the position of such a monitor (code sweep F279).
+        monitor_info left = {};
+        left.position = math::ivec2(-1920, 0);
+        left.workAreaPosition = math::ivec2(-1920, 40);
+        left.workAreaSize = math::uvec2(1920, 1040);
+        const monitor_info copy = left;
+        CHECK(copy.workAreaPosition == math::ivec2(-1920, 40));
+        CHECK(copy.workAreaPosition.x < 0);
+        CHECK(copy.workAreaSize == math::uvec2(1920, 1040));
+        CHECK(copy == left);
+
+        // Both fields are part of the value.
+        monitor_info moved = left;
+        moved.workAreaPosition = math::ivec2(0, 40);
+        CHECK_FALSE(moved == left);
+        monitor_info resized = left;
+        resized.workAreaSize = math::uvec2(1920, 1080);
+        CHECK_FALSE(resized == left);
     }
 
     TEST_CASE("monitor_info - the null window reports one primary 1920 x 1080 @ 60 Hz monitor") {
@@ -57,10 +78,8 @@ TEST_SUITE("platform/monitor") {
         CHECK(monitors[0].currentMode.height == 1080);
         CHECK(monitors[0].currentMode.refreshRateHz == 60);
         CHECK(monitors[0].contentScale == math::vec2(1.0f));
-        CHECK(monitors[0].workArea.x == 0);
-        CHECK(monitors[0].workArea.y == 0);
-        CHECK(monitors[0].workArea.width == 1920);
-        CHECK(monitors[0].workArea.height == 1080);
+        CHECK(monitors[0].workAreaPosition == math::ivec2(0));
+        CHECK(monitors[0].workAreaSize == math::uvec2(1920, 1080));
 
         const std::span<const video_mode> modes = created->video_modes(0);
         REQUIRE(modes.size() == 1);

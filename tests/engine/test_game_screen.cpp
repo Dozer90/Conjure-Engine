@@ -49,9 +49,8 @@ namespace {
         return platform::null_backend::create(desc);
     }
 
-    // A monitor at 'position' whose current mode is width x height. Its work area is what a backend reports:
-    // clamped like glfw_window.cpp clamp_dimension (a negative origin becomes 0) and 40 short for a task bar, so a
-    // choice made through the work area fails these cases.
+    // A monitor at 'position' whose current mode is width x height. Its work area is those bounds
+    // less 40 at the bottom for a task bar, so a choice made through the work area fails for a point down there.
     [[nodiscard]] platform::monitor_info make_monitor(
       math::ivec2 position,
       u32 width,
@@ -64,10 +63,8 @@ namespace {
         monitor.position = position;
         monitor.currentMode.width = width;
         monitor.currentMode.height = height;
-        monitor.workArea.x = static_cast<u32>(position.x < 0 ? 0 : position.x);
-        monitor.workArea.y = static_cast<u32>(position.y < 0 ? 0 : position.y);
-        monitor.workArea.width = width;
-        monitor.workArea.height = height > 40u ? height - 40u : 0u;
+        monitor.workAreaPosition = position;
+        monitor.workAreaSize = math::uvec2(width, height > 40u ? height - 40u : 0u);
         monitor.contentScale = math::vec2(scale);
         return monitor;
     }
@@ -151,8 +148,7 @@ TEST_SUITE("engine/game_screen") {
     }
 
     TEST_CASE("game_screen - monitor_ui_scale finds a monitor left of or above the primary") {
-        // A backend clamps a negative work area origin to 0, so the left and the upper monitor's work areas both
-        // claim the primary's corner; they are listed before the monitors they would take points from.
+        // Bounds with a negative origin hold their points like any others.
         const std::array<platform::monitor_info, 4> monitors = {
           make_monitor(math::ivec2(-2560, 0), 2560, 1440, 2.0f, false),
           make_monitor(math::ivec2(1920, -1080), 1920, 1080, 1.75f, false),
@@ -161,6 +157,7 @@ TEST_SUITE("engine/game_screen") {
         };
 
         CHECK(monitor_ui_scale(monitors, math::ivec2(-100, 500)) == 2.0f);        // the left monitor
+        CHECK(monitor_ui_scale(monitors, math::ivec2(-100, 1430)) == 2.0f);       // over its task bar
         CHECK(monitor_ui_scale(monitors, math::ivec2(2100, -500)) == 1.75f);      // the upper monitor
         CHECK(monitor_ui_scale(monitors, math::ivec2(100, 500)) == 1.0f);         // the primary
         CHECK(monitor_ui_scale(monitors, math::ivec2(2100, 500)) == 1.5f);        // the right monitor

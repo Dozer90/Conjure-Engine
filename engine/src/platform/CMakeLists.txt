@@ -32,6 +32,7 @@ set(CONJURE_PLATFORM_SOURCES
     input.cpp
     input_state.cpp
     key_modifiers.h
+    monitor_work_area.h
     null_backend.cpp
     platform.cpp
     platform_error.cpp
