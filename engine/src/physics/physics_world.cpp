@@ -113,7 +113,10 @@ physics_world::state::state(const physics_settings &requested, core::jobs::job_s
     activateBatch.reserve(initialRows);
     sleepBatch.reserve(initialRows);
     shapes.reserve(256);
-    pairTableCapacity = settings.maxContactEventsPerStep;
+    // One entry for every body pair Jolt can hold, so no pair in contact is kept out of the table for lack
+    // of room in it (code sweep F063): maxContactEventsPerStep limits what one step reports, not what is
+    // remembered.
+    pairTableCapacity = settings.maxBodyPairs;
     activePairs.reserve(pairTableCapacity);
     events.reserve(settings.maxContactEventsPerStep);
     stayEventIndices.reserve(settings.maxContactEventsPerStep);
@@ -125,8 +128,9 @@ physics_world::state::state(const physics_settings &requested, core::jobs::job_s
     sortValues.reserve(settings.maxContactEventsPerStep);
     sortScratchValues.reserve(settings.maxContactEventsPerStep);
     pairScratch.reserve(pairTableCapacity);
-    pendingExits.reserve(settings.maxContactEventsPerStep);
-    pendingExitKeys.reserve(settings.maxContactEventsPerStep);
+    // Every pair of the table can end with the destruction of a body, and none of those exits may be lost.
+    pendingExits.reserve(pairTableCapacity);
+    pendingExitKeys.reserve(pairTableCapacity);
 }
 
 physics_world::state::~state() {

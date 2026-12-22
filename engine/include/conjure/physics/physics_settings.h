@@ -26,7 +26,9 @@ namespace conjure::physics {
         math::vec3 gravity = math::vec3(0.0f, -9.81f, 0.0f);
         u32 maxBodies = 65536;                  // JPH::PhysicsSystem::Init inMaxBodies; also sizes the record table
         u32 numBodyMutexes = 0;                 // 0 = Jolt default
-        u32 maxBodyPairs = 65536;               // 4 .. 1 << 24; a step past it reports BodyPairCacheFull
+        // 4 .. 1 << 24; a step past it reports BodyPairCacheFull. Also the number of body pairs in contact
+        // whose ENTER and EXIT are tracked.
+        u32 maxBodyPairs = 65536;
         u32 maxContactConstraints = 16384;      // 4 .. 1 << 24; a step past it reports ContactConstraintsFull
         u32 collisionSteps = 1;                 // PhysicsSystem::Update inCollisionSteps
         usize tempAllocatorBytes = 32 * MIB;    // JPH::TempAllocatorImpl
@@ -35,7 +37,10 @@ namespace conjure::physics {
         // cMaxPhysicsJobs is 2048. An exhausted pool is fatal (CONJURE_FATAL_ASSERT in CreateJob).
         u32 maxJobs = 2048;
         u32 maxBarriers = 8;                    // JPH::JobSystemWithBarrier::Init
-        // Global event limit. Each of the worker_count() + 1 slot buffers can hold this many raw records.
+        // The most contact events one step reports. A step with more drops STAY events first, and an ENTER or
+        // an EXIT that finds no room is reported by a later step, never lost (physics_stats::
+        // droppedContactEvents counts both). Each of the worker_count() + 1 slot buffers can hold this many raw
+        // records.
         u32 maxContactEventsPerStep = 16384;
         u32 maxQueuedCommands = 8192;           // P9 command queue
         u32 maxCharacters = 256;                // at least 1

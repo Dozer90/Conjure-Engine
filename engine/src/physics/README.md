@@ -178,9 +178,13 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   which the next collect reports. The span dies at the next `push_transforms`. Jolt removes a contact when
   the last active body of its pair falls asleep, so a solid pair reports `EXIT` at sleep and `ENTER` at wake
   (kept, `14_physics.md` P21).
-- **The contact budget (code sweep F063).** `maxContactEventsPerStep` sizes every contact buffer once: each
-  slot's records, the merged records, the events of a step and the pair table (`pairTableCapacity`, the one
-  place that sets the table's size). A step that makes more records keeps the ones that rank first
+- **The contact budget (code sweep F063).** `maxContactEventsPerStep` limits what one step reports and sizes
+  the buffers of a step once: each slot's records, the merged records and the events. What is remembered
+  across steps is sized by `maxBodyPairs` (`pairTableCapacity`, the one place that sets it): the pair table
+  has an entry for every body pair Jolt can hold, and the exits of destroyed bodies have room for every
+  entry of the table, so no pair is kept out or loses its `EXIT` for lack of room. At the defaults (65536
+  pairs, 16384 events) the table takes 2.5 MiB, the exits of destroyed bodies 3.5 MiB and the sweep's key
+  list 0.5 MiB. A step that makes more records than the budget keeps the ones that rank first
   (`ranks_before`): a full slot keeps its smallest in a heap and `contact_collector::merge_into` takes the
   smallest of all slots, so the choice does not depend on which thread reported what or on the worker
   count. ADDED and REMOVED records rank before PERSISTED ones, whose order is a hash of the body pair and a
@@ -208,10 +212,12 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   Limits. Jolt links a contact that only continuous collision detection found to no body pair, so
   `WereBodiesInContact` is false for it: with one collision step a live record of the update answers
   first, with more a fast body's pair can get an `EXIT` and a new `ENTER` on a repair step. A pair that
-  entered and left within one step reports both events or neither. A full pair table leaves further pairs
-  unreported until a contact ends. The exits of destroyed bodies beyond `maxContactEventsPerStep` pending
-  ones are dropped and counted, as before. When Jolt's own caches overflow (`maxBodyPairs`,
-  `maxContactConstraints`) Jolt reports no contact for the pairs it could not store, and neither does this.
+  entered and left within one step reports both events or neither. The pair table can only fill up when
+  Jolt's body pair cache is nearly full and pairs that ended still wait for room for their `EXIT`; further
+  pairs are then reported once a contact has ended. A new contact's `ENTER` is served before the `EXIT`
+  that the sweep owes an older pair, so under a lasting overload exits wait until the rate of new contacts
+  falls below the budget. When Jolt's own caches overflow (`maxBodyPairs`, `maxContactConstraints`) Jolt
+  reports no contact for the pairs it could not store, and neither does this.
 - **Static triggers (P21, code sweep F408).** A static body whose colliders are all triggers is a kinematic
   sensor in Jolt, added active, without velocity and in the static object layer: an active sensor keeps its
   pair with a body that falls asleep (no `TRIGGER_EXIT` at sleep) and finds one that is already asleep,
@@ -224,7 +230,7 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   no motion properties and is replaced by the rebuild instead. Each static trigger costs the step what an
   awake body costs, and each body inside one keeps a body pair and a cached manifold while it sleeps
   (`maxBodyPairs`, `maxContactConstraints`) and, like every pair in contact, one entry of `activePairs`
-  (capacity `maxContactEventsPerStep`); it takes no raw record after the one of its `TRIGGER_ENTER`, except
+  (capacity `maxBodyPairs`); it takes no raw record after the one of its `TRIGGER_ENTER`, except
   while the table is being repaired after an overflow and does not hold the pair (the contact budget, above).
 - **Commands (P9).** Forces, impulses, velocities, teleports, wake / sleep, gravity and `character_move`
   are queued (`COMMAND_QUEUE_FULL` when `maxQueuedCommands` is reached; core `INVALID_ARGUMENT`, never

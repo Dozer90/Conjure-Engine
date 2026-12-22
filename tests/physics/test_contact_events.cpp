@@ -1220,7 +1220,8 @@ TEST_SUITE("physics/contact_events") {
                 }
             };
             run(10);
-            CHECK(ledger.open_count() > 0);
+            // Eight events a step, twenty contacts: each has been reported by now.
+            CHECK(ledger.open_count() == 20);
             // Twenty contacts end in one step.
             move(0, 20, 6.0f);
             run(10);
@@ -1238,12 +1239,13 @@ TEST_SUITE("physics/contact_events") {
             move(10, 20, 6.0f);
             run(10);
             CHECK(ledger.open_count() == 0);
-            u32 enters = 0;
+            // Each box touched the ground twice, and each contact was reported once at its start and once at
+            // its end.
+            CHECK(ledger.pairs.size() == boxes.size());
             for (const auto &pair : ledger.pairs) {
-                CHECK(pair.second.enters == pair.second.exits);
-                enters += pair.second.enters;
+                CHECK(pair.second.enters == 2);
+                CHECK(pair.second.exits == 2);
             }
-            CHECK(enters >= 8);
             CHECK(fixture.physics.stats().droppedContactEvents > 0);
             CHECK(logs.contains(core::log_level::WARN, "maxContactEventsPerStep"));
             CONJURE_CHECK_OK(fixture.physics.validate());
@@ -1298,6 +1300,100 @@ TEST_SUITE("physics/contact_events") {
             CHECK(pair.open == !lifted[index]);
         }
         CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
+    TEST_CASE("regression - code sweep F063 with fewer events a step than contacts each gets one ENTER then one EXIT") {
+        for_each_job_mode([](core::jobs::job_system &jobs) {
+            // Twenty-four contacts and four events a step.
+            physics::physics_settings settings = awake_settings();
+            settings.gravity = math::vec3(0.0f);
+            settings.maxContactEventsPerStep = 4;
+            physics_fixture fixture(jobs, settings);
+            const ecs::entity ground = fixture.spawn_ground();
+            std::array<ecs::entity, 24> boxes = {};
+            for (u32 index = 0; index < boxes.size(); ++index) {
+                boxes[index] = fixture.spawn_box(math::vec3(static_cast<f32>(index) * 1.5f - 17.0f, 0.5f, 0.0f));
+            }
+            testing::log_capture logs = {};
+            // What each box was told about its contact with the ground, in the order of the events.
+            std::map<u64, std::vector<physics::contact_kind>> told = {};
+            const auto run = [&](u32 steps) {
+                for (u32 step = 0; step < steps; ++step) {
+                    fixture.run_step();
+                    const std::span<const physics::contact_event> events = fixture.physics.contact_events();
+                    CHECK(events.size() <= 4);
+                    for (const physics::contact_event &event : events) {
+                        if (event.kind == physics::contact_kind::STAY) {
+                            continue;
+                        }
+                        REQUIRE((event.a == ground || event.b == ground));
+                        told[(event.a == ground ? event.b : event.a).to_u64()].push_back(event.kind);
+                    }
+                }
+            };
+            const std::vector<physics::contact_kind> entered = {physics::contact_kind::ENTER};
+            const std::vector<physics::contact_kind> enteredAndLeft = {
+                physics::contact_kind::ENTER,
+                physics::contact_kind::EXIT,
+            };
+            // Six steps have room for the twenty-four ENTER events; the rest is margin.
+            run(12);
+            for (const ecs::entity box : boxes) {
+                CAPTURE(box.to_u64());
+                CHECK(told[box.to_u64()] == entered);
+            }
+            for (const ecs::entity box : boxes) {
+                move_to_height(fixture, box, 6.0f);
+            }
+            run(12);
+            for (const ecs::entity box : boxes) {
+                CAPTURE(box.to_u64());
+                CHECK(told[box.to_u64()] == enteredAndLeft);
+            }
+            CHECK(told.size() == boxes.size());
+            CONJURE_CHECK_OK(fixture.physics.validate());
+        });
+    }
+
+    TEST_CASE("regression - code sweep F063 a pair table that is full delays an ENTER and loses nothing") {
+        core::jobs::job_system jobs = {};
+        // Room for twelve pairs and two events a step. Eight contacts end in the step in which eight others
+        // start: the pairs that ended keep their entries until their EXIT has found room, so the table
+        // fills up while the new pairs arrive.
+        physics::physics_settings settings = awake_settings();
+        settings.gravity = math::vec3(0.0f);
+        settings.maxContactEventsPerStep = 2;
+        settings.maxBodyPairs = 12;
+        physics_fixture fixture(jobs, settings);
+        (void)fixture.spawn_ground();
+        std::array<ecs::entity, 16> boxes = {};
+        for (u32 index = 0; index < boxes.size(); ++index) {
+            const f32 height = index < 8 ? 0.5f : 6.0f;
+            boxes[index] = fixture.spawn_box(math::vec3(static_cast<f32>(index) * 1.5f - 11.0f, height, 0.0f));
+        }
+        testing::log_capture logs = {};
+        pair_ledger ledger = {};
+        const auto run = [&](u32 steps) {
+            for (u32 step = 0; step < steps; ++step) {
+                fixture.run_step();
+                CHECK(fixture.physics.contact_events().size() <= 2);
+                ledger.read(fixture.physics.contact_events());
+                CONJURE_CHECK_OK(fixture.physics.validate());
+            }
+        };
+        run(10);
+        REQUIRE(ledger.open_count() == 8);
+        for (u32 index = 0; index < boxes.size(); ++index) {
+            move_to_height(fixture, boxes[index], index < 8 ? 6.0f : 0.5f);
+        }
+        run(30);
+        for (u32 index = 0; index < boxes.size(); ++index) {
+            CAPTURE(index);
+            const pair_ledger::entry pair = ledger.of(boxes[index]);
+            CHECK(pair.enters == 1);
+            CHECK(pair.exits == (index < 8 ? 1u : 0u));
+        }
+        CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
     TEST_CASE("regression - code sweep F063 a step over the contact budget allocates nothing") {
