@@ -78,6 +78,9 @@ core::result<void> register_systems(ecs::scheduler &scheduler, physics_world &wo
         declare<character_controller>(registry, reads);
         declare<scene::local_transform>(registry, reads);
         declare<scene::parent>(registry, reads);
+        // A queued teleport of a static body, or of a kinematic one that follows its transform, is written
+        // into local_transform here (code sweep F414).
+        declare<scene::local_transform>(registry, writes);
         declare<scene::interpolated_transform>(registry, writes);
     };
     push.run = [target](ecs::system_context &context) {
@@ -90,6 +93,16 @@ core::result<void> register_systems(ecs::scheduler &scheduler, physics_world &wo
     step.phase = ecs::system_phase::PHYSICS_STEP;
     step.flags = ecs::system_flags::MAIN_THREAD;
     step.after.push_back(SYSTEM_PUSH_TRANSFORMS);
+    step.resolveAccess = [](
+      const ecs::component_registry &registry,
+      ecs::component_mask &reads,
+      ecs::component_mask &writes
+    ) {
+        // The characters move first, each from its component (code sweep F414). Bodies are stepped from
+        // what the push copied into Jolt.
+        declare<character_controller>(registry, reads);
+        CONJURE_UNUSED(writes);
+    };
     step.run = [target](ecs::system_context &context) {
         target->step(context.frame().fixedDeltaTime);
     };

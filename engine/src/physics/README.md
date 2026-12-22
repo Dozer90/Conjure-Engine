@@ -178,6 +178,13 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   which the next collect reports. The span dies at the next `push_transforms`. Jolt removes a contact when
   the last active body of its pair falls asleep, so a solid pair reports `EXIT` at sleep and `ENTER` at wake
   (kept, `14_physics.md` P21).
+- **What the systems declare (code sweep F414).** The scheduler keeps systems apart by the components they
+  declare, so each of the four declares what its pass touches. `physics.push_transforms` reads the body
+  components, `local_transform` and `parent`, and writes `interpolated_transform` and `local_transform`:
+  a queued teleport of a static body, or of a kinematic one that follows its transform, is written into
+  the component by the push (`write_local_pose`). `physics.step` reads `character_controller`, from which
+  `step_characters` moves each character; bodies are stepped from what the push copied into Jolt.
+  `tests/physics/test_register.cpp` pins the exact write set of the push and read set of the step.
 - **The contact budget (code sweep F063).** `maxContactEventsPerStep` limits what one step reports and sizes
   the buffers of a step once: each slot's records, the merged records and the events. What is remembered
   across steps is sized by `maxBodyPairs` (`pairTableCapacity`, the one place that sets it): the pair table

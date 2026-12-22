@@ -55,13 +55,18 @@ TEST_SUITE("physics/register") {
         CHECK(push->reads.test(fixture.registry.id_of<physics::mesh_collider>()));
         CHECK(push->reads.test(fixture.registry.id_of<scene::local_transform>()));
         CHECK(push->reads.test(fixture.registry.id_of<scene::parent>()));
-        CHECK(push->writes.test(fixture.registry.id_of<scene::interpolated_transform>()));
+        ecs::component_mask pushWrites = {};
+        pushWrites.set(fixture.registry.id_of<scene::local_transform>());
+        pushWrites.set(fixture.registry.id_of<scene::interpolated_transform>());
+        CHECK(push->writes == pushWrites);
 
         const ecs::system_desc *step = find_system(scheduler, physics::SYSTEM_STEP);
         REQUIRE(step != nullptr);
         CHECK(step->phase == ecs::system_phase::PHYSICS_STEP);
         CHECK(has_flag(step->flags, ecs::system_flags::MAIN_THREAD));
-        CHECK(step->reads.none());
+        ecs::component_mask stepReads = {};
+        stepReads.set(fixture.registry.id_of<physics::character_controller>());
+        CHECK(step->reads == stepReads);
         CHECK(step->writes.none());
 
         const ecs::system_desc *pull = find_system(scheduler, physics::SYSTEM_PULL_TRANSFORMS);
@@ -93,6 +98,61 @@ TEST_SUITE("physics/register") {
         // Once per scheduler: a second call is refused by its first system and adds nothing.
         CONJURE_CHECK_ERROR(physics::register_systems(scheduler, fixture.physics), ecs::ecs_error::NAME_CONFLICT);
         CHECK(scheduler.system_count() == 4);
+    }
+
+    TEST_CASE("regression - code sweep F414 push and step are kept apart from systems that touch what they touch") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        ecs::scheduler scheduler(fixture.world, nullptr);
+        CONJURE_REQUIRE_OK(physics::register_systems(scheduler, fixture.physics));
+        // Two systems of a game in the same phase, with no order towards the physics systems: one reads the
+        // local_transform that a queued teleport makes push write, one writes the character_controller that
+        // step reads.
+        const core::string_id readerName = core::string_id::intern("test.reads_local_transform");
+        const core::string_id writerName = core::string_id::intern("test.writes_character_controller");
+        ecs::system_desc reader = {};
+        reader.name = readerName;
+        reader.phase = ecs::system_phase::PHYSICS_STEP;
+        reader.resolveAccess = [](
+          const ecs::component_registry &registry,
+          ecs::component_mask &reads,
+          ecs::component_mask &
+        ) {
+            reads.set(registry.id_of<scene::local_transform>());
+        };
+        reader.run = [](ecs::system_context &) {};
+        CONJURE_REQUIRE_OK(scheduler.add_system(std::move(reader)));
+        ecs::system_desc writer = {};
+        writer.name = writerName;
+        writer.phase = ecs::system_phase::PHYSICS_STEP;
+        writer.resolveAccess = [](
+          const ecs::component_registry &registry,
+          ecs::component_mask &,
+          ecs::component_mask &writes
+        ) {
+            writes.set(registry.id_of<physics::character_controller>());
+        };
+        writer.run = [](ecs::system_context &) {};
+        CONJURE_REQUIRE_OK(scheduler.add_system(std::move(writer)));
+        CONJURE_REQUIRE_OK(scheduler.finalise());
+
+        const auto stage_of = [&](core::string_id name) {
+            const std::span<const ecs::stage_info> stages = scheduler.stages(ecs::system_phase::PHYSICS_STEP);
+            for (usize index = 0; index < stages.size(); ++index) {
+                for (const ecs::system_id id : stages[index].systems) {
+                    if (scheduler.system(id)->name == name) {
+                        return index;
+                    }
+                }
+            }
+            FAIL("system is in no stage of PHYSICS_STEP");
+            return stages.size();
+        };
+        // Systems of one stage run at the same time.
+        CHECK(stage_of(readerName) != stage_of(physics::SYSTEM_PUSH_TRANSFORMS));
+        CHECK(stage_of(writerName) != stage_of(physics::SYSTEM_PUSH_TRANSFORMS));
+        CHECK(stage_of(writerName) != stage_of(physics::SYSTEM_STEP));
+        CHECK(stage_of(physics::SYSTEM_PUSH_TRANSFORMS) < stage_of(physics::SYSTEM_STEP));
     }
 
     TEST_CASE("register_systems - before attach is NOT_ATTACHED") {
