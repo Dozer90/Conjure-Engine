@@ -475,26 +475,26 @@ scenario `tests/integration/test_ai_protocol_e2e.cpp`), the UI panels drawn insi
 null rhi, the widget kit's tests under `tests/editor/kit/` ([Testing](widget-kit.md#testing) of the widget
 kit), and `test_editor_process` (label `process`, excluded from the default presets) spawning the real
 `conjure_editor --headless --exec` (on Windows its console twin `conjure_editor_cli`, and the GUI editor for its
-subsystem and streams). A case whose name carries `[slow]` gets the label `slow` from the same side
-file of `tests/editor/CMakeLists.txt`, so only the nightly presets run it. Every undoable fixture must change
-the snapshot (the serialised scene and the project files) before its undo round trip counts; a fixture whose
-effect the snapshot cannot see (an empty folder) says `"expectChange": false` with a `_comment` naming the case
-that checks it instead. `editor_test_support.h` provides `headless_editor` (a headless `editor_application` over a
-scratch project with an in-process client and a scratch `--user-config` folder of its own, `send` / `ok` /
-`fail`, snapshots for the inverse round trips),
-`loopback_session` (a client of that editor on a loopback transport: the one to use when the token handshake,
-the scope of a token or the audit log matter, because the in-process client is the editor's own and always has
-full control), `read_json_lines` (the audit log as parsed records), `write_project` (a project written by hand,
-which the editor does not trust by itself), the fixture file format and the `LOOPBACK_TCP` precondition probe.
-Project trust in tests: `headless_editor` starts with `trustProject` set and no trust store, so nothing a case
-trusts is remembered anywhere; a case that opens a second hand-written project calls
-`headless_editor::trust_project` first (one made with `project.create` in a new folder is trusted already), and
-the process cases pass `--trust-store <scratch file>` so the real executable never reads or writes the store of
-whoever runs the tests. `docs/generated/editor_protocol.json` is the
-`editor.schema` dump; regenerate it with `conjure_editor_tests --conjure-update-golden` when the catalogue
-changes, then rerun `python tools/generate_agent_skills.py` in the same commit: it rewrites the command reference it
-generates from the dump and the `--help` text (`HELP_TEXT` in `editor_options.cpp`). CTest
-`agents.skills_up_to_date` runs it with `--check` and fails on drift, and `agents.skills_tool` is its self-test.
+subsystem and streams). The CTest entry `editor.piped_command_list` (same label, `tests/editor/piped_command_list.py`)
+pipes a command list into the built editor. A case whose name carries `[slow]` gets the label `slow` from the same side
+file of `tests/editor/CMakeLists.txt`, so only the nightly presets run it. Every undoable fixture must change the
+snapshot (the serialised scene and the project files) before its undo round trip counts; a fixture whose effect the
+snapshot cannot see (an empty folder) says `"expectChange": false` with a `_comment` naming the case that checks it
+instead. `editor_test_support.h` provides `headless_editor` (a headless `editor_application` over a scratch project with
+an in-process client and a scratch `--user-config` folder of its own, `send` / `ok` / `fail`, snapshots for the inverse
+round trips), `loopback_session` (a client of that editor on a loopback transport: the one to use when the token
+handshake, the scope of a token or the audit log matter, because the in-process client is the editor's own and always
+has full control), `read_json_lines` (the audit log as parsed records), `write_project` (a project written by hand,
+which the editor does not trust by itself), the fixture file format and the `LOOPBACK_TCP` precondition probe. Project
+trust in tests: `headless_editor` starts with `trustProject` set and no trust store, so nothing a case trusts is
+remembered anywhere; a case that opens a second hand-written project calls `headless_editor::trust_project` first (one
+made with `project.create` in a new folder is trusted already), and the process cases pass
+`--trust-store <scratch file>` so the real executable never reads or writes the store of whoever runs the tests.
+`docs/generated/editor_protocol.json` is the `editor.schema` dump; regenerate it with
+`conjure_editor_tests --conjure-update-golden` when the catalogue changes, then rerun
+`python tools/generate_agent_skills.py` in the same commit: it rewrites the command reference it generates from the dump
+and the `--help` text (`HELP_TEXT` in `editor_options.cpp`). CTest `agents.skills_up_to_date` runs it with `--check` and
+fails on drift, and `agents.skills_tool` is its self-test.
 
 ```
 python tools/build.py --build-dir build/mod_editor --target conjure_editor_tests --test -R editor

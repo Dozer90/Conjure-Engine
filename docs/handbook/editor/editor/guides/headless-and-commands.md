@@ -99,29 +99,33 @@ text `--help` prints: the editor's options followed by the engine's (`engine::co
 engine's note that unknown options are passed on). `stdout_carries_protocol()` is true for `--ai-stdio`, `--exec`
 without `--out` and `--export`; `conjure_editor` then sends every log line to standard error.
 
-`editor_application::initialise(options, uiFactory)` builds the
-engine (headless: null platform, rhi and audio, the script runtime on the null host so `script.*` works without
-.NET), adds
-`bindings::scripting_bindings_subsystem` before `initialise()` so every native API slot the C# facades call is
-filled ([The native table](../../../engine/bindings/guides/native-table.md)),
-creates the context, pushes the frame layer and, with a factory, the UI layer, and starts the protocol server.
-`startup_scene_warning()` is the `{code: "STARTUP_SCENE_FAILED", message}` of a startup scene
-the engine could not load (`engine::application::startup_scene_failure()`), which an `--exec` output opens with
-([The AI control protocol](ai-protocol.md#the-headless-runner)).
-`run()` exports (`--export`), executes (`--exec`) or loops frames; `pump_frame()` runs one engine frame and
-applies a pending `project.open`; `request_open_project(dir)` restarts the engine on another project at the next
-frame boundary (the AI port file moves with it; `PROJECT_NOT_TRUSTED`, and no restart, for a project nobody
-answered for), stopping a play session first, and `play.start` answers `BUSY`
-while such a restart is pending; `make_engine_desc(options, projectPath)` shows the merged engine
-configuration. When the new project's engine does not start, the engine starts again on the project that was open
-(on none, when that one is no longer trusted), and every client gets a `PROJECT_OPEN_FAILED` warning naming the
-project that did not open ([Warnings](ai-protocol.md#warnings)); when that fails as well, the editor quits with
-`editor::EXIT_STARTUP_FAILURE` (2). Requests a client sends while a `project.open` waits for the frame boundary are
-held and run on the project that is then open, and `editor.exec_file` stops at a pending open. A headless `--ai-stdio`
-session without a TCP server ends `run()` with 0 once standard input ends. A session that loops frames returns the
-engine's own exit code when the engine quits by itself: `engine::exit_code::DEVICE_LOST` (4) after the graphics device
-was lost, which needs a real device (a window, or `--offscreen` with `--software-adapter`). `--exec` and `--export`
-never return it: they return what their requests reported.
+`editor_application::initialise(options, uiFactory)` builds the engine (headless: null platform, rhi and audio, the
+script runtime on the null host so `script.*` works without .NET), adds `bindings::scripting_bindings_subsystem` before
+`initialise()` so every native API slot the C# facades call is filled ([The native
+table](../../../engine/bindings/guides/native-table.md)), creates the context, pushes the frame layer and, with a
+factory, the UI layer, and starts the protocol server. `startup_scene_warning()` is the `{code: "STARTUP_SCENE_FAILED",
+message}` of a startup scene the engine could not load (`engine::application::startup_scene_failure()`), which an
+`--exec` output opens with ([The AI control protocol](ai-protocol.md#the-headless-runner)). `run()` exports
+(`--export`), executes (`--exec`) or loops frames; `pump_frame()` runs one engine frame and applies a pending
+`project.open`; `request_open_project(dir)` restarts the engine on another project at the next frame boundary (the AI
+port file moves with it; `PROJECT_NOT_TRUSTED`, and no restart, for a project nobody answered for), stopping a play
+session first, and `play.start` answers `BUSY` while such a restart is pending; `make_engine_desc(options, projectPath)`
+shows the merged engine configuration. When the new project's engine does not start, the engine starts again on the
+project that was open (on none, when that one is no longer trusted), and every client gets a `PROJECT_OPEN_FAILED`
+warning naming the project that did not open ([Warnings](ai-protocol.md#warnings)); when that fails as well, the editor
+quits with `editor::EXIT_STARTUP_FAILURE` (2). Requests a client sends while a `project.open` waits for the frame
+boundary are held and run on the project that is then open, and `editor.exec_file` stops at a pending open. A headless
+`--ai-stdio` session without a TCP server ends `run()` with 0 once standard input has ended and every request that
+arrived before it is answered (a request that never completes holds it until `--timeout-seconds`), so a command list can
+be piped in and a last request that takes several frames is answered before the exit; the requests do not wait for each
+other ([Piping a command list](ai-protocol.md#piping-a-command-list)). `make_engine_desc` sets `pacing.paceForcedDelta`
+for a headless session that serves the protocol (`--ai-stdio`, or a TCP server, which plain `--headless` starts on the
+default port), so its frames come at 60 a second, or at `--target-hz`, and game time is at most real time; `--exec`,
+`--export` and a headless session without a transport, such as an in-process test's (`aiPort = 0`), run their frames
+back to back. What a client sees of that is in [The AI control protocol](ai-protocol.md#the-wire). A session that loops
+frames returns the engine's own exit code when the engine quits by itself: `engine::exit_code::DEVICE_LOST` (4) after
+the graphics device was lost, which needs a real device (a window, or `--offscreen` with `--software-adapter`). `--exec`
+and `--export` never return it: they return what their requests reported.
 
 ```cpp
 editor::editor_options options = {};

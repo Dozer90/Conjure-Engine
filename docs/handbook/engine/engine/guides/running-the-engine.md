@@ -86,7 +86,7 @@ combination once (`INVALID_CONFIG` names the field). The merge order is fixed: d
 |---|---|
 | `window` | `title`, `width`, `height`, `fullscreen`, `resizable`, `vsync` |
 | `time` | `fixedDeltaSeconds` (1/60), `maxFrameDeltaSeconds`, `maxFixedStepsPerFrame`, `timeScale`, `forcedFrameDeltaSeconds` (> 0 replaces the clock; at most `maxFrameDeltaSeconds`), `interpolatePhysics` |
-| `pacing` | `targetHz` (0 = unpaced), `sleepWhenUnfocused` |
+| `pacing` | `targetHz` (0 = unpaced), `sleepWhenUnfocused`, `paceForcedDelta` (set in code only: a run with a forced frame delta, otherwise unpaced, is paced to `targetHz` or else to the delta's own rate, so game time is at most real time; a frame that comes late is not made up) |
 | `rendering` | `enabled`, `backend` (`AUTO`, `D3D12`, `VULKAN`, `NULL_DEVICE`), `gpuValidation`, `shaderDirectory`, `preferSoftwareAdapter` (`--software-adapter` or code; no `project.json` key), `offscreenWidth` / `offscreenHeight` (headless runtime only, set in code; 0 x 0 = no target), `offscreenDebugView` (`NONE` or `AMBIENT_OCCLUSION`; needs an off-screen size) |
 | `physics` | `enabled`, `gravity`, `maxBodies`; the rest of the physics settings come from the project's `"physics"` section |
 | `audio` | `enabled`, `backend` (`AUTO`, `MINIAUDIO`, `NULL_DEVICE`), `sampleRate`, `deviceName` (the `project.json` key `device`), `masterGain`, `dopplerFactor`, `speedOfSound`, `groups` |
@@ -106,6 +106,12 @@ scripting off, asset hot reload off, a forced 1/60 frame delta and two workers; 
 fields over the base configuration, and a project cannot switch the devices, scripting or hot reload back on
 under it (a project whose `max_frame_delta_seconds` is below 1/60 lowers the forced delta to that clamp). Tests
 opt subsystems back in field by field, and the command line opts scripting back in with `--scripting`.
+
+The forced delta leaves a headless run unpaced: its frames come back to back, which a test or a batch run wants.
+`pacing.paceForcedDelta` paces it anyway, to `pacing.targetHz` when that is set, else to the rate of the forced delta
+(the nearest whole rate, 60 for 1/60), never to the fixed step. Every frame still simulates the forced delta, so game
+time is at most real time: a frame that comes late is not made up, and a `targetHz` of 120 plays at twice real time. No
+flag and no `project.json` key sets it; the editor sets it for a headless session that serves the AI protocol.
 
 ## Rendering without a window
 
@@ -190,6 +196,9 @@ auto|d3d12|vulkan|null`, `--audio auto|miniaudio|null|off`, `--no-physics`, `--s
 `--log-level`, `--log-file` and `--help`.
 Anything else lands in `unrecognisedArguments` for the executable (the editor reads `--exec` and `--export` from
 there; the runtime refuses unknown options). `command_line_help()` is the text the executables print.
+`--fixed-hz` below 10 also raises `time.maxFrameDeltaSeconds` to the new fixed step, because `validate()` refuses a
+clamp below the step; a clamp that already allows it is kept, and without the flag a clamp below the step is still
+refused.
 
 A flag that takes a value never takes another flag as it: `--scene --no-physics` is `BAD_ARGUMENTS` (missing value), not
 a scene named `--no-physics`. When `--audio` is given several times the last one wins, so `--audio off --audio null`

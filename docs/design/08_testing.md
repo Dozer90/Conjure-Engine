@@ -976,6 +976,8 @@ each full sentence. (amended 2026-12-11, code sweep F103)
    `--trust-project --exec tests/editor/data/commands/build_grid_sweeper.json`. It checks the exit code
    and responses, then compares the saved scene byte for byte with the in-process result. The process
    cases use a temporary trust store.
+   The CTest entry `editor.piped_command_list` (labels `editor;process`, #356) pipes 4,000 requests into a headless
+   `--ai-stdio` editor and reads nothing until all are written: every one is answered in order, exit code 0.
 9. `--keep-going` runs every request: `test_headless_runner.cpp` ("keep going runs every request") and the
    process case of `test_editor_process.cpp` that passes `--keep-going`.
 10. `view.screenshot` on the null device answers `NOT_AVAILABLE`: `test_screenshot_service.cpp` ("on the null

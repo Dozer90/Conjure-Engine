@@ -28,6 +28,7 @@ Usage and complete examples are described in the reference sections below.
 | You want to... | Use |
 |---|---|
 | Export a project from code | `export_pipeline pipeline(app.context()); pipeline.run(settings)` |
+| Export while the host keeps drawing | `pipeline.begin(settings)`, then `run->advance(export_wait::POLL)` each frame until `run->finished()` ([Exporting over several frames](#exporting-over-several-frames)) |
 | Export from the editor | `conjure_editor --headless --project <dir> --trust-project --export <out>` (on Windows `conjure_editor_cli`, the console twin a shell waits for; `--trust-project` answers for a project the editor has not been told to trust, C++ guide: [Project trust](../../../editor/editor/guides/headless-and-commands.md#project-trust)) or the `project.export` command |
 | Choose what goes into the folder | `export_settings`: `alwaysInclude`, `copyRuntime`, `copyShaders`, `publishManaged`, `buildNativeModule` |
 | Know what was written | the returned `export_report` |
@@ -99,6 +100,64 @@ the integration suite runs (C++ guide: [The runtime](../../runtime/guides/index.
 > `INVALID_STATE`. Run it outside a frame (the editor runs `--export` before its first frame). The output must be
 > a folder of its own: the project directory itself or a folder inside the assets root is `BAD_ARGUMENTS`
 > (`<project>/export` is fine).
+
+### Exporting over several frames
+
+`run()` does all six steps before it returns. A host that must keep drawing, such as an editor whose window should stay
+live while cmake or `dotnet` builds, calls `export_pipeline::begin(settings, progress)` instead and then
+`export_run::advance(wait)` between its frames until `finished()`. `begin()` makes every check `run()` makes before step
+1, with the same errors in the same order and nothing written on a refusal, creates the output directory, tells the
+callback the first step's name and returns a run that has done no step's work yet. `run()` is `begin()` followed by
+`advance(BLOCK)` until the run has finished, so the two write and report the same.
+
+```cpp
+core::result<std::unique_ptr<engine::export_run>> started = pipeline.begin(settings, progress);
+CONJURE_TRY(started);
+std::unique_ptr<engine::export_run> exportRun = std::move(*started);
+// once a frame, on the main thread:
+if (!exportRun->finished()) {
+    exportRun->advance(engine::export_wait::POLL);  // returns at once while cmake or dotnet runs
+}
+// once finished() is true:
+core::result<engine::export_report> report = exportRun->take_result();  // the report, or CANCELLED / EXPORT_FAILED
+```
+
+- **What a call does.** `advance()` goes on with `current_step()`. A step without a tool is done in one call, which
+  blocks for as long as the work takes: the cook above all, and the copies of `export_modules` and `copy_runtime`. A
+  step that runs a tool (cmake in `build_game_module`, each `dotnet` command of `publish_managed`) starts it and
+  returns; the calls after that return at once while it runs with `export_wait::POLL`, or wait for it to exit with
+  `BLOCK`, and the call that sees it end goes on with the step. Two waits remain inside a call with `POLL` too:
+  `publish_managed` asks `dotnet --version` before its first command, and a tool that has exited while a process it
+  started still holds its output open is waited for until the output closes or the timeout passes.
+
+- **Progress.** A call that ends a step tells the callback the next step's name, or `"done"`, before it returns, so a
+  host that draws between two calls shows a step before the call that works on it. The callback is called from inside
+  `begin()` and `advance()`: it must not call into the run, nor destroy it.
+
+- **Failure and timeout.** A step or a tool that fails ends the run with the words `run()` has always used, and so does
+  a tool that outlives `processTimeoutSeconds`: it is killed, with `POLL` as with `BLOCK`. `take_result()` then gives
+  the error; it gives the report or the error once, and `INVALID_STATE` before `finished()` and after the first call.
+
+- **Cancelling.** `cancel()`, or destroying an unfinished run, ends it with `CANCELLED` naming the step that was next or
+  under way. A running tool is killed, and the call returns once the tool and whatever holds its output are gone; the
+  other processes it started are told to end and are not waited for, so the staging directory of `publish_managed` can
+  still be in use: it then stays, with a warning. What the finished steps wrote stays, as after a failed export, and
+  what `cook_assets` removed of an earlier export does not come back. The next export into the folder removes what
+  stayed only when the folder already held a finished export; otherwise its report warns that those files ship with it.
+
+- **Modules.** The modules that ship are the ones loaded when `begin()` is called. A host that advances over several
+  frames can unload or load a module in between, which `run()` never allows. `cook_assets` asks before it clears an
+  earlier export, so that game is still whole if the export stops, and `export_modules` asks before it copies the
+  modules: when the modules that ship are no longer the same, the step fails with `EXPORT_FAILED` and names them ("the
+  project's modules changed while the export ran (no longer loaded: extras); load them again before you export, or the
+  game ships without them"). A second export ships what is loaded then, so load the module first; when modules were only
+  added, the message ends in "export again". A module unloaded and loaded again in between changes nothing.
+
+- **What the run holds.** Copies of the project and the engine configuration taken at `begin()`, so a change to either
+  after that does not reach the export, and pointers to the engine's asset database, job system and module manager: use
+  it on the main thread, only where `run()` may be called, and destroy it before the engine shuts those down. Only one
+  run may be active for an output directory, and the caller sees to it: nothing refuses a second one, and two runs that
+  write the same folder mix their files.
 
 ### Exporting into the same folder again
 
@@ -312,6 +371,11 @@ for (const engine::diagnostics::check_record &record : checks.records()) {
 |---|---|
 | `explicit export_pipeline(engine_context &)` | bind to a running application |
 | `result<export_report> run(const export_settings &, const progress_fn & = {})` | the six steps |
+| `result<unique_ptr<export_run>> begin(const export_settings &, const progress_fn & = {})` | the checks `run()` makes before step 1, then a run that has done no step yet |
+| `void export_run::advance(export_wait)` | go on with `current_step()`: `POLL` returns while a tool runs, `BLOCK` waits for it |
+| `bool export_run::finished() const`, `string_view export_run::current_step() const` | the run's place |
+| `void export_run::cancel()` | end the export now with `CANCELLED`, killing a running tool |
+| `result<export_report> export_run::take_result()` | the report or the error, once |
 | `export_pipeline::STEP_NAMES` | the step names, in order |
 | `export_pipeline::NOTICES_FILE_NAME` | `"THIRD_PARTY_NOTICES.txt"`, the licence notices `copy_runtime` ships |
 | `export_pipeline::CONTENT_NOTICES_FILE_NAME` | `"CONTENT_NOTICES.txt"`, the notices of the cooked content `cook_assets` writes |

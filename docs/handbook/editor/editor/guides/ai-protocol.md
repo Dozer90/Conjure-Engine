@@ -35,7 +35,7 @@ Usage and complete examples are described in the reference sections below.
 | Let a program look without letting it change anything | give it `ai_token_inspect` instead: it runs the commands flagged `read_only` and is refused the rest (see [Two tokens](access-and-audit.md#two-tokens-full-control-and-inspect-only)) |
 | See what clients did | `<project>/.conjure/ai_audit.log`, one JSON line per command (see [The audit log](access-and-audit.md#the-audit-log)) |
 | Open a project the editor did not create | `project.trust {"path": "<dir>"}` once (the answer is remembered per user on this machine, outside the project), then `project.open`; `--trust-project` answers for one run. Until then `project.open` answers `PROJECT_NOT_TRUSTED` and a headless `--project` exits with 2: opening runs the project's scripts and native modules, and that is never implied (see [Project trust](headless-and-commands.md#project-trust)) |
-| Talk over standard input and output | `conjure_editor --project <dir> --trust-project --headless --ai-stdio` (on Windows from a terminal, its console twin `conjure_editor_cli`; requests on stdin, responses and events on stdout, logs on stderr); without `--ai-port` the editor exits with code 0 once standard input ends |
+| Talk over standard input and output | `conjure_editor --project <dir> --trust-project --headless --ai-stdio` (on Windows from a terminal, its console twin `conjure_editor_cli`; requests on stdin, responses and events on stdout, logs on stderr); without `--ai-port` the editor exits with code 0 once standard input has ended and every request sent before it is answered, so a command list can be piped in ([Piping a command list](#piping-a-command-list)) |
 | Run a prepared command file and exit | `conjure_editor --project <dir> --trust-project --headless --exec commands.json [--out replies.ndjson] [--keep-going]` (on Windows `conjure_editor_cli`, which a shell waits for; without `--out` standard output carries only the NDJSON and the log goes to stderr) |
 | Choose a token yourself | `--ai-token <t>` replaces the generated full-control token, `--ai-inspect-token <t>` the inspect-only one; either makes stdio and loopback clients present a token too. A command line is visible to other users of the machine, so prefer the generated tokens there |
 | Discover commands, components, assets | `editor.schema`, `reflection.components`, `reflection.type`, `reflection.asset_types`, `editor.state` |
@@ -59,11 +59,13 @@ Types, fields, and state are described in the reference sections below.
 <!-- doc-content:body:start -->
 ## The wire
 
-One request per line, one response per line, events between them, UTF-8, at most `MAX_MESSAGE_BYTES` (16 MiB)
-per line; a longer line answers `MESSAGE_TOO_LARGE` and the client is disconnected. `id` is an integer, a string
-or null and is echoed verbatim; `args` is an object (`{}` when absent). Text that is not valid UTF-8 (a script
-saved in a legacy code page, a path in one) reaches the client with U+FFFD in place of each bad byte, so every
-line still parses.
+One request per line, one response per line, events between them, UTF-8, at most `MAX_MESSAGE_BYTES` (16 MiB) per line.
+A longer line ends what is read of the client: the lines behind it are never read and get no answer, the requests sent
+before it are still run and answered, and `MESSAGE_TOO_LARGE` follows as the last line the client reads, before it is
+disconnected. Over TCP that line is not certain to arrive: what the socket has not taken by then is cut, so a connection
+that ends without it, or in the middle of a line, can mean the same. `id` is an integer, a string or null and is echoed
+verbatim; `args` is an object (`{}` when absent). Text that is not valid UTF-8 (a script saved in a legacy code page, a
+path in one) reaches the client with U+FFFD in place of each bad byte, so every line still parses.
 
 ```
 -> {"id":12,"cmd":"entity.create","args":{"name":"Player","components":{"transform":{"position":[1,0,1]}}}}
@@ -89,6 +91,17 @@ line still parses.
   `sync_in_batch`: inside `editor.batch`, or an undo or redo step, they answer at once. Every other asynchronous
   command is `not_in_batch`. A `project.open` restarts the engine and answers every pending request with
   `CANCELLED`.
+- A headless session that serves the protocol (`--ai-stdio`, `--ai-port`, or plain `--headless`, which serves the
+  default port, a bounded `--frames` run included) is paced: its frames come at 60 a second, or at `--target-hz`, and it
+  sleeps between them. A request is answered within one frame, as in the window. Requests are taken once a frame, 256 at
+  most, so a client that waits for each answer before it sends the next gets one request per frame: send without
+  waiting, or use `editor.batch`. Every frame simulates 1/60 s and a frame that comes late is not made up, so game time
+  is at most real time, and `--target-hz` changes the speed of the game with the frame rate (120 plays at twice real
+  time). The frames a command waits for (`editor.wait_frames`, a play test) pass in real time, and `--timeout-seconds`
+  counts the same seconds: fewer than 7,200 frames fit into the default 120 s. `editor.exec_file` is paced too, and its
+  reply times out as a whole: what ran before the timeout stays and the rest never runs, so a long command file belongs
+  to `--exec`. `--exec`, `--export` and a headless session without a transport (`--ai-port 0` without `--ai-stdio`) run
+  their frames back to back.
 - Requests pipelined behind a `project.open` run on the new project. `project.open` answers at once (`pending:
   true`) and the engine restarts at the end of the frame, so once a request leaves an open pending, the requests
   polled after it in that frame are held, in order, and dispatched first in the next frame, after the restart,
@@ -111,7 +124,7 @@ line still parses.
 
 | Error code | When |
 |---|---|
-| `PARSE_ERROR`, `INVALID_REQUEST`, `MESSAGE_TOO_LARGE` | the line is not JSON, not a request, or too long; `id` is null, except that `INVALID_REQUEST` echoes an integer or string `id` the object carried. A line that is too long disconnects the client, and so do the first two when the line is the client's first |
+| `PARSE_ERROR`, `INVALID_REQUEST`, `MESSAGE_TOO_LARGE` | the line is not JSON (or not valid UTF-8), not a request, or too long; `id` is null, except that `INVALID_REQUEST` echoes an integer or string `id` the object carried. A line that is too long ends the client's input: nothing behind it is read, the requests before it are run and answered first, and `MESSAGE_TOO_LARGE` is the client's last line before it is disconnected (over TCP it can be cut). The first two keep the client connected, unless the line is the client's first: then it is disconnected at once |
 | `UNKNOWN_COMMAND` (`details.didYouMean`, empty for a name over 128 bytes; the message quotes at most 128 bytes of it), `INVALID_ARGS` (names `args.<path>`) | the request |
 | `ENTITY_NOT_FOUND`, `COMPONENT_NOT_FOUND`, `TYPE_NOT_FOUND`, `ASSET_NOT_FOUND` | a reference did not resolve; `ASSET_NOT_FOUND` is an asset reference (uuid or asset path) that names no asset in the database |
 | `PATH_NOT_FOUND` | a reflection path does not resolve, or a file or folder a command needs does not exist: the `asset.import` source, the `scene.open` file, the `project.open` directory or its `project.json`, the `editor.exec_file` file, a script, the `module.discover` directory, the `distributionDirectory` of a `project.export` that copies the runtime, or the editor's own `player/` folder when it lacks a file and no `distributionDirectory` is given, the source file of a registered asset (`asset.set`, `asset.delete`, `asset.reimport`, `prefab.apply`, and `asset.restore` with `metaBase64` alone, the undo of an importer change) |
@@ -122,6 +135,24 @@ line still parses.
 | `READ_ONLY_MOUNT` | the command would write into a read-only mount, the engine's content (`engine://`); it changed nothing ([Importing and editing assets](#importing-and-editing-assets)) |
 | `UI_CONTRACT_NAME_TAKEN` | a UI contract name another document of the project, the generated code or the UI library takes; the message names both files, and `ui.edit` and `ui.generate` list every problem in `details.diagnostics` ([Game UI documents](#game-ui-documents)) |
 | `UNAUTHORISED`, `INTERNAL` | the handshake (a first request without a token where one is required: answered once, then the client is disconnected; a later `session.hello` with a wrong token: answered, the client stays), a command the client's token does not open (`details {required, granted}`; the client stays), an invariant |
+
+### Piping a command list
+
+A script can write a list of requests to a headless `--ai-stdio` editor, close the pipe and then read the answers. Every
+request that arrived before the end of input is taken and answered, 256 a frame, and the editor then exits with 0 (with
+`--ai-port` it keeps running for its TCP clients). The script may write its whole list before it reads anything.
+
+The requests do not wait for each other:
+
+- The requests behind an asynchronous one (`editor.wait_frames`, `script.compile` and the others above) run while it is
+  still pending.
+- While eight are pending, a further asynchronous request answers `BUSY` and did not run.
+- `editor.quit` ends the session without the answers still pending.
+- A request that never completes holds the session until it answers `TIMEOUT`.
+
+A list whose steps depend on each other belongs to `--exec`, which waits for each answer ([The headless
+runner](#the-headless-runner)). The exit code is 0 also after a line past the size limit: `MESSAGE_TOO_LARGE` as the
+last line is the sign of it.
 
 ## Who may connect, and what a client may do
 
@@ -413,28 +444,28 @@ answers `ENTITY_NOT_FOUND`. Nothing is attached then.
 
 ### Play mode
 
-`play.start`, `play.stop`, `play.pause`, `play.resume`, `play.step` and `play.state` answer, and every
-`play.state` event carries, `{state, frame, simulationFrame, simulationTime, fixedStepIndex}`; the persist commands
-answer their own shapes ([Keeping values from play](#keeping-values-from-play)). `frame` is the engine frame; the
-other three are the clocks of the play session.
-`play.start` sets them to 0. `simulationTime` (seconds) and `fixedStepIndex` advance with fixed steps only, so they
-stand still while paused except for a `play.step`, and `simulationFrame` counts the frames simulated. `play.stop`
-answers with the ended session's values, and `play.state` keeps reporting them until the next `play.start`.
-`play.stop` alone adds `fileChanges`, how many file edits the ended session made (0 when none), and what it did
-with the pinned values: `applied`, `skipped` and `undoLabel`. A script's anti-aliasing override
+`play.start`, `play.stop`, `play.pause`, `play.resume`, `play.step` and `play.state` answer, and every `play.state`
+event carries, `{state, frame, simulationFrame, simulationTime, fixedStepIndex}`; the persist commands answer their own
+shapes ([Keeping values from play](#keeping-values-from-play)). `frame` is the engine frame; the other three are the
+clocks of the play session. `play.start` sets them to 0. `simulationTime` (seconds) and `fixedStepIndex` advance with
+fixed steps only, so they stand still while paused except for a `play.step`, and `simulationFrame` counts the frames
+simulated. `play.stop` answers with the ended session's values, and `play.state` keeps reporting them until the next
+`play.start`. `play.stop` alone adds `fileChanges`, how many file edits the ended session made (0 when none), and what
+it did with the pinned values: `applied`, `skipped` and `undoLabel`. A script's anti-aliasing override
 (`Rendering.AntiAliasing`) ends with the session, and so does its time scale (`Time.TimeScale`): `play.start` and
 `play.stop` both ask for the configured scale (the project's `time.time_scale`) from the next frame on
-(`application::restore_configured_time_scale`), `play.start` before the scripts' `OnCreate`, so a scale set there
-wins, and `play.stop` after their `OnDestroy`. The game UI follows the session too: `play.start` starts it right
-after the scene snapshot, before any script's `OnCreate`, so the instances the project's UI registry creates at start
-exist when scripts look for them, and `play.stop` stops it after the scripts' `OnDestroy`. A `ui.registry` that names
-no asset answers `ASSET_NOT_FOUND`, and one that cannot be read or is not a registry `IO_ERROR`; the editor then stays
-editing.
+(`application::restore_configured_time_scale`), `play.start` before the scripts' `OnCreate`, so a scale set there wins,
+and `play.stop` after their `OnDestroy`. The game UI follows the session too: `play.start` starts it right after the
+scene snapshot, before any script's `OnCreate`, so the instances the project's UI registry creates at start exist when
+scripts look for them, and `play.stop` stops it after the scripts' `OnDestroy`. A `ui.registry` that names no asset
+answers `ASSET_NOT_FOUND`, and one that cannot be read or is not a registry `IO_ERROR`; the editor then stays editing.
 `profiler.frame_stats` has two fields of the same names that are instead the engine's clocks (`engine_time.time` and
 `fixedStepIndex`, the clocks game code reads) since the engine started: they run on across play sessions, and
-`project.open` restarts them. In a session with a renderer its `renderer` object holds the last frame's counters,
-`msaaSampleCount` among them (the MSAA sample count the frame's views rendered with, after any override and the
-device's fallback; 1 when no view rendered). Three of them count the game UI's draw lists:
+`project.open` restarts them. `cpuMs`, `averageCpuMs` and `history` are a frame's time less the frame pacer's sleep,
+never below 0, as the Scene panel and the debug overlay count it; `pacerSleepMs` is the latest frame's sleep. In a
+session with a renderer its `renderer` object holds the last frame's counters, `msaaSampleCount` among them (the MSAA
+sample count the frame's views rendered with, after any override and the device's fallback; 1 when no view rendered).
+Three of them count the game UI's draw lists:
 
 - `uiListsDrawn`: the lists the frame drew.
 - `uiListsRefused`: the lists it did not draw, because their target is not display-referred (neither `RGBA8_UNORM`
@@ -514,6 +545,14 @@ running game and undoing it after the session is the intended use:
 `UNRECORDED_PLAY_EDIT` after the first scene edit (it will be discarded; the message names the `on_disk` commands, whose
 changes are kept) and `PLAY_FILE_EDIT` (with `cmd`) after the first file edit (it will stay, and becomes undoable at
 `play.stop`). `STARTUP_SCENE_DELETED` (with `path`) follows an `asset.delete` of the project's startup scene.
+`STARTUP_SCENE_UNKNOWN` (with `path`, the asset path the engine resolves at startup) follows a `project.set_settings`
+that changes the startup scene to an asset the editor does not know, or to one it knows that is no scene (the message
+names its type; an asset whose type the editor does not know, such as one never imported, raises none). The setting
+is saved all the same, because the scene may be about to be created; unless a scene is there at the next start, the
+game refuses to start and the editor opens an empty scene. An undo or a redo that puts such a path back warns again;
+an empty startup scene, or one that names the same asset as before however it is spelt, never warns. Both startup
+scene warnings are also logged at WARN, so the Console shows them, and a client that reads `log` events sees each
+twice.
 `STARTUP_SCENE_FAILED` says the engine started without the project's startup scene: it is the first line of an `--exec`
 output (see [the headless runner](#the-headless-runner)) and follows a `project.open` into such a project.
 
@@ -921,29 +960,31 @@ app.shutdown();
 
 ## Server and transports from C++
 
-`protocol_server::start(options, projectRoot)` opens the transports the options ask for; `add_transport()`
-plugs another one in (tests add a `loopback_transport` and talk through its `loopback_client`: `send(line)`,
-`receive()`, `receive_all()`, `disconnect()`). The editor polls the server once per frame (`poll(outRequests,
-maxRequests)`), dispatches, `send(response)`s and `flush()`es; `take_closed(out)` reports disconnected clients
-so their pending requests are cancelled. `set_project_root(root)` moves the port file, the token files and the
-audit log when the editor switches projects (`port_file()`, `token_file()`, `inspect_token_file()`);
-`stdio_closed()` turns true once the stdio client is gone (standard input ended, or the client was
-disconnected), and a headless `--ai-stdio` editor without a TCP server then quits with 0. `set_token(token)` and
-`set_inspect_token(token)` set a token explicitly, as `--ai-token` and `--ai-inspect-token` do (`INVALID_ARGS`
-for the text the other level already has); a TCP transport never runs without tokens, so `start()` and
-`add_transport()` generate them when none is set. `requires_token(kind)` says whether a transport's clients must
-present one, `access_of(presented)` what a presented token grants (`access_level::NONE`, `INSPECT` or
-`FULL_CONTROL`), `access_of_client(id)` what a client may do now (`FULL_CONTROL` for the editor's own,
+`protocol_server::start(options, projectRoot)` opens the transports the options ask for; `add_transport()` plugs another
+one in (tests add a `loopback_transport` and talk through its `loopback_client`: `send(line)`, `receive()`,
+`receive_all()`, `disconnect()`). The editor polls the server once per frame (`poll(outRequests, maxRequests,
+hostBusy)`), dispatches, `send(response)`s and `flush()`es; `take_closed(out)` reports disconnected clients so their
+pending requests are cancelled. `set_project_root(root)` moves the port file, the token files and the audit log when the
+editor switches projects (`port_file()`, `token_file()`, `inspect_token_file()`); `stdio_closed()` turns true once the
+stdio client is closed, and a headless `--ai-stdio` editor without a TCP server then quits with 0. The end of standard
+input is no broken connection: `poll` keeps that client, and one that sent a line past the size limit on any transport,
+until none of its requests waits in the server's backlog and `hostBusy` answers false for it (the editor answers from
+`command_dispatcher::owes_response` and the requests it holds behind a `project.open`), and only then closes it. A TCP
+or loopback client that leaves, and one disconnected for another reason, is closed at once and its waiting requests are
+dropped. `set_token(token)` and `set_inspect_token(token)` set a token explicitly, as `--ai-token` and
+`--ai-inspect-token` do (`INVALID_ARGS` for the text the other level already has); a TCP transport never runs without
+tokens, so `start()` and `add_transport()` generate them when none is set. `requires_token(kind)` says whether a
+transport's clients must present one, `access_of(presented)` what a presented token grants (`access_level::NONE`,
+`INSPECT` or `FULL_CONTROL`), `access_of_client(id)` what a client may do now (`FULL_CONTROL` for the editor's own,
 in-process clients), and `required_access(flags)` in `conjure/editor/editor_command.h` what a command asks for.
-`client_count()` counts every connected client, loopback ones included (`editor.state`'s `clients`), and
-`agent_count()` the agents among them: the TCP and stdio clients that are not being disconnected and, when they
-must present a token, have sent a valid `session.hello` (`editor.state`'s `agents`, the status bar's count).
-`record_command(entry)` is what the dispatcher calls for the audit log, and `audit()` is the `audit_log` itself;
-that class and `access_token.h` are described in full on [Access tokens and the audit log](access-and-audit.md).
-`protocol_message.h` has
-the three structs (`protocol_request`, `protocol_response`, `protocol_event`), `parse_request` / `parse_response`
-/ `parse_event`, `serialise` for each, `make_ok_response`, `make_error_response`, `make_id`. `line_splitter`
-frames bytes into lines with the size limit and reports an oversized line as a marker at its position.
+`client_count()` counts every connected client, loopback ones included (`editor.state`'s `clients`), and `agent_count()`
+the agents among them: the TCP and stdio clients that are not being disconnected and, when they must present a token,
+have sent a valid `session.hello` (`editor.state`'s `agents`, the status bar's count). `record_command(entry)` is what
+the dispatcher calls for the audit log, and `audit()` is the `audit_log` itself; that class and `access_token.h` are
+described in full on [Access tokens and the audit log](access-and-audit.md). `protocol_message.h` has the three structs
+(`protocol_request`, `protocol_response`, `protocol_event`), `parse_request` / `parse_response` / `parse_event`,
+`serialise` for each, `make_ok_response`, `make_error_response`, `make_id`. `line_splitter` frames bytes into lines with
+the size limit and reports an oversized line as a marker at its position.
 
 > [!NOTE]
 > `transport_kind::LOCAL` (client 0) is the UI itself, which dispatches without a transport. Clients from TCP
@@ -960,7 +1001,7 @@ frames bytes into lines with the size limit and reports an oversized line as a m
 | `struct protocol_request { id, command, args, coalesceKey, clientId }` / `protocol_response { id, result, errorMessage, errorCode, ok }` / `protocol_event { name, seq, frame, data }` | the three messages |
 | `result<protocol_request> parse_request(string_view)` / `std::string serialise(const protocol_response &)` | wire conversion |
 | `result<void> protocol_server::start(const editor_options &, const path &)` / `add_transport(unique_ptr<protocol_transport>)` | starting |
-| `void poll(vector<protocol_request> &, usize)` / `send(const protocol_response &)` / `flush()` / `take_closed(vector<u32> &)` | one frame of the server |
+| `void poll(vector<protocol_request> &, usize, const host_busy_query &)` / `send(const protocol_response &)` / `flush()` / `take_closed(vector<u32> &)` | one frame of the server |
 | `void protocol_server::set_project_root(const path &)` / `bool stdio_closed()` | the port file, the token files and the audit log on a project switch, the end of a stdio session |
 | `usize protocol_server::client_count()` / `usize agent_count()` | every connected client, loopback ones included (`editor.state`'s `clients`); the TCP and stdio clients past their `session.hello` where a token is required, the agents the status bar counts (`editor.state`'s `agents`) |
 | `result<void> protocol_server::set_token(std::string)` / `set_inspect_token(std::string)` / `bool requires_token(transport_kind)` | an explicit token of either level, who must present one |

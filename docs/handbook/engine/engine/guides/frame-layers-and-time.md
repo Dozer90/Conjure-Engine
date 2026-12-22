@@ -480,6 +480,10 @@ and the `FIXED_PHASES` span.
 > [!NOTE]
 > With `time_settings::forcedFrameDeltaSeconds > 0` (the headless default, 1/60) the wall clock is never read,
 > so a headless run is repeatable frame for frame; `jobs.workerCount = 0` makes it repeatable across machines too.
+> The frame pacer leaves such a run unpaced, its frames back to back, unless `pacing_settings::paceForcedDelta` is
+> set: it is then paced to `targetHz`, or else to the forced delta's own rate (the nearest whole one), and game time
+> is at most real time, because a frame that comes late is not made up. The pacing changes when frames run, not
+> what they compute. Only a headless editor that serves the AI protocol sets it.
 
 ## Frame statistics and scratch memory
 

@@ -307,6 +307,10 @@ the line just before **Changed by**.
 section per group of settings (window, time, physics, rendering, audio and the rest) and one for your scene's layer
 names.
 
+**Startup scene** takes the path of a scene you have not made yet, so you can name it first: the Console shows a
+warning, and until the scene is there the game does not start and the editor opens with an empty scene. A prefab
+or another asset that is not a scene is kept with the same warning, and the game does not start with it.
+
 Change a value and it is saved to `project.json` at once. Most settings take effect in the editor the next time
 the project opens. [Exporting](exporting.md#exporting-your-game) uses your current settings.
 **Undo** takes a change back. Hover over a row to see where it lives in `project.json`.

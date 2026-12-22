@@ -25,16 +25,16 @@ Dear ImGui, and `tools/check_distribution_symbols.py` proves it on the binaries.
 
 ## Command line
 
-Everything `engine::command_line` recognises: `--project <dir>`, `--scene <path>`, `--headless`,
-`--frames <n>`, `--rhi auto|d3d12|vulkan|null`, `--audio auto|miniaudio|null|off`, `--no-physics`,
-`--scripting`, `--no-scripting`, `--no-render`, `--width <n>`, `--height <n>`, `--fullscreen`, `--no-vsync`,
-`--fixed-hz <n>`, `--fixed-frame-delta <s>`, `--target-hz <n>`, `--time-scale <f>`, `--jobs <n|auto>`,
-`--log-level <level>`, `--log-file <path>`, `--help`. The merge order is defaults, then `--headless`, then
-`project.json`, then the flags. The runtime consumes no option of its own: an unknown flag is `BAD_ARGUMENTS`
-with the usage text, and `--exec` / `--export` belong to the editor. Without `--project` the runtime runs the
-`project.json` next to the executable, which is how an exported folder starts from a double-click; only when
-there is none does it exit 3. Paths may contain any Unicode characters: on Windows the arguments are read from
-the wide command line and the process runs with the UTF-8 code page.
+Everything `engine::command_line` recognises: `--project <dir>`, `--scene <path>`, `--headless`, `--frames <n>`, `--rhi
+auto|d3d12|vulkan|null`, `--audio auto|miniaudio|null|off`, `--no-physics`, `--scripting`, `--no-scripting`,
+`--no-render`, `--width <n>`, `--height <n>`, `--fullscreen`, `--no-vsync`, `--fixed-hz <n>`, `--fixed-frame-delta <s>`,
+`--target-hz <n>`, `--time-scale <f>`, `--jobs <n|auto>`, `--log-level <level>`, `--log-file <path>`, `--help`. The
+merge order is defaults, then `--headless`, then `project.json`, then the flags. A `--fixed-hz` below 10 raises the
+frame clamp (`time.max_frame_delta_seconds`) to the new fixed step, which it may not be below. The runtime consumes no
+option of its own: an unknown flag is `BAD_ARGUMENTS` with the usage text, and `--exec` / `--export` belong to the
+editor. Without `--project` the runtime runs the `project.json` next to the executable, which is how an exported folder
+starts from a double-click; only when there is none does it exit 3. Paths may contain any Unicode characters: on Windows
+the arguments are read from the wide command line and the process runs with the UTF-8 code page.
 
 > [!IMPORTANT]
 > A `--headless` run does not execute C# scripts, whatever `project.json` says: it starts without the scripting
