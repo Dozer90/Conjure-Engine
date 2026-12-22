@@ -2,6 +2,8 @@
 #include "assets/binary_io.h"
 #include "assets/fnv1a.h"
 
+#include "conjure/core/assert.h"
+#include "conjure/core/containers/flat_hash_map.h"
 #include "conjure/core/json/writer.h"
 
 #include <algorithm>
@@ -9,6 +11,7 @@
 #include <cstddef>
 #include <cstring>
 #include <format>
+#include <limits>
 #include <memory>
 #include <span>
 #include <string>
@@ -33,6 +36,13 @@ namespace {
     /// </summary>
     constexpr bool range_fits(u64 offset, u64 length, u64 size) noexcept {
         return offset <= size && length <= size - offset;
+    }
+
+    /// <summary>
+    /// The next multiple of the payload alignment at or after 'offset'.
+    /// </summary>
+    constexpr u64 payload_aligned(u64 offset) noexcept {
+        return (offset + (pack_header::PAYLOAD_ALIGNMENT - 1)) & ~u64{pack_header::PAYLOAD_ALIGNMENT - 1};
     }
 
     core::error asset_pack_io_error(std::string_view what, std::string_view path, const core::error &cause) {
@@ -116,13 +126,11 @@ core::result<void> pack_writer::add(cooked_blob blob, std::string_view assetPath
           std::format("blob {} payload does not match its header", blob.header.id)
         );
     }
-    for (const entry &existing : mEntries) {
-        if (existing.blob.header.id == blob.header.id) {
-            return core::error(
-              core::error_code::ALREADY_EXISTS,
-              std::format("blob {} was already added", blob.header.id)
-            );
-        }
+    if (!mIds.insert(blob.header.id).second) {
+        return core::error(
+          core::error_code::ALREADY_EXISTS,
+          std::format("blob {} was already added", blob.header.id)
+        );
     }
     mEntries.push_back(entry{std::move(blob), std::string(assetPath)});
     return core::status::success();
@@ -138,11 +146,15 @@ std::vector<std::byte> pack_writer::build(pack_stats &outStats) const {
         return a->blob.header.id < b->blob.header.id;
     });
 
-    // Table layout: dependency ids and names in TOC order; payloads deduplicated by content.
-    std::vector<asset_id> dependencies = {};
-    std::string strings = {};
+    // The layout is decided first and the bytes are written second. Every offset follows from sizes alone,
+    // so the pack is assembled once, in a buffer of its final size, beside the blobs this writer holds
+    // (code sweep F611: it was built in three stages, each a copy of every payload).
+
+    // Tables: dependency ids and names in TOC order.
     std::vector<pack_toc_entry> toc = {};
     toc.reserve(sorted.size());
+    usize dependencyTotal = 0;
+    usize nameBytes = 0;
     for (const entry *item : sorted) {
         pack_toc_entry tocEntry = {};
         tocEntry.id = item->blob.header.id;
@@ -151,70 +163,83 @@ std::vector<std::byte> pack_writer::build(pack_stats &outStats) const {
         tocEntry.flags = item->blob.header.flags;
         tocEntry.blobSize = item->blob.payload.size();
         tocEntry.payloadHash = item->blob.header.payloadHash;
-        tocEntry.dependencyStart = static_cast<u32>(dependencies.size());
+        tocEntry.dependencyStart = static_cast<u32>(dependencyTotal);
         tocEntry.dependencyCount = static_cast<u32>(item->blob.dependencies.size());
-        dependencies.insert(dependencies.end(), item->blob.dependencies.begin(), item->blob.dependencies.end());
-        tocEntry.nameOffset = static_cast<u32>(strings.size());
+        dependencyTotal += item->blob.dependencies.size();
+        tocEntry.nameOffset = static_cast<u32>(nameBytes);
         tocEntry.nameLength = static_cast<u32>(item->assetPath.size());
-        strings.append(item->assetPath);
+        nameBytes += item->assetPath.size();
         toc.push_back(tocEntry);
     }
 
     const u64 tocOffset = pack_header::SIZE;
     const u64 dependencyTableOffset = tocOffset + u64{pack_toc_entry::SIZE} * toc.size();
-    const u64 stringTableOffset = dependencyTableOffset + u64{16} * dependencies.size();
-    u64 blobsOffset = stringTableOffset + strings.size();
-    blobsOffset = (blobsOffset + (pack_header::PAYLOAD_ALIGNMENT - 1)) & ~u64{pack_header::PAYLOAD_ALIGNMENT - 1};
+    const u64 stringTableOffset = dependencyTableOffset + u64{16} * dependencyTotal;
+    const u64 blobsOffset = payload_aligned(stringTableOffset + nameBytes);
 
-    // Payload placement: identical payloads (same hash, size and bytes) share one copy.
-    struct placed_payload {
-        u64 hash = 0;
-        u64 offset = 0;
-        const std::vector<std::byte> *bytes = nullptr;
-    };
-    std::vector<placed_payload> placed = {};
-    std::vector<std::byte> payloadArea = {};
+    // Payload placement: identical payloads (same hash, size and bytes) share one copy, the first in TOC
+    // order. The placed payloads of one hash form a chain in that order, so a payload is compared with those
+    // alone and the first equal one is the one a search of every placed payload would find.
+    constexpr u32 NO_ENTRY = std::numeric_limits<u32>::max();
+    core::flat_hash_map<u64, u32> firstWithHash = {};        // payload hash -> the first placed entry with it
+    firstWithHash.reserve(sorted.size());
+    std::vector<u32> nextWithHash(sorted.size(), NO_ENTRY);   // placed entry -> the next placed one of its hash
+    std::vector<u32> placed = {};                             // the entries whose payload is written, in order
+    placed.reserve(sorted.size());
+    u64 packEnd = blobsOffset;
     u32 duplicates = 0;
-    for (usize index = 0; index < sorted.size(); ++index) {
+    for (u32 index = 0; index < sorted.size(); ++index) {
         const std::vector<std::byte> &payload = sorted[index]->blob.payload;
-        const u64 hash = toc[index].payloadHash;
+        const auto [first, isFirstWithHash] = firstWithHash.try_emplace(toc[index].payloadHash, index);
+        u32 lastWithHash = NO_ENTRY;
         bool reused = false;
-        for (const placed_payload &candidate : placed) {
-            if (candidate.hash == hash && candidate.bytes->size() == payload.size() && *candidate.bytes == payload) {
-                toc[index].blobOffset = candidate.offset;
-                reused = true;
-                break;
+        if (!isFirstWithHash) {
+            for (u32 candidate = first->second; candidate != NO_ENTRY; candidate = nextWithHash[candidate]) {
+                if (sorted[candidate]->blob.payload == payload) {
+                    toc[index].blobOffset = toc[candidate].blobOffset;
+                    reused = true;
+                    break;
+                }
+                lastWithHash = candidate;
             }
         }
         if (reused) {
             ++duplicates;
             continue;
         }
-        while (payloadArea.size() % pack_header::PAYLOAD_ALIGNMENT != 0) {
-            payloadArea.push_back(std::byte{0});
+        if (lastWithHash != NO_ENTRY) {
+            nextWithHash[lastWithHash] = index;
         }
-        const u64 offset = blobsOffset + payloadArea.size();
-        payloadArea.insert(payloadArea.end(), payload.begin(), payload.end());
-        toc[index].blobOffset = offset;
-        placed.push_back(placed_payload{hash, offset, &payload});
+        toc[index].blobOffset = payload_aligned(packEnd);
+        packEnd = toc[index].blobOffset + payload.size();
+        placed.push_back(index);
     }
 
-    // Everything after the header is hashed; the header is written last.
-    std::vector<std::byte> body = {};
-    body.reserve(static_cast<usize>(blobsOffset - pack_header::SIZE) + payloadArea.size());
-    detail::byte_writer bodyOut(body);
+    // The body, written in place after room for the header. Growing inside the reserved size fills with
+    // zeros, which is the padding before the first payload and between payloads.
+    std::vector<std::byte> pack = {};
+    pack.reserve(static_cast<usize>(packEnd));
+    pack.resize(pack_header::SIZE);
+    detail::byte_writer out(pack);
     for (const pack_toc_entry &tocEntry : toc) {
-        write_toc_entry(bodyOut, tocEntry);
+        write_toc_entry(out, tocEntry);
     }
-    for (const asset_id &dependency : dependencies) {
-        bodyOut.uuid_value(dependency);
+    for (const entry *item : sorted) {
+        for (const asset_id &dependency : item->blob.dependencies) {
+            out.uuid_value(dependency);
+        }
     }
-    bodyOut.chars(std::span<const char>(strings.data(), strings.size()));
-    while (body.size() + pack_header::SIZE < blobsOffset) {
-        body.push_back(std::byte{0});
+    for (const entry *item : sorted) {
+        out.chars(std::span<const char>(item->assetPath.data(), item->assetPath.size()));
     }
-    bodyOut.bytes(payloadArea);
+    pack.resize(static_cast<usize>(blobsOffset));
+    for (const u32 index : placed) {
+        pack.resize(static_cast<usize>(toc[index].blobOffset));
+        out.bytes(sorted[index]->blob.payload);
+    }
+    CONJURE_ASSERT(pack.size() == packEnd, "pack_writer::build wrote {} of {} bytes", pack.size(), packEnd);
 
+    // Everything after the header is hashed; the header is written last, over the room left for it.
     pack_header header = {};
     header.formatVersion = PACK_FORMAT_VERSION;
     header.flags = 0;
@@ -223,22 +248,22 @@ std::vector<std::byte> pack_writer::build(pack_stats &outStats) const {
     header.dependencyTableOffset = dependencyTableOffset;
     header.stringTableOffset = stringTableOffset;
     header.blobsOffset = blobsOffset;
-    header.contentHash = hash_bytes(body);
+    header.contentHash = hash_bytes(std::span<const std::byte>(pack).subspan(pack_header::SIZE));
 
-    std::vector<std::byte> pack = {};
-    pack.reserve(pack_header::SIZE + body.size());
-    detail::byte_writer out(pack);
-    out.chars(std::span<const char>(pack_header::MAGIC.data(), pack_header::MAGIC.size()));
-    out.u32_value(header.formatVersion);
-    out.u32_value(header.flags);
-    out.u32_value(header.entryCount);
-    out.u64_value(header.tocOffset);
-    out.u64_value(header.dependencyTableOffset);
-    out.u64_value(header.stringTableOffset);
-    out.u64_value(header.blobsOffset);
-    out.u64_value(header.contentHash);
-    out.align(pack_header::SIZE);
-    out.bytes(body);
+    std::vector<std::byte> headerBytes = {};
+    headerBytes.reserve(pack_header::SIZE);
+    detail::byte_writer headerOut(headerBytes);
+    headerOut.chars(std::span<const char>(pack_header::MAGIC.data(), pack_header::MAGIC.size()));
+    headerOut.u32_value(header.formatVersion);
+    headerOut.u32_value(header.flags);
+    headerOut.u32_value(header.entryCount);
+    headerOut.u64_value(header.tocOffset);
+    headerOut.u64_value(header.dependencyTableOffset);
+    headerOut.u64_value(header.stringTableOffset);
+    headerOut.u64_value(header.blobsOffset);
+    headerOut.u64_value(header.contentHash);
+    headerOut.align(pack_header::SIZE);
+    std::copy(headerBytes.begin(), headerBytes.end(), pack.begin());
 
     outStats.entryCount = header.entryCount;
     outStats.packBytes = pack.size();

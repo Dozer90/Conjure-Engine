@@ -1,3 +1,4 @@
+#include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/doctest.h"
 #include "assets_test_support.h"
 
@@ -8,8 +9,10 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/vfs/memory_file_system.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <map>
 #include <memory>
 #include <span>
 #include <string>
@@ -56,6 +59,59 @@ namespace {
               writer.add(
                 make_test_blob(test_id(index), content, dependencies),
                 "assets://item" + std::to_string(index) + ".ta"
+              )
+            );
+        }
+        return writer;
+    }
+
+    constexpr u32 LAYOUT_ENTRIES = 120;
+
+    /// <summary>
+    /// The payload of entry 'index' of the layout set: lengths that are no multiple of the payload alignment,
+    /// some empty, and every fourth one a repeat of an earlier entry's, so a repeat sits next to its first copy
+    /// in uuid order for some entries and far from it for others.
+    /// </summary>
+    std::string layout_content(u32 index) {
+        if (index % 11 == 0) {
+            return {};
+        }
+        if (index % 4 == 0) {
+            return layout_content(index % 9 + 1);
+        }
+        return std::string((index * 37) % 97, static_cast<char>('a' + index % 26)) + std::to_string(index);
+    }
+
+    /// <summary>
+    /// Names of different lengths; every thirteenth entry has none, as an asset without a path has.
+    /// </summary>
+    std::string layout_name(u32 index) {
+        if (index % 13 == 0) {
+            return {};
+        }
+        return "assets://layout/" + std::string(index % 5, 'x') + std::to_string(index) + ".ta";
+    }
+
+    std::vector<asset_id> layout_dependencies(u32 index) {
+        std::vector<asset_id> dependencies = {};
+        if (index > 1) {
+            dependencies.push_back(test_id(index - 1));
+        }
+        if (index > 2 && index % 3 == 0) {
+            dependencies.push_back(test_id(index - 2));
+        }
+        std::sort(dependencies.begin(), dependencies.end());
+        return dependencies;
+    }
+
+    pack_writer make_layout_writer() {
+        pack_writer writer = {};
+        for (u32 step = 0; step < LAYOUT_ENTRIES; ++step) {
+            const u32 index = (step * 7) % LAYOUT_ENTRIES + 1;   // every entry once, out of uuid order
+            CONJURE_REQUIRE_OK(
+              writer.add(
+                make_test_blob(test_id(index), layout_content(index), layout_dependencies(index)),
+                layout_name(index)
               )
             );
         }
@@ -149,6 +205,94 @@ TEST_SUITE("assets/asset_pack") {
         CHECK(a == b);
         CHECK(first.contentHash == second.contentHash);
         CHECK(make_writer(6).build_manifest() == make_writer(6).build_manifest());
+    }
+
+    TEST_CASE("pack_writer - a rebuilt pack is byte-identical to the reference layout with duplicated payloads") {
+        pack_stats stats = {};
+        const std::vector<std::byte> bytes = make_layout_writer().build(stats);
+        // Taken from the writer as it was before code sweep F611 changed how it assembles a pack. The content
+        // hash covers every byte after the header, and the header's own fields are checked below.
+        CHECK(stats.packBytes == 18521);
+        CHECK(stats.contentHash == 0xe9a6b32a0fa68371ull);
+        CHECK(stats.duplicatesRemoved == 37);
+        CHECK(stats.entryCount == LAYOUT_ENTRIES);
+        REQUIRE(bytes.size() == stats.packBytes);
+
+        // The same layout from its rules: the tables follow the header without a gap, the payloads start at
+        // the next multiple of the alignment, each payload that is new in uuid order goes to the next aligned
+        // offset, a repeated one points at its first copy, and every gap is zero.
+        pack_reader reader = {};
+        CONJURE_REQUIRE_OK(reader.open_bytes(bytes));
+        const pack_header &header = reader.header();
+        REQUIRE(reader.toc().size() == LAYOUT_ENTRIES);
+        usize dependencyTotal = 0;
+        usize nameBytes = 0;
+        for (u32 index = 1; index <= LAYOUT_ENTRIES; ++index) {
+            dependencyTotal += layout_dependencies(index).size();
+            nameBytes += layout_name(index).size();
+        }
+        const u64 alignment = pack_header::PAYLOAD_ALIGNMENT;
+        CHECK(header.tocOffset == pack_header::SIZE);
+        CHECK(header.dependencyTableOffset == pack_header::SIZE + pack_toc_entry::SIZE * LAYOUT_ENTRIES);
+        CHECK(header.stringTableOffset == header.dependencyTableOffset + 16 * dependencyTotal);
+        CHECK(header.blobsOffset == ((header.stringTableOffset + nameBytes + alignment - 1) & ~(alignment - 1)));
+
+        std::map<std::string, u64> firstCopy = {};   // payload -> where its one copy lies
+        u64 cursor = header.stringTableOffset + nameBytes;
+        u32 repeats = 0;
+        bool gapsAreZero = true;
+        for (u32 index = 1; index <= LAYOUT_ENTRIES; ++index) {
+            CAPTURE(index);
+            const pack_toc_entry &entry = reader.toc()[index - 1];
+            REQUIRE(entry.id == test_id(index));
+            const std::string content = layout_content(index);
+            const auto known = firstCopy.find(content);
+            if (known != firstCopy.end()) {
+                CHECK(entry.blobOffset == known->second);
+                ++repeats;
+            } else {
+                const u64 offset = (cursor + alignment - 1) & ~(alignment - 1);
+                for (u64 gap = cursor; gap < offset; ++gap) {
+                    gapsAreZero = gapsAreZero && bytes[static_cast<usize>(gap)] == std::byte{0};
+                }
+                CHECK(entry.blobOffset == offset);
+                firstCopy.emplace(content, offset);
+                cursor = offset + content.size();
+            }
+            CHECK(entry.blobSize == content.size());
+            core::result<cooked_blob> blob = reader.read(entry);
+            CONJURE_REQUIRE_OK(blob);
+            CHECK(text_of(blob.value().payload) == content);
+            CHECK(blob.value().dependencies == layout_dependencies(index));
+            CHECK(reader.name_of(entry) == layout_name(index));
+        }
+        CHECK(gapsAreZero);
+        CHECK(cursor == bytes.size());   // nothing follows the last payload
+        CHECK(repeats == stats.duplicatesRemoved);
+    }
+
+    TEST_CASE("regression - code sweep F611 building a pack requests about one copy of its payloads") {
+        // 64 different payloads of 16 KiB: about one MiB of content beside a few KiB of tables.
+        constexpr u32 COUNT = 64;
+        constexpr usize PAYLOAD_BYTES = 16 * 1024;
+        pack_writer writer = {};
+        for (u32 index = 1; index <= COUNT; ++index) {
+            const std::string content = std::to_string(1000 + index) + std::string(PAYLOAD_BYTES - 4, 'p');
+            CONJURE_REQUIRE_OK(
+              writer.add(make_test_blob(test_id(index), content), "assets://big" + std::to_string(index) + ".ta")
+            );
+        }
+
+        pack_stats stats = {};
+        const conjure::testing::allocation_scope scope = {};
+        const std::vector<std::byte> bytes = writer.build(stats);
+        const u64 requested = scope.allocated_bytes();
+        REQUIRE(stats.packBytes > u64{COUNT} * PAYLOAD_BYTES);
+        CHECK(bytes.size() == stats.packBytes);
+
+        // The writer holds every payload already; the pack it returns is the one more copy a build needs.
+        CAPTURE(stats.packBytes);
+        CHECK(requested < stats.packBytes + stats.packBytes / 4);
     }
 
     TEST_CASE("pack_reader - corrupt header, bad content hash and truncated blob are rejected at open") {

@@ -154,6 +154,14 @@ cooked blob only, so its answer is deterministic; a type that is never packed (`
 since it would never run. `conjure_assets` still knows no concrete type: the font and UI modules register the flag and
 their inspectors.
 
+What a cook costs (code sweep F611). The cook asks `is_stale()` per member instead of searching the stale list, and
+`pack_writer` finds a repeated uuid and a repeated payload through a hash, so both grow with the number of assets and
+not with its square. `pack_writer::build()` decides the whole layout from sizes first and then writes the pack once,
+into a buffer of its final size: a build needs the blobs the writer holds plus one copy of the pack. The bytes are the
+same as before (the uuid-sorted tables, payloads 16-byte aligned, a repeated payload stored at its first copy in uuid
+order). Writing the pack to disk without holding it in memory needs a streaming write in `core::vfs`, which does not
+exist yet.
+
 Records without a usable uuid (corrupt, duplicate or unwritable meta) carry a transient uuid that is
 never persisted, so they are browsable (`records()`, `find_by_path`) and loads of them fail with
 `META_INVALID` / `DUPLICATE_UUID`. A meta that gives a sub-asset a uuid another asset already has (a copied

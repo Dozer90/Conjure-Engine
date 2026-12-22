@@ -50,6 +50,7 @@ class CONJURE_API pack_writer
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>private</td><td><code class="signature">mEntries</code></td><td><code class="signature">std::vector&lt;<a href="pack-writer-entry.html">entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mIds</code></td><td><code class="signature"><a href="../../core/containers/flat-hash-map/flat-hash-set.html">core::<wbr>flat_<wbr>hash_<wbr>set</a>&lt;<wbr><a href="../asset-types.html#symbol-asset-id">asset_<wbr>id</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -70,7 +71,7 @@ class CONJURE_API pack_writer
 <div class="function-declaration" id="function-build-1"><pre><code>[[<span class="na">nodiscard</span>]] std::vector&lt;std::byte&gt; build(
     <a href="pack-stats.html">pack_stats</a> &amp;outStats) <span class="k">const</span>;</code></pre></div>
 
-<p>Serialises the pack: sorts by uuid, deduplicates payloads by (hash, size, bytes).</p>
+<p>Serialises the pack: sorts by uuid, deduplicates payloads by (hash, size, bytes). The pack is assembled once, in a buffer of its final size, so a build needs one copy of the content beside the blobs the writer holds.</p>
 
 #### `build_manifest` {#function-build-manifest}
 

@@ -4,6 +4,7 @@
 #include "conjure/assets/cooked_blob.h"
 
 #include "conjure/core/api.h"
+#include "conjure/core/containers/flat_hash_map.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 #include "conjure/core/vfs/file_system.h"
@@ -81,6 +82,7 @@ namespace conjure::assets {
             };
 
             std::vector<entry> mEntries = {};
+            core::flat_hash_set<asset_id> mIds = {};   // the uuids in mEntries, so add() searches no list
 
         public:
             pack_writer();
@@ -104,7 +106,9 @@ namespace conjure::assets {
             }
 
             /// <summary>
-            /// Serialises the pack: sorts by uuid, deduplicates payloads by (hash, size, bytes).
+            /// Serialises the pack: sorts by uuid, deduplicates payloads by (hash, size, bytes). The pack is
+            /// assembled once, in a buffer of its final size, so a build needs one copy of the content beside
+            /// the blobs the writer holds.
             /// </summary>
             [[nodiscard]] std::vector<std::byte> build(pack_stats &outStats) const;
 

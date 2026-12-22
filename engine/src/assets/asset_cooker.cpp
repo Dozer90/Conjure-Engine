@@ -135,7 +135,6 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
     core::flat_hash_set<asset_id> importedThisCook = {};
     std::vector<cook_failure> candidateFailures = {};
     {
-        const std::vector<asset_id> stale = mDatabase->stale_ids();
         std::vector<asset_id> toImport = {};
         for (const asset_id &id : candidates) {
             const std::optional<asset_record> record = mDatabase->find(id);
@@ -143,8 +142,7 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
                 continue;
             }
             const asset_id primary = record->is_sub_asset() ? record->parentId : id;
-            const bool isStale = std::find(stale.begin(), stale.end(), primary) != stale.end();
-            if (isStale && can_cook(record->status)) {
+            if (mDatabase->is_stale(primary) && can_cook(record->status)) {
                 toImport.push_back(primary);
             }
         }
@@ -197,7 +195,6 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
         members.clear();
         memberFailures.clear();
         std::vector<asset_id> toImport = {};
-        const std::vector<asset_id> stale = mDatabase->stale_ids();
         for (const asset_id &id : closure.value()) {
             const std::optional<asset_record> record = mDatabase->find(id);
             if (!record.has_value()) {
@@ -217,7 +214,7 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
             }
             members.push_back(id);
             const asset_id primary = record->is_sub_asset() ? record->parentId : id;
-            if (std::find(stale.begin(), stale.end(), primary) != stale.end() && !importedThisCook.contains(primary)) {
+            if (mDatabase->is_stale(primary) && !importedThisCook.contains(primary)) {
                 toImport.push_back(primary);
             }
         }
