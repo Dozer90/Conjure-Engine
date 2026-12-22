@@ -775,4 +775,52 @@ TEST_SUITE("assets/hot_reload") {
         CHECK(controller.last_report().sourcesReimported == 0);
         CHECK(pipeline.probe.count(operation::WRITE_FILE_ATOMIC, "db.bin") == 0);
     }
+
+    TEST_CASE("regression - hot reload does not import the cache files of a mount whose root holds the cache") {
+        using operation = probe_file_system::operation;
+        // An assets folder outside the project: the watched root, the mount's root and the folder that holds
+        // the cache are one. Every import writes a blob, the snapshot and the import log there.
+        pipeline_fixture pipeline(0, asset_type_flags::NONE);   // lends its importers, types, jobs and manager
+        core::vfs::memory_file_system outside = {};
+        probe_file_system probe(outside);
+        asset_database database(probe, pipeline.importers, pipeline.manager->types(), &pipeline.jobs);
+        CONJURE_REQUIRE_OK(database.add_mount("assets", ""));
+        CONJURE_REQUIRE_OK(database.open(".conjure/cache", "test"));
+        CONJURE_REQUIRE_OK(outside.write_file("hero.ta", bytes_of("hero v1")));
+        CONJURE_REQUIRE_OK(database.scan());
+        CONJURE_REQUIRE_OK(database.import_stale(pipeline.jobs));
+        // The project's second start: the cache files exist when the scan runs.
+        CONJURE_REQUIRE_OK(database.scan());
+        CONJURE_REQUIRE_OK(database.import_stale(pipeline.jobs));
+        REQUIRE(database.find_by_path("assets://hero.ta").has_value());
+
+        polling_file_watcher watcher(probe, pipeline.jobs, 0.0);
+        hot_reload_controller controller(database, *pipeline.manager, watcher, pipeline.jobs);
+        watcher.add_root("");
+        CONJURE_REQUIRE_OK(watcher.snapshot());
+        const auto frame = [&watcher, &controller]() {
+            CONJURE_REQUIRE_OK(watcher.scan_now());
+            CONJURE_REQUIRE_OK(watcher.scan_now());
+            controller.update();
+        };
+
+        // The first save: one source is imported, which rewrites its blob, the snapshot and the log.
+        CONJURE_REQUIRE_OK(outside.write_file("hero.ta", bytes_of("hero v2, longer")));
+        frame();
+        CHECK(controller.last_report().sourcesReimported == 1);
+        CHECK(database.record_count() == 1);
+
+        // Those writes are the next frame's changes. None of them is a source, so nothing is imported or
+        // written again, in this frame or a later one.
+        probe.reset_counts();
+        for (u32 later = 0; later < 3; ++later) {
+            CAPTURE(later);
+            frame();
+            CHECK(controller.last_report().sourcesReimported == 0);
+            CHECK(database.record_count() == 1);
+        }
+        CHECK(probe.count(operation::WRITE_FILE_ATOMIC, "db.bin") == 0);
+        CHECK(probe.count(operation::WRITE_FILE_ATOMIC, ".meta") == 0);
+        CHECK(probe.count(operation::WRITE_FILE_ATOMIC, "import_log.txt") == 0);
+    }
 }

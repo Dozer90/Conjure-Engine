@@ -135,6 +135,15 @@ mounted that way as `engine://`, read-only, so its metas are committed, every ed
 `PERMISSION_DENIED`, and its uuids are claimed before a writable mount's. The hot reload controller and
 `find_by_file_path` see only the mounts on the database's own file system, the one the watcher watches.
 
+A mount's root can hold the cache: an assets folder outside the project is its own file system, mounted as `""`, and
+the cache (`.conjure/cache`) is opened inside it. Nothing at or below the cache root of the database's own file system
+is a source (`asset_database::is_cache_path`): `scan()` and hot reload skip the snapshot, the import log and the blobs,
+and `add_file()`, `create_asset()` and `move_asset()` refuse such a path with `INVALID_ARGUMENT`. Otherwise the second
+start of such a project registered its own cache files as assets, and every hot reload import, which writes there,
+set off the next. A snapshot written before this holds those files as records; the next `scan()` drops them (one INFO
+line) instead of keeping them as `MISSING_SOURCE`. The `.meta` files that were written beside the cache files stay on
+disk and are ignored. A mount over another file system has no cache, so the same path there is an ordinary source.
+
 Cooked only when used (`docs/design/19_ui_system.md` 12.8, D65). Every `engine://` record is a root of a cook, except a
 record of a type registered with `asset_type_flags::COOK_WHEN_REFERENCED` (the font and UI types): it is cooked only
 when the closure reaches it or `roots` / `alwaysInclude` name it, and `includeAll` skips it the same way, so an engine

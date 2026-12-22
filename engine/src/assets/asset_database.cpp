@@ -122,6 +122,24 @@ namespace {
         return {};
     }
 
+    core::error inside_cache(std::string_view assetPath) {
+        return core::error(
+          core::error_code::INVALID_ARGUMENT,
+          std::format("'{}' is inside the import cache, which holds no sources", assetPath)
+        );
+    }
+
+    /// <summary>
+    /// True when 'path' is 'root' or lies below it; both normalized. An empty root (the whole file system)
+    /// holds nothing, so a cache opened there hides no source.
+    /// </summary>
+    bool is_at_or_below(std::string_view path, std::string_view root) noexcept {
+        if (root.empty() || !core::str::starts_with(path, root)) {
+            return false;
+        }
+        return path.size() == root.size() || path[root.size()] == '/';
+    }
+
     core::error not_portable(std::string_view assetPath, std::string_view name) {
         return core::error(
           core::error_code::INVALID_ARGUMENT,
@@ -331,11 +349,17 @@ core::result<scan_report> asset_database::scan() {
             continue;
         }
         const std::string prefix = mount.rootPath.empty() ? std::string() : mount.rootPath + "/";
+        // A mount's root can hold the cache (an assets folder outside the project is the whole file system):
+        // the snapshot, the import log and the blobs are not sources.
+        const bool canHoldCache = mount.fileSystem == mFileSystem;
         core::result<void> enumerated = mount.fileSystem->enumerate(
           mount.rootPath,
           core::vfs::enumerate_flags::RECURSIVE | core::vfs::enumerate_flags::FILES,
           [&](std::string_view path, const core::vfs::file_stat &stat) {
               if (!stat.isRegular || is_meta_path(path) || detail::is_temporary_path(path)) {
+                  return;
+              }
+              if (canHoldCache && is_at_or_below(path, mCacheRoot)) {
                   return;
               }
               std::string_view relative = path;
@@ -690,6 +714,7 @@ core::result<scan_report> asset_database::scan() {
 
     // Sources that disappeared keep their records as MISSING_SOURCE so loaded payloads and
     // references stay meaningful.
+    u32 cacheRecordsDropped = 0;
     for (const entry &old : previous) {
         if (claimed.contains(old.record.id)) {
             continue;
@@ -697,12 +722,26 @@ core::result<scan_report> asset_database::scan() {
         if (is_transient(old.record.status)) {
             continue;   // transient records are rebuilt from the files that exist
         }
+        if (is_cache_source(old.record.mountIndex, old.record.relativePath)) {
+            // A snapshot from before cache files were skipped holds them as records. They never were
+            // sources, so they go instead of staying as missing ones.
+            ++cacheRecordsDropped;
+            continue;
+        }
         entry missing = old;
         if (missing.record.status != asset_record_status::MISSING_SOURCE) {
             ++report.recordsRemoved;
         }
         missing.record.status = asset_record_status::MISSING_SOURCE;
         next.push_back(std::move(missing));
+    }
+    if (cacheRecordsDropped != 0) {
+        CONJURE_LOG_INFO(
+          LOG_ASSETS,
+          "dropped {} record(s) of files inside the import cache '{}'",
+          cacheRecordsDropped,
+          mCacheRoot
+        );
     }
 
     // Hash changed sources (plus their side files); jobs when a job system is available.
@@ -1371,6 +1410,9 @@ core::result<asset_id> asset_database::add_file(std::string_view assetPath) {
     if (!stays_in_mount(relative)) {
         return leaves_mount(assetPath);
     }
+    if (is_cache_source(*mountIndex, relative)) {
+        return inside_cache(assetPath);
+    }
     if (find_by_path(assetPath).has_value()) {
         return core::error(core::error_code::ALREADY_EXISTS, std::format("'{}' is already known", assetPath));
     }
@@ -1415,6 +1457,9 @@ core::result<asset_id> asset_database::create_asset(
     const std::string relative = path_utils::normalize(parts->relativePath);
     if (!stays_in_mount(relative)) {
         return leaves_mount(assetPath);
+    }
+    if (is_cache_source(*mountIndex, relative)) {
+        return inside_cache(assetPath);
     }
     // The file system refuses such a name anyway (10_core.md C12); refusing it here is a bad argument rather
     // than a failed write, and the same answer move_asset gives.
@@ -1614,6 +1659,9 @@ core::result<void> asset_database::move_asset(const asset_id &id, std::string_vi
     const std::string newRelative = path_utils::normalize(parts->relativePath);
     if (!stays_in_mount(newRelative)) {
         return leaves_mount(newAssetPath);
+    }
+    if (is_cache_source(*mountIndex, newRelative)) {
+        return inside_cache(newAssetPath);
     }
     // Checked before anything moves (code sweep F753). The file system refuses to create a name that is not
     // portable, but the .meta of "rock." is "rock..meta", which is one: the meta would move, the source would
@@ -2062,6 +2110,10 @@ std::optional<asset_id> asset_database::find_by_file_path(std::string_view fileP
     return std::nullopt;
 }
 
+bool asset_database::is_cache_path(std::string_view filePath) const {
+    return is_at_or_below(path_utils::normalize(filePath), mCacheRoot);
+}
+
 std::optional<std::string> asset_database::asset_path_of(const asset_id &id) const {
     const std::shared_lock lock(mMutex);
     const entry *found = find_entry_locked(id);
@@ -2184,6 +2236,13 @@ std::string asset_database::file_path_for(u32 mountIndex, std::string_view relat
         return std::string(relativePath);
     }
     return path_utils::normalize(path_utils::join(mMounts[mountIndex].rootPath, relativePath));
+}
+
+bool asset_database::is_cache_source(u32 mountIndex, std::string_view relativePath) const {
+    if (mountIndex >= mMounts.size() || mMounts[mountIndex].fileSystem != mFileSystem) {
+        return false;   // the cache is on the database's own file system only
+    }
+    return is_at_or_below(file_path_for(mountIndex, relativePath), mCacheRoot);
 }
 
 core::vfs::file_system &asset_database::file_system_of(u32 mountIndex) const noexcept {

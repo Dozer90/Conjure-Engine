@@ -429,6 +429,16 @@ namespace conjure::assets {
             [[nodiscard]] std::optional<asset_id> find_by_file_path(std::string_view filePath) const;
 
             /// <summary>
+            /// True when 'filePath', a path of the database's own file system, is the cache root given to
+            /// open() or lies inside it. The snapshot, the import log and the cooked blobs live there and are
+            /// never sources, also when a mount's root holds the cache (an assets folder outside the project
+            /// is mounted as the whole file system, with the cache inside it): scan() and hot reload skip such
+            /// a file, and add_file(), create_asset() and move_asset() refuse it with INVALID_ARGUMENT. False
+            /// before open(), and always for a cache opened at the root of the file system. Main thread.
+            /// </summary>
+            [[nodiscard]] bool is_cache_path(std::string_view filePath) const;
+
+            /// <summary>
             /// "mount://relative#sub" of a record.
             /// </summary>
             [[nodiscard]] std::optional<std::string> asset_path_of(const asset_id &id) const;
@@ -455,6 +465,12 @@ namespace conjure::assets {
 
         private:
             [[nodiscard]] std::string file_path_for(u32 mountIndex, std::string_view relativePath) const;
+
+            /// <summary>
+            /// True when that source path of a mount lies inside the cache (is_cache_path), which only a
+            /// mount on the database's own file system can hold.
+            /// </summary>
+            [[nodiscard]] bool is_cache_source(u32 mountIndex, std::string_view relativePath) const;
             [[nodiscard]] core::vfs::file_system &file_system_of(u32 mountIndex) const noexcept;
             [[nodiscard]] core::result<void> ensure_writable(u32 mountIndex, std::string_view relativePath) const;
             [[nodiscard]] std::optional<u32> mount_index(std::string_view mountName) const noexcept;

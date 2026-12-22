@@ -206,6 +206,13 @@ class CONJURE_API asset_database
 
 <p>Imports every stale primary.</p>
 
+#### `is_cache_path` {#function-is-cache-path}
+
+<div class="function-declaration" id="function-is-cache-path-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_cache_path(
+    std::string_view filePath) <span class="k">const</span>;</code></pre></div>
+
+<p>True when <code>filePath</code>, a path of the database&#x27;s own file system, is the cache root given to <code><a href="#function-open-1">open</a>()</code> or lies inside it. The snapshot, the import log and the cooked blobs live there and are never sources, also when a mount&#x27;s root holds the cache (an assets folder outside the project is mounted as the whole file system, with the cache inside it): <code><a href="#function-scan-1">scan</a>()</code> and hot reload skip such a file, and <code><a href="#function-add-file-1">add_file</a>()</code>, <code><a href="#function-create-asset-1">create_asset</a>()</code> and <code><a href="#function-move-asset-1">move_asset</a>()</code> refuse it with <code>INVALID_ARGUMENT</code>. False before <code><a href="#function-open-1">open</a>()</code>, and always for a cache opened at the root of the file system. Main thread.</p>
+
 #### `is_open` {#function-is-open}
 
 <div class="function-declaration" id="function-is-open-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_open() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -393,6 +400,14 @@ class CONJURE_API asset_database
 <div class="function-declaration" id="function-hash-source-bytes-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u64">u64</a> hash_source_bytes(
     std::span&lt;<span class="k">const</span> std::byte&gt; primaryBytes,
     std::span&lt;<span class="k">const</span> std::string&gt; sideFiles) <span class="k">const</span>;</code></pre></div>
+
+#### `is_cache_source` {#function-is-cache-source}
+
+<div class="function-declaration" id="function-is-cache-source-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_cache_source(
+    <a href="../../core/types.html#symbol-u32">u32</a> mountIndex,
+    std::string_view relativePath) <span class="k">const</span>;</code></pre></div>
+
+<p>True when that source path of a mount lies inside the cache (<code>is_cache_path</code>), which only a mount on the database&#x27;s own file system can hold.</p>
 
 #### `load_snapshot` {#function-load-snapshot}
 

@@ -209,6 +209,11 @@ void hot_reload_controller::collect_dirty(std::vector<asset_id> &outDirty) {
         if (detail::is_temporary_path(path)) {
             continue;   // an atomic write in progress, never a source
         }
+        if (mDatabase->is_cache_path(path)) {
+            // The watched root can hold the cache (an assets folder outside the project). An import writes
+            // there, so taking those files for sources would make every import the cause of the next.
+            continue;
+        }
         const bool isMeta = core::str::ends_with(path, META_SUFFIX);
         if (isMeta) {
             path.remove_suffix(META_SUFFIX.size());
