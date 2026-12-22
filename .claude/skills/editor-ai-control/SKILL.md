@@ -372,8 +372,8 @@ Notes on particular commands:
   back, since normalising changes the other coordinates. `entity.set_transform` changes only the fields given; with
   `"space":"world"` an omitted local rotation or scale stays as it is.
 - Enum fields: a number must name a declared value (in flags, each bit must belong to one), else `INVALID_ARGS`
-  listing the names; a number already stored passes. Non-finite floats read as `"inf"`, `"-inf"` and `null` (NaN);
-  `entity.set_transform` takes finite numbers only.
+  listing the names; a number already stored passes inside a whole component, struct or array, never at the field's own
+  path. Non-finite floats read as `"inf"`, `"-inf"` and `null` (NaN); `entity.set_transform` takes finite numbers only.
 - `editor.layout.reset` rebuilds the default docked layout of the windowed UI: `NOT_AVAILABLE` headless, and it
   needs a project (`PROJECT_NOT_OPEN` on the start screen).
 - `editor.theme.set` needs the windowed UI as well (`NOT_AVAILABLE` headless, after the name is checked); the

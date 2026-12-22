@@ -31,7 +31,9 @@ public readonly struct AssetId : IEquatable<AssetId>
     public bool IsNull => High == 0 && Low == 0;
 
     /// <summary>
-    /// Parses the canonical 8-4-4-4-12 form (case-insensitive, hyphens optional); false for anything else.
+    /// Parses one of the two proper spellings, case-insensitive: 36 characters in the 8-4-4-4-12 form, with a hyphen
+    /// at each of the four places and nowhere else, or the same 32 hex digits without hyphens. Anything else returns
+    /// false and leaves <paramref name="id"/> at <c>default</c>, whose <c>IsNull</c> is true.
     /// </summary>
     public static bool TryParse(string? text, out AssetId id)
     {

@@ -148,7 +148,7 @@ Creates the static library `conjure_<name>` with alias `conjure::<name>`; public
 and `${PROJECT_BINARY_DIR}/generated/include`, private `engine/src`; the private define `CONJURE_MODULE_NAME="<name>"`;
 `FOLDER "Engine"`; the target property `CONJURE_PUBLIC_HEADERS` (read by `conjure_header_check()`); registration in the
 global property `CONJURE_STATIC_LIBRARIES` through `conjure_register_static_library()` (whole-archived into
-`conjure_shared` by `conjure_finalize_engine()`); and a `source_group(TREE engine)` for IDEs. Unknown arguments and a
+`conjure_shared` by `conjure_finalise_engine()`); and a `source_group(TREE engine)` for IDEs. Unknown arguments and a
 missing `SOURCES` are fatal.
 
 <a id="42-conjure_add_core_area"></a>
@@ -208,12 +208,12 @@ toolset); export step 5 ships them.
 
 ### The umbrella shared library and game modules
 
-`cmake/ConjureSharedLibrary.cmake` provides `conjure_finalize_engine()`, called once by the root file right
+`cmake/ConjureSharedLibrary.cmake` provides `conjure_finalise_engine()`, called once by the root file right
 after `add_subdirectory(engine)` (idempotent). It creates two targets:
 
 | Target | What it is |
 |---|---|
-| `conjure_abi_identity` | custom target writing `${PROJECT_BINARY_DIR}/generated/include/conjure/modules/abi_identity.h`: `CONJURE_ABI_HEADER_HASH` (a hash over every public header of every engine module, recomputed at build time), `CONJURE_ABI_COMPILER_MAJOR` and the runtime facts `CONJURE_ABI_RUNTIME_DYNAMIC_CRT` / `_ASAN` / `_UBSAN`; `conjure_modules` and `conjure_shared` depend on it |
+| `conjure_abi_identity` | custom target writing `${PROJECT_BINARY_DIR}/generated/include/conjure/modules/abi_identity.h`: `CONJURE_ABI_HEADER_HASH` (a hash over every public header of every engine module and the two macro tables `native_api.inl` and `bindings_error.inl`, recomputed at build time), `CONJURE_ABI_COMPILER_MAJOR` and the runtime facts `CONJURE_ABI_RUNTIME_DYNAMIC_CRT` / `_ASAN` / `_UBSAN` / `_TSAN` (a module's signature takes its compiler, CRT and sanitizer facts from the module's own compile, [Modules](../engine/modules.md#31-the-abi-handshake)); `conjure_modules` and `conjure_shared` depend on it |
 | `conjure_shared` (alias `conjure::shared`) | `SHARED` library whole-archiving every library in `CONJURE_STATIC_LIBRARIES` (every engine module; `editor_core`, `editor_kit` and `editor_ui` outside Distribution), so one copy of every engine symbol and global exists in the process; consumers get `CONJURE_SHARED_IMPORTS`, the engine include directories, every engine library's interface definitions, `conjure::platform_defines` and glm |
 
 Every static library is compiled with `CONJURE_SHARED_EXPORTS` and hidden visibility (`conjure_apply_export_settings()`

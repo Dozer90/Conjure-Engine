@@ -324,15 +324,15 @@ flag. A zero scale is allowed.
 object in world space leaves its rotation and scale alone.
 
 Normalising after a one-coordinate edit changes the other coordinates too, so the reply says what was stored. A
-`component.set` of a rotation path or of the whole transform answers `{guid, path, previous, value, rotation}`: `value`
-is what the path holds now and `rotation` the whole stored rotation, `[x, y, z, w]`. `component.set_many` adds
-`rotations`, one `{entity, rotation}` for each item that writes a transform or its rotation; it puts each rotation
-together from all of its items first, so a coordinate on the way may be zero. Undo puts back the whole previous
-rotation, and redo writes the stored one.
+`component.set` of a rotation path or of the whole transform answers `{guid, path, previous, value, rotation}`: `path`
+as the request spelt it, `value` what the path holds now and `rotation` the whole stored rotation, `[x, y, z, w]`.
+`component.set_many` adds `rotations`, one `{entity, rotation}` for each entity whose transform or rotation the batch
+writes, not one per item; it puts each rotation together from all of that entity's items first, so a coordinate on the
+way may be zero. Undo puts back the whole previous rotation, and redo writes the stored one.
 
 ```
 -> {"id":30,"cmd":"component.set","args":{"entity":"Crate","path":"transform.rotation.y","value":1}}
-<- {"id":30,"ok":true,"result":{"guid":"5b1f...","path":"conjure.scene.local_transform.rotation.y","previous":0,"value":0.7071068,"rotation":[0,0.7071068,0,0.7071068],"revision":42}}
+<- {"id":30,"ok":true,"result":{"guid":"5b1f...","path":"transform.rotation.y","previous":0,"value":0.7071068,"rotation":[0,0.7071068,0,0.7071068],"revision":42}}
 ```
 
 An edit of the whole transform that carries the stored rotation back unchanged keeps it, even one that no edit could
@@ -342,8 +342,9 @@ written through its own path is checked every time.
 A number written into an enum field must name one of its values; in a set of flags each bit must belong to a named
 value. Otherwise the command is `INVALID_ARGS`, and the message names the field and the number and lists the values
 (`Expected one of PERSPECTIVE, ORTHOGRAPHIC`, or `Expected a combination of ...` for flags). The ALL_CAPS names work as
-before. A number already stored passes, so an edit of another field keeps an old number; scene files and the archive
-`entity.restore` reads still load any number that fits.
+before. A number already stored passes inside a wider value (a whole component, a struct or an array), so an edit of
+another field keeps an old number; written to the enum field's own path it is refused. Undo puts an old number back, and
+scene files and the archive `entity.restore` reads still load any number that fits.
 
 Replies, `entity.get`, `component.get` and the undo history spell a float that is not finite the way scene files do:
 `"inf"`, `"-inf"`, and `null` for NaN, so the repair of an infinite position can be undone. `entity.set_transform` takes

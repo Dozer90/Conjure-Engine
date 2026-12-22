@@ -155,12 +155,12 @@ asking for GitHub-hosted runners, run the same jobs on GitHub-hosted Windows Ser
 
 Every build leg configures (a leg that requires scripting fails when the configure turned it off), builds, runs its
 test preset, then `ctest -L "downloaded|process" --no-tests=error`, then on Windows the widget kit and game UI
-goldens (`-L "kit_visual|ui_visual"`), and last `tools/ctest_check_skips.py` over every report of the leg: a skip
-fails the leg unless its label or name tag is allowed there. `style-and-headers` runs
-`check_style.py --tests-mirror-headers`, the Distribution path check tests, `check_exports.py`, the tool self-tests,
-the documentation checks (`check_docs.py`, the docs tools' tests, `regenerate_docs.py --check`,
-`mkdocs build --strict`), the header check (`conjure_header_check`) and `dotnet format --verify-no-changes` on
-`Conjure.Managed`, `Conjure.Bootstrap`, `Conjure.TestScripts` and `Conjure.Ui`.
+goldens (`-L "kit_visual|ui_visual"`), and last `tools/ctest_check_skips.py` over every report of the leg: a skip fails
+the leg unless a label or name tag allowed there stands for the precondition the case printed. `style-and-headers` runs
+`check_style.py --tests-mirror-headers`, the Distribution path check tests, `check_exports.py`, the tool self-tests, the
+documentation checks (`check_docs.py`, the docs tools' tests, `regenerate_docs.py --check`, `mkdocs build --strict`),
+the header check (`conjure_header_check`) and `dotnet format --verify-no-changes` on `Conjure.Managed`,
+`Conjure.Bootstrap`, `Conjure.TestScripts` and `Conjure.Ui`.
 
 `.github/workflows/nightly.yml` runs daily and gates no pull request: `full-matrix-nightly` and
 `full-matrix-nightly-linux` (the four build legs with the `*-nightly` test presets, or

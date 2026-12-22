@@ -257,8 +257,8 @@ matched on their native characters without regard to ASCII case and reported in 
 the exception (`msvc_library_kind_of`: a `d` directly after the `140` or at the end of the name, as in
 `vcruntime140d.dll` and `msvcp140_1d.dll`): it must not be redistributed, stays behind and is named in one
 warning. The copy runs on every platform; a directory without a library to copy is complete everywhere except for
-a pipeline built against Microsoft's standard library and its DLL runtime (`CONJURE_ABI_RUNTIME_DYNAMIC_CRT`
-through `modules::ABI_SIGNATURE_RUNTIME_FLAGS`; a static-runtime build imports none), where the report gains a
+a pipeline built against Microsoft's standard library and its DLL runtime (the `ABI_RUNTIME_DYNAMIC_CRT` bit
+of `modules::ABI_SIGNATURE_RUNTIME_FLAGS`; a static-runtime build imports none), where the report gains a
 warning that the game needs the Microsoft Visual C++ Redistributable.
 
 An earlier export into the same folder is cleared at the start of step 2 (code sweep F461, `clear_earlier_export`):

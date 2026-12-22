@@ -277,15 +277,19 @@ class counting_consumer final : public module_consumer {
 ## The ABI check
 
 Before a native module's entry runs the manager calls its `conjure_module_describe()` and compares the returned
-`conjure_module_abi_signature` with `host_abi_signature()` using `compare_abi()` (`conjure/modules/module_abi.h`).
-The signature records the struct size, `CONJURE_MODULE_ABI_VERSION`, compiler and major version, standard library,
-build configuration, architecture, runtime flags (dynamic CRT, ASan, UBSan), compiled-in features, the exact engine
-version and a hash of every public engine header. Any difference is `ABI_MISMATCH` naming the field with the
-expected and actual values; the module's code never ran.
+`conjure_module_abi_signature` with `host_abi_signature()` using `compare_abi()` (`conjure/modules/module_abi.h`). The
+signature records the struct size, `CONJURE_MODULE_ABI_VERSION`, compiler and major version, standard library, build
+configuration, architecture, runtime flags (dynamic CRT, ASan, UBSan, TSan), compiled-in features, the exact engine
+version and a hash of every public engine header and the two public macro tables (a module built before the tables
+joined the hash needs one rebuild). Any difference is `ABI_MISMATCH` naming the field with the expected and actual
+values; the module's code never ran. The compiler major and the runtime flags are those the module was compiled with,
+also for a module built against an installed SDK (only UBSan comes from the engine build), and a `runtimeFlags` message
+names each setting that differs: `dynamic CRT`, `AddressSanitizer`, `UBSan` or `ThreadSanitizer`.
 
 > [!TIP]
 > Read the field name in the message: `headerHash` means the module was built against other engine headers,
-> `buildConfig` means a Debug module against a Development host, `engineVersionMajor` an older SDK. In every case the
+> `buildConfig` means a Debug module against a Development host, `runtimeFlags (ThreadSanitizer)` a module built
+> with another sanitizer setting, `engineVersionMajor` an older SDK. In every case the
 > fix is to rebuild the module in the same tree and configuration as the host.
 
 ## Exporting

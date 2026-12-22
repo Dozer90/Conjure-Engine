@@ -92,7 +92,7 @@ public readonly struct AssetId : IEquatable<AssetId>
     <span class="k">string</span>? text,
     <span class="k">out</span> <a href="AssetId.html">AssetId</a> id)</code></pre></div>
 
-<p>Parses the canonical 8-4-4-4-12 form (case-insensitive, hyphens optional); <code>false</code> for anything else.</p>
+<p>Parses one of the two proper spellings, case-insensitive: 36 characters in the 8-4-4-4-12 form, with a hyphen at each of the four places and nowhere else, or the same 32 hex digits without hyphens. Anything else returns <code>false</code> and leaves <code>id</code> at <code>default</code>, whose <code><a href="AssetId.html#property-isnull">IsNull</a></code> is <code>true</code>.</p>
 
 ## Operators
 

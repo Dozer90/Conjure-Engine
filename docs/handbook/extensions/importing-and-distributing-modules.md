@@ -127,7 +127,7 @@ Two notions of compatibility exist and they are deliberately different:
 | Compatibility | Checked by | Rule |
 |---|---|---|
 | Source: "this module's code was written against engine X" | resolution, manifest `"engine"` range | `semantic_version` of the host must lie in the range; `ENGINE_VERSION_MISMATCH` otherwise. Likewise `"dependencies[].version"` against each dependency's `"version"` (`DEPENDENCY_VERSION`) |
-| Binary: "this binary can be mapped into this process" | `compare_abi()` before the entry runs | exact equality of `conjure_module_abi_signature`: struct size, `CONJURE_MODULE_ABI_VERSION`, compiler id and major, standard library, build configuration, architecture, runtime flags (dynamic CRT, ASan, UBSan), compiled-in feature flags, engine `major.minor.patch`, `CONJURE_ABI_HEADER_HASH` |
+| Binary: "this binary can be mapped into this process" | `compare_abi()` before the entry runs | exact equality of `conjure_module_abi_signature`: struct size, `CONJURE_MODULE_ABI_VERSION`, compiler id and major, standard library, build configuration, architecture, runtime flags (dynamic CRT, ASan, UBSan, TSan), compiled-in feature flags, engine `major.minor.patch`, `CONJURE_ABI_HEADER_HASH` |
 
 Consequences for module authors and SDK maintainers:
 

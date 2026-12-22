@@ -80,14 +80,14 @@ for (`build.renderer_off_configure`, [section 9](#9-header-style-export-and-docu
 `conjure::test_support_shared` (the support library compiled against it) instead of the static libraries, so
 the executable and the fixture plugins it loads share one engine copy. Such an executable keeps the C
 runtime's allocation functions: `memory_guard` and `allocation_scope` count nothing in it, and the suite asserts
-"no growth" through the registry instead. The option needs `conjure_finalize_engine()` to have run, which the
+"no growth" through the registry instead. The option needs `conjure_finalise_engine()` to have run, which the
 root `CMakeLists.txt` does before `tests/` ([Building and Configuration](building-and-configuration.md#44-the-umbrella-shared-library-and-game-modules)).
 
 > [!WARNING]
-> Case names become CMake list items and CTest names: they must be unique within the executable and must
-> not contain `;` or unbalanced `[` / `]`. `check_style.py` (`test-case-name`) rejects `;` and unbalanced
-> brackets; a duplicate name is not caught until `doctest_discover_tests()` registers the second entry, so
-> grep the file before adding a case.
+> Case names become CMake list items and CTest names: they must be unique within the executable and must not contain
+> `;` or unbalanced `[` / `]`. `check_style.py` (`test-case-name`) reads the whole name, every literal part (raw
+> strings included) across line breaks, comments and the macros between them, and rejects `;` and unbalanced brackets.
+> A duplicate name is not caught: CTest's entry for that name runs both cases, so grep the file before adding a case.
 
 <a id="3-conventions"></a>
 
@@ -317,14 +317,21 @@ turns into *Not Run*; in a direct run it emits a doctest `MESSAGE` and returns f
 | `DOTNET_RUNTIME` | the probe the scripting, bindings and engine support libraries install finds the managed SDK this tree built (`Conjure.Managed.dll` under the `CONJURE_TEST_MANAGED_DIR` definition) and a .NET runtime (`scripting::is_runtime_available()` finds `hostfxr`); guards every `[dotnet]` and `[scripting]` case. The runtime tests install their own probe (`tests/runtime/runtime_test_support.cpp`): the managed SDK in `managed/` next to `conjure_runtime`, `Conjure.TestScripts` v1 and a .NET runtime; their `[dotnet]` case is compiled only where `CONJURE_RUNTIME_TEST_HAS_DOTNET` is 1 |
 | `LOOPBACK_TCP` | the probe `tests/editor/editor_test_support.cpp` installs can open and connect a loopback socket; guards the TCP transport cases |
 
-The default test presets exclude the labels `benchmark|golden|kit_visual|ui_visual|downloaded|slow|process`, so a
-fresh clone without network is green. `tools/ctest_check_skips.py` reads the JUnit reports of a job's
-`ctest` runs (`--junit`, repeatable) and the labels from `ctest --show-only=json-v1` and fails on any *Not Run*
-whose labels are not in `CONJURE_TEST_ALLOWED_SKIPS` (or `--allow-label`) and whose name carries no `--allow-tag`
-tag; CI runs it over both reports of a leg with `--allow-tag window --allow-tag downloaded --allow-tag audio_device`,
-plus `--allow-tag gpu` on Linux, where no D3D12 WARP adapter exists. The nightly golden jobs pass no tag and allow no
-label, because every golden case must run; the tool's self-test holds each workflow job's `--allow-tag` set to its
-policy ([Continuous Integration](continuous-integration.md#6-the-nightly-workflow)).
+The default test presets exclude the labels `benchmark|golden|kit_visual|ui_visual|downloaded|slow|process`, so a fresh
+clone without network is green. `tools/ctest_check_skips.py` reads the JUnit reports of a job's `ctest` runs (`--junit`,
+repeatable) and fails on any *Not Run* it cannot allow. A skip is allowed only when the case exited with 77 and printed
+exactly one `skipped: precondition X not met` line, and an allowed label (`CONJURE_TEST_ALLOWED_SKIPS` or
+`--allow-label`) or a tag in the case's name (`--allow-tag`) stands for X: `window` for `REAL_WINDOW`, `downloaded` for
+`DOWNLOADED_ASSETS`, `audio_device` for `AUDIO_DEVICE`, `gpu` for either software adapter, `dotnet` for
+`DOTNET_RUNTIME`, and the label `golden` for `SOFTWARE_GPU_ADAPTER`. A set-up failure (CTest could not find the
+executable or a required file, or a fixture failed), a disabled case and a skip for another precondition are never
+allowed, and a value that stands for no precondition is a usage error (exit 2). The labels come from the report's
+`cmake_labels`, or else from `ctest --show-only=json-v1` (pass `--config` on a multi-configuration tree). Its self-test
+runs under CTest as `tools.ctest_check_skips`. CI runs the check over both reports of a leg with `--allow-tag window
+--allow-tag downloaded --allow-tag audio_device`, plus `--allow-tag gpu` on Linux, where no D3D12 WARP adapter exists.
+The nightly golden jobs pass no tag and allow no label, because every golden case must run; the tool's self-test holds
+each workflow job's `--allow-tag` set to its policy ([Continuous
+Integration](continuous-integration.md#6-the-nightly-workflow)).
 
 ### Downloaded-asset tests
 
@@ -504,6 +511,9 @@ build/windows-msvc-debug/bin/conjure_core_jobs_tests -ts="core/job_system" -s   
 build/windows-msvc-debug/bin/conjure_core_jobs_tests --conjure-threads=0 --conjure-seed=0x1234
 ```
 
+A `-tc` (or `--test-case`) filter that selects no case fails the run with exit code 3 and `no test cases matched
+<filter>` on stderr, so a mistyped name is never a green run; a listing, a count or an empty shard still succeeds.
+
 Reading failures: `***Failed` in ctest output names the exact case; rerun the executable with `-tc` for
 doctest's report and the ring-buffer log of that case. `log_capture: unexpected ERROR logged by [...]`
 means the case needs `allow_errors()` or has a real bug; `memory_guard: N allocation(s) still live` is a
@@ -517,6 +527,11 @@ leak; an unexpected `CONJURE_ASSERT` prints its source location and aborts the p
   `CONJURE_PUBLIC_HEADERS` in its own translation unit with the project warning set; the aggregate target
   `conjure_header_check` is part of `ALL`, so a header that does not include what it uses breaks the default
   build. `tests/core/CMakeLists.txt` calls it for every core area.
+- **ABI inputs.** `modules.abi_header_list_complete` (labels `modules`, `generated`) compares every file under
+  `engine/include/`, less the folders of modules the tree does not build, with the inputs of the module ABI's header
+  hash (`generated/abi_identity/headers.txt`), so a public header or macro table left out of the hash fails it
+  ([Modules](../engine/modules.md)). Only this test reads the directory tree; the build still lists every input, so keep
+  stray files out of `engine/include/`.
 - **Style check.** `python tools/check_style.py --tests-mirror-headers` (CTest `style.check`, label `style`) scans
   `engine/`, `editor/`, `runtime/`, `tests/`, `samples/` and reports `path:line: rule: message` for: `tabs`,
   `line-length` (120), `crlf`, `trailing-whitespace`, `pragma-once`, `using-namespace` (headers), `windows-macro`
@@ -555,6 +570,10 @@ leak; an unexpected `CONJURE_ASSERT` prints its source location and aborts the p
   configuration under test and must hold `Conjure.Managed.dll`. It fails a multi-config tree that writes the SDK
   to `bin/managed` instead of `bin/<Config>/managed`, and guards the Ninja trees CI uses
   ([Additional build targets](building-and-configuration.md#10-additional-build-targets)).
+- **Scoped query span.** `managed.scoped_query_span_cannot_return` (labels `managed`, `bindings`, `dotnet`) builds
+  `tests/bindings/ScopedSpan.cs` against the built SDK twice, from the checkout root so the checkout's SDK choice
+  applies: the control, which reads a `scoped` column inside a query, must build, and the copy that returns the column
+  must fail with CS8352 at the return. It guards that explicit pattern only; a plain span can still outlive its query.
 - **Documentation checks.** `python -I tools/check_docs.py` (CTest `docs.check`, label `docs`) checks local links,
   anchors, wiki boundaries, alerts, markers, every public header's code span, and scoped handbook module pages;
   `tools/tests/test_check_docs.py`

@@ -150,7 +150,7 @@ and keeps refusals in `last_error()` (except on a `FAULTED` module, which keeps 
 ## The umbrella shared library and symbol export
 
 `cmake/ConjureSharedLibrary.cmake` creates `conjure_shared` (alias `conjure::shared`) in
-`conjure_finalize_engine()`, which the root `CMakeLists.txt` calls right after `add_subdirectory(engine)`
+`conjure_finalise_engine()`, which the root `CMakeLists.txt` calls right after `add_subdirectory(engine)`
 so every static library registered through `conjure_register_static_library` (every
 `conjure_add_module` / `conjure_add_core_area` target, in the global property
 `CONJURE_STATIC_LIBRARIES`: every engine library of waves 1-4, the editor libraries outside Distribution) is whole-archived

@@ -160,7 +160,7 @@ from a note in detail, the note is right.
   `CONJURE_STATIC_LIBRARIES`, macros `CONJURE_SHARED_EXPORTS` / `CONJURE_SHARED_IMPORTS` (R17's `CONJURE_ENGINE_*`
   names lost to `conjure/core/api.h`, which shipped first), the header hash is SHA-256 based, `conjure_add_game_module`
   gained `OUTPUT_ROOT` and `DEFINES`, `test_module_context.cpp` replaces `test_module_context_services.cpp`.
-  `conjure_finalize_engine()` is called from the root `CMakeLists.txt`; `LINK_ENGINE_SHARED` links `conjure::shared`
+  `conjure_finalise_engine()` is called from the root `CMakeLists.txt`; `LINK_ENGINE_SHARED` links `conjure::shared`
   plus `conjure::test_support_shared` and leaves `tracked_global_new.cpp` out (its `_aligned_free` cannot release
   memory the DLL's C-runtime `operator new` produced); `/wd4251 /wd4275` moved into `conjure::warnings`;
   `CONJURE_BUILD_EDITOR=1` is a `conjure::platform_defines` define outside Distribution. Decisions taken at the same

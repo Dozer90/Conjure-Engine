@@ -329,8 +329,9 @@ rotation back unchanged keeps it, so the Inspector can still edit an entity a sc
 `ROTATION_FIELD`, a write through the rotation's own path, checks it every time. `SNAPSHOT` writes what it is given;
 only the dispatcher's history (undo, redo), a batch's rollback and the seed from the rendering settings in effect use
 it, and the argument schema refuses a client request that claims to be one. Enum numbers go through
-`access::check_enum_number` (one field) or `access::check_enum_fields(type, object, previous)` (the enum leaves of a
-value, nested structs and arrays included), which pass a number equal to the one in `previous`.
+`access::check_enum_number` (one field, every number checked) or `access::check_enum_fields(type, object, previous)`
+(the enum leaves of a value, nested structs and arrays included); only the second passes a number equal to the one in
+`previous`.
 
 Those are the checks of a direct change. Reading an archive is not one: `entity.restore`, the undo of `entity.destroy`,
 reads its archive with the prefab reader, as a file load does, which writes identity over an unusable rotation with a
@@ -496,9 +497,9 @@ is `FIELD`, `COMPONENT` or `ENTITY`.
   normalise after the first coordinate and change the others.
 - `unpin(persist_unpin_request { entity, component, path, all })` removes pins and answers how many went. Both emit
   `persist.changed` when the list changed, and both answer `WRONG_PLAY_STATE` while editing. It matches the stored
-  pointer exactly, so a coordinate's path removes no rotation pin.- `persisted()` is the list: `entries()`, `size()`,
-  `is_pinned(guid)` and `version()`, which moves on every change. `marker_version()` moves with it and with the entities
-  touched in play, so a UI cache compares one number.
+  pointer exactly, so a coordinate's path removes no rotation pin.
+- `persisted()` is the list: `entries()`, `size()`, `is_pinned(guid)` and `version()`, which moves on every change.
+  `marker_version()` moves with it and with the entities touched in play, so a UI cache compares one number.
 - `pins_added()` counts the `pin()` calls that added an entry, over every play session, from the Inspector and
   `play.persist` alike; the workspace brings the Persist panel forward when it grows.
 

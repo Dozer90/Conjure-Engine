@@ -110,18 +110,22 @@ Private (`engine/src/modules/`): `log_category.{h,cpp}` (`LOG_MODULES`), `module
 
 ### 3.1 The ABI handshake
 
-`make_abi_signature()` is `constexpr` and reads no compiler-defined macro itself: compiler and standard library ids
-come from `conjure/core/platform_detect.h`; the compiler major, the runtime facts (dynamic CRT, ASan, UBSan) and
-the public-header hash come from the generated `conjure/modules/abi_identity.h`. `module_abi.h`
-prefers `CONJURE_COMPILER_VERSION_MAJOR`, `CONJURE_RUNTIME_DYNAMIC_CRT` and `CONJURE_SANITIZER_ADDRESS` when core
-defines them (so a module built against the installed SDK describes *its* translation unit rather than the engine
-build's) and falls back to the generated values until then. `CONJURE_DECLARE_MODULE` bakes the signature into a
-`static constexpr conjure_module_info` returned by `conjure_module_describe()`, a data getter and the only module
-code that runs before the comparison.
+`make_abi_signature()` is `constexpr` and reads no compiler-defined macro itself. `conjure/core/platform_detect.h`
+supplies the compiler and standard library ids and the facts of the translation unit being compiled:
+`CONJURE_COMPILER_VERSION_MAJOR`, `CONJURE_RUNTIME_DYNAMIC_CRT` (bit 0 of `runtimeFlags`), `CONJURE_SANITIZER_ADDRESS`
+(bit 1) and `CONJURE_SANITIZER_THREAD` (bit 3). A module built against the installed SDK therefore describes its own
+compiler and runtime, not the engine build's, and one built with another compiler major, a static CRT or another
+sanitizer setting is refused. The generated `conjure/modules/abi_identity.h` supplies the public-header hash and the
+UBSan bit (bit 2), which has no reliable compiler macro. `CONJURE_DECLARE_MODULE` bakes the signature into a `static
+constexpr conjure_module_info` returned by `conjure_module_describe()`, a data getter and the only module code that runs
+before the comparison.
 
-`compare_abi()` checks `structSize` first, so a module built against another layout is refused before any other
-field is read, then `magic`, `abiVersion` and the rest in declaration order; the error names the field, the expected
-and the actual value and asks for a rebuild. `CONJURE_TEST_ABI_VERSION_OVERRIDE` and
+`compare_abi()` checks `structSize` first, so a module built against another layout is refused before any other field is
+read, then `magic`, `abiVersion` and the rest in declaration order; the error names the field, the expected and the
+actual value and asks for a rebuild. For `runtimeFlags` it also names each setting that differs, as in `ABI field
+'runtimeFlags' (ThreadSanitizer) differs: expected 0x9, actual 0x1; rebuild the module against this engine build`. The
+header hash covers the two macro tables as well (`cmake/ConjureSharedLibrary.cmake` below), so a native module built
+before they joined it is refused once with `headerHash` and needs one rebuild. `CONJURE_TEST_ABI_VERSION_OVERRIDE` and
 `CONJURE_TEST_ENGINE_VERSION_OVERRIDE` exist for the mismatch fixtures only.
 
 ### 3.2 One load, step by step
@@ -258,16 +262,19 @@ an invalid or stale id and return an empty value, so a stale handle never derefe
 
 ### 7.1 `cmake/ConjureSharedLibrary.cmake`
 
-`conjure_finalize_engine()` runs once from the root `CMakeLists.txt` right after `add_subdirectory(engine)` and
-creates two targets. `conjure_abi_identity` writes `${PROJECT_BINARY_DIR}/generated/include/conjure/modules/
-abi_identity.h` with `CONJURE_ABI_HEADER_HASH` (the first 64 bits of a SHA-256 over the relative path and SHA-256
-digest of every header in every library's `CONJURE_PUBLIC_HEADERS` property, sorted by path; recomputed at build
-time whenever one changes), `CONJURE_ABI_COMPILER_MAJOR` and `CONJURE_ABI_RUNTIME_DYNAMIC_CRT` / `_ASAN` / `_UBSAN`.
-`conjure_shared` (alias `conjure::shared`) is a `SHARED` library from one generated empty source that whole-archives
-every library in the global property `CONJURE_STATIC_LIBRARIES` (`$<LINK_LIBRARY:WHOLE_ARCHIVE,...>` plus a
-`LINK_LIBRARY_OVERRIDE_<lib>` per library so transitive plain links agree); third-party static libraries follow
-transitively and are not whole-archived. It compiles with `CONJURE_SHARED_EXPORTS`; consumers get
-`CONJURE_SHARED_IMPORTS`, the engine include directories, every library's interface compile definitions,
+`conjure_finalise_engine()` runs once from the root `CMakeLists.txt` right after `add_subdirectory(engine)` and creates
+two targets. `conjure_abi_identity` writes `${PROJECT_BINARY_DIR}/generated/include/conjure/modules/abi_identity.h` with
+`CONJURE_ABI_HEADER_HASH` (the first 64 bits of a SHA-256 over the relative path and SHA-256 digest of every header in
+every library's `CONJURE_PUBLIC_HEADERS` and `CONJURE_ABI_EXTRA_HEADERS` properties, sorted by path; recomputed at build
+time whenever one changes), `CONJURE_ABI_COMPILER_MAJOR` and `CONJURE_ABI_RUNTIME_DYNAMIC_CRT` / `_ASAN` / `_UBSAN` /
+`_TSAN`, the engine build's facts (a module reads its own from `platform_detect.h`, all but UBSan).
+`CONJURE_ABI_EXTRA_HEADERS` holds the two macro tables, `conjure/scripting/native_api.inl` and
+`conjure/bindings/bindings_error.inl`: other headers include them, so the standalone header checks leave them out, but
+they are part of the public ABI. `conjure_shared` (alias `conjure::shared`) is a `SHARED` library from one generated
+empty source that whole-archives every library in the global property `CONJURE_STATIC_LIBRARIES`
+(`$<LINK_LIBRARY:WHOLE_ARCHIVE,...>` plus a `LINK_LIBRARY_OVERRIDE_<lib>` per library so transitive plain links agree);
+third-party static libraries follow transitively and are not whole-archived. It compiles with `CONJURE_SHARED_EXPORTS`;
+consumers get `CONJURE_SHARED_IMPORTS`, the engine include directories, every library's interface compile definitions,
 `conjure::platform_defines` and glm. Run paths are `$ORIGIN` / `@loader_path`.
 
 ### 7.2 What is exported
@@ -323,8 +330,6 @@ platform, or `FAULTED` (with its error).
 
 ### Open items
 
-- `platform_detect.h` does not yet define `CONJURE_COMPILER_VERSION_MAJOR`, `CONJURE_RUNTIME_DYNAMIC_CRT` and
-  `CONJURE_SANITIZER_ADDRESS` (requested from core); until then the signature reports the engine build's values.
 - The consumers themselves (`ecs_module_consumer`, assets, scripting, editor) and `builtin_modules.cpp` landed
   with ([Engine module](engine.md) 5, [Editor module](../editor/editor.md) 7); `tests/integration/test_module_plugin.cpp`
   loads the fixture `tests/integration/fixtures/sample_plugin` through a headless application. The benchmark
@@ -379,17 +384,18 @@ exactly like a project's `modules/` directory:
 | `module_wrong_name`, `module_no_symbol`, `module_bad_entry` | `NAME_MISMATCH`, `ENTRY_SYMBOL_MISSING`, `ENTRY_FAILED` with both reasons |
 | `module_managed_only`, `module_wrong_platform`, `module_cycle_a/b` | manifest-only load, `SKIPPED`, `DEPENDENCY_CYCLE` |
 
-`tests/modules/fixtures/fixture_descriptors.h` stands in for the consuming areas' descriptor types;
-`fake_consumer.h` records every consumer call as `"<call>:<consumer>:<module>"`; `static_fixtures.h` builds
-manifests and static modules with counting entries (`REGISTERING_ENTRY`, `FAILING_ENTRY`, `FLAKY_ENTRY`,...) for
-the `dlopen`-free manager tests; `shared_fixtures.h` locates the built plugins. One test file per public header
-plus the topic files (`test_module_manager_static`, `_shared`, `test_module_lifecycle_order`,
-`test_module_reload`, `test_module_requests`, `test_module_shadow_copy`, `test_module_export_layout`,
-`test_dynamic_library`). The suite also covers regressions: a dependency
-failing at load time fails its dependents, resident binaries across reload and unload, entry-registered assemblies
-in the exported layout, a retained host subscription dying with the module, a fault inside a reload cascade, the
-`unload_all` error path, an optional dependency linked after its dependent, and a `request_*` made off the main
-thread.
+`tests/modules/fixtures/fixture_descriptors.h` stands in for the consuming areas' descriptor types; `fake_consumer.h`
+records every consumer call as `"<call>:<consumer>:<module>"`; `static_fixtures.h` builds manifests and static modules
+with counting entries (`REGISTERING_ENTRY`, `FAILING_ENTRY`, `FLAKY_ENTRY`,...) for the `dlopen`-free manager tests;
+`shared_fixtures.h` locates the built plugins. One test file per public header plus the topic files
+(`test_module_manager_static`, `_shared`, `test_module_lifecycle_order`, `test_module_reload`, `test_module_requests`,
+`test_module_shadow_copy`, `test_module_export_layout`, `test_dynamic_library`). The CTest
+`modules.abi_header_list_complete` compares every file under `engine/include/`, less the folders of modules this tree
+does not build, with the inputs of `conjure_abi_identity`, and fails on a file left out. The suite also
+covers regressions: a dependency failing at load time fails its dependents, resident binaries across reload and unload,
+entry-registered assemblies in the exported layout, a retained host subscription dying with the module, a fault inside a
+reload cascade, the `unload_all` error path, an optional dependency linked after its dependent, and a `request_*` made
+off the main thread.
 
 ```
 python tools/build.py --build-dir build/mod_modules --target conjure_modules_tests --test -R modules

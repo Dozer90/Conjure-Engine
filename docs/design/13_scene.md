@@ -269,7 +269,8 @@ move); the companion observer (`observe(localTransform, ADDED)`) does the same t
 6. `++mStructureVersion`; `on_structure_changed.emit()`.
 
 `compute_world_transform` is O(depth) and exact whether or not the pass has run this frame; the editor's
-`entity.set_transform {space:"world"}` uses it too.
+`entity.set_transform {space:"world"}` uses it for a rotation or a scale, and turns a position into the parent's space
+through each ancestor's inverse instead (`04_editor.md` 4.4).
 
 ### 3.3 Sibling order and depth retag
 

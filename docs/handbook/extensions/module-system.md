@@ -45,7 +45,7 @@ describe the anatomy and the CMake helpers. An engine module never loads at run 
                                  whole-archives  conjure_core ... conjure_modules ... conjure_engine
 ```
 
-- **One engine copy.** `conjure_finalize_engine()` (`cmake/ConjureSharedLibrary.cmake`) whole-archives every engine
+- **One engine copy.** `conjure_finalise_engine()` (`cmake/ConjureSharedLibrary.cmake`) whole-archives every engine
   static library into `conjure_shared`; executables and plugins link it and nothing else from the engine. One
   logger, one `string_id` table, one component registry, whatever the plugin count. `CONJURE_API`
   (`conjure/core/api.h`) is the export/import annotation; every public class with out-of-line members and every
@@ -96,7 +96,7 @@ describe the anatomy and the CMake helpers. An engine module never loads at run 
 ## Related
 
 - `cmake/ConjureModule.cmake` (`conjure_add_module`, `conjure_register_static_library`, `conjure_add_game_module`),
-  `cmake/ConjureSharedLibrary.cmake` (`conjure_finalize_engine`), `conjure/core/api.h`, `conjure/core/dynamic_library.h`
+  `cmake/ConjureSharedLibrary.cmake` (`conjure_finalise_engine`), `conjure/core/api.h`, `conjure/core/dynamic_library.h`
 - handbook: -4, [Building and Configuration](../development/building-and-configuration.md), [Core module](../engine/core.md)
 
 <a id="contents"></a>

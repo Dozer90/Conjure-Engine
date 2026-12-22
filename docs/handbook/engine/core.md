@@ -144,7 +144,7 @@ Other modules link `conjure::core`; a core area links only the areas it needs:
 | reflect | `conjure::core_reflect` | `reflect/` | json, strings, math, containers, time |
 
 Each area library is registered with `conjure_register_static_library()`, so the whole of core is
-whole-archived into the umbrella shared library `conjure_shared` by `conjure_finalize_engine()`
+whole-archived into the umbrella shared library `conjure_shared` by `conjure_finalise_engine()`
 ([Module system](../extensions/module-system.md) 2, [Modules module](modules.md) 7).
 
 ### Areas at a glance

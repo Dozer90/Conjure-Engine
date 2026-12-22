@@ -32,7 +32,7 @@ principles shape every module:
 Every engine module is a static library `conjure_<name>` (alias `conjure::<name>`) declared with
 `conjure_add_module()` from `cmake/ConjureModule.cmake`; `core` is an umbrella over per-area static libraries
 (see [Core](../engine/core.md)). Executables and game modules link the umbrella shared library `conjure_shared`
-(alias `conjure::shared`) rather than the static libraries: `conjure_finalize_engine()` in
+(alias `conjure::shared`) rather than the static libraries: `conjure_finalise_engine()` in
 `cmake/ConjureSharedLibrary.cmake`, called by the root `CMakeLists.txt` right after `add_subdirectory(engine)`,
 whole-archives every library registered through `conjure_register_static_library()` (see
 [Module system](../extensions/module-system.md) 2 and [Modules module](../engine/modules.md) 7).

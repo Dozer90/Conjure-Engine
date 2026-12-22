@@ -15,8 +15,8 @@ touching. Every item must hold. Fix, do not waive.
 - [ ] Test integrity (owner's rule): "Never change a test's conditions, workload or environment to make it pass;
       fixing broken setup or a harness bug is allowed when the change says so plainly."
 - [ ] No test is skipped or disabled. A case that cannot run exits 77 through a precondition and CI's
-      `tools/ctest_check_skips.py` fails the leg unless the skip's label or name tag is allowed there; a disabled
-      test always fails it.
+      `tools/ctest_check_skips.py` fails the leg unless a label or name tag allowed there stands for the precondition
+      the case printed; a disabled test always fails it.
 - [ ] A test also runs in Distribution (the nightly's unit suite; no pull-request leg builds it), where
       `CONJURE_ASSERT` and `CONJURE_VERIFY`'s assert, TRACE/DEBUG logging, the bindings call counters and their
       per-frame failure-log bit are compiled out (`CONJURE_FATAL_ASSERT` stays). Under `tests/`, a count of those

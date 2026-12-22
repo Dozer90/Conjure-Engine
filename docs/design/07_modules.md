@@ -260,7 +260,7 @@ extern "C" {
         std::uint32_t standardLibraryId;    // 1 = MSVC STL, 2 = libstdc++, 3 = libc++
         std::uint32_t buildConfig;          // build_config
         std::uint32_t architecture;         // 1 = x64, 2 = arm64
-        std::uint32_t runtimeFlags;         // bit0 dynamic CRT, bit1 ASan, bit2 UBSan
+        std::uint32_t runtimeFlags;         // bit0 dynamic CRT, bit1 ASan, bit2 UBSan, bit3 TSan
         std::uint32_t featureFlags;         // module_feature_flags compiled in
         std::uint32_t engineVersionMajor;   // exact match required
         std::uint32_t engineVersionMinor;
@@ -279,6 +279,16 @@ extern "C" {
 ```
 
 The exported symbol names are exactly `conjure_module_describe` and `conjure_module_entry`.
+
+Amended 2026-12-23 (code sweep F345, F775): `compilerMajor` and the dynamic CRT, ASan and TSan bits describe the
+translation unit that compiles `make_abi_signature()`, through `CONJURE_COMPILER_VERSION_MAJOR`,
+`CONJURE_RUNTIME_DYNAMIC_CRT`, `CONJURE_SANITIZER_ADDRESS` and `CONJURE_SANITIZER_THREAD` in
+`conjure/core/platform_detect.h`, so a game module built against the installed SDK with another compiler major, a static
+CRT or another sanitizer setting is refused. UBSan has no reliable compile-time macro and comes from the engine build's
+generated `abi_identity.h` (3.8), which CMake now also gives `CONJURE_ABI_RUNTIME_TSAN`. The layout and the meaning of
+bits 0 to 2 are unchanged, so `CONJURE_MODULE_ABI_VERSION` stays 1. When the runtime flags differ, `compare_abi` names
+each differing setting: `ABI field 'runtimeFlags' (dynamic CRT, ThreadSanitizer) differs: expected 0x..., actual 0x...;
+rebuild the module against this engine build`.
 
 ## 3. Algorithms and flow
 
@@ -481,17 +491,22 @@ the asset pipeline, not copied raw. Static modules are omitted.
 
 ### 3.8 Public-header hash
 
-`cmake/ConjureSharedLibrary.cmake` (`conjure_finalize_engine()`, custom target `conjure_abi_identity`) generates
-`${PROJECT_BINARY_DIR}/generated/include/conjure/modules/abi_identity.h` with
-`#define CONJURE_ABI_HEADER_HASH 0x...ull`: the first 64 bits of a SHA-256 over the relative path and SHA-256 of
-every public header of every library in the global property `CONJURE_STATIC_LIBRARIES` (each target's
-`CONJURE_PUBLIC_HEADERS` property, set by `conjure_add_module` / `conjure_add_core_area`), sorted by path, as a
-build-time custom command depending on those headers (SHA-256 instead of FNV-1a because CMake has no unsigned
-64-bit arithmetic; wave 2 integration). Engine and modules compiled in one tree agree; a module built
-against stale headers is refused with `ABI_MISMATCH(headerHash)`. The installed SDK ships it frozen. The hash covers the
-extension records too: when `component_type_desc` gained its starting values (amended 2026-12-22, code sweep F008),
-every native module built before was refused before its entry ran, with "ABI field 'headerHash' differs: expected ...,
-actual ...; rebuild the module against this engine build", and had to be rebuilt once.
+`cmake/ConjureSharedLibrary.cmake` (`conjure_finalise_engine()`, custom target `conjure_abi_identity`) generates
+`${PROJECT_BINARY_DIR}/generated/include/conjure/modules/abi_identity.h` with `#define CONJURE_ABI_HEADER_HASH
+0x...ull`: the first 64 bits of a SHA-256 over the relative path and SHA-256 of every public header of every library in
+the global property `CONJURE_STATIC_LIBRARIES` (each target's `CONJURE_PUBLIC_HEADERS` property, set by
+`conjure_add_module` / `conjure_add_core_area`, and its `CONJURE_ABI_EXTRA_HEADERS`, the macro tables other headers
+include: `native_api.inl` from scripting and `bindings_error.inl` from bindings), sorted by path, as a build-time custom
+command depending on those headers (SHA-256 instead of FNV-1a because CMake has no unsigned 64-bit arithmetic; wave 2
+integration). Engine and modules compiled in one tree agree; a module built against stale headers is refused with
+`ABI_MISMATCH(headerHash)`. The installed SDK ships it frozen. The hash covers the extension records too: when
+`component_type_desc` gained its starting values (amended 2026-12-22, code sweep F008), every native module built before
+was refused before its entry ran, with "ABI field 'headerHash' differs: expected ..., actual ...; rebuild the module
+against this engine build", and had to be rebuilt once. Adding the two macro tables to the hash (amended 2026-12-23,
+code sweep F774) refuses every native module built before it in the same way, once. The CTest
+`modules.abi_header_list_complete` compares every file under `engine/include/` (less the folders of modules the tree
+does not build) with the generated input list, so a public file left out of the hash fails it; only
+the test reads the directory tree, and the build still lists every input.
 
 ## 4. Public API - `engine/include/conjure/modules/`
 
@@ -839,7 +854,7 @@ umbrella lives in `cmake/ConjureSharedLibrary.cmake`.
   modules link privately get hidden visibility from `conjure_hide_thirdparty_symbols` so ELF and Mach-O builds
   export no yyjson, GLFW, Jolt, NVRHI or miniaudio symbol either; Dear ImGui is the one exception (`IMGUI_API` is
   the export attribute, below).
-- `conjure_finalize_engine()`, called by the root `CMakeLists.txt` right after `add_subdirectory(engine)`,
+- `conjure_finalise_engine()`, called by the root `CMakeLists.txt` right after `add_subdirectory(engine)`,
   creates `conjure_shared` (`SHARED`, alias `conjure::shared`) from one generated empty source; links
   `PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,<every CONJURE_STATIC_LIBRARIES>>"` (third-party dependencies
   follow transitively and are not whole-archived, except `conjure::thirdparty::imgui`, whole-archived
@@ -1036,7 +1051,7 @@ diagnostics before any module code runs.
    `test_module_manager_static`, `test_module_lifecycle_order`, `test_module_reload`, `test_module_requests`.
 7. `dynamic_library.h` + `dynamic_library_win32.cpp` / `dynamic_library_posix.cpp`, `shadow_copy.h/.cpp`,
    `module_loader.h/.cpp` (the shared path of 3.3). Tests `test_dynamic_library`.
-8. `conjure_finalize_engine()`, `conjure_shared`, `conjure_add_game_module()`, `LINK_ENGINE_SHARED`,
+8. `conjure_finalise_engine()`, `conjure_shared`, `conjure_add_game_module()`, `LINK_ENGINE_SHARED`,
    ImGui export. `conjure_modules_tests` switches to `LINK_ENGINE_SHARED`.
 9. Fixtures under `tests/modules/fixtures/` built with `conjure_add_game_module`, directory passed as
    `CONJURE_TEST_MODULE_DIR`. Tests `test_module_manager_shared`, `test_module_shadow_copy`.

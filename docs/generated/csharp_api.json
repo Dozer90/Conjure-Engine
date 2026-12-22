@@ -203,7 +203,7 @@
             " id)"
           ],
           "doc": {
-            "summary": "Parses the canonical 8-4-4-4-12 form (case-insensitive, hyphens optional); false for anything else."
+            "summary": "Parses one of the two proper spellings, case-insensitive: 36 characters in the 8-4-4-4-12 form, with a hyphen\nat each of the four places and nowhere else, or the same 32 hex digits without hyphens. Anything else returns\nfalse and leaves <paramref name=\"id\" /> at <c>default</c>, whose <c>IsNull</c> is true."
           }
         },
         {

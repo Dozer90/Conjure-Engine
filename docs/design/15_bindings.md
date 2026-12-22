@@ -314,12 +314,12 @@ enum class conjure_button_action : uint8_t { RELEASE, PRESS, REPEAT };          
 enum class conjure_asset_load_priority : uint8_t { LOW, NORMAL, HIGH };
 ```
 
-Snake_case fields are the documented C-ABI exception (R31). Sizes are `static_assert`ed natively and checked in
-`Conjure.Managed.Tests` (`BindingRecordSizesMatchDocumented`); the generator does not parse records (03 4.1), so this table is the contract.
-`conjure_ray_query` and the overlap entries carry no query flags: every bindings query skips trigger volumes and
-includes static bodies (the `physics::query_filter` defaults), and the `Physics` facade says so. Exposing
-`INCLUDE_TRIGGERS` / `EXCLUDE_STATIC` (and `is_trigger` on the hit) waits until a game needs it and is then batched
-with the next ABI revision, so the handshake hash changes once (sweep F622, 11).
+Snake_case fields are the documented C-ABI exception (R31). Sizes are `static_assert`ed natively and checked against the
+C# records by a `[dotnet]` case (`BindingRecordSizesMatchDocumented` in 08 5.3); the generator does not parse records
+(03 4.1), so this table is the contract. `conjure_ray_query` and the overlap entries carry no query flags: every
+bindings query skips trigger volumes and includes static bodies (the `physics::query_filter` defaults), and the
+`Physics` facade says so. Exposing `INCLUDE_TRIGGERS` / `EXCLUDE_STATIC` (and `is_trigger` on the hit) waits until a
+game needs it and is then batched with the next ABI revision, so the handshake hash changes once (sweep F622, 11).
 
 ### 2.5 C# facade types (`Conjure.Managed/Api`)
 
@@ -805,7 +805,8 @@ Api/Components/NativeBool.cs StringId.cs
 
 Shared, scripting-owned and consumed here: `Interop/NativeApi.g.cs` (whole table), `NativeBridge`, `Records.cs`,
 `FrameBlock.cs`, `Attributes.cs` (`[NativeComponent]`), `Dod/ComponentType.cs` (layout hash), `Runtime/NameHash.cs`.
-`Conjure.Managed.Tests` gains `Bindings/*Tests.cs` (10). The csproj lists every file explicitly (03 3.10).
+`Conjure.TestScripts` gains the binding probes the `[dotnet]` cases of 10 load (no xunit project, 08 5.3). The csproj
+lists every file explicitly (03 3.10).
 
 ---
 
@@ -898,8 +899,8 @@ and are skipped without the SDK, which CI treats as a failure where the SDK is i
 
 **Needs from `core` (10):** the x,y,z,w quaternion storage guarantee in `core/math` (B5, R58; otherwise mirrors need an explicit
 `NativeQuaternion` and transforms stop being memcpy-able) with a `static_assert`/`offsetof` check in `tests/core/test_math.cpp`;
-the byte-level `type_info::layout_hash()` definition (`10_core.md` 2.11) with test vectors in
-`tests/bindings/data/layout_hash_vectors.json` (shared with `Conjure.Managed.Tests`); `flat_hash_map<uuid, ...>`,
+the byte-level `type_info::layout_hash()` definition (`10_core.md` 2.11), which the `[dotnet]` mirror cases compare with
+C# against the live native hash, not stored test vectors (08 5.3); `flat_hash_map<uuid, ...>`,
 `event_subscription`, the error-category macro.
 
 **Needs from `ecs` (01):** `world::get<T>` stamping, `*_raw`, `is_locked`, `command_buffer::instantiate/create_entity/
@@ -975,7 +976,7 @@ excluded when `CONJURE_WITH_SCRIPTING=OFF`. `conjure_add_test_module(bindings EN
    through `null_backend_stats` after one SYNC step).
 9. `entries_diagnostics.cpp`, `entries_modules.cpp`; their tests.
 10. `bindings_subsystem.h/.cpp`; `test_bindings_subsystem.cpp`; wire `add_subsystem` into both executables.
-11. Managed side (4.3) and `Conjure.Managed.Tests/Bindings`; `[dotnet]` `test_bindings_managed.cpp` over `Conjure.TestScripts`.
+11. Managed side (4.3); `[dotnet]` `test_bindings_managed.cpp` over `Conjure.TestScripts` (08 5.3).
 12. `samples/feature_test` scripts covering every entry (10), `tests/binding_exclusions.json`, `test_feature_test_scene`
     counter assertion, `engine/src/bindings/README.md`, `bench_bindings.cpp`.
 
@@ -1006,7 +1007,7 @@ One file per public header plus the topic files of `08_testing.md` 5.2 (`test_bi
 | `test_modules_bindings.cpp` | `count_and_load_order`, `find_known_unknown`, `info_record_fields`, `name_protocol`, `manifest_only_static_modules_listed` (R18) |
 | `test_bindings_managed.cpp` `[dotnet]` | `facade_calls_increment_counters`, `exception_type_per_status`, `dead_entity_predicates_false_setters_throw`, `assetref_find_load_isloaded`, component lookups and nested layout hashes (2.6, including five unresolved component ids without the renderer), `setcomponent_with_assetref_binds_slot`, `modules_registry_lists_sample_plugin`, `input_inject_seen_next_frame` |
 | `tests/downloaded/test_feature_test_scene.cpp` (08 6.1; `[downloaded][scripting]`) | "feature_test_scene - 600 frames: every component type present, every binding called, every check passed": after 600 headless frames with the real CLR, every `native_function_id` not listed in `tests/binding_exclusions.json` has `call_count > 0`, and every listed one has `call_count == 0` (an excluded entry that is called fails: it is reachable, so its exclusion is removed; Distribution keeps no counters and skips this part); no ERROR logged; `checks().all_passed()` with at least 120 checks. It reads the file through the shared `testing::binding_exclusions` helper, so a broken rule fails it too |
-| `Conjure.Managed.Tests/Bindings/` | `BindingRecordSizesMatchDocumented`, `Utf8MarshalRoundTripAndRetry`, `NativeCheckMapsEveryStatus`, `LayoutHashMatchesNativeVectors`, `FieldNameMappingPascalToCamel`, `SpanCannotEscapeQueryScope` (CS8352 compile fixture), `AssetIdCanonicalString`, `NativeFunctionEnumMatchesManifest` |
+| Planned as `Conjure.Managed.Tests/Bindings/`; covered by the `[dotnet]` cases and CTest checks 08 5.3 names (amended 2026-12-23, code sweep F196, F669) | `BindingRecordSizesMatchDocumented`, `Utf8MarshalRoundTripAndRetry`, `NativeCheckMapsEveryStatus`, `LayoutHashMatchesNativeVectors`, `FieldNameMappingPascalToCamel`, `SpanCannotEscapeQueryScope` (CS8352 compile fixture), `AssetIdCanonicalString`, `NativeFunctionEnumMatchesManifest` |
 | `tests/benchmarks/bench_bindings.cpp` | `10k_transform_set_via_facade` (< 1.5 ms, two calls each), `10k_transform_set_via_span` (< 0.1 ms), `1k_raycasts` (< 1 ms), `counter_thunk_overhead` (< 2 ns/call against the unwrapped pointer) |
 
 The `feature_test` scripts that exercise the bindings (`samples/feature_test/scripts/`, 08 7.2 table; API areas in

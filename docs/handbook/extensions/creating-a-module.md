@@ -170,9 +170,9 @@ gameplay_module`. The fixtures show the pattern for a module whose binary should
 runs the project's CMake build for the editor's configuration and then requests a reload.
 
 > [!WARNING]
-> Every public engine header feeds `CONJURE_ABI_HEADER_HASH`. After pulling engine changes, rebuild the module
-> before loading it; a stale module is refused with `ABI_MISMATCH` naming `headerHash`, which is the intended
-> protection against loading a binary compiled against another layout.
+> Every public engine header feeds `CONJURE_ABI_HEADER_HASH`, and so do the two public macro tables. After pulling
+> engine changes, rebuild the module before loading it; a stale module is refused with `ABI_MISMATCH` naming
+> `headerHash`, which is the intended protection against loading a binary compiled against another layout.
 
 <a id="7-testing-with-a-test-host"></a>
 

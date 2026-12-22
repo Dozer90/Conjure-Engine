@@ -568,6 +568,13 @@ clears the bits of the types it names, so their columns keep their change versio
 Distribution `query_end` overwrites the chunk view array (0xDD), which catches some uses after `Dispose` (a stale copy's
 next chunk) but not a span already handed out, whose column memory is untouched.
 
+Amended 2026-12-23 (code sweep F196): a column declared `scoped`, as in `scoped Span<LocalTransform> column =
+chunk.Get<LocalTransform>(0);`, cannot leave the method, because the compiler refuses to return it (CS8352). The CTest
+`managed.scoped_query_span_cannot_return` holds that: it builds a game script that reads a scoped column inside a query,
+which must compile, and a copy that returns the column, which must fail with CS8352 at the return. It guards that
+explicit pattern only. A plain span can still outlive its query, because `Dispose` gives the compiler no lifetime to
+check against.
+
 Mirrors of native components are `[NativeComponent("conjure.scene.local_transform")]` (the registered component
 name, R61) blittable structs
 with `StructLayout(LayoutKind.Sequential)`; the layout test in 10 catches drift. User-defined
@@ -913,7 +920,7 @@ Conjure.Ui/                           net10.0 class library (U1, 19_ui_system.md
   UiNativeApi.g.cs                    GENERATED mirror of the native table's ui group
   UiStatusMapping.cs Exceptions/      the UI statuses' exceptions (READ_ONLY -> UiReadOnlyException)
   Interop/BindingStatus.g.cs ConjureNativeException.cs UiNative.cs   moved from Conjure.Managed / the table
-Conjure.Managed.Tests/                xunit; one CTest entry conjure_managed_tests (dotnet test)
+Conjure.TestScripts/                  probe scripts the [dotnet] native cases load (no xunit project, 08 5.3)
 Conjure.Ui/                           the restricted SDK UI scripts build against (amended 2026-12-10, below)
 Conjure.Bootstrap/                    OutputType Exe hosting anchor; runtimeconfig.template.json
 Conjure.Templates/Game/               Game.csproj (references Conjure.Managed via $(ConjureManagedDir)), Player.cs
@@ -1077,11 +1084,9 @@ Offers: `script_runtime`, `register_script_systems`, `script_class_registry` sch
 6. `hot_reload.h/.cpp` (debounce, frame boundary, sequence of 3.8 using the null host); tests.
 7. `managed_build.h/.cpp` (parser first, then `core::process` spawn); tests.
 8. `cmake/ConjureManaged.cmake` (`conjure_add_managed_project`, `conjure_managed_sources_match`), `managed/`
-   projects: `Conjure.Managed` (Interop, Runtime, Api), `Conjure.Bootstrap`, `Conjure.Managed.Tests`,
-   `Conjure.Templates/Game` (also the `Game.csproj` the editor's `script.create` writes, embedded with
-   `Conjure.Templates/Scripts` through the generated `script_templates.h`),
-   `tests/scripting/managed/Conjure.TestScripts` (v1/v2/v3 variants built from one project with
-   `-p:ScriptVariant=`).
+   projects: `Conjure.Managed` (Interop, Runtime, Api), `Conjure.Bootstrap`, `Conjure.TestScripts` (v1/v2/v3 variants
+   built from one project with `-p:ScriptVariant=`), `Conjure.Templates/Game` (also the `Game.csproj` the editor's
+   `script.create` writes, embedded with `Conjure.Templates/Scripts` through the generated `script_templates.h`).
 9. `hostfxr_api.h`, `hostfxr_runtime.{h,cpp}`, `dotnet_script_host.cpp` (3.1, both modes); tests
    `test_dotnet_script_host.cpp` `[dotnet]`.
 10. End-to-end `[dotnet]` tests: lifecycle, fields round trip through reflection, exceptions, reload v1->v2->v3,
@@ -1149,10 +1154,12 @@ Offers: `script_runtime`, `register_script_systems`, `script_class_registry` sch
   world's"; `tests/engine/test_scripting_subsystem.cpp` "an additive unload destroys only that scene's scripts" (the
   other scene's instances keep ticking, the last record's unload destroys every instance, an entity of no scene
   record keeps its instance until `unload_all`, one spawned under the last scene's root goes with it).
-- `managed/Conjure.Managed.Tests` (xunit): `FieldBlobRoundTrip`, `ClassDiscoveryFieldRules`,
-  `OverrideDetectionCallbackMask`, `InstanceTableSlotReuse`, `PhaseListSwapRemove`,
-  `NameHashMatchesNativeVectors`, `GameAlcResolvesConjureManagedToSdkAssembly`, `GameAlcUnloadsWhenUnreferenced`,
-  `GuardDisablesAfterThreeConsecutive`, `InputBlockBitReads`, `NativeApiLayoutHashMatchesGenerated`.
+- Planned as `managed/Conjure.Managed.Tests` (xunit): `FieldBlobRoundTrip`, `ClassDiscoveryFieldRules`,
+  `OverrideDetectionCallbackMask`, `InstanceTableSlotReuse`, `PhaseListSwapRemove`, `NameHashMatchesNativeVectors`,
+  `GameAlcResolvesConjureManagedToSdkAssembly`, `GameAlcUnloadsWhenUnreferenced`, `GuardDisablesAfterThreeConsecutive`,
+  `InputBlockBitReads`, `NativeApiLayoutHashMatchesGenerated`. Amended 2026-12-23 (code sweep F196): the project was
+  never made; `[dotnet]` native cases over `Conjure.TestScripts` cover these, except `InstanceTableSlotReuse` and
+  `PhaseListSwapRemove`, and 08 5.3 names each one's case.
 - CTest checks: `conjure_scripting_api_generated_up_to_date`, `conjure_managed_sources_match`.
 
 ---
