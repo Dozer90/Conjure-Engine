@@ -10,6 +10,7 @@
 #include "conjure/core/log.h"
 #include "conjure/core/memory/allocation_counters.h"
 #include "conjure/core/reflect/type_id.h"
+#include "conjure/core/result.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/types.h"
 #include "conjure/ecs/component.h"
@@ -49,6 +50,22 @@ CONJURE_COMPONENT(late_gear, "test.late_gear");
 
 namespace {
     constexpr core::string_id LATE_GEAR_NAME{"test.late_gear"};
+
+    /// <summary>
+    /// Let an exclusive or main-thread system return on error, then report it after run_phase returns.
+    /// </summary>
+    struct system_checks {
+        core::status outcome = {};
+
+        template <typename T>
+        [[nodiscard]] bool succeeded(const core::result<T> &operation) {
+            if (!operation.has_value()) {
+                outcome = operation.get_error();
+                return false;
+            }
+            return true;
+        }
+    };
 
     /// <summary>
     /// A system that declares a write of the component registered under 'name', resolved by name the way
@@ -1109,9 +1126,12 @@ TEST_SUITE("ecs/scheduler") {
         std::mutex mutex = {};
         system_desc registrar = logging_system("registrar", log, mutex);
         registrar.flags = system_flags::EXCLUSIVE;
+        system_checks checks = {};
         registrar.run = [&](system_context &context) {
             if (!fixture.id<late_gear>().is_valid()) {
-                CONJURE_REQUIRE_OK(fixture.registry.register_component<late_gear>(component_flags::TRANSIENT));
+                if (!checks.succeeded(fixture.registry.register_component<late_gear>(component_flags::TRANSIENT))) {
+                    return;
+                }
             }
             scheduler.run_phase(system_phase::FRAME_END, context.frame());
             const std::scoped_lock lock(mutex);
@@ -1136,11 +1156,13 @@ TEST_SUITE("ecs/scheduler") {
 
         const frame_info frame = {};
         scheduler.run_phase(system_phase::UPDATE, frame);
+        CONJURE_REQUIRE_OK(checks.outcome);
         CHECK(log == std::vector<std::string>{"inner", "registrar", "reader", "writer"});
         CHECK_FALSE(scheduler.system(readerId.value())->reads.none());
         CHECK(scheduler.stages(system_phase::UPDATE).size() == 3);
         log.clear();
         scheduler.run_phase(system_phase::UPDATE, frame);
+        CONJURE_REQUIRE_OK(checks.outcome);
         CHECK(log == std::vector<std::string>{"inner", "registrar", "reader", "writer"});
     }
 
@@ -1399,6 +1421,7 @@ TEST_SUITE("ecs/scheduler") {
             system_id self = {};
             system_id added = {};
             u32 oneShotRuns = 0;
+            system_checks checks = {};
 
             system_desc oneShot = {};
             oneShot.name = sid("one.shot");
@@ -1406,13 +1429,19 @@ TEST_SUITE("ecs/scheduler") {
             oneShot.run = [&](system_context &context) {
                 ++oneShotRuns;
                 const std::span<const stage_info> before = scheduler.stages(system_phase::UPDATE);
-                CONJURE_REQUIRE_OK(scheduler.remove_system(self));
+                if (!checks.succeeded(scheduler.remove_system(self))) {
+                    return;
+                }
                 CHECK(scheduler.system(self) == nullptr);
                 CHECK_FALSE(scheduler.find_system(system_phase::UPDATE, sid("one.shot")).is_valid());
                 const core::result<system_id> late = scheduler.add_system(logging_system("late", log, mutex));
-                CONJURE_REQUIRE_OK(late);
+                if (!checks.succeeded(late)) {
+                    return;
+                }
                 added = late.value();
-                CONJURE_REQUIRE_OK(scheduler.finalise());
+                if (!checks.succeeded(scheduler.finalise())) {
+                    return;
+                }
                 // The running phase is not rebuilt under its own loop.
                 const std::span<const stage_info> after = scheduler.stages(system_phase::UPDATE);
                 CHECK(after.data() == before.data());
@@ -1431,6 +1460,7 @@ TEST_SUITE("ecs/scheduler") {
 
             const frame_info frame = {};
             scheduler.run_phase(system_phase::UPDATE, frame);
+            CONJURE_REQUIRE_OK(checks.outcome);
             CHECK(log == std::vector<std::string>{"one.shot", "after"});
             CHECK(world.entity_count() == 0);
             // The removed record was not reused while its run function was on the stack.
@@ -1440,6 +1470,7 @@ TEST_SUITE("ecs/scheduler") {
 
             log.clear();
             scheduler.run_phase(system_phase::UPDATE, frame);
+            CONJURE_REQUIRE_OK(checks.outcome);
             CHECK(oneShotRuns == 1);
             CHECK(index_of(log, "late") < log.size());
             CHECK(index_of(log, "after") < log.size());
@@ -1468,6 +1499,7 @@ TEST_SUITE("ecs/scheduler") {
 
         system_desc changer = logging_system("changer", log, mutex);
         changer.flags = system_flags::EXCLUSIVE;
+        system_checks checks = {};
         changer.run = [&](system_context &context) {
             {
                 const std::scoped_lock lock(mutex);
@@ -1478,9 +1510,14 @@ TEST_SUITE("ecs/scheduler") {
             }
             changed = true;
             const usize stageCount = scheduler.stages(system_phase::UPDATE).size();
-            CONJURE_REQUIRE_OK(scheduler.set_enabled(victim, false));
+            if (!checks.succeeded(scheduler.set_enabled(victim, false))) {
+                return;
+            }
             CHECK(scheduler.stages(system_phase::UPDATE).size() == stageCount);
-            CONJURE_REQUIRE_OK(scheduler.add_system(logging_system("inner", log, mutex, system_phase::FRAME_END)));
+            const auto inner = scheduler.add_system(logging_system("inner", log, mutex, system_phase::FRAME_END));
+            if (!checks.succeeded(inner)) {
+                return;
+            }
             CHECK(scheduler.stages(system_phase::FRAME_END).size() == 1);
             scheduler.run_phase(system_phase::FRAME_END, context.frame());
         };
@@ -1492,11 +1529,13 @@ TEST_SUITE("ecs/scheduler") {
 
         const frame_info frame = {};
         scheduler.run_phase(system_phase::UPDATE, frame);
+        CONJURE_REQUIRE_OK(checks.outcome);
         CHECK(log == std::vector<std::string>{"changer", "inner", "victim"});
         CHECK(scheduler.last_timings(system_phase::UPDATE).size() == 2);
 
         log.clear();
         scheduler.run_phase(system_phase::UPDATE, frame);
+        CONJURE_REQUIRE_OK(checks.outcome);
         CHECK(log == std::vector<std::string>{"changer"});
         CHECK(scheduler.stages(system_phase::UPDATE).size() == 1);
     }
@@ -1517,9 +1556,10 @@ TEST_SUITE("ecs/scheduler") {
             system_desc remover = {};
             remover.name = sid("remover");
             remover.flags = system_flags::MAIN_THREAD;
+            system_checks checks = {};
             remover.run = [&](system_context &) {
                 if (scheduler.system(victim) != nullptr) {
-                    CONJURE_REQUIRE_OK(scheduler.remove_system(victim));
+                    (void) checks.succeeded(scheduler.remove_system(victim));
                 }
             };
             CONJURE_REQUIRE_OK(scheduler.add_system(std::move(remover)));
@@ -1538,10 +1578,12 @@ TEST_SUITE("ecs/scheduler") {
 
             const frame_info frame = {};
             scheduler.run_phase(system_phase::UPDATE, frame);
+            CONJURE_REQUIRE_OK(checks.outcome);
             CHECK(victimRuns.load() == 1);
             CHECK(world.entity_count() == 0);
             CHECK(scheduler.system(victim) == nullptr);
             scheduler.run_phase(system_phase::UPDATE, frame);
+            CONJURE_REQUIRE_OK(checks.outcome);
             CHECK(victimRuns.load() == 1);
             CHECK(scheduler.system_count() == 1);
         });

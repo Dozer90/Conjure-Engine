@@ -87,16 +87,21 @@ TEST_SUITE("ecs/dynamic_components") {
         desc.with.set(mover);
         query movers = world.create_query(desc);
         u32 seen = 0;
+        bool missingColumn = false;
         movers.for_each_chunk([&](chunk_view &chunk) {
             CHECK(chunk.column_stride(mover) == sizeof(mover_image));
             void *column = chunk.column_data(mover, true);
-            REQUIRE(column != nullptr);
+            if (column == nullptr) {
+                missingColumn = true;
+                return;
+            }
             mover_image stored = read_image(column);
             CHECK(stored.hits == 3);
             stored.hits = 4;
             std::memcpy(column, &stored, sizeof(stored));
             ++seen;
         });
+        REQUIRE_FALSE(missingColumn);
         CHECK(seen == 1);
         CHECK(read_image(world.get_raw(created.value(), mover, false)).hits == 4);
         CONJURE_REQUIRE_OK(world.remove_raw(created.value(), mover));

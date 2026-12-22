@@ -62,11 +62,17 @@ TEST_SUITE("ecs/chunk_view") {
 
         query positions = position_query(fixture);
         u32 chunks = 0;
+        bool validEntities = true;
+        bool validVelocities = true;
+        bool validPositions = true;
         positions.for_each_chunk([&](chunk_view &chunk) {
             ++chunks;
             CHECK(chunk.is_valid());
             CHECK(chunk.count() == 10);
-            CHECK(chunk.entities().size() == 10);
+            if (chunk.entities().size() != 10) {
+                validEntities = false;
+                return;
+            }
             CHECK(chunk.entities()[3] == ids[3]);
             CHECK(chunk.owner() != nullptr);
             CHECK(chunk.chunk_index() == 0);
@@ -74,15 +80,24 @@ TEST_SUITE("ecs/chunk_view") {
             CHECK_FALSE(chunk.has(fixture.id<health>()));
 
             const std::span<const velocity> velocities = chunk.get<const velocity>();
-            REQUIRE(velocities.size() == 10);
+            if (velocities.size() != 10) {
+                validVelocities = false;
+                return;
+            }
             CHECK(velocities[7].x == 7.0f);
             std::span<position> positionsSpan = chunk.get<position>();
-            REQUIRE(positionsSpan.size() == 10);
+            if (positionsSpan.size() != 10) {
+                validPositions = false;
+                return;
+            }
             positionsSpan[2].y = 42.0f;
             CHECK(chunk.column_stride(fixture.id<position>()) == sizeof(position));
             CHECK(chunk.column_stride(fixture.id<player_tag>()) == 0);
             CHECK(chunk.column_stride(fixture.id<health>()) == 0);
         });
+        REQUIRE(validEntities);
+        REQUIRE(validVelocities);
+        REQUIRE(validPositions);
         CHECK(chunks == 1);
         CHECK(world.get<position>(ids[2])->y == 42.0f);
     }

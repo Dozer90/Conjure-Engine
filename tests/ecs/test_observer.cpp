@@ -29,6 +29,7 @@ namespace {
         std::vector<f32> positionX = {};
         std::vector<i32> health = {};
         std::vector<std::string> names = {};
+        bool missingValue = false;
     };
 
     /// <summary>
@@ -39,19 +40,28 @@ namespace {
         CHECK(target.observe(fixture.id<position>(), component_event::ADDED,
           [&seen](ecs::world &owner, entity added, component_id, command_buffer &) {
               const position *value = owner.get<position>(added);
-              REQUIRE(value != nullptr);
+              if (value == nullptr) {
+                  seen.missingValue = true;
+                  return;
+              }
               seen.positionX.push_back(value->x);
           }).is_valid());
         CHECK(target.observe(fixture.id<health>(), component_event::ADDED,
           [&seen](ecs::world &owner, entity added, component_id, command_buffer &) {
               const health *value = owner.get<health>(added);
-              REQUIRE(value != nullptr);
+              if (value == nullptr) {
+                  seen.missingValue = true;
+                  return;
+              }
               seen.health.push_back(value->value);
           }).is_valid());
         CHECK(target.observe(fixture.id<name_component>(), component_event::ADDED,
           [&seen](ecs::world &owner, entity added, component_id, command_buffer &) {
               const name_component *value = owner.get<name_component>(added);
-              REQUIRE(value != nullptr);
+              if (value == nullptr) {
+                  seen.missingValue = true;
+                  return;
+              }
               seen.names.push_back(value->value);
           }).is_valid());
     }
@@ -71,6 +81,7 @@ TEST_SUITE("ecs/observer") {
         ecs_fixture fixture = {};
         world &world = fixture.world;
         std::vector<f32> seen = {};
+        bool missingPosition = false;
         const observer_id id = world.observe(
           fixture.id<position>(),
           component_event::ADDED,
@@ -78,7 +89,10 @@ TEST_SUITE("ecs/observer") {
               CHECK(component == fixture.id<position>());
               CHECK(owner.has<position>(target));
               const position *value = owner.get<position>(target);
-              REQUIRE(value != nullptr);
+              if (value == nullptr) {
+                  missingPosition = true;
+                  return;
+              }
               seen.push_back(value->x);
           }
         );
@@ -101,6 +115,7 @@ TEST_SUITE("ecs/observer") {
 
         // Adding an unrelated component does not fire.
         CONJURE_REQUIRE_OK(world.add<velocity>(plain.value()));
+        REQUIRE_FALSE(missingPosition);
         CHECK(seen.size() == 3);
     }
 
@@ -108,13 +123,17 @@ TEST_SUITE("ecs/observer") {
         ecs_fixture fixture = {};
         world &world = fixture.world;
         std::vector<std::string> seen = {};
+        bool missingName = false;
         const observer_id id = world.observe(
           fixture.id<name_component>(),
           component_event::REMOVED,
           [&](ecs::world &owner, entity target, component_id, command_buffer &) {
               CHECK(owner.is_alive(target));
               const name_component *value = owner.get<name_component>(target);
-              REQUIRE(value != nullptr);
+              if (value == nullptr) {
+                  missingName = true;
+                  return;
+              }
               seen.push_back(value->value);
           }
         );
@@ -128,6 +147,7 @@ TEST_SUITE("ecs/observer") {
         CONJURE_REQUIRE_OK(world.add<name_component>(b.value(), name_component{"destroyed"}));
         CONJURE_REQUIRE_OK(world.remove<name_component>(a.value()));
         CONJURE_REQUIRE_OK(world.destroy_entity(b.value()));
+        REQUIRE_FALSE(missingName);
         CHECK(seen == std::vector<std::string>{"removed", "destroyed"});
     }
 
@@ -500,6 +520,7 @@ TEST_SUITE("ecs/observer") {
         const u64 since = world.version();
         std::array<entity, 3> ids = {};
         CONJURE_REQUIRE_OK(world.create_entities(fixture.mask<position, health, player_tag>(), ids, inits));
+        REQUIRE_FALSE(seen.missingValue);
         CHECK(seen.positionX == expectedX);
         CHECK(seen.health == std::vector<i32>{7, 7, 7});
         for (usize index = 0; index < ids.size(); ++index) {
@@ -537,6 +558,7 @@ TEST_SUITE("ecs/observer") {
         std::array<entity, 2> ids = {};
         const component_mask mask = fixture.mask<position, health, name_component, player_tag>();
         CONJURE_REQUIRE_OK(world.create_entities(mask, ids, inits));
+        REQUIRE_FALSE(seen.missingValue);
         CHECK(seen.health == std::vector<i32>{100, 100});
         CHECK(seen.names == std::vector<std::string>{"first", "second"});
         CHECK(seen.positionX == std::vector<f32>{9.0f, 9.0f});
@@ -573,6 +595,7 @@ TEST_SUITE("ecs/observer") {
         const std::array<component_init, 2> inits = {component_init{fixture.id<position>(), nullptr, 0}, refused};
         std::vector<entity> ids(count);
         CONJURE_CHECK_ERROR(world.create_entities(fixture.mask<position>(), ids, inits), ecs_error::UNKNOWN_COMPONENT);
+        REQUIRE_FALSE(seen.missingValue);
         CHECK(world.entity_count() == 0);
         CHECK(seen.positionX.empty());
         for (const entity id : ids) {
@@ -593,6 +616,7 @@ TEST_SUITE("ecs/observer") {
         SUBCASE("an empty init list") {
             CONJURE_REQUIRE_OK(world.create_entities(fixture.mask<position, health>(), ids, {}));
         }
+        REQUIRE_FALSE(seen.missingValue);
         CHECK(seen.positionX == std::vector<f32>{0.0f, 0.0f});
         CHECK(seen.health == std::vector<i32>{100, 100});
         CHECK(world.entity_count() == 2);
