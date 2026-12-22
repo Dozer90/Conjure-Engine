@@ -1012,16 +1012,19 @@ namespace conjure::editor::support {
             }
             if (startupScene) {
                 // Allowed, because the project may be about to get another startup scene, but never silent: the
-                // next start of the project finds no scene to load.
+                // next start of the project finds no scene to load. The event reaches protocol clients, and the
+                // same words at WARN reach the Console, where someone who deleted the file in the window looks.
+                const std::string message = std::format(
+                  "'{}' was the project's startup scene: project.json still names it, so the project starts "
+                  "without a scene until project.set_settings names another or the file is restored",
+                  shownPath
+                );
+                CONJURE_LOG_WARN(LOG_EDITOR, "{}", message);
                 context.events().emit(
                   editor_event::WARNING,
                   core::json::object({
                     {"code", "STARTUP_SCENE_DELETED"},
-                    {"message", std::format(
-                       "'{}' was the project's startup scene: project.json still names it, so the project starts "
-                       "without a scene until project.set_settings names another or the file is restored",
-                       shownPath
-                     )},
+                    {"message", message},
                     {"path", shownPath},
                   })
                 );

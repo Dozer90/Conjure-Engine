@@ -1990,6 +1990,9 @@ hold; amended 2026-12-22) and `STARTUP_SCENE_FAILED`, the first line of an `--ex
 load the startup scene (D22),
 `PROJECT_OPEN_FAILED` with `project`, a `project.open` that was answered and did not open (D22)),
 `persist.changed {entries}`, `persist.applied {applied, skipped, undoLabel}`, `theme.changed {active}`.
+`STARTUP_SCENE_DELETED` and `STARTUP_SCENE_UNKNOWN` are also logged at WARN with the event's message: an event
+reaches protocol clients only, and the Console is where someone who deleted the scene or typed the path in the
+window looks (amended 2026-12-22).
 
 Grid-game walk-through (proves completeness; the generic minesweeper-style Grid Sweeper of 17_demo_games.md 2.1): `session.hello` -> `project.create` -> `asset.import`
 (cell sprite atlas PNG, UI font) -> `asset.create_material` x3 -> `scene.new` -> `editor.batch`

@@ -3342,6 +3342,7 @@ TEST_SUITE("editor/commands_asset_prefab") {
     }
 
     TEST_CASE("regression - code sweep F656 asset.delete of the startup scene succeeds with a warning event") {
+        const testing::log_capture logs = {};
         editor_test::headless_editor editor = {};
         (void) editor.create_entity("Kept");
         (void) editor.ok("scene.save");
@@ -3358,6 +3359,7 @@ TEST_SUITE("editor/commands_asset_prefab") {
         const core::json::document png = editor.ok("asset.delete", core::json::object({{"asset", "plain.png"}}));
         CHECK_FALSE(png.root()["startupScene"].as_bool(true));
         CHECK(editor.warnings("STARTUP_SCENE_DELETED").empty());
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "was the project's startup scene"));
 
         // The startup scene is not the open one here: no flag is needed, the delete succeeds and says so.
         editor.clear_events();
@@ -3369,6 +3371,14 @@ TEST_SUITE("editor/commands_asset_prefab") {
         REQUIRE(warnings.size() == 1);
         CHECK(warnings.front().data.root()["path"].as_string() == TEST_SCENE);
         CHECK(warnings.front().data.root()["message"].as_string().find("startup scene") != std::string::npos);
+        // The Console says the same, once, for whoever deleted the file in the window: an event reaches protocol
+        // clients only.
+        const std::string said(warnings.front().data.root()["message"].as_string());
+        const std::vector<std::string> lines = logs.messages(core::log_level::WARN);
+        const auto says = [&said](const std::string &line) {
+            return line.find(said) != std::string::npos;
+        };
+        CHECK(std::count_if(lines.begin(), lines.end(), says) == 1);
         // project.json still names it: the warning is the only trace, by decision.
         CHECK(editor.ok("project.info").root()["startupScene"].as_string() == "scenes/test.scene.json");
 

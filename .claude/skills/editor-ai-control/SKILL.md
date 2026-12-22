@@ -412,7 +412,8 @@ Events (`session.subscribe` chooses which a client gets):
 `warning` carries `{code, message}`; its codes are `UNRECORDED_PLAY_EDIT`, `PLAY_FILE_EDIT` with `cmd`,
 `STARTUP_SCENE_DELETED` with `path`, `STARTUP_SCENE_UNKNOWN` with `path` (a `project.set_settings` that names a
 startup scene which is no known asset: it is saved, and the game refuses to start until the scene exists),
-`STARTUP_SCENE_FAILED`, and `PROJECT_OPEN_FAILED` with `project`.
+`STARTUP_SCENE_FAILED`, and `PROJECT_OPEN_FAILED` with `project`. The two about a deleted or unknown startup scene
+are also logged at WARN, so a client that reads `log` events sees each twice.
 
 `PROJECT_OPEN_FAILED {message, project}` goes to every client when a `project.open` that was answered (`pending:
 true`) did not open `project`: the trust answer was taken back before the restart ("project.open was dropped",

@@ -120,7 +120,9 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    (`names_asset`: a scene opened as `Scenes/Main` on a volume that ignores case is the asset registered as
    `scenes/main`). Deleting the project's startup scene emits `warning {code: "STARTUP_SCENE_DELETED"}`, and a
    `project.set_settings` that changes the startup scene to a path the editor's assets do not hold is saved and
-   emits `warning {code: "STARTUP_SCENE_UNKNOWN"}` (`warn_about_unknown_startup_scene`, code sweep F651).
+   emits `warning {code: "STARTUP_SCENE_UNKNOWN"}` (`warn_about_unknown_startup_scene`, code sweep F651). Each of
+   the two also logs its message at WARN: an event reaches protocol clients only, and the Console is what shows it
+   to someone who works in the window.
    Every command that replaces or closes the open scene (`scene.new`, `scene.open`, `scene.close`,
    `project.open`) passes `support::require_clean_or_discard` first: a scene with unsaved changes is
    `INVALID_ARGS` unless `discard: true` (code sweep F103). `editor.quit` takes `saveChanges` or `discard`

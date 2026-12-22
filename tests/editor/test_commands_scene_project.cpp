@@ -31,6 +31,7 @@
     #include "conjure/renderer/renderer.h"
 #endif
 
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <format>
@@ -55,6 +56,18 @@ namespace {
         return core::json::object({
           {"settings", core::json::object({{"rendering", core::json::object({{"defaults", std::move(defaults)}})}})},
         });
+    }
+
+    /// <summary>
+    /// How many WARN lines 'logs' holds about a startup scene the editor does not know: what the Console shows for
+    /// each STARTUP_SCENE_UNKNOWN event.
+    /// </summary>
+    usize unknown_startup_scene_lines(const testing::log_capture &logs) {
+        const std::vector<std::string> lines = logs.messages(core::log_level::WARN);
+        const auto names = [](const std::string &line) {
+            return line.find("is no asset the editor knows") != std::string::npos;
+        };
+        return static_cast<usize>(std::count_if(lines.begin(), lines.end(), names));
     }
 
     /// <summary>
@@ -618,6 +631,7 @@ TEST_SUITE("editor/commands_scene_project") {
       "STARTUP_SCENE_UNKNOWN warning") {
         // Before the fix a misspelt startup scene was saved without a word: the next start of the game refused to
         // run and the editor opened an empty scene.
+        const testing::log_capture logs = {};
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");
         const std::filesystem::path file = editor.project_directory() / "project.json";
@@ -639,6 +653,10 @@ TEST_SUITE("editor/commands_scene_project") {
         REQUIRE(warnings.size() == 1);
         CHECK(warnings.front().data.root()["path"].as_string() == "assets://scenes/tset.scene.json");
         CHECK(warnings.front().data.root()["message"].as_string().find("startup scene") != std::string::npos);
+        // The Console says the same, for whoever typed the path into the Project settings panel: an event reaches
+        // protocol clients only.
+        CHECK(logs.contains(core::log_level::WARN, warnings.front().data.root()["message"].as_string()));
+        CHECK(unknown_startup_scene_lines(logs) == 1);
 
         // The same scene spelt another way is no change, and an edit elsewhere leaves the startup scene as it is:
         // neither repeats the warning, nor do their undos.
@@ -665,6 +683,8 @@ TEST_SUITE("editor/commands_scene_project") {
         (void) editor.ok("history.redo");
         CHECK(editor.ok("project.info").root()["startupScene"].as_string() == "scenes/tset.scene.json");
         CHECK(editor.warnings("STARTUP_SCENE_UNKNOWN").size() == 1);
+        // One line in the Console for each of the three events, and none for the edits that raised no event.
+        CHECK(unknown_startup_scene_lines(logs) == 3);
     }
 
     TEST_CASE("regression - project.create serialises a name with quotes, backslashes and control characters") {
