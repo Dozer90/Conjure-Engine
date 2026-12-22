@@ -331,4 +331,57 @@ TEST_SUITE("assets/import_cache") {
         }
         CHECK(compared == COUNT * 2);
     }
+
+    TEST_CASE("regression - code sweep F301 importing one source re-checks only that source") {
+        using operation = probe_file_system::operation;
+        constexpr u32 SOURCE_COUNT = 100;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        for (u32 index = 0; index < SOURCE_COUNT; ++index) {
+            fixture.write_source("many/" + std::to_string(index) + ".ta", "content " + std::to_string(index));
+        }
+        fixture.scan_and_import();
+        const asset_id changed = fixture.id_of("many/42.ta");
+
+        // One file saved in an art tool, imported the way hot reload does it, without a scan.
+        fixture.write_source("many/42.ta", "content changed");
+        fixture.probe.reset_counts();
+        core::result<import_report> report = fixture.database->import(std::vector<asset_id>{changed}, fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().sourcesImported == 1);
+        CHECK(fixture.probe.count(operation::OPEN_READ, ".cab") <= 2);
+        CHECK(fixture.database->stale_ids().empty());
+        CHECK(text_of(fixture.cache().read(changed).value().payload) == "content changed");
+    }
+
+    TEST_CASE("regression - code sweep F301 an import with nothing to do writes no log and no snapshot") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        fixture.write_source("a.ta", "A");
+        fixture.scan_and_import();
+        const auto index_writes = [&fixture]() {
+            usize writes = 0;
+            for (const std::string_view file : {"db.bin", "import_log"}) {
+                writes += fixture.probe.count(operation::WRITE_FILE, file);
+                writes += fixture.probe.count(operation::WRITE_FILE_ATOMIC, file);
+            }
+            return writes;
+        };
+
+        SUBCASE("nothing is stale") {
+            fixture.probe.reset_counts();
+            core::result<import_report> report = fixture.database->import_stale(fixture.jobs);
+            CONJURE_REQUIRE_OK(report);
+            CHECK(report.value().sourcesImported == 0);
+            CHECK(index_writes() == 0);
+        }
+        SUBCASE("only ids that cannot import") {
+            CONJURE_REQUIRE_OK(fixture.database->mark_source_missing(fixture.id_of("a.ta")));
+            fixture.probe.reset_counts();
+            const std::vector<asset_id> ids = {fixture.id_of("a.ta"), test_id(999)};
+            core::result<import_report> report = fixture.database->import(ids, fixture.jobs);
+            CONJURE_REQUIRE_OK(report);
+            CHECK(report.value().sourcesSkipped == 2);
+            CHECK(index_writes() == 0);
+        }
+    }
 }

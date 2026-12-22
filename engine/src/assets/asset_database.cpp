@@ -13,12 +13,14 @@
 #include "conjure/core/vfs/path_utils.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <deque>
 #include <format>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -762,7 +764,22 @@ core::result<scan_report> asset_database::scan() {
 
 std::vector<asset_id> asset_database::stale_ids() const {
     const std::shared_lock lock(mMutex);
-    return mStale;
+    std::vector<asset_id> stale = {};
+    for (const entry &item : mEntries) {
+        if (item.stale && !item.record.is_sub_asset()) {
+            stale.push_back(item.record.id);
+        }
+    }
+    return stale;
+}
+
+bool asset_database::is_stale(const asset_id &id) const {
+    const std::shared_lock lock(mMutex);
+    const entry *found = find_entry_locked(id);
+    if (found != nullptr && found->record.is_sub_asset()) {
+        found = find_entry_locked(found->record.parentId);
+    }
+    return found != nullptr && found->stale;
 }
 
 /*===========================================================================*/
@@ -813,6 +830,11 @@ core::result<import_report> asset_database::import(std::span<const asset_id> ids
             job.filePath = file_path_for(found->record.mountIndex, found->record.relativePath);
             sourceJobs.push_back(std::move(job));
         }
+    }
+    if (sourceJobs.empty()) {
+        // Nothing to import (nothing was stale, or the ids are unknown or cannot import): the records, the
+        // import log and the snapshot stay as they are.
+        return report;
     }
 
     // Metas are read on the main thread: a write_meta() after the merge must see the same table.
@@ -950,7 +972,17 @@ core::result<import_report> asset_database::import(std::span<const asset_id> ids
     mImporters->end_imports();
 
     CONJURE_TRY(apply_import_results(sourceJobs, report));
-    recompute_stale();
+
+    // An import changes the cached files of its own sources only. An output's id is checked too: it answers
+    // for its own source, and for the other one when two sources share a sub-asset uuid.
+    std::vector<asset_id> imported = {};
+    for (const source_job &job : sourceJobs) {
+        imported.push_back(job.id);
+        for (const source_job::produced &item : job.outputs) {
+            imported.push_back(item.id);
+        }
+    }
+    refresh_stale(imported);
 
     core::result<void> logged = write_import_log(report);
     if (!logged.has_value()) {
@@ -1366,7 +1398,7 @@ core::result<asset_id> asset_database::register_source(
         rebuild_indexes_locked();
         rebuild_graphs_locked();
     }
-    recompute_stale();
+    refresh_stale(std::span<const asset_id>(&id, 1));
     return id;
 }
 
@@ -1516,7 +1548,7 @@ core::result<void> asset_database::delete_asset(const asset_id &id) {
         rebuild_graphs_locked();
         detect_cycles_locked();
     }
-    recompute_stale();
+    refresh_stale({});   // the deleted records took their flags along; only a registration change is checked
     for (const asset_id &blob : blobs) {
         core::result<void> removed = mCache->remove(blob);
         if (!removed.has_value()) {
@@ -1626,7 +1658,7 @@ core::result<void> asset_database::write_meta(const asset_id &id, const asset_me
         rebuild_indexes_locked();
         rebuild_graphs_locked();
     }
-    recompute_stale();
+    refresh_stale(std::span<const asset_id>(&id, 1));
     core::result<void> saved = save_snapshot();
     if (!saved.has_value()) {
         CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
@@ -2044,7 +2076,7 @@ core::result<void> asset_database::set_source_status(const asset_id &id, bool pr
     if (!changed) {
         return core::status::success();
     }
-    recompute_stale();
+    refresh_stale(std::span<const asset_id>(&id, 1));   // a sub-asset id answers for its source
     core::result<void> saved = save_snapshot();
     if (!saved.has_value()) {
         CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
@@ -2257,6 +2289,27 @@ void asset_database::detect_cycles_locked() {
 }
 
 void asset_database::recompute_stale() {
+    compute_stale(nullptr);
+    mStaleFingerprint = registration_fingerprint();
+}
+
+void asset_database::refresh_stale(std::span<const asset_id> primaries) {
+    // What makes a source stale is its own record and its own cached files, so an edit of one asset can only
+    // change that asset's answer. The exception is the registrations: a module that brings another importer
+    // version or type version outdates sources no edit names, and nothing scans after it attaches, so the first
+    // edit after such a change checks every source once more.
+    if (registration_fingerprint() != mStaleFingerprint) {
+        recompute_stale();
+        return;
+    }
+    if (primaries.empty()) {
+        return;
+    }
+    const std::vector<asset_id> only(primaries.begin(), primaries.end());
+    compute_stale(&only);
+}
+
+void asset_database::compute_stale(const std::vector<asset_id> *only) {
     // The blob headers are read without any lock held: a scan of a large project would otherwise
     // block every lookup thread for the duration of thousands of header reads. Mutations are
     // main-thread only, so the record snapshot taken under the shared lock stays consistent with
@@ -2273,24 +2326,26 @@ void asset_database::recompute_stale() {
     std::vector<stale_candidate> candidates = {};
     {
         const std::shared_lock lock(mMutex);
-        for (usize index = 0; index < mEntries.size(); ++index) {
+
+        // A primary that cannot import is never stale. The full pass clears every flag before it publishes, so
+        // it leaves such a primary out; a pass over chosen primaries keeps it as a candidate without probes,
+        // which clears the flag it may still carry.
+        const auto add_candidate = [&](usize index) {
             const entry &primary = mEntries[index];
-            if (primary.record.is_sub_asset()) {
-                continue;
-            }
+            stale_candidate candidate = {};
+            candidate.primary = primary.record.id;
+
             const bool importable = primary.record.status == asset_record_status::OK ||
               primary.record.status == asset_record_status::IMPORT_FAILED ||
               primary.record.status == asset_record_status::CYCLIC_DEPENDENCY;
-            if (!importable) {
-                continue;
-            }
-            const asset_importer *importer = mImporters->find(primary.record.importerId);
+            const asset_importer *importer = importable ? mImporters->find(primary.record.importerId) : nullptr;
             if (importer == nullptr) {
-                continue;
+                if (only != nullptr) {
+                    candidates.push_back(std::move(candidate));
+                }
+                return;
             }
 
-            stale_candidate candidate = {};
-            candidate.primary = primary.record.id;
             candidate.stale = primary.importerSwitched;   // the blob header cannot tell two importers apart
             const auto probe = [&](const entry &item) {
                 if (item.record.type == asset_type_id::INVALID) {
@@ -2316,10 +2371,32 @@ void asset_database::recompute_stale() {
                 probe(mEntries[child]);
             }
             candidates.push_back(std::move(candidate));
+        };
+
+        if (only == nullptr) {
+            for (usize index = 0; index < mEntries.size(); ++index) {
+                if (!mEntries[index].record.is_sub_asset()) {
+                    add_candidate(index);
+                }
+            }
+        } else {
+            core::flat_hash_set<usize> seen = {};
+            for (const asset_id &id : *only) {
+                const entry *found = find_entry_locked(id);
+                if (found != nullptr && found->record.is_sub_asset()) {
+                    found = find_entry_locked(found->record.parentId);
+                }
+                if (found == nullptr) {
+                    continue;
+                }
+                const usize index = static_cast<usize>(found - mEntries.data());
+                if (seen.insert(index).second) {
+                    add_candidate(index);
+                }
+            }
         }
     }
 
-    std::vector<asset_id> stale = {};
     for (stale_candidate &candidate : candidates) {
         for (const blob_probe &blob : candidate.probes) {
             if (candidate.stale) {
@@ -2328,11 +2405,39 @@ void asset_database::recompute_stale() {
             core::result<cooked_blob_header> header = mCache->read_header(blob.id);
             candidate.stale = !header.has_value() || !asset_cache::is_valid(header.value(), blob.expected);
         }
-        if (candidate.stale) {
-            stale.push_back(candidate.primary);
-        }
     }
 
+    // Every mutation runs on the main thread, as this does, so a candidate's entry is still in the table.
     const std::unique_lock lock(mMutex);
-    mStale = std::move(stale);
+    if (only == nullptr) {
+        for (entry &item : mEntries) {
+            item.stale = false;
+        }
+    }
+    for (const stale_candidate &candidate : candidates) {
+        entry *primary = find_entry_locked(candidate.primary);
+        if (primary != nullptr) {
+            primary->stale = candidate.stale;
+        }
+    }
+}
+
+u64 asset_database::registration_fingerprint() const {
+    // Compared within one process only, where the registration order is fixed, so the spans are hashed in
+    // their own order.
+    constexpr std::byte END_OF_TEXT{0};
+    constexpr std::byte END_OF_IMPORTERS{1};
+    u64 hash = detail::FNV1A64_OFFSET_BASIS;
+    for (const asset_importer *importer : mImporters->importers()) {
+        const std::string_view id = importer->id();
+        hash = detail::fnv1a64_bytes(std::as_bytes(std::span<const char>(id.data(), id.size())), hash);
+        hash = detail::fnv1a64_bytes(std::span<const std::byte>(&END_OF_TEXT, 1), hash);
+        hash = detail::fnv1a64_u64(importer->version(), hash);
+    }
+    hash = detail::fnv1a64_bytes(std::span<const std::byte>(&END_OF_IMPORTERS, 1), hash);
+    for (const asset_type_desc *type : mTypes->types()) {
+        hash = detail::fnv1a64_u64(static_cast<u64>(type->id), hash);
+        hash = detail::fnv1a64_u64(type->version, hash);
+    }
+    return hash == 0 ? u64{1} : hash;   // 0 means "no full pass yet"
 }

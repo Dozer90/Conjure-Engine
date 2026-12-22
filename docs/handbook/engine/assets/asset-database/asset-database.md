@@ -66,7 +66,7 @@ class CONJURE_API asset_database
 <tr><td>private</td><td><code class="signature">mPlatform</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Reverse<wbr>Edges</code></td><td><code class="signature">std::vector&lt;<a href="../../core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Side<wbr>File<wbr>Owners</code></td><td><code class="signature"><a href="../../core/containers/flat-hash-map/flat-hash-map.html">core::<wbr>flat_<wbr>hash_<wbr>map</a>&lt;<wbr>std::<wbr>string,<wbr> std::<wbr>vector&lt;<wbr><a href="../asset-types.html#symbol-asset-id">asset_<wbr>id</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mStale</code></td><td><code class="signature">std::vector&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Stale<wbr>Fingerprint</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTypes</code></td><td><code class="signature"><span class="k">const</span> <a href="../asset-type-registry/asset-type-registry.html">asset_<wbr>type_<wbr>registry</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 </tbody>
 </table>
@@ -202,6 +202,13 @@ class CONJURE_API asset_database
 
 <div class="function-declaration" id="function-is-open-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_open() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `is_stale` {#function-is-stale}
+
+<div class="function-declaration" id="function-is-stale-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_stale(
+    <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id) <span class="k">const</span>;</code></pre></div>
+
+<p>True when the asset&#x27;s source needs an import (a sub-asset answers for its source). Any thread.</p>
+
 #### `mark_source_missing` {#function-mark-source-missing}
 
 <div class="function-declaration" id="function-mark-source-missing-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; mark_source_missing(
@@ -284,7 +291,7 @@ class CONJURE_API asset_database
 
 <div class="function-declaration" id="function-stale-ids-1"><pre><code>[[<span class="na">nodiscard</span>]] std::vector&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; stale_ids() <span class="k">const</span>;</code></pre></div>
 
-<p>The stale primaries computed by the last <code><a href="#function-scan-1">scan</a>()</code> or <code><a href="#function-import-1">import</a>()</code>.</p>
+<p>The primaries whose source needs an import, in record order. <code><a href="#function-scan-1">scan</a>()</code> checks every source; an edit of one asset (an import, <code>add_file</code>, <code>write_meta</code>, a source marked missing or present) checks that asset&#x27;s source only, and every source again when the registered importers or asset types have changed since the last full check. Any thread.</p>
 
 #### `status_of` {#function-status-of}
 
@@ -321,6 +328,11 @@ class CONJURE_API asset_database
 <div class="function-declaration" id="function-apply-import-results-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; apply_import_results(
     std::vector&lt;<a href="../asset-database.html">source_job</a>&gt; &amp;jobs,
     <a href="import-report.html">import_report</a> &amp;report);</code></pre></div>
+
+#### `compute_stale` {#function-compute-stale}
+
+<div class="function-declaration" id="function-compute-stale-1"><pre><code><span class="k">void</span> compute_stale(
+    <span class="k">const</span> std::vector&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; *only);</code></pre></div>
 
 #### `detect_cycles_locked` {#function-detect-cycles-locked}
 
@@ -389,12 +401,21 @@ class CONJURE_API asset_database
 
 <div class="function-declaration" id="function-recompute-stale-1"><pre><code><span class="k">void</span> recompute_stale();</code></pre></div>
 
+#### `refresh_stale` {#function-refresh-stale}
+
+<div class="function-declaration" id="function-refresh-stale-1"><pre><code><span class="k">void</span> refresh_stale(
+    std::span&lt;<span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; primaries);</code></pre></div>
+
 #### `register_source` {#function-register-source}
 
 <div class="function-declaration" id="function-register-source-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; register_source(
     <a href="../../core/types.html#symbol-u32">u32</a> mountIndex,
     std::string_view relativePath,
     <span class="k">bool</span> &amp;outMetaCreated);</code></pre></div>
+
+#### `registration_fingerprint` {#function-registration-fingerprint}
+
+<div class="function-declaration" id="function-registration-fingerprint-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u64">u64</a> registration_fingerprint() <span class="k">const</span>;</code></pre></div>
 
 #### `set_source_status` {#function-set-source-status}
 

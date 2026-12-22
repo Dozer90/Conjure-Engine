@@ -157,6 +157,7 @@ namespace conjure::assets {
                 std::vector<asset_id> dependencies = {};   // sorted, unique
                 std::vector<std::string> sideFiles = {};   // asset paths, primaries only
                 bool importerSwitched = false;             // meta names another importer; stale until imported
+                bool stale = false;                        // the source needs an import; primaries only
                 u32 firstEdge = 0;                         // CSR into mForwardEdges
                 u32 edgeCount = 0;
                 u32 firstReverseEdge = 0;                  // CSR into mReverseEdges
@@ -183,7 +184,7 @@ namespace conjure::assets {
             std::vector<std::vector<usize>> mChildren = {};                        // sub-asset entries per entry
             std::vector<usize> mForwardEdges = {};
             std::vector<usize> mReverseEdges = {};
-            std::vector<asset_id> mStale = {};
+            u64 mStaleFingerprint = 0;   // the importers and types the last full stale pass saw; main thread
 
         public:
             /// <summary>
@@ -278,9 +279,17 @@ namespace conjure::assets {
             [[nodiscard]] core::result<scan_report> scan();
 
             /// <summary>
-            /// The stale primaries computed by the last scan() or import().
+            /// The primaries whose source needs an import, in record order. scan() checks every source; an
+            /// edit of one asset (an import, add_file, write_meta, a source marked missing or present) checks
+            /// that asset's source only, and every source again when the registered importers or asset types
+            /// have changed since the last full check. Any thread.
             /// </summary>
             [[nodiscard]] std::vector<asset_id> stale_ids() const;
+
+            /// <summary>
+            /// True when the asset's source needs an import (a sub-asset answers for its source). Any thread.
+            /// </summary>
+            [[nodiscard]] bool is_stale(const asset_id &id) const;
 
             /// <summary>
             /// Imports every stale primary.
@@ -448,6 +457,9 @@ namespace conjure::assets {
             void rebuild_graphs_locked();
             void detect_cycles_locked();
             void recompute_stale();
+            void refresh_stale(std::span<const asset_id> primaries);
+            void compute_stale(const std::vector<asset_id> *only);
+            [[nodiscard]] u64 registration_fingerprint() const;
             [[nodiscard]] core::result<void> set_source_status(const asset_id &id, bool present);
             [[nodiscard]] core::result<asset_id> register_source(
               u32 mountIndex,

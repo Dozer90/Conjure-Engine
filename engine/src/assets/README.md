@@ -168,6 +168,14 @@ with `TYPE_VERSION_MISMATCH`, so a pack cooked before a type's version changed s
 (code sweep F185; the cache already treated such blobs as stale). The pack reader also rejects non-zero header
 flags and header padding as `PACK_CORRUPT`, because the content hash covers only what follows the header.
 
+Whether a source needs an import is kept on its record (`is_stale()`, `stale_ids()`). `scan()`, a loaded
+snapshot and the first edit after the registered importers or asset types changed check the cached blob headers
+of every source. Any other edit of one asset (an import, `add_file()`, `write_meta()`, a source marked missing
+or present, a delete) checks only the sources it touched, so its cost does not grow with the project (code
+sweep F301). Damage to the cached file of an asset the edit did not touch is therefore found by the next scan
+or by the load that needs the file, not by the next unrelated edit. An `import()` with nothing to import
+returns before it writes the import log or the snapshot, so the log keeps the last real run.
+
 ## Threading
 
 One rule (D13): every mutating call on `asset_manager`, `asset_database`, `hot_reload_controller`,

@@ -1255,6 +1255,76 @@ TEST_SUITE("assets/asset_database") {
         CHECK(file_contents(content) == before);
     }
 
+    TEST_CASE("regression - code sweep F301 a meta write re-checks only the edited source's blobs") {
+        using operation = probe_file_system::operation;
+        constexpr u32 SOURCE_COUNT = 100;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        for (u32 index = 0; index < SOURCE_COUNT; ++index) {
+            fixture.write_source(std::format("many/{:03}.ta", index), std::format("content {}", index));
+        }
+        fixture.scan_and_import();
+        REQUIRE(fixture.database->stale_ids().empty());
+        const asset_id edited = fixture.id_of("many/042.ta");
+
+        // One setting changed in the inspector: only that source's cached files can have gone out of date.
+        asset_meta meta = fixture.database->read_meta(edited).value();
+        meta.settings = core::json::object({{"upper", true}});
+        fixture.probe.reset_counts();
+        CONJURE_REQUIRE_OK(fixture.database->write_meta(edited, meta));
+        CHECK(fixture.probe.count(operation::OPEN_READ, ".cab") <= 1);
+        CHECK(fixture.database->stale_ids() == std::vector<asset_id>{edited});
+    }
+
+    TEST_CASE("regression - code sweep F301 a changed importer version is noticed by the next single-asset edit") {
+        pipeline_fixture fixture = {};
+        fixture.write_source("a.ta", "A");
+        fixture.write_source("b.ta", "B");
+        fixture.scan_and_import();
+        const asset_id first = fixture.id_of("a.ta");
+        const asset_id second = fixture.id_of("b.ta");
+        REQUIRE(fixture.database->stale_ids().empty());
+
+        // A module brings a newer importer and nothing scans: the next edit of one asset still finds every
+        // source of that importer out of date, the edited one and the others.
+        CONJURE_REQUIRE_OK(fixture.importers.unregister_importer(std::string(test_importer::ID)));
+        CONJURE_REQUIRE_OK(fixture.importers.register_importer(std::make_unique<test_importer>(2)));
+        const asset_meta unchanged = fixture.database->read_meta(first).value();
+        CONJURE_REQUIRE_OK(fixture.database->write_meta(first, unchanged));
+        CHECK(fixture.database->stale_ids() == std::vector<asset_id>{first, second});
+    }
+
+    TEST_CASE("asset_database - is_stale answers for a source and its sub-assets") {
+        pipeline_fixture fixture = {};
+        fixture.write_source("robot.ta", "sub Body\nrobot");
+        core::result<asset_id> added = fixture.database->add_file("assets://robot.ta");
+        CONJURE_REQUIRE_OK(added);
+        const asset_id robot = added.value();
+        CHECK(fixture.database->is_stale(robot));   // never imported
+        CHECK_FALSE(fixture.database->is_stale(test_id(999)));
+
+        CONJURE_REQUIRE_OK(fixture.database->import(std::vector<asset_id>{robot}, fixture.jobs));
+        const std::optional<asset_id> body = fixture.database->find_by_path("assets://robot.ta#Body");
+        REQUIRE(body.has_value());
+        CHECK_FALSE(fixture.database->is_stale(robot));
+        CHECK_FALSE(fixture.database->is_stale(*body));
+
+        // A sub-asset has no answer of its own: it is its source that is imported.
+        fixture.write_source("robot.ta", "sub Body\nrobot v2");
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        CHECK(fixture.database->is_stale(robot));
+        CHECK(fixture.database->is_stale(*body));
+        CHECK(fixture.database->stale_ids() == std::vector<asset_id>{robot});
+
+        // A source that cannot import is not stale, and is again once it can.
+        CONJURE_REQUIRE_OK(fixture.database->mark_source_missing(*body));
+        CHECK_FALSE(fixture.database->is_stale(robot));
+        CHECK_FALSE(fixture.database->is_stale(*body));
+        CHECK(fixture.database->stale_ids().empty());
+        CONJURE_REQUIRE_OK(fixture.database->mark_source_present(robot));
+        CHECK(fixture.database->is_stale(robot));
+        CHECK(fixture.database->stale_ids() == std::vector<asset_id>{robot});
+    }
+
     TEST_CASE("probe_file_system - a forwarded call reaches the inner file system and is counted once") {
         using operation = probe_file_system::operation;
         core::vfs::memory_file_system inner = {};
