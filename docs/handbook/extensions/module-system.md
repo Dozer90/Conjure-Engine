@@ -58,7 +58,10 @@ describe the anatomy and the CMake helpers. An engine module never loads at run 
 - **Registration is data.** The entry fills a `module_registration_set` through `module_registrar`: trivially
   copyable descriptors under a `string_id` extension point (`"ecs.component"`, `"ecs.system"`, `"editor.panel"`,
 ...), assembly paths, lifecycle callbacks, failure reasons. Descriptor types belong to the consuming area
-  (`ecs::component_type_desc` in `conjure/ecs/component_type_desc.h`), so `conjure_modules` depends on `core` only.
+  (`ecs::component_type_desc` in `conjure/ecs/component_type_desc.h`), so `conjure_modules` depends on `core` only. A
+  consumer copies what it keeps, the starting values of a component (its member initialisers) included, and a reload
+  hands a type to the rebuilt module's record, so changed initialisers apply; a renamed, moved or retyped member needs
+  an engine restart.
 - **Consumers apply, atomically.** Each subsystem implements `module_consumer`. After the entry every consumer
   runs `validate()`; only when all pass does the manager `attach()` in order. Ownership is per type: consumers
   remember `(what they attached -> module_id)` and strip it on `detach()`; no hot path carries a module tag.

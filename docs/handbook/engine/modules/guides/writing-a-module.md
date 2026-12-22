@@ -199,6 +199,12 @@ scene and prefab assets it has cached destroy their copies with your code before
 them again from their files (C++ guide:
 [Loading and managing modules](loading-and-managing.md#component-values-in-cached-assets)).
 
+The member initialisers of a trivially copyable component travel with the record as its starting values, and a reload,
+or an unload followed by a load, applies the rebuilt module's: new components start from the new values, and the ones
+that exist keep theirs. A scene or prefab asset decoded before the reload keeps the old values for the members its file
+leaves out until it is loaded again. A member renamed, moved or retyped in the rebuilt module needs an engine restart:
+until then the component keeps its old description and starting values, and the log says a restart is needed.
+
 A system's `name` must be unique within its phase, so prefix it with your module's name. A name its phase already
 holds, or one your module registers twice in one phase, fails the load with `REGISTRATION_CONFLICT`. Never use an
 engine prefix (`scene.`, `physics.`, `scripting.`, `engine.`): a module loaded at startup that takes an engine

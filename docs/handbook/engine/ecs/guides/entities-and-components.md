@@ -240,17 +240,20 @@ and `archetypes()` are read-only accessors.
 
 ## For module authors: `component_type_desc`
 
-A module cannot hand the module system a `component_registry` call, so it exports trivially copyable records
-instead. `describe_component<T>(flags = NONE)` fills a `component_type_desc` (name, size, alignment, flags,
-lifecycle hooks, reflection pointer) for a type named with `CONJURE_COMPONENT`; the engine applies it on attach
-through `registry.register_described(desc)`, deep-copying the reflection description so the module may unload.
-The record's `EXTENSION_POINT` is `"ecs.component"`. `system_extension_desc` (`"ecs.system"`) is the matching
-record for a system: name, phase, flags, `reads`/`writes` as arrays of component **names**, `after`/`before`
-as arrays of system names, and a plain function pointer `run(system_context &)`. A name in `reads` or `writes`
-that nothing has registered does not fail the load, so a system may name a component of an optional dependency:
-the engine logs one warning per such name and the system gains the access when a component of that name is
-registered ([Queries, views and systems](queries-views-and-systems.md#systems)). Both records are described in
-🛠 Handbook: [Module system](../../../extensions/module-system.md).
+A module cannot hand the module system a `component_registry` call, so it exports trivially copyable records instead.
+`describe_component<T>(flags = NONE)` fills a `component_type_desc` (name, size, alignment, flags, lifecycle hooks,
+reflection pointer and, for a trivially copyable type, its starting values: the bytes of a `T` built by its default
+constructor) for a type named with `CONJURE_COMPONENT`; the engine applies it on attach through
+`registry.register_described(desc)`, deep-copying the reflection description and the starting values so the module may
+unload. Member initialisers therefore hold for a module's components as for any other. The copy is of the bytes, so a
+member initialiser must not hold an address inside the module (a function pointer, a pointer to a static); a trivially
+copyable type without a default constructor starts zero-filled. The record's `EXTENSION_POINT` is `"ecs.component"`.
+`system_extension_desc` (`"ecs.system"`) is the matching record for a system: name, phase, flags, `reads`/`writes` as
+arrays of component **names**, `after`/`before` as arrays of system names, and a plain function pointer
+`run(system_context &)`. A name in `reads` or `writes` that nothing has registered does not fail the load, so a system
+may name a component of an optional dependency: the engine logs one warning per such name and the system gains the
+access when a component of that name is registered ([Queries, views and systems](queries-views-and-systems.md#systems)).
+Both records are described in 🛠 Handbook: [Module system](../../../extensions/module-system.md).
 
 Scripts register components without a C++ type through `register_dynamic(dynamic_component_desc)` (name, size,
 alignment 1 to 16, a field list of primitive, math or `entity` kinds, optional default bytes); the result is always
@@ -313,15 +316,17 @@ successful `redefine_dynamic` the worlds re-lay out their empty archetypes that 
 by the type (inspectors, bindings) refresh there. The superseded reflection description stays alive for the
 registry's lifetime, because archives, inspector caches and script mirrors may still point at it.
 
-A type registered from a module record follows its module's binary. `detach_ops(id)` clears the type's lifecycle
-ops and serialiser hooks before the binary closes, so nothing calls into the unloaded library: the type keeps its
-id, name, layout and reflection but becomes **unavailable**, a world refuses to place an entity in an archetype
-that holds it (`UNKNOWN_COMPONENT`), and `read_archive_json` keeps its data as an unresolved component.
-`rebind_ops(id, desc)` gives the type the code of the binary loaded again, keeping its id, makes it available
-again and fires `on_redefined()`. `is_available(id)` and `first_unavailable(mask)` ask about it; both are lock-free
-while no type is unavailable. The engine detaches a module's types when it unloads the module and rebinds them when
-it loads the module again; the error codes of both calls are on the 🛠 Handbook:
-[component_registry](../component-registry/component-registry.md) page.
+A type registered from a module record follows its module's binary. `detach_ops(id)` clears the type's lifecycle ops and
+serialiser hooks before the binary closes, so nothing calls into the unloaded library: the type keeps its id, name,
+layout and reflection but becomes **unavailable**, a world refuses to place an entity in an archetype that holds it
+(`UNKNOWN_COMPONENT`), and `read_archive_json` keeps its data as an unresolved component. `rebind_ops(id, desc)` gives
+the type the code and starting values of the binary loaded again, keeping its id and the values of the components that
+exist, makes it available again and fires `on_redefined()`. `is_available(id)` and `first_unavailable(mask)` ask about
+it; both are lock-free while no type is unavailable. The engine detaches a module's types when it unloads the module and
+rebinds them when it loads the module again, and a trivially copyable type, which has no code to detach, takes the
+starting values of the module loaded again the same way, so changed member initialisers apply after a hot reload. A
+member renamed, moved or retyped in the rebuilt module needs an engine restart. The error codes of both calls are on the
+🛠 Handbook: [component_registry](../component-registry/component-registry.md) page.
 <!-- doc-content:body:end -->
 
 ## Functions

@@ -143,7 +143,7 @@ any order. Inside a component the default serialiser walks the reflection descri
 | bool, integers, floats, `std::string`, `string_id`, `uuid`, enums | the scalar (`string_id` and `uuid` as text) |
 | math types (`vec3`, `quat`, matrices) and `std::array<T, N>` | arrays |
 | nested reflected struct | an object |
-| `entity` | the integer local index of the referenced entry; `null` for `NULL_ENTITY`; `{"external":"index:generation"}` for a kept outside reference |
+| `entity` | the integer local index of the referenced entry; `null` for `NULL_ENTITY`; `{"external":"index:generation"}` for a kept outside reference; a live component (`component_from_json`) takes `null` or the external form only, because a local index names an entity only inside its archive |
 | asset reference (`ASSET_REF` kind) | the asset uuid as text |
 | a tag | `{}` |
 
@@ -162,7 +162,7 @@ type.
 | `read_archive_json(value, registry)` | parses it into an `entity_archive`; `SERIALIZATION_FAILED` with an `<entity index>/<component>/<field>` path on malformed input, `ARCHIVE_CORRUPT` on a bad reference |
 | `write_component_json(info, component, writer)` / `read_component_json(info, component, value)` | one component instance through its serialiser (tools working on raw bytes) |
 | `component_to_json(world, entity, componentId, writer)` | one live component; outside references as `{"external": ...}` |
-| `component_from_json(world, entity, componentId, value)` | updates a live component (missing members keep their value) and stamps it as changed |
+| `component_from_json(world, entity, componentId, value)` | updates a live component (missing members keep their value) and stamps it as changed; for a reflected type it is all or nothing: a JSON it cannot read changes no member and stamps nothing |
 
 > [!NOTE]
 > A component name no registered type resolves is kept **verbatim** in the built-in `unresolved_components`

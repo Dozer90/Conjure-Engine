@@ -169,21 +169,21 @@ source, stamps the destination chunk and fires `ADDED` for the added columns. `a
 
 ### 3.2 Queries and change detection
 
-`query::refresh()` scans `[mSeenArchetypeCount, archetype_count())` and keeps archetypes with
-`mask.contains_all(with) && !mask.contains_any(without)`: O(new archetypes). `chunk_count`, `entity_count` and
-`matches` call it first, so they (and `view::entity_count`) are non-const on purpose: `mMatches` and
-`mSeenArchetypeCount` are not `mutable`, because a const accessor that refreshed would race when two threads read
-one query (`scheduler::stages` follows the same rule). Iteration skips empty archetypes and chunks,
-holds an `iteration_scope` and, with a `changed` mask, visits a chunk only when one listed column's
-version exceeds `sinceVersion` (`chunk_passes`). The world version starts at 1 and is bumped at the start of
-every structural call, flush and system run. Non-const `chunk_view::get<T>`, `column_data(id, true)`,
-`world::get<T>()`, `get_raw(.., true)`, `component_ref::write()`, `set` and `component_from_json` stamp the
-column with the version current when the view was created (`stamp_version`); a row moving in or out stamps all
-columns of the chunks involved. A system's `since_version()` is the version observed at the start of its previous
-run, so it never sees its own previous writes made through its views; writes through `world().get<T>()`,
-`set` or `component_ref` stamp the current world version and may pass it. Granularity is the chunk: no false negatives, at most one chunk of
-false positives per write. A `view` whose pack or builder call names an unregistered type asserts and sets
-`with = ~component_mask{}` so it matches nothing; an unregistered `maybe<T>` is simply absent.
+`query::refresh()` scans `[mSeenArchetypeCount, archetype_count())` and keeps archetypes with `mask.contains_all(with)
+&& !mask.contains_any(without)`: O(new archetypes). `chunk_count`, `entity_count` and `matches` call it first, so they
+(and `view::entity_count`) are non-const on purpose: `mMatches` and `mSeenArchetypeCount` are not `mutable`, because a
+const accessor that refreshed would race when two threads read one query (`scheduler::stages` follows the same rule).
+Iteration skips empty archetypes and chunks, holds an `iteration_scope` and, with a `changed` mask, visits a chunk only
+when one listed column's version exceeds `sinceVersion` (`chunk_passes`). The world version starts at 1 and is bumped at
+the start of every structural call, flush and system run. Non-const `chunk_view::get<T>`, `column_data(id, true)`,
+`world::get<T>()`, `get_raw(.., true)`, `component_ref::write()`, `set` and `component_from_json` (only once it has read
+the whole JSON, for a reflected type) stamp the column with the version current when the view was created
+(`stamp_version`); a row moving in or out stamps all columns of the chunks involved. A system's `since_version()` is the
+version observed at the start of its previous run, so it never sees its own previous writes made through its views;
+writes through `world().get<T>()`, `set` or `component_ref` stamp the current world version and may pass it. Granularity
+is the chunk: no false negatives, at most one chunk of false positives per write. A `view` whose pack or builder call
+names an unregistered type asserts and sets `with = ~component_mask{}` so it matches nothing; an unregistered `maybe<T>`
+is simply absent.
 
 ### 3.3 Command buffer flush
 
@@ -415,7 +415,7 @@ non-owning values that re-validate on use. `std::shared_ptr` appears only for ar
 |---|---|
 | C++ component types | `CONJURE_COMPONENT` + `CONJURE_REFLECT_STRUCT`, `register_component<T>(flags)`; non-trivial types get ops from their special members |
 | Custom lifecycle or serialisation | `component_ops` / `component_serializer` function pointers in `component_info` (today filled by the registry; a custom-hook registration path is additive) |
-| Module extension records | `component_type_desc` (`"ecs.component"`, `describe_component<T>()`, applied by `register_described`, reflection deep-copied so the module may unload) and `system_extension_desc` (`"ecs.system"`, read and write name lists copied by the engine's `ecs_module_consumer` into the system's `resolveAccess` hook, which the scheduler resolves at `add_system` and after every registry growth); detach uses `remove_system` / `remove_from_all` ([Module system](../extensions/module-system.md)) |
+| Module extension records | `component_type_desc` (`"ecs.component"`, `describe_component<T>()`, applied by `register_described`, reflection and starting values deep-copied so the module may unload; a module loaded again brings its new member initialisers, while a renamed, moved or retyped member needs an engine restart) and `system_extension_desc` (`"ecs.system"`, read and write name lists copied by the engine's `ecs_module_consumer` into the system's `resolveAccess` hook, which the scheduler resolves at `add_system` and after every registry growth); detach uses `remove_system` / `remove_from_all` ([Module system](../extensions/module-system.md)) |
 | Script-defined types | `register_dynamic` (always `DYNAMIC \| TRIVIAL`, alignment 1..16, fields of primitive, math or `entity` kinds, the registry owns the `type_info`); `redefine_dynamic` keeps the id, refuses while `has_instances` (`COMPONENT_IN_USE`) or on a name change, and re-lays out the now empty archetypes containing the type (an archetype whose rows no longer fit gets capacity 0). Hot reload: serialise (`component_to_json`) -> `remove_from_all` -> `redefine_dynamic` -> `add_raw` -> `component_from_json` |
 | Bindings | `add_raw` / `set_raw` / `get_raw` / `remove_raw` / `has_raw`, `query::chunk(i)` + `chunk_view::column_data` under `lock_iteration()`, `version()` to invalidate cached spans, `entity::to_u64` / `from_u64` |
 | Frame integration | `system_phase` (phase list defined by the engine loop, header by this module), `frame_info`, `run_phase_filtered` with `RUNS_WHILE_PAUSED`, `scheduler::finalise()` at startup and after module loads |

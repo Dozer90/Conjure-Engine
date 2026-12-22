@@ -391,6 +391,27 @@ type shared by two modules therefore keeps working when the module that supplied
 registry refuses a step, the consumer logs an `ERROR` and keeps the record, and `live_use_count` keeps counting the
 stuck types, so the manager faults the module and keeps its binary resident (3.4).
 
+**Starting values across unload and reload** (amended 2026-12-22, code sweep F008). A trivially copyable type carries
+the member initialisers of its module as starting values (`01_ecs.md` 4.7) but no code, and a registration of a known
+name keeps what the registry has, so without more a module rebuilt with other initialisers would go on starting new
+components from the old values until the engine restarted. The consumer therefore also keeps track of the types without
+code whose supplier has detached. Such a type stays usable, and its columns stay in place across a reload, as before.
+`detach` hands it to another loaded module that registered it, as it does for a type with code; with none, the next
+attach of a record of that name takes it over through `rebind_ops`, with its starting values and its description, and
+supplies it from then on, so every later reload does the same. Components that exist keep the values they have. A type
+the engine registered is never supplied by a module, so a module that registers it too cannot replace what the engine
+gave it. When a busy registry refuses the take-over, the type keeps what it has, a `WARN` names the module, and the
+module's next reload applies them.
+
+Two limits remain. A scene or prefab archive decoded before the reload keeps the old values for the members its file
+leaves out, until the asset is loaded again. And a member renamed, moved or retyped in a rebuilt module needs an engine
+restart: the process-wide reflection registry keeps the first description of a name and nothing removes a module's types
+from it, so the rebuilt record arrives without a description, and the component registry accepts it neither as a
+take-over nor as a registration. Until the restart the component keeps its old description and starting values, the
+module does not supply it, and the `WARN` says a restart is needed. A rebuilt binary whose initialisers alone changed
+gets the first description back too, so its `defaultValueJson` still shows the old values, while new components start
+from the new ones.
+
 `rebind_ops` and `detach_ops` run only at a quiescent point of the component registry (`01_ecs.md` 2.2). The
 consumer's `can_detach` therefore answers `UNLOAD_BLOCKED`, under both unload policies and before it counts
 instances, while the module supplies component code and the registry is not quiescent (an asset loader on a job
@@ -461,7 +482,10 @@ every public header of every library in the global property `CONJURE_STATIC_LIBR
 `CONJURE_PUBLIC_HEADERS` property, set by `conjure_add_module` / `conjure_add_core_area`), sorted by path, as a
 build-time custom command depending on those headers (SHA-256 instead of FNV-1a because CMake has no unsigned
 64-bit arithmetic; wave 2 integration). Engine and modules compiled in one tree agree; a module built
-against stale headers is refused with `ABI_MISMATCH(headerHash)`. The installed SDK ships it frozen.
+against stale headers is refused with `ABI_MISMATCH(headerHash)`. The installed SDK ships it frozen. The hash covers the
+extension records too: when `component_type_desc` gained its starting values (amended 2026-12-22, code sweep F008),
+every native module built before was refused before its entry ran, with "ABI field 'headerHash' differs: expected ...,
+actual ...; rebuild the module against this engine build", and had to be rebuilt once.
 
 ## 4. Public API - `engine/include/conjure/modules/`
 
@@ -887,21 +911,22 @@ macros `CONJURE_PLATFORM_{WINDOWS,LINUX,MACOS}`, `CONJURE_COMPILER_{MSVC,GCC,CLA
 `CONJURE_VERSION_MAJOR/MINOR/PATCH`; `core/api.h` with `CONJURE_API`; reflection `type_info` reachable
 by pointer from a trivially copyable descriptor and deep-copied by registries at attach.
 
-**Needs from `ecs` (A).** `component_type_desc` (trivially copyable; `static constexpr core::string_id
-EXTENSION_POINT{ "ecs.component" }`; name, size, alignment, flags, ops, `const core::reflect::type_info *`),
-`describe_component<T>()`; `system_extension_desc` (`EXTENSION_POINT{ "ecs.system" }`; phase, flags,
-`reads`/`writes`/`after`/`before` as `const core::string_id *` + counts, run function pointer; the
-`std::function`-based `ecs::system_desc` stays the scheduler's own type, R2); `component_registry::register_component`
-/ `register_dynamic` returning ids resolved by name and `remove_from_all`; `scheduler::add/remove_system`;
-archetype enumeration for `live_use_count`, stripping owned components, and the column snapshot/restore of 3.6.
-The ECS consumer rejects a system without a declared access set in `validate`. It also rejects a system whose
-name its phase already holds in the scheduler, or that the module registers twice in one phase (`01_ecs.md` D13,
-code sweep F259); the check sees only the systems added before the module loads, so a startup module can still
-take an engine system's name. A read or write name the registry does not know is not rejected: attach logs one
-`WARN` and the scheduler adds the access when a component of the name is registered (`01_ecs.md` D15, code sweep
-F077). Component code follows its module (3.6): the consumer uses `component_registry::rebind_ops` and `detach_ops`
-at quiescent points, `is_available` at attach, the registry's redefinition hold around module requests, and the
-worlds' refusal of unavailable types (`01_ecs.md` 2.2 and 4.7) (amended 2026-12-11, code sweep A14-3).
+**Needs from `ecs` (A).** `component_type_desc` (trivially copyable; `static constexpr core::string_id EXTENSION_POINT{
+"ecs.component" }`; name, size, alignment, flags, ops, `const core::reflect::type_info *`, and the starting values
+`defaultValue` / `defaultValueSize`, amended 2026-12-22, code sweep F008), `describe_component<T>()`;
+`system_extension_desc` (`EXTENSION_POINT{ "ecs.system" }`; phase, flags, `reads`/`writes`/`after`/`before` as `const
+core::string_id *` + counts, run function pointer; the `std::function`-based `ecs::system_desc` stays the scheduler's
+own type, R2); `component_registry::register_component` / `register_dynamic` returning ids resolved by name and
+`remove_from_all`; `scheduler::add/remove_system`; archetype enumeration for `live_use_count`, stripping owned
+components, and the column snapshot/restore of 3.6. The ECS consumer rejects a system without a declared access set in
+`validate`. It also rejects a system whose name its phase already holds in the scheduler, or that the module registers
+twice in one phase (`01_ecs.md` D13, code sweep F259); the check sees only the systems added before the module loads, so
+a startup module can still take an engine system's name. A read or write name the registry does not know is not
+rejected: attach logs one `WARN` and the scheduler adds the access when a component of the name is registered
+(`01_ecs.md` D15, code sweep F077). Component code, and the starting values of a type without code, follow its module
+(3.6): the consumer uses `component_registry::rebind_ops` and `detach_ops` at quiescent points, `is_available` at
+attach, the registry's redefinition hold around module requests, and the worlds' refusal of unavailable types
+(`01_ecs.md` 2.2 and 4.7) (amended 2026-12-11, code sweep A14-3).
 
 **Needs from `assets` (E).** `importer_extension_desc { EXTENSION_POINT{ "assets.importer" }; const char *id;
 std::unique_ptr<asset_importer> (*create)(); }` and `asset_type_extension_desc` (`"assets.type"`; name, version,

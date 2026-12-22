@@ -826,6 +826,8 @@ struct component_type_desc {
     component_ops ops = {};
     component_serializer serializer = {};       // null for a reflected type: the registry's walker serialises the deep copy
     const core::reflect::type_info *reflection = nullptr;   // deep-copied by the registry at attach
+    const std::byte *defaultValue = nullptr;    // the bytes a new component starts from; null = zero-filled
+    uint32_t defaultValueSize = 0;              // 0, or size; copied by the registry at attach (F008)
 };
 template <typename ComponentType> [[nodiscard]] component_type_desc describe_component(component_flags flags = {});
 
@@ -854,11 +856,28 @@ description, which is what lets data authored with the module survive its unload
 reflection (scripting's `script_component`, R29) must supply `writeJson` and `readJson` (`UNSUPPORTED_FIELD`
 otherwise); `register_described` copies the hooks as given.
 
+**Starting values** (amended 2026-12-22, code sweep F008). A trivially copyable type has no constructor hook, so without
+more its member initialisers would be lost on the way through the record: `f32 speed = 1.0f` would start at 0 in a new
+component, in an archive read that leaves the member out and in a prefab node, unlike the same type registered through
+`register_component`. `describe_component<T>` therefore points `defaultValue` and `defaultValueSize` at
+`default_component_image<T>()`, the default bytes of the type, built on first use without an allocation and alive as
+long as the binary. `register_described` copies them, so they are never read from the module's memory after it has
+unloaded. The copy is of the bytes as they are, so a member initialiser must not hold an address inside the module (a
+function pointer, a pointer to a static). A type with a constructor hook builds its own values and carries none; neither
+does a trivially copyable type without a default constructor, nor a hand-filled record such as scripting's: their new
+components are zero-filled. A record whose starting values have a pointer without a size, a size without a pointer, a
+size other than the component's, or stand beside a `constructDefault` hook is `INVALID_ARGUMENT`. A name registered
+again keeps the starting values it has, like its code, with one `WARN` naming the component when the record brings other
+ones (an empty image equals an all-zero one); `rebind_ops` is how a type takes another binary's. The record is part of
+the module ABI, so the header hash of the ABI signature refuses a module built against the record without these members
+(`07_modules.md` 3.8).
+
 A described type that is not trivially copyable, or has serializer hooks, still points into the code of the binary
 that registered it, so the registry lets that code be replaced or taken out while the id stays (`07_modules.md` 3.6
 describes when the consumer does each):
-- `rebind_ops(id, desc)` gives the type the lifecycle ops, serializer hooks and reflection description of another
-  binary's record. The reflection is deep-copied as `register_described` copies it, and the superseded copy stays
+- `rebind_ops(id, desc)` gives the type the lifecycle ops, serializer hooks, reflection description and starting values
+  of another binary's record; components that exist keep the values they have (starting values amended 2026-12-22, code
+  sweep F008). The reflection is deep-copied as `register_described` copies it, and the superseded copy stays
   alive for the registry's lifetime. The record must carry the same name, size, alignment and flags
   (`NAME_CONFLICT` otherwise). An id that is not registered, is `unresolved_components` or is `DYNAMIC` is
   `UNKNOWN_COMPONENT`; an unavailable type that is not trivial and has instances is `COMPONENT_IN_USE` (bytes no
@@ -913,6 +932,8 @@ template <typename ComponentType> [[nodiscard]] component_serializer make_defaul
 
 // Single-component helpers for the editor inspector and the AI protocol (R40): run the component's serializer
 // on the live value; the editor patches the JSON at a reflection path and writes it back.
+// component_from_json is all or nothing for a reflected type, and a live entity's entity member is null or
+// {"external":"<index>:<generation>"}, never an archive's local index (6; amended 2026-12-22, code sweep F269).
 [[nodiscard]] core::result<void> component_to_json(
   const world &source,
   entity target,
@@ -992,6 +1013,10 @@ template <typename ComponentType> [[nodiscard]] component_serializer make_defaul
 | Unknown component name on load | preserved in `unresolved_components`, `INFO` log |
 | Component on load whose type is unavailable (its module is not loaded) | preserved in `unresolved_components`, `INFO` log; read as the live type once code is rebound (4.7) (amended 2026-12-11, code sweep A14-3) |
 | Malformed component JSON | `SERIALIZATION_FAILED` with `<entity index>/<component>/<field>` path; load fails whole |
+| `component_from_json` with input it cannot read | `SERIALIZATION_FAILED` with the field path; a reflected type is read into a copy that replaces the component only when all of it was read, so every member stays as it was and the column is not stamped; a type without a reflection description is read in place by its own `readJson` hook, which decides what a failure leaves (amended 2026-12-22, code sweep F269) |
+| `component_from_json` given an archive's local index for an entity member (a bare integer, or the external form with the generation that marks a local index) | `SERIALIZATION_FAILED` naming the form a live entity takes, `null` or `{"external":"<index>:<generation>"}`; a custom `readJson` hook decides for the references it reads itself (amended 2026-12-22, code sweep F269) |
+| A module record's starting values with a pointer and no size, a size and no pointer, a size other than the component's, or beside a `constructDefault` hook | `INVALID_ARGUMENT` from `register_described` and `rebind_ops`; nothing changes (amended 2026-12-22, code sweep F008) |
+| A name registered again with other starting values | the registered values stay, like its code; one `WARN` names the component (amended 2026-12-22, code sweep F008) |
 | `command_buffer` destroyed non-empty | `WARN`, payloads destructed, reserved ids returned |
 
 All asserts compile out in Distribution; every asserted path also returns an error so behaviour stays
