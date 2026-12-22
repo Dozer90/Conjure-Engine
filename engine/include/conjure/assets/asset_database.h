@@ -443,6 +443,10 @@ namespace conjure::assets {
             [[nodiscard]] std::optional<u32> mount_index(std::string_view mountName) const noexcept;
             [[nodiscard]] const entry *find_entry_locked(const asset_id &id) const noexcept;
             [[nodiscard]] entry *find_entry_locked(const asset_id &id) noexcept;
+            [[nodiscard]] std::optional<std::string> sub_asset_owner_locked(
+              const asset_id &source,
+              const asset_id &subAsset
+            ) const;
             [[nodiscard]] core::result<void> ensure_open() const;
             [[nodiscard]] u64 hash_source(
               u32 mountIndex,

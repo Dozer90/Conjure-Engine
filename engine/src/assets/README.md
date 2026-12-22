@@ -149,7 +149,14 @@ their inspectors.
 
 Records without a usable uuid (corrupt, duplicate or unwritable meta) carry a transient uuid that is
 never persisted, so they are browsable (`records()`, `find_by_path`) and loads of them fail with
-`META_INVALID` / `DUPLICATE_UUID`. A uuid edited in an existing `.meta` is refused at scan (ERROR,
+`META_INVALID` / `DUPLICATE_UUID`. A meta that gives a sub-asset a uuid another asset already has (a copied
+`.meta` whose top uuid alone was changed) keeps its primary record but gets no record under that uuid, at scan
+and at `add_file()` (WARN), and its import is refused before the importer runs: the record becomes
+`IMPORT_FAILED` and the error (`DUPLICATE_UUID`) names the asset the uuid belongs to, so the other asset's
+record and cached file are never written, and deleting the copy removes nothing of the original. The same holds
+for a uuid repeated inside one meta, and between two sources of one import the first in scan order keeps a uuid
+no record has yet. Uuids are never rewritten for the user: removing the repeated entry from the meta lets the
+next import give that sub-asset its own (A9-4). A uuid edited in an existing `.meta` is refused at scan (ERROR,
 in-memory uuid kept), except for a meta the scan itself created and for the uuid of a known asset
 that left its old place (moved here). Removed sources become `MISSING_SOURCE` (at scan, or at once
 through the hot reload controller); loaded payloads stay loaded and fresh loads fail `NOT_FOUND`

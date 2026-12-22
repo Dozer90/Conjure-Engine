@@ -1325,6 +1325,51 @@ TEST_SUITE("assets/asset_database") {
         CHECK(fixture.database->stale_ids() == std::vector<asset_id>{robot});
     }
 
+    TEST_CASE("regression - A9-4 deleting an added copy keeps the original's sub-asset blob") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        fixture.write_source("robot.ta", "sub Body\nrobot");
+        fixture.scan_and_import();
+        const asset_id robot = fixture.id_of("robot.ta");
+        const asset_id body = fixture.database->find_by_path("assets://robot.ta#Body").value();
+        const u64 payloadBefore = fixture.database->find(body)->payloadHash;
+
+        // The model and its meta copied while the editor runs, and only the top uuid changed by hand.
+        asset_meta copied = fixture.database->read_meta(robot).value();
+        copied.id = test_id(77);
+        fixture.write_source("robot2.ta", "sub Body\nsecond robot");
+        CONJURE_REQUIRE_OK(write_asset_meta(*fixture.fileSystem, "assets/robot2.ta.meta", copied));
+        core::result<asset_id> added = fixture.database->add_file("assets://robot2.ta");
+        CONJURE_REQUIRE_OK(added);
+        const asset_id copy = added.value();
+
+        // The copy gets its own record, and none under the uuid that belongs to the original's sub-asset.
+        CHECK(fixture.database->record_count() == 3);
+        CHECK_FALSE(fixture.database->find_by_path("assets://robot2.ta#Body").has_value());
+        CHECK(fixture.database->find(body)->parentId == robot);
+        CHECK(logs.contains(core::log_level::WARN, "assets://robot.ta#Body"));
+
+        SUBCASE("deleted at once") {}
+        SUBCASE("deleted after its import was refused") {
+            core::result<import_report> report = fixture.database->import(std::vector<asset_id>{copy}, fixture.jobs);
+            CONJURE_REQUIRE_OK(report);
+            CHECK(report.value().sourcesFailed == 1);
+            CHECK(report.value().sourcesImported == 0);
+        }
+        CONJURE_REQUIRE_OK(fixture.database->delete_asset(copy));
+
+        REQUIRE(fixture.cache().contains(body));
+        CHECK(text_of(fixture.cache().read(body).value().payload) == "Body:robot");
+        CHECK(fixture.database->find_by_path("assets://robot.ta#Body") == body);
+        const std::optional<asset_record> bodyAfter = fixture.database->find(body);
+        REQUIRE(bodyAfter.has_value());
+        CHECK(bodyAfter->parentId == robot);
+        CHECK(bodyAfter->relativePath == "robot.ta");
+        CHECK(bodyAfter->payloadHash == payloadBefore);
+        CHECK(fixture.database->record_count() == 2);
+    }
+
     TEST_CASE("probe_file_system - a forwarded call reaches the inner file system and is counted once") {
         using operation = probe_file_system::operation;
         core::vfs::memory_file_system inner = {};

@@ -423,6 +423,12 @@ class CONJURE_API asset_database
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id,
     <span class="k">bool</span> present);</code></pre></div>
 
+#### `sub_asset_owner_locked` {#function-sub-asset-owner-locked}
+
+<div class="function-declaration" id="function-sub-asset-owner-locked-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;std::string&gt; sub_asset_owner_locked(
+    <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;source,
+    <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;subAsset) <span class="k">const</span>;</code></pre></div>
+
 #### `write_import_log` {#function-write-import-log}
 
 <div class="function-declaration" id="function-write-import-log-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; write_import_log(
