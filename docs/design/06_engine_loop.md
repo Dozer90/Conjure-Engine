@@ -596,7 +596,7 @@ skipped, so the engine never runs with part of its systems (amended 2026-12-11, 
 
 From the start of the subsystems the application also listens for `modules::module_binary_closing_event`
 (`07_modules.md` 4.7). When a module's shared library closes in a running session, on an unload or a full reload (a
-rebuilt plugin, the editor installing a module consumer, the plugins reloaded as a project opens) or in a load that
+rebuilt plugin) or in a load that
 fails after its entry ran, it drops unrun the queued main-thread tasks whose code lives in that library, from its own
 queue and from core's process-wide one, and keeps every other task queued in its order. It repeats until a pass finds
 none, since the destructor of a dropped task may post another, and logs the count at `DEBUG`. A task is recognised by an
@@ -607,7 +607,8 @@ recognised, and left queued: a task of engine code that holds a callback of the 
 completion task does (engine code that takes a module's callback must not let it outlive the module), and, on Linux, a
 callable type the engine defines too, such as the same `std::bind` instantiation, whose type information the loader
 merges with the engine's. A plugin's task may therefore be dropped when the plugin reloads, so what it holds must be
-safe to destroy unrun (amended 2026-12-23, #354).
+safe to destroy unrun (amended 2026-12-23, #354). The editor no longer reloads the plugins as it binds to the engine:
+its consumer joins the loaded modules (`07_modules.md` 4.5; amended 2026-12-23, code sweep F073).
 
 ### 2.10 Project (`conjure/engine/project.h`)
 
@@ -930,7 +931,7 @@ target would run near 30 Hz (amended 2026-12-11, code sweep F230).
 | 13 | `renderer_subsystem`: `renderer::create(renderer_desc)`; `renderer::register_asset_types`; registers renderer component types into the ECS; subscribes to asset events for `upload_*` / `release_*` (R7/R10) | `RENDERER_INIT_FAILED` |
 | 13a | `ui_subsystem` (since U1; `19_ui_system.md` 4.1, 17.3; amended 2026-12-16): owns the game's `ui::ui_runtime` (`engine_context::ui`), registers the UI asset types before step 17's scan and, in a project with `ui.registry`, installs the game UI's event router; at step 17 it installs the UI's providers and, in a runtime, loads the `ui.default_font` family and creates the registry's STARTUP instances before step 20; at step 18 it registers `engine.ui_publish` and `engine.ui_update` (SYNC, also while paused, before `engine.render_sync` and `engine.audio_sync`) and, with a renderer, `engine.ui_extract` (EXTRACT) | a `ui.registry` that names no asset, or an asset that is not a registry, fails step 17 naming the key |
 | 14 | `scripting_subsystem`: constructs `script_runtime` and registers `script_component`; no `initialize` yet because the bindings fill the native table at step 16 (R27) | never fails |
-| 15 | `modules_subsystem`: `module_manager` + consumers (`ecs`, `assets`, `scripting`, and `editor` when the executable registered one), services (`engine_context`, `application`, `ecs::world`, `assets::asset_database`, `scene::scene_manager`), manifest-only static modules for the built-in libraries, `discover` + `add_manifest` + `load_all` (R18/R19); a `modules.required` failure is fatal, others warn; entries reach `application::add_subsystem` through the `application` service during this step only | `MODULE_LOAD_FAILED` |
+| 15 | `modules_subsystem`: `module_manager` + consumers (`ecs`, `assets`, `scripting`; the editor's joins the loaded modules after the start, `07_modules.md` 4.5), services (`engine_context`, `application`, `ecs::world`, `assets::asset_database`, `scene::scene_manager`), manifest-only static modules for the built-in libraries, `discover` + `add_manifest` + `load_all` (R18/R19); a `modules.required` failure is fatal, others warn; entries reach `application::add_subsystem` through the `application` service during this step only | `MODULE_LOAD_FAILED` |
 | 16 | user-added subsystems (e.g. `bindings::scripting_bindings_subsystem` added by the executables, which fills the non-core `conjure_native_api` entries) in push order | their error |
 | 17 | every subsystem `post_startup` in order: `assets_subsystem` runs `scan()` + `import_stale()` (R33); `scripting_subsystem` calls `script_runtime::initialise` (handshake; missing runtime is an error when `scripting.required`, else `WARN` + null context pointer) then `load_game_assembly` | `SCRIPT_RUNTIME_NOT_FOUND`, `SCRIPT_ASSEMBLY_LOAD_FAILED` |
 | 18 | every subsystem `register_systems(scheduler)` in order; `scheduler.finalise()` validates access sets and labels (R2). The first `register_systems` error stops startup (2.9): the error names the subsystem and carries the scheduler's, and when the scheduler refused a name that a module loaded at startup took first (ecs `NAME_CONFLICT`), it names that module, the system and its phase instead, because a module must not take an engine system's name (`01_ecs.md` D13) (amended 2026-12-11, code sweep F078) | `SCHEDULER_CONFLICT` |
@@ -983,8 +984,8 @@ same listener, because the modules step's clean-up unloads the modules that did 
 layers, drops the tasks before its collect, and stops the started subsystems and the core as above. Each drop goes on
 until both queues are empty, since what a dropped task holds may post again from its destructor. A posted task is
 therefore not sure to run, and what it holds must be safe to destroy unrun. A session that goes on while a module's
-library closes (a hot reload, the plugins the editor reloads as a project opens) drops that library's tasks alone (2.9;
-amended 2026-12-23, #354).
+library closes (an unload, a hot reload) drops that library's tasks alone (2.9; amended 2026-12-23, #354, and code
+sweep F073: the editor no longer reloads the plugins as a project opens).
 
 ### 3.6 Export pipeline (`conjure/engine/export.h`, `engine/src/engine/export_pipeline.cpp`; R21)
 

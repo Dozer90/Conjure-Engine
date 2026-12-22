@@ -264,7 +264,7 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-install-module-consumer-1"><pre><code><span class="k">void</span> install_module_consumer();</code></pre></div>
 
-<p>Installs the module consumer into the engine&#x27;s module manager (<code>unload_all</code>, <code>add_consumer</code>, <code>load_all</code>, since the engine loads its static modules before the editor exists). Called by the constructor and <code><a href="#function-rebind-1">rebind</a>()</code>; public for tests that construct the context over a bare application.</p>
+<p>Installs the module consumer into the engine&#x27;s module manager. The engine loads its modules before the editor exists, so the consumer joins the loaded ones as they are (<code><a href="../../../engine/modules/module-manager/module-manager.html">module_manager</a></code>:: <code>add_late_consumer</code>): no module is unloaded or loaded for it. A module whose editor records it refuses stays loaded without them, with an ERROR that names it. Called by the constructor and <code><a href="#function-rebind-1">rebind</a>()</code>; public for tests that construct the context over a bare application.</p>
 
 #### `is_headless` {#function-is-headless}
 
@@ -676,6 +676,12 @@ class CONJURE_API editor_context
     <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True while something of the client is still with the editor: a request held back behind a <code>project.open</code>, one that is pending, or an answer not sent yet.</p>
+
+#### `report_modules_failed_before` {#function-report-modules-failed-before}
+
+<div class="function-declaration" id="function-report-modules-failed-before-1"><pre><code><span class="k">void</span> report_modules_failed_before();</code></pre></div>
+
+<p>Logs an ERROR for each module that failed to load before this context existed. The first engine of an editor loads its modules before the Console listens to the log, which replays nothing, so without it the Console says nothing of a plugin that is missing, one that is not built yet for example. A later engine (rebind) starts with the Console listening.</p>
 
 <!-- doc-content:notes:start -->
 

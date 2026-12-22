@@ -404,15 +404,14 @@ enter the workspace through `sync_module_panels`, and icons the kit's registry t
 panels use the legacy record is told once at each attach, in an INFO, that they draw in `COMPAT` and that the record is
 deprecated. The consumer vetoes unloads while playing and strips every record on detach; after any attach or detach
 the workspace makes every module panel again from the consumer's records, because a full reload detaches and attaches
-in one call and the same owner and title then carry the draw function of the new binary. The engine loads its static
-modules before the editor exists and the module manager refuses a new consumer while anything is loaded, so
-`editor_context::install_module_consumer` unloads, adds the consumer and loads again (see [Open items](#open-items)).
+in one call and the same owner and title then carry the draw function of the new binary. The engine loads its
+modules before the editor exists, so `editor_context::install_module_consumer` joins the consumer to the loaded
+modules as they are: each is validated and attached in load order, and none is unloaded or loaded again.
 
 ### Open items
 
 The game reads mouse positions relative to the editor window, not to the Game panel, because platform input has no
-viewport offset. A pre-load consumer hook on `modules_subsystem` would remove the unload / load dance of
-`install_module_consumer`; a public `importer_registry` accessor on `asset_database` would replace the importer
+viewport offset. A public `importer_registry` accessor on `asset_database` would replace the importer
 inference of `reflection.asset_types`; `scene::root_index_of` and an id-independent `ecs::world_hash` would
 simplify `entity.restore` and the restore comparisons.
 

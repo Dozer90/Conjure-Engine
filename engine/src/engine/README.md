@@ -43,8 +43,8 @@ never runs in the next application of the same process, which is what the editor
 sweep F582). A failed start drops them the same way, and so does the failed step's own clean-up: when the modules
 step fails, it unloads the modules that did load.
 
-In a running session a module's shared library also closes, on an unload or a full reload (a rebuilt plugin, the
-editor installing a module consumer), and the frames go on. A task queued by the module's code would then be run
+In a running session a module's shared library also closes, on an unload or a full reload (a rebuilt plugin), and the
+frames go on. A task queued by the module's code would then be run
 by the next frame inside a closed library. From the start of the subsystems the application therefore listens for
 `modules::module_binary_closing_event` and drops, from both queues, exactly the tasks whose code lives in the
 closing library; every other task stays queued (issue #354). A task is recognised by an address: the function for

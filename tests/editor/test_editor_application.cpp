@@ -389,6 +389,64 @@ TEST_SUITE("editor/editor_application") {
         application.shutdown();
     }
 
+    TEST_CASE("regression - code sweep F073 editor_application the Console says why a plugin of the first project "
+              "did not load") {
+        testing::log_capture logs = {};
+        logs.allow_errors();
+        testing::temp_directory directory = {};
+        // A plugin that is not built yet, and one that needs it. The project requires neither, so it opens.
+        write_project(
+          directory.path(),
+          "unbuilt",
+          R"("modules": {"search_paths": ["modules"], "engine_plugins": false, "required": []})"
+        );
+        const auto write_manifest = [&directory](std::string_view name, std::string_view member) {
+            const std::filesystem::path folder = directory.path() / "modules" / name;
+            std::filesystem::create_directories(folder);
+            std::ofstream(folder / "module.json", std::ios::binary) << std::format(
+              R"({{"schema": 1, "name": "{}", "version": "1.0.0", "kind": "plugin", "engine": "*", {}}})",
+              name,
+              member
+            );
+        };
+        write_manifest("unbuilt_plugin", R"("binary": "unbuilt_plugin")");
+        write_manifest("needing_plugin", R"("dependencies": [{"name": "unbuilt_plugin", "version": "*"}])");
+        editor_options options = editor_test::scratch_editor_options(user_config_in(directory));
+        options.projectPath = directory.path();
+        options.trustProject = true;
+
+        editor_application application = {};
+        CONJURE_REQUIRE_OK(application.initialise(options, {}));
+        const core::result<core::json::document> read =
+          execute(application, "console.read", core::json::object({{"minLevel", "error"}}));
+        const core::result<core::json::document> list = execute(application, "module.list", core::json::object({}));
+        application.shutdown();
+
+        CONJURE_REQUIRE_OK(read);
+        CONJURE_REQUIRE_OK(list);
+        // One line for each of the two, with the reason module.list gives, and nothing else.
+        REQUIRE(read->root()["entries"].size() == 2);
+        usize failed = 0;
+        for (const core::json::value module : list->root()["modules"]) {
+            if (module["state"].as_string() != "FAILED") {
+                continue;
+            }
+            ++failed;
+            const std::string line = std::format(
+              "module '{}' failed to load: {}",
+              module["name"].as_string(),
+              module["lastError"].as_string()
+            );
+            CAPTURE(line);
+            usize found = 0;
+            for (const core::json::value entry : read->root()["entries"]) {
+                found += entry["message"].as_string() == line ? 1u : 0u;
+            }
+            CHECK(found == 1);
+        }
+        CHECK(failed == 2);
+    }
+
     TEST_CASE("editor_application - is_quit_requested reads the editor's own quit, not one the engine asked for") {
         editor_test::headless_editor editor = {};
         editor.application().engine().request_quit(engine::exit_code::RUNTIME_FAILURE);

@@ -83,8 +83,7 @@ then the manager, in this order:
 
 1. `provide_service()` for `engine::engine_context`, `engine::application`, `ecs::world`, `assets::asset_database`,
    `scene::scene_manager`.
-2. `add_consumer()` for ecs, assets, scripting and, in the editor executable, the editor consumer; consumers attach
-   in this order and detach in reverse.
+2. `add_consumer()` for ecs, assets and scripting; consumers attach in this order and detach in reverse.
 3. `add_static_module()` for every built-in library (`conjure.ecs`, `conjure.renderer`,...), manifest-only.
 4. `discover(<engine>/plugins)` when `engine_plugins`, `discover()` per `search_paths` entry,
    `add_manifest(<project>/module.json)`.
@@ -92,6 +91,10 @@ then the manager, in this order:
    is forced last.
 6. Every frame start: `apply_pending()` with `isInsideFrame` wired, performing the editor's `module.load / unload /
    reload` requests.
+
+In the editor executable, the editor consumer joins once the engine has started, through `add_late_consumer()`: it
+attaches to the modules as they are loaded, so their `onActivated` has run by then, and a module whose editor records
+it refuses stays loaded without them. The Console names the modules that failed to load.
 
 The runtime executable runs steps 1 to 5 over the exported tree with the same code; there is no bypass path and one
 test suite covers both hosts. Content directories listed in a manifest are mounted by the assets consumer as

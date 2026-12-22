@@ -1,14 +1,28 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/log_capture.h"
+
 #include "editor_test_support.h"
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
+#include "conjure/core/reflect/reflect.h"
+#include "conjure/core/string_id.h"
+#include "conjure/core/types.h"
+#include "conjure/ecs/component.h"
+#include "conjure/ecs/component_registry.h"
+#include "conjure/ecs/component_type_desc.h"
+#include "conjure/ecs/world.h"
 #include "conjure/editor/command_desc.h"
+#include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/command_registry.h"
+#include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_module_consumer.h"
 #include "conjure/editor/kit_panel_desc.h"
 #include "conjure/editor/panel_desc.h"
+#include "conjure/engine/application.h"
+#include "conjure/engine/application_desc.h"
+#include "conjure/engine/engine_config.h"
 #include "conjure/engine/project.h"
 #include "conjure/modules/module_context.h"
 #include "conjure/modules/module_entry.h"
@@ -18,12 +32,16 @@
 #include "conjure/modules/module_registry.h"
 #include "conjure/modules/module_version.h"
 
+#include <algorithm>
+#include <cstddef>
 #include <cstring>
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 // editor_module_consumer.h (docs/design/04_editor.md R14, 07_modules.md, 04b_editor_widget_kit.md 3.16.9): modules
@@ -199,6 +217,38 @@ namespace {
       R"({"schema": 1, "name": "test.records_plugin", "version": "1.0.0", "kind": "plugin", "engine": "*"})",
       &records_plugin_entry
     )
+
+    /// <summary>
+    /// The component of the startup plugin below. Its starting value is not the one the regression case stores.
+    /// </summary>
+    struct startup_marker {
+        u32 value = 1;
+    };
+}
+
+CONJURE_REFLECT_STRUCT(startup_marker, "test.startup_plugin.marker", CONJURE_FIELD(value));
+CONJURE_COMPONENT(startup_marker, "test.startup_plugin.marker");
+
+namespace {
+    /*-----------------------------------------------------------------------*/
+    // A plugin with one component, as the engine has loaded a project's plugin before the editor binds to it.
+
+    constexpr std::string_view STARTUP_PLUGIN = "test.startup_plugin";
+    constexpr core::string_id STARTUP_MARKER_NAME("test.startup_plugin.marker");
+
+    u32 sStartupPluginEntryRuns = 0;
+
+    modules::module_entry_status startup_plugin_entry(modules::module_context &context) {
+        ++sStartupPluginEntryRuns;
+        context.registrar().register_extension(ecs::describe_component<startup_marker>());
+        return modules::module_entry_status::OK;
+    }
+
+    CONJURE_DECLARE_STATIC_MODULE(
+      startup_plugin,
+      R"({"schema": 1, "name": "test.startup_plugin", "version": "1.0.0", "kind": "plugin", "engine": "*"})",
+      &startup_plugin_entry
+    )
 }
 
 TEST_SUITE("editor/editor_module_consumer") {
@@ -210,6 +260,66 @@ TEST_SUITE("editor/editor_module_consumer") {
         CHECK(consumer.attached().size() == editor.context().modules()->registry().load_order().size());
         CHECK(consumer.panels().empty());
         CHECK(consumer.live_use_count(any_module(editor)) == 0);
+    }
+
+    TEST_CASE("regression - code sweep F073 binding the editor keeps the engine's modules loaded and the scene's "
+              "plugin components") {
+        engine::application_desc desc = {};
+        desc.config = engine::engine_config::headless_defaults();
+        desc.config.scripting.enabled = false;
+        engine::application application(std::move(desc));
+        CONJURE_REQUIRE_OK(application.initialise());
+        REQUIRE(application.context().modules != nullptr);
+        REQUIRE(application.context().components != nullptr);
+        REQUIRE(application.context().world != nullptr);
+        modules::module_manager &manager = *application.context().modules;
+        ecs::world &world = *application.context().world;
+
+        // What a project's plugin is when the editor starts: loaded by the engine, with its component on an entity
+        // of the startup scene, holding a value the scene file gave it.
+        sStartupPluginEntryRuns = 0;
+        const core::result<modules::module_id> added =
+          manager.add_static_module(conjure_static_module_startup_plugin());
+        CONJURE_REQUIRE_OK(added);
+        CONJURE_REQUIRE_OK(manager.load(added.value()));
+        const ecs::component_id marker = application.context().components->find(STARTUP_MARKER_NAME);
+        REQUIRE(marker.is_valid());
+        const core::result<ecs::entity> holder = world.create_entity();
+        CONJURE_REQUIRE_OK(holder);
+        const startup_marker fromScene = {42};
+        CONJURE_REQUIRE_OK(world.add_raw(holder.value(), marker, std::as_bytes(std::span(&fromScene, 1))));
+
+        // Declared after the application so it is destroyed first; the engine shuts down while the context's module
+        // consumer is still alive, as editor_application::shutdown does it. Nothing between here and the shutdown
+        // may leave the case, so what the bind did is read into locals and checked afterwards.
+        editor_context context(application, nullptr, editor_display_mode::HEADLESS);
+        const u32 entryRuns = sStartupPluginEntryRuns;
+        // By name: an unload would have retired the id the load gave.
+        const modules::module_id bound = manager.registry().find(core::string_id(STARTUP_PLUGIN));
+        const bool known = manager.registry().is_valid(bound);
+        const bool loaded = known && manager.registry().state(bound) == modules::module_state::LOADED;
+        const u32 loadCount = known ? manager.registry().load_count(bound) : 0;
+        const std::span<const modules::module_id> ofEditor = context.module_consumer().attached();
+        const bool attached = std::find(ofEditor.begin(), ofEditor.end(), bound) != ofEditor.end();
+        const usize attachedCount = ofEditor.size();
+        const usize loadedCount = manager.registry().load_order().size();
+        const bool holderAlive = world.is_alive(holder.value());
+        const bool keptComponent = holderAlive && world.has_raw(holder.value(), marker);
+        u32 keptValue = 0;
+        if (keptComponent) {
+            std::memcpy(&keptValue, world.get_raw(holder.value(), marker, false), sizeof(keptValue));
+        }
+        application.shutdown();
+
+        CHECK(entryRuns == 1);
+        CHECK(bound == added.value());
+        CHECK(loaded);
+        CHECK(loadCount == 1);
+        CHECK(attached);
+        CHECK(attachedCount == loadedCount);
+        CHECK(holderAlive);
+        CHECK(keptComponent);
+        CHECK(keptValue == 42);
     }
 
     TEST_CASE("editor_module_consumer - validate rejects a command name that is already registered") {
@@ -894,6 +1004,48 @@ TEST_SUITE("editor/editor_module_consumer") {
         }
         CHECK(found);
         (void) editor.ok("editor.state");
+    }
+
+    TEST_CASE("regression - code sweep F073 module.list credits a plugin named editor that the engine loaded first "
+              "with no command") {
+        testing::log_capture logs = {};
+        logs.allow_errors();   // the consumer refuses the reserved name as it joins, which is an ERROR
+        // The descriptor must outlive the manager (module_manager.h), so it is declared first.
+        modules::static_module_desc impostor = {};
+        impostor.identifier = "editor_impostor";
+        impostor.manifestJson =
+          R"({"schema": 1, "name": "editor", "version": "1.0.0", "kind": "plugin", "engine": "*"})";
+        engine::application_desc desc = {};
+        desc.config = engine::engine_config::headless_defaults();
+        desc.config.scripting.enabled = false;
+        engine::application application(std::move(desc));
+        CONJURE_REQUIRE_OK(application.initialise());
+        REQUIRE(application.context().modules != nullptr);
+        modules::module_manager &manager = *application.context().modules;
+        const core::result<modules::module_id> added = manager.add_static_module(impostor);
+        CONJURE_REQUIRE_OK(added);
+        CONJURE_REQUIRE_OK(manager.load(added.value()));
+
+        // As in the F073 case above: the engine shuts down while the context is alive, so nothing between here and
+        // the shutdown may leave the case.
+        editor_context context(application, nullptr, editor_display_mode::HEADLESS);
+        command_request request = {};
+        request.name = "module.list";
+        const core::result<core::json::document> list = context.dispatcher().execute(request);
+        application.shutdown();
+
+        // It stays loaded without editor records, and the built-in commands, whose owner is also "editor", are not
+        // its own.
+        CONJURE_REQUIRE_OK(list);
+        usize found = 0;
+        for (const core::json::value entry : list->root()["modules"]) {
+            if (entry["name"].as_string() == "editor") {
+                ++found;
+                CHECK(entry["state"].as_string() == "LOADED");
+                CHECK(entry["commands"].as_u64() == 0);
+            }
+        }
+        CHECK(found == 1);
     }
 
     TEST_CASE("module.list - every built-in module is loaded and listed with its command count") {

@@ -18,6 +18,7 @@
 #include <format>
 #include <memory>
 #include <optional>
+#include <span>
 #include <system_error>
 #include <utility>
 
@@ -63,13 +64,16 @@ namespace conjure::editor::support {
                   {"optional", dependency.optional},
                 }));
             }
-            // Only a loaded module owns commands: one that failed validation or is unloaded registered none, and
-            // counting by name would credit it with another owner's (the built-ins belong to "editor").
+            // Only a module the editor's consumer has attached owns editor records. One that is not loaded has none,
+            // and neither has one that stayed loaded although the consumer refused it as it joined; counting by name
+            // would credit such a module with another owner's commands (the built-ins belong to "editor").
+            const editor_module_consumer &consumer = context.module_consumer();
+            const std::span<const modules::module_id> attached = consumer.attached();
             usize commands = 0;
             core::json::document panels = core::json::document::array();
             usize icons = 0;
             usize drawers = 0;
-            if (registry.state(id) == modules::module_state::LOADED) {
+            if (std::find(attached.begin(), attached.end(), id) != attached.end()) {
                 for (const command_descriptor *descriptor : context.registry().descriptors()) {
                     if (descriptor->owner == manifest.name) {
                         ++commands;
@@ -78,7 +82,6 @@ namespace conjure::editor::support {
                 // The editor UI records it applied (04b_editor_widget_kit.md 3.16.9): each panel with its record and
                 // the stock ImGui items its last drawn frame submitted, which a COMPAT panel shows and a kit one should
                 // not.
-                const editor_module_consumer &consumer = context.module_consumer();
                 for (const module_panel_entry &entry : consumer.panels()) {
                     if (entry.module != id) {
                         continue;

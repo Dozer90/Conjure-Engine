@@ -297,9 +297,12 @@ editor_application::initialise(options):
     mEngine = make_unique<engine::application>(desc); mEngine->add_subsystem(bindings subsystem)
     mEngine->initialise()                                        failure -> exit 2
     mContext = editor_context (owns the services of section 5; binds non-owning refs from mEngine->context())
-    register_builtin_commands(registry); modules->add_consumer(editor_module_consumer)   (R14; before load_all,
-                                                                 so the editor consumer is registered through a
-                                                                 pre-initialise hook on the modules subsystem)
+    register_builtin_commands(registry); modules->add_late_consumer(editor_module_consumer)   (R14; the engine
+                                                                 has loaded its modules by now, so the consumer
+                                                                 joins them as they are: none is unloaded or
+                                                                 loaded again; amended 2026-12-23, code sweep F073)
+    one ERROR per module that failed to load                    (its own was logged before the console sink existed;
+                                                                 the first engine only)
     if options.project: dispatch project.open                   failure -> exit 2 (windowed: start screen, 3.14)
     if !headless: mEngine->push_layer(ui::create_editor_layer(*mContext))   (ui lib, injected by main)
     protocol_server::start(options)  (tcp unless --ai-port 0; stdio when --ai-stdio)
@@ -2142,7 +2145,7 @@ Listed in 3.16.1 ([`04b_editor_widget_kit.md`](04b_editor_widget_kit.md)): `kit.
 | `scripting` | `managed_build_runner::build(csproj, config, onComplete)` with `build_diagnostic` structs (R15); `hot_reload_controller::request`, `script_runtime::on_reloaded`, `set_mode`; the script templates of `managed/Conjure.Templates` (`Game/Game.csproj`, `Scripts/*.cs.template`), which `engine/src/editor/CMakeLists.txt` embeds at configure time into the generated `editor/script_templates.h`, so each template has one copy and `script.create` reads nothing at run time; script fields reflected as `script.fields` |
 | `engine` | `application(application_desc)` + `initialise()`, `run()`, `step_frame()`, layer stack, `set_simulation_mode`, `step_fixed(n)` (a forced frame that runs the fixed steps the time scale makes of n, carrying the fraction; amended 2026-12-11, code sweep F146), `fixed_steps_pending()`, `cancel_fixed_steps()`, `engine_time`, `frame_stats` (R13); `project` load/save; `export_pipeline` (R21); `engine_config::headless_defaults()`; `engine_context` service pointers (R22) |
 | `platform` | `platform::input::inject(event)` on `null` and `glfw` backends (R30); clipboard |
-| `modules` | `modules::module_consumer` interface, `module_manager::add_consumer` (before `load_all`), `request_load/unload/reload`, `registry()`, module events (R14); `editor_module_consumer` removes a module's commands/panels on detach |
+| `modules` | `modules::module_consumer` interface, `module_manager::add_late_consumer` (the engine has run `load_all` by then; amended 2026-12-23, code sweep F073), `request_load/unload/reload`, `registry()`, module events (R14); `editor_module_consumer` removes a module's commands/panels on detach |
 
 **Offers**: `command_registry` (module-prefixed commands), `panel_registry` / `property_drawer_registry`
 for module tooling; `headless_runner` as a CI tool; the `.claude/skills/editor-ai-control` agent skill, generated

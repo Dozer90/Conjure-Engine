@@ -9,6 +9,8 @@
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/path_utils.h"
 #include "conjure/modules/module_manager.h"
+#include "conjure/modules/module_registry.h"
+#include "conjure/modules/module_types.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/renderer.h"
@@ -134,6 +136,7 @@ namespace conjure::editor {
             emit_selection_changed();
         });
         bind_engine(engine);
+        report_modules_failed_before();
     }
 
     editor_context::~editor_context() {
@@ -257,16 +260,15 @@ namespace conjure::editor {
         if (manager == nullptr || mConsumerInstalled) {
             return;
         }
-        // The engine loads its static modules before the editor exists and add_consumer refuses a manager
-        // with loaded modules: unload, add the consumer, load again (the built-ins are manifest-only).
-        if (manager->any_loaded()) {
-            manager->unload_all();
-        }
-        manager->add_consumer(*mModuleConsumer);
+        // The engine loaded its modules, the project's plugins among them, before the editor existed. The consumer
+        // joins them as they are: unloading them for it would run every entry twice and take the plugins'
+        // components off the entities of the startup scene (code sweep F073).
+        const core::result<void> joined = manager->add_late_consumer(*mModuleConsumer);
         mConsumerInstalled = true;
-        const core::result<void> loaded = manager->load_all();
-        if (!loaded.has_value()) {
-            CONJURE_LOG_WARN(LOG_EDITOR, "module consumer: load_all reported: {}", loaded.get_error().to_string());
+        if (!joined.has_value()) {
+            // The manager has logged each refused module as an ERROR; such a module stays loaded without its
+            // editor records.
+            CONJURE_LOG_WARN(LOG_EDITOR, "module consumer: {}", joined.get_error().message());
         }
     }
 
@@ -671,6 +673,25 @@ namespace conjure::editor {
         mPlay->apply_engine_mode();
         mScreenshots->set_backend(screenshot_service::create_renderer_backend(*this));
         mLastLogSeq = mConsole.last_seq();
+    }
+
+    void editor_context::report_modules_failed_before() {
+        const modules::module_manager *manager = modules();
+        if (manager == nullptr) {
+            return;
+        }
+        const modules::module_registry &registry = manager->registry();
+        for (const modules::module_id id : registry.all()) {
+            if (registry.state(id) == modules::module_state::FAILED) {
+                // In the module manager's own words, which the log file and the terminal already hold.
+                CONJURE_LOG_ERROR(
+                  LOG_EDITOR,
+                  "module '{}' failed to load: {}",
+                  registry.manifest(id).name,
+                  registry.last_error(id).message()
+                );
+            }
+        }
     }
 
     void editor_context::forward_log_events() {

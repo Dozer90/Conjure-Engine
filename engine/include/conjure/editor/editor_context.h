@@ -322,9 +322,11 @@ namespace conjure::editor {
             void rebind(engine::application &engine);
 
             /// <summary>
-            /// Installs the module consumer into the engine's module manager (unload_all, add_consumer,
-            /// load_all, since the engine loads its static modules before the editor exists). Called by the
-            /// constructor and rebind(); public for tests that construct the context over a bare application.
+            /// Installs the module consumer into the engine's module manager. The engine loads its modules before
+            /// the editor exists, so the consumer joins the loaded ones as they are (module_manager::
+            /// add_late_consumer): no module is unloaded or loaded for it. A module whose editor records it refuses
+            /// stays loaded without them, with an ERROR that names it. Called by the constructor and rebind();
+            /// public for tests that construct the context over a bare application.
             /// </summary>
             void install_module_consumer();
 
@@ -883,6 +885,14 @@ namespace conjure::editor {
 
         private:
             void bind_engine(engine::application &engine);
+
+            /// <summary>
+            /// Logs an ERROR for each module that failed to load before this context existed. The first engine of
+            /// an editor loads its modules before the Console listens to the log, which replays nothing, so without
+            /// it the Console says nothing of a plugin that is missing, one that is not built yet for example. A
+            /// later engine (rebind) starts with the Console listening.
+            /// </summary>
+            void report_modules_failed_before();
             void forward_log_events();
 
             /// <summary>

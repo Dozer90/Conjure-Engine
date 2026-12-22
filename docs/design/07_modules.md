@@ -1021,12 +1021,13 @@ values before its binary closes (3.6; amended 2026-12-15).
 scripting); a leaked ALC is logged, never blocks; `participates_in_managed_reload() == true` (R36).
 
 **Needs from `engine` (F, wave 4).** Owns `module_manager`, the consumers (`ecs_module_consumer`,
-`assets_module_consumer`, `scripting_module_consumer`, plus `editor_module_consumer` registered by the editor
-executable before `initialise()`) and `builtin_modules.cpp` with one manifest-only `CONJURE_DECLARE_STATIC_MODULE`
+`assets_module_consumer`, `scripting_module_consumer`; the editor's `editor_module_consumer` joins the loaded
+modules through `add_late_consumer` once the engine has started, 4.5, amended 2026-12-23, code sweep F073) and
+`builtin_modules.cpp` with one manifest-only `CONJURE_DECLARE_STATIC_MODULE`
 per enabled engine library (R18). Startup order (`06_engine_loop.md` 3.4 step 15): construct services and
 consumers; `provide_service` for `engine::engine_context`, `engine::application`, `ecs::world`,
-`assets::asset_database`, `scene::scene_manager` (R19); `add_consumer` in the order ecs, assets, scripting,
-editor; `add_static_module` for built-ins; `discover(<engine>/plugins)` when `engine_plugins`, `discover` for
+`assets::asset_database`, `scene::scene_manager` (R19); `add_consumer` in the order ecs, assets, scripting;
+`add_static_module` for built-ins; `discover(<engine>/plugins)` when `engine_plugins`, `discover` for
 each `search_paths` entry, `add_manifest(<project>/module.json)`; `load_all()`. `apply_pending()` between frames,
 called by `application::run_frame` before the frame opens with the component registry held (3.6), and
 `isInsideFrame` wired (amended 2026-12-11, code sweep A14-1, A14-3). Under the runtime-loading gate, which is

@@ -647,9 +647,10 @@ the widget kit registers a `kit_panel_desc` record instead (`conjure/editor/kit_
 callback receives the raw ImGui context, still loads but is deprecated ([The widget kit](widget-kit.md)).
 
 > [!NOTE]
-> The editor loads its static modules before the consumer exists, so `editor_context::install_module_consumer()`
-> unloads, adds the consumer and loads again at start-up; a pre-load hook on the modules subsystem is a recorded
-> engine request.
+> The engine loads its modules before the consumer exists, so `editor_context::install_module_consumer()` joins it
+> to the loaded modules as they are: none is unloaded or loaded again. A module loaded by then whose editor records
+> are refused stays loaded without them, and an ERROR in the Console names it. A module that failed to load by then
+> is not tried again; the Console says why it failed.
 <!-- doc-content:body:end -->
 
 ## Functions

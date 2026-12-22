@@ -497,9 +497,14 @@ and `UI_CONTRACT_NAME_TAKEN`.
 
 `editor_module_consumer` attaches the `editor.command`, `editor.kit_panel`, `editor.kit_icon`, `editor.kit_drawer`
 and legacy `editor.panel` extension points of loaded modules (`kit_panel_desc.h`, 04b 3.16.9) and vetoes unloads
-while playing. The engine loads its static modules before the editor exists and the module manager
-refuses a new consumer while anything is loaded, so `editor_context::install_module_consumer` unloads, adds the
-consumer and loads again; a pre-load hook on the modules subsystem would remove that dance.
+while playing. The engine loads its modules, the project's plugins among them, before the editor exists, so
+`editor_context::install_module_consumer` joins the consumer to the loaded modules as they are
+(`module_manager::add_late_consumer`): each is validated and attached in load order, and none is unloaded or loaded
+again. A module that was loaded by then and whose editor records the consumer refuses (a command name that is taken,
+the reserved name `editor`) stays loaded without those records, and an ERROR names it; the same module loaded later
+fails to load, as before. A module that failed to load by then is not tried again. The Console was not listening when
+the module manager said why, so the constructor of `editor_context` logs it once more
+(`report_modules_failed_before`).
 
 ## Tests
 
