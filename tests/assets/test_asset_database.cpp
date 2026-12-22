@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 #include "conjure/testing/allocation_scope.h"
+#include "conjure/testing/assert_capture.h"
 #include "conjure/testing/log_capture.h"
 #include "assets_test_support.h"
 
@@ -1488,6 +1489,110 @@ TEST_SUITE("assets/asset_database") {
         // Told once: it is not imported at every scan from now on.
         CONJURE_REQUIRE_OK(database.scan());
         CHECK(database.stale_ids().empty());
+    }
+
+    TEST_CASE("asset_database - between two sources of one import a read-only mount's keeps a new sub-asset uuid") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        core::vfs::memory_file_system content = {};
+        asset_database database(*fixture.fileSystem, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        // The writable mount is the first mount and its path the first by name: neither decides.
+        CONJURE_REQUIRE_OK(database.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(database.add_mount("engine", "", content, true));
+        CONJURE_REQUIRE_OK(database.open(".conjure/cache", "test"));
+        fixture.write_source("a.ta", "sub Body\nproject");
+        CONJURE_REQUIRE_OK(content.write_file("z.ta", bytes_of("sub Body\nengine")));
+        asset_meta committed = {};
+        committed.id = test_id(1);
+        committed.importerId = std::string(test_importer::ID);
+        committed.importerVersion = 1;
+        committed.subAssets = {sub_asset_entry{"Body", test_id(2)}};
+        CONJURE_REQUIRE_OK(write_asset_meta(content, "z.ta.meta", committed));
+        CONJURE_REQUIRE_OK(database.scan());
+        CONJURE_REQUIRE_OK(database.import_stale(fixture.jobs));
+        const asset_id project = database.find_by_path("assets://a.ta").value();
+        REQUIRE(database.stale_ids().empty());
+
+        // Both metas get an entry for a sub-asset neither source produced yet, under one uuid. Then both sources
+        // produce it, and one import takes both, with the project's source named first.
+        const asset_id shared = test_id(78);
+        committed.subAssets.push_back(sub_asset_entry{"Head", shared});
+        CONJURE_REQUIRE_OK(write_asset_meta(content, "z.ta.meta", committed));
+        asset_meta projectMeta = read_asset_meta(*fixture.fileSystem, "assets/a.ta.meta").value();
+        projectMeta.subAssets.push_back(sub_asset_entry{"Head", shared});
+        CONJURE_REQUIRE_OK(write_asset_meta(*fixture.fileSystem, "assets/a.ta.meta", projectMeta));
+        fixture.write_source("a.ta", "sub Body\nsub Head\nproject");
+        CONJURE_REQUIRE_OK(content.write_file("z.ta", bytes_of("sub Body\nsub Head\nengine")));
+        const std::vector<asset_id> ids = {project, test_id(1)};
+        core::result<import_report> report = database.import(ids, fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().sourcesImported == 1);
+        CHECK(database.find_by_path("engine://z.ta#Head") == std::optional<asset_id>(shared));
+        CHECK_FALSE(database.find_by_path("assets://a.ta#Head").has_value());
+        CHECK(text_of(database.cache()->read(shared).value().payload) == "Head:engine");
+        REQUIRE(report.value().failures.size() == 1);
+        CHECK(report.value().failures[0].id == project);
+        CHECK(report.value().failures[0].message.find("engine://z.ta#Head") != std::string::npos);
+    }
+
+    TEST_CASE("asset_database - add_file gives no record to a sub-asset whose uuid the same meta already uses") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        asset_meta meta = {};
+        meta.id = test_id(70);
+        meta.importerId = std::string(test_importer::ID);
+        meta.importerVersion = 1;
+        std::string_view owner = {};
+
+        SUBCASE("two sub-assets share one uuid") {
+            meta.subAssets = {sub_asset_entry{"Body", test_id(80)}, sub_asset_entry{"Head", test_id(80)}};
+            owner = "assets://robot.ta#Head duplicates uuid 10000000-0000-0050";
+        }
+        SUBCASE("a sub-asset has the uuid of the asset itself") {
+            meta.subAssets = {sub_asset_entry{"Body", test_id(80)}, sub_asset_entry{"Head", test_id(70)}};
+            owner = "assets://robot.ta#Head duplicates uuid 10000000-0000-0046";
+        }
+        fixture.write_source("robot.ta", "sub Body\nsub Head\nrobot");
+        CONJURE_REQUIRE_OK(write_asset_meta(*fixture.fileSystem, "assets/robot.ta.meta", meta));
+        core::result<asset_id> added = fixture.database->add_file("assets://robot.ta");
+        CONJURE_REQUIRE_OK(added);
+        CHECK(added.value() == test_id(70));
+
+        // The first use of a uuid keeps it: the asset, and the first sub-asset of the meta.
+        CHECK(fixture.database->record_count() == 2);
+        CHECK(fixture.database->find_by_path("assets://robot.ta#Body") == std::optional<asset_id>(test_id(80)));
+        CHECK_FALSE(fixture.database->find_by_path("assets://robot.ta#Head").has_value());
+        CHECK(fixture.database->find_by_path("assets://robot.ta") == std::optional<asset_id>(test_id(70)));
+        CHECK(logs.contains(core::log_level::WARN, owner));
+        CHECK(logs.contains(core::log_level::WARN, "; excluded"));
+    }
+
+    TEST_CASE("asset_database - a changed type version is noticed by the next single-asset edit") {
+        pipeline_fixture fixture = {};
+        fixture.write_source("a.ta", "A");
+        fixture.write_source("b.ta", "B");
+        fixture.scan_and_import();
+        const asset_id first = fixture.id_of("a.ta");
+        const asset_id second = fixture.id_of("b.ta");
+        REQUIRE(fixture.database->stale_ids().empty());
+
+        // A module brings a newer version of the type and nothing scans: the next edit of one asset still finds
+        // every cached file of that type out of date, the edited asset's and the others'.
+        asset_type_registry &types = fixture.manager->types();
+        CONJURE_REQUIRE_OK(types.unregister_type(asset_type_traits<test_asset>::id()));
+        CONJURE_REQUIRE_OK(types.register_type(make_asset_type_desc<test_asset>(std::make_unique<test_loader>(), 2)));
+        const asset_meta unchanged = fixture.database->read_meta(first).value();
+        CONJURE_REQUIRE_OK(fixture.database->write_meta(first, unchanged));
+        CHECK(fixture.database->stale_ids() == std::vector<asset_id>{first, second});
+    }
+
+    TEST_CASE("asset_database - releasing a snapshot hold that was never taken asserts") {
+        pipeline_fixture fixture = {};
+        CONJURE_CHECK_ASSERTS((void)fixture.database->release_snapshot());
+        // A matched pair still works afterwards.
+        fixture.database->hold_snapshot();
+        CONJURE_REQUIRE_OK(fixture.database->release_snapshot());
     }
 
     TEST_CASE("regression - A9-4 deleting an added copy keeps the original's sub-asset blob") {
