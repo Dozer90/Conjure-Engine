@@ -280,9 +280,19 @@ textures unused for 120 frames are released in `end_frame()`.
 `[pipelineVariant:8][materialIndex:22][meshIndex:22][submesh:4][depthBucket:8]` (as implemented: the submesh
 needs its own field so an overflow can never merge different meshes into one batch), ascending; runs with equal
 (pipeline, material, mesh, submesh) collapse into one `drawIndexed` with `instanceCount > 1` and
-`firstInstance` in push constants. Blended key = `[layer:8][inverseDepth:24][material:32]` (24-bit depth), no
-instancing across different depths. Shadow lists reuse the builder with a `castsShadows` filter and
-the cascade or tile frustum. Sorting uses `core::radix_sort_u64`.
+`firstInstance` in push constants. Blended key = `[variant:8][layer:8][inverseDepth:24][entity:24]` (24-bit depth), no
+instancing across different depths. Shadow lists reuse the builder with a `castsShadows` filter and the cascade or tile
+frustum. Sorting uses `core::radix_sort_u64`.
+
+Amended 2026-12-23 (code sweep F051, foundation sweep L-perf-2). A mesh may have up to `MAX_MESH_SUBMESHES` (65,536)
+parts, the limit `mesh_asset` enforces, and `add()` asserts a part index below it; the key holds only the low four bits
+of the part index. When an opaque or masked item has a part index of 16 or more, `build()` runs a second stable
+`radix_sort_u64` over the same scratch arrays, with the key's low twelve bits (those four and the depth bucket) replaced
+by the high twelve bits of the part index, so the order of the first sort stays within each group; a list without such a
+part keeps the one sort. Runs compare the variant, sidedness, material, mesh and whole part index, not the key. A
+blended item ties on the low 24 bits of `mesh_instance::entityId` at equal layer and depth bucket, and equal keys keep
+input order, so the parts of one entity keep their mesh order. They tied on the material's slot index before, which
+follows upload order and slot reuse.
 
 A live material keys on its slot index. Every id that resolves to the magenta fallback (stale, unknown, refused or
 `failed_material_id()`) keys as `MAX_DRAW_KEY_INDEX`, because a released id frees its slot at once and would
@@ -548,10 +558,10 @@ and inside AUTOMATIC's `[minEv100, maxEv100]` clamp). A view without a camera ov
 view, uses the scene-level settings, so it can differ from a camera whose post-process override is MANUAL.
 
 ### 3.9 Sprites (`sprite_batcher`, pure CPU, public for tests)
-Sorts by `(space, layer, order, texture)`, emits 4 vertices + 6 indices per sprite into a CPU array
-uploaded with one `writeBuffer`, and yields `sprite_run { space, texture, firstIndex, indexCount }`;
-one `drawIndexed` per run. `WORLD` vertices are world space (quad of `size` centred on the
-transform); `SCREEN` vertices are pixel space, origin top-left, y down, projected with an
+Sorts by `(space, layer, order, textureKey)`, keeping input order for equal keys, emits 4 vertices + 6 indices per
+sprite into a CPU array uploaded with one `writeBuffer`, and yields
+`sprite_run { space, texture, firstIndex, indexCount }`; one `drawIndexed` per run. `WORLD` vertices are world space
+(quad of `size` centred on the transform); `SCREEN` vertices are pixel space, origin top-left, y down, projected with an
 orthographic matrix from the viewport. Texture filter is the texture's `sampler_filter`
 (`LINEAR` or `POINT` for pixel art). Capped at `MAX_SPRITES_PER_FRAME`. The build in which an overflow starts
 logs a WARN that names the dropped count per space; the builds after it stay silent while they drop sprites,
@@ -562,6 +572,14 @@ into `render_stats::spritesDropped`, once per frame and whether or not a view dr
 order, so the overflow drops the front-most world sprites and UI never vanishes under a burst of world sprites
 (sweep-2026-11-12 F386).
 
+`sprite::textureKey` (amended 2026-12-23, foundation sweep L-perf-2) is the low 31 bits of the texture asset's uuid hash
+folded to 32 bits, which extraction fills, so sprites tied on space, layer and order stack the same way whichever GPU
+slot their textures took; the key was the slot index, which follows upload order and slot reuse. Runs still split on the
+GPU texture id, generation included, and on the space, so equal keys with different textures draw as separate runs. A
+caller that fills `render_scene::sprites` itself gives each texture its own non-zero key to have its sprites grouped by
+texture: with equal keys, the default 0 included, sprites tied on space, layer and order draw in input order, and every
+texture change starts a run and costs a draw call.
+
 ### 3.10 Debug draw
 `debug_draw_buffer` (in the write scene) collects `line/box/sphere/frustum/axes/grid` as
 `gpu_debug_vertex` pairs into two lists (depth-tested, overlay). Timed entries (`durationSeconds >
@@ -569,6 +587,14 @@ order, so the overflow drops the front-most world sprites and UI never vanishes 
 `tick(deltaSeconds)` and `append_to(render_scene&)` each frame; the facade guards its lists with a
 mutex because physics and scripting may call it from jobs. The renderer uploads one vertex array
 per frame and issues two `draw` calls.
+
+Timed shapes (amended 2026-12-23, foundation sweep A7-3) share a budget of `MAX_DEBUG_VERTICES` in each list: the facade
+counts the vertices its timed entries hold in the depth-tested and in the overlay list, and a call that would take
+either past the limit is refused whole and counted in `debug_draw_stats::timedShapesDropped`. One `WARN` is logged when
+dropping starts (R19), after the mutex is released, since a log sink may draw; a `tick` arms it again when nothing was
+refused since the last one and both lists are at most half full, so a frame without a fixed step, which submits nothing,
+does not repeat it. Expiry and `clear()` give the space back, and a shape with no vertices adds no entry. Timed shapes
+had no limit before; only the output lists had.
 
 ### 3.11 ImGui backend
 `imgui_renderer::create(rhi::device&, rhi::shader_library&)` builds the pipeline (`imgui.hlsl`,
@@ -1169,7 +1195,17 @@ F392); base colour and emissive textures import as `SRGB`, all others `LINEAR`; 
 `.ctex` holds one wrap mode); skins, animations, `KHR_texture_transform` warn and skip. Any change to the
 importer's output bumps `GLTF_IMPORTER_VERSION` (2 since the derived range, 3 since `generateTangents = false`
 builds tangents from the normal alone and, with it, a primitive keeps its TANGENT when others of its mesh have
-none, R20).
+none, R20; 4 since later primitives reuse a matching material slot, below).
+
+Material slots (amended 2026-12-23, code sweep F051). Primitive `i` below `MAX_MATERIAL_SLOTS` takes slot `i`, repeated
+materials included, since each slot can carry a scene override of its own. A later primitive takes the last slot when
+that slot's primitive has the same source material, else the first slot that has it (a primitive without a material
+matches one without), else the last slot. The first primitive of a mesh that draws with another material than its own
+adds one warning, naming the mesh, the part, both materials and the slot as the Inspector does (`Materials [7]`), and
+suggesting to reorder the parts so each material appears among the first eight or to split the mesh. The tangent warning
+(R20) names the material a primitive draws with. Version 4 imports a cached model once more; sub-asset paths and the
+node layout stay, and a later primitive that now shares a slot follows any override on that slot. A material that no
+primitive among the first eight uses still draws with the last slot's (#373).
 
 `components.h` holds plain structs registered with `core::reflect` through
 `register_components()`; the renderer does not depend on `ecs`. The engine's `renderer_subsystem` registers them
@@ -1250,7 +1286,8 @@ conjure::thirdparty::cgltf conjure::thirdparty::stb conjure::thirdparty::jxl con
 | An empty material slot (the null `gpu_material_id`), or one whose material is still loading or waiting for its upload (2.2) | Not a failure: the default grey material draws it, with no `WARN` and no `fallbacksUsed` count (amended 2026-12-15). |
 | A material slot whose asset failed to load, is not loaded, is unknown to the asset database or is not a material (`failed_material_id()`), or whose material the device refused to build (2.2) | The magenta fallback material, counted in `fallbacksUsed` every frame. The engine logs one `WARN` each time a material asset fails to load; the cache logs one `WARN` per renderer for all `failed_material_id()` draws; a refused build logs an `ERROR` at its upload (amended 2026-12-15). |
 | More than `MAX_VIEWS`, `MAX_LIGHTS_PER_VIEW`, `MAX_SPRITES_PER_FRAME` | Clamped by order / importance / sort order. `WARN` when the overflow starts, silent while it lasts whatever the count does, armed again by a frame within the budget (R19); no assert. Every frame counts: `render_stats::viewsSkipped`, `lightsDropped` (summed over the prepared views), `spritesDropped`. The light budget is looked at when a view is prepared, so a frame that prepares none neither starts nor ends that overflow. |
-| More than `MAX_DEBUG_VERTICES` in a debug list | The vertices are refused and counted in `debug_draw_buffer::dropped_count()`; nothing is logged and nothing asserts. |
+| More than `MAX_DEBUG_VERTICES` in a frame's debug list (`debug_draw_buffer`) | The vertices are refused and counted in `debug_draw_buffer::dropped_count()`; nothing is logged and nothing asserts. |
+| A timed shape (`debug_draw`, a duration above 0) that would take the timed vertices of its depth-tested or overlay list past `MAX_DEBUG_VERTICES` (3.10) | The whole call is refused and counted in `debug_draw_stats::timedShapesDropped`; one `WARN` when dropping starts (R19), and none again until a frame without refusals ends with both lists at most half full; nothing asserts (amended 2026-12-23). |
 | A view names a render target the renderer does not know (destroyed, or never created by it) | The view is skipped and counted in `viewsSkipped` every frame. `WARN` per view index when it starts; a frame in which the view at that index names a known target or the swapchain arms it again (R19). The state belongs to the index: another unknown id at the same index is the same problem, and a frame whose scene has no view at the index leaves it as it was. Views beyond `MAX_VIEWS` are never looked at. |
 | A view targets the swapchain of a headless renderer | Skipped and counted in `viewsSkipped` every frame; `WARN` once per renderer, not armed again when the scene stops and later resumes doing so (not part of R19). |
 | A view's camera is one `clip_from_view` would reject | Rendered with the camera clamped; `WARN` per view index until a view drawn at that index has a valid camera again (sweep-2026-11-12 F052; the per-index latch of R19). A view skipped for its target is not drawn, so it leaves the camera warning of its index as it was. |

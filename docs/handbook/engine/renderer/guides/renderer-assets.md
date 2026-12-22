@@ -224,6 +224,25 @@ a point or spot light). The engine's own scenes are lit at an EV 0 scale, so a f
 as a sun of about 100000 lux, needs automatic exposure or a manual EV100 of about 12
 ([Light units and exposure](rendering-a-frame.md#light-units-and-exposure)).
 
+### Material slots past the eighth part
+
+A mesh has `MAX_MATERIAL_SLOTS` (8) material slots, and each part of a glTF mesh (a primitive) draws with one of them.
+Parts 0 to 7 take slots 0 to 7 in order, even when two of them share a material, because each slot can carry an override
+of its own in the scene. A later part takes:
+
+1. the last slot, when the part in it has the same glTF material;
+2. else the first slot whose part has that material (a part without a material matches one without);
+3. else the last slot.
+
+The first part of a mesh that falls through to the last case adds one entry to `warnings`. It names the mesh, the part,
+the part's material, the one it draws with and its slot as the Inspector shows it (`Materials [7]`), and asks to reorder
+the parts so each material appears among the first eight, or to split the mesh. The tangent warning names the material a
+part draws with. An override set on a slot applies to every part that shares it. A mesh with more than eight different
+materials still draws the extra ones with the last slot's material, so split it.
+
+`GLTF_IMPORTER_VERSION` is 4 since this rule, so a model cached by an older build is imported once more. Its sub-asset
+paths and node layout stay the same, so the scenes that use it keep their references.
+
 ### Tangents and `generateTangents`
 
 Every imported vertex has a tangent. Where it comes from is decided for each primitive of a glTF mesh:
@@ -261,7 +280,7 @@ are those of the primitives without it; the others keep the file's tangents and 
 > with tangents from the normal alone and is not reported.
 
 Changing the setting in a model's `.meta` makes the model stale, like any change to an importer's settings (see
-[Database, importers and hot reload](../../assets/guides/database-and-import.md)). `GLTF_IMPORTER_VERSION` is 3 since
+[Database, importers and hot reload](../../assets/guides/database-and-import.md)). `GLTF_IMPORTER_VERSION` became 3 when
 the option took effect, so models cached by an older build are imported again.
 
 `gltf_asset_importer` is the pipeline adapter: the model is the primary asset, meshes, materials and textures are

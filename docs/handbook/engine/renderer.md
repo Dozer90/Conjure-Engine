@@ -301,10 +301,14 @@ A point or spot light without a glTF `range` gets `sqrt(intensity / GLTF_LIGHT_R
 `[GLTF_MIN_LIGHT_RANGE, GLTF_MAX_LIGHT_RANGE]` (`range_from_intensity` in `import/gltf_importer.cpp`), with a
 warning; a sampler whose `wrapT` differs from `wrapS` is a warning (`texture_asset` holds one wrap mode). Any
 change to what the importer produces bumps `GLTF_IMPORTER_VERSION` (2 since the derived range, 3 since
-`generateTangents = false` took effect), which re-imports cached models. The same rule holds for the IBL bake:
-`ENVIRONMENT_IMPORTER_VERSION` is 3 since the bake reads NaN and negative radiance as 0 and anything above
-`MAX_ENVIRONMENT_RADIANCE` as that bound, integrating brighter-than-half radiance unclipped (only the stored
-cubemaps clamp to 65504).
+`generateTangents = false` took effect, 4 since parts past the eighth reuse a matching material slot), which re-imports
+cached models. The first eight parts of a mesh keep slots 0 to 7, repeated materials included; a later part takes the
+last slot if its material is there, else the first slot holding its material, else the last slot, and the first such
+part of a mesh adds one warning naming it and both materials
+([Renderer assets](renderer/guides/renderer-assets.md#material-slots-past-the-eighth-part)). The same rule holds for the
+IBL bake: `ENVIRONMENT_IMPORTER_VERSION` is 3 since the bake reads NaN and negative radiance as 0 and anything above
+`MAX_ENVIRONMENT_RADIANCE` as that bound, integrating brighter-than-half radiance unclipped (only the stored cubemaps
+clamp to 65504).
 
 Tangents: the packed vertex always has one, and `import_mesh` decides where it
 comes from. A mesh whose primitives all have a usable `TANGENT` (one per vertex) keeps them; a primitive without
@@ -424,8 +428,11 @@ against the renderer's own face matrices; a step PCSS still shows past a cube-fa
 ### Implementation details
 
 - `draw_list_builder` packs the opaque key as `[variant:8][material:22][mesh:22][submesh:4][depth:8]` and asserts the ranges;
-  the material and mesh fields leave four bits for the submesh; the blended key
-  carries a 24-bit depth.
+  the material and mesh fields leave four bits for the submesh, so a list holding a part numbered 16 or more sorts a
+  second time, stably, on the part's high twelve bits, and batches compare the whole part number. The blended key is
+  `[variant:8][layer:8][depth:24][entity:24]`: parts at one depth tie on the entity, then keep their input order.
+  The sprite key ends in `sprite::textureKey`, a hash of the texture asset's uuid, not the GPU slot, so tied sprites
+  stack the same way on every start; runs still split on the GPU texture.
 - PCSS estimates its penumbra in world units; search and filter radii are clamped to 8 texels. The shadow raster
   bias is negated for reverse-Z. Shadow comparison samplers use `Less` to account for reverse-Z linearisation.
 - `light::entityId` (never reflected) keeps a local light's atlas tile stable.

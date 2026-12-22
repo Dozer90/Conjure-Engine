@@ -1075,7 +1075,7 @@ iterations, `bench_context::measure_fastest`, one warm-up and a run that stops a
 `min_ms` ceiling, min / p50 / p95 / p99 and the exact allocation count of the worst iteration;
 `conjure/bench/bench_runner.h`: the command line, thresholds, JSON output and exit codes), the executable
 `conjure_benchmarks` with one scenario file per module (`bench_core`, `bench_ecs`, `bench_scene`, `bench_assets`,
-`bench_physics`, `bench_render_null_frame`, `bench_render_extract`, `bench_scripts_update_phase`,
+`bench_physics`, `bench_render_null_frame`, `bench_render_extract`, `bench_render_lists`, `bench_scripts_update_phase`,
 `bench_bindings_spawn`, `bench_full_frame_10k`, `bench_headless_engine`, and `bench_editor` in a tree with the editor),
 `thresholds.json` with the `desktop` and `ci` machine classes (`ci` is 3x looser), and the self-tests
 `conjure_benchmarks_tests` (label `benchmarks`). Every scenario is one CTest entry `benchmark.<module>.<scenario>` under
@@ -1092,6 +1092,11 @@ renderer on the null device, and one iteration is one `step_frame()` over its 10
 renderers, a camera and a directional light, with the budgets of `engine.full_frame_10k_physics`. The row is
 registered only where physics, the renderer and the editor core are built; `conjure_benchmarks` then links
 `conjure::editor_core` and `conjure::test_support_engine`, whose `stress_sample.h` stages and replays the sample.
+
+`bench_render_lists` holds `renderer.sprite_batch_10k` and `renderer.draw_list_10k`, the CPU work the sprite batcher and
+the draw-list builder repeat every frame, on 10,000 entries each. Their thresholds set only `allocs: 0`: each list is
+built once before measurement, so a warm iteration must reuse its storage, and neither is timed against a budget. Each
+fails when it loses an item.
 
 `bench_headless_engine` holds `engine.headless_engine_construct`, the start-up of the headless tests' fixture with
 rendering and audio off. After one untimed warm-up it times at least three constructions, each followed by an untimed

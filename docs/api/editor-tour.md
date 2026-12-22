@@ -189,6 +189,16 @@ Each value has a field that suits it:
 A number is kept within the limits its component allows. A whole drag of a field is one step to undo. An edit the
 entity cannot take changes nothing: the [Console](#console) says why, and the field shows the value it had.
 
+Two components follow rules worth knowing before you set them:
+
+- **Sprite**: of two sprites that overlap, the one with the higher **Layer** draws in front, and within one layer the
+  one with the higher **Order**. Sprites with the same layer and order stack the same way every time the game starts,
+  whatever order their pictures load in. To choose which is in front, give them different orders.
+- **Mesh renderer**: the **Materials** list has eight slots, one for each of the mesh's first eight parts. A mesh from a
+  model with more parts than that draws each later part with the slot whose part has the same material. A part whose
+  material none of the first eight has draws with the last slot's, **Materials** [7], and the import warns, naming the
+  mesh: reorder the parts in your modelling tool so each material appears among the first eight, or split the mesh.
+
 A prefab instance's root shows a **Prefab** banner with the prefab's path and how many overrides the instance has.
 **Revert** puts the instance back as its prefab has it, and **Apply** writes the instance's changes back into the
 prefab.

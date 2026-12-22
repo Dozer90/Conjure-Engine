@@ -145,7 +145,7 @@ fails to load. Draws of the default material batch apart from every real materia
 | `render_scene` member | Meaning |
 |---|---|
 | `views` | up to `MAX_VIEWS` `render_view`s: `cameraData` (`camera`), `viewFromWorld`, `cameraPosition`, `viewport` (empty = whole target), `target` (invalid = swapchain), `flags` (`DRAW_DEBUG`, `NO_POST_PROCESS`, `SKIP_SHADOWS`, `ISOLATED_SHADOWS`, `KEEP_COVERAGE_ALPHA`), `layerMask` |
-| `meshes` | `mesh_instance`: `mesh`, `materials[MAX_MATERIAL_SLOTS]`, `worldFromLocal`, `worldBounds` (used for culling: fill it), `entityId`, `layerMask`, `castsShadows`, `receivesShadows`; `allocate_meshes(count)` sizes the array once so jobs can fill ranges |
+| `meshes` | `mesh_instance`: `mesh`, `materials[MAX_MATERIAL_SLOTS]`, `worldFromLocal`, `worldBounds` (used for culling: fill it), `entityId` (the id debug views show, and the tie between blended parts at the same depth), `layerMask`, `castsShadows`, `receivesShadows`; `allocate_meshes(count)` sizes the array once so jobs can fill ranges |
 | `lights` | `light`: `type` (`DIRECTIONAL`, `POINT`, `SPOT`), `position`, `direction`, `colour`, `intensity` (lux or candela), `range`, cone angles, `sourceRadius`, `castsShadows`, `filter`, `shadowResolution` (256, 512 or 1024) |
 | `sprites` | `sprite` values in `WORLD` or `SCREEN` space; sorted and batched by the renderer |
 | `environment` | `environment_settings`: the environment id, intensity and rotation |
@@ -161,11 +161,21 @@ ray from a pixel.
 
 Everything beyond a budget is clamped and counted, never fatal: views past `MAX_VIEWS` are skipped
 (`render_stats::viewsSkipped`), lights past `MAX_LIGHTS_PER_VIEW` dropped (`lightsDropped`), sprites past
-`MAX_SPRITES_PER_FRAME` dropped (`spritesDropped`), and debug vertices past `MAX_DEBUG_VERTICES` refused
-(`debug_draw_buffer::dropped_count()`, never logged). A view whose `camera` `clip_from_view` would reject (near
-not above zero, far not beyond near, a field of view outside (0, pi), an orthographic height not above zero, or a
-non-finite value) renders with those fields clamped or reset to the defaults. A view naming a render target the
-renderer does not know, for example one that was destroyed, is skipped and counted in `viewsSkipped`.
+`MAX_SPRITES_PER_FRAME` dropped (`spritesDropped`), debug vertices past `MAX_DEBUG_VERTICES` refused
+(`debug_draw_buffer::dropped_count()`, never logged), and a timed debug shape that would take its list's timed vertices
+past the same limit refused whole (`debug_draw_stats::timedShapesDropped`, one WARN; see [Sprites and debug
+drawing](#sprites-and-debug-drawing)). A view whose `camera` `clip_from_view` would reject (near not above zero, far not
+beyond near, a field of view outside (0, pi), an orthographic height not above zero, or a non-finite value) renders with
+those fields clamped or reset to the defaults. A view naming a render target the renderer does not know, for example one
+that was destroyed, is skipped and counted in `viewsSkipped`.
+
+A mesh has at most `MAX_MESH_SUBMESHES` (65,536) parts, the limit `mesh_asset` enforces when it is built or loaded, and
+the draw lists order every one of them. Opaque and masked parts sort by variant, material, mesh, part and depth in a
+64-bit key that has room for four bits of the part number, so a list holding a part numbered 16 or more sorts once more,
+stably, on the part's high bits; a frame without such a part sorts once. Instances batch together only when the whole
+part number matches, never on the key alone. Blended parts sort back to front, and parts at the same depth fall back to
+`mesh_instance::entityId`, then to the order they were added, so the parts of one entity keep their mesh order on every
+start.
 
 > [!NOTE]
 > The log tells you when a problem began, the statistics how big it is now. A WARN is written by the frame in
@@ -412,6 +422,18 @@ renderer reports its own batcher's count as `render_stats::spritesDropped`). The
 is logged by the build in which the overflow starts and not again until a build has dropped nothing; `clear()`
 resets the count but does not arm the WARN.
 
+Within a space, sprites sort by layer, then order, then `textureKey`, all ascending, and each draws over the ones before
+it, so within a layer a higher order is in front. Sprites equal in all three keep the order they came in. `textureKey`
+is the low 31 bits of the texture asset's uuid hash, 0 for none, which the engine's extraction fills; two sprites tied
+on layer and order therefore stack the same way on every start, whatever order their textures loaded in or which GPU
+slot each took, a hot reload included. A run, the vertices one draw call covers, still ends wherever the GPU texture or
+the space changes, so tied sprites with different textures draw as separate runs.
+
+> [!TIP]
+> A caller that fills `render_scene::sprites` itself gives each texture its own stable, non-zero `textureKey`. With
+> equal keys, the default 0 included, sprites tied on layer and order keep their input order, and every texture change
+> starts a new run and costs a draw call.
+
 `debug_draw_buffer` collects lines (`line`, `box`, `sphere`, `frustum`, `axes`, `grid`); each shape takes a
 `debug_depth` after its colour (after `length` for `axes`; `sphere` takes its segment count after it):
 `debug_depth::TESTED` (the default, hidden behind geometry) or `debug_depth::OVERLAY` (drawn on top).
@@ -419,6 +441,13 @@ resets the count but does not arm the WARN.
 durationSeconds, depth)`, `tick(deltaSeconds)` and `append_to(buffer)` each frame. `debug_depth` is a typed
 argument, so it can never be passed where the facade expects the duration. Vertices dropped at the
 `MAX_DEBUG_VERTICES` cap are counted by `dropped_count()` and carried along by `append` and `append_to`.
+
+The shapes `debug_draw` keeps for a duration have a limit of their own: at most `MAX_DEBUG_VERTICES` vertices in the
+depth-tested list and as many in the overlay list. A timed call that would take either past it is refused whole, never
+cut, and counted in `stats().timedShapesDropped`. The first refusal logs one WARN,
+`debug_draw: dropping timed shapes that exceed MAX_DEBUG_VERTICES (1048576) per depth mode`, and the next waits until a
+`tick` ends a frame that refused nothing with both lists at most half full. The vertices of an expired shape, and all of
+them after `clear()`, are free again, and a shape with no vertices takes no entry.
 
 ```cpp
 scene.debugDraw.box(bounds, math::vec4(1.0f, 0.0f, 0.0f, 1.0f), renderer::debug_depth::OVERLAY);

@@ -1027,6 +1027,8 @@ reaches.
 | `physics.step_10k_sleeping_1k_triggers` | same, plus 1,000 static triggers over ten sleeping boxes each (`14_physics.md` P21; the budget is a regression guard, `tests/benchmarks/README.md`) | one fixed step | 1.50 ms | 4.50 ms | 0 |
 | `physics.sync_10k` | 10,000 bodies | Jolt -> transform sync | 0.30 ms | 0.90 ms | 0 |
 | `renderer.extract_10k` | 10,000 mesh renderers, 50 % visible | extraction + culling | 1.00 ms | 3.00 ms | 0 |
+| `renderer.sprite_batch_10k` | 10,000 sprites, 10 textures over 5 layers x 20 orders | `sprite_batcher::build` | - | - | 0 |
+| `renderer.draw_list_10k` | 10,000 opaque, masked and blended parts of 40 materials and 32 meshes | `draw_list_builder` `clear` + `add` each + `build` | - | - | 0 |
 | `scripting.update_10k` `[scripting]` | 10,000 `BenchMover.cs` | batched managed update | 2.50 ms | 7.50 ms | 0 (native) |
 | `scripting.update_10k_dod` `[scripting]` | same via `Span<T>` | batched update | 0.60 ms | 1.80 ms | 0 |
 | `scripting.native_call_100k` `[scripting]` | 100,000 `Entity.IsValid` | one script | 10.0 ms | 30.0 ms | 0 |
@@ -1035,6 +1037,12 @@ reaches.
 | `engine.full_frame_10k_physics` | headless, 10,000 active bodies | `step_frames(1)` | 12.0 ms (p99 16) | 36.0 ms (p99 48) | 0 |
 | `engine.full_frame_10k_scripts` `[scripting]` | headless, 10,000 scripted movers | `step_frames(1)` | 5.00 ms (p99 10) | 15.0 ms | 0 |
 | `engine.full_frame_10k_stress_sample` | `samples/stress_test`'s command file replayed through `testing::replay_stress_sample` (an in-process headless editor with a 30 s timeout for an asynchronous reply) over a scratch copy; the saved scene booted with physics on and the renderer on the null device: 10,000 awake dynamic boxes resting on the ground, their mesh renderers, a camera and a directional light. Ignores `--entities`; built only with physics, the renderer and `editor_core` (it links `conjure::test_support_engine`); every failure is FAILED, not SKIPPED, except a missing shader index | one `step_frame` | 12.0 ms (p99 16) | 36.0 ms (p99 48) | 0 |
+
+`renderer.sprite_batch_10k` and `renderer.draw_list_10k` (added 2026-12-23) set no time limit: they check that the
+sprite batcher and the draw-list builder reuse their storage, 0 allocations in a warm iteration, and fail when a sprite,
+draw item or instance is lost, when the sprites do not form one run per texture, layer and order (1,000) with the
+textures in key order, or when no parts instance together. Each list is built once before measurement, so even
+`--warmup 0` checks the kept storage.
 
 Budget rationale: 60 Hz is 16.67 ms. Each customer scenario (transform, physics body, script update
 on 10,000 entities) fits with headroom on `desktop`; `engine.full_frame_10k_physics` is the tightest

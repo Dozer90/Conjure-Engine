@@ -179,7 +179,9 @@ from a note in detail, the note is right.
 - **Wave 3 integration (scene, renderer, physics, scripting on waves 1-2)**: spellings corrected to the implemented
   API, names only. `02_renderer.md`: `alpha_mode::SOLID` (glTF `OPAQUE` is a Windows macro), `ray_from_viewport` takes the
   viewport aspect ratio, the opaque draw key is `[variant:8][material:22][mesh:22][submesh:4][depth:8]` and the blended
-  key carries a 24-bit depth; the shadow comparison samplers use `Less` under the reverse-Z linearisation. `03_scripting.md`
+  key carries a 24-bit depth (amended 2026-12-23: the blended key is `[variant:8][layer:8][depth:24][entity:24]`, and a
+  list with a part index of 16 or more sorts a second time, stably, on the part's high twelve bits, `02_renderer.md`
+  2.8); the shadow comparison samplers use `Less` under the reverse-Z linearisation. `03_scripting.md`
   3: on MSVC the scripting module links the `nethost.lib` import library (the static `libnethost.lib` is `/MT`) and copies
   `nethost.dll` beside the executables. `13_scene.md`: `parent` is 12 bytes (`entity` is 4-byte aligned; the C# mirror
   follows `type_info::layout_hash()`), `instantiate_report::entities` lists every created entity, `scene` gained

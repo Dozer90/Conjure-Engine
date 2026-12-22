@@ -17,7 +17,7 @@ hand.
 | `src/benchmark.cpp`, `src/bench_runner.cpp` | the harness library `conjure::bench_harness` (depends on `conjure::core` and `conjure::test_support`) |
 | `src/bench_main.cpp` | the executable's entry point: command line, main thread, WARN console, seed, run, JSON output |
 | `bench_support.{h,cpp}` | build-time paths (shader index, managed SDK, test scripts), the .NET probe, `scratch_directory`, `random_transform`, `spawn_hierarchy` |
-| `bench_core.cpp`, `bench_ecs.cpp`, `bench_scene.cpp`, `bench_assets.cpp`, `bench_physics.cpp`, `bench_render_null_frame.cpp`, `bench_render_extract.cpp`, `bench_bindings_spawn.cpp`, `bench_scripts_update_phase.cpp`, `bench_ui_dispatch.cpp`, `bench_ui_property_set.cpp`, `bench_full_frame_10k.cpp`, `bench_editor.cpp` | the scenarios, one file per module or measurement (`bench_render_null_frame.cpp` holds the five `renderer.*` rows, `bench_render_extract.cpp` `engine.render_extract_8_views` and `bench_bindings_spawn.cpp` the four `bindings.entity_spawn_1k*` rows and the three `bindings.entity_create_named_10k*` rows; the two UI files, which share the HUD fixture loader of `bench_ui_support.h`, are built with the bindings; the editor file, the widget kit's frame budgets, is built with the editor only) |
+| `bench_core.cpp`, `bench_ecs.cpp`, `bench_scene.cpp`, `bench_assets.cpp`, `bench_physics.cpp`, `bench_render_null_frame.cpp`, `bench_render_extract.cpp`, `bench_render_lists.cpp`, `bench_bindings_spawn.cpp`, `bench_scripts_update_phase.cpp`, `bench_ui_dispatch.cpp`, `bench_ui_property_set.cpp`, `bench_full_frame_10k.cpp`, `bench_editor.cpp` | the scenarios, one file per module or measurement (`bench_render_null_frame.cpp` holds the five `renderer.*` rows, `bench_render_extract.cpp` `engine.render_extract_8_views` and `bench_bindings_spawn.cpp` the four `bindings.entity_spawn_1k*` rows and the three `bindings.entity_create_named_10k*` rows; the two UI files, which share the HUD fixture loader of `bench_ui_support.h`, are built with the bindings; the editor file, the widget kit's frame budgets, is built with the editor only) |
 | `bench_headless_engine.cpp` | `engine.headless_engine_construct` times one checked fixture construction per sample. Both classes require the fastest sample to take at most 250 ms. |
 | `thresholds.json` | `{"version": 1, "scenarios": {"<module>.<scenario>": {"desktop": {"min_ms", "p50_ms", "p95_ms", "p99_ms"}, "ci": {...}, "allocs": n}}}`; a missing `allocs` means "not checked", a time of 0 means "not checked"; a class that sets no limit (no time above 0, absent or all 0, and the entry has no `allocs`) leaves the scenario `UNTHRESHOLDED` for that class; any other member (a misspelled `p50ms` or `dekstop`) is rejected when the file loads |
 | `tests/` | `conjure_benchmarks_tests` (label `unit;benchmarks`): `test_benchmark.cpp`, `test_bench_runner.cpp`, the self-tests of 08 section 11 |
@@ -255,6 +255,12 @@ these rows 4 to 30 times slower. The configure now refuses such a tree and print
 - `renderer.null_frame_10k_aa`: `renderer.null_frame_10k` with MSAA 4x and FXAA. The difference of the two is the
   CPU cost of anti-aliasing on one view: the two resolve passes, the FXAA pass and the multisampled targets. Its
   desktop threshold is `renderer.null_frame_10k`'s times 1.05 (3.15 ms at p50), with no steady-state allocation.
+- `renderer.sprite_batch_10k`: 10,000 sprites over ten textures, five layers and twenty orders, every layer and order
+  holding all ten textures, so the sort gathers scattered sprites into 1,000 runs; one `sprite_batcher::build` per
+  iteration. `renderer.draw_list_10k`: 10,000 parts of 40 materials, 32 meshes and four submeshes, every fifth material
+  blended and the next masked; one `draw_list_builder` `clear`, 10,000 `add` calls and `build` per iteration. Both build
+  their list once before measurement and check 0 allocations only, no time; each fails when an item is lost, and the
+  sprites also when the runs are not the 1,000 expected or not in the order of the textures' uuid keys.
 - `scripting.update_10k` `[dotnet]`: 10,000 `Conjure.TestScripts.Mover` instances, one
   `script_runtime::run_phase(UPDATE)` on the real CLR; `scripting.update_10k_dod` `[dotnet]`: one
   `PositionWriter` walking 10,000 `test.scripting.position` rows through a `Span<T>` query scope.
