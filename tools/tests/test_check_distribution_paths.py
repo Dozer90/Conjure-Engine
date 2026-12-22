@@ -51,8 +51,8 @@ SOURCE_LINK_KIND = uuid.UUID("CC110556-A091-4D38-9FEC-25AB9A351A6A").bytes_le
 notes: list[str] = []
 
 
-def load_tool() -> ModuleType:
-    specification = importlib.util.spec_from_file_location("conjure_check_distribution_paths", TOOL)
+def load_tool(path: pathlib.Path = TOOL) -> ModuleType:
+    specification = importlib.util.spec_from_file_location("conjure_check_distribution_paths", path)
     assert specification is not None and specification.loader is not None
     module = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(module)
@@ -656,6 +656,12 @@ def binary_mode_uses_the_repository(tool: ModuleType, temporary: pathlib.Path) -
 
 
 def extra_roots_are_checked(tool: ModuleType, temporary: pathlib.Path) -> None:
+    # TMPDIR can be inside the real checkout. Run the scanner from a sibling of the extra root
+    # so the sample is outside the scanner's own checkout until --root adds it.
+    tools = temporary / "extra" / "checkout" / "tools"
+    tools.mkdir(parents=True)
+    shutil.copyfile(tool.SYMBOLS_TOOL, tools / tool.SYMBOLS_TOOL.name)
+    tool = load_tool(shutil.copyfile(TOOL, tools / TOOL.name))
     other = temporary / "extra" / "elsewhere"
     other.mkdir(parents=True)
     binary = write(temporary / "extra" / "app.bin", b"\x00" + under(other, "deps/lib.c") + b"\x00")
