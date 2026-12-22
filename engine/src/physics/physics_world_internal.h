@@ -6,6 +6,7 @@
 #include "physics/jolt_job_system.h"
 #include "physics/jolt_layers.h"
 #include "physics/jolt_runtime.h"
+#include "physics/jolt_temp_allocator.h"
 #include "physics/shape_builder.h"
 #include "physics/shape_cache.h"
 #include "physics/warn_limiter.h"
@@ -21,7 +22,6 @@
 #include "conjure/ecs/query.h"
 #include "conjure/ecs/world.h"
 
-#include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyID.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
@@ -283,7 +283,9 @@ namespace conjure::physics {
         // Jolt. The runtime guard is first so it is released last.
         jolt_runtime::guard runtime = {};
         jolt_job_system jobSystem = {};
-        std::unique_ptr<JPH::TempAllocatorImpl> tempAllocator = nullptr;
+        std::unique_ptr<jolt_temp_allocator> tempAllocator = nullptr;
+        // tempAllocator->heap_requests() as the last step left it (code sweep F418)
+        u64 scratchHeapRequestsSeen = 0;
         std::unique_ptr<jolt::layer_tables> layerTables = nullptr;
         std::unique_ptr<JPH::PhysicsSystem> physicsSystem = nullptr;
         contact_collector contacts = {};
@@ -394,6 +396,7 @@ namespace conjure::physics {
         warn_limiter contactBufferWarnings = {};
         warn_limiter updateErrorWarnings = {};
         warn_limiter eventBufferWarnings = {};
+        warn_limiter scratchWarnings = {};
 
         state(const physics_settings &settings, core::jobs::job_system &jobs);
         ~state();
@@ -571,6 +574,12 @@ namespace conjure::physics {
         void follow_root_transform(body_record &row);
         void push_hierarchy_rows(f32 fixedDeltaTime);
         void apply_commands(f32 fixedDeltaTime);
+
+        /// <summary>
+        /// After a step: when it needed more scratch memory than tempAllocatorBytes, counts the requests that
+        /// came from the heap in stats.tempAllocatorOverflows and says so in a WARN (code sweep F418).
+        /// </summary>
+        void report_scratch_overflow();
 
         /// <summary>
         /// True when the row belongs in hierarchyRows / characterRows.

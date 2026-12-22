@@ -31,7 +31,10 @@ namespace conjure::physics {
         u32 maxBodyPairs = 65536;
         u32 maxContactConstraints = 16384;      // 4 .. 1 << 24; a step past it reports ContactConstraintsFull
         u32 collisionSteps = 1;                 // PhysicsSystem::Update inCollisionSteps
-        usize tempAllocatorBytes = 32 * MIB;    // JPH::TempAllocatorImpl
+        // The scratch block one step works in. A step that needs more takes the rest from the heap, slower
+        // and with a WARN (physics_stats::tempAllocatorOverflows); how much a step needs grows with
+        // maxContactConstraints and with the bodies that are awake.
+        usize tempAllocatorBytes = 32 * MIB;
         // jolt_job_system pool: a power of two of at least 64 (the pool pages by it) that covers the jobs
         // one PhysicsSystem::Update creates, roughly ten per worker thread plus a dozen; Jolt's own
         // cMaxPhysicsJobs is 2048. An exhausted pool is fatal (CONJURE_FATAL_ASSERT in CreateJob).

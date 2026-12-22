@@ -31,7 +31,8 @@ Private (`engine/src/physics/`): `jolt_include.h` (the one place Jolt's `Jolt.h`
 warning pragmas), `jolt_runtime.{h,cpp}` (reference-counted process state: memory hooks, trace and assert
 handlers, `Factory`, `RegisterTypes`), `jolt_memory.{h,cpp}` (Jolt's allocation hooks over
 `core::memory::tracked_allocate` with a 16-byte header so allocation counters and `allocation_scope` see
-Jolt), `jolt_job_system.{h,cpp}` (`JPH::JobSystemWithBarrier` adapter over `core::jobs`), `jolt_layers.{h,cpp}`
+Jolt), `jolt_temp_allocator.h` (a step's scratch block, with the heap behind it when a step does not fit),
+`jolt_job_system.{h,cpp}` (`JPH::JobSystemWithBarrier` adapter over `core::jobs`), `jolt_layers.{h,cpp}`
 (object and broad-phase layer tables, query filters), `jolt_conversions.h`, `body_record.h` (the row table),
 `shape_builder.{h,cpp}` and `shape_cache.{h,cpp}` (collider gathering, compound shapes, shared Jolt shapes),
 `contact_collector.{h,cpp}` (the `ContactListener` and `BodyActivationListener`), `warn_limiter.h` (repeated
@@ -42,7 +43,7 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
 
 ## How it works
 
-- **Jolt stays inside.** `physics_world` owns a `JPH::PhysicsSystem`, a `TempAllocatorImpl`, the layer
+- **Jolt stays inside.** `physics_world` owns a `JPH::PhysicsSystem`, a `jolt_temp_allocator`, the layer
   tables and the job adapter through a pimpl `state`. Every public call translates entities to
   `JPH::BodyID`s through the row table (`body_record`, indexed by body index, grown in 1024-row blocks):
   `rowOfEntity` knows every entity the world tracks (live rows and the pending markers) and
@@ -206,6 +207,16 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   `destroy_body`; a plain body never marks the lists. `validate()` compares the lists with the rows unless
   they wait for a rebuild, and `tests/physics/test_component_sync.cpp` changes one kind of row at a time,
   so a site that forgets the call fails there. Both lists are reserved with the rows (P15).
+- **Scratch memory of a step (code sweep F418).** `PhysicsSystem::Update` and the characters take their
+  scratch memory from `jolt_temp_allocator`: one block of `tempAllocatorBytes`, used as a stack. Jolt's own
+  `TempAllocatorImpl` ends the process when its block is full, and what a step needs is not known from the
+  setting alone: the contact constraint buffer by itself is `maxContactConstraints` x 864 bytes (7 MB at
+  8192), and the rest grows with the bodies that are awake. So a request that does not fit comes from the
+  heap, through the hooks of `jolt_memory`. That breaks P15 for that step, on purpose and out loud:
+  `report_scratch_overflow` adds the requests to `physics_stats::tempAllocatorOverflows` after the step and
+  logs a WARN with the block size and the most scratch memory in use so far (the first eight steps, then
+  every 1024th). A step that fits allocates nothing, as before. The job pool's limit (`maxJobs`) is the
+  other half of F418 and is not changed here.
 - **The contact budget (code sweep F063).** `maxContactEventsPerStep` limits what one step reports and sizes
   the buffers of a step once: each slot's records, the merged records and the events. What is remembered
   across steps is sized by `maxBodyPairs` (`pairTableCapacity`, the one place that sets it): the pair table

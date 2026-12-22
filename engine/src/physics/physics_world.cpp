@@ -67,7 +67,7 @@ physics_world::state::state(const physics_settings &requested, core::jobs::job_s
     gravity = settings.gravity;
 
     jobSystem.init(settings.maxJobs, settings.maxBarriers, *jobs);
-    tempAllocator = std::make_unique<JPH::TempAllocatorImpl>(settings.tempAllocatorBytes);
+    tempAllocator = std::make_unique<jolt_temp_allocator>(settings.tempAllocatorBytes);
     layerTables = std::make_unique<jolt::layer_tables>(settings.layers);
     physicsSystem = std::make_unique<JPH::PhysicsSystem>();
     physicsSystem->Init(

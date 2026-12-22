@@ -773,4 +773,47 @@ TEST_SUITE("physics/physics_world") {
         fixture.run_step();
         CHECK(fixture.physics.body_count() == 1);
     }
+
+    TEST_CASE("regression - code sweep F418 a step that outgrows the temp allocator warns and goes on") {
+        for_each_job_mode([](core::jobs::job_system &jobs) {
+            testing::log_capture logs = {};
+            physics::physics_settings settings = test_settings();
+            // The smallest block validate() accepts; the contact constraints of one step alone need more.
+            settings.tempAllocatorBytes = 1 * MIB;
+            REQUIRE(settings.validate().has_value());
+            physics_fixture fixture(jobs, settings);
+            (void)fixture.spawn_ground();
+            const ecs::entity box = fixture.spawn_box(math::vec3(0.0f, 2.0f, 0.0f));
+            const ecs::entity character = fixture.spawn_character(math::vec3(3.0f, 0.0f, 0.0f));
+            fixture.run_steps(120);
+
+            // The steps ran: the box fell onto the ground and the character stands on it.
+            CHECK(fixture.position_of(box).y == doctest::Approx(0.5f).epsilon(0.05));
+            CHECK(fixture.physics.has_body(character));
+            const physics::physics_stats stats = fixture.physics.stats();
+            CHECK(stats.tempAllocatorOverflows >= 120);
+            CHECK(stats.updateErrors == 0);
+            // Said, but not once a step: the first eight steps that overflow, then every 1024th.
+            CHECK(warnings_with(logs, "tempAllocatorBytes") == 8);
+            CHECK(logs.count(core::log_level::ERR) == 0);
+            CONJURE_CHECK_OK(fixture.physics.validate());
+        });
+    }
+
+    TEST_CASE("regression - code sweep F418 a step that fits the temp allocator takes nothing from the heap") {
+        for_each_job_mode([](core::jobs::job_system &jobs) {
+            testing::log_capture logs = {};
+            physics_fixture fixture(jobs);
+            (void)fixture.spawn_ground();
+            for (u32 index = 0; index < 50; ++index) {
+                const f32 x = static_cast<f32>(index % 10) * 1.5f;
+                const f32 z = static_cast<f32>(index / 10) * 1.5f;
+                (void)fixture.spawn_box(math::vec3(x, 2.0f, z));
+            }
+            (void)fixture.spawn_character(math::vec3(-3.0f, 0.0f, 0.0f));
+            fixture.run_steps(60);
+            CHECK(fixture.physics.stats().tempAllocatorOverflows == 0);
+            CHECK(warnings_with(logs, "tempAllocatorBytes") == 0);
+        });
+    }
 }

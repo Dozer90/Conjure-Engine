@@ -59,6 +59,7 @@ conjure_add_module(physics
         jolt_memory.h
         jolt_runtime.cpp
         jolt_runtime.h
+        jolt_temp_allocator.h
         log_category.cpp
         physics_debug_draw.cpp
         physics_error.cpp

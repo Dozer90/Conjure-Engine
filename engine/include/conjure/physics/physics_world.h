@@ -56,6 +56,9 @@ namespace conjure::physics {
         u32 droppedCommands = 0;
         u32 shapeCacheEntries = 0;
         u32 updateErrors = 0;                 // cumulative EPhysicsUpdateError != None
+        // cumulative: scratch requests of a step that did not fit physics_settings::tempAllocatorBytes and
+        // came from the heap. Above zero, the setting is too small for the scene: raise it.
+        u32 tempAllocatorOverflows = 0;
         u64 stepMicroseconds = 0;
         u64 pushMicroseconds = 0;
         u64 pullMicroseconds = 0;

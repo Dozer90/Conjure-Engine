@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace conjure::physics {
@@ -179,6 +180,7 @@ void physics_world::step(f32 fixedDeltaTime) {
             );
         }
     }
+    s.report_scratch_overflow();
     s.stats.stepMicroseconds = microseconds_since(start);
 }
 
@@ -416,6 +418,27 @@ void physics_world::state::push_changed_components(ecs::command_buffer &deferred
             visitCharacter(entities[index], column[index]);
         }
     });
+}
+
+void physics_world::state::report_scratch_overflow() {
+    const u64 requests = tempAllocator->heap_requests();
+    if (requests == scratchHeapRequestsSeen) {
+        return;
+    }
+    const u64 added = requests - scratchHeapRequestsSeen;
+    scratchHeapRequestsSeen = requests;
+    const u64 total = static_cast<u64>(stats.tempAllocatorOverflows) + added;
+    stats.tempAllocatorOverflows = static_cast<u32>(std::min<u64>(total, std::numeric_limits<u32>::max()));
+    if (scratchWarnings.should_log()) {
+        CONJURE_LOG_WARN(
+          LOG_PHYSICS,
+          "a step needed more scratch memory than tempAllocatorBytes ({} bytes): {} request(s) came from the "
+          "heap; the most in use at once so far is {} bytes. Raise physics_settings::tempAllocatorBytes",
+          tempAllocator->block_bytes(),
+          added,
+          tempAllocator->peak_bytes()
+        );
+    }
 }
 
 void physics_world::state::push_hierarchy_rows(f32 fixedDeltaTime) {
