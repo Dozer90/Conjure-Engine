@@ -642,6 +642,13 @@ adds `.scene.json` for you.
 
 Scenes can only be saved while editing: stop the game first.
 
+A scene file can hold a rotation Conjure cannot use, all zeros or a value that is not a number, for example after it was
+edited by hand or by another tool. Conjure opens the object unrotated and the Console warns, naming the scene, the
+object and the rotation it had: `... has an invalid rotation (0, 0, 0, 0) and is now unrotated. Save to keep the fix.`
+It names up to ten objects; one more warning counts the rest. The file stays as it was, and the scene does not count as
+changed, until you save: press Ctrl+S, and the scene then opens without the warning. A prefab with such a rotation is
+fixed the same way when Conjure imports its file.
+
 ### Unsaved changes
 
 The dot after the scene's name in the menu bar means the scene has changes you have not saved.

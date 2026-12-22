@@ -161,6 +161,17 @@ It fails with `INVALID_ENTITY` for a dead parent and `HIERARCHY_TOO_DEEP` beyond
 touched entity changes archetype at most once. With `keepWorld` the local transform is rewritten so the world
 pose does not jump. Passing `NULL_ENTITY` makes the entity a root at `index` among the roots.
 
+`set_root_order(ordered)` puts the listed roots, in that order, into the positions they occupy together; roots it does
+not list keep their relative order. It checks the whole list before it moves anything: an entry that is not a root, then
+an entry listed twice, each `INVALID_ENTITY` naming the entity, and a list with both faults reports the entry that is
+not a root. The duplicate check compares neighbours among the sorted positions, so a long list costs one sort rather
+than a search per entry.
+
+A loaded scene's roots follow the order of the file's header. Each guid the header lists takes the first unused root
+with that guid in archive order, found through an index of the roots' guids, so a guid the header repeats (as a load
+that regenerated colliding guids can need) takes the next root with it. A guid with no root left is skipped with a WARN,
+and the roots the header does not list follow in archive order with a WARN.
+
 `destroy(entity)` queues the entity for `scene.destroy_pending` at FRAME_END; `destroy_now` destroys it and its
 subtree immediately, without recursion, through the ECS deferred buffer. `clear()` empties the whole world and
 keeps the settings and name.

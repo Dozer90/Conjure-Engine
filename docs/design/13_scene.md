@@ -28,7 +28,7 @@ the asset pipeline. It owns exactly one per-frame hot path, `scene.propagate_tra
 | S5 | **Transform companions are a unit.** Every entity with `local_transform` also has `world_transform`, `render_world_transform` and `transform_state`; `scene` adds them together, and an observer repairs raw adds. An ancestor without `local_transform` contributes identity (its children are positioned in world space). | One rule, no "optional world transform" branches in the hot pass. |
 | S6 | **Cascaded destroy is observer-driven through the ECS deferred buffer; the scene never recurses.** `observe_destroyed` enqueues `destroy_entity(child)` per child; the ECS drains until empty. `scene::destroy()` queues for `scene.destroy_pending` (FRAME_END); `scene::destroy_now()` is the editor/test path. | Binding per `ARCHITECTURE.md` 4.4 and `01_ecs.md` D9; depth is bounded by the drain loop, not the C++ stack. |
 | S7 | **All hierarchy mutation goes through `scene` (`set_parent`, `create_entity`, instantiate, destroy).** Raw `world.add/remove<parent>` is tolerated: observers queue a repair that `scene.apply_hierarchy_changes` (TRANSFORM, EXCLUSIVE, before propagation) applies in the same frame with one WARN per frame. Amended 2026-12-16: a script's raw add, remove or set of `parent` goes through the bindings' component interposers (beside the query-end interposer) and logs one WARN per frame worded for C#; an add or a remove is marked before it is forwarded, so its repair does not log the C++ WARN as well. A raw `set` changes the link without the repair; that is left for later (#283). | Scripts can reach the raw ECS (`03_scripting.md`); a stale tree may never be the result. |
-| S8 | **Scene and prefab files are JSON: a small header plus `ecs::write_archive_json` output.** Entities are written in hierarchy order (roots by root order, children by sibling order) and each entity's component keys in name order (`01_ecs.md` D14; code sweep 2026-11-12, F606); unknown components round-trip verbatim (`unresolved_components`) in the same order. Save -> load -> save is byte-identical. | One archive pipeline (`01_ecs.md` D10); diffable files that do not depend on the registration order of the build that saved them; plugin data survives. |
+| S8 | **Scene and prefab files are JSON: a small header plus `ecs::write_archive_json` output.** Entities are written in hierarchy order (roots by root order, children by sibling order) and each entity's component keys in name order (`01_ecs.md` D14; code sweep 2026-11-12, F606); unknown components round-trip verbatim (`unresolved_components`) in the same order. Save -> load -> save is byte-identical unless the load repaired a rotation (2.3). | One archive pipeline (`01_ecs.md` D10); diffable files that do not depend on the registration order of the build that saved them; plugin data survives. |
 | S9 | **Prefab instances are fully materialised.** The instance root carries `prefab_instance { asset_ref<prefab_asset> }`, every entity of the instance carries `prefab_link { uuid assetGuid }`. Nested prefabs are baked into the outer prefab's archive with their markers. Overrides are computed by `prefab::diff`, not stored. | Scenes load without resolving prefabs; no override-record format in v1; `apply`/`revert`/`unpack` are simple archive operations. |
 | S10 | **`scene_snapshot` is an in-memory `entity_archive` plus roots order, settings and structure version.** No file form. | Play/stop needs 10k entities captured and restored under 50 ms; `ops.copy` on typed bytes is a memcpy per column. |
 | S11 | **Asset residency belongs to `scene_manager`.** A scene asset's slot holds its dependency handles (`05_assets.md` D9); the manager holds the scene handle in an `asset_load_batch`, gates deferred loads on `is_complete()`, binds slots after instantiation (R25) and calls `collect()` after unload. | Nothing in a component owns an asset (`asset_ref` is non-owning, `05_assets.md` D2). |
@@ -99,6 +99,13 @@ namespace conjure::scene {
     template <u8 Depth> struct depth_tag {};   // component_name<depth_tag<D>>::VALUE = "conjure.scene.depth_DD"
 }
 ```
+
+A rotation is usable when every component is finite and its length is above 1e-6 (the squared length, above 1e-12, is
+computed in double, so a finite component cannot overflow it). `scene::storable_rotation(const math::quat &) ->
+std::optional<math::quat>` returns a rotation whose squared length is within `ROTATION_UNIT_TOLERANCE` (2e-3) of 1 with
+its exact components, normalises any other usable rotation, and returns nothing for one that is not usable. Script
+writes store what it returns (`15_bindings.md`); a rotation read from a file is only checked for being usable (2.3)
+(amended 2026-12-23, #105, code sweep F591).
 
 `register_components(component_registry &)` registers every type above in a fixed order (so ids agree in
 every world of a process) and records the resolved ids in a `scene_component_ids` struct
@@ -178,11 +185,35 @@ id order) loads unchanged and is reordered once, by its next save. `version` is 
 -> `UNSUPPORTED_VERSION`; wrong `format` -> `BAD_FORMAT`). A guid in `roots` absent from the archive is skipped with
 WARN; a root entry missing from `roots` is appended in archive order with WARN.
 
+A rotation in a file that is not usable (2.1) is repaired as the file is parsed (amended 2026-12-23, #105, code sweep
+F591). After the structural checks, `parse_document` and `parse_prefab` write identity over each such `local_transform`
+rotation, in place in the parsed archive while the parser still owns it (`entity_archive::mutable_component_bytes`,
+plain data only) and before the archive is shared. Only those 16 bytes change: position, scale and a finite rotation
+that is not of unit length stay exactly as written, and a script's fields and the unknown components are not touched.
+Each repair is a WARN naming the document, the entity's name and guid and the rotation it had, and saying that a save
+keeps the fix; after ten, one WARN counts the rest, so a damaged file cannot flood the console. The parser knows the
+document's name, not its path. Parsing writes nothing to disk and leaves the scene clean; the next save writes identity,
+and the file then loads quietly. An import parses the same way, so its warnings come with the import and the payload it
+caches is already repaired; a payload cooked before this rule is repaired in memory at every load until it is imported
+again.
+
+Roots are matched to the header by guid (amended 2026-12-23, #114, code sweep F597). `load_scene` links the archive's
+root entries by guid in archive order, a map from each guid to its first unused root and a chain to the next, so a
+header entry takes its root in one lookup instead of a scan of every root, and a guid the header repeats takes the next
+root with that guid, as a load that regenerated colliding guids can need. A header guid with no root left is skipped
+with WARN, and roots the header does not list follow in archive order with WARN, as before. A parsed archive of 2,000
+roots listed in reverse loads and clears in 13 ms instead of 148 ms (Debug). `scene::set_root_order` checks the whole
+list before it moves a root: every entry must be a root, then two equal neighbours among the sorted positions mean an
+entry listed twice, found in one pass instead of a search per entry; both are `INVALID_ENTITY` naming the entity. A list
+with both faults reports the entry that is not a root, and of several repeated entities the one at the first repeated
+position in root order.
+
 ### 2.4 Prefab file format (`.prefab.json`, asset type `conjure.scene.prefab`)
 
 Same shape with `"format": "conjure.prefab"`, no `settings`, no `roots`; entry 0 is the root and must be the
 only entry without `parent` (`PREFAB_MULTIPLE_ROOTS`). Entities keep their `guid` (the prefab-local guid that
 instances record in `prefab_link`). A nested instance is an entity with `prefab_instance` plus its baked subtree.
+A prefab's rotations are repaired as a scene's are (2.3; amended 2026-12-23, #105, code sweep F591).
 Payloads: `prefab_asset { std::shared_ptr<const ecs::entity_archive> archive; std::string name; core::uuid
 rootGuid; std::vector<assets::asset_id> dependencies; }` (sorted, from the blob header) and `scene_asset =
 scene_document { std::string name; core::json::document settings; std::vector<core::uuid> roots;
@@ -934,6 +965,7 @@ JSON as the payload with unknown components kept, warn per unresolved component 
 | Scene header wrong / newer | `BAD_FORMAT` / `UNSUPPORTED_VERSION` before any entity exists |
 | `layer` index of 32 or more on an entity (a raw write such as the editor's `component.set`) or in an archive (a file or prefab) | a capture (`capture`, `capture_subtree`, `save_scene`) refuses it first with `BAD_FORMAT` naming the entity, so no snapshot, undo payload, duplicate or file carries it; instantiation refuses an archive entry with `BAD_FORMAT` naming the entry before any entity exists, and a REPLACE load and `prefab::revert` check it before they remove the current content; `restore` of a snapshot that carries one anyway (built by hand) has cleared the scene first and leaves it empty (3.14 contract) (S15) |
 | Unknown component name in a file | preserved via `unresolved_components`; one WARN per load with the count (ECS logs INFO per name) |
+| Unusable `local_transform` rotation in a scene or prefab file (non-finite, or a length of 1e-6 or less) | replaced with identity at parse, one WARN per entity for ten, then one WARN with the count; the next save keeps the fix (2.3; amended 2026-12-23, #105, code sweep F591) |
 | Malformed component JSON | ECS `SERIALIZATION_FAILED` with path; load fails whole, nothing created |
 | `asset_ref` uuid unknown to the manager | slot bound anyway (binding never fails, `05_assets.md` 3.2); load reports FAILED later and `get()` returns null |
 | Deferred load whose scene asset FAILED / `request_unload` of an unknown id | request dropped, ERROR log, `on_load_failed` / ignored, DEBUG log |

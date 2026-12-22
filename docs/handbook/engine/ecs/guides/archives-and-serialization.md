@@ -89,9 +89,16 @@ references as they are. `ENTITY_NOT_ALIVE` when a member is dead; `STRUCTURE_LOC
 |---|---|
 | `entity_count()`, `entries()` | the `archive_entry{mask, components}` list in capture order |
 | `component_bytes(entryIndex, componentId)` | the object image of one component (empty for a tag or when absent) |
+| `mutable_component_bytes(entryIndex, componentId)` | writable bytes of one plain-data component, for a repair in place by the archive's only owner before it shares the archive; empty for a tag, an absent component and a component with copy or destruction functions, which a byte write would bypass |
 | `registry()` | the registry the ids belong to |
 | `validate()` | `ARCHIVE_CORRUPT` when an id is unknown, a payload has the wrong size or a local index points outside the archive |
 | `push_entry(entry)` | appends an entry whose payloads are moved in (loaders and tests) |
+
+An archive is shared read-only once it is handed out as `std::shared_ptr<const entity_archive>`. Until then its one
+owner may repair plain data in place through `mutable_component_bytes`: the scene parser writes identity over a
+`scene::local_transform` rotation it cannot use before it shares the archive it parsed, and changes nothing else. A
+component whose copies and destruction run through its own functions, such as a script's fields, gets an empty span, so
+those functions stay in charge of its bytes.
 
 > [!IMPORTANT]
 > Only `entity` fields that reflection can see are rewired. A component that hides references in a type the
@@ -212,7 +219,7 @@ set; fewer than `SMALL_CAPACITY_WARNING` (8) rows per chunk logs a `WARN` becaus
 |---|---|
 | `static result<entity_archive> entity_archive::capture(const world &, span<const entity>, archive_options = {})` | copy out |
 | `struct archive_options { bool keepExternalReferences = false; }` | capture options |
-| `u32 entity_count()` / `span<const archive_entry> entries()` / `span<const byte> component_bytes(u32, component_id)` / `result<void> validate()` / `void push_entry(archive_entry)` | archive contents |
+| `u32 entity_count()` / `span<const archive_entry> entries()` / `span<const byte> component_bytes(u32, component_id)` / `span<byte> mutable_component_bytes(u32, component_id)` / `result<void> validate()` / `void push_entry(archive_entry)` | archive contents |
 | `struct archive_entry { component_mask mask; vector<archive_component> components; }`; `struct archive_component { component_id id; vector<byte> bytes; }` | the entries |
 | `result<entity> world::instantiate(shared_ptr<const entity_archive>, command_buffer * = nullptr)` | one copy |
 | `result<void> world::instantiate_batch(shared_ptr<const entity_archive>, span<entity> outRoots, command_buffer * = nullptr)` | many copies |

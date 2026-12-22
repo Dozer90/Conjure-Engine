@@ -88,9 +88,9 @@ A `.scene.json` file is a small header plus the ECS archive of every entity in h
 depth tags linked, the roots ordered as the header lists them, and every `asset_ref` field bound through the
 asset manager (the bind pass). `load_scene_file` does all three. An entity's component keys are written in name
 order (the byte order of the names), not in the order the components were registered, so a file does not depend
-on the build that saved it; loading accepts any order. Save, load, save again is byte-identical; components the
-registry does not know survive untouched in `unresolved_components` and are written in the same name order. A
-save refuses a scene whose
+on the build that saved it; loading accepts any order. Save, load, save again is byte-identical, unless the load
+repaired a rotation (below); components the registry does not know survive untouched in `unresolved_components` and are
+written in the same name order. A save refuses a scene whose
 entity carries a `layer` index of 32 or more (`BAD_FORMAT` naming the entity, nothing written), because loading
 would refuse the file.
 
@@ -100,6 +100,15 @@ a vector, quaternion, matrix or transform. A load reads each back as it was writ
 save and a load, and a `null` float reads as NaN. Any other string in a float field fails the load with
 `SERIALIZATION_FAILED`. The fields of a script component are spelled the same way, but a script field that holds any
 other string keeps its class default, with a warning naming the field.
+
+A rotation the engine cannot use, one with a non-finite component or a length of 1e-6 or less, is repaired as the file
+is parsed: `parse_document` and `parse_prefab` write identity over that rotation, and only over its 16 bytes, before
+they share the parsed archive. Position, scale and a finite rotation that is not of unit length load exactly as written,
+and a script's fields are not touched. Each repair is a WARN naming the document, the entity's name and guid and the
+rotation it had, and saying that a save keeps the fix; after ten, one WARN counts the rest, so a damaged file cannot
+flood the console. Parsing writes nothing to disk and does not mark the scene changed. The next save writes identity,
+and the file then loads without a warning. A scene or prefab cooked before this rule is repaired again at every load
+until it is imported again.
 
 Errors: `BAD_FORMAT` (wrong format name, missing archive, malformed roots or settings, or a `layer` index of 32 or
 more, naming the entry), `UNSUPPORTED_VERSION`, `DUPLICATE_GUID` with `guid_policy::KEEP`, `HIERARCHY_CYCLE`,
@@ -153,6 +162,10 @@ refuses an entity whose `layer` index is 32 or more with `BAD_FORMAT` naming the
 the result would fail. In the editor, Entity > Create prefab... makes a prefab from the primary selection and keeps
 that entity as its first instance (`prefab.create`,
 [The workspace UI](../../../editor/editor/guides/workspace-ui.md#the-default-layout-and-the-menus)).
+
+A prefab's rotations are repaired as it is parsed, as a scene file's are ([Scene files](#scene-files)). The asset
+database parses a prefab when it imports it, so the warnings come with the import, the cached payload is already
+repaired and later loads are quiet; the import does not change the prefab file.
 
 Instances are fully materialised: `prefab::instantiate(scene, asset, options)` creates real entities with fresh
 guids, puts `prefab_instance {asset_ref<prefab_asset>}` on the root and `prefab_link {assetGuid}` on every
