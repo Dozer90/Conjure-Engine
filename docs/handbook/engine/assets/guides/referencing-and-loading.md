@@ -155,9 +155,10 @@ void tick(asset_manager &manager, u64 frameIndex) {
 ```
 
 > [!WARNING]
-> Every call that changes the manager (`bind`, `load`, `reload`, `collect`, `update`, `subscribe`,...) is
-> main-thread only. Safe from any thread: `asset_ref` copy, `get()`, `state()`, `version()` and `asset_handle`
-> copy, move and destroy.
+> Every call that changes the manager (`bind`, `load`, `reload`, `collect`, `update`, `subscribe`,...) is main-thread
+> only. Safe from any thread: `asset_ref` copy, `get()`, `state()`, `version()` and `asset_handle` copy, move and
+> destroy. A loader's `finalise()` runs on the main thread inside `update()` or `load_blocking()` and must not call
+> `reload()`, `cancel_load()` or `load_blocking()`: each can change the list of stages the manager is finalising.
 
 ### The type registry
 
@@ -205,7 +206,7 @@ UNLOADED --load()--> QUEUED --dispatch--> LOADING --completion--> FINALISING --f
                                                                         |                     |
                                                                       error                 reload()
                                                                         v                     v
-                                                                     FAILED <--error-- RELOADING --ok--> LOADED
+                                                                     FAILED            RELOADING --ok or error--> LOADED
 ```
 
 | From | Call | To |
@@ -215,16 +216,23 @@ UNLOADED --load()--> QUEUED --dispatch--> LOADING --completion--> FINALISING --f
 | `LOADED`, `FAILED` | `load(id)` | nothing changes; you still get a handle |
 | `FAILED` | `retry_failed(id)` | `QUEUED`, under the type the source names now (see [Changing an asset's type](#changing-an-assets-type) for the one exception) |
 | `LOADED` | `reload(id)` | `RELOADING`; the old payload stays published until the new one is ready |
+| `QUEUED`, not started yet | `reload(id)` | nothing changes: the load reads the newest data when it starts |
+| `FINALISING` (decoded, not yet finalised) | `reload(id)` | `QUEUED`; the decoded data is dropped and read again (a reload waiting to finalise stays `RELOADING`) |
+| `LOADING`, or `RELOADING` while its job runs, the type already known | `reload(id)` | nothing changes yet; when that attempt ends, published or failed, the asset is read once more, however many times `reload()` was called meanwhile |
+| `UNLOADED`, `FAILED` | `reload(id)`, the type unchanged | nothing changes; `load()` or `retry_failed()` it |
 | any state | `reload(id)` after the importer changed the type | a published payload is withdrawn (event `UNLOADED`); `QUEUED` under the new type once a running job ends, or still `UNLOADED` if it was; a provisional bind keeps its type ([Changing an asset's type](#changing-an-assets-type)) |
-| `RELOADING` | failure | back to `LOADED` with the old payload; event `RELOAD_FAILED` |
+| `RELOADING` | failure | back to `LOADED` with the old payload, or `RELOADING` again at once when `reload()` was called during the attempt; event `RELOAD_FAILED` |
 | `LOADED`, zero handles, not pinned | `collect()` | `UNLOADED`; event `UNLOADED` |
 | `QUEUED`, or `FINALISING` waiting for its dependencies, with no handle | `cancel_load(id)` | `UNLOADED` at once; no event |
 | `LOADING`, with no handle | `cancel_load(id)` | stays `LOADING` until the manager drains the job, which then ends `UNLOADED` with its result dropped |
 
-`LOADED` and `FAILED` are **terminal** (`is_terminal()`). A dependent is finalised only once every dependency it
-lists is terminal, and dependencies are loaded for you: loading a model loads its materials and textures, in
-that order, and the model's slot holds handles to them until it is unloaded. A failed dependency does not fail
-the dependent; the dependent reads the type's fallback through its ref and a WARN is logged once.
+`LOADED` and `FAILED` are **terminal** (`is_terminal()`). A dependent is finalised only once every dependency it lists
+is terminal, and dependencies are loaded for you: loading a model loads its materials and textures, in that order, and
+the model's slot holds handles to them until it is unloaded. A failed dependency does not fail the dependent; the
+dependent reads the type's fallback through its ref and a WARN is logged once. Assets that depend on each other in a
+cycle each fail once with `CYCLIC_DEPENDENCY`. Only the dependencies in the newest data count: an asset that read an
+older version before `reload()` was called is read again first, so a cycle that the newer data no longer has fails
+nothing.
 
 ### Changing an asset's type
 
@@ -249,8 +257,12 @@ the type behind the uuid changes.
   names `T`. A blob of another type fails with `TYPE_MISMATCH`, and `load()`, `reload()` and `retry_failed()` do not
   re-type the slot.
 
-A re-import that keeps the type is an ordinary reload: a loaded asset gets `RELOADING`, its old payload stays
-published until the new one is ready, and a failure keeps it.
+A re-import that keeps the type is an ordinary reload: a loaded asset gets `RELOADING`, its old payload stays published
+until the new one is ready, and a failure keeps it. A change made while the asset is still loading is not lost either
+once the asset's type is known, whatever stage the load is in (the table above): `reload()` during a job is remembered,
+any number of calls during one job cost one more read, and that read starts as soon as the attempt ends, also when the
+attempt failed. So after several quick edits the asset ends on the last one, or, if that version fails to load, keeps
+the last payload that loaded.
 
 ### Loading several assets
 
@@ -291,11 +303,14 @@ payload published, so a complete batch stays complete (and `loaded_count()` coun
 
 ### Loading now
 
-`load_blocking(id)` runs the whole pipeline inline on the main thread, dependencies first, and returns the
-`LOADED` handle or the error (the slot is then `FAILED`). It waits up to `blockingTimeout` for a job that already
-owns the slot (or one of its dependencies) and fails with `TIMEOUT` otherwise; the slot then stays in the normal
-pipeline, which finishes it on a later `update()`. Inside a frame it is allowed but logs one WARN per frame: it
-is a hitch, not a hazard. Outside a frame it logs nothing.
+`load_blocking(id)` runs the whole pipeline inline on the main thread, dependencies first, and returns the `LOADED`
+handle or the error (the slot is then `FAILED`, or still `LOADED` with its old payload when a reload failed). It waits
+up to `blockingTimeout` for a job that already owns the slot (or one of its dependencies) and fails with `TIMEOUT`
+otherwise; the slot then stays in the normal pipeline, which finishes it on a later `update()`. Inside a frame it is
+allowed but logs one WARN per frame: it is a hitch, not a hazard. Outside a frame it logs nothing. When `reload()` was
+called for the asset, or for one of its dependencies, while it loaded, `load_blocking` reads it again inline before it
+returns, within the same `blockingTimeout`, so a handle it returns has the newest data. If that second read fails, it
+returns the error, and a payload that was already published stays. Other queued work is left to `update()`.
 
 The second argument, a `blocking_load_warning`, says in whose words that WARN is written:
 
@@ -369,6 +384,11 @@ class asset_watch {
 | `RELOAD_FAILED` | a reload failed; the old payload is still published; `event.error` set |
 | `FAILED` | a load ended FAILED; `event.error` set |
 | `UNLOADED` | `collect()` dropped the payload, or a change of type withdrew it (`event.type` is the old type); fires on the following `update()` |
+
+An event reports how one attempt ended, not the asset's state now. When `reload()` was called during that attempt, the
+next read is queued before the event arrives: `LOADED`, `RELOADED` and `RELOAD_FAILED` can come with the asset
+`RELOADING`, and `FAILED` with it `QUEUED` or `LOADING`. If `load_blocking()` finished that read, the asset can already
+be `LOADED` or `FAILED` again. Ask `state_of(id)` for the state now.
 
 ### Unloading and shutdown
 
