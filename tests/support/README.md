@@ -11,6 +11,10 @@ entry point that reads the `--conjure-*` arguments, keeps the console quiet and 
 `allocation_scope`. A `LINK_ENGINE_SHARED` executable gets `test_main.cpp` only and keeps the C runtime's allocation
 functions, so those two count nothing there.
 
+The runner returns 3 if an explicit `--test-case` or `-tc` filter matches nothing. This catches a truncated
+CTest name. Listing and counting still allow an empty result, as does a shard whose range starts after the
+matching cases. Diagnostics go to stderr so XML reports stay readable.
+
 ## Helpers
 
 | Header | Library | What it gives a test |

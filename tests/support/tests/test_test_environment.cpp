@@ -210,6 +210,25 @@ TEST_SUITE("testing/test_environment") {
         CHECK(run.exitCode == 3);
     }
 
+    TEST_CASE("test_main - an explicit case filter that matches nothing fails the run") {
+        const process_result run = run_support_child({"--test-case=missing case", "--reporters=xml"});
+        CHECK(run.exitCode == 3);
+        CHECK(output_contains(run.standardError, "no test cases matched"));
+        CHECK(output_contains(run.standardError, "missing case"));
+        CHECK(run.standardOutput.starts_with("<?xml"));
+        CHECK_FALSE(output_contains(run.standardOutput, "no test cases matched"));
+
+        const process_result prefixed = run_support_child({"-dt-tc=missing*", "--conjure-isolated"});
+        CHECK(prefixed.exitCode == 3);
+        CHECK(output_contains(prefixed.standardError, "no test cases matched"));
+    }
+
+    TEST_CASE("test_main - an empty case listing or an empty shard is valid") {
+        CHECK(run_support_child({"--list-test-cases", "-tc=missing*"}).exitCode == 0);
+        CHECK(run_support_child({"--dt-count", "--dt-test-case=missing*"}).exitCode == 0);
+        CHECK(run_support_child({"-tc=support_child - passes", "--first=2"}).exitCode == 0);
+    }
+
     TEST_CASE("test_main - listing test cases prints nothing but the list") {
         const process_result plain = run_support_child({"--list-test-cases"});
         CHECK(plain.exitCode == 0);

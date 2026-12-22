@@ -66,6 +66,9 @@ namespace {
     /*=======================================================================*/
     // Listener: dumps the captured log when a case fails
 
+    // Only a real run calls test_run_end. A discovery query with an empty result is legitimate.
+    bool sNoMatchingCases = false;
+
     class conjure_listener final : public doctest::IReporter {
         public:
             explicit conjure_listener(const doctest::ContextOptions &) {}
@@ -74,7 +77,10 @@ namespace {
         public:
             void report_query(const doctest::QueryData &) override {}
             void test_run_start() override {}
-            void test_run_end(const doctest::TestRunStats &) override {}
+            void test_run_end(const doctest::TestRunStats &stats) override {
+                // doctest counts matched cases before applying the first/last range of a shard.
+                sNoMatchingCases = stats.numTestCasesPassingFilters == 0;
+            }
 
             void test_case_start(const doctest::TestCaseData &) override {
                 // Re-register the ring in case a test cleared the sink list, then start clean.
@@ -162,6 +168,19 @@ namespace {
         return std::filesystem::is_directory(candidate, ignored) ? candidate : std::filesystem::path();
     }
 
+    bool is_case_filter(std::string_view argument) {
+        if (!argument.starts_with('-')) {
+            return false;
+        }
+        while (argument.starts_with('-')) {
+            argument.remove_prefix(1);
+        }
+        if (argument.starts_with("dt-")) {
+            argument.remove_prefix(3);
+        }
+        return argument.starts_with("test-case=") || argument.starts_with("tc=");
+    }
+
     bool is_listing_argument(std::string_view argument) {
         // doctest's query modes print machine-readable lists; nothing at all is printed then, not
         // even the banner on stderr. doctest accepts every option with or without its "dt-" prefix
@@ -198,6 +217,7 @@ namespace {
     struct parsed_arguments {
         test_environment environment = {};
         std::vector<char *> doctestArguments = {};
+        const char *caseFilter = nullptr;
         bool listing = false;
         bool valid = true;
     };
@@ -294,6 +314,9 @@ namespace {
             if (is_listing_argument(argument)) {
                 parsed.listing = true;
             }
+            if (is_case_filter(argument)) {
+                parsed.caseFilter = argv[index];
+            }
             parsed.doctestArguments.push_back(argv[index]);
         }
         return parsed;
@@ -334,5 +357,9 @@ int main(int argc, char **argv) {
     const int result = context.run();
 
     core::log::flush();
+    if (parsed.caseFilter != nullptr && sNoMatchingCases) {
+        std::fprintf(stderr, "%s: no test cases matched %s\n", CONJURE_TEST_EXECUTABLE_NAME, parsed.caseFilter);
+        return 3;
+    }
     return result;
 }

@@ -83,6 +83,25 @@ def literal_newlines_kept(checker, root: pathlib.Path) -> None:
     assert "line two" not in checker.strip_comments(text)
 
 
+def adjacent_case_names(checker, root: pathlib.Path) -> None:
+    write(root, "tests/foo/test_names.cpp",
+          'TEST_CASE("thing - protects the tail "\n'
+          '          "against ;") {}\n'
+          'TEST_CASE_FIXTURE(fixture, "fixture - name " /* gap */ "[open") {}\n'
+          'TEST_CASE_TEMPLATE("type" " - split [tag" "]", T, int) {}\n'
+          'WRAPPED_CASE("wrapper - escaped \\"quote\\" " R"tag(raw; [tag])tag") {}\n'
+          'TEST_CASE("good - name" * doctest::description("unrelated ; [")) {}\n'
+          'TEST_CASE("ok - name " // "ignored ;"\n'
+          '          "continued") {}\n')
+    result = run(checker, root)
+    errors = result.of_rule("test-case-name")
+    assert [line.split(":")[1] for line in errors] == ["1", "3", "5"], result.findings
+    assert "thing - protects the tail against ;" in errors[0], errors
+    assert "fixture - name [open" in errors[1], errors
+    assert "raw; [tag]" in errors[2], errors
+    assert result.code == 1, result.code
+
+
 def enum_after_digit_separator(checker, root: pathlib.Path) -> None:
     write(root, "engine/src/foo/bar.cpp", "int value = 1'000;\nenum class late { TRUE };\n")
     result = run(checker, root, "engine/src/foo/bar.cpp")
@@ -1016,6 +1035,7 @@ CASES = [
     ("strip_comments - a digit separator does not start a character literal", digit_separator_is_code),
     ("strip_comments - a raw string holding a quote keeps the code after it", raw_string_keeps_later_code),
     ("strip_comments - newlines inside literals are kept", literal_newlines_kept),
+    ("test-case-name - adjacent literals form one CTest name", adjacent_case_names),
     ("windows-macro - an enum after a digit separator is still checked", enum_after_digit_separator),
     ("third-party-include - any non-standard angle include in a public header is reported",
      non_standard_angle_includes),

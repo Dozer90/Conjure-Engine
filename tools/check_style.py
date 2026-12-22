@@ -237,7 +237,7 @@ INCLUDE_PATTERN = re.compile(r'^\s*(?:#|%:)\s*include(?:_next)?\s*([<"])([^>"]+)
 DIRECTIVE_PATTERN = re.compile(r"^\s*#\s*([a-z]+)")
 TEST_CASE_PATTERN = re.compile(
     r'\b(?:TEST_CASE|TEST_CASE_TEMPLATE|TEST_CASE_FIXTURE|[A-Z][A-Z0-9_]*_CASE)\s*\(\s*'
-    r'(?:[A-Za-z_][A-Za-z0-9_:]*\s*,\s*)?"((?:[^"\\]|\\.)*)"'
+    r'(?:[A-Za-z_][A-Za-z0-9_:]*\s*,\s*)?(R?")'
 )
 USING_NAMESPACE_PATTERN = re.compile(r"^\s*using\s+namespace\s+[A-Za-z_:][A-Za-z0-9_:]*\s*;")
 # The enumeration name is optional: the enumerators of an anonymous enum collide with the macros just the same.
@@ -524,7 +524,7 @@ def check_file(
     check_includes(path, relative, code_lines, literal_lines, findings)
     check_include_order(path, relative, code_lines, literal_lines, findings)
     if is_test_code and not is_header:
-        check_test_case_names(path, literal_code, findings)
+        check_test_case_names(path, code, literal_code, findings)
     if is_test_code:
         check_third_party_in_test(path, relative, code_lines, literal_lines, third_party_exceptions, findings)
         if not forbidden_exceptions.covers(relative.as_posix()):
@@ -540,9 +540,35 @@ def include_spelling(target: str, quoted: bool) -> str:
     return f"\"{target}\"" if quoted else f"<{target}>"
 
 
-def check_test_case_names(path: pathlib.Path, code: str, findings: list[finding]) -> None:
+def case_name(code: str, index: int) -> str:
+    """Join adjacent C++ name literals. Comments have already been replaced with whitespace."""
+    parts: list[str] = []
+    while index < len(code):
+        if code.startswith('R"', index):
+            raw = raw_string_end(code, index + 1)
+            if raw is None or not raw[1]:
+                break
+            end = raw[0]
+            opening = code.index("(", index + 2, end)
+            # R"tag( and )tag" enclose the body. Neither delimiter belongs to the name.
+            parts.append(code[opening + 1:end - (opening - index)])
+        elif code[index] == '"':
+            end, terminated = literal_end(code, index)
+            if not terminated:
+                break
+            parts.append(code[index + 1:end - 1].replace("\\\n", ""))
+        else:
+            break
+        index = end
+        while index < len(code) and (code[index].isspace() or code.startswith("\\\n", index)):
+            index += 2 if code[index] == "\\" else 1
+    return "".join(parts)
+
+
+def check_test_case_names(path: pathlib.Path, code: str, literals: str, findings: list[finding]) -> None:
+    # Find the macro outside comments and literals, then read its name at the same offset in the unmasked copy.
     for match in TEST_CASE_PATTERN.finditer(code):
-        name = match.group(1)
+        name = case_name(literals, match.start(1))
         line = line_of(code, match.start(1))
         if " - " not in name:
             findings.append(finding(
