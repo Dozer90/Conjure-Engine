@@ -981,6 +981,7 @@ nav:
                   - handbook/engine/engine/export.md
                   - "export_pipeline": handbook/engine/engine/export/export-pipeline.md
                   - "export_report": handbook/engine/engine/export/export-report.md
+                  - "export_run": handbook/engine/engine/export/export-run.md
                   - "export_settings": handbook/engine/engine/export/export-settings.md
               - "fixed_step_clock.h":
                   - handbook/engine/engine/fixed-step-clock.md

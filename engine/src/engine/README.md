@@ -245,6 +245,15 @@ target (not `RUNNING`, or no target was created), core `INVALID_STATE` while the
 camera leaves the older picture. `engine_context` carries no pointer to the subsystem, so nothing but this call reaches
 the target.
 
+The export is resumable (code sweep F490): `export_pipeline::begin` makes every check that comes before step 1 and
+returns an `export_run`, whose `advance()` does one step a call and whose `cancel()` (or destructor) ends it with
+`CANCELLED`. `export_pipeline::run` is `begin` and a loop over `advance`, so there is one implementation of the six
+steps: the member functions of `export_run::state` in `export_pipeline.cpp`, which also holds what the steps hand to
+each other and copies of the project and the configuration. A step returns the error that ends the export, and
+`state::advance` announces the next step as soon as one ends, so a host that draws between two calls shows a step's
+name before the call that blocks for it. Step 2 records which modules ship (`shipped_module_names`) and step 4 fails
+when they changed in between, which only a host that advances over several frames can cause.
+
 `export_pipeline::run` refuses (`BAD_ARGUMENTS`) the project directory itself and any folder inside the assets
 root as output, ships only `index.json` and the `.dxil` / `.spv` blobs of `shaders/` (subfolders included, `.d`
 depfiles left out), and builds its dotnet command lines in `export_commands.{h,cpp}` (symbols stripped unless

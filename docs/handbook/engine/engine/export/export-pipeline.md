@@ -60,6 +60,14 @@ class CONJURE_API export_pipeline
 
 ### Public
 
+#### `begin` {#function-begin}
+
+<div class="function-declaration" id="function-begin-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;std::unique_ptr&lt;<a href="export-run.html">export_run</a>&gt;&gt; begin(
+    <span class="k">const</span> <a href="export-settings.html">export_settings</a> &amp;settings,
+    <span class="k">const</span> <a href="../export.html#symbol-progress-fn">progress_fn</a> &amp;progress = {});</code></pre></div>
+
+<p>Starts an export that the caller advances step by step. It checks the settings exactly as <code><a href="#function-run-1">run</a>()</code> does before step 1 (the same errors in the same order, and nothing written on a refusal), creates the output directory, tells <code>progress</code> the first step&#x27;s name and returns the run, which has done no step&#x27;s work yet. <code>settings</code> and <code>progress</code> are copied. <code><a href="#function-run-1">run</a>()</code> is <code><a href="#function-begin-1">begin</a>()</code> followed by <code>export_run::advance()</code> until the run has finished. A step may fail with one error <code><a href="#function-run-1">run</a>()</code> cannot meet: <code>EXPORT_FAILED</code> naming <code>export_modules</code> when the set of modules that ship is no longer the one the cook saw (a module was loaded or unloaded between two calls).</p>
+
 #### `run` {#function-run}
 
 <div class="function-declaration" id="function-run-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="export-report.html">export_report</a>&gt; run(

@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/engine/export.h` |
 | C++ guides | [Export and diagnostics](guides/export-and-diagnostics.md), [Engine: the application and the frame](guides/index.md) |
 
-<p>The export pipeline: the one owner of <code>conjure_editor --export &lt;dir&gt;</code> and the editor&#x27;s <code>project.export</code> command. Synchronous, main thread, outside a frame. Steps, each logged; the first that fails ends the export with <code>EXPORT_FAILED</code>, the steps before it keep their output, and step 5 (a copy file by file) keeps the files it had copied. The steps are not all-or-nothing: a failed export can leave &lt;dir&gt; partly cleared and partly written.</p>
+<p>The export pipeline: the one owner of <code>conjure_editor --export &lt;dir&gt;</code> and the editor&#x27;s <code>project.export</code> command. <code>export_pipeline::run()</code> is synchronous; <code>begin()</code> and <code>export_run::advance()</code> let a host spread the same work over its frames, one step a call. All of it runs on the main thread, at a point where no job reads the asset database. Steps, each logged; the first that fails ends the export with <code>EXPORT_FAILED</code>, the steps before it keep their output, and step 5 (a copy file by file) keeps the files it had copied. The steps are not all-or-nothing: a failed export can leave &lt;dir&gt; partly cleared and partly written.</p>
 
 ## Structs
 
@@ -25,6 +25,20 @@ kind: header
 | File | Description |
 |---|---|
 | [`export_pipeline`](export/export-pipeline.md) |  |
+| [`export_run`](export/export-run.md) | One export in progress (<code>export_pipeline::begin</code>), for a host that spreads the six steps over its frames. Main thread only, and only where <code>export_pipeline::run()</code> may be called. It holds copies of the project and the engine configuration taken at <code>begin()</code>, so a change to either after that does not reach the export, and pointers to the engine&#x27;s asset database, job system and module manager: destroy it before the engine shuts those down. Destroying an unfinished run is <code>cancel()</code>. |
+
+## Enumerations
+
+### `export_wait` {#symbol-export-wait}
+
+```cpp
+enum class export_wait : u8 {
+    POLL,
+    BLOCK
+};
+```
+
+How <code>export_run::advance()</code> waits for a tool a step runs (cmake in step 1, dotnet in step 3). Both values wait for the tool to exit for now.
 
 ## Type Aliases
 
@@ -35,6 +49,14 @@ using progress_fn = std::function<void(std::string_view step, f32 fraction)>;
 ```
 
 Called before each step with its name and the fraction of steps completed so far.
+
+## Forward Declarations
+
+### `export_run::state` {#symbol-export-run-state}
+
+```cpp
+struct state;
+```
 
 ## Functions
 

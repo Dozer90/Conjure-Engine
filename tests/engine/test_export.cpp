@@ -18,6 +18,7 @@
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/process.h"
 #include "conjure/core/runtime_loading.h"
+#include "conjure/core/string_id.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/types.h"
 #include "conjure/core/vfs/native_file_system.h"
@@ -27,6 +28,9 @@
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 #include "conjure/modules/module_abi.h"
+#include "conjure/modules/module_manager.h"
+#include "conjure/modules/module_registry.h"
+#include "conjure/modules/module_types.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_serializer.h"
@@ -4732,4 +4736,316 @@ TEST_SUITE("engine/export") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 #endif
+}
+
+namespace {
+
+    // The module.json of a plugin that ships a content folder and no code.
+    constexpr std::string_view STEPWISE_CONTENT_PLUGIN =
+      R"({"schema": 1, "name": "extras", "version": "1.0.0", "kind": "plugin", "engine": "*", "content": ["content"]})";
+
+    /// <summary>
+    /// The settings of an export that runs no tool: steps 2, 4 and 6 do the work, and step 5 too when 'distribution'
+    /// names a folder to copy the runtime from.
+    /// </summary>
+    [[nodiscard]] export_settings stepwise_settings(
+      const std::filesystem::path &outputDir,
+      const std::filesystem::path &distribution = {}
+    ) {
+        export_settings settings = {};
+        settings.outputDirectory = outputDir;
+        settings.distributionDirectory = distribution;
+        settings.buildNativeModule = false;
+        settings.publishManaged = false;
+        settings.copyRuntime = !distribution.empty();
+        settings.copyShaders = false;
+        return settings;
+    }
+
+    /// <summary>
+    /// A progress_fn that appends the name of each step it is told about to 'announced'.
+    /// </summary>
+    [[nodiscard]] progress_fn stepwise_recorder(std::vector<std::string> &announced) {
+        return [&announced](std::string_view step, f32) {
+            announced.emplace_back(step);
+        };
+    }
+
+    /// <summary>
+    /// Every file and folder below 'directory', as paths relative to it, sorted.
+    /// </summary>
+    [[nodiscard]] std::vector<std::string> stepwise_listing(const std::filesystem::path &directory) {
+        std::vector<std::string> names = {};
+        std::error_code error = {};
+        std::filesystem::recursive_directory_iterator walker(directory, error);
+        const std::filesystem::recursive_directory_iterator end = {};
+        while (!error && walker != end) {
+            names.push_back(walker->path().lexically_relative(directory).generic_string());
+            walker.increment(error);
+        }
+        REQUIRE_FALSE(error);
+        std::sort(names.begin(), names.end());
+        return names;
+    }
+}
+
+TEST_SUITE("engine/export") {
+
+    TEST_CASE("export_pipeline - begin announces the first step and each advance finishes one step and announces "
+      "the next") {
+        // Code sweep F490: an export a host spreads over its frames. begin() checks the settings and names step 1;
+        // each advance() then does one step's work and names the next step before it returns, so the host can show
+        // a step before the call that works on it.
+        log_capture logs = {};
+        temp_directory directory("engine_export_stepwise");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        project loaded = engine_test::write_project(directory.path() / "project", "stepwise");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        std::vector<std::string> announced = {};
+        std::vector<f32> fractions = {};
+        const progress_fn progress = [&announced, &fractions](std::string_view step, f32 fraction) {
+            announced.emplace_back(step);
+            fractions.push_back(fraction);
+        };
+
+        core::result<std::unique_ptr<export_run>> begun = pipeline.begin(stepwise_settings(outputDir), progress);
+        CONJURE_REQUIRE_OK(begun);
+        export_run &run = *begun.value();
+        CHECK(announced == std::vector<std::string>{"build_game_module"});
+        CHECK_FALSE(run.finished());
+        CHECK(std::filesystem::is_directory(outputDir));
+        CHECK(stepwise_listing(outputDir).empty());
+        CONJURE_CHECK_ERROR(run.take_result(), core::error_code::INVALID_STATE);
+
+        const usize stepCount = export_pipeline::STEP_NAMES.size();
+        for (usize step = 0; step < stepCount; ++step) {
+            CAPTURE(step);
+            REQUIRE_FALSE(run.finished());
+            CHECK(run.current_step() == export_pipeline::STEP_NAMES[step]);
+            run.advance(export_wait::POLL);
+            REQUIRE(announced.size() == step + 2);
+            const bool last = step + 1 == stepCount;
+            CHECK(announced.back() == (last ? std::string_view("done") : export_pipeline::STEP_NAMES[step + 1]));
+            CHECK(fractions.back() == doctest::Approx(static_cast<f32>(step + 1) / static_cast<f32>(stepCount)));
+            // Step 2 writes the pack and step 6 the project file, each in the call that works on it.
+            CHECK(std::filesystem::exists(outputDir / "cooked" / "content.cpak") == (step >= 1));
+            CHECK(std::filesystem::exists(outputDir / "project.json") == last);
+        }
+        CHECK(run.finished());
+        CHECK(run.current_step() == "done");
+
+        // A finished run has nothing left to do or to cancel, and gives its result once.
+        run.advance(export_wait::BLOCK);
+        run.cancel();
+        CHECK(announced.size() == stepCount + 1);
+        const core::result<export_report> result = run.take_result();
+        CONJURE_REQUIRE_OK(result);
+        check_steps(result.value(), {"build_game_module", "publish_managed", "copy_runtime"});
+        CHECK(result.value().assetCount >= 1);
+        CONJURE_CHECK_ERROR(run.take_result(), core::error_code::INVALID_STATE);
+        begun.value().reset();
+        app.shutdown();
+    }
+
+    TEST_CASE("export_pipeline - a refusal before step 1 comes from begin and creates nothing") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_begin_refusal");
+        const std::filesystem::path projectDir = directory.path() / "project";
+        project loaded = engine_test::write_project(projectDir, "refused");
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        std::vector<std::string> announced = {};
+        export_settings settings = stepwise_settings(directory.path() / "new" / "out");
+
+        SUBCASE("no output directory") {
+            settings.outputDirectory.clear();
+        }
+        SUBCASE("the project directory itself") {
+            settings.outputDirectory = projectDir;
+        }
+        SUBCASE("an artifacts directory inside the output, which is found once the output exists") {
+            settings.artifactsDirectory = settings.outputDirectory / "obj";
+        }
+
+        const core::result<std::unique_ptr<export_run>> begun =
+          pipeline.begin(settings, stepwise_recorder(announced));
+        app.shutdown();
+        CONJURE_CHECK_ERROR(begun, engine_error::BAD_ARGUMENTS);
+        CHECK(announced.empty());
+        // The folders begin() created for the output are gone again, and the project gained nothing.
+        CHECK_FALSE(std::filesystem::exists(directory.path() / "new"));
+        CHECK_FALSE(std::filesystem::exists(projectDir / "cooked"));
+    }
+
+    TEST_CASE("export_pipeline - run and a begin/advance loop write the same folder and report") {
+        // Code sweep F490: run() is a loop over begin() and advance(), and a host that makes the calls itself gets
+        // the same export.
+        log_capture logs = {};
+        temp_directory directory("engine_export_same");
+        project loaded = engine_test::write_project(directory.path() / "project", "same");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "gold:10"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/more.bytes", "a second blob"));
+        write_distribution(directory);
+        const std::filesystem::path distribution = directory.path() / "dist";
+        const std::filesystem::path whole = directory.path() / "out_run";
+        const std::filesystem::path stepped = directory.path() / "out_steps";
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+
+        std::vector<std::string> announcedWhole = {};
+        const core::result<export_report> ran =
+          pipeline.run(stepwise_settings(whole, distribution), stepwise_recorder(announcedWhole));
+        CONJURE_REQUIRE_OK(ran);
+
+        std::vector<std::string> announcedStepped = {};
+        core::result<std::unique_ptr<export_run>> begun =
+          pipeline.begin(stepwise_settings(stepped, distribution), stepwise_recorder(announcedStepped));
+        CONJURE_REQUIRE_OK(begun);
+        usize calls = 0;
+        while (!begun.value()->finished()) {
+            begun.value()->advance(export_wait::POLL);
+            ++calls;
+            REQUIRE(calls <= export_pipeline::STEP_NAMES.size());
+        }
+        const core::result<export_report> walked = begun.value()->take_result();
+        begun.value().reset();
+        app.shutdown();
+        CONJURE_REQUIRE_OK(walked);
+
+        // An export without tools takes one call a step.
+        CHECK(calls == export_pipeline::STEP_NAMES.size());
+        CHECK(announcedWhole.size() == export_pipeline::STEP_NAMES.size() + 1);
+        CHECK(announcedStepped == announcedWhole);
+        check_steps(ran.value(), {"build_game_module", "publish_managed"});
+        CHECK(walked.value().steps == ran.value().steps);
+        CHECK(walked.value().skippedSteps == ran.value().skippedSteps);
+        CHECK(walked.value().assetCount == ran.value().assetCount);
+        CHECK(walked.value().packBytes == ran.value().packBytes);
+        CHECK(walked.value().contentHash == ran.value().contentHash);
+        CHECK(walked.value().modulesExported == ran.value().modulesExported);
+        CHECK(walked.value().copiedFiles == ran.value().copiedFiles);
+        CHECK(walked.value().warnings == ran.value().warnings);
+        CHECK(walked.value().notes == ran.value().notes);
+        const std::vector<std::string> files = stepwise_listing(whole);
+        CHECK(std::find(files.begin(), files.end(), "cooked/content.cpak") != files.end());
+        CHECK(std::find(files.begin(), files.end(), runtime_name()) != files.end());
+        CHECK(stepwise_listing(stepped) == files);
+        CHECK(file_text(stepped / "project.json") == file_text(whole / "project.json"));
+    }
+
+    TEST_CASE("export_pipeline - cancel between steps ends with CANCELLED and the later steps write nothing") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_cancel");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        project loaded = engine_test::write_project(directory.path() / "project", "cancelled");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        std::vector<std::string> announced = {};
+        const export_settings settings = stepwise_settings(outputDir);
+        core::result<std::unique_ptr<export_run>> begun = pipeline.begin(settings, stepwise_recorder(announced));
+        CONJURE_REQUIRE_OK(begun);
+        begun.value()->advance(export_wait::POLL);
+        begun.value()->advance(export_wait::POLL);
+        REQUIRE(begun.value()->current_step() == "publish_managed");
+
+        SUBCASE("cancel() names the step it stopped before") {
+            export_run &run = *begun.value();
+            run.cancel();
+            CHECK(run.finished());
+            CHECK(run.current_step() == "done");
+            const core::result<export_report> result = run.take_result();
+            CONJURE_CHECK_ERROR(result, core::error_code::CANCELLED);
+            REQUIRE_FALSE(result.has_value());
+            CHECK(result.get_error().message() == "export cancelled during step 'publish_managed'");
+            // Nothing more happens in a cancelled run.
+            run.advance(export_wait::BLOCK);
+            CHECK(run.finished());
+        }
+        SUBCASE("destroying an unfinished run cancels it") {
+            begun.value().reset();
+        }
+
+        // Steps 1 and 2 keep what they wrote, as after a failed export; no later step ran or was announced.
+        CHECK(announced == std::vector<std::string>{"build_game_module", "cook_assets", "publish_managed"});
+        CHECK(std::filesystem::is_regular_file(outputDir / "cooked" / "content.cpak"));
+        CHECK_FALSE(std::filesystem::exists(outputDir / "project.json"));
+
+        // The next export into the folder succeeds, as it does after a failed one. The folder never held a finished
+        // export, so step 2 removes nothing from it, and the report says that what the cancelled run left stays.
+        begun.value().reset();
+        const core::result<export_report> again = pipeline.run(settings);
+        app.shutdown();
+        CONJURE_REQUIRE_OK(again);
+        CHECK(count_warnings(again.value(), "no project.json of an earlier export") == 1);
+        CHECK(std::filesystem::is_regular_file(outputDir / "project.json"));
+    }
+
+    TEST_CASE("export_pipeline - a module unloaded between the cook and step 4 fails the export") {
+        // Code sweep F490: run() does its six steps without a frame between them, so no module request is applied
+        // while it works. A host that spreads the steps over its frames can unload a module after the cook counted
+        // on it, and step 4 would then ship a game without the module and say nothing.
+        log_capture logs = {};
+        temp_directory directory("engine_export_module_change");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        project loaded = engine_test::write_project(directory.path() / "project", "plugged");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/modules/extras/module.json", STEPWISE_CONTENT_PLUGIN));
+        CONJURE_REQUIRE_OK(directory.write_text("project/modules/extras/content/readme.txt", "extras"));
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        modules::module_manager *manager = app.context().modules;
+        REQUIRE(manager != nullptr);
+        const core::string_id name("extras");
+        const modules::module_id extras = manager->registry().find(name);
+        REQUIRE(extras.is_valid());
+        REQUIRE(manager->registry().state(extras) == modules::module_state::LOADED);
+        export_pipeline pipeline(app.context());
+        core::result<std::unique_ptr<export_run>> begun = pipeline.begin(stepwise_settings(outputDir));
+        CONJURE_REQUIRE_OK(begun);
+        export_run &run = *begun.value();
+        run.advance(export_wait::POLL);
+        run.advance(export_wait::POLL);
+        REQUIRE(run.current_step() == "publish_managed");
+
+        bool shipsExtras = true;
+        SUBCASE("the module stays loaded") {}
+        SUBCASE("the module is unloaded and loaded again, so the same modules ship") {
+            CONJURE_REQUIRE_OK(manager->unload(extras));
+            CONJURE_REQUIRE_OK(manager->load(manager->registry().find(name)));
+        }
+        SUBCASE("the module is unloaded") {
+            CONJURE_REQUIRE_OK(manager->unload(extras));
+            shipsExtras = false;
+        }
+
+        for (usize call = 0; call < export_pipeline::STEP_NAMES.size() && !run.finished(); ++call) {
+            run.advance(export_wait::POLL);
+        }
+        REQUIRE(run.finished());
+        const core::result<export_report> result = run.take_result();
+        begun.value().reset();
+        app.shutdown();
+
+        if (shipsExtras) {
+            CONJURE_REQUIRE_OK(result);
+            CHECK(result.value().modulesExported == 1);
+            CHECK(std::filesystem::is_regular_file(outputDir / "modules" / "extras" / "module.json"));
+            CHECK(std::filesystem::is_regular_file(outputDir / "project.json"));
+            return;
+        }
+        CONJURE_CHECK_ERROR(result, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(result.has_value());
+        const std::string message = result.get_error().message();
+        CHECK(message.find("export_modules") != std::string::npos);
+        CHECK(message.find("the project's modules changed while the export ran") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(outputDir / "modules"));
+        CHECK_FALSE(std::filesystem::exists(outputDir / "project.json"));
+    }
 }

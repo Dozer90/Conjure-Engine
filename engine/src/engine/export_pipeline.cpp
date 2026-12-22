@@ -15,6 +15,7 @@
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/assets/cooked_blob.h"
+#include "conjure/core/assert.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/dynamic_library.h"
 #include "conjure/core/json/document.h"
@@ -30,6 +31,8 @@
 #include "conjure/modules/module_abi.h"
 #include "conjure/modules/module_manager.h"
 #include "conjure/modules/module_manifest.h"
+#include "conjure/modules/module_registry.h"
+#include "conjure/modules/module_types.h"
 #include "conjure/scripting/native_api_hash.h"
 #include "conjure/ui/register.h"
 #include "conjure/ui/ui_document.h"
@@ -41,6 +44,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -1374,7 +1378,113 @@ namespace {
                 return *mRefusal;
             }
     };
+
+    /// <summary>
+    /// True for a module of the registry's load order that the export ships: not an engine module, not editor-only,
+    /// and with a root directory (a module linked into the program has none).
+    /// </summary>
+    [[nodiscard]] bool ships_with_export(const modules::module_registry &registry, modules::module_id id) {
+        const modules::module_manifest &manifest = registry.manifest(id);
+        return manifest.kind != modules::module_kind::ENGINE && !manifest.editorOnly
+          && !registry.root_directory(id).empty();
+    }
+
+    /// <summary>
+    /// The names of the loaded modules the export ships (ships_with_export), sorted: two calls give the same list
+    /// exactly when the same modules ship, whatever order they were loaded in. Empty without a module manager.
+    /// </summary>
+    [[nodiscard]] std::vector<std::string> shipped_module_names(const modules::module_manager *manager) {
+        std::vector<std::string> names = {};
+        if (manager == nullptr) {
+            return names;
+        }
+        const modules::module_registry &registry = manager->registry();
+        for (const modules::module_id id : registry.load_order()) {
+            if (ships_with_export(registry, id)) {
+                names.push_back(registry.manifest(id).name);
+            }
+        }
+        std::sort(names.begin(), names.end());
+        return names;
+    }
 }
+
+/*===========================================================================*/
+/*===========================================================================*/
+// export_run::state
+
+// What a run keeps between two calls of export_run::advance(): the locals of the one function the six steps used to
+// be, and the step that is next. Each step is a function that returns the error that ends the export.
+struct export_run::state {
+    // One value per step, in the order of export_pipeline::STEP_NAMES, and DONE once the run has ended.
+    enum class phase : u8 {
+        BUILD_MODULE,
+        COOK,
+        MANAGED,
+        MODULES,
+        RUNTIME,
+        PROJECT,
+        DONE
+    };
+
+    core::stopwatch watch = {};
+    export_report report = {};
+    export_settings settings = {};
+    progress_fn progress = {};
+    // Copies taken at begin(): a host that advances the run over its frames may change its project and its
+    // configuration between two calls.
+    project loaded = {};
+    engine_config config = {};
+    assets::asset_database *assetDatabase = nullptr;
+    core::jobs::job_system *jobs = nullptr;
+    modules::module_manager *moduleManager = nullptr;       // nullptr: step 4 has nothing to do
+    std::filesystem::path output = {};
+    std::filesystem::path artifacts = {};                   // empty: step 3 compiles in its staging directory
+    std::filesystem::path prebuilt = {};
+    // Step 2 sets them: step 5 ships the runtime components the cook needs, and step 6 names the default family
+    // only when the pack holds it (19 12.8).
+    bool defaultFontCooked = false;
+    std::string defaultFontUser = {};
+    std::vector<assets::cook_runtime_component> neededComponents = {};
+    // The modules that shipped when step 2 cooked (shipped_module_names): step 4 fails when they changed since.
+    std::vector<std::string> cookedWithModules = {};
+    // Steps 4 and 5 set them: step 6 lists them as runtime components.
+    std::vector<std::filesystem::path> moduleBinaries = {};
+    std::vector<core::runtime_component_listing> shippedComponents = {};
+    phase current = phase::BUILD_MODULE;
+    std::optional<core::error> endedBy = {};                // what ended the run before its last step
+    bool resultTaken = false;
+
+    /// <summary>
+    /// Tells the progress callback and the log that the step STEP_NAMES[index] is next.
+    /// </summary>
+    void announce(usize index);
+
+    /// <summary>
+    /// Code sweep F080 (e): records the step STEP_NAMES[index] in the report, as one that did work or as one that
+    /// the settings or the project left nothing to do.
+    /// </summary>
+    void finish(usize index, bool didWork);
+
+    [[nodiscard]] core::result<void> build_module();        // step 1
+    [[nodiscard]] core::result<void> cook();                // step 2
+    [[nodiscard]] core::result<void> publish_managed();     // step 3
+    [[nodiscard]] core::result<void> export_modules();      // step 4
+    [[nodiscard]] core::result<void> copy_runtime();        // step 5
+    [[nodiscard]] core::result<void> write_project();       // step 6
+
+    /// <summary>
+    /// Runs the step 'current' names, then announces the next one, or ends the run after the last. A step that
+    /// fails ends the run with its error. Nothing once the run has ended.
+    /// </summary>
+    void advance();
+
+    /// <summary>
+    /// Ends the run with 'error': no later step runs.
+    /// </summary>
+    void fail(core::error error);
+};
+
 
 /*===========================================================================*/
 /*===========================================================================*/
@@ -1384,6 +1494,15 @@ export_pipeline::export_pipeline(engine_context &context) :
     mContext(&context) {}
 
 export_pipeline::~export_pipeline() {}
+
+export_run::export_run(std::unique_ptr<state> initial) :
+    mState(std::move(initial)) {
+    CONJURE_ASSERT(mState != nullptr, "export_run needs the state export_pipeline::begin() builds");
+}
+
+export_run::~export_run() {
+    cancel();
+}
 
 
 /*===========================================================================*/
@@ -1414,8 +1533,55 @@ std::vector<std::string> export_pipeline::runtime_component_files() {
 // Public methods
 
 core::result<export_report> export_pipeline::run(const export_settings &settings, const progress_fn &progress) {
+    CONJURE_TRY_ASSIGN(const std::unique_ptr<export_run> active, begin(settings, progress));
+    while (!active->finished()) {
+        active->advance(export_wait::BLOCK);
+    }
+    return active->take_result();
+}
+
+bool export_run::finished() const noexcept {
+    return mState->current == state::phase::DONE;
+}
+
+std::string_view export_run::current_step() const noexcept {
+    return finished() ? std::string_view("done") : export_pipeline::STEP_NAMES[static_cast<usize>(mState->current)];
+}
+
+void export_run::advance(export_wait wait) {
+    // Every tool still runs to its end inside its step, so both ways of waiting are the same call.
+    static_cast<void>(wait);
+    mState->advance();
+}
+
+void export_run::cancel() {
+    if (finished()) {
+        return;
+    }
+    mState->fail(
+      core::error(core::error_code::CANCELLED, std::format("export cancelled during step '{}'", current_step()))
+    );
+}
+
+core::result<export_report> export_run::take_result() {
+    if (!finished()) {
+        return core::error(core::error_code::INVALID_STATE, "the export has not finished");
+    }
+    if (mState->resultTaken) {
+        return core::error(core::error_code::INVALID_STATE, "the export's result was already taken");
+    }
+    mState->resultTaken = true;
+    if (mState->endedBy.has_value()) {
+        return std::move(*mState->endedBy);
+    }
+    return std::move(mState->report);
+}
+
+core::result<std::unique_ptr<export_run>> export_pipeline::begin(
+  const export_settings &settings,
+  const progress_fn &progress
+) {
     const core::stopwatch watch = {};
-    export_report report = {};
 
     const project *loaded = mContext->project;
     const bool exportable = loaded != nullptr && mContext->assetDatabase != nullptr && mContext->assets != nullptr
@@ -1511,60 +1677,80 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
         );
     }
 
-    const auto announce = [&](usize index) {
-        if (progress) {
-            progress(STEP_NAMES[index], static_cast<f32>(index) / static_cast<f32>(STEP_NAMES.size()));
-        }
-        CONJURE_LOG_INFO(LOG_ENGINE, "export: {} ({}/{})", STEP_NAMES[index], index + 1, STEP_NAMES.size());
-    };
-    // Code sweep F080 (e): a step that the settings or the project left nothing to do is reported as skipped.
-    const auto finish = [&report](usize index, bool didWork) {
-        if (didWork) {
-            report.steps.emplace_back(STEP_NAMES[index]);
-        } else {
-            report.skippedSteps.emplace_back(STEP_NAMES[index]);
-        }
-    };
+    std::unique_ptr<export_run::state> initial = std::make_unique<export_run::state>();
+    initial->watch = watch;
+    initial->settings = settings;
+    initial->progress = progress;
+    initial->loaded = *loaded;
+    initial->config = config;
+    initial->assetDatabase = mContext->assetDatabase;
+    initial->jobs = mContext->jobs;
+    initial->moduleManager = mContext->modules;
+    initial->output = output;
+    initial->artifacts = std::move(artifacts);
+    initial->prebuilt = std::move(prebuilt);
+    initial->announce(0);
+    return std::make_unique<export_run>(std::move(initial));
+}
 
-    // 1. Native game module.
-    announce(0);
-    {
-        const std::filesystem::path manifestPath = loaded->root_directory() / modules::MODULE_MANIFEST_FILE_NAME;
-        bool hasBinary = false;
-        if (std::filesystem::is_regular_file(manifestPath, fsError)) {
-            core::result<modules::module_manifest> manifest = modules::load_module_manifest(manifestPath);
-            hasBinary = manifest.has_value() && !manifest.value().binary.empty();
-        }
-        if (hasBinary && settings.buildNativeModule) {
-            const std::string preset = build_preset_of(*loaded);
-            if (preset.empty()) {
-                report.warnings.emplace_back(
-                  "the game module declares a binary but project.json has no extensions.build preset; not built"
-                );
-            } else {
-                CONJURE_TRY(run_tool(
-                  STEP_NAMES[0],
-                  settings.cmakeExecutable,
-                  {"--build", "--preset", preset, "--config", "Distribution"},
-                  loaded->root_directory(),
-                  settings.processTimeoutSeconds,
-                  {}
-                ));
-                report.nativeModuleBuilt = true;
-            }
-        }
-        finish(0, report.nativeModuleBuilt);
+
+/*===========================================================================*/
+/*===========================================================================*/
+// The steps of a run
+
+void export_run::state::announce(usize index) {
+    const std::string_view step = export_pipeline::STEP_NAMES[index];
+    const usize stepCount = export_pipeline::STEP_NAMES.size();
+    if (progress) {
+        progress(step, static_cast<f32>(index) / static_cast<f32>(stepCount));
     }
+    CONJURE_LOG_INFO(LOG_ENGINE, "export: {} ({}/{})", step, index + 1, stepCount);
+}
 
-    // Step 2 sets them: step 5 ships the runtime components the cook needs, and step 6 names the default family
-    // only when the pack holds it (19 12.8).
-    bool defaultFontCooked = false;
-    std::string defaultFontUser = {};
-    std::vector<assets::cook_runtime_component> neededComponents = {};
+void export_run::state::finish(usize index, bool didWork) {
+    if (didWork) {
+        report.steps.emplace_back(export_pipeline::STEP_NAMES[index]);
+    } else {
+        report.skippedSteps.emplace_back(export_pipeline::STEP_NAMES[index]);
+    }
+}
 
+core::result<void> export_run::state::build_module() {
+    // 1. Native game module.
+    std::error_code fsError = {};
+    const std::filesystem::path manifestPath = loaded.root_directory() / modules::MODULE_MANIFEST_FILE_NAME;
+    bool hasBinary = false;
+    if (std::filesystem::is_regular_file(manifestPath, fsError)) {
+        core::result<modules::module_manifest> manifest = modules::load_module_manifest(manifestPath);
+        hasBinary = manifest.has_value() && !manifest.value().binary.empty();
+    }
+    if (hasBinary && settings.buildNativeModule) {
+        const std::string preset = build_preset_of(loaded);
+        if (preset.empty()) {
+            report.warnings.emplace_back(
+              "the game module declares a binary but project.json has no extensions.build preset; not built"
+            );
+        } else {
+            CONJURE_TRY(run_tool(
+              export_pipeline::STEP_NAMES[0],
+              settings.cmakeExecutable,
+              {"--build", "--preset", preset, "--config", "Distribution"},
+              loaded.root_directory(),
+              settings.processTimeoutSeconds,
+              {}
+            ));
+            report.nativeModuleBuilt = true;
+        }
+    }
+    finish(0, report.nativeModuleBuilt);
+    return core::result<void>::success();
+}
+
+core::result<void> export_run::state::cook() {
+    // The modules this cook works for: step 4 ships the same ones or fails.
+    cookedWithModules = shipped_module_names(moduleManager);
     // 2. Cook, into an output cleared of what an earlier export left there (code sweep F461), unless the export reads
     // from a folder in it: an export into the distribution directory or the editor's own folder keeps their runtime.
-    announce(1);
     {
         // A folder that cannot be resolved is compared as given.
         const auto absoluteFolder = [](const std::filesystem::path &folder) {
@@ -1572,7 +1758,7 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
             const std::filesystem::path resolved = std::filesystem::absolute(folder, error);
             return error ? folder : resolved.lexically_normal();
         };
-        std::vector<std::filesystem::path> sources = {prebuilt, artifacts, loaded->root_directory()};
+        std::vector<std::filesystem::path> sources = {prebuilt, artifacts, loaded.root_directory()};
         if (!settings.distributionDirectory.empty()) {
             sources.push_back(absoluteFolder(settings.distributionDirectory));
         }
@@ -1583,119 +1769,119 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
         const bool copiesRuntime = settings.copyRuntime && !settings.distributionDirectory.empty();
         CONJURE_TRY(clear_earlier_export(output, sources, copiesRuntime, report.warnings));
     }
-    {
-        assets::asset_database &database = *mContext->assetDatabase;
-        assets::cook_settings cook = {};
-        cook.outputDirectory = std::string(COOKED_DIRECTORY);
-        cook.platform = std::string(database.platform());
-        const std::filesystem::path &startupScene = loaded->description().startupScene;
-        if (!startupScene.empty()) {
-            // The asset path the application loads the scene from: a scheme-qualified scene keeps its scheme.
-            const std::string scenePath = engine::detail::startup_scene_asset_path(startupScene);
-            const std::optional<assets::asset_id> scene = database.find_by_path(scenePath);
-            if (scene.has_value()) {
-                cook.roots.push_back(*scene);
-            } else {
-                report.warnings.push_back(std::format("startup scene '{}' is not a known asset", scenePath));
-            }
+    assets::asset_database &database = *assetDatabase;
+    assets::cook_settings cook = {};
+    cook.outputDirectory = std::string(COOKED_DIRECTORY);
+    cook.platform = std::string(database.platform());
+    const std::filesystem::path &startupScene = loaded.description().startupScene;
+    if (!startupScene.empty()) {
+        // The asset path the application loads the scene from: a scheme-qualified scene keeps its scheme.
+        const std::string scenePath = engine::detail::startup_scene_asset_path(startupScene);
+        const std::optional<assets::asset_id> scene = database.find_by_path(scenePath);
+        if (scene.has_value()) {
+            cook.roots.push_back(*scene);
+        } else {
+            report.warnings.push_back(std::format("startup scene '{}' is not a known asset", scenePath));
         }
-        for (const std::string &path : settings.alwaysInclude) {
-            const std::optional<assets::asset_id> id = database.find_by_path(path);
-            if (id.has_value()) {
-                cook.alwaysInclude.push_back(*id);
-            } else {
-                report.warnings.push_back(std::format("always_include '{}' is not a known asset", path));
-            }
+    }
+    for (const std::string &path : settings.alwaysInclude) {
+        const std::optional<assets::asset_id> id = database.find_by_path(path);
+        if (id.has_value()) {
+            cook.alwaysInclude.push_back(*id);
+        } else {
+            report.warnings.push_back(std::format("always_include '{}' is not a known asset", path));
         }
-        cook.includeAll = cook.roots.empty();
+    }
+    cook.includeAll = cook.roots.empty();
 
-        // The game's UI (docs/design/19_ui_system.md 18.5, 12.8): the registry is always included, never a root, so
-        // a project with no startup scene still cooks every asset; the default family joins only when text uses it.
-        const ui_project_settings &uiSettings = loaded->description().ui;
-        if (!uiSettings.registry.empty()) {
-            const std::optional<assets::asset_id> registry = database.find_by_path(uiSettings.registry);
-            if (!registry.has_value()) {
-                return export_error(
-                  STEP_NAMES[1],
-                  std::format("project.json ui.registry '{}' is not a known asset", uiSettings.registry)
-                );
-            }
-            cook.alwaysInclude.push_back(*registry);
-        }
-        assets::asset_id defaultFont = {};
-        if (!uiSettings.defaultFont.empty()) {
-            const std::optional<assets::asset_id> found = database.find_by_path(uiSettings.defaultFont);
-            if (!found.has_value()) {
-                return export_error(
-                  STEP_NAMES[1],
-                  std::format("project.json ui.default_font '{}' is not a known asset", uiSettings.defaultFont)
-                );
-            }
-            defaultFont = *found;
-        }
-
-        core::vfs::native_file_system destination(output, false);
-        if (database.cache() == nullptr) {
-            return export_error(STEP_NAMES[1], "the asset database is not open");
-        }
-        export_font_use fontUse(database, *database.cache(), defaultFont);
-        cook.extendRoots = [&fontUse](std::span<const assets::asset_id> closure) {
-            return fontUse.extend(closure);
-        };
-        assets::asset_cooker cooker(database, *database.cache(), destination, *mContext->jobs);
-        core::result<assets::cook_report> cooked = cooker.cook(cook);
-        if (!cooked.has_value()) {
-            if (fontUse.refusal().has_value()) {
-                return *fontUse.refusal();
-            }
-            return export_error(STEP_NAMES[1], cooked.get_error());
-        }
-        defaultFontCooked = fontUse.default_cooked();
-        report.assetCount = cooked.value().assetCount;
-        report.packBytes = cooked.value().packBytes;
-        report.contentHash = cooked.value().contentHash;
-        for (const assets::cook_failure &failure : cooked.value().failures) {
-            report.warnings.push_back(std::format("'{}' did not cook: {}", failure.assetPath, failure.message));
-        }
-        for (const std::string &warning : cooked.value().warnings) {
-            report.warnings.push_back(warning);
-        }
-        report.copiedFiles.push_back(std::string(COOKED_DIRECTORY) + "/content.cpak");
-        neededComponents = cooked.value().runtimeComponents;
-        if (defaultFontCooked && !fontUse.default_user().empty()) {
-            defaultFontUser = fontUse.default_user();
-            const core::result<assets::cooked_blob_header> family = database.cache()->read_header(defaultFont);
-            export_note(
-              report,
-              std::format(
-                "'{}' ({} bytes cooked) is in the pack because {} has no font and project.json ui.default_font names "
-                "it",
-                uiSettings.defaultFont,
-                family.has_value() ? family.value().payloadSize : u64{0},
-                defaultFontUser
-              )
+    // The game's UI (docs/design/19_ui_system.md 18.5, 12.8): the registry is always included, never a root, so
+    // a project with no startup scene still cooks every asset; the default family joins only when text uses it.
+    const ui_project_settings &uiSettings = loaded.description().ui;
+    if (!uiSettings.registry.empty()) {
+        const std::optional<assets::asset_id> registry = database.find_by_path(uiSettings.registry);
+        if (!registry.has_value()) {
+            return export_error(
+              export_pipeline::STEP_NAMES[1],
+              std::format("project.json ui.registry '{}' is not a known asset", uiSettings.registry)
             );
         }
-        // The licences of the cooked content travel with it (19 12.1.10): OFL 1.1 asks for the copyright notice and
-        // the licence with each copy of a font.
-        const std::vector<std::string> &notices = cooked.value().notices;
-        if (!notices.empty()) {
-            const std::string text = content_notices_text(notices);
-            const core::result<void> written = destination.write_file(
-              CONTENT_NOTICES_FILE_NAME,
-              std::as_bytes(std::span<const char>(text))
+        cook.alwaysInclude.push_back(*registry);
+    }
+    assets::asset_id defaultFont = {};
+    if (!uiSettings.defaultFont.empty()) {
+        const std::optional<assets::asset_id> found = database.find_by_path(uiSettings.defaultFont);
+        if (!found.has_value()) {
+            return export_error(
+              export_pipeline::STEP_NAMES[1],
+              std::format("project.json ui.default_font '{}' is not a known asset", uiSettings.defaultFont)
             );
-            if (!written.has_value()) {
-                return export_error(STEP_NAMES[1], written.get_error());
-            }
-            report.copiedFiles.emplace_back(CONTENT_NOTICES_FILE_NAME);
         }
-        finish(1, true);
+        defaultFont = *found;
     }
 
+    core::vfs::native_file_system destination(output, false);
+    if (database.cache() == nullptr) {
+        return export_error(export_pipeline::STEP_NAMES[1], "the asset database is not open");
+    }
+    export_font_use fontUse(database, *database.cache(), defaultFont);
+    cook.extendRoots = [&fontUse](std::span<const assets::asset_id> closure) {
+        return fontUse.extend(closure);
+    };
+    assets::asset_cooker cooker(database, *database.cache(), destination, *jobs);
+    core::result<assets::cook_report> cooked = cooker.cook(cook);
+    if (!cooked.has_value()) {
+        if (fontUse.refusal().has_value()) {
+            return *fontUse.refusal();
+        }
+        return export_error(export_pipeline::STEP_NAMES[1], cooked.get_error());
+    }
+    defaultFontCooked = fontUse.default_cooked();
+    report.assetCount = cooked.value().assetCount;
+    report.packBytes = cooked.value().packBytes;
+    report.contentHash = cooked.value().contentHash;
+    for (const assets::cook_failure &failure : cooked.value().failures) {
+        report.warnings.push_back(std::format("'{}' did not cook: {}", failure.assetPath, failure.message));
+    }
+    for (const std::string &warning : cooked.value().warnings) {
+        report.warnings.push_back(warning);
+    }
+    report.copiedFiles.push_back(std::string(COOKED_DIRECTORY) + "/content.cpak");
+    neededComponents = cooked.value().runtimeComponents;
+    if (defaultFontCooked && !fontUse.default_user().empty()) {
+        defaultFontUser = fontUse.default_user();
+        const core::result<assets::cooked_blob_header> family = database.cache()->read_header(defaultFont);
+        export_note(
+          report,
+          std::format(
+            "'{}' ({} bytes cooked) is in the pack because {} has no font and project.json ui.default_font names "
+            "it",
+            uiSettings.defaultFont,
+            family.has_value() ? family.value().payloadSize : u64{0},
+            defaultFontUser
+          )
+        );
+    }
+    // The licences of the cooked content travel with it (19 12.1.10): OFL 1.1 asks for the copyright notice and
+    // the licence with each copy of a font.
+    const std::vector<std::string> &notices = cooked.value().notices;
+    if (!notices.empty()) {
+        const std::string text = content_notices_text(notices);
+        const core::result<void> written = destination.write_file(
+          export_pipeline::CONTENT_NOTICES_FILE_NAME,
+          std::as_bytes(std::span<const char>(text))
+        );
+        if (!written.has_value()) {
+            return export_error(export_pipeline::STEP_NAMES[1], written.get_error());
+        }
+        report.copiedFiles.emplace_back(export_pipeline::CONTENT_NOTICES_FILE_NAME);
+    }
+    finish(1, true);
+    return core::result<void>::success();
+}
+
+core::result<void> export_run::state::publish_managed() {
     // 3. Managed. With scripting disabled in the configuration the step publishes nothing: the check before step 1
     // refused such an export unless the project disables scripting as well or the settings ask for no managed code.
-    announce(2);
     if (config.scripting.enabled && settings.publishManaged) {
         if (settings.bootstrapProject.empty() && prebuilt.empty()) {
             report.warnings.emplace_back(
@@ -1732,7 +1918,7 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
             }
             const bool runsDotnet = prebuilt.empty() || !settings.scriptsProject.empty();
             if (runsDotnet) {
-                CONJURE_TRY(build_managed(settings, config.scripting, *loaded, managed, artifacts, prebuilt));
+                CONJURE_TRY(build_managed(settings, config.scripting, loaded, managed, artifacts, prebuilt));
             }
             // Code sweep B3-DL1-EXPORT-XML: only IDEs read the XML documentation files of the assemblies, so they stay
             // in the SDK folders and never ship. The publish copies the one of every assembly the bootstrap references
@@ -1744,29 +1930,37 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
             // 2 did not clear).
             const core::result<void> pruned = remove_managed_documentation_files(managed);
             if (!pruned.has_value()) {
-                return export_error(STEP_NAMES[2], pruned.get_error());
+                return export_error(export_pipeline::STEP_NAMES[2], pruned.get_error());
             }
             report.managedPublished = true;
             report.copiedFiles.emplace_back(MANAGED_DIRECTORY);
         }
     }
     finish(2, report.managedPublished);
+    return core::result<void>::success();
+}
 
+core::result<void> export_run::state::export_modules() {
     // 4. Modules. The binaries it ships are runtime components step 6 lists.
-    announce(3);
-    std::vector<std::filesystem::path> moduleBinaries = {};
-    if (mContext->modules != nullptr) {
-        const core::result<void> exported =
-          mContext->modules->export_layout(output, modules::build_config::DISTRIBUTION);
-        if (!exported.has_value()) {
-            return export_error(STEP_NAMES[3], exported.get_error());
+    if (moduleManager != nullptr) {
+        // run() takes its steps without a frame between them, so no module request is applied while it works. A
+        // host that advances the run over its frames may have loaded or unloaded a module since the cook, and a
+        // game must not ship without a module its content counts on, or with one the cook never saw.
+        if (shipped_module_names(moduleManager) != cookedWithModules) {
+            return export_error(
+              export_pipeline::STEP_NAMES[3],
+              "the project's modules changed while the export ran; export again"
+            );
         }
-        const modules::module_registry &registry = mContext->modules->registry();
+        const core::result<void> exported =
+          moduleManager->export_layout(output, modules::build_config::DISTRIBUTION);
+        if (!exported.has_value()) {
+            return export_error(export_pipeline::STEP_NAMES[3], exported.get_error());
+        }
+        const modules::module_registry &registry = moduleManager->registry();
         for (const modules::module_id id : registry.load_order()) {
             const modules::module_manifest &manifest = registry.manifest(id);
-            const bool shipped = manifest.kind != modules::module_kind::ENGINE && !manifest.editorOnly
-              && !registry.root_directory(id).empty();
-            if (shipped) {
+            if (ships_with_export(registry, id)) {
                 ++report.modulesExported;
                 report.copiedFiles.push_back(std::format("{}/{}", MODULES_DIRECTORY, manifest.name));
                 const std::filesystem::path binary = modules::module_binary_path(
@@ -1780,11 +1974,13 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
             }
         }
     }
-    finish(3, mContext->modules != nullptr);
+    finish(3, moduleManager != nullptr);
+    return core::result<void>::success();
+}
 
+core::result<void> export_run::state::copy_runtime() {
     // 5. Runtime.
-    announce(4);
-    std::vector<core::runtime_component_listing> shippedComponents = {};
+    std::error_code fsError = {};
     if (!settings.copyRuntime || settings.distributionDirectory.empty()) {
         for (const assets::cook_runtime_component &component : neededComponents) {
             report.warnings.push_back(std::format(
@@ -1802,9 +1998,9 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
             );
         } else {
             const std::filesystem::path source = settings.distributionDirectory;
-            const std::string runtimeName = runtime_executable_name();
+            const std::string runtimeName = export_pipeline::runtime_executable_name();
             const std::string sharedName = core::dynamic_library::decorate_name("conjure_shared");
-            const std::string_view step = STEP_NAMES[4];
+            const std::string_view step = export_pipeline::STEP_NAMES[4];
             std::vector<std::string> &copied = report.copiedFiles;
             CONJURE_TRY(copy_into(step, source / runtimeName, output / runtimeName, copied, output));
             CONJURE_TRY(copy_into(step, source / sharedName, output / sharedName, copied, output));
@@ -1833,7 +2029,7 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
             }
             // The licence notices of the engine and of what is linked into it travel with the binaries (06 D15); a
             // runtime component the game needs ships with its own (19 12.1.15).
-            const std::string noticesName(NOTICES_FILE_NAME);
+            const std::string noticesName(export_pipeline::NOTICES_FILE_NAME);
             const bool baseNotices = std::filesystem::is_regular_file(source / noticesName, fsError);
             std::string notices = {};
             if (baseNotices && !neededComponents.empty()) {
@@ -1849,7 +2045,7 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
                 source,
                 output,
                 neededComponents,
-                loaded->description().ui.defaultFont,
+                loaded.description().ui.defaultFont,
                 defaultFontUser,
                 notices,
                 report
@@ -1874,7 +2070,7 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
                     "the distribution directory holds no {}; the exported game carries the engine and the "
                     "third-party software linked into it without their licence notices (building conjure_runtime "
                     "writes the file next to it)",
-                    NOTICES_FILE_NAME
+                    export_pipeline::NOTICES_FILE_NAME
                   )
                 );
             }
@@ -1889,70 +2085,114 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
         }
     }
     finish(4, settings.copyRuntime && !settings.distributionDirectory.empty());
+    return core::result<void>::success();
+}
 
+core::result<void> export_run::state::write_project() {
     // 6. project.json. An export is a Distribution export (04_editor D19), which never enables GPU validation
     // (code sweep F458): the shipped file says "off" whatever the project names, so project::apply_to cannot raise
     // the runtime's OFF default for players. --gpu-validation on the shipped runtime still sets a level for one run.
     // "runtime_components" lists what the game may load at run time; the runtime loads nothing else
     // (docs/CONVENTIONS.md section 9). scripting.assembly names the game assembly where step 3 put it (code sweep
     // F080 (d)).
-    announce(5);
-    {
-        project shipped = *loaded;
-        shipped.description().rendering.gpuValidation = gpu_validation_level::OFF;
-        if (!defaultFontCooked) {
-            // The game loads what this key names at startup, and its pack is all it can load (19 12.8).
-            shipped.description().ui.defaultFont.clear();
-        }
-        if (report.managedPublished) {
-            const std::filesystem::path &named = loaded->description().scripting.gameAssembly;
-            const std::filesystem::path assembly = shipped_game_assembly(named, settings.scriptsProject);
-            std::error_code probe = {};
-            const bool published = !assembly.empty() && std::filesystem::is_regular_file(output / assembly, probe);
-            if (!named.empty()) {
-                // The project's own path lies outside the export, so the managed/ one is never worse.
-                shipped.description().scripting.gameAssembly = assembly;
-                if (!published) {
-                    report.warnings.push_back(std::format(
-                      "the exported project.json names the game assembly '{}', which step 3 did not publish; {}",
-                      display_utf8(assembly),
-                      missing_game_assembly_outcome(shipped.description().scripting)
-                    ));
-                }
-            } else if (published) {
-                shipped.description().scripting.gameAssembly = assembly;
-            } else if (!assembly.empty()) {
-                // Named but missing, the assembly would fail the game's start when scripting.required is true (its
-                // default), where a project naming none starts without scripts.
+    project shipped = loaded;
+    shipped.description().rendering.gpuValidation = gpu_validation_level::OFF;
+    if (!defaultFontCooked) {
+        // The game loads what this key names at startup, and its pack is all it can load (19 12.8).
+        shipped.description().ui.defaultFont.clear();
+    }
+    if (report.managedPublished) {
+        const std::filesystem::path &named = loaded.description().scripting.gameAssembly;
+        const std::filesystem::path assembly = shipped_game_assembly(named, settings.scriptsProject);
+        std::error_code probe = {};
+        const bool published = !assembly.empty() && std::filesystem::is_regular_file(output / assembly, probe);
+        if (!named.empty()) {
+            // The project's own path lies outside the export, so the managed/ one is never worse.
+            shipped.description().scripting.gameAssembly = assembly;
+            if (!published) {
                 report.warnings.push_back(std::format(
-                  "the project names no scripting.assembly and step 3 did not publish '{}', the assembly its scripts "
-                  "project builds by default; the exported project.json names none, so the exported game runs "
-                  "without its scripts until scripting.assembly names the assembly the scripts project builds",
-                  display_utf8(assembly)
+                  "the exported project.json names the game assembly '{}', which step 3 did not publish; {}",
+                  display_utf8(assembly),
+                  missing_game_assembly_outcome(shipped.description().scripting)
                 ));
             }
+        } else if (published) {
+            shipped.description().scripting.gameAssembly = assembly;
+        } else if (!assembly.empty()) {
+            // Named but missing, the assembly would fail the game's start when scripting.required is true (its
+            // default), where a project naming none starts without scripts.
+            report.warnings.push_back(std::format(
+              "the project names no scripting.assembly and step 3 did not publish '{}', the assembly its scripts "
+              "project builds by default; the exported project.json names none, so the exported game runs "
+              "without its scripts until scripting.assembly names the assembly the scripts project builds",
+              display_utf8(assembly)
+            ));
         }
-        CONJURE_TRY_ASSIGN(
-          shipped.description().runtimeComponents,
-          exported_runtime_components(
-            output,
-            moduleBinaries,
-            shippedComponents,
-            report.managedPublished,
-            loaded->description()
-          )
-        );
-        core::json::document document = shipped.to_json();
-        document.set("cooked", true);
-        document.set("cooked_root", std::string_view(COOKED_DIRECTORY));
-        const core::result<void> written = document.write_file(output / PROJECT_FILE_NAME, true);
-        if (!written.has_value()) {
-            return export_error(STEP_NAMES[5], written.get_error());
-        }
-        report.copiedFiles.emplace_back(PROJECT_FILE_NAME);
-        finish(5, true);
     }
+    CONJURE_TRY_ASSIGN(
+      shipped.description().runtimeComponents,
+      exported_runtime_components(
+        output,
+        moduleBinaries,
+        shippedComponents,
+        report.managedPublished,
+        loaded.description()
+      )
+    );
+    core::json::document document = shipped.to_json();
+    document.set("cooked", true);
+    document.set("cooked_root", std::string_view(COOKED_DIRECTORY));
+    const core::result<void> written = document.write_file(output / PROJECT_FILE_NAME, true);
+    if (!written.has_value()) {
+        return export_error(export_pipeline::STEP_NAMES[5], written.get_error());
+    }
+    report.copiedFiles.emplace_back(PROJECT_FILE_NAME);
+    finish(5, true);
+    return core::result<void>::success();
+}
 
+void export_run::state::advance() {
+    core::result<void> worked = core::result<void>::success();
+    switch (current) {
+        case phase::BUILD_MODULE: {
+            worked = build_module();
+            break;
+        }
+        case phase::COOK: {
+            worked = cook();
+            break;
+        }
+        case phase::MANAGED: {
+            worked = publish_managed();
+            break;
+        }
+        case phase::MODULES: {
+            worked = export_modules();
+            break;
+        }
+        case phase::RUNTIME: {
+            worked = copy_runtime();
+            break;
+        }
+        case phase::PROJECT: {
+            worked = write_project();
+            break;
+        }
+        case phase::DONE: {
+            return;
+        }
+    }
+    if (!worked.has_value()) {
+        fail(std::move(worked).get_error());
+        return;
+    }
+    // The next step is announced as soon as this one ends, not when its work starts: a host that draws between two
+    // calls then shows a step's name before the call that blocks for its work.
+    current = static_cast<phase>(static_cast<u8>(current) + 1);
+    if (current != phase::DONE) {
+        announce(static_cast<usize>(current));
+        return;
+    }
     if (progress) {
         progress("done", 1.0f);
     }
@@ -1966,5 +2206,9 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
       output.generic_string(),
       report.elapsedSeconds
     );
-    return report;
+}
+
+void export_run::state::fail(core::error error) {
+    endedBy = std::move(error);
+    current = phase::DONE;
 }

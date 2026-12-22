@@ -9,16 +9,19 @@
 #include <array>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 // The export pipeline (docs/design/06_engine_loop.md 3.6, ARCHITECTURE.md 8, R21): the one owner of
-// `conjure_editor --export <dir>` and the editor's project.export command. Synchronous, main thread,
-// outside a frame. Steps, each logged; the first that fails ends the export with EXPORT_FAILED, the steps
-// before it keep their output, and step 5 (a copy file by file) keeps the files it had copied. The steps are not
-// all-or-nothing: a failed export can leave <dir> partly cleared and partly written.
+// `conjure_editor --export <dir>` and the editor's project.export command. export_pipeline::run() is synchronous;
+// begin() and export_run::advance() let a host spread the same work over its frames, one step a call (code sweep
+// F490). All of it runs on the main thread, at a point where no job reads the asset database. Steps, each logged;
+// the first that fails ends the export with EXPORT_FAILED, the steps before it keep their output, and step 5 (a
+// copy file by file) keeps the files it had copied. The steps are not all-or-nothing: a failed export can leave
+// <dir> partly cleared and partly written.
 //
 //   1  build the native game module in Distribution (when <project>/module.json declares a binary)
 //   2  remove what an earlier export left in <dir>, then assets::asset_cooker::cook -> <dir>/cooked/content.cpak +
@@ -243,6 +246,72 @@ namespace conjure::engine {
         f64 elapsedSeconds = 0.0;
     };
 
+    /// <summary>
+    /// How export_run::advance() waits for a tool a step runs (cmake in step 1, dotnet in step 3). Both values wait
+    /// for the tool to exit for now.
+    /// </summary>
+    enum class export_wait : u8 {
+        POLL,
+        BLOCK
+    };
+
+    /// <summary>
+    /// One export in progress (export_pipeline::begin), for a host that spreads the six steps over its frames.
+    /// Main thread only, and only where export_pipeline::run() may be called. It holds copies of the project and
+    /// the engine configuration taken at begin(), so a change to either after that does not reach the export, and
+    /// pointers to the engine's asset database, job system and module manager: destroy it before the engine shuts
+    /// those down. Destroying an unfinished run is cancel().
+    /// </summary>
+    class CONJURE_API export_run {
+        private:
+            friend class export_pipeline;       // begin() builds the state
+
+            struct state;
+            std::unique_ptr<state> mState{};
+
+        public:
+            /// <summary>
+            /// For export_pipeline::begin() only: nothing else can build a state. 'initial' is not null.
+            /// </summary>
+            explicit export_run(std::unique_ptr<state> initial);
+            ~export_run();
+
+            export_run(const export_run &) = delete;
+            export_run &operator=(const export_run &) = delete;
+
+        public:
+            /// <summary>
+            /// True once the last step ended, a step failed or the run was cancelled: take_result() says which.
+            /// </summary>
+            [[nodiscard]] bool finished() const noexcept;
+
+            /// <summary>
+            /// The step the next advance() works on (export_pipeline::STEP_NAMES), "done" once finished.
+            /// </summary>
+            [[nodiscard]] std::string_view current_step() const noexcept;
+
+            /// <summary>
+            /// Does the work of current_step() and returns: the step's whole work, blocking for as long as it
+            /// takes. Before it returns it tells the progress callback the next step's name, or "done", so a host
+            /// that draws between two calls shows a step before the call that works on it. A step that fails ends
+            /// the run. Nothing when finished.
+            /// </summary>
+            void advance(export_wait wait);
+
+            /// <summary>
+            /// Ends the export now: the result is CANCELLED (core) naming the step that was next. What the finished
+            /// steps wrote stays, as after a failed export, so the next export into the folder clears it. Nothing
+            /// when finished.
+            /// </summary>
+            void cancel();
+
+            /// <summary>
+            /// The report, or the error that ended the export. INVALID_STATE (core) before finished(), and for
+            /// every call after the first that gave the result.
+            /// </summary>
+            [[nodiscard]] core::result<export_report> take_result();
+    };
+
     class CONJURE_API export_pipeline {
         public:
             /// <summary>
@@ -349,6 +418,20 @@ namespace conjure::engine {
             /// directory such a component is not copied or listed, and the report warns that the game lacks it.
             /// </summary>
             [[nodiscard]] core::result<export_report> run(
+              const export_settings &settings,
+              const progress_fn &progress = {}
+            );
+
+            /// <summary>
+            /// Starts an export that the caller advances step by step. It checks the settings exactly as run() does
+            /// before step 1 (the same errors in the same order, and nothing written on a refusal), creates the
+            /// output directory, tells 'progress' the first step's name and returns the run, which has done no
+            /// step's work yet. 'settings' and 'progress' are copied. run() is begin() followed by
+            /// export_run::advance() until the run has finished. A step may fail with one error run() cannot meet:
+            /// EXPORT_FAILED naming export_modules when the set of modules that ship is no longer the one the cook
+            /// saw (a module was loaded or unloaded between two calls).
+            /// </summary>
+            [[nodiscard]] core::result<std::unique_ptr<export_run>> begin(
               const export_settings &settings,
               const progress_fn &progress = {}
             );
