@@ -513,6 +513,41 @@ namespace conjure::editor::support {
             return defaults.is_object() && defaults.contains("anti_aliasing");
         }
 
+        /// <summary>
+        /// Emits warning STARTUP_SCENE_UNKNOWN when the project's startup scene is another asset than 'previous'
+        /// and names none the editor knows. The change is kept, because the scene may be about to be created, but
+        /// never silently: unless the scene exists by then, the next start of the project has no scene to load.
+        /// </summary>
+        void warn_about_unknown_startup_scene(editor_context &context, const std::filesystem::path &previous) {
+            const std::filesystem::path &scene = context.project()->description().startupScene;
+            if (scene.empty() || context.assets() == nullptr) {
+                return;
+            }
+            // Compared as the asset paths the engine resolves, not as spelt: saving respells a path
+            // ("assets://scenes/./main.scene.json" loses its dot), and the same scene named another way is no change.
+            const std::string assetPath = engine::detail::startup_scene_asset_path(scene);
+            if (engine::detail::startup_scene_asset_path(previous) == assetPath) {
+                return;
+            }
+            // The lookup application::load_startup_scene makes at the next start, asked of the assets the editor
+            // knows now.
+            if (context.assets()->find(assetPath).has_value()) {
+                return;
+            }
+            context.events().emit(
+              editor_event::WARNING,
+              core::json::object({
+                {"code", "STARTUP_SCENE_UNKNOWN"},
+                {"message", std::format(
+                   "the startup scene '{}' is no asset the editor knows: unless it exists at the next start, the "
+                   "game refuses to start and the editor opens an empty scene",
+                   assetPath
+                 )},
+                {"path", assetPath},
+              })
+            );
+        }
+
         core::result<command_outcome> project_set_settings(command_invocation &invocation) {
             editor_context &context = invocation.context;
             engine::project *project = context.project();
@@ -595,7 +630,9 @@ namespace conjure::editor::support {
             if (!saved.has_value()) {
                 return io_error(std::format("cannot write project.json: {}", saved.get_error().message()));
             }
+            const std::filesystem::path previousStartupScene = project->description().startupScene;
             *project = std::move(edited);
+            warn_about_unknown_startup_scene(context, previousStartupScene);
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
             // The next frame's extraction reads the new defaults, so the picture follows the edit and its undo.
             if (liveDefaults != nullptr && renderChange.changed) {
@@ -970,7 +1007,8 @@ namespace conjure::editor::support {
             "must describe the same settings without the legacy key, else INVALID_ARGS. Undo supplies the earlier "
             "file as text, restoring its exact bytes, only while that file still matched the editor's settings at the "
             "change; otherwise it writes the editor's earlier settings. Either way undo overwrites any hand edit made "
-            "to project.json after the change.",
+            "to project.json after the change. A startup_scene changed to a path that is no known asset is saved and "
+            "emits warning {code: \"STARTUP_SCENE_UNKNOWN\"}.",
             R"({"type":"object","properties":{"settings":{"type":"object","additionalProperties":true},)"
             R"("replace":{"type":"boolean"},"text":{"type":"string"}},"required":["settings"]})",
             ANY_OBJECT_SCHEMA.data(),

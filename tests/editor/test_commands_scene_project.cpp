@@ -40,6 +40,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 // scene.* and project.* (docs/design/04_editor.md 4.4).
 
@@ -54,6 +55,13 @@ namespace {
         return core::json::object({
           {"settings", core::json::object({{"rendering", core::json::object({{"defaults", std::move(defaults)}})}})},
         });
+    }
+
+    /// <summary>
+    /// project.set_settings arguments that set startup_scene ("" names none).
+    /// </summary>
+    core::json::document startup_scene_patch(std::string_view scene) {
+        return core::json::object({{"settings", core::json::object({{"startup_scene", scene}})}});
     }
 
     /// <summary>
@@ -604,6 +612,59 @@ TEST_SUITE("editor/commands_scene_project") {
           core::json::object({{"settings", core::json::object({{"startup_scene", "assets://levels/main.scene.json"}})}})
         );
         CHECK(editor.ok("project.info").root()["startupScene"].as_string() == "assets://levels/main.scene.json");
+    }
+
+    TEST_CASE("regression - code sweep F651 project.set_settings saves a startup scene that is no known asset with a "
+      "STARTUP_SCENE_UNKNOWN warning") {
+        // Before the fix a misspelt startup scene was saved without a word: the next start of the game refused to
+        // run and the editor opened an empty scene.
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const std::filesystem::path file = editor.project_directory() / "project.json";
+
+        // A scene the project has raises nothing, relative to the assets root or with its scheme.
+        editor.clear_events();
+        (void) editor.ok("project.set_settings", startup_scene_patch("scenes/test.scene.json"));
+        (void) editor.ok("project.set_settings", startup_scene_patch(editor_test::TEST_SCENE));
+        CHECK(editor.warnings("STARTUP_SCENE_UNKNOWN").empty());
+
+        // A misspelt one is still saved, because the scene may be about to be made, and the warning names the
+        // asset path the next start looks for.
+        editor.clear_events();
+        const core::json::document saved =
+          editor.ok("project.set_settings", startup_scene_patch("scenes/tset.scene.json"));
+        CHECK(saved.root()["startupScene"].as_string() == "scenes/tset.scene.json");
+        CHECK(editor_test::read_text_file(file).find("scenes/tset.scene.json") != std::string::npos);
+        const std::vector<protocol_event> warnings = editor.warnings("STARTUP_SCENE_UNKNOWN");
+        REQUIRE(warnings.size() == 1);
+        CHECK(warnings.front().data.root()["path"].as_string() == "assets://scenes/tset.scene.json");
+        CHECK(warnings.front().data.root()["message"].as_string().find("startup scene") != std::string::npos);
+
+        // The same scene spelt another way is no change, and an edit elsewhere leaves the startup scene as it is:
+        // neither repeats the warning, nor do their undos.
+        editor.clear_events();
+        (void) editor.ok("project.set_settings", startup_scene_patch("assets://scenes/tset.scene.json"));
+        (void) editor.ok("history.undo");
+        (void) editor.ok("project.set_settings", window_width_patch(1000));
+        (void) editor.ok("history.undo");
+        CHECK(editor.warnings("STARTUP_SCENE_UNKNOWN").empty());
+
+        // A project may name no startup scene at all.
+        (void) editor.ok("project.set_settings", startup_scene_patch(""));
+        CHECK(editor.warnings("STARTUP_SCENE_UNKNOWN").empty());
+
+        // The undo puts the misspelt scene back and says so again, as the edit that named it did.
+        (void) editor.ok("history.undo");
+        CHECK(editor.ok("project.info").root()["startupScene"].as_string() == "scenes/tset.scene.json");
+        CHECK(editor.warnings("STARTUP_SCENE_UNKNOWN").size() == 1);
+
+        // So does a redo: back to the scene the project has, then forward to the misspelt one again.
+        (void) editor.ok("history.undo");
+        CHECK(editor.ok("project.info").root()["startupScene"].as_string() == editor_test::TEST_SCENE);
+        editor.clear_events();
+        (void) editor.ok("history.redo");
+        CHECK(editor.ok("project.info").root()["startupScene"].as_string() == "scenes/tset.scene.json");
+        CHECK(editor.warnings("STARTUP_SCENE_UNKNOWN").size() == 1);
     }
 
     TEST_CASE("regression - project.create serialises a name with quotes, backslashes and control characters") {

@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `df51ca796ae065ac`
+- schemaHash: `ffac97528326bc05`
 - commands: 127
 
 ## `asset.create_folder`
@@ -1776,7 +1776,8 @@ rendering.defaults.anti_aliasing (msaa_sample_count), and is INVALID_ARGS when t
 rendering.defaults.anti_aliasing. text (with replace) must describe the same settings without the legacy key, else
 INVALID_ARGS. Undo supplies the earlier file as text, restoring its exact bytes, only while that file still matched
 the editor's settings at the change; otherwise it writes the editor's earlier settings. Either way undo overwrites
-any hand edit made to project.json after the change.
+any hand edit made to project.json after the change. A startup_scene changed to a path that is no known asset is
+saved and emits warning {code: "STARTUP_SCENE_UNKNOWN"}.
 
 Arguments:
 
