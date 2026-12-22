@@ -66,11 +66,14 @@ namespace {
         REQUIRE(world.is_alive(reference));
         const ecs::component_mask mask = world.mask_of(spawned);
         CHECK(mask == world.mask_of(reference));
-        mask.for_each_set([&](ecs::component_id id) {
+        std::vector<ecs::component_id> components = {};
+        components.reserve(mask.count());
+        mask.for_each_set([&components](ecs::component_id id) { components.push_back(id); });
+        for (const ecs::component_id id : components) {
             const ecs::component_info &info = world.registry().info(id);
             CAPTURE(info.name.view());
             if (info.is_tag() || id == ids.guid) {
-                return;
+                continue;
             }
             const void *left = world.get_raw(spawned, id);
             const void *right = world.get_raw(reference, id);
@@ -80,10 +83,10 @@ namespace {
                 const scene::parent *spawnedParent = static_cast<const scene::parent *>(left);
                 const scene::parent *referenceParent = static_cast<const scene::parent *>(right);
                 CHECK(spawnedParent->value == referenceParent->value);
-                return;
+                continue;
             }
             CHECK(std::memcmp(left, right, info.size) == 0);
-        });
+        }
     }
 
     /// <summary>

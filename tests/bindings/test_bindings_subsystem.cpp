@@ -246,16 +246,25 @@ TEST_SUITE("bindings/bindings_subsystem") {
         std::array<u32, 1> transformIds = {app->context().components->id_of<scene::local_transform>().value};
         std::array<uint64_t, 2> created = {};
         scripting::null_script_host &host = static_cast<scripting::null_script_host &>(runtime.host());
+        bool scopeReady = false;
         host.set_phase_hook([&](scripting::script_phase, f32) {
             conjure_query_scope scope = {};
-            REQUIRE(api.query_begin(transformIds.data(), 1, nullptr, 0, &scope) == 0);
-            REQUIRE(app->context().world->is_locked());
-            CHECK(api.entity_create_many(2, parent.value().to_u64(), created.data()) == 2);
+            const bool begun = api.query_begin(transformIds.data(), 1, nullptr, 0, &scope) == 0;
+            CHECK(begun);
+            if (!begun) {
+                return;
+            }
+            scopeReady = app->context().world->is_locked();
+            CHECK(scopeReady);
+            if (scopeReady) {
+                CHECK(api.entity_create_many(2, parent.value().to_u64(), created.data()) == 2);
+            }
             api.query_end(scope.scope_id);
             CHECK_FALSE(app->context().world->is_locked());
         });
         runtime.run_phase(scripting::script_phase::UPDATE, 1.0f / 60.0f);
         host.set_phase_hook({});
+        REQUIRE(scopeReady);
         for (const uint64_t packed : created) {
             CHECK(app->context().world->is_alive(marshal::to_entity(packed)));
             CHECK(active.tree().parent_of(marshal::to_entity(packed)) == parent.value());
@@ -293,9 +302,14 @@ TEST_SUITE("bindings/bindings_subsystem") {
         std::array<u32, 1> transformIds = {app->context().components->id_of<scene::local_transform>().value};
         uint64_t created = 0;
         scripting::null_script_host &host = static_cast<scripting::null_script_host &>(runtime.host());
+        bool begun = false;
         host.set_phase_hook([&](scripting::script_phase, f32) {
             conjure_query_scope scope = {};
-            REQUIRE(api.query_begin(transformIds.data(), 1, nullptr, 0, &scope) == 0);
+            begun = api.query_begin(transformIds.data(), 1, nullptr, 0, &scope) == 0;
+            CHECK(begun);
+            if (!begun) {
+                return;
+            }
             CHECK(api.entity_create_many(1, 0, &created) == 1);
             CHECK(bindings::detail::pending_fixup_count() == 1);
             api.query_end(scope.scope_id);
@@ -303,6 +317,7 @@ TEST_SUITE("bindings/bindings_subsystem") {
         });
         runtime.run_phase(scripting::script_phase::UPDATE, 1.0f / 60.0f);
         host.set_phase_hook({});
+        REQUIRE(begun);
         CHECK(app->context().world->is_alive(marshal::to_entity(created)));
         CHECK(active.tree().parent_of(marshal::to_entity(created)).is_null());
         app->shutdown();

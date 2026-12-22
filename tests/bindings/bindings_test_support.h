@@ -200,18 +200,35 @@ namespace bindings_test {
             void inside_scope(Body &&body, bool close = true) {
                 conjure_native_api &table = api();
                 const std::array<std::uint32_t, 1> scoped = {active().ids().localTransform.value};
+                bool scopeReady = false;
+                bool bodyFailed = false;
                 null_host().set_phase_hook([&](conjure::scripting::script_phase, float) {
                     conjure_query_scope scope = {};
-                    REQUIRE(table.query_begin(scoped.data(), 1, nullptr, 0, &scope) == 0);
-                    REQUIRE(world.is_locked());
-                    body(scope);
-                    if (close) {
+                    const bool begun = table.query_begin(scoped.data(), 1, nullptr, 0, &scope) == 0;
+                    CHECK(begun);
+                    if (!begun) {
+                        return;
+                    }
+                    scopeReady = world.is_locked();
+                    CHECK(scopeReady);
+                    if (scopeReady) {
+                        // A REQUIRE in the test body has already reported its failure. Stop the case only
+                        // once the engine has finished the phase and the hook no longer holds our references.
+                        try {
+                            body(scope);
+                        } catch (const doctest::detail::TestFailureException &) {
+                            bodyFailed = true;
+                        }
+                    }
+                    if (close || !scopeReady) {
                         table.query_end(scope.scope_id);
                         CHECK_FALSE(world.is_locked());
                     }
                 });
                 runtime->run_phase(conjure::scripting::script_phase::UPDATE, 1.0f / 60.0f);
                 null_host().set_phase_hook({});
+                REQUIRE(scopeReady);
+                REQUIRE_FALSE(bodyFailed);
             }
 
             /// <summary>
