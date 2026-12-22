@@ -192,6 +192,20 @@ namespace {
                 physics.collect_contact_events();
             }
 
+            /// <summary>
+            /// run_step() with the time of collect_contact_events() appended to 'collectMilliseconds', which
+            /// the caller reserved so that a measured step does not grow it.
+            /// </summary>
+            void run_step_timing_collect(std::vector<f64> &collectMilliseconds) {
+                physics.push_transforms(STEP_SECONDS);
+                physics.step(STEP_SECONDS);
+                physics.pull_transforms();
+                const u64 start = core::ticks_now();
+                physics.collect_contact_events();
+                const u64 end = core::ticks_now();
+                collectMilliseconds.push_back(core::ticks_to_seconds(end - start) * 1000.0);
+            }
+
             void run_steps(u32 count) {
                 for (u32 index = 0; index < count; ++index) {
                     run_step();
@@ -299,6 +313,21 @@ namespace {
         return samples;
     }
 
+    /// <summary>
+    /// Measures fixture.run_step() and reports the contact collection of the measured steps as the phase
+    /// physics.contact_events: the step makes the contact records, so this is the collection at work, which
+    /// physics.sync_10k (no step between its runs) never times.
+    /// </summary>
+    void measure_step_with_collect_phase(bench_context &context, physics_fixture &fixture) {
+        const u32 measured = context.options().measuredIterations;
+        std::vector<f64> collectMilliseconds = {};
+        collectMilliseconds.reserve(context.options().warmupIterations + measured);
+        context.measure([&]() {
+            fixture.run_step_timing_collect(collectMilliseconds);
+        });
+        context.add_phase("physics.contact_events", physics_schedule::tail(collectMilliseconds, measured));
+    }
+
     [[nodiscard]] physics::physics_settings bench_settings(bool allowSleeping) {
         physics::physics_settings settings = {};
         settings.allowSleeping = allowSleeping;
@@ -331,9 +360,7 @@ CONJURE_BENCHMARK(physics.step_10k_active) {
         return;
     }
     context.set_items(context.entity_count());
-    context.measure([&]() {
-        fixture.run_step();
-    });
+    measure_step_with_collect_phase(context, fixture);
 }
 
 CONJURE_BENCHMARK(physics.step_10k_sleeping) {
@@ -438,7 +465,5 @@ CONJURE_BENCHMARK(physics.step_2k_settling) {
     }
     fixture.run_steps(30);
     context.set_items(SETTLING_BOX_COUNT);
-    context.measure([&]() {
-        fixture.run_step();
-    });
+    measure_step_with_collect_phase(context, fixture);
 }

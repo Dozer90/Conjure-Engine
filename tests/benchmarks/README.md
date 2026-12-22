@@ -224,7 +224,10 @@ these rows 4 to 30 times slower. The configure now refuses such a tree and print
   20 folders of 100 `.meta`-sized files: `META_WRITES_ATOMIC` (`write_file_atomic`: temporary, flush, rename)
   and `META_WRITES_PLAIN` (`write_file`: no temporary, no flush).
 - `physics.step_10k_active`: 10,000 dynamic unit boxes resting awake (sleeping disabled) on a static slab,
-  one fixed step (push, step, pull, collect) per iteration.
+  one fixed step (push, step, pull, collect) per iteration. The time of `collect_contact_events()` in the
+  measured steps is reported as the phase `physics.contact_events` (never thresholded): the step before it
+  makes one contact record per box, so this is the collection at work, which `physics.sync_10k` does not
+  time (nothing steps between its runs).
 - `physics.step_10k_sleeping`: the same grid created `START_ASLEEP` after 600 settle steps.
 - `physics.step_10k_sleeping_1k_triggers`: the sleeping grid plus 1,000 static trigger volumes (a static
   `rigid_body` with one trigger `box_collider`), one over each block of 5 x 2 boxes, so every box sits in
@@ -241,7 +244,7 @@ these rows 4 to 30 times slower. The configure now refuses such a tree and print
   kept for comparison and never thresholded.
 - `physics.step_2k_settling`: 1,000 columns of two boxes dropped onto the slab, sleeping disabled; the
   contact-heavy step (box-on-box and box-on-ground manifolds) that `physics.step_10k_active` (one box per
-  column, resting) does not cover.
+  column, resting) does not cover. It reports the phase `physics.contact_events` the same way.
 - `renderer.extract_10k`: 10,000 cube instances written into the renderer's own `render_scene` through
   `begin_extract()` / `allocate_meshes` / `end_extract()` (the public extract API, the pair's write slot
   keeps its capacity), then `cull_instances` against the view's frustum on the benchmark job system (the
