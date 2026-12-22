@@ -23,6 +23,12 @@ kind: header
 
 <p>Drops the queued tasks without running them and returns how many were dropped. For the owner of the main loop when that loop ends: the engine calls it while it shuts down, so a task one session left is not run by the next session started in the same process. The tasks are destroyed on the calling thread, outside the queue&#x27;s lock, so what a task holds may use the queue from its destructor; a task posted that way is dropped too, and the call returns once it finds the queue empty. Called off the designated main thread (or before one is designated) it asserts, drops nothing and returns 0.</p>
 
+#### `jobs::discard_main_thread_tasks` {#function-jobs-discard-main-thread-tasks}
+
+<div class="function-declaration" id="function-jobs-discard-main-thread-tasks-1"><pre><code><span class="na">CONJURE_API</span> <a href="../types.html#symbol-usize">usize</a> discard_main_thread_tasks(<span class="k">const</span> std::function&lt;<span class="k">bool</span>(<span class="k">const</span> std::function&lt;<span class="k">void</span>()&gt; &amp;task)&gt; &amp;selects);</code></pre></div>
+
+<p>Drops, without running them, the queued tasks <code>selects</code> returns <code>true</code> for, and returns how many. The others stay queued in their order. For the owner of the main loop when the code or data of some tasks is about to go while the loop goes on: the engine calls it before a module&#x27;s library closes. <code>selects</code> and the destructors of the dropped tasks run on the calling thread, outside the queue&#x27;s lock. A task posted meanwhile, by another thread or by one of those destructors, queues behind the tasks that stay and is not looked at, so a caller that must catch those calls again until it gets 0. Called off the designated main thread (or before one is designated) it asserts, drops nothing and returns 0.</p>
+
 #### `jobs::drain_main_thread_queue` {#function-jobs-drain-main-thread-queue}
 
 <div class="function-declaration" id="function-jobs-drain-main-thread-queue-1"><pre><code><span class="na">CONJURE_API</span> <a href="../types.html#symbol-usize">usize</a> drain_main_thread_queue();</code></pre></div>

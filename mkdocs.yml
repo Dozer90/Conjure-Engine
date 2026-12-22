@@ -1048,6 +1048,7 @@ nav:
               - "module_error.h": handbook/engine/modules/module-error.md
               - "module_events.h":
                   - handbook/engine/modules/module-events.md
+                  - "module_binary_closing_event": handbook/engine/modules/module-events/module-binary-closing-event.md
                   - "module_load_failed_event": handbook/engine/modules/module-events/module-load-failed-event.md
                   - "module_loaded_event": handbook/engine/modules/module-events/module-loaded-event.md
                   - "module_unloaded_event": handbook/engine/modules/module-events/module-unloaded-event.md

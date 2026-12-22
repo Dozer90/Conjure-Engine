@@ -53,7 +53,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <format>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -278,6 +280,59 @@ namespace {
         if (dropped > 0) {
             CONJURE_LOG_DEBUG(LOG_ENGINE, "shutdown dropped {} main-thread task(s) that had not run", dropped);
         }
+    }
+
+    /// <summary>
+    /// The address that tells which binary a task's code lives in: the function itself for a plain function
+    /// pointer, else the type information of the callable's type, which the compiler emits in the binary that
+    /// holds a lambda's or a functor's code.
+    /// </summary>
+    [[nodiscard]] const void *task_code_address(const std::function<void()> &task) noexcept {
+        const void *address = &task.target_type();
+        // Copying the bits: converting a function pointer to an object pointer is only conditionally supported.
+        if (void (*const *plain)() = task.target<void (*)()>(); plain != nullptr) {
+            std::memcpy(&address, plain, sizeof(address));
+        } else if (void (*const *quiet)() noexcept = task.target<void (*)() noexcept>(); quiet != nullptr) {
+            std::memcpy(&address, quiet, sizeof(address));
+        }
+        return address;
+    }
+
+    /// <summary>
+    /// While the returned subscription lives, the main-thread tasks whose code lives in a module's shared
+    /// library are dropped, from both queues, just before that library closes; left queued, the next frame
+    /// would call into the closed library (issue #354). Every other task stays queued: the session goes on.
+    /// No drain is under way when it happens, since the module manager closes nothing inside a frame.
+    /// Not recognised, and so left queued: a task of engine code that holds a callback of the module, and, where
+    /// the loader merges type information across libraries (Linux), a callable type both sides define.
+    /// </summary>
+    [[nodiscard]] core::event_subscription drop_tasks_of_a_closing_library(
+      engine_services &services,
+      main_thread_queue &ownQueue
+    ) {
+        return services.events.subscribe<modules::module_binary_closing_event>(
+          [&services, &ownQueue](const modules::module_binary_closing_event &closing) {
+              const auto fromLibrary = [&services, &closing](const std::function<void()> &task) {
+                  return services.modules != nullptr
+                      && services.modules->binary_contains(closing.id, task_code_address(task));
+              };
+              // Until a pass finds none: what a dropped task holds is the library's too, and may post another.
+              usize dropped = 0;
+              usize found = 0;
+              do {
+                  found = ownQueue.discard(fromLibrary) + core::jobs::discard_main_thread_tasks(fromLibrary);
+                  dropped += found;
+              } while (found > 0);
+              if (dropped > 0) {
+                  CONJURE_LOG_DEBUG(
+                    LOG_ENGINE,
+                    "dropped {} queued main-thread task(s) of module '{}' before its library closed",
+                    dropped,
+                    services.modules->registry().manifest(closing.id).name
+                  );
+              }
+          }
+        );
     }
 
     /// <summary>
@@ -854,6 +909,7 @@ core::result<void> application::start_subsystems() {
     engine_services &services = *mServices;
     mSubsystems.clear();
     mStartedSubsystemCount = 0;
+    services.closingLibraryTasks = drop_tasks_of_a_closing_library(services, *mMainThreadQueue);
 
     // Built-in adapters in the documented order (steps 6-15).
     mSubsystems.push_back(std::make_unique<platform_subsystem>(services));

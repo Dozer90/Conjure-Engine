@@ -58,6 +58,13 @@ class CONJURE_API dynamic_library
 
 ### Public
 
+#### `contains` {#function-contains}
+
+<div class="function-declaration" id="function-contains-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> contains(
+    <span class="k">const</span> <span class="k">void</span> *address) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when <code>address</code> lies inside this library&#x27;s image: its code, its data or the type information the compiler emitted there. False for <code>nullptr</code>, for an address of the program or of another library, and when nothing is loaded.</p>
+
 #### `decorate_name` {#function-decorate-name}
 
 <div class="function-declaration" id="function-decorate-name-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> std::string decorate_name(

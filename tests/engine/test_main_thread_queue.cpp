@@ -41,6 +41,18 @@ namespace {
             queue_test_calls_when_destroyed(const queue_test_calls_when_destroyed &) = delete;
             queue_test_calls_when_destroyed &operator=(const queue_test_calls_when_destroyed &) = delete;
     };
+
+    /// <summary>
+    /// A task of a type a test can look for in the queue: writes its number to 'order' when it runs.
+    /// </summary>
+    struct queue_test_numbered_task {
+        std::vector<u32> *order = nullptr;
+        u32 number = 0;
+
+        void operator()() const {
+            order->push_back(number);
+        }
+    };
 }
 
 TEST_SUITE("engine/main_thread_queue") {
@@ -150,6 +162,82 @@ TEST_SUITE("engine/main_thread_queue") {
         CHECK(queue.pending_count() == 1);
         queue.clear();
         CHECK(queue.pending_count() == 0);
+    }
+
+    TEST_CASE("main_thread_queue - discard drops the chosen tasks only and keeps the order of the others") {
+        main_thread_queue queue = {};
+        std::vector<u32> order = {};
+        for (u32 number = 1; number <= 6; ++number) {
+            queue.post(queue_test_numbered_task{&order, number});
+        }
+        queue.post([&order]() {
+            order.push_back(7);
+        });
+
+        // Nothing chosen, nothing dropped.
+        const usize none = queue.discard([](const std::function<void()> &) {
+            return false;
+        });
+        CHECK(none == 0);
+        CHECK(queue.pending_count() == 7);
+
+        // The even numbers go. The lambda is a task of another type, and stays whatever it would write.
+        const usize dropped = queue.discard([](const std::function<void()> &task) {
+            const queue_test_numbered_task *numbered = task.target<queue_test_numbered_task>();
+            return numbered != nullptr && numbered->number % 2 == 0;
+        });
+        CHECK(dropped == 3);
+        CHECK(queue.pending_count() == 4);
+        CHECK(queue.drain() == 4);
+        CHECK(order == std::vector<u32>{1, 3, 5, 7});
+    }
+
+    TEST_CASE("main_thread_queue - discard destroys what it drops outside the lock, and leaves queued what a "
+              "destructor posts") {
+        main_thread_queue queue = {};
+        u32 runs = 0;
+        usize pendingAtExit = 99;
+        queue.post([held = std::make_shared<queue_test_calls_when_destroyed>([&queue, &runs, &pendingAtExit]() {
+            pendingAtExit = queue.pending_count();
+            queue.post([&runs]() {
+                ++runs;
+            });
+        })]() {
+            (void) held;
+        });
+        const auto everything = [](const std::function<void()> &) {
+            return true;
+        };
+
+        CHECK(queue.discard(everything) == 1);
+        CHECK(pendingAtExit == 0);
+        CHECK(queue.pending_count() == 1);
+        CHECK(queue.discard(everything) == 1);
+        CHECK(queue.pending_count() == 0);
+        CHECK(runs == 0);
+    }
+
+    TEST_CASE("main_thread_queue - discard chooses outside the lock: the predicate may use the queue") {
+        main_thread_queue queue = {};
+        std::vector<u32> order = {};
+        queue.post(queue_test_numbered_task{&order, 1});
+        queue.post(queue_test_numbered_task{&order, 2});
+
+        // The predicate asks the queue's size and posts: both take the queue's lock. What it posts queues
+        // behind the task that stays, and is not offered to the predicate in this call.
+        usize asked = 0;
+        const usize dropped = queue.discard([&queue, &order, &asked](const std::function<void()> &task) {
+            ++asked;
+            (void) queue.pending_count();
+            queue.post(queue_test_numbered_task{&order, 9});
+            const queue_test_numbered_task *numbered = task.target<queue_test_numbered_task>();
+            return numbered != nullptr && numbered->number == 1;
+        });
+        CHECK(dropped == 1);
+        CHECK(asked == 2);
+        CHECK(queue.pending_count() == 3);
+        CHECK(queue.drain() == 3);
+        CHECK(order == std::vector<u32>{2, 9, 9});
     }
 
     TEST_CASE("main_thread_queue - a nested drain asserts and runs nothing") {

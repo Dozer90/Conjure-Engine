@@ -83,6 +83,13 @@ namespace conjure::core {
             [[nodiscard]] void *symbol(const char *name) const noexcept;
 
             /// <summary>
+            /// True when 'address' lies inside this library's image: its code, its data or the type
+            /// information the compiler emitted there. False for nullptr, for an address of the program or
+            /// of another library, and when nothing is loaded.
+            /// </summary>
+            [[nodiscard]] bool contains(const void *address) const noexcept;
+
+            /// <summary>
             /// symbol() converted to a pointer type, typically a function pointer. Returns nullptr
             /// when the symbol does not exist.
             /// </summary>

@@ -219,6 +219,13 @@ namespace conjure::modules {
             [[nodiscard]] bool any_loaded() const noexcept;
 
             /// <summary>
+            /// True when 'address' lies inside the shared library the module 'id' is loaded from. False for a
+            /// stale id and for a module without a loaded library (one built into the program included). For a
+            /// listener of module_binary_closing_event.
+            /// </summary>
+            [[nodiscard]] bool binary_contains(module_id id, const void *address) const noexcept;
+
+            /// <summary>
             /// Writes &lt;out&gt;/modules/&lt;name&gt;/ (manifest without editorOnly, the
             /// bin/&lt;platform&gt;-&lt;arch&gt;-&lt;config&gt;/ directory and the managed assemblies) for every
             /// LOADED module that is not an engine module, not editor-only and not static.

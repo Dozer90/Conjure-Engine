@@ -17,6 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
+| [`module_binary_closing_event`](module-events/module-binary-closing-event.md) | The shared library of a module is about to be closed: the last moment at which code and data inside it can be used, so whatever still points into it must go now. <code>module_manager::binary_contains(id, address)</code> tells what does. Published wherever the manager closes a library. In an unload or a full reload the order is: the module deactivates, <code><a href="module-events/module-unloading-event.html">module_unloading_event</a></code>, the consumers detach, the module&#x27;s context and registrations go, this event, the library closes. A load that fails after its entry ran publishes it too, with no <code><a href="module-events/module-unloading-event.html">module_unloading_event</a></code> before. Never for a module built into the program, a managed-only reload, a <code>FAULTED</code> module (its library stays mapped) or a manager that keeps binaries resident. A handler must not load or unload modules. |
 | [`module_load_failed_event`](module-events/module-load-failed-event.md) | A load attempt failed and applied nothing; the error is also <code>module_registry::last_error()</code>. |
 | [`module_loaded_event`](module-events/module-loaded-event.md) | A module is <code>LOADED</code>: every consumer attached and onActivated ran. |
 | [`module_unloaded_event`](module-events/module-unloaded-event.md) | A module is <code>UNLOADED</code> and its id is stale; the name is kept for listeners that key by name. |

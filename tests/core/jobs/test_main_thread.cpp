@@ -45,6 +45,16 @@ namespace {
             posts_when_destroyed(const posts_when_destroyed &) = delete;
             posts_when_destroyed &operator=(const posts_when_destroyed &) = delete;
     };
+
+    // A task of a type a test can look for in the queue: writes its number to 'order' when it runs.
+    struct main_thread_test_numbered_task {
+        std::vector<int> *order = nullptr;
+        int number = 0;
+
+        void operator()() const {
+            order->push_back(number);
+        }
+    };
 }
 
 TEST_SUITE("core/main_thread") {
@@ -373,6 +383,102 @@ TEST_SUITE("core/main_thread") {
         CHECK(is_main_thread());
 
         // The task is still there for the real main thread.
+        CHECK(drain_main_thread_queue() == 1);
+        CHECK(ran.load() == 1);
+    }
+
+    TEST_CASE("main_thread - discard_main_thread_tasks drops the chosen tasks only and keeps the order of the "
+              "others") {
+        drain_everything();
+        std::vector<int> order = {};
+        for (int number = 1; number <= 6; ++number) {
+            post_to_main_thread(main_thread_test_numbered_task{&order, number});
+        }
+        post_to_main_thread([&order] {
+            order.push_back(7);
+        });
+
+        // Nothing chosen, nothing dropped.
+        const usize none = discard_main_thread_tasks([](const std::function<void()> &) {
+            return false;
+        });
+        CHECK(none == 0);
+        CHECK(main_thread_queue_size() == 7);
+
+        // The even numbers go. The lambda is a task of another type, and stays whatever it would write.
+        const usize dropped = discard_main_thread_tasks([](const std::function<void()> &task) {
+            const main_thread_test_numbered_task *numbered = task.target<main_thread_test_numbered_task>();
+            return numbered != nullptr && numbered->number % 2 == 0;
+        });
+        CHECK(dropped == 3);
+        CHECK(main_thread_queue_size() == 4);
+        CHECK(drain_main_thread_queue() == 4);
+        CHECK(order == std::vector<int>{1, 3, 5, 7});
+    }
+
+    TEST_CASE("main_thread - discard_main_thread_tasks leaves queued what the destructor of a dropped task posts") {
+        drain_everything();
+        int runs = 0;
+        post_to_main_thread([held = std::make_shared<posts_when_destroyed>(runs)] {
+            (void) held;
+        });
+        const auto everything = [](const std::function<void()> &) {
+            return true;
+        };
+
+        // The destructor posts, which takes the lock the tasks were chosen under: they are destroyed outside it.
+        // What it posted was not looked at, and is there for the caller's next call.
+        CHECK(discard_main_thread_tasks(everything) == 1);
+        CHECK(main_thread_queue_size() == 1);
+        CHECK(discard_main_thread_tasks(everything) == 1);
+        CHECK(main_thread_queue_size() == 0);
+        CHECK(discard_main_thread_tasks(everything) == 0);
+        CHECK(runs == 0);
+    }
+
+    TEST_CASE("main_thread - discard_main_thread_tasks chooses outside the lock: the predicate may use the queue") {
+        drain_everything();
+        std::vector<int> order = {};
+        post_to_main_thread(main_thread_test_numbered_task{&order, 1});
+        post_to_main_thread(main_thread_test_numbered_task{&order, 2});
+
+        // The predicate asks the queue's size and posts: both take the queue's lock. What it posts queues
+        // behind the task that stays, and is not offered to the predicate in this call.
+        usize asked = 0;
+        const usize dropped = discard_main_thread_tasks([&order, &asked](const std::function<void()> &task) {
+            ++asked;
+            (void) main_thread_queue_size();
+            post_to_main_thread(main_thread_test_numbered_task{&order, 9});
+            const main_thread_test_numbered_task *numbered = task.target<main_thread_test_numbered_task>();
+            return numbered != nullptr && numbered->number == 1;
+        });
+        CHECK(dropped == 1);
+        CHECK(asked == 2);
+        CHECK(main_thread_queue_size() == 3);
+        CHECK(drain_main_thread_queue() == 3);
+        CHECK(order == std::vector<int>{2, 9, 9});
+    }
+
+    TEST_CASE("main_thread - discarding off the main thread asserts, drops nothing and leaves the tasks queued") {
+        drain_everything();
+        testing::expect_assert asserts = {};
+        std::atomic<int> ran = 0;
+        std::atomic<usize> dropped = 99;
+        post_to_main_thread([&ran] {
+            ran.fetch_add(1);
+        });
+
+        {
+            dedicated_thread wrong("wrong-thread", [&dropped](std::stop_token) {
+                dropped.store(discard_main_thread_tasks([](const std::function<void()> &) {
+                    return true;
+                }));
+            });
+        }
+
+        CHECK(asserts.count() == testing::expected_asserts(1));
+        CHECK(dropped.load() == 0);
+        CHECK(main_thread_queue_size() == 1);
         CHECK(drain_main_thread_queue() == 1);
         CHECK(ran.load() == 1);
     }

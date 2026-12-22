@@ -215,4 +215,44 @@ if(integrationHasEngine AND TARGET conjure::shared AND TARGET conjure::test_supp
     target_compile_definitions(conjure_integration_plugin_tests PRIVATE
         CONJURE_INTEGRATION_MODULE_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${CONJURE_INTEGRATION_MODULE_DIR}>"
     )
+
+    # The posting plugin of the issue #354 cases gets a module root of its own: a project loads every module its
+    # search path holds, and the projects that search the root above expect the sample plugin alone.
+    set(postingModuleDir "${PROJECT_BINARY_DIR}/test_modules_integration_posting")
+    set(postingSourceDir "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/posting_plugin")
+    configure_file(
+        "${postingSourceDir}/module.json"
+        "${postingModuleDir}/posting_plugin/module.json"
+        COPYONLY
+    )
+    conjure_add_game_module(conjure_integration_posting_plugin
+        MANIFEST "${postingSourceDir}/module.json"
+        OUTPUT_ROOT "${postingModuleDir}/posting_plugin"
+        SOURCES "${postingSourceDir}/posting_plugin.cpp"
+    )
+    set_target_properties(conjure_integration_posting_plugin PROPERTIES FOLDER "Tests/ModuleFixtures")
+    add_dependencies(conjure_integration_plugin_tests conjure_integration_posting_plugin)
+    target_compile_definitions(conjure_integration_plugin_tests PRIVATE
+        CONJURE_INTEGRATION_POSTING_MODULE_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${postingModuleDir}>"
+    )
+
+    # The failing-entry plugin of the same cases, under a third root: no project searches it, a test adds its
+    # manifest to a running session.
+    set(failingModuleDir "${PROJECT_BINARY_DIR}/test_modules_integration_failing")
+    set(failingSourceDir "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/failing_entry_plugin")
+    configure_file(
+        "${failingSourceDir}/module.json"
+        "${failingModuleDir}/failing_entry_plugin/module.json"
+        COPYONLY
+    )
+    conjure_add_game_module(conjure_integration_failing_entry_plugin
+        MANIFEST "${failingSourceDir}/module.json"
+        OUTPUT_ROOT "${failingModuleDir}/failing_entry_plugin"
+        SOURCES "${failingSourceDir}/failing_entry_plugin.cpp"
+    )
+    set_target_properties(conjure_integration_failing_entry_plugin PROPERTIES FOLDER "Tests/ModuleFixtures")
+    add_dependencies(conjure_integration_plugin_tests conjure_integration_failing_entry_plugin)
+    target_compile_definitions(conjure_integration_plugin_tests PRIVATE
+        CONJURE_INTEGRATION_FAILING_MODULE_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${failingModuleDir}>"
+    )
 endif()

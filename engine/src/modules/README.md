@@ -26,7 +26,7 @@ one relaxed atomic load in `apply_pending()`.
 | `module_service.h` | `service_id`, `make_service_id`, `CONJURE_MODULE_SERVICE`, `service_table` |
 | `module_context.h` | `module_context` (id, host, engine version, manifest, root, registrar during the entry, `try_service` / `require_service`, `retain` for subscriptions) |
 | `module_consumer.h` | `reload_context`, `module_consumer` |
-| `module_events.h` | `module_loaded_event`, `module_unloading_event`, `module_unloaded_event`, `module_load_failed_event` |
+| `module_events.h` | `module_loaded_event`, `module_unloading_event`, `module_binary_closing_event`, `module_unloaded_event`, `module_load_failed_event` |
 | `module_resolver.h` | `resolution_input`, `resolution_failure`, `resolution_result`, `resolve_load_order` |
 | `module_registry.h` | `module_registry` (read-only view plus the ownership table) |
 | `module_manager.h` | `module_manager_desc`, `module_manager` |
@@ -70,7 +70,13 @@ validation closes the binary and applies nothing. `unload` pre-checks (`HAS_DEPE
 consumers' `can_detach`; the assets consumer refuses an unload or reload with `IN_USE`, under both policies, while
 an asset of one of the module's types is loaded or in flight) are side-effect free; then `onDeactivating`, `module_unloading_event`, detach
 in reverse order, context and registrations die, the binary closes, the generation increments and
-`module_unloaded_event` carries the old id and the name. A consumer still reporting live uses after
+`module_unloaded_event` carries the old id and the name. Just before a shared library closes, in an unload, a full
+reload or a load that fails after its entry ran, `module_binary_closing_event` is published: the last moment at
+which code and data inside it can be used, and `binary_contains(id, address)` tells a listener what points into
+it (the engine drops the queued main-thread tasks whose code is there, issue #354). By then the consumers have
+detached and the context is gone; a handler must not load or unload modules. A managed-only reload, a static
+module, a `FAULTED` module and a manager with `keepBinariesResident` publish none.
+A consumer still reporting live uses after
 detach puts the record in `FAULTED`: its binary stays resident, even after the manager is destroyed
 (`~module_manager` gives up its handle with `dynamic_library::leak()`, so code that outlives the manager, such as
 asset payloads and loaders, still runs; code sweep A14-2), and every later operation on the id

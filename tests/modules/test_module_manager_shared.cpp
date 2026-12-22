@@ -7,6 +7,7 @@
 #include "fixture_descriptors.h"
 #include "shared_fixtures.h"
 
+#include "conjure/modules/module_abi.h"
 #include "conjure/modules/module_error.h"
 #include "conjure/modules/module_events.h"
 #include "conjure/modules/module_manager.h"
@@ -468,6 +469,89 @@ TEST_SUITE("modules/module_manager_shared") {
         CONJURE_REQUIRE_OK(fixture.host.manager.unload(fixture.id("module_alpha")));
         CHECK(events
           == std::vector<std::string>{"loaded:module_alpha", "failed:ABI_MISMATCH", "unloaded:module_alpha"});
+    }
+
+    TEST_CASE("module_manager - binary_contains tells a loaded module's library from everything else") {
+        discovered_host fixture = {};
+        module_manager &manager = fixture.host.manager;
+        const module_id alpha = fixture.id("module_alpha");
+        const module_id beta = fixture.id("module_beta");
+        static const int inProgram = 0;
+
+        // A second handle to alpha's binary reaches the image the manager loads: its entry is an address in it.
+        result<dynamic_library> second = dynamic_library::load(fixture_binary("module_alpha"));
+        REQUIRE(second.has_value());
+        const void *inAlpha = second->symbol(CONJURE_MODULE_ENTRY_SYMBOL);
+        REQUIRE(inAlpha != nullptr);
+
+        // Not loaded by the manager yet: it has no library to ask.
+        CHECK_FALSE(manager.binary_contains(alpha, inAlpha));
+
+        CONJURE_REQUIRE_OK(manager.load(beta));   // alpha loads first, as beta's dependency
+        CHECK(manager.binary_contains(alpha, inAlpha));
+        CHECK_FALSE(manager.binary_contains(beta, inAlpha));
+        CHECK_FALSE(manager.binary_contains(alpha, &inProgram));
+        CHECK_FALSE(manager.binary_contains(alpha, nullptr));
+        CHECK_FALSE(manager.binary_contains(module_id{}, inAlpha));
+
+        CONJURE_REQUIRE_OK(manager.unload(beta));
+        CONJURE_REQUIRE_OK(manager.unload(alpha));
+        CHECK_FALSE(manager.binary_contains(alpha, inAlpha));
+        CHECK_FALSE(manager.binary_contains(fixture.id("module_alpha"), inAlpha));
+    }
+
+    TEST_CASE("module_manager - module_binary_closing_event comes once for each library closed, before it closes") {
+        discovered_host fixture = {};
+        fixture.logs.allow_errors();
+        module_manager &manager = fixture.host.manager;
+        result<dynamic_library> second = dynamic_library::load(fixture_binary("module_alpha"));
+        REQUIRE(second.has_value());
+        const void *inAlpha = second->symbol(CONJURE_MODULE_ENTRY_SYMBOL);
+        REQUIRE(inAlpha != nullptr);
+
+        // Each closing is noted with what the event is for: whether an address is in the library, asked while
+        // the manager still holds it.
+        std::vector<std::string> closings = {};
+        const event_subscription onClosing =
+          fixture.host.events.subscribe<module_binary_closing_event>([&](const module_binary_closing_event &event) {
+              const bool holdsAlphaCode = manager.binary_contains(event.id, inAlpha);
+              closings.push_back(manager.registry().manifest(event.id).name + (holdsAlphaCode ? ":alpha" : ":other"));
+          });
+
+        const module_id alpha = fixture.id("module_alpha");
+        CONJURE_REQUIRE_OK(manager.load(alpha));
+        CHECK(closings.empty());
+
+        // A managed-only reload deactivates and activates the module, and closes nothing.
+        CONJURE_REQUIRE_OK(manager.reload(alpha, reload_scope::MANAGED_ONLY));
+        CHECK(closings.empty());
+
+        // A full reload closes the library once before it opens it again, and an unload closes it once.
+        CONJURE_REQUIRE_OK(manager.reload(alpha, reload_scope::FULL));
+        CHECK(closings == std::vector<std::string>{"module_alpha:alpha"});
+        CONJURE_REQUIRE_OK(manager.unload(alpha));
+        CHECK(closings == std::vector<std::string>{"module_alpha:alpha", "module_alpha:alpha"});
+
+        // A load that fails after the entry ran closes the library as well: what the entry started must go too.
+        CHECK_FALSE(manager.load(fixture.id("module_bad_entry")).has_value());
+        REQUIRE(closings.size() == 3);
+        CHECK(closings.back() == "module_bad_entry:other");
+    }
+
+    TEST_CASE("module_manager - a manager that keeps binaries resident announces no closing library") {
+        module_manager_desc desc = shared_desc();
+        desc.keepBinariesResident = true;
+        shared_host host(desc);
+        u32 closings = 0;
+        const event_subscription onClosing =
+          host.events.subscribe<module_binary_closing_event>([&closings](const module_binary_closing_event &) {
+              ++closings;
+          });
+        const result<module_id> alpha = host.manager.add_manifest(fixture_manifest("module_alpha"));
+        CONJURE_REQUIRE_OK(alpha);
+        CONJURE_REQUIRE_OK(host.manager.load(alpha.value()));
+        CONJURE_REQUIRE_OK(host.manager.unload(alpha.value()));
+        CHECK(closings == 0);
     }
 
     TEST_CASE("regression - code sweep A14-2 a FAULTED module's binary stays mapped after the manager goes") {

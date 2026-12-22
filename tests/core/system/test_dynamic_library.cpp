@@ -8,6 +8,7 @@
 
 #include <array>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -175,6 +176,39 @@ TEST_SUITE("core/dynamic_library") {
         CHECK(library.symbol_as<add_fn>("conjure_does_not_exist") == nullptr);
         CHECK(library.symbol(nullptr) == nullptr);
         CHECK(library.symbol("") == nullptr);
+    }
+
+    TEST_CASE("dynamic_library - contains is true for the library's own code and data and for nothing else") {
+        dynamic_library library = load_test_library();
+        const void *function = library.symbol("conjure_test_add");
+        const void *constant = library.symbol("conjure_test_constant");
+        REQUIRE(function != nullptr);
+        REQUIRE(constant != nullptr);
+        CHECK(library.contains(function));
+        CHECK(library.contains(constant));
+
+        // Not the library's: no address, the stack, the heap and the program's own data.
+        static const int inProgram = 0;
+        const int onStack = 0;
+        const std::unique_ptr<int> onHeap = std::make_unique<int>(0);
+        CHECK_FALSE(library.contains(nullptr));
+        CHECK_FALSE(library.contains(&onStack));
+        CHECK_FALSE(library.contains(onHeap.get()));
+        CHECK_FALSE(library.contains(&inProgram));
+
+        // Two loaded libraries, one of them the other's dependency: each holds its own code only.
+        result<dynamic_library> dependent = dynamic_library::load(DEPENDENT_LIBRARY_PATH);
+        REQUIRE(dependent.has_value());
+        const void *addTwice = dependent->symbol("conjure_test_add_twice");
+        REQUIRE(addTwice != nullptr);
+        CHECK(dependent->contains(addTwice));
+        CHECK_FALSE(dependent->contains(function));
+        CHECK_FALSE(library.contains(addTwice));
+
+        // Nothing is inside a library that is not loaded. The dependent one keeps the code mapped meanwhile.
+        library.unload();
+        CHECK_FALSE(library.contains(function));
+        CHECK_FALSE(dynamic_library().contains(&inProgram));
     }
 
     TEST_CASE("dynamic_library - unload releases the library and is idempotent") {

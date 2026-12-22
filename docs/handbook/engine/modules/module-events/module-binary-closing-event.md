@@ -1,0 +1,40 @@
+---
+kind: struct
+---
+
+[Engine](../../../engine.md) → [Modules](../../modules.md) → [module_events.h](../module-events.md)
+
+# module_binary_closing_event
+<!-- doc-template:type -->
+
+|---|---|
+| Type | Struct |
+| Namespace | `conjure::modules` |
+| Include File Path | `engine/include/conjure/modules/module_events.h` |
+| Source File Path | N/A |
+| C++ guides | [Writing a module](../guides/writing-a-module.md) |
+
+## Syntax
+
+```cpp
+struct module_binary_closing_event
+```
+
+
+
+
+
+
+
+## Variables
+
+<table class="variable-table">
+<thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td>public</td><td><code class="signature">id</code></td><td><code class="signature"><a href="../module-types/module-id.html">module_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+</tbody>
+</table>
+
+<!-- doc-content:notes:start -->
+
+<!-- doc-content:notes:end -->

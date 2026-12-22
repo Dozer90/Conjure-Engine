@@ -755,6 +755,11 @@ bool module_manager::any_loaded() const noexcept {
     return !mRegistry.load_order().empty();
 }
 
+bool module_manager::binary_contains(module_id id, const void *address) const noexcept {
+    const module_record *record = mRegistry.record(id);
+    return record != nullptr && record->library.contains(address);
+}
+
 result<void> module_manager::export_layout(
   const std::filesystem::path &outputDirectory,
   build_config targetConfig
@@ -1145,6 +1150,11 @@ void module_manager::close_binary(module_record &record) {
     record.registrations = {};
     if (mDesc.keepBinariesResident) {
         return;
+    }
+    if (record.library.is_loaded()) {
+        // Every close of a library passes here: listeners drop what still points into it (the engine's queued
+        // main-thread tasks, issue #354) while its code is mapped.
+        mEvents->publish(module_binary_closing_event{record.id});
     }
     record.library.unload();
     modules::detail::remove_shadow_copy(record.loadedBinaryPath);

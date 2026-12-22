@@ -63,6 +63,17 @@ namespace conjure::core::jobs {
     CONJURE_API usize clear_main_thread_queue();
 
     /// <summary>
+    /// Drops, without running them, the queued tasks 'selects' returns true for, and returns how many. The
+    /// others stay queued in their order. For the owner of the main loop when the code or data of some tasks
+    /// is about to go while the loop goes on: the engine calls it before a module's library closes. 'selects'
+    /// and the destructors of the dropped tasks run on the calling thread, outside the queue's lock. A task
+    /// posted meanwhile, by another thread or by one of those destructors, queues behind the tasks that stay
+    /// and is not looked at, so a caller that must catch those calls again until it gets 0. Called off the
+    /// designated main thread (or before one is designated) it asserts, drops nothing and returns 0.
+    /// </summary>
+    CONJURE_API usize discard_main_thread_tasks(const std::function<bool(const std::function<void()> &task)> &selects);
+
+    /// <summary>
     /// Number of tasks waiting for the next drain.
     /// </summary>
     [[nodiscard]] CONJURE_API usize main_thread_queue_size();

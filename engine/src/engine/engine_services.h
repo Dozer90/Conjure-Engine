@@ -132,6 +132,9 @@ namespace conjure::engine {
         std::unique_ptr<assets_module_consumer> assetsConsumer{};
         std::unique_ptr<scripting_module_consumer> scriptingConsumer{};
         std::unique_ptr<modules::module_manager> modules = nullptr;
+        // Drops the queued main-thread tasks of a module's library before it closes (issue #354). Declared
+        // after the manager and the event bus, so it is released before either.
+        core::event_subscription closingLibraryTasks = {};
 
         engine_services();
         ~engine_services();

@@ -2,6 +2,8 @@
 
 #include "conjure/core/assert.h"
 
+#include <algorithm>
+#include <iterator>
 #include <utility>
 
 using namespace conjure;
@@ -57,6 +59,29 @@ void main_thread_queue::clear() {
         const std::lock_guard<std::mutex> lock(mMutex);
         dropped.swap(mTasks);
     }
+}
+
+usize main_thread_queue::discard(const std::function<bool(const std::function<void()> &task)> &selects) {
+    // The lock is not held while 'selects' runs or a dropped task is destroyed: the pending tasks are taken
+    // out, and the ones that stay go back in front of whatever was posted meanwhile.
+    std::vector<std::function<void()>> taken = {};
+    {
+        const std::lock_guard<std::mutex> lock(mMutex);
+        taken.swap(mTasks);
+    }
+    const auto firstDropped = std::stable_partition(
+      taken.begin(),
+      taken.end(),
+      [&selects](const std::function<void()> &task) {
+          return !selects(task);
+      }
+    );
+    const usize dropped = static_cast<usize>(taken.end() - firstDropped);
+    {
+        const std::lock_guard<std::mutex> lock(mMutex);
+        mTasks.insert(mTasks.begin(), std::make_move_iterator(taken.begin()), std::make_move_iterator(firstDropped));
+    }
+    return dropped;
 }
 
 usize main_thread_queue::pending_count() {

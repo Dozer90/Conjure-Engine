@@ -27,6 +27,20 @@ namespace conjure::modules {
     };
 
     /// <summary>
+    /// The shared library of a module is about to be closed: the last moment at which code and data inside it
+    /// can be used, so whatever still points into it must go now. module_manager::binary_contains(id, address)
+    /// tells what does. Published wherever the manager closes a library. In an unload or a full reload the
+    /// order is: the module deactivates, module_unloading_event, the consumers detach, the module's context
+    /// and registrations go, this event, the library closes. A load that fails after its entry ran publishes
+    /// it too, with no module_unloading_event before. Never for a module built into the program, a
+    /// managed-only reload, a FAULTED module (its library stays mapped) or a manager that keeps binaries
+    /// resident. A handler must not load or unload modules.
+    /// </summary>
+    struct module_binary_closing_event {
+        module_id id = {};
+    };
+
+    /// <summary>
     /// A module is UNLOADED and its id is stale; the name is kept for listeners that key by name.
     /// </summary>
     struct module_unloaded_event {

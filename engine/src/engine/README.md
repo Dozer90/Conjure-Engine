@@ -43,6 +43,18 @@ never runs in the next application of the same process, which is what the editor
 sweep F582). A failed start drops them the same way, and so does the failed step's own clean-up: when the modules
 step fails, it unloads the modules that did load.
 
+In a running session a module's shared library also closes, on an unload or a full reload (a rebuilt plugin, the
+editor installing a module consumer), and the frames go on. A task queued by the module's code would then be run
+by the next frame inside a closed library. From the start of the subsystems the application therefore listens for
+`modules::module_binary_closing_event` and drops, from both queues, exactly the tasks whose code lives in the
+closing library; every other task stays queued (issue #354). A task is recognised by an address: the function for
+a plain function pointer, else the callable's type information, which the compiler emits beside a lambda's or a
+functor's code, and `module_manager::binary_contains` says whether the library holds it. A managed-only reload
+closes no library and drops nothing. Not recognised, and left queued: a task made of engine code that holds a
+callback of the module (engine code that takes a module's callback must not let it outlive the module), and on
+Linux a callable type that the engine defines too, such as the same `std::bind` instantiation, whose type
+information the loader merges.
+
 Runtime components (`docs/design/19_ui_system.md` 12.1.15) load at the end of `start_core()`, after the mounts and
 before step 8 registers any asset type. `runtime_components.h` holds the table the engine loads itself (one row:
 `freetype`, library `conjure_freetype`), which export step 5 reads too. A cooked game loads exactly the rows its

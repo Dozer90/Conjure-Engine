@@ -66,6 +66,21 @@ void *dynamic_library::symbol(const char *name) const noexcept {
     return ::dlsym(mHandle, name);
 }
 
+bool dynamic_library::contains(const void *address) const noexcept {
+    Dl_info info = {};
+    if (mHandle == nullptr || address == nullptr || ::dladdr(address, &info) == 0 || info.dli_fname == nullptr) {
+        return false;
+    }
+    // The loader hands out one handle per loaded object. Asking for the object that holds the address, without
+    // loading anything, gives this library's handle exactly when the address is inside it.
+    void *owner = ::dlopen(info.dli_fname, RTLD_NOLOAD | RTLD_LAZY);
+    if (owner == nullptr) {
+        return false;
+    }
+    ::dlclose(owner);
+    return owner == mHandle;
+}
+
 std::string_view dynamic_library::extension() noexcept {
 #if CONJURE_PLATFORM_MACOS
     return ".dylib";

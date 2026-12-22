@@ -48,6 +48,14 @@ namespace conjure::engine {
             void clear();
 
             /// <summary>
+            /// Drops, without running them, the pending tasks 'selects' returns true for, and returns how many;
+            /// the others keep their order. 'selects' and the destructors of the dropped tasks run outside the
+            /// lock; a task posted meanwhile queues behind the ones that stay and is not looked at. Main
+            /// thread only.
+            /// </summary>
+            usize discard(const std::function<bool(const std::function<void()> &task)> &selects);
+
+            /// <summary>
             /// Tasks waiting for the next drain. Thread-safe.
             /// </summary>
             [[nodiscard]] usize pending_count();

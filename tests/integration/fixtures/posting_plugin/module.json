@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "name": "posting_plugin",
+  "displayName": "Posting plugin",
+  "description": "Integration fixture: queues main-thread tasks as it activates and as it deactivates",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "engine": "*",
+  "binary": "posting_plugin"
+}

@@ -98,6 +98,14 @@ class CONJURE_API module_manager
 
 <p>Performs every request in order. Costs one relaxed atomic load when idle. Requests for stale ids are dropped with a warning; failures are logged and kept in <code>last_error()</code>.</p>
 
+#### `binary_contains` {#function-binary-contains}
+
+<div class="function-declaration" id="function-binary-contains-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> binary_contains(
+    <a href="../module-types/module-id.html">module_id</a> id,
+    <span class="k">const</span> <span class="k">void</span> *address) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when <code>address</code> lies inside the shared library the module <code>id</code> is loaded from. False for a stale id and for a module without a loaded library (one built into the program included). For a listener of <code><a href="../module-events/module-binary-closing-event.html">module_binary_closing_event</a></code>.</p>
+
 #### `desc` {#function-desc}
 
 <div class="function-declaration" id="function-desc-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="module-manager-desc.html">module_manager_desc</a> &amp;desc() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>

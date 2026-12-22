@@ -2,8 +2,10 @@
 
 #include "conjure/core/assert.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <iterator>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -152,6 +154,42 @@ usize conjure::core::jobs::clear_main_thread_queue() {
         }
         dropped += batch.size();
     }
+}
+
+usize conjure::core::jobs::discard_main_thread_tasks(
+  const std::function<bool(const std::function<void()> &task)> &selects
+) {
+    const bool onMainThread = main_thread_id() == std::this_thread::get_id();
+    CONJURE_ASSERT(onMainThread, "discard_main_thread_tasks called off the main thread");
+    if (!onMainThread || !selects) {
+        return 0;
+    }
+    // As everywhere in this queue, the lock is never held while code of the caller runs: the queue is taken
+    // out, 'selects' chooses outside the lock, and the tasks that stay go back in front of whatever was posted
+    // meanwhile. The dropped ones are destroyed when 'taken' goes, outside the lock too.
+    main_thread_state &shared = state();
+    std::vector<std::function<void()>> taken = {};
+    {
+        const std::scoped_lock lock(shared.queueMutex);
+        taken.swap(shared.queue);
+    }
+    const auto firstDropped = std::stable_partition(
+      taken.begin(),
+      taken.end(),
+      [&selects](const std::function<void()> &task) {
+          return !selects(task);
+      }
+    );
+    const usize dropped = static_cast<usize>(taken.end() - firstDropped);
+    {
+        const std::scoped_lock lock(shared.queueMutex);
+        shared.queue.insert(
+          shared.queue.begin(),
+          std::make_move_iterator(taken.begin()),
+          std::make_move_iterator(firstDropped)
+        );
+    }
+    return dropped;
 }
 
 usize conjure::core::jobs::main_thread_queue_size() {

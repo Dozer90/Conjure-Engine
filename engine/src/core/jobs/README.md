@@ -28,7 +28,7 @@ message; every consumer of the umbrella header inherits the requirement.
 | `job_priority` | `HIGH`, `NORMAL`, `LOW`; workers always take the highest lane with work. LOW is for long work that must not stall a frame: a thread outside the pool never takes a LOW job while it waits (below). |
 | `JOB_HELP_DEPTH_LIMIT` | 16: past this many helped jobs on its stack, a `wait()` runs only the jobs it waits for (below). |
 | `parallel_for.h` | `default_grain`, `range_count`, `parallel_for_range`, `parallel_for_each` (any callable, no `std::function` at the call site). |
-| `main_thread.h` | `is_main_thread`, `set_main_thread`, `reset_main_thread`, `main_thread_id`, `post_to_main_thread`, `drain_main_thread_queue`, `clear_main_thread_queue`, `main_thread_queue_size`. |
+| `main_thread.h` | `is_main_thread`, `set_main_thread`, `reset_main_thread`, `main_thread_id`, `post_to_main_thread`, `drain_main_thread_queue`, `clear_main_thread_queue`, `discard_main_thread_tasks`, `main_thread_queue_size`. |
 | `dedicated_thread` | Named `std::jthread` wrapper with a `std::stop_token` body; destruction requests a stop and joins. |
 
 ## Design
@@ -183,7 +183,12 @@ message; every consumer of the umbrella header inherits the requirement.
   `clear_main_thread_queue` drops the queued tasks without running them and returns their count, under
   the same main-thread rule; it takes the vector under the lock and destroys the tasks outside it, so
   what a task holds may use the queue from its destructor, and it goes on until it finds the queue
-  empty, so a task posted from such a destructor is dropped too. The queue is the process's and
+  empty, so a task posted from such a destructor is dropped too. `discard_main_thread_tasks(selects)`
+  drops only the queued tasks its predicate chooses and keeps the others in their order, for a main
+  loop that goes on while the code of some tasks is about to go (the engine calls it before a
+  module's library closes, issue #354); the predicate runs outside the lock, and it makes one pass, so
+  a task posted meanwhile, by the destructor of a dropped one for example, queues behind the tasks
+  that stay and waits for the caller's next call. The queue is the process's and
   outlives any one main loop: the engine clears it while it shuts down, so a task one session left
   does not run in the next session of the same process (code sweep F582). A posted task is therefore
   not sure to run, and what it holds must be safe to destroy unrun.
@@ -204,8 +209,8 @@ message; every consumer of the umbrella header inherits the requirement.
   `stop()` must not be called from one of the system's own workers (asserts and returns).
 - `job_handle` is safe to copy and query from any thread; the system that produced it does not
   need to be alive for `is_complete()`.
-- `post_to_main_thread` / `main_thread_queue_size` are thread-safe; `drain_main_thread_queue` and
-  `clear_main_thread_queue` assert and do nothing off the main thread.
+- `post_to_main_thread` / `main_thread_queue_size` are thread-safe; `drain_main_thread_queue`,
+  `clear_main_thread_queue` and `discard_main_thread_tasks` assert and do nothing off the main thread.
 - `wait_idle()` from inside a job never waits for jobs that are themselves blocked in
   `wait_idle()`; see "Design" above.
 - `dedicated_thread` is move-only; `request_stop()` may be called from any thread.

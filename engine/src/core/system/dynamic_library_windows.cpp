@@ -75,6 +75,17 @@ void *dynamic_library::symbol(const char *name) const noexcept {
     return reinterpret_cast<void *>(address);
 }
 
+bool dynamic_library::contains(const void *address) const noexcept {
+    if (mHandle == nullptr || address == nullptr) {
+        return false;
+    }
+    // The module that holds an address is the handle LoadLibrary gave for it. The lookup takes no reference.
+    HMODULE owner = nullptr;
+    const DWORD flags = GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+    const BOOL found = GetModuleHandleExW(flags, static_cast<LPCWSTR>(address), &owner);
+    return found != FALSE && owner == static_cast<HMODULE>(mHandle);
+}
+
 std::string_view dynamic_library::extension() noexcept {
     return ".dll";
 }

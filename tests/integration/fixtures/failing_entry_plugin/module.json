@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "name": "failing_entry_plugin",
+  "displayName": "Failing entry plugin",
+  "description": "Integration fixture: its entry queues main-thread tasks and then fails",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "engine": "*",
+  "binary": "failing_entry_plugin"
+}
