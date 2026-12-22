@@ -1012,6 +1012,163 @@ TEST_SUITE("editor/commands_asset_prefab") {
         }
     }
 
+    TEST_CASE("regression - #341 reimport by uuid uses the asset path in the undo label") {
+        editor_test::headless_editor editor = {};
+        constexpr std::string_view PATH = "models/label.gltf";
+        write_file(editor.project_directory() / "assets" / PATH, TRIANGLE_GLTF);
+        const auto imported = editor.ok("asset.import", core::json::object({{"source", PATH}}));
+        (void) editor.ok("asset.reimport", core::json::object({
+          {"asset", imported.root()["uuid"].as_string()},
+          {"importer", physics::COLLISION_MESH_IMPORTER_ID},
+        }));
+        const undo_stack &history = editor.context().undo();
+        REQUIRE(history.size() == 1);
+        CHECK(history.entries().back()->label == "Reimport 'assets://models/label.gltf'");
+    }
+
+    TEST_CASE("regression - #341 a registered source can return to having no importer") {
+        editor_test::headless_editor editor = {};
+        assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        constexpr std::string_view PATH = "data/blob.bin";
+        const auto file = editor_test::write_tiny_png(editor.project_directory() / "assets" / PATH);
+        const auto meta = editor.project_directory() / "assets/data/blob.bin.meta";
+        // Registration and the first assignment are separate. The bytes are a PNG, but no importer claims .bin.
+        const auto added = database.add_file("assets://data/blob.bin");
+        CONJURE_REQUIRE_OK(added);
+        const auto original = database.read_meta(added.value());
+        CONJURE_REQUIRE_OK(original);
+        REQUIRE(original.value().importerId.empty());
+        const auto before = editor_test::read_text_file(meta) + "  \n";
+        write_file(meta, before);
+        const auto asset = core::json::object({{"asset", PATH}});
+        const auto checkUnassigned = [&]() {
+            CHECK(editor_test::read_text_file(meta) == before);
+            const auto info = editor.ok("asset.info", asset);
+            CHECK(info.root()["uuid"].as_string() == added.value().to_string());
+            CHECK(info.root()["importer"].as_string().empty());
+            CHECK(info.root()["status"].as_string() == "NO_IMPORTER");
+        };
+        const undo_stack &history = editor.context().undo();
+        REQUIRE(history.size() == 0);
+        constexpr std::string_view IMPORTER = "conjure.renderer.texture";
+        const auto reimport = core::json::object({{"asset", PATH}, {"importer", IMPORTER}});
+        SUBCASE("asset.import") {
+            (void) editor.ok("asset.import", core::json::object({{"source", PATH}, {"importer", IMPORTER}}));
+        }
+        SUBCASE("asset.reimport") {
+            (void) editor.ok("asset.reimport", reimport);
+        }
+        SUBCASE("failed first cook") {
+            write_file(file, "invalid image");
+            editor.log().allow_errors();
+            const auto reply = editor.send("asset.reimport", reimport);
+            REQUIRE_FALSE(reply.ok);
+            CHECK(reply.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(reply.errorMessage.find("stb_image:") != std::string::npos);
+            CHECK(history.size() == 0);
+            CHECK_FALSE(editor.context().scene_dirty());
+            checkUnassigned();
+            return;
+        }
+        REQUIRE(history.size() == 1);
+        const auto assigned = editor_test::read_text_file(meta);
+        REQUIRE(assigned != before);
+        (void) editor.ok("history.undo");
+        checkUnassigned();
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(meta) == assigned);
+        const auto info = editor.ok("asset.info", asset);
+        CHECK(info.root()["importer"].as_string() == IMPORTER);
+        CHECK(info.root()["status"].as_string() == "OK");
+        CHECK_FALSE(editor.context().scene_dirty());
+    }
+
+    TEST_CASE("regression - #341 a sub-asset can recook but cannot switch its primary's importer") {
+        editor_test::headless_editor editor = {};
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto &cache = CONJURE_REQUIRE_NOT_NULL(database.cache());
+        constexpr std::string_view PATH = "models/shared.gltf";
+        write_file(editor.project_directory() / "assets" / PATH, TRIANGLE_GLTF);
+        (void) editor.ok("asset.import", core::json::object({{"source", PATH}}));
+        const auto mesh = database.find_by_path("assets://models/shared.gltf#mesh/0");
+        REQUIRE(mesh.has_value());
+        const auto meta = editor.project_directory() / "assets/models/shared.gltf.meta";
+        const auto before = editor_test::read_text_file(meta);
+        SUBCASE("same importer rebuilds the mesh") {
+            CONJURE_REQUIRE_OK(cache.remove(*mesh));
+            CHECK_FALSE(cache.contains(*mesh));
+            (void) editor.ok("asset.reimport", core::json::object({
+              {"asset", mesh->to_string()}, {"importer", "conjure.renderer.gltf"},
+            }));
+            CONJURE_REQUIRE_OK(cache.read(*mesh));
+        }
+        SUBCASE("different importer explains the shared metadata") {
+            const auto reply = editor.send("asset.reimport", core::json::object({
+              {"asset", mesh->to_string()}, {"importer", physics::COLLISION_MESH_IMPORTER_ID},
+            }));
+            REQUIRE_FALSE(reply.ok);
+            CHECK(reply.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(reply.errorMessage.find("sub-assets share their primary's meta") != std::string::npos);
+        }
+        CHECK(editor_test::read_text_file(meta) == before);
+        CHECK(editor.context().undo().size() == 0);
+        CHECK_FALSE(editor.context().scene_dirty());
+    }
+
+    TEST_CASE("regression - #341 a failed options-only cook restores the previous settings") {
+        editor_test::headless_editor editor = {};
+        constexpr std::string_view PATH = "models/scale.gltf";
+        write_file(editor.project_directory() / "assets" / PATH, TRIANGLE_GLTF);
+        const auto importAtScale = [&](f64 scale) {
+            return editor.send("asset.import", core::json::object({
+              {"source", PATH}, {"options", core::json::object({{"scale", scale}})},
+            }));
+        };
+        REQUIRE(importAtScale(2.5).ok);
+        const auto meta = editor.project_directory() / "assets/models/scale.gltf.meta";
+        const auto before = editor_test::read_text_file(meta);
+        editor.log().allow_errors();
+        const auto reply = importAtScale(0.0);
+        REQUIRE_FALSE(reply.ok);
+        CHECK(reply.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(reply.errorMessage.find("scale must be a positive number") != std::string::npos);
+        CHECK(editor_test::read_text_file(meta) == before);
+        CHECK(editor.context().undo().size() == 0);
+        CHECK_FALSE(editor.context().scene_dirty());
+        const auto info = editor.ok("asset.info", core::json::object({{"asset", PATH}}));
+        CHECK(info.root()["status"].as_string() == "OK");
+        CHECK(info.root()["settings"]["scale"].as_f64() == doctest::Approx(2.5));
+    }
+
+    TEST_CASE("regression - #341 reimporting a mesh reports a failed cook of its primary") {
+        editor_test::headless_editor editor = {};
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        constexpr std::string_view PATH = "models/shared.gltf";
+        write_file(editor.project_directory() / "assets" / PATH, TRIANGLE_GLTF);
+        (void) editor.ok("asset.import", core::json::object({{"source", PATH}}));
+        const auto mesh = database.find_by_path("assets://models/shared.gltf#mesh/0");
+        REQUIRE(mesh.has_value());
+        const auto meta = editor.project_directory() / "assets/models/shared.gltf.meta";
+        const auto before = editor_test::read_text_file(meta);
+        write_file(editor.project_directory() / "assets" / PATH, "incomplete export");
+        editor.log().allow_errors();
+        auto args = core::json::object({{"asset", mesh->to_string()}});
+        SUBCASE("same importer") {
+            args.set("importer", "conjure.renderer.gltf");
+        }
+        SUBCASE("implicit importer") {
+            REQUIRE_FALSE(args.root().contains("importer"));
+        }
+        const auto reply = editor.send("asset.reimport", args);
+        REQUIRE_FALSE(reply.ok);
+        CHECK(reply.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(reply.errorMessage.find("shared.gltf") != std::string::npos);
+        CHECK(reply.errorMessage.find("failed") != std::string::npos);
+        CHECK(editor_test::read_text_file(meta) == before);
+        CHECK(editor.context().undo().size() == 0);
+        CHECK_FALSE(editor.context().scene_dirty());
+    }
+
     TEST_CASE("regression - #341 a reimport switch in Play becomes a file edit at stop") {
         editor_test::headless_editor editor = {};
         constexpr std::string_view PATH = "models/settings.gltf";

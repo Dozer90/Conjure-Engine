@@ -701,10 +701,10 @@ namespace conjure::editor::support {
         if (!imported.has_value()) {
             return wrap(imported.get_error());
         }
-        for (const assets::import_failure &failure : imported.value().failures) {
-            if (failure.id == id) {
-                return invalid_args(std::format("import of '{}' failed: {}", failure.assetPath, failure.message));
-            }
+        // Exactly one source was requested. For a sub-asset the database reports its primary's id.
+        if (!imported.value().failures.empty()) {
+            const auto &failure = imported.value().failures.front();
+            return invalid_args(std::format("import of '{}' failed: {}", failure.assetPath, failure.message));
         }
         // Only this report names changed sub-assets. Callers decide whether the primary needs a reload.
         for (const assets::asset_id &changed : imported.value().changed) {

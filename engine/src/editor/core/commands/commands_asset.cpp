@@ -575,6 +575,30 @@ namespace conjure::editor::support {
         // Handlers
 
         /// <summary>
+        /// A source without an importer has no cook to update its record. write_meta returns the record and
+        /// its children to NO_IMPORTER. Preserve even non-canonical source-control formatting on disk.
+        /// </summary>
+        [[nodiscard]] core::result<void> restore_unassigned(
+          assets::asset_database &database,
+          const assets::asset_meta &settings,
+          std::string_view metaPath,
+          std::span<const std::byte> bytes
+        ) {
+            const auto recorded = database.write_meta(settings.id, settings);
+            if (!recorded.has_value()) {
+                return wrap(recorded.get_error());
+            }
+            const std::string canonical = assets::serialize_asset_meta(settings);
+            if (!std::ranges::equal(std::as_bytes(std::span(canonical)), bytes)) {
+                const auto written = database.vfs().write_file_atomic(metaPath, bytes);
+                if (!written.has_value()) {
+                    return io_error(std::format("cannot write '{}': {}", metaPath, written.get_error().message()));
+                }
+            }
+            return core::result<void>::success();
+        }
+
+        /// <summary>
         /// Puts back only the settings and recooks the current source. Preserve the original command error even
         /// when recovery also fails, with a note explaining what could not be recovered.
         /// </summary>
@@ -586,12 +610,18 @@ namespace conjure::editor::support {
           std::span<const std::byte> previous,
           const core::error &failure
         ) {
-            const auto restored = database.vfs().write_file_atomic(metaPath, previous);
+            const auto settings = parse_metadata(previous);
+            const bool unassigned = settings.has_value() && settings.value().importerId.empty();
+            const auto restored = unassigned ? restore_unassigned(database, settings.value(), metaPath, previous) :
+              database.vfs().write_file_atomic(metaPath, previous);
             if (!restored.has_value()) {
                 return with_note(
                   failure,
                   std::format("cannot restore '{}': {}", metaPath, restored.get_error().message())
                 );
+            }
+            if (unassigned) {
+                return failure;
             }
             const auto recooked = import_now(context, database, id);
             if (!recooked.has_value()) {
@@ -647,6 +677,12 @@ namespace conjure::editor::support {
             if (importer.empty() && !hasOptions) {
                 return cook_with_settings(context, database, id, args);
             }
+            // A sub-asset has no sidecar of its own. set_importer permits the primary's current importer
+            // and rejects a switch with the shared-metadata diagnostic, before anything is written.
+            const auto record = database.find(id);
+            if (record.has_value() && record->is_sub_asset()) {
+                return cook_with_settings(context, database, id, args);
+            }
 
             const auto filePath = database.file_path_of(id);
             const auto assetPath = database.asset_path_of(id);
@@ -663,7 +699,7 @@ namespace conjure::editor::support {
                 return invalid_args(std::format("invalid metadata for '{}'", *assetPath));
             }
             const std::string &original = current.value().importerId;
-            if (original.empty() || (!hasOptions && original == importer)) {
+            if (!hasOptions && original == importer) {
                 return cook_with_settings(context, database, id, args);
             }
 
@@ -1002,8 +1038,9 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(assets::asset_database *database, require_database(context));
             CONJURE_TRY_ASSIGN(const std::string_view reference, require_string(invocation.args, "asset"));
             CONJURE_TRY_ASSIGN(const assets::asset_id id, resolve_asset(*database, reference));
+            const auto path = database->asset_path_of(id);
             if (invocation.args.contains("importer")) {
-                CONJURE_TRY(require_writable(context, database->asset_path_of(id).value_or("")));
+                CONJURE_TRY(require_writable(context, path.value_or("")));
             }
             // Before the importer is switched: a reimport that cannot read its source changes nothing.
             CONJURE_TRY(require_source_file(*database, id));
@@ -1011,7 +1048,7 @@ namespace conjure::editor::support {
             CONJURE_TRY(import_existing(context, *database, id, invocation.args, outcome));
             const std::optional<assets::asset_record> record = database->find(id);
             outcome.skipRecording = !outcome.inverse.has_value();
-            outcome.label = std::format("Reimport '{}'", reference);
+            outcome.label = std::format("Reimport '{}'", path.has_value() ? std::string_view(*path) : reference);
             outcome.result = record.has_value() ? describe_record(*database, *record) : core::json::document::object();
             return outcome;
         }
@@ -1254,15 +1291,26 @@ namespace conjure::editor::support {
             if (!present.has_value()) {
                 return wrap(present.get_error());
             }
-            const auto written = files.write_file_atomic(metaPath, meta);
-            if (!written.has_value()) {
-                return io_error(std::format("cannot write '{}': {}", metaPath, written.get_error().message()));
+            if (parsed.value().importerId.empty()) {
+                const auto restored = restore_unassigned(database, parsed.value(), metaPath, meta);
+                if (!restored.has_value()) {
+                    const auto now = files.read_file(metaPath);
+                    if (now.has_value() && now.value() == previous.value()) {
+                        return core::error(restored.get_error());
+                    }
+                    return roll_back_metadata(context, database, *id, metaPath, previous.value(), restored.get_error());
+                }
+            } else {
+                const auto written = files.write_file_atomic(metaPath, meta);
+                if (!written.has_value()) {
+                    return io_error(std::format("cannot write '{}': {}", metaPath, written.get_error().message()));
+                }
+                const auto imported = import_now(context, database, *id);
+                if (!imported.has_value()) {
+                    return roll_back_metadata(context, database, *id, metaPath, previous.value(), imported.get_error());
+                }
+                refresh_imported_asset(context, *id);
             }
-            const auto imported = import_now(context, database, *id);
-            if (!imported.has_value()) {
-                return roll_back_metadata(context, database, *id, metaPath, previous.value(), imported.get_error());
-            }
-            refresh_imported_asset(context, *id);
             command_outcome outcome = {};
             outcome.label = std::format("Restore metadata for '{}'", assetPath);
             outcome.result = core::json::object({{"uuid", id->to_string()}, {"path", assetPath}});
@@ -1349,7 +1397,7 @@ namespace conjure::editor::support {
             "(a .glb as \"conjure.physics.collision_mesh_importer\"); switching resets the settings to that "
             "importer's defaults. A copy onto a file that is already there is refused unless overwrite is true "
             "(result.replaced); a copy whose import fails leaves the destination as it was. Undo removes a copied "
-            "file, or writes back the file it replaced. Changing an existing importer or its settings in place "
+            "file, or writes back the file it replaced. Assigning or changing an importer or its settings in place "
             "records undo only if the .meta changes. Undo and redo use the current source with the saved .meta. "
             "Refreshes the asset and changed sub-assets, retrying failed loads. Switching importers can change "
             "the slot's type.",
@@ -1416,9 +1464,10 @@ namespace conjure::editor::support {
           make_command(
             "asset.reimport",
             "Cooks the asset again. Refreshes it and changed sub-assets, retrying failed loads. The importer argument "
-            "switches to another registered importer first. This keeps the uuid, resets the settings to the "
+            "assigns a registered importer first. A switch keeps the uuid, resets the settings to the "
             "new importer's defaults and can change the slot's type. If the switch changes the .meta, undo and "
-            "redo restore the saved metadata and cook the current source. An unchanged reimport records nothing.",
+            "redo restore the settings and cook the current source when an importer is assigned. A sub-asset "
+            "shares its primary's importer. An unchanged reimport records nothing.",
             R"({"type":"object","properties":{"asset":{"type":"string"},"importer":{"type":"string"}},)"
             R"("required":["asset"]})",
             ANY_OBJECT_SCHEMA.data(),
@@ -1464,7 +1513,8 @@ namespace conjure::editor::support {
           make_command(
             "asset.restore",
             "Requires contentBase64 or metaBase64 or both. Metadata alone restores only the .meta of a registered "
-            "asset with the same uuid. It keeps later sub-asset ids and imports the current source. "
+            "asset with the same uuid. It keeps later sub-asset ids and imports the current source unless "
+            "the saved settings have no importer. "
             "A missing source leaves history retryable. "
             "With content, replaces the source and optionally its .meta. A failed import restores previous files "
             "or keeps a new file marked failed for another attempt. Undo restores the replaced bytes or deletes "

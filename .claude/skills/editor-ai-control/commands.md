@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `ca6d43b0bfca4278`
+- schemaHash: `607ed5f82817e675`
 - commands: 127
 
 ## `asset.create_folder`
@@ -90,7 +90,7 @@ source is an asset path or a file on disk; a relative one that is no asset is lo
 importer names the importer to use instead of the one chosen by extension (a .glb as
 "conjure.physics.collision_mesh_importer"); switching resets the settings to that importer's defaults. A copy onto a
 file that is already there is refused unless overwrite is true (result.replaced); a copy whose import fails leaves
-the destination as it was. Undo removes a copied file, or writes back the file it replaced. Changing an existing
+the destination as it was. Undo removes a copied file, or writes back the file it replaced. Assigning or changing an
 importer or its settings in place records undo only if the .meta changes. Undo and redo use the current source with
 the saved .meta. Refreshes the asset and changed sub-assets, retrying failed loads. Switching importers can change
 the slot's type.
@@ -148,10 +148,11 @@ Result:
 
 Flags: `mutates`, `requires_project`, `on_disk`
 
-Cooks the asset again. Refreshes it and changed sub-assets, retrying failed loads. The importer argument switches to
-another registered importer first. This keeps the uuid, resets the settings to the new importer's defaults and can
-change the slot's type. If the switch changes the .meta, undo and redo restore the saved metadata and cook the
-current source. An unchanged reimport records nothing.
+Cooks the asset again. Refreshes it and changed sub-assets, retrying failed loads. The importer argument assigns a
+registered importer first. A switch keeps the uuid, resets the settings to the new importer's defaults and can
+change the slot's type. If the switch changes the .meta, undo and redo restore the settings and cook the current
+source when an importer is assigned. A sub-asset shares its primary's importer. An unchanged reimport records
+nothing.
 
 Arguments:
 
@@ -169,10 +170,11 @@ Result:
 Flags: `mutates`, `requires_project`, `on_disk`
 
 Requires contentBase64 or metaBase64 or both. Metadata alone restores only the .meta of a registered asset with the
-same uuid. It keeps later sub-asset ids and imports the current source. A missing source leaves history retryable.
-With content, replaces the source and optionally its .meta. A failed import restores previous files or keeps a new
-file marked failed for another attempt. Undo restores the replaced bytes or deletes a new asset. Refreshes it and
-changed sub-assets, retrying failed loads. Restoring a different importer can change the slot's type.
+same uuid. It keeps later sub-asset ids and imports the current source unless the saved settings have no importer. A
+missing source leaves history retryable. With content, replaces the source and optionally its .meta. A failed import
+restores previous files or keeps a new file marked failed for another attempt. Undo restores the replaced bytes or
+deletes a new asset. Refreshes it and changed sub-assets, retrying failed loads. Restoring a different importer can
+change the slot's type.
 
 Arguments:
 
