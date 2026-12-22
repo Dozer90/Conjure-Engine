@@ -225,7 +225,16 @@ CONJURE_BENCHMARK(scripting.native_call_100k) {
 
     // One UPDATE is the probe's 100,000 native calls: the per-call overhead of the managed -> native bridge.
     context.set_items(NATIVE_CALLS_PER_UPDATE);
-    context.measure([&]() {
+    auto update = [&]() {
         fixture.runtime.run_phase(scripting::script_phase::UPDATE, STEP_SECONDS);
-    });
+    };
+
+    // CoreCLR starts counting calls after a delay. The bridge gets hot in one UPDATE, but the phase
+    // dispatchers run only once per UPDATE and tier up later. A cold .NET 10 process still allocated
+    // around update 190 (#337). Settle it with the same work before the harness's fixed warm-up.
+    constexpr u32 SETTLE_UPDATES = 512;
+    for (u32 index = 0; index < SETTLE_UPDATES; ++index) {
+        update();
+    }
+    context.measure(update);
 }
