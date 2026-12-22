@@ -3,6 +3,7 @@
 #include "scripting_test_support.h"
 
 #include "conjure/core/json/writer.h"
+#include "conjure/core/result.h"
 #include "conjure/ecs/world.h"
 #include "conjure/scripting/native_api.h"
 #include "conjure/scripting/null_script_host.h"
@@ -595,13 +596,21 @@ TEST_SUITE("scripting/script_activity") {
         activity_fixture fixture = {};
         fixture.runtime.set_mode(script_mode::PLAY);
         const ecs::entity entity = fixture.create_entity();
+        core::status disabled = {};
+        const auto disable = [&](ecs::entity target) {
+            const auto added = fixture.world.add_raw(target, fixture.disabledTag);
+            if (!added.has_value()) {
+                disabled = added.get_error();
+            }
+        };
 
         SUBCASE("OnCreate disables its own entity") {
-            fixture.null_host().set_create_hook([&fixture, entity](const conjure_create_request &, i32) {
-                fixture.add_tag(entity, fixture.disabledTag);
+            fixture.null_host().set_create_hook([&disable, entity](const conjure_create_request &, i32) {
+                disable(entity);
             });
             const script_entry_id id = fixture.add_sleeper(entity);
             fixture.null_host().set_create_hook({});
+            CONJURE_REQUIRE_OK(disabled);
             REQUIRE(fixture.recorder().creates().size() == 1);
             CHECK((fixture.recorder().creates()[0].flags & CREATE_FLAG_INACTIVE) == 0);
             REQUIRE(fixture.recorder().activities().size() == 1);
@@ -613,14 +622,15 @@ TEST_SUITE("scripting/script_activity") {
             const script_entry_id first = fixture.add_sleeper(entity);
             const script_entry_id second = fixture.add_sleeper(other);
             const i32 firstSlot = fixture.slot_of(first);
-            fixture.null_host().set_activity_hook([&fixture, other, firstSlot](i32 slot, bool active) {
+            fixture.null_host().set_activity_hook([&disable, other, firstSlot](i32 slot, bool active) {
                 if (slot == firstSlot && !active) {
-                    fixture.add_tag(other, fixture.disabledTag);
+                    disable(other);
                 }
             });
             fixture.add_tag(entity, fixture.disabledTag);
             fixture.runtime.flush_pending();
             fixture.null_host().set_activity_hook({});
+            CONJURE_REQUIRE_OK(disabled);
             CHECK(fixture.pending_changes() == 0);
             REQUIRE(fixture.recorder().activities().size() == 2);
             CHECK(fixture.recorder().activities()[0].slot == firstSlot);

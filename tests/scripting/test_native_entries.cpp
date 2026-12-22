@@ -322,19 +322,39 @@ TEST_SUITE("scripting/native_entries") {
         bool addedInside = false;
         u32 rows = 0;
         u32 chunks = 0;
+        i32 beginError = 0;
+        bool missingChunks = false;
+        bool missingPositions = false;
+        bool missingEntities = false;
         const u64 versionBefore = fixture.world.version();
         fixture.null_host().set_phase_hook([&](script_phase, f32) {
             CHECK(api.query_begin(zero.data(), 1, nullptr, 0, &scope) == status_of(scripting_error::NOT_SUPPORTED));
-            REQUIRE(api.query_begin(ids.data(), 1, nullptr, 0, &scope) == 0);
+            const i32 status = api.query_begin(ids.data(), 1, nullptr, 0, &scope);
+            if (status != 0) {
+                beginError = status;
+                return;
+            }
             CHECK(fixture.world.is_locked());
             CHECK(fixture.runtime.open_query_scope_count() == 1);
-            REQUIRE(scope.chunks != nullptr);
+            if (scope.chunks == nullptr) {
+                missingChunks = true;
+                api.query_end(scope.scope_id);
+                return;
+            }
             chunks = static_cast<u32>(scope.chunk_count);
             for (int32_t chunk = 0; chunk < scope.chunk_count; ++chunk) {
                 const conjure_chunk_view &view = scope.chunks[static_cast<usize>(chunk)];
                 auto *positions = static_cast<test_position *>(view.columns[0]);
-                REQUIRE(positions != nullptr);
-                REQUIRE(view.entities != nullptr);
+                if (positions == nullptr) {
+                    missingPositions = true;
+                    api.query_end(scope.scope_id);
+                    return;
+                }
+                if (view.entities == nullptr) {
+                    missingEntities = true;
+                    api.query_end(scope.scope_id);
+                    return;
+                }
                 for (int32_t row = 0; row < view.count; ++row) {
                     positions[row].y = positions[row].x + 1.0f;
                     CHECK(fixture.world.is_alive(ecs::entity::from_u64(view.entities[row])));
@@ -354,6 +374,10 @@ TEST_SUITE("scripting/native_entries") {
         fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
         fixture.null_host().set_phase_hook({});
 
+        REQUIRE(beginError == 0);
+        REQUIRE_FALSE(missingChunks);
+        REQUIRE_FALSE(missingPositions);
+        REQUIRE_FALSE(missingEntities);
         CHECK(rows == 50);
         CHECK(chunks == 2);                                             // two archetypes
         for (u32 index = 0; index < entities.size(); ++index) {
@@ -375,10 +399,14 @@ TEST_SUITE("scripting/native_entries") {
 
         // A scope left open is force-closed at phase end with a warning naming the phase.
         fixture.null_host().set_phase_hook([&](script_phase, f32) {
-            REQUIRE(api.query_begin(ids.data(), 2, nullptr, 0, &scope) == 0);
+            const i32 status = api.query_begin(ids.data(), 2, nullptr, 0, &scope);
+            if (status != 0) {
+                beginError = status;
+            }
         });
         fixture.runtime.run_phase(script_phase::LATE_UPDATE, 0.1f);
         fixture.null_host().set_phase_hook({});
+        REQUIRE(beginError == 0);
         CHECK(fixture.runtime.open_query_scope_count() == 0);
         CHECK_FALSE(fixture.world.is_locked());
         CHECK(logs.contains(core::log_level::WARN, "LATE_UPDATE"));

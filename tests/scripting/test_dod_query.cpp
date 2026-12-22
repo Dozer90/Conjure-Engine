@@ -109,6 +109,36 @@ namespace {
     }
 
     /// <summary>
+    /// Guard the scope id and the first chunk inside a phase hook. A later success cannot erase an earlier
+    /// failure, and only the test, after run_phase returns, can end the case.
+    /// </summary>
+    struct scope_checks {
+        core::status opening = {};
+        bool singleChunk = true;
+
+        [[nodiscard]] bool opened(const core::result<u32> &id) {
+            if (!id.has_value()) {
+                opening = id.get_error();
+                return false;
+            }
+            return true;
+        }
+
+        [[nodiscard]] bool one_chunk(const conjure_query_scope &scope) {
+            if (scope.chunk_count != 1 || scope.chunks == nullptr) {
+                singleChunk = false;
+                return false;
+            }
+            return true;
+        }
+
+        void require_success() const {
+            CONJURE_REQUIRE_OK(opening);
+            REQUIRE(singleChunk);
+        }
+    };
+
+    /// <summary>
     /// The change version of the column of 'id' in every chunk holding it, in chunk order.
     /// </summary>
     [[nodiscard]] std::vector<u64> column_versions(ecs::world &world, ecs::component_id id) {
@@ -779,11 +809,14 @@ TEST_SUITE("scripting/dod_query") {
         std::vector<i32> chunkCounts = {};
         std::array<void *, 2> bothColumns = {};
         std::array<void *, 2> swappedColumns = {};
+        scope_checks checks = {};
         fixture.null_host().set_phase_hook([&](script_phase, f32) {
             for (usize request = 0; request < requests.size(); ++request) {
                 conjure_query_scope scope = {};
                 const core::result<u32> opened = fixture.runtime.begin_query_scope(requests[request], scope);
-                REQUIRE(opened.has_value());
+                if (!checks.opened(opened)) {
+                    return;
+                }
                 chunkCounts.push_back(scope.chunk_count);
                 if (scope.chunk_count > 0 && request == 1) {
                     bothColumns = {scope.chunks[0].columns[0], scope.chunks[0].columns[1]};
@@ -795,6 +828,7 @@ TEST_SUITE("scripting/dod_query") {
             }
         });
         fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
+        checks.require_success();
         REQUIRE(chunkCounts.size() == 3);
         CHECK(chunkCounts[0] == 1);
         CHECK(chunkCounts[1] == 0);
@@ -809,6 +843,7 @@ TEST_SUITE("scripting/dod_query") {
         chunkCounts.clear();
         fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
         fixture.null_host().set_phase_hook({});
+        checks.require_success();
         REQUIRE(chunkCounts.size() == 3);
         CHECK(chunkCounts[0] == 2);
         CHECK(chunkCounts[1] == 1);
@@ -833,11 +868,13 @@ TEST_SUITE("scripting/dod_query") {
         }
         const std::array<u32, 1> position = {fixture.registry.id_of<test_position>().value};
         bool viewsStable = false;
+        scope_checks checks = {};
         fixture.null_host().set_phase_hook([&](script_phase, f32) {
             conjure_query_scope outer = {};
             const core::result<u32> outerId = fixture.runtime.begin_query_scope(position, outer);
-            REQUIRE(outerId.has_value());
-            REQUIRE(outer.chunk_count == 1);
+            if (!checks.opened(outerId) || !checks.one_chunk(outer)) {
+                return;
+            }
             const conjure_chunk_view *outerViews = outer.chunks;
             const void *outerColumn = outer.chunks[0].columns[0];
 
@@ -846,14 +883,18 @@ TEST_SUITE("scripting/dod_query") {
             std::array<u32, script_runtime::QUERY_SCOPE_RESERVE + 2> innerIds = {};
             for (usize index = 0; index < inner.size(); ++index) {
                 const core::result<u32> opened = fixture.runtime.begin_query_scope(position, inner[index]);
-                REQUIRE(opened.has_value());
+                if (!checks.opened(opened)) {
+                    return;
+                }
                 innerIds[index] = opened.value();
             }
             fixture.runtime.end_query_scope(outerId.value());
             viewsStable = true;
             for (usize index = 0; index < inner.size(); ++index) {
                 CAPTURE(index);
-                CHECK(inner[index].chunk_count == 1);
+                if (!checks.one_chunk(inner[index])) {
+                    return;
+                }
                 CHECK(inner[index].chunks[0].columns[0] == outerColumn);
                 CHECK(inner[index].chunks[0].count == 50);
                 viewsStable = viewsStable && inner[index].chunks != outerViews;
@@ -862,6 +903,7 @@ TEST_SUITE("scripting/dod_query") {
         });
         fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
         fixture.null_host().set_phase_hook({});
+        checks.require_success();
         CHECK(viewsStable);
         CHECK(fixture.runtime.open_query_scope_count() == 0);
         CHECK_FALSE(fixture.world.is_locked());
@@ -880,24 +922,28 @@ TEST_SUITE("scripting/dod_query") {
         std::array<i32, 2> chunkCounts = {};
         std::array<const void *, 2> repeatedColumns = {};
         const void *singleColumn = nullptr;
+        scope_checks checks = {};
         fixture.null_host().set_phase_hook([&](script_phase, f32) {
             conjure_query_scope scope = {};
             const core::result<u32> singleId = fixture.runtime.begin_query_scope(single, scope);
-            REQUIRE(singleId.has_value());
-            REQUIRE(scope.chunk_count == 1);
+            if (!checks.opened(singleId) || !checks.one_chunk(scope)) {
+                return;
+            }
             chunkCounts[0] = scope.chunk_count;
             singleColumn = scope.chunks[0].columns[0];
             fixture.runtime.end_query_scope(singleId.value());
 
             const core::result<u32> repeatedId = fixture.runtime.begin_query_scope(repeated, scope);
-            REQUIRE(repeatedId.has_value());
-            REQUIRE(scope.chunk_count == 1);
+            if (!checks.opened(repeatedId) || !checks.one_chunk(scope)) {
+                return;
+            }
             chunkCounts[1] = scope.chunk_count;
             repeatedColumns = {scope.chunks[0].columns[0], scope.chunks[0].columns[1]};
             fixture.runtime.end_query_scope(repeatedId.value());
         });
         fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
         fixture.null_host().set_phase_hook({});
+        checks.require_success();
         CHECK(chunkCounts[0] == 1);
         CHECK(chunkCounts[1] == 1);
         // The columns follow the request, so both name the one position column ...
@@ -989,15 +1035,20 @@ TEST_SUITE("scripting/dod_query") {
         i32 allRows = -1;
         i32 rowsWithoutVelocity = -1;
         bool velocityColumnSeen = false;
+        scope_checks checks = {};
         fixture.null_host().set_phase_hook([&](script_phase, f32) {
             conjure_query_scope scope = {};
             const core::result<u32> all = fixture.runtime.begin_query_scope(position, scope);
-            REQUIRE(all.has_value());
+            if (!checks.opened(all)) {
+                return;
+            }
             allRows = row_count(scope);
             fixture.runtime.end_query_scope(all.value());
 
             const core::result<u32> excluded = fixture.runtime.begin_query_scope(position, velocity, scope);
-            REQUIRE(excluded.has_value());
+            if (!checks.opened(excluded)) {
+                return;
+            }
             rowsWithoutVelocity = row_count(scope);
             for (i32 chunk = 0; chunk < scope.chunk_count; ++chunk) {
                 // Only the requested types are columns: the excluded one never is.
@@ -1007,6 +1058,7 @@ TEST_SUITE("scripting/dod_query") {
         });
         fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
         fixture.null_host().set_phase_hook({});
+        checks.require_success();
         CHECK(allRows == 8);
         CHECK(rowsWithoutVelocity == 5);
         CHECK_FALSE(velocityColumnSeen);
@@ -1029,10 +1081,13 @@ TEST_SUITE("scripting/dod_query") {
         const std::array<u32, 2> velocityAndFlags = {velocityId, flagsId};
         const std::array<u32, 2> flagsAndVelocity = {flagsId, velocityId};
         std::vector<i32> rows = {};
+        scope_checks checks = {};
         const auto open = [&](std::span<const u32> with, std::span<const u32> without) {
             conjure_query_scope scope = {};
             const core::result<u32> opened = fixture.runtime.begin_query_scope(with, without, scope);
-            REQUIRE(opened.has_value());
+            if (!checks.opened(opened)) {
+                return;
+            }
             rows.push_back(row_count(scope));
             fixture.runtime.end_query_scope(opened.value());
         };
@@ -1045,6 +1100,7 @@ TEST_SUITE("scripting/dod_query") {
         });
         fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
         fixture.null_host().set_phase_hook({});
+        checks.require_success();
         REQUIRE(rows.size() == 5);
         CHECK(rows[0] == 4);
         CHECK(rows[1] == 2);
@@ -1152,17 +1208,20 @@ TEST_SUITE("scripting/dod_query") {
         REQUIRE(positionBefore.size() == 2);
         REQUIRE(velocityBefore.size() == 1);
         bool readOnlyColumnHandedOut = false;
+        scope_checks checks = {};
         fixture.null_host().set_phase_hook([&](script_phase, f32) {
             conjure_query_scope scope = {};
             // Bit 1 only: velocity is written, position is read.
             const core::result<u32> opened = fixture.runtime.begin_query_scope(both, {}, 0b10u, scope);
-            REQUIRE(opened.has_value());
-            REQUIRE(scope.chunk_count == 1);
+            if (!checks.opened(opened) || !checks.one_chunk(scope)) {
+                return;
+            }
             readOnlyColumnHandedOut = scope.chunks[0].columns[0] != nullptr;
             fixture.runtime.end_query_scope(opened.value());
         });
         fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
         fixture.null_host().set_phase_hook({});
+        checks.require_success();
         CHECK(readOnlyColumnHandedOut);
         CHECK(column_versions(fixture.world, positionId) == positionBefore);
         const std::vector<u64> velocityAfter = column_versions(fixture.world, velocityId);
@@ -1173,11 +1232,14 @@ TEST_SUITE("scripting/dod_query") {
         fixture.null_host().set_phase_hook([&](script_phase, f32) {
             conjure_query_scope scope = {};
             const core::result<u32> opened = fixture.runtime.begin_query_scope(both, scope);
-            REQUIRE(opened.has_value());
+            if (!checks.opened(opened)) {
+                return;
+            }
             fixture.runtime.end_query_scope(opened.value());
         });
         fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
         fixture.null_host().set_phase_hook({});
+        checks.require_success();
         const std::vector<u64> positionAfter = column_versions(fixture.world, positionId);
         REQUIRE(positionAfter.size() == 2);
         // Only the chunk the scope visited (position with velocity) is stamped.
@@ -1196,10 +1258,13 @@ TEST_SUITE("scripting/dod_query") {
         const std::array<u32, 2> both = {positionId, velocityId};
         const std::array<u32, 2> swapped = {velocityId, positionId};
         std::vector<i32> rows = {};
+        scope_checks checks = {};
         const auto open = [&](std::span<const u32> with, u32 writeMask) {
             conjure_query_scope scope = {};
             const core::result<u32> opened = fixture.runtime.begin_query_scope(with, {}, writeMask, scope);
-            REQUIRE(opened.has_value());
+            if (!checks.opened(opened)) {
+                return;
+            }
             rows.push_back(row_count(scope));
             fixture.runtime.end_query_scope(opened.value());
         };
@@ -1214,6 +1279,7 @@ TEST_SUITE("scripting/dod_query") {
         });
         fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
         fixture.null_host().set_phase_hook({});
+        checks.require_success();
         CHECK(rows == std::vector<i32>{4, 4, 4, 4, 2, 2, 2});
         CHECK(fixture.runtime.cached_query_count() == 4);
         CHECK(logs.count(core::log_level::WARN) == 0);

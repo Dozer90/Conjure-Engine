@@ -2135,14 +2135,27 @@ TEST_SUITE("scripting/script_runtime") {
         // "Spawn loot on death": every OnDestroy creates scripted entities, growing the store under the
         // deserialisation that triggered it.
         constexpr u32 LOOT = 64;
-        fixture.null_host().set_destroy_hook([&fixture](i32) {
+        core::status lootCreation = {};
+        bool invalidScript = false;
+        fixture.null_host().set_destroy_hook([&](i32) {
             for (u32 index = 0; index < LOOT; ++index) {
-                REQUIRE(fixture.runtime.add_script(fixture.create_entity(), hash_of(ENEMY), {}).is_valid());
+                const auto created = fixture.world.create_entity();
+                if (!created.has_value()) {
+                    lootCreation = created.get_error();
+                    return;
+                }
+                if (!fixture.runtime.add_script(created.value(), hash_of(ENEMY), {}).is_valid()) {
+                    invalidScript = true;
+                    return;
+                }
             }
         });
         const core::json::document replacement = json(R"({"scripts":[{"class":"Game.Enemy","fields":{"hp":5}}]})");
-        CONJURE_REQUIRE_OK(fixture.runtime.deserialize_entity_scripts(entity, replacement.root()));
+        const auto replaced = fixture.runtime.deserialize_entity_scripts(entity, replacement.root());
         fixture.null_host().set_destroy_hook({});
+        CONJURE_REQUIRE_OK(replaced);
+        CONJURE_REQUIRE_OK(lootCreation);
+        REQUIRE_FALSE(invalidScript);
 
         const std::vector<script_entry_id> scripts = fixture.runtime.scripts_of(entity);
         REQUIRE(scripts.size() == 1);
@@ -2155,14 +2168,19 @@ TEST_SUITE("scripting/script_runtime") {
         CHECK(logs.count(core::log_level::WARN) == 0);
 
         // The same OnDestroy freeing the set itself (the entity went natively) is reported, not written to.
-        fixture.null_host().set_destroy_hook([&fixture, entity](i32) {
-            CONJURE_REQUIRE_OK(fixture.world.destroy_entity(entity));
+        core::status destruction = {};
+        fixture.null_host().set_destroy_hook([&fixture, entity, &destruction](i32) {
+            const auto destroyed = fixture.world.destroy_entity(entity);
+            if (!destroyed.has_value()) {
+                destruction = destroyed.get_error();
+            }
         });
         CONJURE_CHECK_ERROR(
           fixture.runtime.deserialize_entity_scripts(entity, replacement.root()),
           scripting_error::INSTANCE_NOT_FOUND
         );
         fixture.null_host().set_destroy_hook({});
+        CONJURE_REQUIRE_OK(destruction);
         CHECK_FALSE(fixture.world.is_alive(entity));
         fixture.runtime.flush_pending();
         CHECK(fixture.runtime.stats().liveInstances == LOOT);
