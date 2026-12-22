@@ -1325,6 +1325,62 @@ TEST_SUITE("assets/asset_database") {
         CHECK(fixture.database->stale_ids() == std::vector<asset_id>{robot});
     }
 
+    TEST_CASE("asset_database - a snapshot hold nests and writes only when an edit asked") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        fixture.write_source("a.ta", "A");
+        fixture.scan_and_import();
+        const asset_id a = fixture.id_of("a.ta");
+        const auto snapshot_writes = [&fixture]() {
+            return fixture.probe.count(operation::WRITE_FILE_ATOMIC, "db.bin");
+        };
+        fixture.probe.reset_counts();
+
+        // A hold no edit used writes nothing.
+        fixture.database->hold_snapshot();
+        CONJURE_REQUIRE_OK(fixture.database->release_snapshot());
+        CHECK(snapshot_writes() == 0);
+
+        // Edits inside two holds: only the last release writes, once, and what it writes has every edit.
+        fixture.write_source("b.ta", "B");
+        fixture.database->hold_snapshot();
+        CONJURE_REQUIRE_OK(fixture.database->add_file("assets://b.ta"));
+        fixture.database->hold_snapshot();
+        CONJURE_REQUIRE_OK(fixture.database->mark_source_missing(a));
+        CONJURE_REQUIRE_OK(fixture.database->release_snapshot());
+        CHECK(snapshot_writes() == 0);
+        CONJURE_REQUIRE_OK(fixture.database->release_snapshot());
+        CHECK(snapshot_writes() == 1);
+        {
+            asset_database reopened(*fixture.fileSystem, fixture.importers, fixture.manager->types());
+            CONJURE_REQUIRE_OK(reopened.add_mount("assets", "assets"));
+            CONJURE_REQUIRE_OK(reopened.add_mount("engine", "engine"));
+            CONJURE_REQUIRE_OK(reopened.open(".conjure/cache", "test"));
+            CHECK(reopened.status_of(a) == std::optional<asset_record_status>(asset_record_status::MISSING_SOURCE));
+            CHECK(reopened.find_by_path("assets://b.ta").has_value());
+        }
+
+        // save_snapshot() itself writes at once, and a hold nothing else used adds no second write.
+        fixture.database->hold_snapshot();
+        CONJURE_REQUIRE_OK(fixture.database->save_snapshot());
+        CHECK(snapshot_writes() == 2);
+        CONJURE_REQUIRE_OK(fixture.database->release_snapshot());
+        CHECK(snapshot_writes() == 2);
+
+        // A write that fails at the release is that release's error, and is not owed afterwards.
+        fixture.database->hold_snapshot();
+        CONJURE_REQUIRE_OK(fixture.database->mark_source_present(a));
+        fixture.probe.fail_call(operation::WRITE_FILE_ATOMIC, "db.bin", 1);
+        CONJURE_CHECK_ERROR(fixture.database->release_snapshot(), assets_error::IO_ERROR);
+        fixture.database->hold_snapshot();
+        CONJURE_REQUIRE_OK(fixture.database->release_snapshot());
+        CHECK(snapshot_writes() == 3);   // the refused one; the empty hold after it wrote nothing
+
+        // Without a hold an edit writes at once, as before.
+        CONJURE_REQUIRE_OK(fixture.database->mark_source_missing(a));
+        CHECK(snapshot_writes() == 4);
+    }
+
     TEST_CASE("regression - A9-4 deleting an added copy keeps the original's sub-asset blob") {
         pipeline_fixture fixture = {};
         conjure::testing::log_capture logs = {};

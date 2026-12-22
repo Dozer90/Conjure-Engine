@@ -724,4 +724,55 @@ TEST_SUITE("assets/hot_reload") {
         CONJURE_REQUIRE_OK(handle);
         CHECK(handle.value().get<test_asset>()->content == "fresh");
     }
+
+    TEST_CASE(
+      "regression - code sweep F301 one hot reload frame with several changed files writes the snapshot once"
+    ) {
+        using operation = probe_file_system::operation;
+        pipeline_fixture pipeline(PROBED_DATABASE);
+        polling_file_watcher watcher(*pipeline.fileSystem, pipeline.jobs, 0.0);
+        hot_reload_controller controller(*pipeline.database, *pipeline.manager, watcher, pipeline.jobs);
+        pipeline.write_source("gone.ta", "gone");
+        pipeline.scan_and_import();
+        const asset_id gone = pipeline.id_of("gone.ta");
+        watcher.add_root("assets");
+        CONJURE_REQUIRE_OK(watcher.snapshot());
+
+        // What a branch switch or an art tool does between two frames: several files at once.
+        pipeline.write_source("one.ta", "one");
+        pipeline.write_source("two.ta", "two");
+        pipeline.write_source("three.ta", "three");
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/gone.ta"));
+        CONJURE_REQUIRE_OK(watcher.scan_now());
+        CONJURE_REQUIRE_OK(watcher.scan_now());
+        pipeline.probe.reset_counts();
+        controller.update();
+        REQUIRE(controller.last_report().changesSeen == 4);
+        CHECK(controller.last_report().sourcesReimported == 3);
+        CHECK(pipeline.probe.count(operation::WRITE_FILE_ATOMIC, "db.bin") == 1);
+
+        // The one write came after the frame's last edit: a database opened from it knows all of them.
+        asset_database reopened(*pipeline.fileSystem, pipeline.importers, pipeline.manager->types());
+        CONJURE_REQUIRE_OK(reopened.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(reopened.add_mount("engine", "engine"));
+        CONJURE_REQUIRE_OK(reopened.open(".conjure/cache", "test"));
+        CHECK(reopened.status_of(gone) == std::optional<asset_record_status>(asset_record_status::MISSING_SOURCE));
+        for (const std::string_view added : {"assets://one.ta", "assets://two.ta", "assets://three.ta"}) {
+            CAPTURE(added);
+            const std::optional<asset_id> id = reopened.find_by_path(added);
+            REQUIRE(id.has_value());
+            CHECK(reopened.status_of(*id) == std::optional<asset_record_status>(asset_record_status::OK));
+            CHECK(reopened.type_of(*id).has_value());   // imported, not only registered
+        }
+        CHECK(reopened.stale_ids().empty());
+
+        // The next frame sees only the metas that frame wrote. Nothing is edited, so nothing is written.
+        CONJURE_REQUIRE_OK(watcher.scan_now());
+        CONJURE_REQUIRE_OK(watcher.scan_now());
+        pipeline.probe.reset_counts();
+        controller.update();
+        CHECK(controller.last_report().changesSeen == 3);
+        CHECK(controller.last_report().sourcesReimported == 0);
+        CHECK(pipeline.probe.count(operation::WRITE_FILE_ATOMIC, "db.bin") == 0);
+    }
 }

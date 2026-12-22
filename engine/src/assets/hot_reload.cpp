@@ -56,6 +56,31 @@ namespace {
         }
         return database.is_stale(owner);
     }
+
+    /// <summary>
+    /// One update can add, restore and remove many sources and then import them, and each of those edits asks
+    /// for the database snapshot. While this lives they are collected; its end writes the snapshot once.
+    /// </summary>
+    class snapshot_hold final {
+        private:
+            asset_database *mDatabase = nullptr;
+
+        public:
+            explicit snapshot_hold(asset_database &database) noexcept :
+                mDatabase(&database) {
+                mDatabase->hold_snapshot();
+            }
+
+            ~snapshot_hold() {
+                core::result<void> saved = mDatabase->release_snapshot();
+                if (!saved.has_value()) {
+                    CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
+                }
+            }
+
+            snapshot_hold(const snapshot_hold &) = delete;
+            snapshot_hold &operator=(const snapshot_hold &) = delete;
+    };
 }
 
 /*===========================================================================*/
@@ -90,6 +115,7 @@ void hot_reload_controller::update() {
     mWatcher->poll(mChanges);
     mLastReport.changesSeen = static_cast<u32>(mChanges.size());
 
+    const snapshot_hold snapshotHold(*mDatabase);   // every return below writes the snapshot at most once
     std::vector<asset_id> dirty = {};
     collect_dirty(dirty);
 

@@ -748,7 +748,7 @@ core::result<scan_report> asset_database::scan() {
     if (!temporaries.has_value()) {
         CONJURE_LOG_WARN(LOG_ASSETS, "{}", temporaries.get_error().message());
     }
-    core::result<void> saved = save_snapshot();
+    core::result<void> saved = persist_snapshot();
     if (!saved.has_value()) {
         CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
     }
@@ -1112,7 +1112,7 @@ core::result<import_report> asset_database::import(std::span<const asset_id> ids
     if (!logged.has_value()) {
         CONJURE_LOG_WARN(LOG_ASSETS, "{}", logged.get_error().message());
     }
-    core::result<void> saved = save_snapshot();
+    core::result<void> saved = persist_snapshot();
     if (!saved.has_value()) {
         CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
     }
@@ -1385,7 +1385,7 @@ core::result<asset_id> asset_database::add_file(std::string_view assetPath) {
     if (!registered.has_value()) {
         return registered;
     }
-    core::result<void> saved = save_snapshot();
+    core::result<void> saved = persist_snapshot();
     if (!saved.has_value()) {
         CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
     }
@@ -1468,7 +1468,7 @@ core::result<asset_id> asset_database::create_asset(
     if (!registered.has_value()) {
         return registered;
     }
-    core::result<void> saved = save_snapshot();
+    core::result<void> saved = persist_snapshot();
     if (!saved.has_value()) {
         CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
     }
@@ -1699,7 +1699,7 @@ core::result<void> asset_database::move_asset(const asset_id &id, std::string_vi
         }
         rebuild_indexes_locked();
     }
-    core::result<void> saved = save_snapshot();
+    core::result<void> saved = persist_snapshot();
     if (!saved.has_value()) {
         CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
     }
@@ -1749,7 +1749,7 @@ core::result<void> asset_database::delete_asset(const asset_id &id) {
             CONJURE_LOG_WARN(LOG_ASSETS, "{}", removed.get_error().message());
         }
     }
-    core::result<void> saved = save_snapshot();
+    core::result<void> saved = persist_snapshot();
     if (!saved.has_value()) {
         CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
     }
@@ -1853,7 +1853,7 @@ core::result<void> asset_database::write_meta(const asset_id &id, const asset_me
         rebuild_graphs_locked();
     }
     refresh_stale(std::span<const asset_id>(&id, 1));
-    core::result<void> saved = save_snapshot();
+    core::result<void> saved = persist_snapshot();
     if (!saved.has_value()) {
         CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
     }
@@ -1916,6 +1916,25 @@ core::result<void> asset_database::save_snapshot() const {
         return io_error("write snapshot", path, written.get_error());
     }
     return core::status::success();
+}
+
+void asset_database::hold_snapshot() noexcept {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::hold_snapshot is main-thread only");
+    ++mSnapshotHolds;
+}
+
+core::result<void> asset_database::release_snapshot() {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::release_snapshot is main-thread only");
+    CONJURE_ASSERT(mSnapshotHolds > 0, "asset_database::release_snapshot without a matching hold_snapshot");
+    if (mSnapshotHolds == 0) {
+        return core::status::success();   // nothing was held, so nothing waits to be written
+    }
+    --mSnapshotHolds;
+    if (mSnapshotHolds > 0 || !mSnapshotDue) {
+        return core::status::success();
+    }
+    mSnapshotDue = false;
+    return save_snapshot();
 }
 
 core::result<void> asset_database::load_snapshot() {
@@ -2237,6 +2256,14 @@ core::result<void> asset_database::ensure_open() const {
     return core::status::success();
 }
 
+core::result<void> asset_database::persist_snapshot() {
+    if (mSnapshotHolds > 0) {
+        mSnapshotDue = true;   // release_snapshot() writes it, once for every edit made meanwhile
+        return core::status::success();
+    }
+    return save_snapshot();
+}
+
 core::result<void> asset_database::set_source_status(const asset_id &id, bool present) {
     CONJURE_TRY(ensure_open());
     bool changed = false;
@@ -2287,7 +2314,7 @@ core::result<void> asset_database::set_source_status(const asset_id &id, bool pr
         return core::status::success();
     }
     refresh_stale(std::span<const asset_id>(&id, 1));   // a sub-asset id answers for its source
-    core::result<void> saved = save_snapshot();
+    core::result<void> saved = persist_snapshot();
     if (!saved.has_value()) {
         CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
     }

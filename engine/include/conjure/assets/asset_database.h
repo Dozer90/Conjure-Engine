@@ -185,6 +185,8 @@ namespace conjure::assets {
             std::vector<usize> mForwardEdges = {};
             std::vector<usize> mReverseEdges = {};
             u64 mStaleFingerprint = 0;   // the importers and types the last full stale pass saw; main thread
+            u32 mSnapshotHolds = 0;      // open hold_snapshot() calls; main thread
+            bool mSnapshotDue = false;   // an edit asked for the snapshot while a hold was open; main thread
 
         public:
             /// <summary>
@@ -383,9 +385,24 @@ namespace conjure::assets {
             [[nodiscard]] core::result<void> set_importer(const asset_id &id, std::string_view importerId);
 
             /// <summary>
-            /// Persists the records to <cacheRoot>/db.bin. Purely a cache; rebuilt when missing.
+            /// Persists the records to <cacheRoot>/db.bin. Purely a cache; rebuilt when missing. Writes now, with
+            /// or without a hold_snapshot().
             /// </summary>
             [[nodiscard]] core::result<void> save_snapshot() const;
+
+            /// <summary>
+            /// Postpones the snapshot writes of the edits that follow until the matching release_snapshot(), which
+            /// then writes once when any edit asked for one. Nests. Main thread. For a caller that makes many
+            /// edits in one go (hot reload after a branch switch): the snapshot holds every record, so one write
+            /// per edit costs the whole project each time.
+            /// </summary>
+            void hold_snapshot() noexcept;
+
+            /// <summary>
+            /// Ends one hold_snapshot(). The last one writes the snapshot when an edit asked for it meanwhile,
+            /// and returns that write's error; the edits themselves are not undone by it.
+            /// </summary>
+            [[nodiscard]] core::result<void> release_snapshot();
 
             /*---------------------------------------------------------------*/
             // Lookups (any thread, shared lock)
@@ -464,6 +481,7 @@ namespace conjure::assets {
             void refresh_stale(std::span<const asset_id> primaries);
             void compute_stale(const std::vector<asset_id> *only);
             [[nodiscard]] u64 registration_fingerprint() const;
+            [[nodiscard]] core::result<void> persist_snapshot();
             [[nodiscard]] core::result<void> set_source_status(const asset_id &id, bool present);
             [[nodiscard]] core::result<asset_id> register_source(
               u32 mountIndex,

@@ -66,6 +66,8 @@ class CONJURE_API asset_database
 <tr><td>private</td><td><code class="signature">mPlatform</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Reverse<wbr>Edges</code></td><td><code class="signature">std::vector&lt;<a href="../../core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Side<wbr>File<wbr>Owners</code></td><td><code class="signature"><a href="../../core/containers/flat-hash-map/flat-hash-map.html">core::<wbr>flat_<wbr>hash_<wbr>map</a>&lt;<wbr>std::<wbr>string,<wbr> std::<wbr>vector&lt;<wbr><a href="../asset-types.html#symbol-asset-id">asset_<wbr>id</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSnapshotDue</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Snapshot<wbr>Holds</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Stale<wbr>Fingerprint</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTypes</code></td><td><code class="signature"><span class="k">const</span> <a href="../asset-type-registry/asset-type-registry.html">asset_<wbr>type_<wbr>registry</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 </tbody>
@@ -183,6 +185,12 @@ class CONJURE_API asset_database
 <div class="function-declaration" id="function-find-by-path-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; find_by_path(
     std::string_view assetPath) <span class="k">const</span>;</code></pre></div>
 
+#### `hold_snapshot` {#function-hold-snapshot}
+
+<div class="function-declaration" id="function-hold-snapshot-1"><pre><code><span class="k">void</span> hold_snapshot() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Postpones the snapshot writes of the edits that follow until the matching <code><a href="#function-release-snapshot-1">release_snapshot</a>()</code>, which then writes once when any edit asked for one. Nests. Main thread. For a caller that makes many edits in one go (hot reload after a branch switch): the snapshot holds every record, so one write per edit costs the whole project each time.</p>
+
 #### `import` {#function-import}
 
 <div class="function-declaration" id="function-import-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="import-report.html">import_report</a>&gt; import(
@@ -267,11 +275,17 @@ class CONJURE_API asset_database
 
 <div class="function-declaration" id="function-records-1"><pre><code>[[<span class="na">nodiscard</span>]] std::vector&lt;<a href="asset-record.html">asset_record</a>&gt; records() <span class="k">const</span>;</code></pre></div>
 
+#### `release_snapshot` {#function-release-snapshot}
+
+<div class="function-declaration" id="function-release-snapshot-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; release_snapshot();</code></pre></div>
+
+<p>Ends one <code><a href="#function-hold-snapshot-1">hold_snapshot</a>()</code>. The last one writes the snapshot when an edit asked for it meanwhile, and returns that write&#x27;s error; the edits themselves are not undone by it.</p>
+
 #### `save_snapshot` {#function-save-snapshot}
 
 <div class="function-declaration" id="function-save-snapshot-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; save_snapshot() <span class="k">const</span>;</code></pre></div>
 
-<p>Persists the records to &lt;<code>cacheRoot</code>&gt;/db.bin. Purely a cache; rebuilt when missing.</p>
+<p>Persists the records to &lt;<code>cacheRoot</code>&gt;/db.bin. Purely a cache; rebuilt when missing. Writes now, with or without a <code><a href="#function-hold-snapshot-1">hold_snapshot</a>()</code>.</p>
 
 #### `scan` {#function-scan}
 
@@ -388,6 +402,10 @@ class CONJURE_API asset_database
 
 <div class="function-declaration" id="function-mount-index-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../../core/types.html#symbol-u32">u32</a>&gt; mount_index(
     std::string_view mountName) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `persist_snapshot` {#function-persist-snapshot}
+
+<div class="function-declaration" id="function-persist-snapshot-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; persist_snapshot();</code></pre></div>
 
 #### `rebuild_graphs_locked` {#function-rebuild-graphs-locked}
 

@@ -190,6 +190,12 @@ sweep F301). Damage to the cached file of an asset the edit did not touch is the
 or by the load that needs the file, not by the next unrelated edit. An `import()` with nothing to import
 returns before it writes the import log or the snapshot, so the log keeps the last real run.
 
+Every edit also asks for the snapshot, which holds every record. A caller that makes many edits in one go brackets
+them with `hold_snapshot()` and `release_snapshot()`: the writes are collected and the last release writes once, and
+only when an edit asked. `hot_reload_controller::update()` holds one for its whole frame, so a branch switch or an
+art tool that saves fifty files costs one snapshot write, not fifty-one. `save_snapshot()` itself always writes. A
+process that dies with a hold open has a snapshot one frame older, which the next start's scan reconciles.
+
 ## Threading
 
 One rule (D13): every mutating call on `asset_manager`, `asset_database`, `hot_reload_controller`,
