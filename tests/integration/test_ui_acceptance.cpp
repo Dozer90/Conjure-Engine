@@ -561,14 +561,19 @@ TEST_SUITE("integration/ui_acceptance") {
         scripting::script_runtime &scripts = CONJURE_REQUIRE_NOT_NULL(rig.engine.context().scripting);
         auto &host = static_cast<scripting::null_script_host &>(scripts.host());
         u32 handled = 0;
+        ui::ui_runtime &runtime = rig.runtime();
+        core::result<void> written = core::result<void>::success();
         const acceptance_hook_reset resetHook(host);
-        host.set_ui_event_hook([&rig, &handled](const conjure_ui_event_record &record, std::span<const u8>) {
+        const auto pause = [&](const conjure_ui_event_record &record, std::span<const u8>) {
             if (record.instance == rig.hud.to_u64() && record.member == rig.pauseRequested) {
                 ++handled;
-                rig.write(rig.hud, rig.paused, ui::value_view::of_bool(true));
+                if (written.has_value()) {
+                    written = runtime.set_value(rig.hud, rig.contractHash, rig.paused, ui::value_view::of_bool(true));
+                }
             }
             return conjure_ui_event_status::DELIVERED;
-        });
+        };
+        host.set_ui_event_hook(pause);
         ui::subscription_desc subscription = {};
         subscription.instance = rig.hud;
         subscription.event = rig.pauseRequested;
@@ -579,10 +584,12 @@ TEST_SUITE("integration/ui_acceptance") {
         // The click is input of the next frame (step 1); that same frame's draw data hold the written value.
         rig.click_pause_button();
         rig.engine.step_frames(1);
+        CONJURE_REQUIRE_OK(written);
         CHECK(handled == 1);
         CHECK(rig.read(rig.hud, rig.paused).as_bool());
         CHECK(acceptance_same(rig.picture(), reference));
         rig.engine.step_frames(1);
+        CONJURE_REQUIRE_OK(written);
         CHECK(handled == 1);
         CHECK(acceptance_same(rig.picture(), reference));
     }

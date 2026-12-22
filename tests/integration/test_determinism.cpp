@@ -115,17 +115,31 @@ namespace {
         }
     }
 
+    // The startup hook runs synchronously on the test thread. Only the caller may abort the test.
+    bool sRegistered = false;
+
     void register_determinism_systems(ecs::scheduler &scheduler, engine::engine_context &context) {
-        CONJURE_REQUIRE_OK(context.components->register_component<mover>());
+        sRegistered = false;
+        const core::result<ecs::component_id> component = context.components->register_component<mover>();
+        CONJURE_CHECK_OK(component);
+        if (!component.has_value()) {
+            return;
+        }
 
         ecs::system_desc spawner = ecs::make_system<mover>(SPAWN_SYSTEM, ecs::system_phase::UPDATE, &spawn_movers);
         spawner.flags = ecs::system_flags::EXCLUSIVE;
-        CONJURE_REQUIRE_OK(scheduler.add_system(std::move(spawner)));
+        const core::result<ecs::system_id> spawn = scheduler.add_system(std::move(spawner));
+        CONJURE_CHECK_OK(spawn);
+        if (!spawn.has_value()) {
+            return;
+        }
 
         ecs::system_desc integrator =
           ecs::make_system<mover>(INTEGRATE_SYSTEM, ecs::system_phase::UPDATE, &integrate_movers);
         integrator.after.push_back(SPAWN_SYSTEM);
-        CONJURE_REQUIRE_OK(scheduler.add_system(std::move(integrator)));
+        const core::result<ecs::system_id> integrate = scheduler.add_system(std::move(integrator));
+        CONJURE_CHECK_OK(integrate);
+        sRegistered = integrate.has_value();
     }
 
     struct run_options {
@@ -146,7 +160,9 @@ namespace {
         options.jobThreadCount = run.workers;
         options.enablePhysics = run.physics;
         options.registerSystems = &register_determinism_systems;
+        sRegistered = false;
         headless_engine engine(options);
+        REQUIRE(sRegistered);
         CONJURE_REQUIRE_OK(engine.load_scene(repo_asset("scenes/determinism.scene.json").generic_string()));
         REQUIRE(engine.world().entity_count() > 0);
         CHECK(engine.context().jobs->worker_count() == run.workers);
