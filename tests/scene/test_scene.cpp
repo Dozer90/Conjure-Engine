@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <format>
 #include <memory>
 #include <optional>
 #include <span>
@@ -556,6 +557,28 @@ TEST_SUITE("scene/scene") {
         CONJURE_CHECK_OK(target.validate());
         CHECK(target.contains(root));
         fixture.step();
+    }
+
+    TEST_CASE("regression - code sweep F597 a repeated middle root leaves the entire order unchanged") {
+        scene_fixture fixture = {};
+        scene::scene &target = fixture.active();
+        std::array<ecs::entity, 128> roots = {};
+        for (ecs::entity &root : roots) {
+            root = fixture.create("root");
+        }
+        auto reversed = roots;
+        std::reverse(reversed.begin(), reversed.end());
+        reversed[64] = reversed[21];
+        const auto refused = target.set_root_order(reversed);
+        CONJURE_CHECK_ERROR(refused, scene_error::INVALID_ENTITY);
+        REQUIRE_FALSE(refused.has_value());
+        const std::string reason = std::format("entity {} is listed twice", reversed[21]);
+        CHECK(refused.get_error().message().find(reason) != std::string::npos);
+        REQUIRE(target.roots().size() == roots.size());
+        for (usize index = 0; index < roots.size(); ++index) {
+            CHECK(target.roots()[index].entity == roots[index]);
+        }
+        CONJURE_CHECK_OK(target.validate());
     }
 
     TEST_CASE("regression - code sweep F349: the root list keeps its order and index under churn") {

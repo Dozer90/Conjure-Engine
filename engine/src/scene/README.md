@@ -156,6 +156,9 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   identity before the archive becomes immutable. The first ten warnings identify the document and each
   affected entity. A final warning counts any remaining repairs. Saving keeps the repair. Old cached
   payloads are repaired in memory on each load until reimported. All other file rotations stay as written.
+  On load, a guid index matches roots to the file header. Repeated guids consume roots in archive order
+  when the load policy allows regeneration. The order check detects duplicate slots in the sorted positions
+  before moving any roots.
   For script input, `storable_rotation` normalises recoverable rotations outside `ROTATION_UNIT_TOLERANCE`
   (2e-3 on squared length), preserving the exact components inside that tolerance.
   `capture_subtree` drops the root's `parent` (unless external references are kept) so entry 0 of a

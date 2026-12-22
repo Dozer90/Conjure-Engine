@@ -7,6 +7,7 @@
 #include "conjure/scene/log_category.h"
 #include "conjure/scene/prefab.h"
 
+#include "conjure/core/containers/flat_hash_map.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/ecs/serialization.h"
@@ -324,26 +325,34 @@ core::result<instantiate_report> scene_serializer::load_scene(
     // Root order from the header: listed guids first, then unlisted roots in archive order.
     const scene_component_ids &ids = target.ids();
     const std::vector<u32> rootEntries = detail::archive_roots(*document.archive, ids);
-    std::vector<ecs::entity> ordered = {};
-    std::vector<bool> placed(rootEntries.size(), false);
-    for (const core::uuid &id : document.roots) {
-        bool found = false;
-        for (usize slot = 0; slot < rootEntries.size(); ++slot) {
-            if (placed[slot]) {
-                continue;
-            }
-            const std::optional<core::uuid> entryId = detail::entry_guid(*document.archive, rootEntries[slot], ids);
-            if (entryId.has_value() && *entryId == id) {
-                ordered.push_back(report.entities[rootEntries[slot]]);
-                placed[slot] = true;
-                found = true;
-                break;
-            }
+    // A regenerating load can have duplicate guids. Link their slots backwards to consume the first
+    // remaining match in archive order, even when the header lists the same guid more than once.
+    const usize end = rootEntries.size();
+    core::flat_hash_map<core::uuid, usize> first = {};
+    first.reserve(end);
+    std::vector<usize> next(end, end);
+    for (usize remaining = end; remaining > 0; --remaining) {
+        const usize slot = remaining - 1;
+        const auto id = detail::entry_guid(*document.archive, rootEntries[slot], ids);
+        if (id.has_value()) {
+            usize &head = first.try_emplace(*id, end).first->second;
+            next[slot] = std::exchange(head, slot);
         }
-        if (!found) {
+    }
+    std::vector<ecs::entity> ordered = {};
+    ordered.reserve(end);
+    std::vector<bool> placed(end, false);
+    for (const core::uuid &id : document.roots) {
+        const auto found = first.find(id);
+        if (found == first.end() || found->second == end) {
             CONJURE_LOG_WARN(LOG_SCENE, "scene '{}': root guid {} is not in the archive and is skipped", document.name,
               id);
+            continue;
         }
+        const usize slot = found->second;
+        found->second = next[slot];
+        ordered.push_back(report.entities[rootEntries[slot]]);
+        placed[slot] = true;
     }
     for (usize slot = 0; slot < rootEntries.size(); ++slot) {
         if (placed[slot]) {

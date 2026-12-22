@@ -414,9 +414,6 @@ core::result<void> scene::set_root_order(std::span<const ecs::entity> ordered) {
         if (index == NO_ROOT) {
             return core::make_error(scene_error::INVALID_ENTITY, "entity {} is not a root", root);
         }
-        if (std::find(positions.begin(), positions.end(), index) != positions.end()) {
-            return core::make_error(scene_error::INVALID_ENTITY, "entity {} is listed twice", root);
-        }
         positions.push_back(index);
     }
     std::vector<root_entry> entries = {};
@@ -425,6 +422,10 @@ core::result<void> scene::set_root_order(std::span<const ecs::entity> ordered) {
         entries.push_back(mRoots[index]);
     }
     std::sort(positions.begin(), positions.end());
+    const auto repeated = std::adjacent_find(positions.begin(), positions.end());
+    if (repeated != positions.end()) {
+        return core::make_error(scene_error::INVALID_ENTITY, "entity {} is listed twice", mRoots[*repeated].entity);
+    }
     for (usize slot = 0; slot < positions.size(); ++slot) {
         mRoots[positions[slot]] = entries[slot];
         mRootSlots.insert_or_assign(entries[slot].entity.to_u64(), positions[slot]);

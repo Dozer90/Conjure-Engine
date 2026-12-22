@@ -342,6 +342,33 @@ TEST_SUITE("scene/scene_serializer") {
         CHECK(third_fixture.active().name_of(third_fixture.active().roots()[2].entity).view() == "third");
     }
 
+    TEST_CASE("scene_serializer - repeated root guids consume archive entries in order before appending leftovers") {
+        scene_fixture fixture = {};
+        std::string text = rotation_document("[0,0,0,1]", false, 4);
+        const std::string third = test_uuid(3).to_string();
+        const usize entry = text.rfind(third);
+        REQUIRE(entry != std::string::npos);
+        text.replace(entry, third.size(), test_uuid(1).to_string());
+        const auto parsed = core::json::document::parse(text);
+        CONJURE_REQUIRE_OK(parsed);
+        auto doc = scene::scene_serializer::parse_document(parsed.value().root(), fixture.registry);
+        CONJURE_REQUIRE_OK(doc);
+        doc.value().roots = {test_uuid(2), test_uuid(1), test_uuid(1), test_uuid(1)};
+        testing::log_capture logs = {};
+        const auto loaded = scene::scene_serializer::load_scene(
+          fixture.active(), doc.value(), scene::SCENE_ID_AUTHORED, scene::guid_policy::REGENERATE_ALL
+        );
+        CONJURE_REQUIRE_OK(loaded);
+        const auto roots = fixture.active().roots();
+        REQUIRE(roots.size() == 4);
+        CHECK(roots[0].entity == loaded.value().entities[1]);
+        CHECK(roots[1].entity == loaded.value().entities[0]);
+        CHECK(roots[2].entity == loaded.value().entities[2]);
+        CHECK(roots[3].entity == loaded.value().entities[3]);
+        CHECK(logs.contains(core::log_level::WARN, "skipped"));
+        CHECK(logs.contains(core::log_level::WARN, "appended"));
+    }
+
     TEST_CASE("scene_serializer - missing root listed appended with WARN") {
         scene_fixture fixture = {};
         scene::scene &target = fixture.active();
