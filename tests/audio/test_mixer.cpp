@@ -55,6 +55,27 @@ namespace {
         return events;
     }
 
+    /// <summary>
+    /// A stereo clip that holds +1 for its first half second, so the mix shows the gain itself.
+    /// </summary>
+    std::shared_ptr<const pcm_buffer> constant_pcm() {
+        testing::wav_spec spec = {};
+        spec.shape = testing::wave_shape::SQUARE;
+        spec.frequency = 1.0;
+        spec.amplitude = 1.0f;
+        spec.channels = 2;
+        return testing::make_pcm(spec);
+    }
+
+    voice_command group_gain_command(u8 groupIndex, f32 gain, u32 fadeFrames) {
+        voice_command command = {};
+        command.kind = command_kind::SET_GROUP_GAIN;
+        command.groupIndex = groupIndex;
+        command.payload.scalar = gain;
+        command.fadeFrames = fadeFrames;
+        return command;
+    }
+
     usize count_events(const std::vector<voice_event> &events, event_kind kind) {
         return static_cast<usize>(std::count_if(events.begin(), events.end(), [kind](const voice_event &event) {
             return event.kind == kind;
@@ -279,6 +300,187 @@ TEST_SUITE("audio/mixer") {
         CHECK(out[0] == doctest::Approx(0.0));
         CHECK(mix.master_paused());
         CHECK(mix.slot_cursor(0) == cursorBefore);
+    }
+
+    TEST_CASE("regression - code sweep F320 a group gain change ramps over its fade: no step exceeds the ramp slope") {
+        // A group or master gain change reached the mix as one step: a click on every volume slider move.
+        mixer mix(48000);
+        const std::shared_ptr<const pcm_buffer> pcm = constant_pcm();
+        voice_command play = play_command(*pcm, 0, 1);
+        play.groupIndex = 3;
+        REQUIRE(mix.commands().try_push(play));
+        std::vector<f32> whole = render(mix, 256);
+
+        // 600 frames: the ramp runs through two whole blocks of 256 and ends inside the third.
+        REQUIRE(mix.commands().try_push(group_gain_command(3, 0.25f, 600)));
+        const std::vector<f32> out = render(mix, 1024);
+        whole.insert(whole.end(), out.begin(), out.end());   // with the last samples at the old gain
+        const f32 slope = 0.75f / 600.0f;
+        CHECK(testing::largest_step(whole, 2, 0) <= slope + 1.0e-5f);
+        CHECK(testing::largest_step(whole, 2, 1) <= slope + 1.0e-5f);
+        CHECK(out[0] == doctest::Approx(1.0 - 0.75 / 600.0).epsilon(1.0e-4));
+        CHECK(out[2 * 299] == doctest::Approx(1.0 - 0.75 * 300.0 / 600.0).epsilon(1.0e-4));
+        CHECK(out[2 * 598] == doctest::Approx(0.25 + 0.75 / 600.0).epsilon(1.0e-4));
+        CHECK(out[2 * 599] == doctest::Approx(0.25).epsilon(1.0e-5));
+        CHECK(out[2 * 1023] == doctest::Approx(0.25).epsilon(1.0e-5));
+        CHECK(mix.group_gain(3) == doctest::Approx(0.25));
+    }
+
+    TEST_CASE("regression - code sweep F320 a new group gain during a ramp goes on from the gain reached") {
+        mixer mix(48000);
+        const std::shared_ptr<const pcm_buffer> pcm = constant_pcm();
+        voice_command play = play_command(*pcm, 0, 1);
+        play.groupIndex = 3;
+        REQUIRE(mix.commands().try_push(play));
+        static_cast<void>(render(mix, 256));
+
+        REQUIRE(mix.commands().try_push(group_gain_command(3, 0.0f, 480)));
+        std::vector<f32> out = render(mix, 100);
+        const f64 reached = 1.0 - 100.0 / 480.0;
+        CHECK(out[2 * 99] == doctest::Approx(reached).epsilon(1.0e-4));
+        CHECK(mix.group_gain(3) == doctest::Approx(reached).epsilon(1.0e-4));
+
+        REQUIRE(mix.commands().try_push(group_gain_command(3, 1.0f, 240)));
+        const std::vector<f32> back = render(mix, 512);
+        CHECK(back[0] == doctest::Approx(reached + (1.0 - reached) / 240.0).epsilon(1.0e-4));
+        CHECK(back[2 * 239] == doctest::Approx(1.0).epsilon(1.0e-5));
+        CHECK(back[2 * 511] == doctest::Approx(1.0).epsilon(1.0e-5));
+        out.insert(out.end(), back.begin(), back.end());
+        CHECK(testing::largest_step(out, 2, 0) <= 1.0f / 480.0f + 1.0e-5f);
+    }
+
+    TEST_CASE("regression - code sweep F320 the voices of a group share its ramp and another group keeps its gain") {
+        mixer mix(48000);
+        const std::shared_ptr<const pcm_buffer> pcm = constant_pcm();
+        voice_command first = play_command(*pcm, 0, 1, 0.25f);
+        first.groupIndex = 3;
+        voice_command second = play_command(*pcm, 1, 1, 0.25f);
+        second.groupIndex = 3;
+        voice_command other = play_command(*pcm, 2, 1, 0.25f);
+        other.groupIndex = 4;
+        REQUIRE(mix.commands().try_push(first));
+        REQUIRE(mix.commands().try_push(second));
+        REQUIRE(mix.commands().try_push(other));
+        std::vector<f32> whole = render(mix, 256);
+        CHECK(whole[2 * 255] == doctest::Approx(0.75));
+
+        REQUIRE(mix.commands().try_push(group_gain_command(3, 0.0f, 240)));
+        const std::vector<f32> out = render(mix, 512);
+        whole.insert(whole.end(), out.begin(), out.end());   // with the last samples at the old gain
+        // Two voices of 0.25 follow the ramp of group 3; the voice of group 4 stays at 0.25.
+        CHECK(testing::largest_step(whole, 2, 0) <= 0.5f / 240.0f + 1.0e-5f);
+        CHECK(out[0] == doctest::Approx(0.25 + 0.5 * (1.0 - 1.0 / 240.0)).epsilon(1.0e-4));
+        CHECK(out[2 * 119] == doctest::Approx(0.25 + 0.5 * 0.5).epsilon(1.0e-4));
+        CHECK(out[2 * 239] == doctest::Approx(0.25).epsilon(1.0e-5));
+        CHECK(out[2 * 511] == doctest::Approx(0.25).epsilon(1.0e-5));
+        CHECK(mix.group_gain(4) == doctest::Approx(1.0));
+    }
+
+    TEST_CASE("mixer - a group gain change applies at once while no voice of the group sounds") {
+        // The ramp protects sound that is playing. A gain set before the first voice of a group starts (a saved
+        // volume applied at start-up, then the music) must not let that voice begin at the old gain.
+        mixer mix(48000);
+        const std::shared_ptr<const pcm_buffer> pcm = constant_pcm();
+        voice_command play = play_command(*pcm, 0, 1);
+        play.groupIndex = 3;
+
+        SUBCASE("the gain arrives before the voice") {
+            REQUIRE(mix.commands().try_push(group_gain_command(3, 0.25f, 240)));
+            REQUIRE(mix.commands().try_push(play));
+        }
+
+        SUBCASE("the gain arrives behind the voice, in the same block") {
+            REQUIRE(mix.commands().try_push(play));
+            REQUIRE(mix.commands().try_push(group_gain_command(3, 0.25f, 240)));
+        }
+
+        SUBCASE("only a voice of another group sounds") {
+            voice_command other = play_command(*pcm, 1, 1, 0.0f);
+            other.groupIndex = 4;
+            REQUIRE(mix.commands().try_push(other));
+            static_cast<void>(render(mix, 256));
+            REQUIRE(mix.commands().try_push(group_gain_command(3, 0.25f, 240)));
+            REQUIRE(mix.commands().try_push(play));
+        }
+
+        const std::vector<f32> out = render(mix, 256);
+        CHECK(out[0] == doctest::Approx(0.25));
+        CHECK(out[2 * 255] == doctest::Approx(0.25));
+        CHECK(mix.group_gain(3) == doctest::Approx(0.25));
+    }
+
+    TEST_CASE("regression - code sweep F320 a voice does not start at the old gain of a group nothing sounds in") {
+        // One update can silence the voice of a group, change the group's gain and start another voice there. The
+        // new voice was heard at the old gain for the length of the ramp.
+        mixer mix(48000);
+        const std::shared_ptr<const pcm_buffer> pcm = constant_pcm();
+        voice_command music = play_command(*pcm, 0, 1);
+        music.groupIndex = 3;
+        voice_command jingle = play_command(*pcm, 1, 1);
+        jingle.groupIndex = 3;
+        const voice_command pause = simple_command(command_kind::PAUSE, 0, 1);
+        const voice_command mute = group_gain_command(3, 0.0f, 240);
+
+        SUBCASE("paused before the gain") {
+            REQUIRE(mix.commands().try_push(music));
+            static_cast<void>(render(mix, 256));
+            REQUIRE(mix.commands().try_push(pause));
+            REQUIRE(mix.commands().try_push(mute));
+        }
+
+        SUBCASE("paused behind the gain") {
+            REQUIRE(mix.commands().try_push(music));
+            static_cast<void>(render(mix, 256));
+            REQUIRE(mix.commands().try_push(mute));
+            REQUIRE(mix.commands().try_push(pause));
+        }
+
+        SUBCASE("moved to another group") {
+            REQUIRE(mix.commands().try_push(music));
+            static_cast<void>(render(mix, 256));
+            REQUIRE(mix.commands().try_push(group_gain_command(4, 0.0f, 0)));
+            voice_command move = simple_command(command_kind::SET_GROUP, 0, 1);
+            move.groupIndex = 4;
+            REQUIRE(mix.commands().try_push(move));
+            REQUIRE(mix.commands().try_push(mute));
+        }
+
+        SUBCASE("ended inside the last block") {
+            testing::wav_spec spec = {};
+            spec.channels = 2;
+            spec.frameCount = 200;
+            const std::shared_ptr<const pcm_buffer> brief = testing::make_pcm(spec);
+            voice_command last = play_command(*brief, 0, 1);
+            last.groupIndex = 3;
+            last.payload.play.loop = false;
+            REQUIRE(mix.commands().try_push(last));
+            static_cast<void>(render(mix, 256));
+            REQUIRE(mix.slot_state(0) == voice_state::FINISHED);
+            REQUIRE(mix.commands().try_push(mute));
+        }
+
+        REQUIRE(mix.commands().try_push(jingle));
+        const std::vector<f32> out = render(mix, 256);
+        CHECK(testing::peak_of(out) == 0.0f);
+        CHECK(mix.group_gain(3) == 0.0f);
+    }
+
+    TEST_CASE("mixer - a group gain change reaches a paused voice's group at once") {
+        // A paused voice is not mixed, so nothing can click: when it resumes it plays at the new gain.
+        mixer mix(48000);
+        const std::shared_ptr<const pcm_buffer> pcm = constant_pcm();
+        voice_command play = play_command(*pcm, 0, 1);
+        play.groupIndex = 3;
+        REQUIRE(mix.commands().try_push(play));
+        static_cast<void>(render(mix, 256));
+        REQUIRE(mix.commands().try_push(simple_command(command_kind::PAUSE, 0, 1)));
+        static_cast<void>(render(mix, 256));
+
+        REQUIRE(mix.commands().try_push(group_gain_command(3, 0.25f, 240)));
+        REQUIRE(mix.commands().try_push(simple_command(command_kind::RESUME, 0, 1)));
+        const std::vector<f32> out = render(mix, 256);
+        CHECK(out[0] == doctest::Approx(0.25));
+        CHECK(out[2 * 255] == doctest::Approx(0.25));
     }
 
     TEST_CASE("regression - audio review 8 STOP on a PAUSED voice produces no audio and reports STOPPED") {

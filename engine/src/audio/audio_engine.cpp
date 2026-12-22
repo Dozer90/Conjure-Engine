@@ -225,6 +225,21 @@ struct conjure::audio::detail::audio_engine_helpers {
     }
 
     /// <summary>
+    /// Tells the mixer the effective gain of a group slot. With 'ramped' the voices that are playing in the
+    /// group reach it over DEFAULT_RAMP_SECONDS, as a voice's own gain does (code sweep F320); a group nothing
+    /// plays in takes it at once either way. Without it the gain applies at once: a new group must not start
+    /// from the gain the last occupant of its slot had.
+    /// </summary>
+    static void push_group_gain(engine_state &state, u8 groupIndex, bool ramped) {
+        voice_command command = {};
+        command.kind = command_kind::SET_GROUP_GAIN;
+        command.groupIndex = groupIndex;
+        command.fadeFrames = ramped ? seconds_to_frames(DEFAULT_RAMP_SECONDS, state.mix.sample_rate()) : 0;
+        command.payload.scalar = state.groups.effective_gain(groupIndex);
+        push_command(state, command);
+    }
+
+    /// <summary>
     /// Tells the mixer the effective paused flag of a group slot: the group's own flag or any
     /// ancestor's (A17), false for a free slot.
     /// </summary>
@@ -2200,11 +2215,7 @@ core::result<group_id> audio_engine::create_group(const group_desc &desc) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "audio_engine::create_group is main-thread only");
     state &engine = *mState;
     CONJURE_TRY_ASSIGN(const group_id created, engine.groups.create(desc));
-    voice_command command = {};
-    command.kind = command_kind::SET_GROUP_GAIN;
-    command.groupIndex = created.index;
-    command.payload.scalar = engine.groups.effective_gain(created.index);
-    helpers::push_command(engine, command);
+    helpers::push_group_gain(engine, created.index, false);
     // A group created under a paused ancestor starts frozen, so a voice played into it stays silent.
     helpers::push_group_paused(engine, created.index);
     return created;
@@ -2231,12 +2242,9 @@ core::result<void> audio_engine::remove_group(group_id group) {
         helpers::update_effective_gain(engine, entry.slot);
         helpers::publish_mirror(entry);
     }
+    // The children no longer inherit the gain of the retired group: their voices play on, so they ramp to it.
     for (const u8 index : removal.changedGains) {
-        voice_command command = {};
-        command.kind = command_kind::SET_GROUP_GAIN;
-        command.groupIndex = index;
-        command.payload.scalar = engine.groups.effective_gain(index);
-        helpers::push_command(engine, command);
+        helpers::push_group_gain(engine, index, true);
     }
     // The reparented children no longer inherit a pause the retired group held; the retired slot
     // itself reads false now, which clears the mixer's flag for the slot's next occupant.
@@ -2261,11 +2269,7 @@ void audio_engine::set_group_gain(group_id group, f32 gain) {
     }
     const group_change_list changed = engine.groups.set_gain(group, gain);
     for (const u8 index : changed) {
-        voice_command command = {};
-        command.kind = command_kind::SET_GROUP_GAIN;
-        command.groupIndex = index;
-        command.payload.scalar = engine.groups.effective_gain(index);
-        helpers::push_command(engine, command);
+        helpers::push_group_gain(engine, index, true);
     }
     for (voice_entry &entry : engine.voices) {
         if (entry.live) {

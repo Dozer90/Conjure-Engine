@@ -394,7 +394,10 @@ namespace conjure::audio {
 
             /// <summary>
             /// Gain clamped to [0, 2]; the effective gains of the group and its descendants are
-            /// recomputed and sent. NaN asserts and becomes 1. Stale id: no-op with a TRACE.
+            /// recomputed and sent. Voices that are playing in those groups reach the new gain over
+            /// DEFAULT_RAMP_SECONDS, so a volume slider does not click; a group nothing plays in
+            /// takes it at once, so a voice started right after the call starts at the new gain.
+            /// NaN asserts and becomes 1. Stale id: no-op with a TRACE.
             /// </summary>
             void set_group_gain(group_id group, f32 gain);
 

@@ -63,7 +63,15 @@ files that include `miniaudio.h`), one `.cpp` per public header.
   with the previous occupant's terminal state.
 - **Gain, pan, pitch.** The main thread computes `volume * attenuation * listenerGain` per voice and
   sends it as `SET_GAIN` (ramped over 5 ms per sample inside the callback); the callback multiplies
-  the group's effective gain from a 32-entry table that `SET_GROUP_GAIN` writes. Mono and downmixed
+  the group's effective gain from a 32-entry table that `SET_GROUP_GAIN` writes. A group gain ramps
+  the same way (`group_gain_ramp`, code sweep F320): `set_group_gain()`, `set_master_gain()` and the
+  children `remove_group()` reparents send 5 ms, the table moves on once per block, and both voice
+  loops take the value of each frame, so no two neighbouring samples differ by more than the ramp
+  allows. The ramp is for sound that is playing: once a block's commands are applied, a ramp ends at
+  its target at once in every group that has no voice which was mixed in the last block and still
+  plays (`settle_silent_groups`), and `create_group()` never ramps. A voice therefore starts at its
+  group's gain, unless another voice of the group is sounding: then it joins the running ramp. A voice that moves to another group (`SET_GROUP`, also
+  for the voices of a removed group) still changes gain at once. Mono and downmixed
   spatial voices use constant-power panning (`cos` / `sin` of `(pan + 1) * PI / 4`); flat stereo voices
   use a balance law so a stereo clip at gain `g` renders at amplitude `g`; `set_spatial()` on a
   stereo voice sends `SET_DOWNMIX` so the law follows the flag (A10). Pitch is a per-voice step

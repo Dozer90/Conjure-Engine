@@ -63,6 +63,27 @@ namespace conjure::audio {
         bool heldLast = false;                      // held[1] duplicates the final frame of the stream
         f64 streamFrac = 0.0;
         bool underrunReported = false;              // one UNDERRUN event per block
+        bool mixedLastBlock = false;                // this occupant was heard in the last block
+    };
+
+    /// <summary>
+    /// The effective gain of one group as the callback applies it, with the ramp SET_GROUP_GAIN started
+    /// (code sweep F320). 'current' is the gain before the first frame of the block being rendered; the ramp
+    /// moves on once per block, however many voices the group has.
+    /// </summary>
+    struct group_gain_ramp {
+        f32 current = 1.0f;
+        f32 target = 1.0f;
+        f32 step = 0.0f;
+        u32 framesLeft = 0;                         // 0: the gain is at its target
+
+        /// <summary>
+        /// The gain of frame 'frame' of the block. Each frame moves one step first, as a voice's own gain does,
+        /// and the last frame of a ramp is the target itself.
+        /// </summary>
+        [[nodiscard]] f32 at(u32 frame) const noexcept {
+            return frame + 1 < framesLeft ? current + step * static_cast<f32>(frame + 1) : target;
+        }
     };
 
     class mixer {
@@ -73,7 +94,7 @@ namespace conjure::audio {
         private:
             u32 mSampleRate = 48000;
             std::array<mixer_voice, MAX_VOICES> mVoices = {};
-            std::array<f32, MAX_GROUPS> mGroupGain = {};
+            std::array<group_gain_ramp, MAX_GROUPS> mGroupGain = {};
             std::array<bool, MAX_GROUPS> mGroupPaused = {};
             bool mMasterPaused = false;
             command_ring mCommands = {};
@@ -172,8 +193,11 @@ namespace conjure::audio {
                 return mVoices[index].seeksApplied.load(std::memory_order_acquire);
             }
 
+            /// <summary>
+            /// The gain the group had reached after the last block; its target once the ramp has run.
+            /// </summary>
             [[nodiscard]] f32 group_gain(u32 index) const noexcept {
-                return mGroupGain[index];
+                return mGroupGain[index].current;
             }
 
             [[nodiscard]] bool group_paused(u32 index) const noexcept {
@@ -223,12 +247,14 @@ namespace conjure::audio {
             void apply_commands() noexcept;
             void apply_command(const voice_command &command) noexcept;
             void apply_play(mixer_voice &voice, const voice_command &command) noexcept;
+            void settle_silent_groups() noexcept;
             void render_block(u32 frameCount) noexcept;
             void render_voice(mixer_voice &voice, u32 index, u32 frameCount) noexcept;
             void render_pcm_voice(mixer_voice &voice, u32 index, u32 frameCount, f32 leftPan, f32 rightPan) noexcept;
             void render_stream_voice(mixer_voice &voice, u32 index, u32 frameCount, f32 leftPan, f32 rightPan) noexcept;
             [[nodiscard]] bool ensure_stream_frames(mixer_voice &voice) noexcept;
             void advance_gain(mixer_voice &voice) noexcept;
+            void advance_group_gains(u32 frameCount) noexcept;
             void advance_pan(mixer_voice &voice, u32 frameCount) noexcept;
             void finish_voice(mixer_voice &voice, u32 index, event_kind kind) noexcept;
             void emit(event_kind kind, u32 index, const mixer_voice &voice, u64 frame) noexcept;

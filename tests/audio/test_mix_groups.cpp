@@ -7,14 +7,18 @@
 
 #include "conjure/audio/audio_engine.h"
 #include "conjure/audio/audio_error.h"
+#include "conjure/audio/clip.h"
 #include "conjure/audio/mix_groups.h"
 
 #include "conjure/core/string_id.h"
 
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace conjure;
@@ -45,6 +49,42 @@ namespace {
         params.loop = true;
         params.retain = true;
         const core::result<voice_id> voice = engine.play(testing::make_sine_pcm(440.0, 1.0), params);
+        CONJURE_REQUIRE_OK(voice);
+        return voice.value();
+    }
+
+    constexpr f32 HELD_AMPLITUDE = 0.8f;
+    constexpr f64 HELD_LEVEL = static_cast<f64>(HELD_AMPLITUDE);   // the same value, for the f64 sums of a check
+
+    // A stereo clip that holds +HELD_AMPLITUDE for its first half second, so the mix shows the gain itself.
+    testing::wav_spec held_spec() {
+        testing::wav_spec spec = {};
+        spec.shape = testing::wave_shape::SQUARE;
+        spec.frequency = 1.0;
+        spec.amplitude = HELD_AMPLITUDE;
+        spec.channels = 2;
+        return spec;
+    }
+
+    // Plays the held clip in 'group', from memory or as a stream, and returns the retained voice.
+    voice_id play_held_in(audio_engine &engine, group_id group, bool streamed) {
+        play_params params = {};
+        params.group = group;
+        params.retain = true;
+        if (!streamed) {
+            const core::result<voice_id> voice = engine.play(testing::make_pcm(held_spec()), params);
+            CONJURE_REQUIRE_OK(voice);
+            return voice.value();
+        }
+        const testing::wav_spec spec = held_spec();
+        audio_clip clip = {};
+        clip.info.storage = clip_storage::STREAMED;
+        clip.info.encoding = clip_encoding::WAV;
+        clip.info.frameCount = spec.frameCount;
+        clip.info.format.channels = spec.channels;
+        clip.info.format.sampleRate = spec.sampleRate;
+        clip.encoded = std::make_shared<const std::vector<byte>>(testing::build_wav(spec));
+        const core::result<voice_id> voice = engine.play(clip, params);
         CONJURE_REQUIRE_OK(voice);
         return voice.value();
     }
@@ -752,5 +792,144 @@ TEST_SUITE("audio/mix_groups") {
         CHECK(engine.group(childId)->parent == engine.find_group("Parent"_sid));
         CHECK(engine.group(childId)->effectiveGain == doctest::Approx(0.125));
         CHECK(engine.group(MASTER_GROUP)->gain == doctest::Approx(0.5));
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // Gain ramps (code sweep F320)
+
+    TEST_CASE("regression - code sweep F320 set_group_gain and set_master_gain reach a playing voice without a step") {
+        // Sound cannot be judged by ear here: the proof is on the mixed samples. No two neighbouring samples
+        // may differ by more than the 5 ms ramp allows (240 frames at 48 kHz).
+        testing::log_capture logs = {};
+        audio_engine engine(testing::null_settings());
+        null_backend &backend = *engine.null_backend_instance();
+        const core::result<group_id> music = engine.create_group(named("Music"));
+        CONJURE_REQUIRE_OK(music);
+        const core::result<group_id> inner = engine.create_group(named("Inner", music.value()));
+        CONJURE_REQUIRE_OK(inner);
+
+        bool streamed = false;
+        SUBCASE("a voice played from memory") {}
+        SUBCASE("a streamed voice") {
+            streamed = true;
+        }
+        static_cast<void>(play_held_in(engine, inner.value(), streamed));
+        testing::step_frames(engine, 2);
+
+        backend.set_capture_frames(4 * testing::FRAME_FRAMES);
+        testing::step_frames(engine, 1);   // one frame at the old gain, so the capture spans the change
+        engine.set_group_gain(music.value(), 0.25f);   // the parent of the voice's group
+        testing::step_frames(engine, 1);
+        engine.set_master_gain(0.5f);
+        testing::step_frames(engine, 2);
+        const std::span<const f32> heard = backend.captured();
+        REQUIRE(heard.size() == static_cast<usize>(4) * testing::FRAME_FRAMES * MIX_CHANNELS);
+
+        const f32 slope = HELD_AMPLITUDE * 0.75f / 240.0f;
+        CHECK(testing::largest_step(heard, 2, 0) <= slope + 1.0e-5f);
+        CHECK(testing::largest_step(heard, 2, 1) <= slope + 1.0e-5f);
+        CHECK(heard[2 * 799] == doctest::Approx(HELD_AMPLITUDE).epsilon(1.0e-4));
+        CHECK(heard[2 * 800] == doctest::Approx(HELD_LEVEL * (1.0 - 0.75 / 240.0)).epsilon(1.0e-4));
+        CHECK(heard[2 * (800 + 239)] == doctest::Approx(HELD_LEVEL * 0.25).epsilon(1.0e-4));
+        CHECK(heard[2 * 1599] == doctest::Approx(HELD_LEVEL * 0.25).epsilon(1.0e-4));
+        CHECK(heard[2 * (1600 + 239)] == doctest::Approx(HELD_LEVEL * 0.125).epsilon(1.0e-4));
+        CHECK(heard[heard.size() - 1] == doctest::Approx(HELD_LEVEL * 0.125).epsilon(1.0e-4));
+    }
+
+    TEST_CASE("regression - code sweep F320 remove_group ramps the gain its child groups inherit") {
+        testing::log_capture logs = {};
+        audio_engine engine(testing::null_settings());
+        null_backend &backend = *engine.null_backend_instance();
+        const core::result<group_id> music = engine.create_group(named("Music", MASTER_GROUP, 0.25f));
+        CONJURE_REQUIRE_OK(music);
+        const core::result<group_id> inner = engine.create_group(named("Inner", music.value()));
+        CONJURE_REQUIRE_OK(inner);
+        static_cast<void>(play_held_in(engine, inner.value(), false));
+        testing::step_frames(engine, 2);
+
+        backend.set_capture_frames(3 * testing::FRAME_FRAMES);
+        testing::step_frames(engine, 1);   // one frame at the old gain, so the capture spans the change
+        CONJURE_REQUIRE_OK(engine.remove_group(music.value()));   // Inner now hangs under the master: 0.25 -> 1
+        testing::step_frames(engine, 2);
+        const std::span<const f32> heard = backend.captured();
+        REQUIRE(heard.size() == static_cast<usize>(3) * testing::FRAME_FRAMES * MIX_CHANNELS);
+        const f32 slope = HELD_AMPLITUDE * 0.75f / 240.0f;
+        CHECK(testing::largest_step(heard, 2, 0) <= slope + 1.0e-5f);
+        CHECK(heard[2 * 799] == doctest::Approx(HELD_LEVEL * 0.25).epsilon(1.0e-4));
+        CHECK(heard[2 * 800] == doctest::Approx(HELD_LEVEL * (0.25 + 0.75 / 240.0)).epsilon(1.0e-4));
+        CHECK(heard[heard.size() - 1] == doctest::Approx(HELD_AMPLITUDE).epsilon(1.0e-4));
+    }
+
+    TEST_CASE("mix_groups - a voice starts at the gain its group has, however lately that gain was set") {
+        // The ramp is for sound that is playing. Gains that are set before the first voice of a group sounds
+        // (settings at start-up, a new group, a saved volume and then the music) apply at once.
+        testing::log_capture logs = {};
+        audio_settings settings = testing::null_settings();
+        f32 expected = HELD_AMPLITUDE;
+        group_id group = MASTER_GROUP;
+
+        SUBCASE("the master gain of the settings") {
+            settings.masterGain = 0.5f;
+            expected = HELD_AMPLITUDE * 0.5f;
+        }
+        audio_engine engine(settings);
+        null_backend &backend = *engine.null_backend_instance();
+
+        SUBCASE("a group created with a gain") {
+            const core::result<group_id> music = engine.create_group(named("Music", MASTER_GROUP, 0.25f));
+            CONJURE_REQUIRE_OK(music);
+            group = music.value();
+            expected = HELD_AMPLITUDE * 0.25f;
+        }
+
+        SUBCASE("a gain set in the frame the voice is played") {
+            const core::result<group_id> music = engine.create_group(named("Music"));
+            CONJURE_REQUIRE_OK(music);
+            group = music.value();
+            engine.set_group_gain(group, 0.25f);
+            expected = HELD_AMPLITUDE * 0.25f;
+        }
+
+        SUBCASE("a group that reuses a louder one's slot and is turned down in the same frame") {
+            const core::result<group_id> old = engine.create_group(named("Old", MASTER_GROUP, 2.0f));
+            CONJURE_REQUIRE_OK(old);
+            play_params quiet = {};
+            quiet.group = old.value();
+            quiet.volume = 0.0f;
+            quiet.retain = true;
+            CONJURE_REQUIRE_OK(engine.play(testing::make_pcm(held_spec()), quiet));
+            testing::step_frames(engine, 2);
+            CONJURE_REQUIRE_OK(engine.remove_group(old.value()));
+            const core::result<group_id> fresh = engine.create_group(named("Fresh", MASTER_GROUP, 0.5f));
+            CONJURE_REQUIRE_OK(fresh);
+            REQUIRE(fresh.value().index == old.value().index);
+            group = fresh.value();
+            engine.set_group_gain(group, 0.25f);
+            expected = HELD_AMPLITUDE * 0.25f;
+        }
+
+        SUBCASE("a group that reuses the slot of a removed one, while another voice plays") {
+            const core::result<group_id> old = engine.create_group(named("Old", MASTER_GROUP, 0.25f));
+            CONJURE_REQUIRE_OK(old);
+            play_params quiet = {};
+            quiet.group = old.value();
+            quiet.volume = 0.0f;
+            quiet.retain = true;
+            CONJURE_REQUIRE_OK(engine.play(testing::make_pcm(held_spec()), quiet));
+            testing::step_frames(engine, 2);   // a voice of the old group is being mixed
+            CONJURE_REQUIRE_OK(engine.remove_group(old.value()));
+            const core::result<group_id> fresh = engine.create_group(named("Fresh"));
+            CONJURE_REQUIRE_OK(fresh);
+            REQUIRE(fresh.value().index == old.value().index);
+            group = fresh.value();
+        }
+
+        backend.set_capture_frames(testing::FRAME_FRAMES);
+        static_cast<void>(play_held_in(engine, group, false));
+        testing::step_frames(engine, 1);
+        const std::span<const f32> heard = backend.captured();
+        REQUIRE(heard.size() == static_cast<usize>(testing::FRAME_FRAMES) * MIX_CHANNELS);
+        CHECK(heard[0] == doctest::Approx(expected).epsilon(1.0e-4));
+        CHECK(heard[heard.size() - 1] == doctest::Approx(expected).epsilon(1.0e-4));
     }
 }

@@ -260,7 +260,7 @@ class CONJURE_API audio_engine
     <a href="../mix-groups/group-id.html">group_id</a> group,
     <a href="../../core/types.html#symbol-f32">f32</a> gain);</code></pre></div>
 
-<p>Gain clamped to [0, 2]; the effective gains of the group and its descendants are recomputed and sent. NaN asserts and becomes 1. Stale id: no-op with a <code>TRACE</code>.</p>
+<p>Gain clamped to [0, 2]; the effective gains of the group and its descendants are recomputed and sent. Voices that are playing in those groups reach the new gain over <code>DEFAULT_RAMP_SECONDS</code>, so a volume slider does not click; a group nothing plays in takes it at once, so a voice started right after the call starts at the new gain. NaN asserts and becomes 1. Stale id: no-op with a <code>TRACE</code>.</p>
 
 #### `set_group_paused` {#function-set-group-paused}
 

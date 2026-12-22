@@ -56,7 +56,7 @@ namespace conjure::audio {
         u16 reserved = 0;
         u32 voiceIndex = 0;                 // mixer slot
         u32 generation = 0;                 // slot generation the command belongs to
-        u32 fadeFrames = 0;                 // STOP: length of the fade; SET_GAIN / SET_PAN: ramp length
+        u32 fadeFrames = 0;                 // STOP: fade length; SET_GAIN / SET_PAN / SET_GROUP_GAIN: ramp length
         union payload_union {
             play_payload play;
             f32 scalar;                     // SET_GAIN, SET_PAN, SET_GROUP_GAIN
