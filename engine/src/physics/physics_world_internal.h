@@ -768,6 +768,15 @@ namespace conjure::physics {
         void collect_events();
 
         /// <summary>
+        /// Puts the records [first, last) of one body pair, as sortValues lists them, in order where two or
+        /// more are of the same sub-shape pair: by rank, kind and values (ranks_before). The two sorts of
+        /// collect_events leave such records in the order the threads recorded them. An event takes its point
+        /// and normal from the first of them and its impulse from their sum, so without this the events of a
+        /// step differed between runs (#349).
+        /// </summary>
+        void order_repeated_records(usize first, usize last);
+
+        /// <summary>
         /// Every insertion into the pair table and every removal from it: they keep the rows'
         /// activePairCount (code sweep F416). A body without a row (destroyed) has no count to keep.
         /// </summary>

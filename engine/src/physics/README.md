@@ -285,13 +285,13 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   one `ENTER` / `STAY` / `EXIT` (or `TRIGGER_ENTER` / `TRIGGER_EXIT`) per step using a pair table, so the
   span is sorted by body id pair, and which events it holds does not depend on which thread recorded what.
   `ENTER` takes its point and normal from the run's first ADDED record, `STAY` from its first live (ADDED or
-  PERSISTED) one, never from a REMOVED record, whose point and normal are zero. Some values do depend on the
-  threads. A sub-shape pair can have two records in one step: a body with continuous collision detection
-  can have an ordinary and a continuous contact for it, and with more than one collision step every contact
-  has one record for each of them. The records sort as equal and keep the order they were recorded in, so
-  the point and normal of a `STAY` come from whichever was recorded first, and with three or more collision
-  steps those of an `ENTER` or `TRIGGER_ENTER` can too (#349). Destroying a body in contact synthesises its
-  exits, which the
+  PERSISTED) one, never from a REMOVED record, whose point and normal are zero. A sub-shape pair can have
+  several records in one step: a body with continuous collision detection can have an ordinary and a
+  continuous contact for it, and with more than one collision step every contact has one record for each of
+  them. The two sorts leave them in the order the threads recorded them, so the walk orders them itself, by
+  rank, kind and values (`order_repeated_records`, #349). The point, normal and impulse of an event are then
+  the same on every run and for every worker count; which of the contacts an event reports is the first in
+  that order, not the latest in time. Destroying a body in contact synthesises its exits, which the
   next collect reports (a later one when the budget is short). The span dies at the next `push_transforms`.
   Jolt removes a contact when
   the last active body of its pair falls asleep, so a solid pair reports `EXIT` at sleep and `ENTER` at wake
@@ -389,7 +389,13 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   that was reported or checked during one (such a pair asks Jolt again whenever one of its contacts is
   removed). A contact that
   starts and ends within one step (several collision steps make that possible) reports both events in
-  that step when there is room for the two, and neither when there is not. The pair table fills up when more pairs
+  that step when there is room for the two, and neither when there is not. A pair that begins twice in
+  one step (a ball that bounces within it) reports one `ENTER`, never two, with the impulse of both hits
+  added up, and an `EXIT` as well when the contact is over at the end of the step; a pair that was in
+  contact, parts and touches again within one step reports only a `STAY`, so that bounce is not in the
+  events. `contactCount` adds the points of every record of the step: with N collision steps a resting
+  pair's `STAY` counts each of its points N times, and a double begin counts the points of both contacts.
+  The pair table fills up when more pairs
   touch at once than it has entries, pairs that ended and still wait for room for their `EXIT` included;
   further pairs are then reported once a contact has ended, and a WARN names the setting to raise. A new
   contact's `ENTER` is served before the `EXIT`

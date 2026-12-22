@@ -128,6 +128,27 @@ void physics_world::state::emit_pending_exits() {
     pendingExitKeys.erase(pendingExitKeys.begin(), pendingExitKeys.begin() + static_cast<std::ptrdiff_t>(sent));
 }
 
+void physics_world::state::order_repeated_records(usize first, usize last) {
+    usize groupStart = first;
+    while (groupStart < last) {
+        const u64 parts = sub_shape_key(rawMerged[sortValues[groupStart]]);
+        usize groupEnd = groupStart + 1;
+        while (groupEnd < last && sub_shape_key(rawMerged[sortValues[groupEnd]]) == parts) {
+            ++groupEnd;
+        }
+        if (groupEnd - groupStart > 1) {
+            // Body pair and sub-shape pair are equal here, so what is left of the order is the rank, the kind
+            // and the values. The salt only tells body pairs apart.
+            std::sort(
+              sortValues.begin() + static_cast<std::ptrdiff_t>(groupStart),
+              sortValues.begin() + static_cast<std::ptrdiff_t>(groupEnd),
+              [this](u32 a, u32 b) { return ranks_before(rawMerged[a], rawMerged[b], 0); }
+            );
+        }
+        groupStart = groupEnd;
+    }
+}
+
 bool physics_world::state::contact_is_live(u32 bodyA, u32 bodyB, bool liveRecord) const {
     if (liveRecord && settings.collisionSteps <= 1) {
         return true;
@@ -309,11 +330,10 @@ void physics_world::state::collect_events() {
     const usize count = rawMerged.size();
     if (count > 0) {
         // Two stable passes: by sub-shape pair first, then by body pair, so the run of a body pair has the
-        // same inner order whatever thread recorded which callback. Two records of one sub-shape pair are
-        // the exception: an ordinary and a continuous contact in one step, or one record for each collision
-        // step when a fixed step has several. They keep the order they were recorded in, so the point and
-        // normal of a STAY, and with three or more collision steps those of an ENTER, depend on the threads
-        // (#349).
+        // same inner order whatever thread recorded which callback. Several records of one sub-shape pair (an
+        // ordinary and a continuous contact in one step, or one record for each collision step when a fixed
+        // step has several) come out of these passes in the order they were recorded in; the walk puts them
+        // in order (order_repeated_records).
         sortKeys.resize(count);
         sortValues.resize(count);
         sortScratchKeys.resize(count);
@@ -369,6 +389,9 @@ void physics_world::state::collect_events() {
             usize runEnd = runStart + 1;
             while (runEnd < count && sortKeys[runEnd] == key) {
                 ++runEnd;
+            }
+            if (runEnd - runStart > 1) {
+                order_repeated_records(runStart, runEnd);
             }
 
             u32 added = 0;

@@ -64,7 +64,9 @@ namespace conjure::physics {
         // the impulse of a part that touched in the step it is reported in
         f32 impulse = 0.0f;
         contact_kind kind = contact_kind::ENTER;
-        u8 contactCount = 0;                              // manifold points summed over sub-shapes
+        // manifold points of every contact record of the step (sub-shapes, collision steps, continuous
+        // collision), at most 255
+        u8 contactCount = 0;
         u8 layerA = 0;
         u8 layerB = 0;
 
