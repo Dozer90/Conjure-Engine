@@ -6,6 +6,7 @@
 #include "conjure/scripting/native_api.h"
 
 #include <array>
+#include <atomic>
 #include <span>
 #include <string_view>
 
@@ -14,7 +15,7 @@
 // value as the C# NativeFunction enum and the manifest's "index") and a descriptor. When
 // !CONJURE_DISTRIBUTION the subsystem replaces every filled slot with counting_thunk<Id, Fn>::invoke, a
 // forwarding function that increments sCounters[Id] and calls the original; in Distribution the raw
-// pointers stay and call_counters() is empty. Counters are plain u32 because every entry is main-thread.
+// pointers stay and call_counters() is empty. Only log_write accepts callers outside the main thread.
 
 namespace conjure::bindings {
 
@@ -80,6 +81,7 @@ namespace conjure::bindings {
 
     /// <summary>
     /// The counters, NATIVE_FUNCTION_COUNT entries indexed by native_function_id; empty in Distribution.
+    /// Read the log_write slot through call_count instead while other threads may log.
     /// </summary>
     [[nodiscard]] CONJURE_API std::span<const u32> call_counters() noexcept;
 
@@ -122,7 +124,13 @@ namespace conjure::bindings {
         /// Increments the counter and forwards every argument by value.
         /// </summary>
         static Ret invoke(Args... args) {
-            ++detail::counter_storage()[static_cast<usize>(Id)];
+            u32 &slot = detail::counter_storage()[static_cast<usize>(Id)];
+            if constexpr (Id == native_function_id::log_write) {
+                static_assert(alignof(u32) >= std::atomic_ref<u32>::required_alignment);
+                std::atomic_ref<u32>(slot).fetch_add(1, std::memory_order_relaxed);
+            } else {
+                ++slot;
+            }
             return sTarget(args...);
         }
     };

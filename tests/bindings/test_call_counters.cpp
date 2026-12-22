@@ -4,12 +4,15 @@
 
 #include "conjure/bindings/call_counters.h"
 #include "conjure/bindings/native_api_entries.h"
+#include "conjure/core/jobs/dedicated_thread.h"
 #include "conjure/core/result.h"
 #include "conjure/scripting/native_api.h"
 
 #include <array>
+#include <barrier>
 #include <cstdint>
 #include <filesystem>
+#include <stop_token>
 #include <string>
 #include <string_view>
 
@@ -198,6 +201,29 @@ TEST_SUITE("bindings/call_counters") {
         api.query_end(8);
         CHECK(sQueryEndCalls == 2);
         reset_call_counters();
+    }
+
+    TEST_CASE("regression - code sweep L-conc-2 log_write calls from two threads are all counted") {
+        conjure_native_api api = {};
+        api.log_write = [](uint8_t, const char *, int32_t) {};
+        wrap_with_counters(api);
+        reset_call_counters();
+        std::barrier start(2);
+        constexpr u32 CALLS = 100'000;
+        const auto write = [&]() {
+            start.arrive_and_wait();
+            for (u32 index = 0; index < CALLS; ++index) {
+                api.log_write(0, "a", 1);
+            }
+        };
+        core::jobs::dedicated_thread worker("log-writer", [&](std::stop_token) { write(); });
+        write();
+        worker.join();
+#if !CONJURE_DISTRIBUTION
+        CHECK(call_count(native_function_id::log_write) == 2 * CALLS);
+        reset_call_counters();
+        CHECK(call_count(native_function_id::log_write) == 0);
+#endif
     }
 
     TEST_CASE("call_counters - reset zeroes every counter") {

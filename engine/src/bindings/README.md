@@ -211,10 +211,10 @@ swap storage, so a steady stream of scopes stops allocating once both have grown
 
 ## Threading and ownership
 
-Main thread only: every entry asserts `core::jobs::is_main_thread()` and fails softly with `WRONG_THREAD`
+Bindings-owned entries assert `core::jobs::is_main_thread()` and fail softly with `WRONG_THREAD`
 otherwise (logged at ERROR; the wrong-thread path never touches the last-error buffer or the per-frame log
 bits, which only the main thread owns); the managed SDK throws before reaching native in the normal case.
-The counters are plain `u32` for the same reason. The thread is the only check: the `OnCreate` / `OnDestroy` run
+The core entry `log_write` can run on any thread. The `OnCreate` / `OnDestroy` callbacks run
 by the flushes of `frame_begin`, `frame_end` and `set_mode` have no script phase and must reach every entry, so no
 entry returns `NOT_IN_PHASE`, which stays a reserved code of `bindings_error.inl` (`15_bindings.md` 3.2, sweep
 F166). The table is owned by `script_runtime`; the bindings only write its slots. The
@@ -232,8 +232,10 @@ levels additively keeps an unloaded level's script-requested assets resident unt
 Outside Distribution every slot (core entries included, wrapped through `script_runtime::on_core_entries_filled`
 inside `initialise`, before the game assembly loads) is a `counting_thunk<Id, Ret(Args...)>::invoke` that
 increments `call_counters()[Id]` and forwards to the real function or the stub.
-`Diagnostics.CallCount(NativeFunction.X)` reads the same span from C#; `reset_call_counters()` clears it between
-test cases. In Distribution `wrap_with_counters` installs only the interposers: `query_end` for the fixups and the
+`Diagnostics.CallCount(NativeFunction.X)` reads through `call_count`. The `log_write` increment, read and reset
+use relaxed atomic access because a script can log on another thread. Read that slot through `call_count` while
+logging is possible and use the raw span only when writers are idle. Other counters stay main-thread only.
+In Distribution `wrap_with_counters` installs only the interposers, including `query_end` for the fixups and the
 three component write hooks.
 
 ## Coverage: `tests/binding_exclusions.json` and the scene gate

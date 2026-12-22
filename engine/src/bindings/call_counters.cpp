@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 
 using namespace conjure;
 using namespace conjure::bindings;
@@ -140,10 +141,21 @@ u32 conjure::bindings::call_count(native_function_id id) noexcept {
 #if CONJURE_DISTRIBUTION
     return 0;
 #else
-    return detail::counter_storage()[index];
+    u32 &slot = detail::counter_storage()[index];
+    if (id == native_function_id::log_write) {
+        return std::atomic_ref<u32>(slot).load(std::memory_order_relaxed);
+    }
+    return slot;
 #endif
 }
 
 void conjure::bindings::reset_call_counters() noexcept {
-    detail::counter_storage().fill(0);
+    auto &slots = detail::counter_storage();
+    for (usize index = 0; index < slots.size(); ++index) {
+        if (index == static_cast<usize>(native_function_id::log_write)) {
+            std::atomic_ref<u32>(slots[index]).store(0, std::memory_order_relaxed);
+        } else {
+            slots[index] = 0;
+        }
+    }
 }

@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/bindings/call_counters.h` |
 | C++ guides | [The C# API](guides/csharp-api.md), [Scripting from C#: the bindings](guides/index.md), [The native table](guides/native-table.md) |
 
-<p>Call counters of the native table. Every entry of <code>native_api.inl</code>, core and bindings alike, has an index (<code><a href="call-counters.html#symbol-native-function-id">native_function_id</a></code>, its .inl line order, the same value as the C# NativeFunction enum and the manifest&#x27;s &quot;index&quot;) and a descriptor. When !<code>CONJURE_DISTRIBUTION</code> the subsystem replaces every filled slot with <code><a href="call-counters/counting-thunk-id-ret-args.html">counting_thunk</a>&lt;Id, Fn&gt;</code>::invoke, a forwarding function that increments sCounters[Id] and calls the original; in Distribution the raw pointers stay and <code>call_counters()</code> is empty. Counters are plain <code><a href="../core/types.html#symbol-u32">u32</a></code> because every entry is main-thread.</p>
+<p>Call counters of the native table. Every entry of <code>native_api.inl</code>, core and bindings alike, has an index (<code><a href="call-counters.html#symbol-native-function-id">native_function_id</a></code>, its .inl line order, the same value as the C# NativeFunction enum and the manifest&#x27;s &quot;index&quot;) and a descriptor. When !<code>CONJURE_DISTRIBUTION</code> the subsystem replaces every filled slot with <code><a href="call-counters/counting-thunk-id-ret-args.html">counting_thunk</a>&lt;Id, Fn&gt;</code>::invoke, a forwarding function that increments sCounters[Id] and calls the original; in Distribution the raw pointers stay and <code>call_counters()</code> is empty. Only <code>log_write</code> accepts callers outside the main thread.</p>
 
 ## Structs
 
@@ -74,7 +74,7 @@ The forwarding function installed over an entry&#x27;s slot: one unique instanti
 
 <div class="function-declaration" id="function-call-counters-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::span&lt;<span class="k">const</span> <a href="../core/types.html#symbol-u32">u32</a>&gt; call_counters() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The counters, <code>NATIVE_FUNCTION_COUNT</code> entries indexed by <code><a href="call-counters.html#symbol-native-function-id">native_function_id</a></code>; empty in Distribution.</p>
+<p>The counters, <code>NATIVE_FUNCTION_COUNT</code> entries indexed by <code><a href="call-counters.html#symbol-native-function-id">native_function_id</a></code>; empty in Distribution. Read the <code>log_write</code> slot through <code>call_count</code> instead while other threads may log.</p>
 
 #### `detail::counter_storage` {#function-detail-counter-storage}
 
