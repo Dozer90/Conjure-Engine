@@ -207,10 +207,14 @@ f -4 -8 -5 -1
             assets::memory_asset_source *source = nullptr;
             std::unique_ptr<assets::asset_manager> manager = nullptr;
             assets::asset_handle handle = {};
-            core::uuid id = core::uuid(0x5EEDu, 0x7u);
+            core::uuid id = {};
 
         public:
-            explicit loaded_mesh(const physics::collision_mesh_asset &mesh) {
+            explicit loaded_mesh(
+              const physics::collision_mesh_asset &mesh,
+              core::uuid assetId = core::uuid(0x5EEDu, 0x7u)
+            ) :
+                id(assetId) {
                 assets::asset_manager_desc desc = {};
                 desc.jobs = &jobs;
                 std::unique_ptr<assets::memory_asset_source> owned = std::make_unique<assets::memory_asset_source>();
@@ -785,6 +789,113 @@ TEST_SUITE("physics/collision_mesh_asset") {
         CHECK(fixture.physics.overlap_sphere(math::vec3(0.0f, 5.0f, 0.0f), 0.05f, out) == 0);
         CHECK(fixture.physics.overlap_sphere(math::vec3(3.0f, 5.0f, 0.0f), 0.05f, out) == 1);
         CHECK(fixture.physics.body_count() == 1);
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
+    TEST_CASE("regression - code sweep F058 a collider whose asset is cleared on a live body takes the body away") {
+        // No asset is an authored state like any other: the entity ends as one made this way would, without a
+        // body and parked, not with the shape of the asset it no longer names.
+        core::jobs::job_system jobs = {};
+        const loaded_mesh loaded(box_mesh(math::vec3(0.5f)));
+        physics::physics_settings settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture fixture(jobs, settings);
+        const ecs::entity prop = fixture.create_at(math::vec3(0.0f, 5.0f, 0.0f));
+        bool convex = false;
+        const auto with_mesh = [&]() {
+            physics::mesh_collider collider = {};
+            collider.mesh = loaded.ref();
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::mesh_collider>(prop, collider));
+        };
+        const auto with_body = [&](physics::motion_type motion) {
+            physics::rigid_body body = {};
+            body.motionType = motion;
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(prop, body));
+        };
+        SUBCASE("a mesh_collider without a rigid_body") {
+            with_mesh();
+        }
+        SUBCASE("a static body's mesh_collider") {
+            with_body(physics::motion_type::STATIC);
+            with_mesh();
+        }
+        SUBCASE("a kinematic body's mesh_collider") {
+            with_body(physics::motion_type::KINEMATIC);
+            with_mesh();
+        }
+        SUBCASE("a dynamic body's convex_collider") {
+            convex = true;
+            with_body(physics::motion_type::DYNAMIC);
+            physics::convex_collider collider = {};
+            collider.mesh = loaded.ref();
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::convex_collider>(prop, collider));
+        }
+        const auto name_asset = [&](const assets::asset_ref<physics::collision_mesh_asset> &asset) {
+            if (convex) {
+                physics::convex_collider *collider = fixture.world.get<physics::convex_collider>(prop);
+                REQUIRE(collider != nullptr);
+                collider->mesh = asset;
+            } else {
+                physics::mesh_collider *collider = fixture.world.get<physics::mesh_collider>(prop);
+                REQUIRE(collider != nullptr);
+                collider->mesh = asset;
+            }
+        };
+        // A probe across the top face, its centre outside: a triangle mesh is a surface, seen from its front.
+        const math::vec3 onTop = math::vec3(0.0f, 5.55f, 0.0f);
+        std::array<ecs::entity, 2> out = {};
+        testing::log_capture logs = {};
+        fixture.run_step();
+        REQUIRE(fixture.physics.has_body(prop));
+        REQUIRE(fixture.physics.overlap_sphere(onTop, 0.1f, out) == 1);
+
+        name_asset({});
+        fixture.run_steps(3);
+        CHECK_FALSE(fixture.physics.has_body(prop));
+        CHECK(fixture.physics.overlap_sphere(onTop, 0.1f, out) == 0);
+        CHECK(fixture.physics.body_count() == 0);
+        CHECK(fixture.physics.stats().bodiesWithoutShape == 1);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+
+        // And like such an entity it gets a body when its collider names an asset again.
+        name_asset(loaded.ref());
+        fixture.run_step();
+        CHECK(fixture.physics.has_body(prop));
+        CHECK(fixture.physics.overlap_sphere(onTop, 0.1f, out) == 1);
+        CHECK(fixture.physics.stats().bodiesWithoutShape == 0);
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
+    TEST_CASE("regression - code sweep F058 a body that goes with its collider's asset ends its contacts") {
+        // What rests on a body that goes is not woken (a limit of its own), so sleeping is off here.
+        core::jobs::job_system jobs = {};
+        const loaded_mesh loaded(box_mesh(math::vec3(2.0f, 0.5f, 2.0f)));
+        physics::physics_settings settings = test_settings();
+        settings.allowSleeping = false;
+        physics_fixture fixture(jobs, settings);
+        const ecs::entity floor = fixture.create_at(math::vec3(0.0f, -0.5f, 0.0f));
+        physics::mesh_collider slab = {};
+        slab.mesh = loaded.ref();
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::mesh_collider>(floor, slab));
+        const ecs::entity box = fixture.spawn_box(math::vec3(0.0f, 0.5f, 0.0f));
+        fixture.run_steps(30);
+        REQUIRE(fixture.position_of(box).y == doctest::Approx(0.5f).epsilon(0.02));
+
+        physics::mesh_collider *collider = fixture.world.get<physics::mesh_collider>(floor);
+        REQUIRE(collider != nullptr);
+        collider->mesh = {};
+        u32 exits = 0;
+        for (u32 step = 0; step < 30; ++step) {
+            fixture.run_step();
+            for (const physics::contact_event &event : fixture.physics.contact_events()) {
+                if (event.kind == physics::contact_kind::EXIT && involves(event, floor, box)) {
+                    ++exits;
+                }
+            }
+        }
+        CHECK(exits == 1);
+        CHECK_FALSE(fixture.physics.has_body(floor));
+        CHECK(fixture.position_of(box).y < 0.0f);
         CONJURE_CHECK_OK(fixture.physics.validate());
     }
 

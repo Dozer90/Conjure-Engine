@@ -322,9 +322,7 @@ TEST_SUITE("physics/colliders") {
         CONJURE_CHECK_OK(fixture.physics.validate());
     }
 
-    TEST_CASE(
-      "regression - code sweep F061 a live body whose colliders can no longer be built is not rebuilt every step"
-    ) {
+    TEST_CASE("regression - code sweep F061 a live body left with nothing to build is parked, not rebuilt every step") {
         // The body falls, so the pull writes its transform every step and the push looks at it every step.
         core::jobs::job_system jobs = {};
         physics_fixture fixture(jobs);
@@ -337,19 +335,29 @@ TEST_SUITE("physics/colliders") {
         testing::log_capture logs = {};
         fixture.run_step();
         REQUIRE(fixture.physics.has_body(prop));
-        // The sphere goes: the mesh that is left cannot be built, and the body keeps the shape it has.
+        logs.clear();
+        // The sphere goes. The mesh that is left makes no shape for a DYNAMIC body, so the entity ends as one
+        // made this way would: without a body, parked, and not with the sphere it no longer has.
         CONJURE_REQUIRE_OK(fixture.world.remove<physics::sphere_collider>(prop));
         fixture.run_steps(2);
-        REQUIRE(fixture.physics.has_body(prop));
+        CHECK_FALSE(fixture.physics.has_body(prop));
+        CHECK(fixture.physics.stats().bodiesWithoutShape == 1);
+        CHECK(warnings_with(logs, "UNSUPPORTED_SHAPE_FOR_MOTION") == 1);
         logs.clear();
 
+        // Parked, it costs the push no build: not every step, and not for a new scale either.
         scene::local_transform *local = fixture.world.get<scene::local_transform>(prop);
         REQUIRE(local != nullptr);
         local->scale = math::vec3(2.0f);
         fixture.run_steps(30);
-        // One attempt for the new scale.
-        CHECK(warnings_with(logs, "UNSUPPORTED_SHAPE_FOR_MOTION") == 1);
+        CHECK(warnings_with(logs, "UNSUPPORTED_SHAPE_FOR_MOTION") == 0);
+        CHECK_FALSE(fixture.physics.has_body(prop));
+
+        // The sphere comes back, and with it the body.
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::sphere_collider>(prop));
+        fixture.run_step();
         CHECK(fixture.physics.has_body(prop));
+        CHECK(fixture.physics.stats().bodiesWithoutShape == 0);
         CONJURE_CHECK_OK(fixture.physics.validate());
     }
 

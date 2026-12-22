@@ -1043,11 +1043,17 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
                 }
                 continue;
             }
-            if (shapeFirst && built.shape == nullptr) {
-                // The body cannot keep a shape that was built for another motion type, so it goes, as it
-                // would not have been created: with an asset still loading the entity waits in the pending
-                // list, otherwise it is parked until its colliders or its motion type change (code sweep
-                // F061). Its contacts end with EXIT.
+            // No collider has anything to build: the asset of a convex or mesh collider was cleared, or the
+            // colliders that made the shape were removed and a mesh_collider on a DYNAMIC body is all that is
+            // left. That is an authored state, not a failed build, so the body does not keep the shape of
+            // colliders it no longer has (code sweep F058). A shape Jolt refused is the other case: the body
+            // keeps the one it has, and the WARN says why.
+            const bool nothingToBuild = built.shape == nullptr && !built.pendingAsset && !built.refused;
+            if (built.shape == nullptr && (shapeFirst || nothingToBuild)) {
+                // Nor can the body keep a shape that was built for another motion type. Either way it goes, as
+                // it would not have been created: with an asset still loading the entity waits in the pending
+                // list, otherwise it is parked until its colliders, its motion type or an asset they name
+                // change (code sweep F061). Its contacts end with EXIT.
                 const u32 index = static_cast<u32>(row - records.data());
                 destroy_body(index, &deferred, true);
                 if (built.pendingAsset) {

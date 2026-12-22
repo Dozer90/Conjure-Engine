@@ -90,7 +90,8 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   `parked_body` in `state::parked` and no entry in `pendingCreate`) when its components cannot make a body
   as they are: a `rigid_body` without a collider, or colliders none of which makes a shape (a `mesh_collider`
   on a DYNAMIC body, a convex or mesh collider without an asset, a shape Jolt refused). `build_shape` has
-  logged why, once, and a push does nothing for a parked entity: the same build would fail the same way and
+  logged why, once (a collider without an asset is the exception: that is an authored state and logs
+  nothing), and a push does nothing for a parked entity: the same build would fail the same way and
   log the same warnings every fixed step. What it failed with is what brings it back
   (`mark_pending_create`): a body component added or removed (the observers), a collider field or the
   motion type written with a new value (`push_collider_changes` compares a stamped chunk's parked rows
@@ -98,9 +99,14 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   its colliders name (`on_asset_reloaded`). These are the events that rebuild the shape of a live body.
   Scale is not among them: it never decides whether a shape can be built. `stats().bodiesWithoutShape`
   counts the waiting and the parked entities, `validate()` checks that every parked marker has its record,
-  and a command for a parked entity is accepted and dropped like one for a waiting entity. A live body is
-  never parked: a rebuild that fails keeps the shape the body has, and records the colliders and the scale
-  it read so that it is not run again until one of them changes.
+  and a command for a parked entity is accepted and dropped like one for a waiting entity. A live body
+  whose rebuild finds nothing to build ends the same way (code sweep F058): the asset of its convex or mesh
+  collider was cleared, or the colliders that made its shape were removed and a `mesh_collider` on a
+  DYNAMIC body is all that is left. `apply_rebuilds` destroys the body, its contacts end with `EXIT`, and
+  the entity is parked, so it does not go on colliding with the shape of colliders it no longer has. Only a
+  shape Jolt refused (`shape_build_result::refused`) leaves the body with the shape it has, with the
+  `WARN`: the row records the colliders and the scale it read, so the build is not run again until one of
+  them changes.
 - **Change detection.** `push_transforms` visits the chunks whose `rigid_body`, `character_controller` or
   `local_transform` column was stamped since the previous push (persistent `ecs::query` objects with a
   `changed` filter), diffs each row against the mirror kept in its record (velocities, motion type,

@@ -46,6 +46,10 @@ namespace conjure::physics {
         // A convex / mesh collider that would be built references an asset that is not loaded: the shape is
         // null and nothing else was built or logged.
         bool pendingAsset = false;
+        // Jolt refused the shape of a collider that had something to build, or the compound of them, and a WARN
+        // said which. Without it a null shape means that no collider has anything to build: its asset id is
+        // null, or it is a mesh_collider on a DYNAMIC body.
+        bool refused = false;
         bool isTrigger = false;
         u64 leafKey = 0;                          // cache key of a single shared leaf, else 0
         core::uuid convexAsset = {};
@@ -54,7 +58,8 @@ namespace conjure::physics {
 
     /// <summary>
     /// Builds the shape for the colliders. The result's shape is null when nothing could be built
-    /// (no collider, every collider failed, or an asset is pending, which is checked before anything is built).
+    /// (no collider, no collider with something to build, every such collider refused by Jolt, or an asset
+    /// is pending, which is checked before anything is built).
     /// </summary>
     [[nodiscard]] shape_build_result build_shape(const shape_build_input &input, shape_cache &cache);
 

@@ -308,6 +308,23 @@ namespace {
     }
 
     /// <summary>
+    /// The number of colliders that have something to build once no asset is pending: every box, sphere and
+    /// capsule, a convex_collider that names an asset, and a mesh_collider that names one on a body that is
+    /// not DYNAMIC. One of them that makes no leaf was refused by Jolt.
+    /// </summary>
+    [[nodiscard]] usize buildable_count(const shape_build_input &input) noexcept {
+        usize count = 0;
+        count += input.box != nullptr ? 1u : 0u;
+        count += input.sphere != nullptr ? 1u : 0u;
+        count += input.capsule != nullptr ? 1u : 0u;
+        count += input.convex != nullptr && !input.convex->mesh.id().is_null() ? 1u : 0u;
+        const bool meshBuilds = input.mesh != nullptr && !input.mesh->mesh.id().is_null()
+          && input.motion != motion_type::DYNAMIC;
+        count += meshBuilds ? 1u : 0u;
+        return count;
+    }
+
+    /// <summary>
     /// Counts the colliders present and those marked as a trigger.
     /// </summary>
     void gather_trigger_flags(const shape_build_input &input, u32 &triggers, u32 &colliders) noexcept {
@@ -530,6 +547,7 @@ shape_build_result build_shape(const shape_build_input &input, shape_cache &cach
     if (input.mesh != nullptr) {
         append_mesh(input, leaves, leafCount, out);
     }
+    out.refused = leafCount < buildable_count(input);
     if (leafCount == 0) {
         return out;
     }
@@ -555,6 +573,7 @@ shape_build_result build_shape(const shape_build_input &input, shape_cache &cach
               input.entity,
               created.GetError().c_str()
             );
+            out.refused = true;
             return out;
         }
         shape = created.Get();
