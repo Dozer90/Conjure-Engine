@@ -262,8 +262,11 @@ Use `set_cursor_shape()` to change the pointer without changing its mode. For ex
 `cursor_shape::I_BEAM` over a text field, `RESIZE_EW` over a vertical divider, and `ARROW` when the pointer
 leaves the control. `NONE` hides the pointer only in `cursor_mode::NORMAL`.
 
-`current_cursor_shape()` returns the requested shape, initially `ARROW`, on both the real and null windows.
-GLFW caches each shape on first use. If the desktop lacks a shape, the window displays the default pointer.
+`current_cursor_shape()` returns the requested shape, initially `ARROW`, on both the real and null windows. A call whose
+hiding or showing of the pointer fails logs one ERROR and leaves `current_cursor_shape()` as it was, so it still names
+what shows. GLFW keeps the mode it was asked for, so the next request goes through without an error. A pointer shown
+again appears with the requested shape at once. GLFW caches each shape on first use. If the desktop's cursor theme lacks
+a shape, the window displays the default pointer and logs one WARN for that shape.
 
 ## Clipboard
 

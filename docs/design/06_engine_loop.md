@@ -550,16 +550,21 @@ The engine provides `game_layer` (quits on window close), `imgui_layer` (editor 
 `imgui_layer` feeds events to ImGui and calls `ImGui::NewFrame()` at frame begin. With a window it advertises
 `ImGuiBackendFlags_HasMouseCursors`. Once every layer has run `on_imgui`, its `on_imgui_end` calls
 `ImGui::Render()`, applies the requested cursor shape, and hands the draw data to the renderer when present.
-Only a changed shape reaches the window and increments `imgui_layer_stats::cursorUpdates`. The layer leaves
-the cursor alone when `ImGuiConfigFlags_NoMouseCursorChange` is set or the game has selected a mode other than
-`NORMAL`. A software cursor or `ImGuiMouseCursor_None` requests `cursor_shape::NONE`. Wait and Progress use the
-arrow because GLFW has no standard shapes for them.
+Only a changed shape reaches the window. The layer leaves the cursor alone when
+`ImGuiConfigFlags_NoMouseCursorChange` is set or the game has selected `HIDDEN` or `DISABLED`. It owns the shape in
+`NORMAL` and in `CAPTURED`, where the pointer stays visible and would otherwise keep the last shape set. A software
+cursor or `ImGuiMouseCursor_None` requests `cursor_shape::NONE` in `NORMAL` and `ARROW` in `CAPTURED`. Wait and
+Progress use the arrow because GLFW has no standard shapes for them.
 
-Amended 2026-12-17 (U1-H; note added 2026-12-21). These two paragraphs and `on_imgui_end` in the interface above
-were rewritten in place. Before, they said `imgui_layer` was built with `CONJURE_WITH_RENDERER` outside
-Distribution and ended the ImGui frame inside its `on_imgui`. The code has built it with the editor alone, and ended
-the frame in `on_imgui_end` after every layer drew, since wave 4 (2026-11-12), so the text was corrected to it. The
-cursor shape is new in U1-H (`11_platform.md` 3.3).
+Amended 2026-12-22. The layer owned the shape in `NORMAL` alone, so a game that captured the pointer kept the
+editor's last shape, such as the hand from clicking Play, until it released it. `imgui_layer_stats::cursorUpdates`
+is gone: only tests read it, and they record the window's calls instead (`recording_window.h`, `08_testing.md` 1).
+
+Amended 2026-12-17 (U1-H; note added 2026-12-21). The two paragraphs before the 2026-12-22 note and `on_imgui_end` in
+the interface above were rewritten in place. Before, they said `imgui_layer` was built with `CONJURE_WITH_RENDERER`
+outside Distribution and ended the ImGui frame inside its `on_imgui`. The code has built it with the editor alone, and
+ended the frame in `on_imgui_end` after every layer drew, since wave 4 (2026-11-12), so the text was corrected to it.
+The cursor shape is new in U1-H (`11_platform.md` 3.3).
 
 ### 2.9 Subsystems (`conjure/engine/engine_subsystem.h`)
 
@@ -623,11 +628,15 @@ std::filesystem::path &directory)`, `core::result<void> save() const`, `descript
 }
 ```
 
-Rules: unknown top-level keys log one `WARN` each and are preserved in `extensions` on save. `schema_version`
-greater than supported -> `PROJECT_SCHEMA_TOO_NEW`; missing file -> `PROJECT_NOT_FOUND`; parse failure ->
-`PROJECT_PARSE_FAILED` with yyjson line/column; missing `name` -> `PROJECT_INVALID`. Relative paths resolve
-against the project root. `fixed_hz` is stored for readability and converted to `fixedDeltaSeconds`. The export
-pipeline (3.6) writes the same file with `"cooked": true`.
+Rules: unknown top-level keys log one `WARN` each and are preserved in `extensions` on save. Amended 2026-12-22:
+`project::parse(text, rootDirectory, warnings)` takes `project_parse_warnings` (`LOG` by default). `QUIET` logs none of
+its WARNs (an unknown key, a key also in `extensions`, a source project's `runtime_components`, a legacy
+`rendering.anti_aliasing`) and parses the same project; the editor uses it to compare `project.json` with the settings
+it holds, so its edits and undos do not repeat the WARNs that opening the project logged. `schema_version` greater than
+supported -> `PROJECT_SCHEMA_TOO_NEW`; missing file -> `PROJECT_NOT_FOUND`; parse failure -> `PROJECT_PARSE_FAILED` with
+yyjson line/column; missing `name` -> `PROJECT_INVALID`. Relative paths resolve against the project root. `fixed_hz` is
+stored for readability and converted to `fixedDeltaSeconds`. The export pipeline (3.6) writes the same file with
+`"cooked": true`.
 
 ### 2.11 Application descriptor and command line (`application_desc.h`, `command_line.h`)
 

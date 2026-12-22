@@ -135,8 +135,9 @@ app.layers().push_layer(std::make_unique<fps_layer>());    // before initialise(
 An editor widget can request a cursor with `ImGui::SetMouseCursor()` during `on_imgui`. After `ImGui::Render()`,
 `imgui_layer::on_imgui_end` applies the final request to the window if the
 [cursor shape](../../platform/guides/windows-and-events.md#cursor-shapes) changed.
-`imgui_layer::stats().cursorUpdates` counts those changes. The layer leaves the pointer to the game in
-`HIDDEN`, `DISABLED`, or `CAPTURED` mode, and honours `ImGuiConfigFlags_NoMouseCursorChange`. Detaching the
+The layer sets the shape in `NORMAL` and `CAPTURED` modes, where the pointer is visible, and leaves the
+pointer to the game in `HIDDEN` and `DISABLED`. A request for no cursor hides the pointer only in `NORMAL`; in
+`CAPTURED` the arrow shows. The layer honours `ImGuiConfigFlags_NoMouseCursorChange`. Detaching the
 layer releases a hide it requested, leaving the game's cursor mode intact.
 
 ## Closing the window

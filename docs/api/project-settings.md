@@ -23,7 +23,8 @@ or close it.
   project.json at once; most settings apply when the project opens next."
 - **Undo** restores your previous settings. When `project.json` used the current format and matched the
   settings in the editor before the change, Undo restores the file byte for byte, including its spacing and
-  line breaks.
+  line breaks. Undo always rewrites the whole file, so it also undoes edits made to `project.json` in a text
+  editor after the change.
 - **Hover over a row** to see where it lives in `project.json`, such as `window.width in project.json`.
 - **A value the project cannot use** is not saved. The row keeps its old value and shows why underneath, in the
   error colour.
@@ -33,13 +34,14 @@ or close it.
 
 [Exporting](exporting.md#exporting-your-game) uses the settings you see now, including changes you just made or
 undid. If you change **Assets root** or any setting under **Modules**, reopen the project before exporting so
-the editor can load the new folder or modules.
+the editor can load the new folder or modules. Writing the same folder another way, such as `assets/` for `assets`,
+needs no reopen.
 
 > [!WARNING]
-> Close the project before editing `project.json` in a text editor. Saving a setting or the project rewrites
-> the whole file and can overwrite outside edits. If the editor could not read the old file, found different
-> settings in it, or found the old `rendering.anti_aliasing` setting, Undo writes the editor's previous
-> settings in its usual format. That can include default values you left out.
+> Close the project before editing `project.json` in a text editor. Saving a setting or the project rewrites the whole
+> file and can overwrite outside edits, and so can Undo, even of a change made before your edit. If the editor could not
+> read the old file, found different settings in it, or found the old `rendering.anti_aliasing` setting, Undo writes the
+> editor's previous settings in its usual format. That can include default values you left out.
 
 To change a read-only row with the project open, send `project.set_settings` from the
 **AI session** panel ([The editor tour](editor-tour.md#ai-session)). It merges just the settings you supply

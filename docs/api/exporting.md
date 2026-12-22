@@ -178,7 +178,7 @@ export failed: IO_ERROR export step 'cook_assets' failed: UI_NO_FONT: text with 
 
 | Message | What to do |
 |---|---|
-| `INVALID_ARGS assets_root changed` or `INVALID_ARGS modules changed` | reopen the project to load the new assets folder or modules, then export again |
+| `NOT_AVAILABLE assets_root changed` or `NOT_AVAILABLE modules changed` | reopen the project to load the new assets folder or modules, then export again |
 | `project.json ui.registry '...' is not a known asset` or `project.json ui.default_font '...' is not a known asset` | correct or empty the setting ([What goes into the pack](#what-goes-into-the-pack)) |
 | `UI_NO_FONT: ...` | give the named labels a font, or set `ui.default_font` |
 | `the runtime component 'freetype' needs '...' from the distribution directory '...', which does not hold it; ...` | the folder an agent's `project.export` named as `distributionDirectory` lacks the FreeType library or its notice. Copy `conjure_freetype.dll` (`libconjure_freetype.so` on Linux) and `THIRD_PARTY_NOTICES.freetype.txt` into it from the editor's `player` folder |

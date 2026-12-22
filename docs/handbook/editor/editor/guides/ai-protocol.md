@@ -116,7 +116,7 @@ line still parses.
 | `ENTITY_NOT_FOUND`, `COMPONENT_NOT_FOUND`, `TYPE_NOT_FOUND`, `ASSET_NOT_FOUND` | a reference did not resolve; `ASSET_NOT_FOUND` is an asset reference (uuid or asset path) that names no asset in the database |
 | `PATH_NOT_FOUND` | a reflection path does not resolve, or a file or folder a command needs does not exist: the `asset.import` source, the `scene.open` file, the `project.open` directory or its `project.json`, the `editor.exec_file` file, a script, the `module.discover` directory, the `distributionDirectory` of a `project.export` that copies the runtime, or the editor's own `player/` folder when it lacks a file and no `distributionDirectory` is given, the source file of a registered asset (`asset.set`, `asset.delete`, `asset.reimport`, `prefab.apply`) |
 | `PROJECT_NOT_OPEN`, `SCENE_NOT_OPEN`, `WRONG_PLAY_STATE` (`details.state`), `PROJECT_NOT_TRUSTED` (`details {path, state, prompt}`) | a precondition; the last one is `project.open` of a project nobody answered for on this machine: send `project.trust` first (`prompt` says whether the editor window asks its user as well) |
-| `NOT_AVAILABLE`, `IO_ERROR`, `COMPILE_FAILED` (`details.diagnostics`) | the environment: a null backend, a file, a build. `IO_ERROR` is a file or folder that exists but cannot be read (a directory where a file is expected or a file where a folder is, a denied access, a scene file that does not load) or a write that failed, never a missing one (`script.reload` answers `PATH_NOT_FOUND` when no assembly was built yet and `IO_ERROR` when the runtime cannot load the one that exists) |
+| `NOT_AVAILABLE`, `IO_ERROR`, `COMPILE_FAILED` (`details.diagnostics`) | the environment: a null backend, a file, a build, or a request that waits for a project reopen (`project.export` after an `assets_root` or `modules` change). `IO_ERROR` is a file or folder that exists but cannot be read (a directory where a file is expected or a file where a folder is, a denied access, a scene file that does not load) or a write that failed, never a missing one (`script.reload` answers `PATH_NOT_FOUND` when no assembly was built yet and `IO_ERROR` when the runtime cannot load the one that exists) |
 | `BUSY`, `TIMEOUT`, `CANCELLED` | the asynchronous queue (also `BUSY`: a second `script.compile` while one runs, and `play.start` while a `project.open` waits for its restart) |
 | `STALE_STATE` | an asynchronous command found that the scene, the play state or its target changed between its dispatch and its completion; it changed nothing (the [prefab commands](#prefabs), `view.screenshot`); also a `ui.edit` whose `expectedRevision` is not the document's (`details.revision`) |
 | `READ_ONLY_MOUNT` | the command would write into a read-only mount, the engine's content (`engine://`); it changed nothing ([Importing and editing assets](#importing-and-editing-assets)) |
@@ -686,8 +686,10 @@ restores the file with the same uuid.
 `project.export {directory, distributionDirectory?, copyRuntime?, buildNativeModule?, publishManaged?}`
 produces a Distribution export from the editor's current project. It sees changes from `project.set_settings`,
 `ui.create`, and Undo immediately. If the assets directory or module settings differ from those loaded when
-the project opened, the command returns `INVALID_ARGS` before writing any output. Reopen the project to load
-the new `assets_root`, `modules.search_paths`, `modules.engine_plugins`, or `modules.required`.
+the project opened, the command returns `NOT_AVAILABLE` before writing any output. Reopen the project to load the new
+`assets_root`, `modules.search_paths`, `modules.engine_plugins`, or `modules.required`. Another spelling of the same
+assets folder (a trailing separator, another letter case on a volume that ignores case, or a link to it) needs no
+reopen.
 
 `distributionDirectory` names the Distribution build whose runtime is copied.
 When the runtime is copied from it (`copyRuntime` is not `false`), a `distributionDirectory` that does not exist

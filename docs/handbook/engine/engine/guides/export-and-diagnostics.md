@@ -53,7 +53,9 @@ availability. This leaves the running application's configuration and services u
 The asset database and module manager still use the settings loaded when the project opened. If the
 assets directory or module settings have changed,
 [`project.export`](../../../editor/editor/guides/ai-protocol.md#deleting-scenes-and-exporting)
-returns `INVALID_ARGS` before starting the pipeline. Reopen the project to load the new assets or modules.
+returns `NOT_AVAILABLE` before starting the pipeline. Reopen the project to load the new assets or modules. Another
+spelling of the same assets folder (a trailing separator, another letter case on a volume that ignores case, or a link
+to it) needs no reopen.
 
 `export_pipeline::run(settings, progress)` runs six steps and announces each through the optional
 `progress_fn(step, fraction)`; the first step that fails ends the export. The returned report lists, in step order,

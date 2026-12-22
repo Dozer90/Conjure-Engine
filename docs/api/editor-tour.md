@@ -55,9 +55,22 @@ shows **No scene open**. Choose **File > New scene** to make one, then save it (
 
 ## The panels
 
-Each panel's name is on its tab. Hover over a button to see its name and what it does. Most buttons show a
-pointing hand when you can click them and a forbidden sign when they are disabled. A few controls, such as
-checkboxes, dropdowns and pins, still show the ordinary arrow. Over editable text, the pointer becomes an I-beam.
+Each panel's name is on its tab. Hover over a button to see its name and what it does. The pointer tells you what a
+click will do:
+
+- A **pointing hand** shows over anything you click like a button: buttons, toggles, checkboxes, pins, dropdowns
+  that look like buttons, colour swatches, the bar of a colour gradient while a click there can add a stop, and the
+  Scene view's axis balls.
+- A **forbidden sign** shows over one of those that is disabled.
+- **Left-right arrows** show over a number field, which you can drag to change, and over a gradient's colour stop,
+  which you drag along the bar. They stay while you drag.
+- An **I-beam** shows over text you can type or select: a text field, the name in an asset slot, a number field
+  while you type in it, and a read-only number field, whose value you can select and copy.
+
+The ordinary arrow stays where a click selects, opens or points rather than acts: the picture in an asset slot,
+dropdowns that look like fields, tabs, the header rows of sections and groups, the rows of lists, trees, tables and
+menus, and the colour picker's square and strips, where you pick a colour by pointing. It also stays on a read-only
+checkbox or swatch, on a pin that a wider pin already covers, and on a disabled field.
 
 ### Hierarchy
 

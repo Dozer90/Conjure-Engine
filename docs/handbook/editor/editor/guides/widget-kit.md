@@ -220,8 +220,25 @@ a `draw()` and a free function that takes an optional rectangle (a `row_layout` 
 at the layout cursor at its measured size, or where the current host puts it. Interactive controls need a key unique
 in their window; passive ones take none, except `sparkline`, whose key identifies its hover and tooltip.
 
-Hovering a `button`, `icon_button`, `toggle` or segment requests a hand cursor. Disabled buttons request
-the forbidden cursor. A covering window or a resize handle takes priority over the control underneath it.
+The pointer says what a click does. A control that presses like a button requests the hand while a click on it acts
+and the forbidden sign while it is disabled: `button`, `icon_button`, `toggle`, a `segmented` segment, `checkbox`,
+`pin_toggle`, a `BUTTON`-look `dropdown`, a docked panel's header action, a property row's or group's status pin,
+the colour picker's Before chip, `colour_swatch`, the `gradient_stops` bar while a click there adds a stop, and the
+Scene view's axis balls. A `number_field` that a drag changes requests the horizontal resize arrows at rest, and
+keeps them while the mouse holds it wherever the pointer goes; a `gradient_stops` handle does the same. A read-only
+number field requests the I-beam, since its click selects the text to copy, and every field shows the I-beam while
+you type. The `colour_picker`'s saturation and value area and its hue and alpha strips keep the arrow: the pointer
+picks a point on them and drags across, as on a slider. They show the forbidden sign while the picker is disabled.
+
+The arrow stays where a click selects, opens or carries rather than acts: an `asset_slot`'s thumbnail (its name is
+a text field and shows the I-beam, as every text field does), `FIELD`-look dropdowns and `enum_field`, tabs, section
+and group header rows, the rows of menus, lists, trees and tables, and `grid_view` tiles, which are rows laid out in
+a grid (a click selects, a double click opens, a drag carries). A sortable `table_view` header keeps it too, since a
+header cell sorts as a row selects; the resize grips at its column edges show the horizontal resize arrows. The
+arrow also stays on the Hierarchy's row markers, a read-only `checkbox`, a read-only or mixed `colour_swatch`, a
+covered pin (a wider pin holds its target, so the covered one never presses) and disabled text and number fields.
+A covering window, an item that holds the mouse, and a resize grip or text field that set the pointer earlier in
+the frame take priority over the control underneath.
 
 | Control | What it is | Returns |
 |---|---|---|

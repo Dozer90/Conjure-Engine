@@ -60,7 +60,7 @@ tests/support/include/conjure/testing/
 tests/support/engine/include/conjure/testing/
                                 engine lib: headless_engine.h input_script.h world_builder.h protocol_client.h
                                             golden_image.h sample_project.h log_category.h soft_raster.h
-                                            raster_draw_list.h fake_ui_router.h
+                                            raster_draw_list.h fake_ui_router.h recording_window.h
                                             stress_sample.h only where editor_core is built,
                                             and in the static library only (not test_support_engine_shared);
                                             binding_exclusions.h where the bindings are (both variants)
