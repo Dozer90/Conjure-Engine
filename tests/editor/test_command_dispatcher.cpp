@@ -5,12 +5,15 @@
 #include "conjure/testing/assert_capture.h"
 #include "conjure/testing/log_capture.h"
 
+#include "conjure/core/error.h"
 #include "conjure/core/event.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
+#include "conjure/core/result.h"
 #include "conjure/core/uuid.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/command_registry.h"
+#include "conjure/editor/editor_error.h"
 #include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/protocol/access_token.h"
@@ -25,6 +28,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // command_dispatcher.h: the request pipeline of docs/design/04_editor.md 3.3.
@@ -90,14 +94,22 @@ namespace {
     /// Renames the entity with the guid and returns the outcome of that change: the inverse renames it back, the
     /// replay is the request itself.
     /// </summary>
-    command_outcome rename_entity(editor_context &context, std::string_view guid, std::string_view name) {
+    [[nodiscard]] core::result<command_outcome> rename_entity(
+      editor_context &context,
+      std::string_view guid,
+      std::string_view name
+    ) {
         scene::scene &scene = context.scene();
         const std::optional<core::uuid> parsed = core::uuid::parse(guid);
-        REQUIRE(parsed.has_value());
+        if (!parsed.has_value()) {
+            return core::make_error(protocol_error_code::INTERNAL, "async rename received an invalid guid");
+        }
         const ecs::entity entity = scene.find_guid(*parsed);
-        REQUIRE_FALSE(entity.is_null());
+        if (entity.is_null()) {
+            return core::make_error(protocol_error_code::INTERNAL, "async rename lost its entity");
+        }
         const std::string previous = scene.name_of(entity).to_string();
-        CONJURE_REQUIRE_OK(scene.set_name(entity, core::string_id(name)));
+        CONJURE_TRY(scene.set_name(entity, core::string_id(name)));
         command_outcome outcome = {};
         outcome.label = std::format("Rename to '{}'", name);
         outcome.result = core::json::object({{"name", name}});
@@ -157,7 +169,8 @@ namespace {
                     }
                     const bool required = invocation.context.dispatcher().requires_synchronous_completion();
                     if (required && mAnswersWhenRequired) {
-                        invocation.reply.succeed_mutation(rename_entity(invocation.context, guid, name));
+                        CONJURE_TRY_ASSIGN(command_outcome renamed, rename_entity(invocation.context, guid, name));
+                        invocation.reply.succeed_mutation(std::move(renamed));
                         return command_outcome{};
                     }
                     mParked.push_back(parked_request{invocation.reply, guid, name});
@@ -179,7 +192,9 @@ namespace {
                 REQUIRE(index < mParked.size());
                 const parked_request &request = mParked[index];
                 REQUIRE(request.reply.is_valid());
-                request.reply.succeed_mutation(rename_entity(context, request.guid, request.name));
+                core::result<command_outcome> renamed = rename_entity(context, request.guid, request.name);
+                CONJURE_REQUIRE_OK(renamed);
+                request.reply.succeed_mutation(std::move(renamed).value());
             }
 
             void fail(usize index) {
