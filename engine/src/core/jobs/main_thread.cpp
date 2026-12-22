@@ -2,6 +2,7 @@
 
 #include "conjure/core/assert.h"
 
+#include <array>
 #include <atomic>
 #include <mutex>
 #include <thread>
@@ -17,7 +18,12 @@ using namespace conjure::core;
 
 namespace {
     struct main_thread_state {
+        // Every is_main_thread() call reads the designation, on whatever thread asks. A cache line of padding on
+        // each side keeps it apart from the queue's mutex, which each posting thread writes, and from whatever
+        // is placed before this object.
+        [[maybe_unused]] std::array<byte, CACHE_LINE_SIZE> designationLeadPadding = {};
         std::atomic<std::thread::id> mainThread = std::thread::id();
+        [[maybe_unused]] std::array<byte, CACHE_LINE_SIZE> designationTailPadding = {};
         std::mutex queueMutex = {};
         std::vector<std::function<void()>> queue = {};   // guarded by queueMutex
     };
@@ -36,13 +42,26 @@ namespace {
 
 bool conjure::core::jobs::is_main_thread() noexcept {
     const std::thread::id self = std::this_thread::get_id();
-    std::thread::id expected = std::thread::id();
+    std::atomic<std::thread::id> &mainThread = state().mainThread;
 
-    // Nobody has claimed the main thread yet: the first thread to ask becomes it.
-    if (state().mainThread.compare_exchange_strong(expected, self, std::memory_order_acq_rel)) {
-        return true;
+    // A load is all it takes once a main thread is designated, which is every call but a process's first.
+    // Every native entry a script calls asks, and an exchange writes the cache line under a lock even when it
+    // fails (code sweep L-perf-3).
+    std::thread::id designated = mainThread.load(std::memory_order_acquire);
+    if (designated == std::thread::id()) {
+        // Nobody has claimed the main thread yet: the first thread to ask becomes it. A thread that loses the
+        // exchange finds the winner's id in 'designated'.
+        const bool claimed = mainThread.compare_exchange_strong(
+          designated,
+          self,
+          std::memory_order_acq_rel,
+          std::memory_order_acquire
+        );
+        if (claimed) {
+            return true;
+        }
     }
-    return expected == self;
+    return designated == self;
 }
 
 void conjure::core::jobs::set_main_thread() noexcept {

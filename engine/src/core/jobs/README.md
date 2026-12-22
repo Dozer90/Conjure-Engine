@@ -173,6 +173,9 @@ message; every consumer of the umbrella header inherits the requirement.
   private to a thread within one dispatch, so finish writing before re-entering the same loop via a wait.
 - **Main thread.** The designated main thread is the first caller of `set_main_thread()` or the
   constructor of the first `job_system`; absent both, the first thread to call `is_main_thread()`.
+  Once a thread is designated `is_main_thread()` is one atomic load: it exchanges only while the
+  designation is unclaimed, because every native entry a script calls asks (code sweep L-perf-3), and
+  the designation has a cache line of padding on each side, apart from the queue's mutex.
   `post_to_main_thread` is a mutex-guarded vector; `drain_main_thread_queue` swaps it out before
   running, so tasks posted during a drain run on the next one. Called off the designated main
   thread (or before one is designated) it asserts, runs nothing, leaves the tasks queued and returns

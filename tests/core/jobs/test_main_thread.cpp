@@ -98,6 +98,54 @@ TEST_SUITE("core/main_thread") {
         CHECK(is_main_thread());
     }
 
+    TEST_CASE("main_thread - when several threads ask at once, exactly one becomes the main thread [parallel]") {
+        constexpr int THREAD_COUNT = 8;
+        constexpr int ROUND_COUNT = 100;
+        int roundsWithOneClaim = 0;
+        int roundsWithOneAnswer = 0;
+
+        for (int round = 0; round < ROUND_COUNT; ++round) {
+            reset_main_thread();
+            std::atomic<bool> go = false;
+            std::atomic<int> waiting = 0;
+            std::atomic<int> claimed = 0;
+            std::atomic<int> agreed = 0;
+            {
+                std::vector<dedicated_thread> askers = {};
+                for (int thread = 0; thread < THREAD_COUNT; ++thread) {
+                    askers.emplace_back("asker", [&go, &waiting, &claimed, &agreed](std::stop_token stop) {
+                        waiting.fetch_add(1);
+                        // The stop request ends the wait when the case fails before it releases the askers.
+                        while (!go.load() && !stop.stop_requested()) {
+                            std::this_thread::yield();
+                        }
+                        const bool isMain = is_main_thread();
+                        if (isMain) {
+                            claimed.fetch_add(1);
+                        }
+                        // Whoever won, every thread reads the same answer from then on.
+                        if (isMain == (main_thread_id() == std::this_thread::get_id())) {
+                            agreed.fetch_add(1);
+                        }
+                    });
+                }
+                // Released together, so that the askers meet at the unclaimed designation.
+                REQUIRE(testing::spin_until([&waiting] { return waiting.load() == THREAD_COUNT; }));
+                go.store(true);
+            }
+            roundsWithOneClaim += claimed.load() == 1 ? 1 : 0;
+            roundsWithOneAnswer += agreed.load() == THREAD_COUNT ? 1 : 0;
+        }
+
+        CHECK(roundsWithOneClaim == ROUND_COUNT);
+        CHECK(roundsWithOneAnswer == ROUND_COUNT);
+        CHECK_FALSE(is_main_thread());
+
+        // Designation moves back to this thread explicitly.
+        set_main_thread();
+        CHECK(is_main_thread());
+    }
+
     TEST_CASE("main_thread - set_main_thread can move the designation between threads") {
         set_main_thread();
         {
