@@ -206,7 +206,8 @@ exit; because every test process is one case, the leaking case is named.
 > [!NOTE]
 > CI configures the sanitizer leg with `-DCONJURE_WITH_SCRIPTING=OFF` because CoreCLR is not sanitizer-clean; the
 > workflow passes the flag as `configure-args` (the preset itself keeps scripting on so the same preset is usable
-> with it locally). No sanitizer suppression files exist: `tests/sanitizers/` is not in the tree.
+> with it locally). AddressSanitizer and UndefinedBehaviorSanitizer use no suppression file; the ThreadSanitizer
+> run's two exception files are described [below](#threadsanitizer-exceptions).
 
 Before its tests, the sanitizer leg points the Vulkan loader at Mesa's lavapipe driver alone
 (`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json`). This works around a leak in lavapipe
@@ -218,10 +219,47 @@ engine frees what it owns: a program with no engine code reproduces the leak
 because only its LeakSanitizer sees the leak.
 
 Other sanitizer presets: `windows-msvc-asan` (MSVC `/fsanitize=address`, not in CI) and `linux-clang-tsan`
-(ThreadSanitizer, scripting off, restricted to the labels
-`core|ecs|scene|engine|integration|audio|assets|renderer|text|ui` with `benchmark|build|ui_visual` excluded), which the
-nightly `linux-clang-tsan` job runs with `TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1`. The nightly's sanitizer
-jobs also pass the compiler's `llvm-symbolizer` (see Sanitizer reports below).
+(ThreadSanitizer over every target of the build, third-party libraries included, scripting off, restricted to the labels
+`core|ecs|scene|engine|integration|audio|assets|renderer|physics|text|ui` with `benchmark|build|ui_visual` excluded),
+which the nightly `linux-clang-tsan` job runs with `TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1`. The test
+preset puts a `suppressions=` entry for `tests/tsan_suppressions.txt` in front of the caller's `TSAN_OPTIONS`, so the
+nightly's options still apply and a local run of the preset behaves like the nightly. The nightly's sanitizer jobs also
+pass the compiler's `llvm-symbolizer` (see Sanitizer reports below).
+
+### ThreadSanitizer exceptions
+
+ThreadSanitizer has two exception files. An entry in either is allowed only for a race whose two accesses are both
+inside one third-party library, with the reason, the evidence and what it costs written beside it. Nothing of the
+engine's is ever listed: fix it instead. Prefer the ignorelist wherever one function can be named.
+
+- `cmake/tsan_ignorelist.txt` names functions that a Clang build leaves uninstrumented
+  ([Building and Configuration](building-and-configuration.md#6-sanitizers)). The accesses a listed function makes
+  itself go unrecorded; what it calls and the locks it takes stay instrumented. Its one entry is Jolt's
+  `JPH::Mutex::try_lock()`. With Jolt's asserts on, a Jolt mutex remembers the thread that holds it, and `try_lock()`
+  reads that id in an assert before it takes the lock: an unsynchronised read, and a harmless one. It was the only
+  report of the `physics` label. A runtime suppression would be the wrong tool here, because it matches a frame on
+  either side of a race: it would also hide the engine destroying an object whose Jolt mutex is still in use, which the
+  ignorelist leaves reported.
+- `tests/tsan_suppressions.txt` holds runtime suppressions. Its two entries, `race:libvulkan_lvp.so` and
+  `race:libLLVM.so`, cover Mesa's software Vulkan driver, lavapipe, racing with itself on threads it creates: its queue
+  thread frees a per-scene fence while a rasteriser still holds its mutex, and its rasterisers share shader-compiler
+  memory in LLVM. Neither object is a Vulkan one, so no call the engine makes can order those threads. The driver is a
+  stripped system library, so the entries can only name the two modules, and a module entry hides every race with a
+  frame of that module on either side.
+
+So the two lavapipe entries have a cost. Under the software driver, ThreadSanitizer no longer reports these faults of
+the engine's:
+
+- the engine writing memory that a driver thread is reading, such as a mapped buffer a frame in flight uses;
+- two engine threads calling into the driver at once where Vulkan leaves the synchronisation to the caller;
+- a callback of the engine's that the driver runs on one of its threads racing with another engine thread;
+- under the LLVM entry, a race on the bytes of the tests' own allocator (`tests/support/src/tracked_global_new.cpp`),
+  which sits under every allocation LLVM makes.
+
+The validation layer does not report the first of these, and a hardware driver has no ThreadSanitizer run. The fence
+race can also be reported as "destroy of a locked mutex" or "unlock of an unlocked mutex". Those kinds are left
+unsuppressed so that they are seen: a red nightly with one of them and both stacks in `libvulkan_lvp.so` is this known
+race, not a new one.
 
 <a id="5-reproducing-a-failure-locally"></a>
 
@@ -315,7 +353,7 @@ holds every `--allow-tag` set to that policy in its self-test, by job id and run
 |---|---|---|
 | `full-matrix-nightly` | Windows | `windows-msvc-debug` with the `windows-msvc-debug-nightly` test preset and `windows-msvc-dev` with `ctest -LE "benchmark|kit_visual|ui_visual"`: the `slow`, `process` and `downloaded` cases included, the widget kit's and the game UI's goldens left to the pull-request legs; skips checked with `--allow-tag window --allow-tag audio_device` (the downloaded cases must run) |
 | `full-matrix-nightly-linux` | Linux | `linux-gcc-debug` with the `linux-gcc-debug-nightly` test preset and `linux-clang-sanitize` (scripting off, lavapipe only, the compiler's `llvm-symbolizer` in `ASAN_OPTIONS` and `UBSAN_OPTIONS`) with `ctest -j 12 -LE "benchmark|kit_visual|ui_visual"`; skips checked as on Windows, plus `--allow-tag gpu` |
-| `linux-clang-tsan` | Linux | the `linux-clang-tsan` preset (ThreadSanitizer, scripting off, labels `core|ecs|scene|engine|integration|audio|assets|renderer|text|ui`, `benchmark`, `build` and `ui_visual` excluded) with `TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1` and the compiler's `llvm-symbolizer` as `external_symbolizer_path`; no .NET step; it fetches the downloaded assets because its downloaded cases run; skips checked with `--allow-tag window --allow-tag audio_device --allow-tag gpu` |
+| `linux-clang-tsan` | Linux | the `linux-clang-tsan` preset (ThreadSanitizer over every target, scripting off, labels `core|ecs|scene|engine|integration|audio|assets|renderer|physics|text|ui`, `benchmark`, `build` and `ui_visual` excluded, the suppressions of `tests/tsan_suppressions.txt`) with `TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1` and the compiler's `llvm-symbolizer` as `external_symbolizer_path`; no .NET step; it fetches the downloaded assets because its downloaded cases run; skips checked with `--allow-tag window --allow-tag audio_device --allow-tag gpu` |
 | `renderer-off-linux` | Linux | a modules-only tree: the `linux-gcc-debug` preset configured into `build/renderer-off` with `-DCONJURE_WITH_RENDERER=OFF -DCONJURE_WITH_PHYSICS=OFF -DCONJURE_WITH_AUDIO=OFF -DCONJURE_BUILD_RUNTIME=OFF -DCONJURE_BUILD_EDITOR=OFF`, so it builds the modules that do not need the renderer and their tests, with no engine library, runtime, editor or bindings ([Options and consistency rules](building-and-configuration.md#3-options-and-consistency-rules)); it downloads the test assets and runs `ctest -j 12 -LE "benchmark|kit_visual|ui_visual"`, so the `slow` and `downloaded` cases run, `build.renderer_off_configure` among them; skips checked with the nightly Linux policy, `--allow-tag window --allow-tag audio_device --allow-tag gpu`. Its dependency cache has a key of its own, `deps-renderer-off-<repository>-<hash of third_party/CMakeLists.txt and third_party/*.cmake>` on `build/renderer-off/_deps`: a renderer-off tree fetches fewer sources than the full legs, so it must not restore or save theirs. On failure the reports go up as `nightly-reports-renderer-off`. It takes about 8-12 minutes a night and never runs on a pull request: `ci.yml` has no such leg |
 | `distribution-export` | Windows | builds `windows-msvc-dist`, and `conjure_editor`, `conjure_editor_cli` and `conjure_runtime` in `windows-msvc-dev`; requires both `runtime.distribution_symbols` and `runtime.distribution_paths` to be registered, then runs the Distribution `process|runtime` tests with `--no-tests=error`; exports a copy of `tests/assets/projects/scripted` with the Development editor's console twin `conjure_editor_cli` (`--trust-project --export <dir> --distribution build/<dist-preset>/bin`, so the export copies the Distribution runtime, `conjure_shared`, `nethost.dll` when present, the Visual C++ runtime DLLs, `THIRD_PARTY_NOTICES.txt` and `shaders/`, publishes `Conjure.Bootstrap` and builds the project's `scripts/Game.csproj`); checks that the notices, `vcruntime140.dll` and the four assemblies in `managed/`, `Conjure.Bootstrap.dll`, `Conjure.Managed.dll`, `Conjure.Ui.dll` and `Game.dll`, arrived; runs the exported runtime headless with scripting for 300 frames, requires the log line of the project's `ExportProbe` script and runs `check_distribution_symbols.py --binary` on it; checks the exported assemblies and `.pdb` files with `check_distribution_paths.py`; then the whole unit suite in Distribution, `ctest --preset <dist-preset> --output-junit junit_dist.xml`, with its own skip check (below) |
 | `distribution-export-linux` | Linux | the same with `linux-gcc-dist` and `linux-gcc-dev`; no Visual C++ runtime ships, so the export check does not look for `vcruntime140.dll` |

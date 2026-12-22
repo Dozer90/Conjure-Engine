@@ -36,7 +36,7 @@ fixture, recorder-style null backends, `check_registry`, per-command protocol fi
 | D10 | **Benchmarks** are a separate executable `conjure_benchmarks` on an in-house harness (fixed warm-up + fixed measured iterations, min/p50/p95/p99, exact allocation count). Thresholds live in `tests/benchmarks/thresholds.json` with two machine classes: `desktop` (the real target; part of the definition of done, run locally) and `ci` (3x `desktop`; nightly gate on GitHub runners). Allocation gates are identical in both classes. | doctest is fixed; a second framework for ~15 scenarios is not worth a dependency. Fixed iterations are reproducible; time-budgeted loops are not. Two classes keep thresholds honest on 4-vCPU shared runners. |
 | D11 | **Golden-image tests** exist, are **off by default** (`CONJURE_TEST_GOLDEN_IMAGES=OFF`), run nightly only, render 640x360 RGBA8 through software rasterisers (D3D12 WARP on Windows = the gate; Vulkan lavapipe on Ubuntu, `continue-on-error` until stable). Per-backend references, lossless JPEG XL committed directly (no git LFS), tolerance 3/255 per channel, 0.5 % mismatching pixels, mean absolute error 1.0; SSAO and soft shadows 8/255 and 2 %. These limits accept a small, wholly wrong region: up to 0.5 % of the pixels may differ by 255 in every colour channel (mean absolute error 0.956), about 1,150 pixels or a 33x33 block at 640x360, so reviewing the reference images in PRs (6.2) is the guard against a small missing object; a self-test pins that verdict. | No GPU in CI is a fixed constraint; software rasterisers are the only way to run the real shaders there, and they differ from each other, hence per-backend references. The mismatch fraction absorbs the scattered edge pixels on which the rasterisers differ widely; tightening the limits waits for a calibration against the committed references (12). |
 | D12 | **Skipped means skipped**. An unmet precondition exits with code 77. CTest records the skip through `SKIP_RETURN_CODE 77`. `tools/ctest_check_skips.py` checks the report against the allowed labels and case tags for that job (7.3). The four pull-request build legs allow the label `golden` and the tags `[window]`, `[downloaded]` and `[audio_device]`. The two Linux legs also allow `[gpu]`. No job allows `[dotnet]` as a reason to skip. The nightly golden jobs allow no skips. Amended 2026-12-17 (#239; note added 2026-12-21): rewritten to name the labels and tags each job allows, as `ctest_check_skips.py` applies them (7.3), and the default test presets in place of a separate `downloaded` executable; the rule is unchanged. The `--self-test` check of the golden jobs moved to 7.3. | Silent passes are worse than failures (the reason before the rewrite, still in force). A Windows `[gpu]` skip can hide a missing WARP adapter. The default test presets exclude `downloaded` so a fresh clone can run without fetching test assets. |
-| D13 | **ASan/UBSan job builds with `CONJURE_WITH_SCRIPTING=OFF`**. Scripting is covered by the other PR jobs and the nightly hot-reload job. TSan is nightly, scripting off, on `core`, `ecs`, `scene`, `engine`, `audio`, `assets`, `renderer` and integration (amended 2026-12-11, code sweep F136). Amended 2026-12-10 (doc 19 binding): in U1 the TSan leg's filter gains `text` and `ui`, so the DYNAMIC font pool's jobs run under TSan (`19_ui_system.md` 12.1.8). As built (amended 2026-12-16), the leg also excludes the `ui_visual` label. | CoreCLR's own signal handling and heap are not sanitizer-clean; chasing its false positives costs more than it finds. Documented trade-off. |
+| D13 | **ASan/UBSan job builds with `CONJURE_WITH_SCRIPTING=OFF`**. Scripting is covered by the other PR jobs and the nightly hot-reload job. TSan is nightly, scripting off, on `core`, `ecs`, `scene`, `engine`, `audio`, `assets`, `renderer` and integration (amended 2026-12-11, code sweep F136). Amended 2026-12-10 (doc 19 binding): in U1 the TSan leg's filter gains `text` and `ui`, so the DYNAMIC font pool's jobs run under TSan (`19_ui_system.md` 12.1.8). As built (amended 2026-12-16), the leg also excludes the `ui_visual` label. Amended 2026-12-22 (#304, #336): the filter gains `physics`, ThreadSanitizer instruments every target of the build, third-party ones included (3.8), and two files hold its exceptions, `cmake/tsan_ignorelist.txt` for one Jolt function and `tests/tsan_suppressions.txt` for lavapipe's own races (7.3). | CoreCLR's own signal handling and heap are not sanitizer-clean; chasing its false positives costs more than it finds. Documented trade-off. |
 | D14 | **Editor is split** into `conjure_editor_core` (commands, undo stack, protocol codec, command server, headless session; no ImGui) + `conjure_editor_ui` (panels, viewport) + the thin `conjure_editor` executable. Protocol tests run in-process against `editor_core`; one process-level test runs the real `conjure_editor --headless --exec`. | In-process tests are fast and debuggable; the process-level test proves the real entry point. |
 | D15 | **CI** runs four build-and-test legs on pull requests. Windows runs `windows-msvc-debug` and `windows-msvc-dev` (including the export smoke test). Linux runs `linux-gcc-debug` and `linux-clang-sanitize` (ASan and UBSan). `style-and-headers` checks the source and documentation. Section 7.3 lists the nightly jobs. Amended 2026-12-17 (#239; note added 2026-12-21): the `macos-debug` leg was removed until a macOS runner exists, and the nightly list moved to 7.3. The rewrite also dropped from the reason the target of under 40 minutes per pull request (amended 2026-12-22). No decision withdrew it, so it stands, but it is not met: of the last 12 green runs on `main` (2026-12-22), 11 took 43 to 52 minutes and one 136. | Pull requests exercise MSVC, GCC and Clang. Nightly runs add TSan, GPU golden images, benchmarks, Distribution exports and additional build configurations. |
 | D16 | **The Distribution configuration runs the whole unit suite nightly** (code sweep F332): after its export round trip, `distribution-export` runs `ctest --preset <dist-preset> --output-junit junit_dist.xml` on the Distribution tree it has already built (the preset keeps the pull-request label filter; the `process` and `runtime` labels run in their own step before the export), then `tools/ctest_check_skips.py` with no label allowed and the tags `[window]`, `[audio_device]` and `[downloaded]` (the job fetches no downloaded assets), plus `[gpu]` on Linux. The step depends on the Distribution build alone, so the suite and the export round trip report independently, and the skip check runs whether the suite passed or failed (ctest writes the report in both cases), so a red night reports its unexpected skips in the same run. No pull-request leg builds Distribution. | Asserts and TRACE/DEBUG logging are compiled out in this configuration only, so code that leans on an assert's side effect, and a test that passes only with asserts, is caught nowhere else. The test executables are part of the build the job already does, so the cost is run time, and a red nightly gates no pull request. |
@@ -52,6 +52,7 @@ fixture, recorder-style null backends, `check_registry`, per-command protocol fi
 cmake/ConjureTesting.cmake      conjure_add_test_module() (moved from ConjureModule.cmake),
                                 conjure_add_test_executable(), conjure_header_check()
 cmake/ConjureSanitizers.cmake   CONJURE_ENABLE_TSAN and its compiler and linker flags
+cmake/tsan_ignorelist.txt       functions a Clang ThreadSanitizer build leaves uninstrumented (7.3)
 CMakePresets.json               configure, build and test presets, including linux-clang-tsan
 tests/support/include/conjure/testing/
                                 core lib:   doctest.h test_environment.h approx.h log_capture.h assert_capture.h
@@ -67,6 +68,7 @@ tests/support/engine/include/conjure/testing/
 tests/support/{src,tests}/      test_main.cpp, tracked_global_new.cpp, one .cpp per header; self-tests (sec. 11)
 tests/assets/                   assets module tests and read-only fixtures (see tests/assets/README.md)
                                 audio/ legacy/ prefabs/ scenes/ projects/{minimal,scripted,ui_hud}/
+tests/tsan_suppressions.txt     runtime ThreadSanitizer suppressions of the linux-clang-tsan test preset (7.3)
 tests/.downloaded/              downloaded fixtures, with the completion stamp at tests/.assets_ready
 tests/editor/data/              commands/ protocol_corpus/ kit_golden/ kit_layout/
 tests/ui/data/ui_golden/        game UI reference images
@@ -415,6 +417,18 @@ Options: `CONJURE_TEST_GOLDEN_IMAGES` (OFF; it registers the golden cases, the e
 `nightly-test` excludes only `benchmark|kit_visual|ui_visual` (`ui_visual` since U1, amended 2026-12-16). No test preset
 selects `golden`: the nightly golden jobs run `ctest --test-dir build/<preset> -L golden` (7.3).
 `third_party/CMakeLists.txt` includes `${doctest_SOURCE_DIR}/scripts/cmake/doctest.cmake`.
+
+ThreadSanitizer covers the whole build (amended 2026-12-22, #304, #305). `CONJURE_ENABLE_TSAN` sets
+`-fsanitize=thread -fno-omit-frame-pointer` and the link flag for the directory tree (`add_compile_options`,
+`add_link_options`) and not on `conjure::sanitizers`, so every target is instrumented, third-party ones included; ASan
+and UBSan stay on `conjure::sanitizers`. ThreadSanitizer decides which accesses are ordered from the synchronisation it
+watches. A library built without it hides its atomics and semaphores while its `memcpy` and pthread calls are still
+intercepted, and a Debug build can link its header-inline functions from instrumented objects, so it reported races that
+were not there: Jolt's job dependencies and temp allocator, and libjxl's group border hand-off. `ConjureSanitizers` must
+therefore be included before the first `add_subdirectory()`, or the targets of that directory would be left out;
+included later, it stops the configure with a fatal error that names the directory. With Clang the file also passes
+`cmake/tsan_ignorelist.txt` as `-fsanitize-ignorelist` (7.3). GCC refuses that option, so a GCC ThreadSanitizer build
+has no such list and reports what it covers.
 
 ---
 
@@ -1124,7 +1138,7 @@ superseded run for pull requests only.
 | Job | Purpose |
 |---|---|
 | `full-matrix-nightly` (Windows), `full-matrix-nightly-linux` | the four build legs of `ci.yml` (no macOS): `windows-msvc-debug` and `linux-gcc-debug` with their `*-nightly` test presets, `windows-msvc-dev` and `linux-clang-sanitize` (scripting off through `configure-args`) with the same filter through `ctest --test-dir ... -LE "benchmark|kit_visual|ui_visual"` (`ui_visual` since U1); the `slow` (scripting hot reload included), `process` and `downloaded` cases run, and only `[window]` and `[audio_device]` (plus `[gpu]` on Linux) may skip |
-| `linux-clang-tsan` | Linux; the `linux-clang-tsan` presets: `CONJURE_ENABLE_TSAN=ON`, scripting off, labels `core`, `ecs`, `scene`, `engine`, `audio`, `assets`, `renderer`, `integration` (with `text` and `ui` from U1, D13), excluding `benchmark`, `build` and, since U1, `ui_visual`; `TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1` with the compiler's `llvm-symbolizer` as `external_symbolizer_path`, no suppression files |
+| `linux-clang-tsan` | Linux; the `linux-clang-tsan` presets: `CONJURE_ENABLE_TSAN=ON`, scripting off, labels `core`, `ecs`, `scene`, `engine`, `audio`, `assets`, `renderer`, `integration` (with `text` and `ui` from U1, D13) and `physics` (amended 2026-12-22, #304), excluding `benchmark`, `build` and, since U1, `ui_visual`; `TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1` with the compiler's `llvm-symbolizer` as `external_symbolizer_path`, after the `suppressions=` entry for `tests/tsan_suppressions.txt` that the test preset puts in front of the caller's value; every target built with ThreadSanitizer, Jolt's lock tracking left out by `cmake/tsan_ignorelist.txt` (below; amended 2026-12-22, #304, #305, #336) |
 | `renderer-off-linux` | Linux builds and tests the modules available with rendering, physics, audio, the runtime and the editor disabled. |
 | `unity-build` | Windows builds `windows-msvc-dev` with `CONJURE_UNITY_BUILD` and `CONJURE_PRECOMPILED_HEADERS` enabled and runs the selected unit suites. |
 | `distribution-export` (Windows), `distribution-export-linux` | `windows-msvc-dist` + `windows-msvc-dev`, `linux-gcc-dist` + `linux-gcc-dev`: `runtime.distribution_symbols` and `runtime.distribution_paths` must be registered, then `ctest -L "process|runtime" --no-tests=error` on the Distribution tree; the Development editor exports a copy of `tests/assets/projects/scripted` with `--distribution`, the export must hold the notices, the three managed assemblies (and `vcruntime140.dll` on Windows), and the exported runtime runs 300 frames headless with scripting, must log its `ExportProbe` line and carries no editor symbols; the managed assemblies are checked for build paths; then the whole unit suite in Distribution (D16): `ctest --preset <dist-preset> --output-junit junit_dist.xml` and `ctest_check_skips.py` with `--allow-tag window`, `audio_device` and `downloaded` (plus `gpu` on Linux), the reports and `test_output` uploaded on failure |
@@ -1135,6 +1149,31 @@ superseded run for pull requests only.
 Nightly jobs set `CONJURE_TEST_ALLOWED_SKIPS` to the empty string. Only the tags each job explicitly allows
 can excuse a skip. Neither GPU golden job allows any tag. The `style-and-headers` job runs
 `python tools/ctest_check_skips.py --self-test` to check the tag policy in both workflows.
+
+ThreadSanitizer exceptions (amended 2026-12-22, #304, #336). An exception is allowed only for a race whose two accesses
+are both inside one third-party library, with the reason, the evidence and what it costs beside the entry; nothing of
+the engine's is ever listed, it is fixed instead. There are two files, and the narrower one is preferred.
+
+- `cmake/tsan_ignorelist.txt` names functions that a Clang build leaves uninstrumented (`-fsanitize-ignorelist`, 3.8):
+  the accesses a listed function makes itself go unrecorded, while what it calls and the locks it takes stay
+  instrumented. Its one entry is Jolt's `JPH::Mutex::try_lock()`: with Jolt's asserts on, a mutex remembers the thread
+  that holds it, and `try_lock()` reads that id in an assert before it takes the lock, a harmless race. It was the only
+  report of the `physics` label. A runtime suppression of the same function would be the wrong tool: it matches a frame
+  on either side of a race, so it would also hide the engine destroying an object whose Jolt mutex is still in use,
+  which the ignorelist leaves reported.
+- `tests/tsan_suppressions.txt` holds runtime suppressions, which the `linux-clang-tsan` test preset names in
+  `TSAN_OPTIONS`. Its two entries, `race:libvulkan_lvp.so` and `race:libLLVM.so`, cover Mesa's software Vulkan driver
+  racing with itself on threads it creates (its queue thread frees a per-scene fence while a rasteriser still holds its
+  mutex, and its rasterisers share shader-compiler memory in LLVM). The driver is a stripped system library, so the
+  entries can only name the two modules, and a module entry hides every race that has a frame of that module on either
+  side. Under the software driver ThreadSanitizer therefore no longer reports these faults of the engine's: a write to
+  memory that a driver thread is reading, such as a mapped buffer a frame in flight uses; two engine threads calling
+  into the driver at once where Vulkan leaves the synchronisation to the caller; an engine callback that the driver runs
+  on one of its threads racing with another engine thread; and, under the LLVM entry, a race on the tests' own allocator
+  (`tests/support/src/tracked_global_new.cpp`), which sits under every allocation LLVM makes. The validation layer does
+  not report the first of these, and a hardware driver has no ThreadSanitizer run. The fence race can also be reported
+  as "destroy of a locked mutex" or "unlock of an unlocked mutex"; those kinds are left unsuppressed, so a red nightly
+  with one of them and both stacks in `libvulkan_lvp.so` is that known race (#336), not a new one.
 
 ### 7.4 Definition of done for a module
 

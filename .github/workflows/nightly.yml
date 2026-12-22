@@ -253,8 +253,9 @@ jobs:
           if-no-files-found: ignore
 
   # ThreadSanitizer over the job-system users (08_testing.md D13): the preset filters to the labels core, ecs, scene,
-  # engine, integration, audio, assets, renderer, text and ui, excludes the benchmark, build and ui_visual labels
-  # and turns scripting off (CoreCLR is not sanitizer-clean), so the job needs no .NET SDK. Its downloaded cases
+  # engine, integration, audio, assets, renderer, physics, text and ui, excludes the benchmark, build and ui_visual
+  # labels, puts the suppressions of tests/tsan_suppressions.txt in front of this job's TSAN_OPTIONS (08_testing.md
+  # 7.3) and turns scripting off (CoreCLR is not sanitizer-clean), so the job needs no .NET SDK. Its downloaded cases
   # run, so it fetches the assets.
   linux-clang-tsan:
     name: linux-clang-tsan

@@ -1004,7 +1004,10 @@ to a 5.3.x tag with `USE_SSE4_1=ON USE_SSE4_2=ON USE_AVX=OFF USE_AVX2=OFF USE_LZ
 (baseline x64; Jolt's instruction-set defines must match the including translation units and are propagated on the
 interface target), `DOUBLE_PRECISION=OFF`, `OBJECT_LAYER_BITS=16`, `DEBUG_RENDERER_IN_DEBUG_AND_RELEASE=ON` (off in
 Distribution), `USE_ASSERTS` in Debug/Development, `CROSS_PLATFORM_DETERMINISTIC=${CONJURE_PHYSICS_CROSS_PLATFORM_DETERMINISTIC}`,
-`INTERPROCEDURAL_OPTIMIZATION=OFF`. `tests/sanitizers/tsan.supp` keeps its Jolt entries (`08_testing.md` 7.3).
+`INTERPROCEDURAL_OPTIMIZATION=OFF`. A ThreadSanitizer build instruments Jolt like every other target; its one exception,
+Jolt's debug-only lock tracking in `JPH::Mutex::try_lock()`, is in `cmake/tsan_ignorelist.txt`, and
+`tests/tsan_suppressions.txt` holds no Jolt entry (`08_testing.md` 3.8 and 7.3; amended 2026-12-22, #304: before, this
+named a `tests/sanitizers/tsan.supp` that does not exist).
 
 ---
 

@@ -31,7 +31,9 @@ The root `CMakeLists.txt` (CMake 3.28+) runs in this order:
    `USE_FOLDERS`, outputs in `${PROJECT_BINARY_DIR}/bin` (executables and shared libraries) and `lib`
    (static libraries). MSVC additionally gets `/MP /utf-8 /Zc:__cplusplus /Zc:preprocessor /EHsc /bigobj`.
 6. `include(ConjureWarnings)`, `include(ConjureModule)`, `include(ConjureSharedLibrary)`, `include(ConjureTesting)`,
-   `include(ConjureSanitizers)`.
+   `include(ConjureSanitizers)`. `ConjureSanitizers` has to come before the first `add_subdirectory()`: a
+   ThreadSanitizer build sets its flags for the whole directory tree, and the file stops the configure with a fatal
+   error when a directory was added before it ([Sanitizers](#6-sanitizers)).
 7. `add_subdirectory(third_party)`, then `engine`, then `conjure_finalise_engine()` (every engine library is declared by
    now), then `include(ConjureManaged)` and `managed` (when `CONJURE_BUILD_MANAGED AND CONJURE_WITH_SCRIPTING`),
    `editor`, `runtime`, `samples`, and `tests` (after `enable_testing()`), each behind its option. `samples` comes
@@ -292,13 +294,29 @@ doctest's `TEST_CASE` expands `__COUNTER__`; engine targets never see it.
 
 ## Sanitizers
 
-`cmake/ConjureSanitizers.cmake` defines `conjure::sanitizers`, linked privately by every target:
+`cmake/ConjureSanitizers.cmake` defines `conjure::sanitizers`, linked privately by every Conjure target, which carries
+AddressSanitizer and UndefinedBehaviorSanitizer. ThreadSanitizer is set for every target of the build instead:
 
 | Option | MSVC | GCC / Clang | Preset |
 |---|---|---|---|
 | `CONJURE_ENABLE_ASAN` | `/fsanitize=address` | `-fsanitize=address -fno-omit-frame-pointer` (compile and link) | `windows-msvc-asan`, `linux-clang-sanitize` |
 | `CONJURE_ENABLE_UBSAN` | ignored | `-fsanitize=undefined -fno-omit-frame-pointer` | `linux-clang-sanitize` |
-| `CONJURE_ENABLE_TSAN` | fatal error | `-fsanitize=thread -fno-omit-frame-pointer`; exclusive with ASan | `linux-clang-tsan` (nightly) |
+| `CONJURE_ENABLE_TSAN` | fatal error | `-fsanitize=thread -fno-omit-frame-pointer` for every target, third-party ones included; Clang also gets `-fsanitize-ignorelist=cmake/tsan_ignorelist.txt`; exclusive with ASan | `linux-clang-tsan` (nightly) |
+
+ThreadSanitizer decides which accesses are ordered from the synchronisation it watches, so it needs the whole program
+built with it. A library built without it hides its atomics and semaphores while its `memcpy` and pthread calls are
+still intercepted, and ThreadSanitizer then reports races that the library does order; it did so for Jolt's job system
+and for libjxl. `CONJURE_ENABLE_TSAN` therefore sets its flags with `add_compile_options` and `add_link_options` for the
+directory tree, not on `conjure::sanitizers`, and `include(ConjureSanitizers)` has to come before the first
+`add_subdirectory()`. Included later, it stops the configure with a fatal error that names the directory added without
+it.
+
+Two files hold ThreadSanitizer's exceptions. `cmake/tsan_ignorelist.txt` names functions a Clang build leaves
+uninstrumented; `ConjureSanitizers.cmake` passes it as `-fsanitize-ignorelist`, and Clang records it among every
+object's dependencies, so a change to it rebuilds them all. GCC refuses the option, so a GCC ThreadSanitizer build has
+no such list and reports what it covers. `tests/tsan_suppressions.txt` holds runtime suppressions; the
+`linux-clang-tsan` test preset names it in `TSAN_OPTIONS`, in front of the caller's value. What each entry covers and
+costs is in [Continuous Integration](continuous-integration.md#threadsanitizer-exceptions).
 
 Runtime options for the CI sanitizer leg are in [Continuous Integration](continuous-integration.md#4-sanitizer-options).
 
@@ -621,10 +639,11 @@ Test presets inherit `base-test`: output on failure, four parallel jobs, `noTest
 `exclude benchmark|golden|kit_visual|ui_visual|downloaded|slow|process`. The hidden `nightly-test` preset excludes only
 `benchmark|kit_visual|ui_visual` (used by `windows-msvc-debug-nightly`, `linux-gcc-debug-nightly` and
 `linux-clang-tsan`, which restricts itself to the labels
-`core|ecs|scene|engine|integration|audio|assets|renderer|text|ui` and excludes `benchmark|build|ui_visual`; a label
-filter is a regular expression, so `ui` also matches the labels `build` and `ui_visual`, which the exclusion leaves
-out). `kit_visual` is the widget kit's goldens and `ui_visual` the game UI's, which pull-request CI runs in a step of
-its own on its Windows legs ([Widget kit goldens](testing-and-benchmarks.md#widget-kit-goldens),
+`core|ecs|scene|engine|integration|audio|assets|renderer|physics|text|ui`, excludes `benchmark|build|ui_visual` and
+names `tests/tsan_suppressions.txt` in `TSAN_OPTIONS`; a label filter is a regular expression, so `ui` also matches the
+labels `build` and `ui_visual`, which the exclusion leaves out). `kit_visual` is the widget kit's goldens and
+`ui_visual` the game UI's, which pull-request CI runs in a step of its own on its Windows legs
+([Widget kit goldens](testing-and-benchmarks.md#widget-kit-goldens),
 [The game UI goldens](testing-and-benchmarks.md#the-game-ui-goldens)). Two workflow presets, `windows-msvc-debug` and
 `linux-gcc-debug`, chain configure, build and test for `cmake --workflow`.
 
