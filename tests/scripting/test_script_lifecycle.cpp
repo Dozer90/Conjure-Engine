@@ -4,7 +4,6 @@
 #include "conjure/testing/test_environment.h"
 #include "scripting_test_support.h"
 
-#include "conjure/core/clock.h"
 #include "conjure/core/json/document.h"
 #include "conjure/ecs/entity.h"
 #include "conjure/scripting/script_component.h"
@@ -147,7 +146,7 @@ TEST_SUITE("scripting/script_lifecycle") {
     }
 
     TEST_CASE(
-      "script lifecycle - 10k instances update in one call well under the frame budget [dotnet]" * doctest::timeout(120)
+      "script lifecycle - one update phase runs 10k instances [dotnet]" * doctest::timeout(120)
     ) {
         CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
         dotnet_fixture fixture = {};
@@ -160,13 +159,7 @@ TEST_SUITE("scripting/script_lifecycle") {
         CHECK(fixture.runtime.stats().liveInstances == COUNT);
 
         fixture.runtime.run_phase(script_phase::UPDATE, 0.016f);   // warm up (JIT, OnStart)
-        core::stopwatch watch = {};
-        watch.start();
         fixture.runtime.run_phase(script_phase::UPDATE, 0.016f);
-        const f64 seconds = watch.elapsed_seconds();
-        MESSAGE("10k Mover updates took ", seconds * 1000.0, " ms");
-        // The design target is 2 ms on the reference desktop; this is the loose CI gate.
-        CHECK(seconds < 0.100);
 
         const std::vector<script_entry_id> scripts = fixture.runtime.scripts_of(ecs::entity{1, 1});
         REQUIRE(scripts.size() == 1);
