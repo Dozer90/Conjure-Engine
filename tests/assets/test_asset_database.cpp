@@ -7,6 +7,7 @@
 #include "conjure/core/jobs/job_system.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <format>
 #include <memory>
@@ -1470,6 +1471,39 @@ TEST_SUITE("assets/asset_database") {
         probe.reset_counts();
         CHECK(probe.count(operation::WRITE_FILE, "") == 0);
         CHECK(probe.count(operation::RENAME, "") == 0);
+    }
+
+    TEST_CASE("probe_file_system - the reads of a file it opened are measured") {
+        core::vfs::memory_file_system inner = {};
+        probe_file_system probe(inner);
+        CONJURE_REQUIRE_OK(inner.write_file("out/content.cpak", bytes_of("0123456789")));
+        CONJURE_REQUIRE_OK(inner.write_file("out/other.bin", bytes_of("abc")));
+        CHECK(probe.largest_read("content.cpak") == 0);
+
+        core::result<std::unique_ptr<core::vfs::file>> opened = probe.open_read("out/content.cpak");
+        CONJURE_REQUIRE_OK(opened);
+        CHECK(opened.value()->size() == 10);
+        std::array<std::byte, 6> buffer = {};
+        core::result<usize> first = opened.value()->read_at(0, std::span<std::byte>(buffer).first(4));
+        CONJURE_REQUIRE_OK(first);
+        CHECK(first.value() == 4);
+        CHECK(text_of(std::span<const std::byte>(buffer).first(4)) == "0123");
+        // Asked for six, at the end of the file: what was asked for is what is measured.
+        core::result<usize> second = opened.value()->read_at(8, buffer);
+        CONJURE_REQUIRE_OK(second);
+        CHECK(second.value() == 2);
+
+        core::result<std::unique_ptr<core::vfs::file>> other = probe.open_read("out/other.bin");
+        CONJURE_REQUIRE_OK(other);
+        CONJURE_REQUIRE_OK(other.value()->read_at(0, std::span<std::byte>(buffer).first(3)));
+
+        CHECK(probe.largest_read("content.cpak") == 6);
+        CHECK(probe.bytes_read("content.cpak") == 10);
+        CHECK(probe.largest_read("other.bin") == 3);
+        CHECK(probe.bytes_read("out/") == 13);
+        probe.reset_counts();
+        CHECK(probe.largest_read("content.cpak") == 0);
+        CHECK(probe.bytes_read("out/") == 0);
     }
 
     TEST_CASE("probe_file_system - the chosen call fails before the inner file system and the next one succeeds") {

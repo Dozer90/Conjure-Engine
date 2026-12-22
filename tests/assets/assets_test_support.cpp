@@ -207,6 +207,34 @@ park_release::~park_release() {
 /*===========================================================================*/
 // probe_file_system
 
+/// <summary>
+/// A file of the inner file system that tells its probe what every read asked for.
+/// </summary>
+class probe_file_system::probed_file final : public core::vfs::file {
+    private:
+        probe_file_system *mProbe = nullptr;
+        std::unique_ptr<core::vfs::file> mInner = nullptr;
+        std::string mPath = {};
+
+    public:
+        probed_file(probe_file_system &probe, std::unique_ptr<core::vfs::file> inner, std::string path) :
+            mProbe(&probe),
+            mInner(std::move(inner)),
+            mPath(std::move(path)) {}
+
+        ~probed_file() override {}
+
+    public:
+        [[nodiscard]] core::result<usize> read_at(u64 offset, std::span<std::byte> out) override {
+            mProbe->note_read(mPath, out.size());
+            return mInner->read_at(offset, out);
+        }
+
+        [[nodiscard]] u64 size() const noexcept override {
+            return mInner->size();
+        }
+};
+
 probe_file_system::probe_file_system(core::vfs::file_system &inner) :
     mInner(&inner) {}
 
@@ -223,9 +251,32 @@ usize probe_file_system::count(operation kind, std::string_view pathPart) const 
     return matching;
 }
 
+usize probe_file_system::largest_read(std::string_view pathPart) const {
+    const std::lock_guard lock(mMutex);
+    usize largest = 0;
+    for (const file_read &read : mReads) {
+        if (read.path.find(pathPart) != std::string::npos) {
+            largest = std::max(largest, read.bytes);
+        }
+    }
+    return largest;
+}
+
+u64 probe_file_system::bytes_read(std::string_view pathPart) const {
+    const std::lock_guard lock(mMutex);
+    u64 total = 0;
+    for (const file_read &read : mReads) {
+        if (read.path.find(pathPart) != std::string::npos) {
+            total += read.bytes;
+        }
+    }
+    return total;
+}
+
 void probe_file_system::reset_counts() {
     const std::lock_guard lock(mMutex);
     mCalls.clear();
+    mReads.clear();
 }
 
 void probe_file_system::fail_call(operation kind, std::string_view pathPart, usize nth) {
@@ -294,7 +345,13 @@ core::result<void> probe_file_system::create_directories(std::string_view path) 
 
 core::result<std::unique_ptr<core::vfs::file>> probe_file_system::open_read(std::string_view path) {
     CONJURE_TRY(admit(operation::OPEN_READ, path));
-    return mInner->open_read(path);
+    core::result<std::unique_ptr<core::vfs::file>> opened = mInner->open_read(path);
+    if (!opened.has_value()) {
+        return opened;
+    }
+    std::unique_ptr<core::vfs::file> probed =
+      std::make_unique<probed_file>(*this, std::move(opened).value(), std::string(path));
+    return probed;
 }
 
 bool probe_file_system::is_read_only() const noexcept {
@@ -314,6 +371,11 @@ core::result<void> probe_file_system::admit(operation kind, std::string_view pat
         return core::status::success();
     }
     return core::error(core::error_code::IO_FAILURE, std::format("the probe file system refused '{}'", path));
+}
+
+void probe_file_system::note_read(std::string_view path, usize bytes) {
+    const std::lock_guard lock(mMutex);
+    mReads.push_back(file_read{.path = std::string(path), .bytes = bytes});
 }
 
 /*===========================================================================*/

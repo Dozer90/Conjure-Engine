@@ -340,7 +340,8 @@ namespace conjure::assets::testing {
     /// ones, so a case can state "this edit opened one cached file" or "the second write fails, as on a full
     /// disk" through the engine's own file system interface. Safe from any thread: import jobs call it from
     /// workers. The calls without an operation (stat, exists, enumerate, read_text_file, remove_all,
-    /// create_directories) are forwarded only.
+    /// create_directories) are forwarded only. A file it opens reports its reads back, so the probe must
+    /// outlive every file it handed out.
     /// </summary>
     class probe_file_system final : public core::vfs::file_system {
         public:
@@ -369,9 +370,17 @@ namespace conjure::assets::testing {
                 usize remaining = 0;   // matching calls until the one that fails; 0 when there is no rule
             };
 
+            struct file_read {
+                std::string path = {};
+                usize bytes = 0;   // what one read_at asked for
+            };
+
+            class probed_file;
+
             core::vfs::file_system *mInner = nullptr;
             mutable std::mutex mMutex = {};
             std::vector<call> mCalls = {};                              // guarded by mMutex
+            std::vector<file_read> mReads = {};                         // guarded by mMutex
             std::array<failure_rule, OPERATION_COUNT> mFailures = {};   // guarded by mMutex
 
         public:
@@ -385,6 +394,21 @@ namespace conjure::assets::testing {
             /// </summary>
             [[nodiscard]] usize count(operation kind, std::string_view pathPart) const;
 
+            /// <summary>
+            /// The most bytes one read_at asked for on a file opened through open_read() whose path contains
+            /// 'pathPart', since the last reset_counts(); 0 when nothing was read. "This file was read in
+            /// pieces" is a bound on it.
+            /// </summary>
+            [[nodiscard]] usize largest_read(std::string_view pathPart) const;
+
+            /// <summary>
+            /// The bytes all those reads asked for together.
+            /// </summary>
+            [[nodiscard]] u64 bytes_read(std::string_view pathPart) const;
+
+            /// <summary>
+            /// Forgets the counted calls and the measured reads.
+            /// </summary>
             void reset_counts();
 
             /// <summary>
@@ -426,6 +450,8 @@ namespace conjure::assets::testing {
             /// Records the call and answers with the error of the rule it sets off, if any.
             /// </summary>
             [[nodiscard]] core::result<void> admit(operation kind, std::string_view path);
+
+            void note_read(std::string_view path, usize bytes);
     };
 
     /// <summary>
