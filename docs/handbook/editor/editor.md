@@ -151,7 +151,9 @@ dot and the Save, Discard or Cancel question read it. Only a change to the scene
   completes, not when it is dispatched.
 - `history.undo` and `history.redo` set nothing themselves on success: each inverse or replay they dispatch goes
   through the same rule, so undoing a scene edit dirties the scene and undoing a file command does not. A step
-  that fails part-way sets it, because the commands applied before the failure changed the scene.
+  that fails part-way sets it, because the commands applied before the failure changed the scene. A step kept for
+  a retry sets nothing: a metadata-only `asset.restore` that failed first in its step and changed nothing
+  ([Undoing an importer change](editor/guides/ai-protocol.md#undoing-an-importer-change)).
 - Commands that are not undoable manage the flag themselves: `editor.batch` leaves it to its children,
   `scene.save` clears it, `scene.save_as` clears it through `editor_context::set_scene_path`, and `scene.new`,
   `scene.open` and `scene.close` clear it through `editor_context::set_scene_state`.

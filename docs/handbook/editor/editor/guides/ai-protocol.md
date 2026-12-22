@@ -114,7 +114,7 @@ line still parses.
 | `PARSE_ERROR`, `INVALID_REQUEST`, `MESSAGE_TOO_LARGE` | the line is not JSON, not a request, or too long; `id` is null, except that `INVALID_REQUEST` echoes an integer or string `id` the object carried. A line that is too long disconnects the client, and so do the first two when the line is the client's first |
 | `UNKNOWN_COMMAND` (`details.didYouMean`, empty for a name over 128 bytes; the message quotes at most 128 bytes of it), `INVALID_ARGS` (names `args.<path>`) | the request |
 | `ENTITY_NOT_FOUND`, `COMPONENT_NOT_FOUND`, `TYPE_NOT_FOUND`, `ASSET_NOT_FOUND` | a reference did not resolve; `ASSET_NOT_FOUND` is an asset reference (uuid or asset path) that names no asset in the database |
-| `PATH_NOT_FOUND` | a reflection path does not resolve, or a file or folder a command needs does not exist: the `asset.import` source, the `scene.open` file, the `project.open` directory or its `project.json`, the `editor.exec_file` file, a script, the `module.discover` directory, the `distributionDirectory` of a `project.export` that copies the runtime, or the editor's own `player/` folder when it lacks a file and no `distributionDirectory` is given, the source file of a registered asset (`asset.set`, `asset.delete`, `asset.reimport`, `prefab.apply`) |
+| `PATH_NOT_FOUND` | a reflection path does not resolve, or a file or folder a command needs does not exist: the `asset.import` source, the `scene.open` file, the `project.open` directory or its `project.json`, the `editor.exec_file` file, a script, the `module.discover` directory, the `distributionDirectory` of a `project.export` that copies the runtime, or the editor's own `player/` folder when it lacks a file and no `distributionDirectory` is given, the source file of a registered asset (`asset.set`, `asset.delete`, `asset.reimport`, `prefab.apply`, and `asset.restore` with `metaBase64` alone, the undo of an importer change) |
 | `PROJECT_NOT_OPEN`, `SCENE_NOT_OPEN`, `WRONG_PLAY_STATE` (`details.state`), `PROJECT_NOT_TRUSTED` (`details {path, state, prompt}`) | a precondition; the last one is `project.open` of a project nobody answered for on this machine: send `project.trust` first (`prompt` says whether the editor window asks its user as well) |
 | `NOT_AVAILABLE`, `IO_ERROR`, `COMPILE_FAILED` (`details.diagnostics`) | the environment: a null backend, a file, a build, or a request that waits for a project reopen (`project.export` after an `assets_root` or `modules` change). `IO_ERROR` is a file or folder that exists but cannot be read (a directory where a file is expected or a file where a folder is, a denied access, a scene file that does not load) or a write that failed, never a missing one (`script.reload` answers `PATH_NOT_FOUND` when no assembly was built yet and `IO_ERROR` when the runtime cannot load the one that exists) |
 | `BUSY`, `TIMEOUT`, `CANCELLED` | the asynchronous queue (also `BUSY`: a second `script.compile` while one runs, and `play.start` while a `project.open` waits for its restart) |
@@ -444,7 +444,7 @@ decides how many fixed steps that frame runs, rounded down: at a time scale of 0
 | Edit made while playing or paused | After `play.stop` |
 |---|---|
 | Scene edits: `entity.*`, `component.*`, `prefab.instantiate`, `prefab.revert`, `prefab.unpack`, `script.attach`, `scene.set_settings` | gone with the snapshot restore, and never recorded for undo, unless a pin keeps the value ([Keeping values from play](#keeping-values-from-play)) |
-| File edits, the commands flagged `on_disk`: `asset.import`, `asset.create_folder`, `asset.delete`, `asset.create_material`, `asset.set`, `asset.restore`, `prefab.apply`, `project.set_settings`, `script.create`, `script.write`, `script.delete`, `ui.create`, `ui.edit`, `ui.generate` | still on disk; all of them together are one undo entry, `File changes during play` |
+| File edits, the commands flagged `on_disk`: `asset.import`, `asset.reimport`, `asset.create_folder`, `asset.delete`, `asset.create_material`, `asset.set`, `asset.restore`, `prefab.apply`, `project.set_settings`, `script.create`, `script.write`, `script.delete`, `ui.create`, `ui.edit`, `ui.generate` | still on disk; all of them together are one undo entry, `File changes during play` |
 | `prefab.create`, `scene.save`, `scene.save_as` | refused with `WRONG_PLAY_STATE`: they would tie a file to scene state that the restore removes |
 
 `play.stop` answers `fileChanges`, the number of file edits in that entry, and pushes no entry when it is 0.
@@ -463,7 +463,7 @@ running game and undoing it after the session is the intended use:
 -> {"id":52,"cmd":"play.stop"}
 <- {"id":52,"ok":true,"result":{"state":"editing","frame":1310,"simulationFrame":240,"simulationTime":4.0,"fixedStepIndex":240,"fileChanges":1,"applied":0,"skipped":[],"undoLabel":""}}
 -> {"id":53,"cmd":"history.undo"}
-<- {"id":53,"ok":true,"result":{"applied":1,"labels":["File changes during play"],"canUndo":false,"canRedo":true,"revision":19}}
+<- {"id":53,"ok":true,"result":{"applied":1,"labels":["File changes during play"],"skipped":[],"canUndo":false,"canRedo":true,"revision":19}}
 ```
 
 ### Warnings
@@ -574,8 +574,10 @@ question was answered.
 ### Importing and editing assets
 
 `asset.import {source, destination?, importer?, overwrite?, options?}` copies a source from outside `assets://` into
-the project and imports it. A source already inside the project is imported where it is, and nothing is recorded
-for undo. The answer describes the asset and adds `copied` and `replaced`.
+the project and imports it. A source already inside the project is imported where it is: registering a file records
+nothing for undo, and on a file the project already has, a change to its `.meta` (an importer for a file that had none,
+another importer, or new `options`) is one undo step ([Undoing an importer change](#undoing-an-importer-change)). The
+answer describes the asset and adds `copied` and `replaced`.
 
 - A copy onto a file that is already there is refused with `INVALID_ARGS` ("'<path>' already exists: pass
   overwrite: true to replace it (undo puts it back)") before anything is read or written.
@@ -584,11 +586,18 @@ for undo. The answer describes the asset and adds `copied` and `replaced`.
   the undo puts its bytes back and keeps the `.meta` the import wrote. A copy onto nothing is undone by removing it.
 - An import that fails after the copy was written puts the destination back as it was: the old file and `.meta`, or
   no file at all.
+- An in-place import, or an `asset.reimport` with an `importer`, that fails puts the `.meta` back as it was, cooks the
+  asset again with it and answers the import's error.
 
 `asset.restore` over a file that was there puts the old file and `.meta` back when the import fails, and its undo
 writes that file back. Onto nothing, an import that fails leaves the written file and `.meta` with the asset marked
 failed, to import again once the cause is fixed, so an undone `asset.delete` never loses the asset. A restore onto
 nothing is undone by deleting the asset.
+
+`asset.restore` with `metaBase64` alone writes only the `.meta` of a registered asset and cooks its source as it is, as
+the undo of an importer change does. It takes the primary asset's path, and the `.meta` must carry the asset's uuid
+(`INVALID_ARGS` otherwise); without either payload it answers `INVALID_ARGS`. When it fails with the settings on disk
+still the previous ones, its error's `details` carry `unchanged: true`.
 
 After a successful cook, `asset.import`, `asset.reimport` and `asset.restore` ask for a reload of the asset and of each
 sub-asset whose cooked data changed, also when the asset's type stays the same. The command answers first: whatever has
@@ -597,17 +606,53 @@ a same-type reload that fails keeps the old version. A reload asked for while th
 version is remembered and read once that load ends, so after several quick edits the asset ends on the last one, or
 keeps the last version that loaded if that one fails to load. Instances of a prefab already in the scene keep their
 values: `prefab.revert` rebuilds one from the new prefab. The undo and redo of an `asset.import` that replaced a file,
-of `asset.set` and of `prefab.apply` refresh what is loaded the same way; `asset.reimport` and an import of a file
-already in the project record nothing for undo. A load that had failed is tried again too: after a successful cook, the
+of `asset.set`, of `prefab.apply` and of an importer change refresh what is loaded the same way. A load that had
+failed is tried again too: after a successful cook, the
 asset and each of its sub-assets that had failed to load are retried, also when the cooked data is unchanged (a missing
 or damaged cooked file rebuilt as it was).
 
 An `importer` that gives the asset another type, such as a `.glb` imported as `conjure.physics.collision_mesh_importer`
 instead of a model, keeps the uuid: a component field that expects the old type reads nothing from it, a script's
 `AssetRef<T>` of the old type reports a type mismatch, and anything that had the asset loaded, or asked for it, loads it
-again as the new type. To take back a switch made by `asset.reimport` or by an import of a file already in the project,
-import the asset again with its first importer; its settings start again from that importer's defaults. A switch made by
-an `overwrite: true` copy is undone with the copy.
+again as the new type. `history.undo` takes back a switch made by `asset.reimport` or by an import of a file already in
+the project, as the next paragraphs say. A switch made by an `overwrite: true` copy is undone with the copy.
+
+<a id="undoing-an-importer-change"></a>
+**Undoing an importer change.** The undo step of an in-place `asset.import` or of an `asset.reimport` with an
+`importer` holds the asset's `.meta` as it was before and after the change, and nothing of the source. `history.undo`
+and `history.redo` write those settings back (`asset.restore` with `metaBase64` alone) and cook the source as it is
+now, so a source exported again since keeps its new content. The importer and settings written are the saved ones:
+a change made to them outside the editor between the change and its undo is overwritten. Sub-asset ids follow the
+`.meta` as it is now: every sub-asset it lists keeps its current uuid, so the scenes and prefabs that refer to one, such
+as a mesh a later export added, still find it. A sub-asset that only the saved `.meta` lists comes back only when its
+uuid is not taken in the current one. Undoing the first importer given to a file leaves it with no importer again, and
+nothing is cooked.
+
+A change that leaves the `.meta` as it was records nothing: an `asset.reimport` without an `importer` still bumps the
+revision and sends `scene.changed`, but leaves a saved scene clean and adds no undo step. While playing, a change to the
+`.meta` is a file edit, kept in `File changes during play` ([Edits while playing](#edits-while-playing)).
+`asset.reimport` of a sub-asset cooks its primary, the source the two share, and answers the primary's error when that
+cook fails; an `importer` that switches a sub-asset is refused, since the sub-asset shares its primary's `.meta`.
+
+An undo or redo of such a step fails when the source is missing or cannot be opened (deleted, or held by another
+program), or when the source no longer imports with the settings being restored, which puts the `.meta` back. The step
+then answers that error, with `Undo again to skip '<label>' if it still fails.` (or Redo) added to the message, and its
+`details` carry `blockedLabel`, the step's label, and `willSkip: true`. It stays where it was: the `.meta`, the scene
+and the revision are untouched. Bring the source back, or close the other program, and undo again. If it fails again,
+with no change to the history in between, the step is skipped: the whole step leaves the history, a batch or a `File
+changes during play` entry with all its other changes, the Console logs a warning naming it, and the undo goes on to the
+step before it. The answer lists the labels of the steps skipped this way in `skipped`, also when it is `ok`: when no
+step is left after a skipped one, the answer is still `ok`, with `applied` 0 if nothing was undone.
+
+`history.undo {count?, countSkipped?}` and `history.redo` take the same arguments. `count` counts the steps undone, so
+a skipped step does not use one up and the undo goes on to the next. With `countSkipped: true`, a skipped step uses up
+one of `count` as well; the History panel sends it, so a click on a row stops at that row even when a step on the way
+was skipped.
+
+Only a step whose first command is that restore is kept to try again. A step that fails after some of its commands ran
+leaves the history and answers `INTERNAL`, and the scene is marked changed, since those commands changed it. Either
+way, when the same `history.undo` or `history.redo` had already undone, redone or skipped earlier steps, the error's
+`details` carry `applied` and `labels` for the steps it applied and `skipped` for the ones it skipped.
 
 `asset.set {asset, path, value}` sets one member of a JSON asset (`.cmat`, `.scene.json`, `.prefab.json`), imports
 the asset again and answers `{uuid, path, previous}`. The path is written as component paths are: dotted names, and

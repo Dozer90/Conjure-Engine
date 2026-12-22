@@ -291,7 +291,10 @@ children atomically (the rollback works while playing and when the batch is itse
 `resolve_completed` delivers finished asynchronous replies once per frame; `cancel_client` / `cancel_all` answer
 pending requests with `CANCELLED`; `set_async_timeout_seconds`, `set_max_pending_per_client` and `set_clock` tune
 the queue. `dispatch_inverses` / `dispatch_replays` apply an undo or redo step without recording, bumping the revision
-or emitting `scene.changed`: `history.undo` / `redo` do that once per step. `replaying()` is true meanwhile (and
+or emitting `scene.changed`: `history.undo` / `redo` do that once per step. Their `outUnchanged` is set when the step
+failed in its first command, a metadata-only `asset.restore` whose error carries `details.unchanged`, so nothing
+changed and `history.*` may keep the step for a retry ([Undoing an importer
+change](ai-protocol.md#undoing-an-importer-change)). `replaying()` is true meanwhile (and
 during a batch rollback), so a handler can accept a value an earlier state held that a client may not send, such as a
 legacy entity name. `run_step(request, entry)` runs one request like a batch child and appends its undo pair to an
 `undo_entry` the caller assembles, leaving the stack and any open transaction alone; `rollback_steps(entry, first)`
