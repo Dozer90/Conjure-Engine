@@ -920,11 +920,25 @@ Idempotent; called by the destructor if the owner forgot. Each step is guarded b
    every instance once `scene_manager::unload_leaves_nothing_alive` says nothing survives, so `OnDestroy` sees live
    entities, R29, `13_scene.md` 3.11), destroys every entity and flushes commands so component destructors
    release physics bodies, audio sources and GPU handles while their owners are alive, then `asset_manager.collect()`.
-3. Layers `on_detach` in reverse; pending pushes discarded.
+3. Layers `on_detach` in reverse; pending pushes discarded. Then the main-thread tasks nobody ran are dropped, the
+   application's own queue and core's process-wide one, each task destroyed without running, and
+   `asset_manager.collect()` runs again: a layer or a dropped task may have held the last handle to an asset of a
+   module's type, which must be freed before that module unloads in step 4 (amended 2026-12-22, code sweep F582).
 4. Subsystems `shutdown` in reverse of startup (16 .. 6): user subsystems, modules unload, scripting (unload ALC),
    `ui_subsystem` (U1), renderer, physics, audio, scene, ecs, assets (watcher stopped first), rhi (final garbage
-   collection), platform.
-5. vfs unmount, `frame_memory` destroyed, `jobs.stop()`, log flush. State `STOPPED`.
+   collection), platform. While they stop, the application listens for `modules::module_unloading_event`, which comes
+   after a module's `onDeactivating` and before its binary closes, and drops the queued main-thread tasks each time: a
+   task a subsystem posts as it stops, or a module as it deactivates, is destroyed while the module its code or data may
+   come from is still loaded (amended 2026-12-22, code sweep F582).
+5. vfs unmount, `frame_memory` destroyed, `jobs.stop()`, the queued main-thread tasks dropped once more (what the last
+   subsystems and jobs posted; no thread the application started is left to post), log flush. State `STOPPED`.
+
+A failed start drops the tasks too (amended 2026-12-22, code sweep F582). The failed step's own clean-up runs with the
+same listener, because the modules step's clean-up unloads the modules that did load; `initialise()` then detaches the
+layers, drops the tasks before its collect, and stops the started subsystems and the core as above. Each drop goes on
+until both queues are empty, since what a dropped task holds may post again from its destructor. A posted task is
+therefore not sure to run, and what it holds must be safe to destroy unrun. A session that goes on while a module
+unloads (a hot reload, the plugins the editor reloads as a project opens) keeps its tasks (#354).
 
 ### 3.6 Export pipeline (`conjure/engine/export.h`, `engine/src/engine/export_pipeline.cpp`; R21)
 
@@ -1210,6 +1224,7 @@ Rules enforced or documented by the engine:
 | Audio device failure | fall back to `null`, `WARN`; Development builds also show it in the debug overlay |
 | Startup scene missing | fatal in runtime, `WARN` + empty world in editor |
 | `post_to_main_thread` during drain | task deferred to the next frame (no re-entrancy) |
+| Main-thread task still queued at shutdown or in a failed start | destroyed without running, from both queues, while the modules are still loaded (3.5; amended 2026-12-22, code sweep F582) |
 
 ---
 

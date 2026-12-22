@@ -732,6 +732,11 @@ struct module_unloaded_event { module_id id = {}; core::string_id name = {}; };
 struct module_load_failed_event { module_id id = {}; core::error error = {}; };
 ```
 
+`module_unloading_event` is published after the module's `onDeactivating` and before its binary closes. While the engine
+stops (`application::shutdown()`, and the clean-up of a failed start), the application listens for it and drops the
+queued main-thread tasks there, so what a task of that module holds is destroyed while its code is still loaded
+(`06_engine_loop.md` 3.5; amended 2026-12-22, code sweep F582). A reload in a running session keeps its tasks (#354).
+
 `core::dynamic_library` (`CONJURE_API`, move-only RAII over `LoadLibraryExW` / `dlopen`, `void *mHandle`,
 `std::filesystem::path mPath`): `[[nodiscard]] core::result<void> open(const std::filesystem::path &path)`
 (`RTLD_NOW | RTLD_LOCAL`), `void close() noexcept` (idempotent), `[[nodiscard]] bool is_open() const noexcept`,

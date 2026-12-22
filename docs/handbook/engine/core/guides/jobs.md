@@ -75,6 +75,7 @@ its own so it is complete on its own.
 | Split a numeric range `[0, count)` across threads | `parallel_for_range(system, count, grain, body)` or `job_system::parallel_for` |
 | Run a batch of jobs and wait for all of them at once | `schedule(std::span<const std::function<void()>>)` |
 | Do something that must happen on the main thread (window, GPU, editor state) from a job | `post_to_main_thread(task)` (`conjure/core/jobs/main_thread.h`) |
+| Drop what is still queued for the main thread when your own loop ends (a tool, a test) | `clear_main_thread_queue()`: destroys the tasks without running them and returns how many |
 | Check whether you are on the main thread or a worker | `is_main_thread()`, `job_system::thread_index()` |
 | Give each thread of a parallel loop its own scratch buffer | `job_system::parallel_for_slots` sized by `parallel_slot_count` |
 | Run a long-lived blocking loop (file watcher, pipe reader, audio streaming) or work that blocks for seconds (a child process, a network call) | `dedicated_thread` (`conjure/core/jobs/dedicated_thread.h`) |
@@ -98,7 +99,7 @@ Types, fields, and state are described in the reference sections below.
 | A few independent tasks whose results you need this frame | `schedule()` + `wait()` | Fire and collect; `wait` executes queued jobs meanwhile. |
 | Work that may finish any time (streaming, compression) | `schedule()` + `is_complete()` polled later | Never block the frame on it. |
 | Long work that must never stall a frame (a level load, a pass over every file on disk) | `schedule(job, job_priority::LOW)` | Workers take it once nothing more urgent is queued, and a frame waiting for its own jobs never runs it ([What a wait helps with](#what-a-wait-helps-with)). |
-| A result that must be applied on the main thread | `post_to_main_thread()` from the job | The engine drains the queue once per frame, before the first update phase. |
+| A result that must be applied on the main thread | `post_to_main_thread()` from the job | The engine drains the queue once per frame, before the first update phase; a task still queued when it shuts down is dropped, not run. |
 | A loop that blocks in an OS call or sleeps | `dedicated_thread` | Blocking a worker would starve the pool. |
 | Work that blocks for seconds (a child process such as a build, a network call) | `dedicated_thread` | On a worker it would hold that worker for its whole length; on a thread of its own it holds nobody up. |
 | Many tiny tasks | `schedule(span)` batch, or `parallel_for` | One handle for all; per-job scheduling overhead dominates sub-microsecond work. |
@@ -336,6 +337,13 @@ so far, in order, and returns how many ran. Tasks posted during a drain run on t
 queue once per frame, before the first update phase; if you build your own loop (a tool, a test), call it yourself.
 `main_thread_queue_size()` reports what is waiting.
 
+`clear_main_thread_queue()` drops the queued tasks without running them and returns how many; like the drain, it is for
+the main thread only. The engine calls it as it shuts down, first while the modules a task may come from are still
+loaded, so a task one session left never runs in the next session the process starts, such as the project the editor
+opens next. A posted task is therefore not sure to run: what it captures must be safe to destroy without the task having
+run. The tasks are destroyed outside the queue's lock, so what a task holds may post from its destructor; a task posted
+that way is dropped too, and the call returns once it finds the queue empty.
+
 `is_main_thread()` is true on the designated main thread: the first thread that called `set_main_thread()` or
 constructed a `job_system` (the engine does this at startup), or, when neither has happened yet, the first thread
 to ask. `main_thread_id()` returns its id without claiming anything; `reset_main_thread()` forgets the designation
@@ -343,7 +351,8 @@ to ask. `main_thread_id()` returns its id without claiming anything; `reset_main
 
 > [!IMPORTANT]
 > `drain_main_thread_queue()` called off the designated main thread asserts, runs nothing and leaves the tasks queued.
-> In a standalone tool, call `set_main_thread()` once at startup before draining.
+> `clear_main_thread_queue()` there likewise asserts, drops nothing and returns 0. In a standalone tool, call
+> `set_main_thread()` once at startup before draining.
 
 > [!TIP]
 > For a *message* rather than a *task* ("asset X finished loading"), prefer `event_bus::enqueue` so the main thread
@@ -399,8 +408,8 @@ Safe from any thread, including inside jobs: `schedule`, `wait`, `wait_until`, `
 and `memory::counters` / `frame_allocator::allocate`.
 
 Main thread only: `event::emit`, `event::subscribe`, `event_bus::publish` / `subscribe` / `dispatch_queued`,
-`drain_main_thread_queue`, window, input and GPU calls, and anything a module documents as main-thread. Not
-synchronised at all (one thread at a time, your choice which): `arena`, `pool_allocator`, `stopwatch`,
+`drain_main_thread_queue`, `clear_main_thread_queue`, window, input and GPU calls, and anything a module documents as
+main-thread. Not synchronised at all (one thread at a time, your choice which): `arena`, `pool_allocator`, `stopwatch`,
 `manual_clock`, containers.
 <!-- doc-content:body:end -->
 
@@ -430,7 +439,7 @@ synchronised at all (one thread at a time, your choice which): `arena`, `pool_al
 | `parallel_for_range(system, count, grain, body)` | Any callable `body(begin, end)` |
 | `parallel_for_each(system, span, [grain,] body)` | Any callable `body(element)` |
 | `bool is_main_thread()`, `void set_main_thread()`, `void reset_main_thread()`, `std::thread::id main_thread_id()` | Main-thread identity |
-| `void post_to_main_thread(std::function<void()>)`, `usize drain_main_thread_queue()`, `usize main_thread_queue_size()` | Main-thread queue |
+| `void post_to_main_thread(std::function<void()>)`, `usize drain_main_thread_queue()`, `usize clear_main_thread_queue()`, `usize main_thread_queue_size()` | Main-thread queue |
 | `dedicated_thread(std::string name, std::function<void(std::stop_token)> body)` | Start a named thread |
 | `void request_stop()`, `bool stop_requested() const`, `bool joinable() const`, `void join()` | Control |
 | `const std::string &name() const`, `std::thread::id get_id() const` | Identity |

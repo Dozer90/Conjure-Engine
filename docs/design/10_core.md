@@ -291,6 +291,7 @@ namespace conjure::core::jobs {
     void set_main_thread() noexcept;                    // called by the engine at startup; tests call it in test_main
     void post_to_main_thread(std::function<void()> task); // thread-safe queue
     usize drain_main_thread_queue();                    // main thread only; runs every queued task once (tasks posted during drain run next drain); returns count
+    usize clear_main_thread_queue();                    // main thread only; drops every queued task unrun, destroyed outside the lock (a task posted meanwhile goes too); returns count; the engine calls it at shutdown (code sweep F582)
     class dedicated_thread { public: dedicated_thread(std::string name, std::function<void(std::stop_token)> body); ~dedicated_thread(); /* request_stop + join */ void request_stop() noexcept; bool joinable() const noexcept; };
 }
 ```
