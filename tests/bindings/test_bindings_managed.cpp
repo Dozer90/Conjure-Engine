@@ -13,12 +13,14 @@
 #include "conjure/audio/components.h"
 #include "conjure/bindings/bindings_subsystem.h"
 #include "conjure/bindings/call_counters.h"
+#include "conjure/core/hash.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/reflect/type_info.h"
 #include "conjure/core/reflect/type_registry.h"
 #include "conjure/core/string_id.h"
+#include "conjure/core/uuid.h"
 #include "conjure/ecs/system_phase.h"
 #include "conjure/engine/application.h"
 #include "conjure/scene/components.h"
@@ -74,6 +76,7 @@ namespace {
     constexpr std::string_view EXCEPTION_PROBE = "Conjure.TestScripts.BindingExceptionProbe";
     constexpr std::string_view PREDICATE_PROBE = "Conjure.TestScripts.BindingPredicateProbe";
     constexpr std::string_view ASSET_PROBE = "Conjure.TestScripts.BindingAssetRefProbe";
+    constexpr std::string_view HELPER_PROBE = "Conjure.TestScripts.BindingHelperProbe";
     constexpr std::string_view MIRROR_PROBE = "Conjure.TestScripts.BindingMirrorProbe";
     constexpr std::string_view BIND_PROBE = "Conjure.TestScripts.BindingAssetBindProbe";
     constexpr std::string_view MODULES_PROBE = "Conjure.TestScripts.BindingModulesProbe";
@@ -553,6 +556,39 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(fixture.field_i64(probe, "Released") == 1);
         CHECK_FALSE(bindings->residency().holds(fixture.clip));
         CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE(
+      "bindings_managed - AssetId.TryParse accepts UUIDs and clears bad input [dotnet]" * doctest::timeout(120)
+    ) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_fixture fixture = {};
+        const auto probe = fixture.attach(fixture.create("probe"), HELPER_PROBE);
+        constexpr core::uuid EXPECTED(0x0123456789abcdefull, 0xba9876543210fedcull);
+        CHECK(fixture.field_string(probe, "Canonical") == EXPECTED.to_string());
+        CHECK(static_cast<u64>(fixture.field_i64(probe, "High")) == EXPECTED.high());
+        CHECK(static_cast<u64>(fixture.field_i64(probe, "Low")) == EXPECTED.low());
+        CHECK(fixture.field_string(probe, "Upper") == EXPECTED.to_string());
+        CHECK(fixture.field_string(probe, "Compact") == EXPECTED.to_string());
+        CHECK(fixture.field_i64(probe, "Refusals") == 5);
+    }
+
+    TEST_CASE("bindings_managed - NameHash hashes UTF-8 bytes like native [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_fixture fixture = {};
+        const auto probe = fixture.attach(fixture.create("probe"), HELPER_PROBE);
+        const std::string text = "Caf\xc3\xa9\xe9\xa2\xa8\xf0\x9f\x8e\xae";
+        CHECK(fixture.field_string(probe, "ShortHash") == std::format("{:016x}", core::hash::fnv1a64(text)));
+        const std::string longer = std::string(250, 'x') + text;
+        CHECK(fixture.field_string(probe, "LongHash") == std::format("{:016x}", core::hash::fnv1a64(longer)));
+    }
+
+    TEST_CASE("bindings_managed - JsonText preserves escaped tooltip text [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_fixture fixture = {};
+        const auto &info = CONJURE_REQUIRE_NOT_NULL(fixture.runtime().classes().find(HELPER_PROBE));
+        const auto &field = CONJURE_REQUIRE_NOT_NULL(info.find_field("Canonical"));
+        CHECK(field.meta.root()["tooltip"].as_string() == "Use \"A\\B\"\nnext\x01");
     }
 
     TEST_CASE("bindings_managed - every mirror resolves to a non-zero id [dotnet]" * doctest::timeout(120)) {

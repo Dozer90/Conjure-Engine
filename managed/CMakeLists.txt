@@ -162,6 +162,16 @@ add_test(NAME conjure_managed_sources_match.bootstrap
         -P "${CONJURE_MANAGED_CMAKE_FILE}"
 )
 set_tests_properties(conjure_managed_sources_match.bootstrap PROPERTIES LABELS "managed" TIMEOUT 60)
+# Only an explicitly scoped column is protected from return. Dispose does not bound an ordinary native span.
+add_test(NAME managed.scoped_query_span_cannot_return
+    COMMAND "${CMAKE_COMMAND}"
+        "-DDOTNET=${CONJURE_DOTNET_EXECUTABLE}"
+        "-DSDK=${CONJURE_MANAGED_OUTPUT_ROOT}"
+        "-DTEMPLATE=${CMAKE_CURRENT_SOURCE_DIR}/Conjure.Templates/Game/Game.csproj"
+        "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/scoped_span/$<CONFIG>"
+        -P "${PROJECT_SOURCE_DIR}/tests/bindings/check_scoped_span.cmake"
+)
+set_tests_properties(managed.scoped_query_span_cannot_return PROPERTIES LABELS "managed;bindings;dotnet" TIMEOUT 120)
 # The SDK's XML documentation ships beside Conjure.Managed.dll and Conjure.Ui.dll (game projects reference all of
 # them); hashing a missing file fails the entry.
 add_test(NAME conjure_managed_xml_docs.sdk

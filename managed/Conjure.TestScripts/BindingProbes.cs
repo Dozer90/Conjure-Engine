@@ -296,6 +296,50 @@ public sealed class BindingAssetRefProbe : ScriptBehaviour
 }
 
 /// <summary>
+/// Exercises the script helpers whose text or hashes cross the native boundary.
+/// </summary>
+public sealed class BindingHelperProbe : ScriptBehaviour
+{
+    [Tooltip("Use \"A\\B\"\nnext\u0001")]
+    public string Canonical = "";
+    public long High;
+    public long Low;
+    public string Upper = "";
+    public string Compact = "";
+    public int Refusals;
+    public string ShortHash = "";
+    public string LongHash = "";
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        const string Id = "01234567-89ab-cdef-ba98-76543210fedc";
+        string compact = Id.Replace("-", "");
+        if (AssetId.TryParse(Id, out AssetId parsed))
+        {
+            Canonical = parsed.ToString();
+            High = unchecked((long)parsed.High);
+            Low = unchecked((long)parsed.Low);
+        }
+        Upper = Parse(Id.ToUpperInvariant());
+        Compact = Parse(compact);
+        Refusals = 0;
+        foreach (string? invalid in new string?[] { null, "", compact[1..], compact + "0", "z" + compact[1..] })
+        {
+            if (!AssetId.TryParse(invalid, out AssetId result) && result.IsNull)
+            {
+                ++Refusals;
+            }
+        }
+
+        const string Text = "Café風🎮";
+        ShortHash = NameHash.Fnv1a64(Text).ToString("x16", CultureInfo.InvariantCulture);
+        LongHash = NameHash.Fnv1a64(new string('x', 250) + Text).ToString("x16", CultureInfo.InvariantCulture);
+    }
+
+    private static string Parse(string text) => AssetId.TryParse(text, out AssetId id) ? id.ToString() : "";
+}
+
+/// <summary>
 /// Resolves every [NativeComponent] mirror against the native registry (layout hash included), reads the
 /// entity's LocalTransform, adds a RigidBodyData and round-trips a Sprite: AddComponent writes the bytes the native
 /// test reads, GetComponent reads them back (SpriteRead lists what it saw).
