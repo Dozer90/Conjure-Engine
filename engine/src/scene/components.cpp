@@ -1,5 +1,6 @@
 #include "conjure/scene/components.h"
 
+#include <cmath>
 #include <utility>
 
 using namespace conjure;
@@ -20,6 +21,28 @@ namespace {
 /*===========================================================================*/
 /*===========================================================================*/
 // local_transform
+
+std::optional<math::quat> conjure::scene::storable_rotation(const math::quat &value) noexcept {
+    // Even a finite f32 component can overflow when squared in f32.
+    const f64 x = static_cast<f64>(value.x);
+    const f64 y = static_cast<f64>(value.y);
+    const f64 z = static_cast<f64>(value.z);
+    const f64 w = static_cast<f64>(value.w);
+    const f64 squared = x * x + y * y + z * z + w * w;
+    if (!std::isfinite(squared) || squared <= 1.0e-12) {
+        return std::nullopt;
+    }
+    if (std::abs(squared - 1.0) <= static_cast<f64>(ROTATION_UNIT_TOLERANCE)) {
+        return value;
+    }
+    const f64 inverse = 1.0 / std::sqrt(squared);
+    return math::quat(
+      static_cast<f32>(w * inverse),
+      static_cast<f32>(x * inverse),
+      static_cast<f32>(y * inverse),
+      static_cast<f32>(z * inverse)
+    );
+}
 
 math::transform local_transform::to_transform() const noexcept {
     math::transform result = {};

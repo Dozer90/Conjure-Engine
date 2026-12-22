@@ -68,6 +68,7 @@ struct prefab_asset;
 | <a id="variable-detail::DEPTH_TAG_NAME_LENGTH"></a><code>detail::DEPTH_TAG_NAME_LENGTH</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-usize">usize</a></code> | <code class="signature">DEPTH_<wbr>TAG_<wbr>PREFIX.size() + <span class="mi">2</span></code> |  |
 | <a id="variable-detail::DEPTH_TAG_PREFIX"></a><code>detail::DEPTH_TAG_PREFIX</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.scene.depth_"</span></code> |  |
 | <a id="variable-MAX_HIERARCHY_DEPTH"></a><code>MAX_HIERARCHY_DEPTH</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">32</span></code> | Depth 0 is a root; <code><a href="components/children.html">children</a></code> carry <code><a href="components/depth-tag.html">depth_tag</a>&lt;1&gt;</code> .. <code><a href="components/depth-tag.html">depth_tag</a>&lt;31&gt;</code>. |
+| <a id="variable-ROTATION_UNIT_TOLERANCE"></a><code>ROTATION_UNIT_TOLERANCE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">2.0</span>e-<span class="mi">3</span>f</code> | Tolerance on a rotation&#x27;s squared length for keeping its components exactly as supplied. |
 | <a id="variable-SCENE_FORMAT_VERSION"></a><code>SCENE_FORMAT_VERSION</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">1</span></code> | Version written into every scene and prefab file; a newer version is <code>UNSUPPORTED_VERSION</code>. |
 
 ## Macros
@@ -99,6 +100,13 @@ CONJURE_REFLECT_STRUCT(conjure::scene::parent, "conjure.scene.parent", CONJURE_F
 <div class="function-declaration" id="function-detail-make-depth-tag-name-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">constexpr</span> std::array&lt;<span class="k">char</span>, DEPTH_TAG_NAME_LENGTH&gt; make_depth_tag_name(<a href="../core/types.html#symbol-u8">u8</a> depth) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Builds &quot;<code>conjure.scene.depth_DD</code>&quot; at compile time.</p>
+
+#### `storable_rotation` {#function-storable-rotation}
+
+<div class="function-declaration" id="function-storable-rotation-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::optional&lt;<a href="../core/math/glm-types.html#symbol-quat">math::quat</a>&gt; storable_rotation(
+    <span class="k">const</span> <a href="../core/math/glm-types.html#symbol-quat">math::quat</a> &amp;value) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Preserves a rotation within <code>ROTATION_UNIT_TOLERANCE</code> and normalises other finite rotations. Returns nothing if any component is non-finite or the length is at most 1e-6.</p>
 
 <!-- doc-content:notes:start -->
 

@@ -17,7 +17,9 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace conjure::scene {
 
@@ -42,6 +44,67 @@ namespace {
         CONJURE_TRY(detail::check_layers(archive, source.ids(), entities));
         document.archive = std::make_shared<const ecs::entity_archive>(std::move(archive));
         return document;
+    }
+
+    // Most archives need only the scan. Clone the append-only archive only if an entry needs repair,
+    // keeping finite non-unit rotations exactly as authored.
+    void repair_rotations(
+      ecs::entity_archive &archive,
+      const scene_component_ids &ids,
+      std::string_view kind,
+      std::string_view documentName
+    ) {
+        if (!ids.localTransform.is_valid()) {
+            return;
+        }
+        constexpr usize WARNING_LIMIT = 10;
+        std::vector<u32> invalid = {};
+        for (u32 index = 0; index < archive.entity_count(); ++index) {
+            const auto local = detail::read_component<local_transform>(archive, index, ids.localTransform);
+            if (!local.has_value() || storable_rotation(local->rotation).has_value()) {
+                continue;
+            }
+            invalid.push_back(index);
+            if (invalid.size() <= WARNING_LIMIT) {
+                const auto label = detail::read_component<name>(archive, index, ids.name);
+                const auto id = detail::entry_guid(archive, index, ids);
+                const math::quat &rotation = local->rotation;
+                CONJURE_LOG_WARN(
+                  LOG_SCENE,
+                  "{} '{}': '{}' ({}) has an invalid rotation ({}, {}, {}, {}). "
+                  "It opens unrotated. Save to keep the fix.",
+                  kind,
+                  documentName,
+                  label.has_value() ? label->value.to_string() : "<unnamed>",
+                  id.has_value() ? id->to_string() : "<no guid>",
+                  rotation.x,
+                  rotation.y,
+                  rotation.z,
+                  rotation.w
+                );
+            }
+        }
+        if (invalid.empty()) {
+            return;
+        }
+        if (invalid.size() > WARNING_LIMIT) {
+            CONJURE_LOG_WARN(
+              LOG_SCENE,
+              "{} '{}': {} more objects with invalid rotations open unrotated. Save to keep the fixes.",
+              kind,
+              documentName,
+              invalid.size() - WARNING_LIMIT
+            );
+        }
+        usize next = 0;
+        archive = detail::clone_archive(archive, [&](u32 index, ecs::archive_entry &entry) {
+            if (next < invalid.size() && invalid[next] == index) {
+                local_transform fixed = *detail::read_component<local_transform>(archive, index, ids.localTransform);
+                fixed.rotation = math::quat(1.0f, 0.0f, 0.0f, 0.0f);
+                detail::set_entry_component(entry, ids.localTransform, fixed);
+                ++next;
+            }
+        });
     }
 
     void write_roots(const std::vector<core::uuid> &roots, core::json::writer &out) {
@@ -194,6 +257,7 @@ core::result<scene_document> scene_serializer::parse_document(
       ecs::entity_archive parsed,
       ecs::read_archive_json(migrated.has_value() ? migrated->root() : archive, registry)
     );
+    repair_rotations(parsed, scene_component_ids::resolve(registry), "scene", document.name);
     const u32 unknown = detail::count_unresolved(parsed);
     if (unknown > 0) {
         CONJURE_LOG_WARN(LOG_SCENE, "scene '{}' preserves {} unknown component(s)", document.name, unknown);
@@ -225,6 +289,7 @@ core::result<prefab_document> scene_serializer::parse_prefab(
     // Entry guids are the identities prefab_link points at: two entries sharing one would make diff and
     // apply match the wrong entity.
     CONJURE_TRY(detail::check_unique_guids(parsed, ids));
+    repair_rotations(parsed, ids, "prefab", document.name);
     const u32 unknown = detail::count_unresolved(parsed);
     if (unknown > 0) {
         CONJURE_LOG_WARN(LOG_SCENE, "prefab '{}' preserves {} unknown component(s)", document.name, unknown);

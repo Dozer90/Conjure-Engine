@@ -20,6 +20,7 @@
 #include <format>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace conjure;
@@ -65,6 +66,41 @@ namespace {
     void remap_hooked_reference(void *component, const ecs::entity_remap &map) {
         auto *value = static_cast<hooked_reference *>(component);
         value->target = map.remap(value->target);
+    }
+
+    [[nodiscard]] std::string rotation_document(std::string_view rotation, bool prefab = false, u32 count = 1) {
+        std::string roots = {};
+        std::string entries = {};
+        for (u32 index = 1; index <= count; ++index) {
+            if (index > 1) {
+                roots += ",";
+                entries += ",";
+            }
+            const std::string id = test_uuid(index).to_string();
+            roots += "\"" + id + "\"";
+            entries += "{\"components\":{\"conjure.scene.guid\":{\"value\":\"" + id
+              + "\"},\"conjure.scene.name\":{\"value\":\"Wheel-" + std::to_string(index)
+              + "\"},\"conjure.scene.local_transform\":{\"position\":[1,2,3],\"rotation\":"
+              + std::string(rotation) + ",\"scale\":[4,5,6]}}}";
+        }
+        const std::string header = prefab ? "\"format\":\"conjure.prefab\""
+          : "\"format\":\"conjure.scene\",\"roots\":[" + roots + "]";
+        return "{" + header + ",\"version\":1,\"name\":\"Cart\",\"archive\":{\"entities\":[" + entries + "]}}";
+    }
+
+    void check_wheel(const scene_fixture &fixture, ecs::entity entity, f32 w = 1.0f) {
+        const auto &local = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<scene::local_transform>(entity));
+        CHECK(local.position == math::vec3(1.0f, 2.0f, 3.0f));
+        CHECK(local.rotation == math::quat(w, 0.0f, 0.0f, 0.0f));
+        CHECK(local.scale == math::vec3(4.0f, 5.0f, 6.0f));
+    }
+
+    void check_repair_warning(const testing::log_capture &logs, std::string_view document) {
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.contains(core::log_level::WARN, document));
+        CHECK(logs.contains(core::log_level::WARN, "Wheel-1"));
+        CHECK(logs.contains(core::log_level::WARN, test_uuid(1).to_string()));
+        CHECK(logs.contains(core::log_level::WARN, "unrotated"));
     }
 
     [[nodiscard]] std::string save_text(const scene::scene &source) {
@@ -197,6 +233,77 @@ TEST_SUITE("scene/scene_serializer") {
         CONJURE_CHECK_ERROR(load_text(fixture, deep), scene_error::HIERARCHY_TOO_DEEP);
         CHECK(fixture.world.entity_count() == 1);
         CHECK(fixture.active().guids().size() == 1);
+    }
+
+    TEST_CASE("regression - code sweep F591 a zero scene rotation opens unrotated and names the object") {
+        scene_fixture fixture = {};
+        testing::log_capture logs = {};
+        const auto loaded = load_text(fixture, rotation_document("[0,0,0,0]"));
+        CONJURE_REQUIRE_OK(loaded);
+        check_wheel(fixture, loaded.value().entities.at(0));
+        check_repair_warning(logs, "scene 'Cart'");
+    }
+
+    TEST_CASE("regression - code sweep F591 saving a repaired scene keeps the fix and reopening is quiet") {
+        scene_fixture fixture = {};
+        CONJURE_REQUIRE_OK(load_text(fixture, rotation_document("[0,0,0,0]")));
+        const std::string saved = save_text(fixture.active());
+        fixture.active().clear();
+        testing::log_capture logs = {};
+        const auto loaded = load_text(fixture, saved);
+        CONJURE_REQUIRE_OK(loaded);
+        check_wheel(fixture, loaded.value().entities.at(0));
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("regression - code sweep F591 non-finite or tiny scene rotations open unrotated") {
+        for (const char *rotation : {"[null,0,0,1]", "[\"inf\",0,0,1]", "[0,0,\"-inf\",1]", "[0,0,0,1e-7]"}) {
+            CAPTURE(rotation);
+            scene_fixture fixture = {};
+            testing::log_capture logs = {};
+            const auto loaded = load_text(fixture, rotation_document(rotation));
+            CONJURE_REQUIRE_OK(loaded);
+            check_wheel(fixture, loaded.value().entities.at(0));
+            check_repair_warning(logs, "scene 'Cart'");
+        }
+    }
+
+    TEST_CASE("regression - code sweep F591 a zero prefab rotation opens unrotated and names the object") {
+        scene_fixture fixture = {};
+        const auto parsed = core::json::document::parse(rotation_document("[0,0,0,0]", true));
+        CONJURE_REQUIRE_OK(parsed);
+        testing::log_capture logs = {};
+        const auto root = scene::scene_serializer::instantiate_subtree(
+          fixture.active(), parsed.value().root(), ecs::NULL_ENTITY, true
+        );
+        CONJURE_REQUIRE_OK(root);
+        check_wheel(fixture, root.value());
+        check_repair_warning(logs, "prefab 'Cart'");
+    }
+
+    TEST_CASE("regression - code sweep F591 repairs continue after ten named warnings with one summary") {
+        scene_fixture fixture = {};
+        testing::log_capture logs = {};
+        const auto loaded = load_text(fixture, rotation_document("[0,0,0,0]", false, 12));
+        CONJURE_REQUIRE_OK(loaded);
+        REQUIRE(loaded.value().entities.size() == 12);
+        for (const ecs::entity entity : loaded.value().entities) {
+            check_wheel(fixture, entity);
+        }
+        CHECK(logs.count(core::log_level::WARN) == 11);
+        CHECK(logs.contains(core::log_level::WARN, "Wheel-10"));
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "Wheel-11"));
+        CHECK(logs.contains(core::log_level::WARN, "scene 'Cart'"));
+        CHECK(logs.contains(core::log_level::WARN, "2 more"));
+    }
+
+    TEST_CASE("scene_serializer - a finite non-unit rotation is kept as saved") {
+        scene_fixture fixture = {};
+        testing::log_capture logs = {};
+        const auto loaded = load_text(fixture, rotation_document("[0,0,0,2]"));
+        CONJURE_REQUIRE_OK(loaded);
+        check_wheel(fixture, loaded.value().entities.at(0), 2.0f);
+        CHECK(logs.count(core::log_level::WARN) == 0);
     }
 
     TEST_CASE("scene_serializer - roots order from header") {

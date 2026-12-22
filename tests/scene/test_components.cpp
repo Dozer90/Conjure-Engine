@@ -10,6 +10,7 @@
 #include "conjure/scene/register.h"
 
 #include <cstring>
+#include <limits>
 #include <string_view>
 #include <type_traits>
 
@@ -39,6 +40,27 @@ TEST_SUITE("scene/components") {
         CHECK(copied == local);
         const scene::local_transform defaults = {};
         CHECK(defaults.to_transform() == math::transform{});
+    }
+
+    TEST_CASE("local_transform - storable_rotation preserves unit values and recovers finite non-unit rotations") {
+        const math::quat identity(1.0f, 0.0f, 0.0f, 0.0f);
+        const math::quat unit = glm::angleAxis(0.5f, math::vec3(0.0f, 1.0f, 0.0f));
+        const math::quat close(1.0005f, -0.0f, 0.0f, 0.0f);
+        for (const math::quat &input : {identity, unit, close}) {
+            const auto stored = scene::storable_rotation(input);
+            REQUIRE(stored.has_value());
+            CHECK(std::memcmp(&input, &*stored, sizeof(input)) == 0);
+        }
+        CHECK(scene::storable_rotation(math::quat(2.0f, 0.0f, 0.0f, 0.0f)) == identity);
+        const auto huge = scene::storable_rotation(math::quat(1.0e30f, -1.0e30f, 1.0e30f, 1.0e30f));
+        REQUIRE(huge.has_value());
+        CHECK(*huge == math::quat(0.5f, -0.5f, 0.5f, 0.5f));
+        const f32 nanValue = std::numeric_limits<f32>::quiet_NaN();
+        const f32 infinite = std::numeric_limits<f32>::infinity();
+        CHECK_FALSE(scene::storable_rotation(math::quat(0.0f, 0.0f, 0.0f, 0.0f)).has_value());
+        CHECK_FALSE(scene::storable_rotation(math::quat(0.0f, 1.0e-7f, 0.0f, 0.0f)).has_value());
+        CHECK_FALSE(scene::storable_rotation(math::quat(1.0f, 0.0f, nanValue, 0.0f)).has_value());
+        CHECK_FALSE(scene::storable_rotation(math::quat(1.0f, 0.0f, 0.0f, infinite)).has_value());
     }
 
     TEST_CASE("register_components - assigns all ids and is idempotent") {

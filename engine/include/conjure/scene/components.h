@@ -17,6 +17,7 @@
 
 #include <array>
 #include <cstddef>
+#include <optional>
 #include <string_view>
 #include <type_traits>
 
@@ -62,6 +63,17 @@ namespace conjure::scene {
     struct children {
         core::small_vector<ecs::entity, 4> entities = {};
     };
+
+    /// <summary>
+    /// Tolerance on a rotation's squared length for keeping its components exactly as supplied.
+    /// </summary>
+    inline constexpr f32 ROTATION_UNIT_TOLERANCE = 2.0e-3f;
+
+    /// <summary>
+    /// Preserves a rotation within ROTATION_UNIT_TOLERANCE and normalises other finite rotations.
+    /// Returns nothing if any component is non-finite or the length is at most 1e-6.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::optional<math::quat> storable_rotation(const math::quat &value) noexcept;
 
     /// <summary>
     /// Position, rotation and scale relative to the parent (or to the world for roots). Byte-identical

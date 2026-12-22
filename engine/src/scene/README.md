@@ -152,6 +152,12 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   component ids of the build that saved it). Unknown components survive through `unresolved_components`
   and are written in the same order; save -> load -> save is byte-identical. A file from before code
   sweep F606 (keys in id order) is reordered once, by its next save.
+  Scene and prefab parsing replaces a non-finite or near-zero local rotation (length at most 1e-6) with
+  identity before the archive becomes immutable. The first ten warnings identify the document and each
+  affected entity. A final warning counts any remaining repairs. Saving keeps the repair. Old cached
+  payloads are repaired in memory on each load until reimported. All other file rotations stay as written.
+  For script input, `storable_rotation` normalises recoverable rotations outside `ROTATION_UNIT_TOLERANCE`
+  (2e-3 on squared length), preserving the exact components inside that tolerance.
   `capture_subtree` drops the root's `parent` (unless external references are kept) so entry 0 of a
   prefab is a true root; `parse_prefab` enforces a single root at entry 0 (`detail::check_prefab_roots`,
   shared with `build_document`, `instantiate_many` and `revert`: `BAD_FORMAT` for an empty archive,
