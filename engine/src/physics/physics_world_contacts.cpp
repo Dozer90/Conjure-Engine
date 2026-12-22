@@ -7,6 +7,7 @@
 #include "conjure/core/radix_sort.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <utility>
 
@@ -178,6 +179,7 @@ void physics_world::state::track_pair(u64 key, const contact_pair_state &pairSta
     if (!activePairs.try_emplace(key, pairState).second) {
         return;
     }
+    ++pairTableEdits;
     for (const u32 body : {static_cast<u32>(key >> 32), static_cast<u32>(key & 0xFFFFFFFFu)}) {
         body_record *row = row_of_body(body);
         if (row != nullptr) {
@@ -190,6 +192,7 @@ void physics_world::state::untrack_pair(u64 key) {
     if (!activePairs.erase(key)) {
         return;
     }
+    ++pairTableEdits;
     for (const u32 body : {static_cast<u32>(key >> 32), static_cast<u32>(key & 0xFFFFFFFFu)}) {
         body_record *row = row_of_body(body);
         if (row != nullptr && row->activePairCount > 0) {
@@ -321,10 +324,43 @@ void physics_world::state::collect_events() {
         }
         core::radix_sort_u64(sortKeys, sortValues, sortScratchKeys, sortScratchValues);
 
-        // 2. Walk runs of equal body pair.
+        // 2. Walk runs of equal body pair. The table is looked up for a batch of runs at a time, ahead of
+        // the walk. Sized for the default settings it is larger than a processor's inner caches and the walk
+        // visits it in hash order, so nearly every lookup waits for memory. In a loop that does nothing
+        // else, the processor has several of those waits under way at once; one lookup in each turn of the
+        // walk waits alone. What a batch found is used while the table has not changed since.
+        struct early_lookup {
+            u64 key = 0;
+            contact_pair_table::iterator found = {};
+        };
+        constexpr usize LOOKUP_BATCH = 64;
+        std::array<early_lookup, LOOKUP_BATCH> early = {};
+        usize earlyNext = 0;    // the entry of 'early' the next run uses
+        usize earlyCount = 0;   // the entries of this batch
+        usize earlyStart = 0;   // the first record of the next run to look up
+        u32 earlyEdits = 0;     // pairTableEdits when the batch was looked up
+
         usize runStart = 0;
         while (runStart < count) {
+            if (earlyNext == earlyCount) {
+                earlyNext = 0;
+                earlyCount = 0;
+                earlyEdits = pairTableEdits;
+                while (earlyCount < LOOKUP_BATCH && earlyStart < count) {
+                    early_lookup &ahead = early[earlyCount];
+                    ++earlyCount;
+                    ahead.key = sortKeys[earlyStart];
+                    ahead.found = activePairs.find(ahead.key);
+                    do {
+                        ++earlyStart;
+                    } while (earlyStart < count && sortKeys[earlyStart] == ahead.key);
+                }
+            }
+            const early_lookup &lookedUp = early[earlyNext];
+            ++earlyNext;
+
             const u64 key = sortKeys[runStart];
+            CONJURE_ASSERT(lookedUp.key == key, "the early lookup is of another body pair");
             usize runEnd = runStart + 1;
             while (runEnd < count && sortKeys[runEnd] == key) {
                 ++runEnd;
@@ -373,7 +409,7 @@ void physics_world::state::collect_events() {
             const u32 bodyB = static_cast<u32>(key & 0xFFFFFFFFu);
             const body_record *rowA = row_of_body(bodyA);
             const body_record *rowB = row_of_body(bodyB);
-            const auto known = activePairs.find(key);
+            const auto known = earlyEdits == pairTableEdits ? lookedUp.found : activePairs.find(key);
             if (rowA == nullptr || rowB == nullptr) {
                 // A body destroyed between steps got its synthesised exit already (3.3).
                 if (known != activePairs.end()) {

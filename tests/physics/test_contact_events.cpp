@@ -1780,6 +1780,103 @@ TEST_SUITE("physics/contact_events") {
         CHECK(logs.count(core::log_level::WARN) == 0);
     }
 
+    TEST_CASE("regression - code sweep F063 a pair that ends in a step leaves the pairs after it their own state") {
+        // The table of reported pairs is small and three quarters full here, so its entries share probe runs,
+        // and a pair that ends moves the entries behind it. Each step some boxes leave their ground and their
+        // trigger while others come back. A box that stays put still gets its one STAY, and no trigger pair
+        // gets one: a pair read from where it was before the table changed would take another pair's state.
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = awake_settings();
+        settings.gravity = math::vec3(0.0f);
+        settings.maxBodyPairs = 8;
+        settings.maxContactEventsPerStep = 56;   // the table: 64 slots for the 48 pairs of this scene
+        physics_fixture fixture(jobs, settings);
+        const ecs::entity ground = fixture.spawn_ground();
+        constexpr u32 BOXES = 24;
+        std::array<ecs::entity, BOXES> boxes = {};
+        std::array<bool, BOXES> down = {};
+        for (u32 index = 0; index < BOXES; ++index) {
+            const math::vec3 position(static_cast<f32>(index) * 2.0f - 23.0f, 0.5f, 0.0f);
+            boxes[index] = fixture.spawn_box(position);
+            (void)fixture.spawn_static_trigger(position, math::vec3(0.6f));
+            down[index] = true;
+        }
+        // std::minmax returns references: the pair is copied before the two ids go out of scope.
+        const auto ground_pair = [&](u32 index) -> std::pair<u64, u64> {
+            return std::minmax(ground.to_u64(), boxes[index].to_u64());
+        };
+        testing::log_capture logs = {};
+        pair_ledger ledger = {};
+        u32 random = 12345;
+        u32 stays = 0;
+        u32 moves = 0;
+        for (u32 step = 0; step < 120; ++step) {
+            // The first steps let every pair begin; after that about a quarter of the boxes change place.
+            std::array<bool, BOXES> moved = {};
+            std::array<bool, BOXES> wasOpen = {};
+            for (u32 index = 0; index < BOXES; ++index) {
+                wasOpen[index] = ledger.pairs[ground_pair(index)].open;
+                random = random * 1664525u + 1013904223u;
+                if (step < 2 || (random >> 24) % 4 != 0) {
+                    continue;
+                }
+                down[index] = !down[index];
+                moved[index] = true;
+                ++moves;
+                move_to_height(fixture, boxes[index], down[index] ? 0.5f : 5.0f);
+            }
+            fixture.run_step();
+            const std::span<const physics::contact_event> events = fixture.physics.contact_events();
+            ledger.read(events);
+            std::array<u32, BOXES> stayCount = {};
+            for (const physics::contact_event &event : events) {
+                const bool withGround = event.a == ground || event.b == ground;
+                const bool triggerKind = event.kind == physics::contact_kind::TRIGGER_ENTER
+                                         || event.kind == physics::contact_kind::TRIGGER_EXIT;
+                CAPTURE(step);
+                CAPTURE(physics::to_string(event.kind));
+                CHECK(withGround != triggerKind);
+                if (event.kind != physics::contact_kind::STAY) {
+                    continue;
+                }
+                const ecs::entity box = event.a == ground ? event.b : event.a;
+                const auto found = std::find(boxes.begin(), boxes.end(), box);
+                REQUIRE(found != boxes.end());
+                ++stayCount[static_cast<usize>(found - boxes.begin())];
+            }
+            for (u32 index = 0; index < BOXES; ++index) {
+                if (wasOpen[index] && !moved[index]) {
+                    CAPTURE(step);
+                    CAPTURE(index);
+                    CHECK(stayCount[index] == 1);
+                    stays += stayCount[index];
+                }
+            }
+        }
+        REQUIRE(moves > 500);
+        REQUIRE(stays > 500);
+        for (u32 index = 0; index < BOXES; ++index) {
+            if (down[index]) {
+                move_to_height(fixture, boxes[index], 5.0f);
+            }
+        }
+        for (u32 step = 0; step < 2; ++step) {
+            fixture.run_step();
+            ledger.read(fixture.physics.contact_events());
+        }
+        CHECK(ledger.pairs.size() == 2 * BOXES);
+        CHECK(ledger.open_count() == 0);
+        for (const auto &pair : ledger.pairs) {
+            CAPTURE(pair.first.first);
+            CAPTURE(pair.first.second);
+            CHECK(pair.second.enters >= 1);
+            CHECK(pair.second.enters == pair.second.exits);
+        }
+        CHECK(fixture.physics.stats().droppedContactEvents == 0);
+        CHECK(fixture.physics.stats().updateErrors == 0);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
     TEST_CASE("regression - code sweep F063 exits that wait for room warn once a step and are all counted") {
         // Twelve bodies enter a trigger four at a time, which the budget of four holds. All twelve are
         // destroyed at once: their exits leave four a step.

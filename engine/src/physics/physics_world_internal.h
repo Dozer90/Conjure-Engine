@@ -350,6 +350,9 @@ namespace conjure::physics {
         // holds more than pairTableCapacity entries, so it never grows after construction (P15).
         contact_pair_table activePairs = {};
         u32 pairTableCapacity = 0;
+        // Counts the entries added to and taken out of activePairs (track_pair, untrack_pair): an iterator
+        // found while it had another value may be stale.
+        u32 pairTableEdits = 0;
         // Counts the collects: contact_pair_state::liveStamp is compared with it.
         u32 contactStamp = 0;
         // A pair that is in contact may be missing from the table: its ADDED record was dropped, or its
