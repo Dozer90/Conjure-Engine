@@ -147,7 +147,9 @@ namespace conjure::physics {
 
             /// <summary>
             /// Writes Jolt poses and velocities into local_transform, interpolated_transform, rigid_body
-            /// and character_controller (3.7). With a system_context the chunks run through
+            /// and character_controller (3.7). A rigid_body shows the velocity its body has after it: a
+            /// KINEMATIC body that follows its transform the velocity of its last move, a STATIC body none,
+            /// also when one was written to it. With a system_context the chunks run through
             /// parallel_for_chunks; nullptr runs the loop inline on the caller.
             /// </summary>
             void pull_transforms(ecs::system_context *context = nullptr);

@@ -46,6 +46,28 @@ namespace {
     }
 
     /// <summary>
+    /// Whether a body that follows its transform has another velocity than its component shows (#358). The
+    /// pull asks before it writes, so a body that stands still stamps no chunk. The component is asked, not
+    /// the row's mirror: teleport and the velocity setters change the body and the mirror together, and the
+    /// component alone would go on showing the velocity of the last move.
+    /// </summary>
+    [[nodiscard]] bool carried_velocity_differs(const JPH::Body &carried, const rigid_body &shown) noexcept {
+        return jolt::from_jolt(carried.GetLinearVelocity()) != shown.linearVelocity
+          || jolt::from_jolt(carried.GetAngularVelocity()) != shown.angularVelocity;
+    }
+
+    /// <summary>
+    /// Writes the velocity of a body that follows its transform into its component and its row's mirror, and
+    /// nothing else: its poses are the push's, and it has no sleep state to show.
+    /// </summary>
+    void show_carried_velocity(const JPH::Body &carried, rigid_body &shown, rigid_body &mirror) noexcept {
+        shown.linearVelocity = jolt::from_jolt(carried.GetLinearVelocity());
+        shown.angularVelocity = jolt::from_jolt(carried.GetAngularVelocity());
+        mirror.linearVelocity = shown.linearVelocity;
+        mirror.angularVelocity = shown.angularVelocity;
+    }
+
+    /// <summary>
     /// What a pose composed from local_transform changed against the pose of the last pull. The two parts are
     /// told apart because a character that was only turned keeps what its ground carries it with (teleport_row).
     /// </summary>
@@ -246,6 +268,7 @@ void physics_world::pull_transforms(ecs::system_context *context) {
         });
     }
     s.pull_parented_rows();
+    s.clear_frozen_velocities();
     s.pull_characters();
     s.busy.store(false, std::memory_order_release);
     s.stats.pullMicroseconds = microseconds_since(start);
@@ -409,6 +432,11 @@ void physics_world::state::push_changed_components(ecs::command_buffer &deferred
                 );
             }
             row->mirror = body;
+            if (row->motion == motion_type::STATIC) {
+                // The body became STATIC and lost its velocity, or one was written to it that it cannot
+                // take: the component has to show zero again (#358).
+                note_frozen_velocity(*row);
+            }
         }
 
         if (row->movesWithTransform || row->hasParent) {
@@ -513,7 +541,7 @@ void physics_world::state::push_hierarchy_rows(f32 fixedDeltaTime) {
               fixedDeltaTime
             );
             row.lastPulled = pose;
-            // The pull never visits this row, so the render pose follows the transform here: like a pulled
+            // The pull writes no pose for this row, so the render pose follows the transform here: like a pulled
             // body, the body reaches 'current' at the end of the step. firstPull is only cleared once the
             // component exists (it can still sit in a deferred buffer at the first push), so the next push
             // does not interpolate from a stale pose.
@@ -720,7 +748,7 @@ void physics_world::state::apply_commands(f32 fixedDeltaTime) {
                     interpolated->current = row->lastPulled;
                 }
                 if (row->motion == motion_type::STATIC || row->movesWithTransform) {
-                    // The pull never visits this row (3.7), so the transform is written now; the next
+                    // The pull writes no pose for this row (3.7), so the transform is written now; the next
                     // push then compares later edits of it against the teleported pose.
                     write_local_pose(row->entity, row->lastPulled);
                 } else {
@@ -889,14 +917,34 @@ void physics_world::state::pull_chunk(ecs::chunk_view &chunk) {
 
     // The non-const spans are acquired at the first row that needs writing: acquiring one stamps the
     // chunk, so a chunk whose bodies all sleep is left untouched without a second pass over the rows
-    // (every row resolves its record once).
+    // (every row resolves its record once). The poses have their own first row: a body that follows its
+    // transform is only shown its velocity, and is compared through the const span, which stamps nothing.
     std::span<rigid_body> bodies = {};
+    std::span<const rigid_body> shown = {};
     std::span<scene::interpolated_transform> interpolated = {};
     std::span<scene::local_transform> locals = {};
     for (u32 index = 0; index < count; ++index) {
         body_record *row = find_row(entities[index]);
         if (row == nullptr || row->kind != record_kind::BODY || row->motion == motion_type::STATIC
-          || row->movesWithTransform || row->hasParent) {
+          || row->hasParent) {
+            continue;
+        }
+        if (row->movesWithTransform) {
+            // The push moves this body and writes its poses. What is left for the pull is the velocity the
+            // move gave it, which the body keeps when it is let go (#358).
+            const JPH::Body *carried = joltBodies.TryGetBody(row->bodyId);
+            if (carried == nullptr) {
+                continue;
+            }
+            if (shown.empty()) {
+                shown = chunk.get<const rigid_body>();
+            }
+            if (carried_velocity_differs(*carried, shown[index])) {
+                if (bodies.empty()) {
+                    bodies = chunk.get<rigid_body>();
+                }
+                show_carried_velocity(*carried, bodies[index], row->mirror);
+            }
             continue;
         }
         const bool awakeNow = is_awake(*row);
@@ -909,6 +957,8 @@ void physics_world::state::pull_chunk(ecs::chunk_view &chunk) {
         }
         if (bodies.empty()) {
             bodies = chunk.get<rigid_body>();
+        }
+        if (interpolated.empty()) {
             interpolated = chunk.get<scene::interpolated_transform>();
             locals = chunk.get<scene::local_transform>();
         }
@@ -941,8 +991,20 @@ void physics_world::state::pull_parented_rows() {
     const JPH::BodyLockInterfaceNoLock &joltBodies = physicsSystem->GetBodyLockInterfaceNoLock();
     for (const u32 rowIndex : hierarchyRows) {
         body_record &row = records[rowIndex];
-        if (row.is_free() || row.kind != record_kind::BODY || !row.hasParent || row.motion == motion_type::STATIC
-          || row.movesWithTransform) {
+        if (row.is_free() || row.kind != record_kind::BODY || !row.hasParent
+          || row.motion == motion_type::STATIC) {
+            continue;
+        }
+        if (row.movesWithTransform) {
+            // As in pull_chunk: only the velocity of its last move (#358).
+            const JPH::Body *carried = joltBodies.TryGetBody(row.bodyId);
+            const rigid_body *shownNow = carried != nullptr ? read<rigid_body>(row.entity) : nullptr;
+            if (shownNow != nullptr && carried_velocity_differs(*carried, *shownNow)) {
+                rigid_body *shown = write<rigid_body>(row.entity);
+                if (shown != nullptr) {
+                    show_carried_velocity(*carried, *shown, row.mirror);
+                }
+            }
             continue;
         }
         const bool awakeNow = is_awake(row);
@@ -977,5 +1039,44 @@ void physics_world::state::pull_parented_rows() {
         mirror_pulled_fields(row.mirror, *body);
         write_local_pose(row.entity, current);
     }
+}
+
+void physics_world::state::note_frozen_velocity(body_record &row) {
+    const math::vec3 none = math::vec3(0.0f);
+    if (row.mirror.linearVelocity == none && row.mirror.angularVelocity == none) {
+        return;
+    }
+    row.mirror.linearVelocity = none;
+    row.mirror.angularVelocity = none;
+    if (!row.showsLostVelocity) {
+        row.showsLostVelocity = true;
+        frozenVelocities.push_back(row.entity);
+    }
+}
+
+void physics_world::state::clear_frozen_velocities() {
+    for (const ecs::entity target : frozenVelocities) {
+        body_record *row = find_row(target);
+        if (row == nullptr || !row->showsLostVelocity) {
+            // The body is gone, or the entity has a new one that was not noted.
+            continue;
+        }
+        row->showsLostVelocity = false;
+        if (row->kind != record_kind::BODY || row->motion != motion_type::STATIC) {
+            continue;
+        }
+        const math::vec3 none = math::vec3(0.0f);
+        const rigid_body *shown = read<rigid_body>(target);
+        if (shown == nullptr || (shown->linearVelocity == none && shown->angularVelocity == none)) {
+            // Nothing to take back: writing would only stamp the chunk.
+            continue;
+        }
+        rigid_body *body = write<rigid_body>(target);
+        if (body != nullptr) {
+            body->linearVelocity = none;
+            body->angularVelocity = none;
+        }
+    }
+    frozenVelocities.clear();
 }
 }

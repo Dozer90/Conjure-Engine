@@ -111,6 +111,7 @@ physics_world::state::state(const physics_settings &requested, core::jobs::job_s
     commandsScratch.reserve(settings.maxQueuedCommands);
     kinematicMoves.reserve(settings.maxQueuedCommands);
     endedMoves.reserve(settings.maxQueuedCommands);
+    frozenVelocities.reserve(initialRows);
     activateBatch.reserve(initialRows);
     sleepBatch.reserve(initialRows);
     supportChanges.reserve(initialRows);
@@ -467,6 +468,7 @@ void physics_world::detach() {
     mState->commands.clear();
     mState->kinematicMoves.clear();
     mState->endedMoves.clear();
+    mState->frozenVelocities.clear();
 }
 
 bool physics_world::is_attached() const noexcept {

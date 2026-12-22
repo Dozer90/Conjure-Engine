@@ -365,6 +365,11 @@ namespace conjure::physics {
         // which of them got no new move or velocity and so stand still (settle_ended_moves, #348). Reserved
         // like kinematicMoves, with which it swaps.
         std::vector<ecs::entity> endedMoves = {};
+        // #358: the entities whose rigid_body shows a velocity a STATIC body does not have
+        // (note_frozen_velocity), for the next pull to write zero into. The push leaves them here because it
+        // only reads rigid_body, and the pull finds no STATIC body on its own: its view is of the entities
+        // that carry interpolated_transform.
+        std::vector<ecs::entity> frozenVelocities = {};
         std::vector<JPH::BodyID> activateBatch = {};
         std::vector<JPH::BodyID> sleepBatch = {};
         // #348: where a solid body was taken away, moved, reshaped, made a trigger or put on another layer,
@@ -772,6 +777,21 @@ namespace conjure::physics {
         void write_local_pose(ecs::entity target, const math::transform &worldPose);
         void pull_chunk(ecs::chunk_view &chunk);
         void pull_parented_rows();
+
+        /// <summary>
+        /// Called when a STATIC row's mirror was set from its component (#358). A STATIC body has no
+        /// velocity, so one the component shows is taken out of the mirror, which then says what the body
+        /// has, and the entity is noted for the next pull. A velocity written with a later change from
+        /// STATIC so differs from the mirror and reaches the body, also when it is the one the component
+        /// showed all along.
+        /// </summary>
+        void note_frozen_velocity(body_record &row);
+
+        /// <summary>
+        /// The pull's part of note_frozen_velocity: writes zero into the velocities of the noted entities
+        /// whose body is still STATIC. One that moves again is left to the pull's own pass.
+        /// </summary>
+        void clear_frozen_velocities();
 
         /*---------------------------------------------------------------*/
         // Contacts (physics_world_contacts.cpp)

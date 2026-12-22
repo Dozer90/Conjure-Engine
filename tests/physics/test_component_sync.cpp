@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstring>
 #include <initializer_list>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -1310,5 +1311,282 @@ TEST_SUITE("physics/component_sync") {
                 }
             }
         }
+    }
+
+    TEST_CASE("regression - #358 a frozen body that is released with the velocity it had moves again") {
+        // A body that became STATIC lost its velocity, and its component went on showing it. The push finds a
+        // written velocity by comparing it with what the component showed, so the old velocity written back
+        // looked like no write: the body stood still.
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture fixture(jobs, settings);
+        const ecs::entity box = fixture.spawn_box(math::vec3(0.0f, 5.0f, 0.0f));
+        physics::rigid_body *body = fixture.world.get<physics::rigid_body>(box);
+        REQUIRE(body != nullptr);
+        body->linearDamping = 0.0f;
+        body->angularDamping = 0.0f;
+        body->linearVelocity = math::vec3(2.0f, 0.0f, 0.0f);
+        body->angularVelocity = math::vec3(0.0f, 1.0f, 0.0f);
+        fixture.run_steps(10);
+        body = fixture.world.get<physics::rigid_body>(box);
+        REQUIRE(body != nullptr);
+        const physics::rigid_body moving = *body;
+        REQUIRE(moving.linearVelocity.x == doctest::Approx(2.0f).epsilon(0.001));
+        REQUIRE(moving.angularVelocity.y == doctest::Approx(1.0f).epsilon(0.001));
+
+        body->motionType = physics::motion_type::STATIC;
+        fixture.run_step();
+        const math::vec3 frozenAt = fixture.position_of(box);
+        fixture.run_steps(5);
+        body = fixture.world.get<physics::rigid_body>(box);
+        REQUIRE(body != nullptr);
+        // What the body has while it is STATIC: none.
+        CHECK(body->linearVelocity == math::vec3(0.0f));
+        CHECK(body->angularVelocity == math::vec3(0.0f));
+        REQUIRE(fixture.position_of(box) == frozenAt);
+
+        bool moves = true;
+        SUBCASE("with DYNAMIC and the two velocities") {
+            body->motionType = physics::motion_type::DYNAMIC;
+            body->linearVelocity = moving.linearVelocity;
+            body->angularVelocity = moving.angularVelocity;
+        }
+        SUBCASE("with a copy of the component saved while it moved") {
+            *body = moving;
+        }
+        SUBCASE("with DYNAMIC alone it starts at rest") {
+            body->motionType = physics::motion_type::DYNAMIC;
+            moves = false;
+        }
+        const u32 steps = 30;
+        fixture.run_steps(steps);
+        const physics::rigid_body *after = fixture.world.get<physics::rigid_body>(box);
+        REQUIRE(after != nullptr);
+        if (moves) {
+            CHECK(after->linearVelocity.x == doctest::Approx(2.0f).epsilon(0.001));
+            CHECK(after->angularVelocity.y == doctest::Approx(1.0f).epsilon(0.001));
+            const f32 travelled = fixture.position_of(box).x - frozenAt.x;
+            CHECK(travelled == doctest::Approx(2.0f * static_cast<f32>(steps) * STEP).epsilon(0.02));
+        } else {
+            CHECK(after->linearVelocity == math::vec3(0.0f));
+            CHECK(after->angularVelocity == math::vec3(0.0f));
+            CHECK(fixture.position_of(box) == frozenAt);
+        }
+    }
+
+    TEST_CASE("regression - #358 a body carried by its transform shows the velocity it is carried with") {
+        // The pull never wrote the velocities of a KINEMATIC body that follows its transform: its component
+        // said zero while the body held the velocity of its last move. Let go with a velocity of zero, which
+        // the push took for no write, it went on at the speed it was carried with.
+        enum class let_go : u8 {
+            STOPPED,     // made DYNAMIC with both velocities written as zero
+            THROWN,      // made DYNAMIC and nothing else: it keeps the velocity the component shows
+            UNHOOKED,    // stays KINEMATIC without the flag, with both velocities written as zero
+        };
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        const f32 speed = 3.0f;   // metres a second along x
+        const f32 turn = 1.5f;    // radians a second about y
+        const math::vec3 up = math::vec3(0.0f, 1.0f, 0.0f);
+        for (const bool parented : {false, true}) {
+            for (const let_go way : {let_go::STOPPED, let_go::THROWN, let_go::UNHOOKED}) {
+                CAPTURE(parented);
+                CAPTURE(static_cast<u32>(way));
+                physics_fixture fixture(jobs, settings);
+                const ecs::entity crate = fixture.create_at(math::vec3(0.0f, 5.0f, 0.0f));
+                if (parented) {
+                    // The pull writes a parented body row by row (pull_parented_rows), not chunk by chunk.
+                    const ecs::entity parent = fixture.create_at(math::vec3(0.0f));
+                    scene::parent link = {};
+                    link.value = parent;
+                    CONJURE_REQUIRE_OK(fixture.world.add<scene::parent>(crate, link));
+                }
+                physics::rigid_body carried = {};
+                carried.motionType = physics::motion_type::KINEMATIC;
+                carried.flags = physics::rigid_body_flags::KINEMATIC_MOVES_WITH_TRANSFORM;
+                carried.linearDamping = 0.0f;
+                carried.angularDamping = 0.0f;
+                CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(crate, carried));
+                CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(crate));
+                fixture.run_step();
+                for (u32 step = 0; step < 10; ++step) {
+                    scene::local_transform *local = fixture.world.get<scene::local_transform>(crate);
+                    REQUIRE(local != nullptr);
+                    local->position.x += speed * STEP;
+                    local->rotation = glm::angleAxis(turn * STEP * static_cast<f32>(step + 1), up);
+                    fixture.run_step();
+                }
+                physics::rigid_body *body = fixture.world.get<physics::rigid_body>(crate);
+                REQUIRE(body != nullptr);
+                // The turn is read back from the small angle between two poses, which costs it some digits.
+                CHECK(body->linearVelocity.x == doctest::Approx(speed).epsilon(0.001));
+                CHECK(body->angularVelocity.y == doctest::Approx(turn).epsilon(0.01));
+
+                const std::optional<math::transform> letGoAt = fixture.physics.body_pose(crate);
+                REQUIRE(letGoAt.has_value());
+                if (way == let_go::UNHOOKED) {
+                    body->flags = physics::rigid_body_flags::NONE;
+                } else {
+                    body->motionType = physics::motion_type::DYNAMIC;
+                }
+                if (way != let_go::THROWN) {
+                    body->linearVelocity = math::vec3(0.0f);
+                    body->angularVelocity = math::vec3(0.0f);
+                }
+                const u32 steps = 30;
+                fixture.run_steps(steps);
+                const std::optional<math::transform> later = fixture.physics.body_pose(crate);
+                REQUIRE(later.has_value());
+                const physics::rigid_body *after = fixture.world.get<physics::rigid_body>(crate);
+                REQUIRE(after != nullptr);
+                if (way == let_go::THROWN) {
+                    CHECK(after->linearVelocity.x == doctest::Approx(speed).epsilon(0.001));
+                    CHECK(after->angularVelocity.y == doctest::Approx(turn).epsilon(0.01));
+                    const f32 travelled = later->position.x - letGoAt->position.x;
+                    CHECK(travelled == doctest::Approx(speed * static_cast<f32>(steps) * STEP).epsilon(0.02));
+                } else {
+                    CHECK(after->linearVelocity == math::vec3(0.0f));
+                    CHECK(after->angularVelocity == math::vec3(0.0f));
+                    CHECK(testing::approx_equal(later->position, letGoAt->position, 1.0e-4f));
+                    CHECK(testing::approx_equal(later->rotation, letGoAt->rotation, 1.0e-4f));
+                }
+            }
+        }
+    }
+
+    TEST_CASE("regression - #358 a carried body shows what a command made of its velocity and is let go with it") {
+        // teleport() and the two velocity setters change a body and its row's mirror together. The pull compared
+        // the body with the mirror, found them equal and left the component at the velocity of the last move.
+        // Made DYNAMIC one step later with nothing else written, the body was given that old velocity again.
+        enum class command : u8 {
+            TELEPORT,      // physics_world::teleport: the body stands still at the target
+            VELOCITIES,    // set_linear_velocity and set_angular_velocity
+        };
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        const f32 speed = 3.0f;   // metres a second along x
+        const f32 turn = 1.5f;    // radians a second about y
+        const math::vec3 up = math::vec3(0.0f, 1.0f, 0.0f);
+        const math::vec3 setLinear = math::vec3(0.0f, 0.0f, 2.0f);
+        const math::vec3 setAngular = math::vec3(0.0f);
+        math::transform slot = {};
+        slot.position = math::vec3(-4.0f, 5.0f, 2.0f);
+        for (const bool parented : {false, true}) {
+            for (const command given : {command::TELEPORT, command::VELOCITIES}) {
+                CAPTURE(parented);
+                CAPTURE(static_cast<u32>(given));
+                physics_fixture fixture(jobs, settings);
+                const ecs::entity crate = fixture.create_at(math::vec3(0.0f, 5.0f, 0.0f));
+                if (parented) {
+                    // The pull writes a parented body row by row (pull_parented_rows), not chunk by chunk.
+                    const ecs::entity parent = fixture.create_at(math::vec3(0.0f));
+                    scene::parent link = {};
+                    link.value = parent;
+                    CONJURE_REQUIRE_OK(fixture.world.add<scene::parent>(crate, link));
+                }
+                physics::rigid_body carried = {};
+                carried.motionType = physics::motion_type::KINEMATIC;
+                carried.flags = physics::rigid_body_flags::KINEMATIC_MOVES_WITH_TRANSFORM;
+                carried.linearDamping = 0.0f;
+                carried.angularDamping = 0.0f;
+                CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(crate, carried));
+                CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(crate));
+                fixture.run_step();
+                for (u32 step = 0; step < 10; ++step) {
+                    scene::local_transform *local = fixture.world.get<scene::local_transform>(crate);
+                    REQUIRE(local != nullptr);
+                    local->position.x += speed * STEP;
+                    local->rotation = glm::angleAxis(turn * STEP * static_cast<f32>(step + 1), up);
+                    fixture.run_step();
+                }
+                physics::rigid_body *body = fixture.world.get<physics::rigid_body>(crate);
+                REQUIRE(body != nullptr);
+                REQUIRE(body->linearVelocity.x == doctest::Approx(speed).epsilon(0.001));
+                REQUIRE(body->angularVelocity.y == doctest::Approx(turn).epsilon(0.01));
+
+                // The command, in a step in which the transform is not moved.
+                if (given == command::TELEPORT) {
+                    CONJURE_REQUIRE_OK(fixture.physics.teleport(crate, slot));
+                } else {
+                    CONJURE_REQUIRE_OK(fixture.physics.set_linear_velocity(crate, setLinear));
+                    CONJURE_REQUIRE_OK(fixture.physics.set_angular_velocity(crate, setAngular));
+                }
+                fixture.run_step();
+                body = fixture.world.get<physics::rigid_body>(crate);
+                REQUIRE(body != nullptr);
+                const math::vec3 shownLinear = given == command::TELEPORT ? math::vec3(0.0f) : setLinear;
+                CHECK(body->linearVelocity == shownLinear);
+                CHECK(body->angularVelocity == setAngular);   // zero after either command
+
+                // Let go one step later with nothing but the motion type: the body keeps what the component shows.
+                const std::optional<math::transform> letGoAt = fixture.physics.body_pose(crate);
+                REQUIRE(letGoAt.has_value());
+                if (given == command::TELEPORT) {
+                    CHECK(testing::approx_equal(letGoAt->position, slot.position, 1.0e-4f));
+                }
+                body->motionType = physics::motion_type::DYNAMIC;
+                const u32 steps = 30;
+                fixture.run_steps(steps);
+                const std::optional<math::transform> later = fixture.physics.body_pose(crate);
+                REQUIRE(later.has_value());
+                const physics::rigid_body *after = fixture.world.get<physics::rigid_body>(crate);
+                REQUIRE(after != nullptr);
+                CHECK(testing::approx_equal(after->linearVelocity, shownLinear, 1.0e-4f));
+                CHECK(testing::approx_equal(after->angularVelocity, setAngular, 1.0e-4f));
+                const math::vec3 expected = letGoAt->position + shownLinear * (static_cast<f32>(steps) * STEP);
+                CHECK(testing::approx_equal(later->position, expected, 1.0e-3f));
+                CHECK(testing::approx_equal(later->rotation, letGoAt->rotation, 1.0e-4f));
+            }
+        }
+    }
+
+    TEST_CASE("regression - #358 a STATIC body shows no velocity and takes none") {
+        // A STATIC rigid_body kept whatever velocity its component was authored with or was written, and Jolt
+        // kept the authored one for the day the body was made to move.
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture fixture(jobs, settings);
+        const math::vec3 linear = math::vec3(2.0f, 0.0f, 0.0f);
+        const math::vec3 angular = math::vec3(0.0f, 1.0f, 0.0f);
+        const math::vec3 start = math::vec3(0.0f, 5.0f, 0.0f);
+        const ecs::entity box = fixture.create_at(start);
+        physics::rigid_body authored = {};
+        authored.motionType = physics::motion_type::STATIC;
+        authored.linearDamping = 0.0f;
+        authored.angularDamping = 0.0f;
+        SUBCASE("authored with one") {
+            authored.linearVelocity = linear;
+            authored.angularVelocity = angular;
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(box, authored));
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(box));
+            fixture.run_step();
+        }
+        SUBCASE("written one while it is STATIC") {
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(box, authored));
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(box));
+            fixture.run_step();
+            physics::rigid_body *written = fixture.world.get<physics::rigid_body>(box);
+            REQUIRE(written != nullptr);
+            written->linearVelocity = linear;
+            written->angularVelocity = angular;
+            fixture.run_step();
+        }
+        physics::rigid_body *body = fixture.world.get<physics::rigid_body>(box);
+        REQUIRE(body != nullptr);
+        CHECK(body->linearVelocity == math::vec3(0.0f));
+        CHECK(body->angularVelocity == math::vec3(0.0f));
+
+        // Made to move with nothing else written, it has no velocity to start with.
+        body->motionType = physics::motion_type::DYNAMIC;
+        fixture.run_steps(30);
+        const physics::rigid_body *after = fixture.world.get<physics::rigid_body>(box);
+        REQUIRE(after != nullptr);
+        CHECK(after->linearVelocity == math::vec3(0.0f));
+        CHECK(after->angularVelocity == math::vec3(0.0f));
+        CHECK(fixture.position_of(box) == start);
     }
 }

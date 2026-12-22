@@ -69,6 +69,10 @@ namespace conjure::physics {
         // the body starts to move.
         bool movingLinear = false;
         bool movingAngular = false;
+        // BODY rows, STATIC only (#358): the component shows a velocity and the body has none, because it
+        // became STATIC while it moved or the velocity was written since. The entity is in frozenVelocities,
+        // once, and the next pull writes zero (state::clear_frozen_velocities).
+        bool showsLostVelocity = false;
         record_dirty_flags dirty = record_dirty_flags::NONE;
         rigid_body mirror = {};                      // last pushed / pulled component value (field diffing)
         math::transform lastPulled = {};             // world pose written by the last pull (teleport detection)

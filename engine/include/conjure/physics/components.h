@@ -63,7 +63,10 @@ namespace conjure::physics {
         f32 angularDamping = 0.05f;
         f32 gravityFactor = 1.0f;
         f32 maxLinearVelocity = 500.0f;                   // m/s
-        math::vec3 linearVelocity = math::vec3(0.0f);     // [runtime] pulled each step; written before a step sets it
+        // [runtime] The velocity the body has, written by every pull: the simulated one, the one of its last
+        // move while it follows its transform, and zero while it is STATIC. A value written here before a step
+        // is given to the body. A STATIC body takes none: write it together with the change from STATIC.
+        math::vec3 linearVelocity = math::vec3(0.0f);     // [runtime] m/s
         math::vec3 angularVelocity = math::vec3(0.0f);    // [runtime] radians/s
         bool isSleeping = false;                          // [runtime]
 

@@ -138,10 +138,7 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   body the row becomes (#349). The properties are applied before them as well: Jolt drops the part of a
   velocity that lies on a locked axis and cuts one that is above `maxLinearVelocity` when it is set, so a
   velocity written together with the lock flag or the limit that held it back has to find the body
-  already free. A velocity equal to the one the component already shows equals the mirror and is not
-  applied: one written in an earlier push while the body was STATIC, the old velocity of a body that was
-  frozen with STATIC, or that of a body that followed its transform. Such a release needs
-  `set_linear_velocity` (#358). A pose that differs from the last pulled pose is a teleport
+  already free. A pose that differs from the last pulled pose is a teleport
   (`SetPositionAndRotation`, `interpolated_transform.previous` reset); "differs" is `TELEPORT_EPSILON`
   (1e-4) per position component and per quaternion component (`math::same_rotation`, a turn of 2e-4 to
   4e-4 rad depending on the axis; code sweep F213 replaced a cosine tolerance that hid turns below 1.6
@@ -151,9 +148,10 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   only sees a row's own columns, so `push_hierarchy_rows` visits, every push, the rows the filter cannot
   cover (the rows listed in `hierarchyRows`, not every record: see "The rows the per-step passes walk"):
   `KINEMATIC_MOVES_WITH_TRANSFORM` rows get `MoveKinematic` and their
-  `interpolated_transform` written (the pull never visits them), and parented bodies and characters are
-  composed through their ancestors and teleported when an ancestor moved (a design gap of `14_physics.md`
-  3.4, which only names the chunk filter). A parented row's position tolerance grows with its coordinates
+  `interpolated_transform` written (the pull writes only their velocity, never a pose), and parented bodies
+  and characters are composed through their ancestors and teleported when an ancestor moved (a design gap
+  of `14_physics.md` 3.4, which only names the chunk filter). A parented row's position tolerance grows with
+  its coordinates
   (`TELEPORT_RELATIVE_EPSILON`): the pull's local = parent^-1 * world round trip loses more than the
   absolute 1e-4 m far from the origin, which would otherwise teleport and wake the body every push. Root
   rows keep the absolute tolerance; the pull writes them bit-exactly. An ancestor that moves less than that
@@ -274,6 +272,34 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
     counts as moving, yet what rides on it stays inside its sleep sphere and goes calm, and the drop that
     follows is no start, so it is not noted. The same holds for what lies near the axis of a plate that
     turns slowly and then snaps away.
+- **The velocity a component shows (#358).** The push finds a written velocity by comparing the component
+  with the row's mirror, which is only right while the component shows the velocity the body has. Two kinds
+  of body change their velocity without the simulation: one that becomes STATIC loses it, and one that
+  follows its transform (`KINEMATIC_MOVES_WITH_TRANSFORM`) gets one from every move. Neither was written
+  back, so the old velocity written with the release of a frozen body, and zero written when a carried body
+  was let go, both looked like no write: the first body stood still and the second went on at the speed it
+  was carried with.
+  - **STATIC shows zero.** A STATIC row's mirror holds no velocity, whatever its component says
+    (`note_frozen_velocity`, called wherever a STATIC row's mirror is set: a new body, the push's
+    comparison, a rebuild), and the next pull writes zero into the component (`clear_frozen_velocities`).
+    The push leaves the entity in a list for that, because the push system only reads `rigid_body` and a
+    STATIC entity is not in the pull's view. A STATIC body is also created without a velocity in Jolt,
+    which would otherwise keep the one its component was authored with until the body is made to move. So
+    a velocity written to a STATIC body, or authored on one, is dropped; one written with the change from
+    STATIC always arrives, the one the body had before it was frozen included; and a body that is released
+    with nothing else written starts at rest.
+  - **A carried body shows the velocity of its last move.** The pull writes it into the component and the
+    mirror when it differs from what the component shows, in the chunk pass and in the serial tail for
+    parented rows, and writes nothing else for such a row (its poses are the push's). It asks the component
+    and not the mirror, because `teleport` and the two velocity setters change the body and the mirror
+    together: against the mirror nothing would differ after them, and the component would go on showing
+    the velocity of the last move, which a release one step later would give back to the body. So a carried
+    body that is let go keeps that velocity, as a thing that is thrown does, and zero written with the change
+    stops it. This holds for a body made DYNAMIC and for one that stays KINEMATIC and only loses the flag:
+    without a written velocity that one goes on at the velocity of its last move, as it did before.
+  - **From the pull on.** The component is right once the pull has run, which in the scheduler is the same
+    fixed step. A caller that pushes twice with no pull between sees the old velocity in a frozen body's
+    component for that long, and a motion type written alone then releases the body with it.
 - **Pull.** `pull_transforms` acquires a chunk's non-const spans at the first row that needs writing
   (awake, first pull, teleported), so chunks of sleeping bodies are left unstamped and every row resolves
   its record once; the pull that first sees a row asleep writes `previous = current`, so a sleeping body's
@@ -445,8 +471,8 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   row (`target_of_row`), where a mismatch is a counted drop (`droppedCommands`): a command queued for a
   pending entity, or one whose target changed kind since the call. `character_move` lands in the row (`desiredVelocity`) and is consumed by the next
   `step`, so the push never writes `character_controller` (its system declares the component as a read). A
-  `teleport` of a row the pull never visits (static, `KINEMATIC_MOVES_WITH_TRANSFORM`) writes the entity's
-  `local_transform` at once so later edits of it are measured against the teleported pose.
+  `teleport` of a row whose pose the pull never writes (static, `KINEMATIC_MOVES_WITH_TRANSFORM`) writes the
+  entity's `local_transform` at once so later edits of it are measured against the teleported pose.
 - **Gravity bound (code sweep G1-2).** `set_gravity` refuses a gravity longer than `MAX_GRAVITY_MAGNITUDE`
   (1000 m/s^2, about 100 g) with core `INVALID_ARGUMENT` and keeps the one in effect, and
   `physics_settings::validate` rejects such a settings gravity (a project.json `physics.gravity` included):

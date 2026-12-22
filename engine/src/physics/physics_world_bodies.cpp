@@ -663,9 +663,11 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
     creation.mRestitution = surface.restitution;
     creation.mAllowedDOFs = allowed_dofs(authored.flags, target);
     creation.mApplyGyroscopicForce = has_flag(authored.flags, rigid_body_flags::USE_GYROSCOPIC_FORCE);
-    // Jolt would move a kinematic body by the velocities a static rigid_body may still carry in its component.
-    creation.mLinearVelocity = staticSensor ? JPH::Vec3::sZero() : jolt::to_jolt(authored.linearVelocity);
-    creation.mAngularVelocity = staticSensor ? JPH::Vec3::sZero() : jolt::to_jolt(authored.angularVelocity);
+    // A STATIC body has no velocity, whatever its component still carries (#358). Jolt would keep one for
+    // the day the body is made to move, and it would move a static trigger, a kinematic body, by it at once.
+    const bool takesVelocity = motion != motion_type::STATIC;
+    creation.mLinearVelocity = takesVelocity ? jolt::to_jolt(authored.linearVelocity) : JPH::Vec3::sZero();
+    creation.mAngularVelocity = takesVelocity ? jolt::to_jolt(authored.angularVelocity) : JPH::Vec3::sZero();
     // The kinematic trigger of the engine also reports static geometry. A static trigger does not: the flag
     // stays off and its layer keeps it from static bodies.
     creation.mCollideKinematicVsNonDynamic = built.isTrigger && motion == motion_type::KINEMATIC;
@@ -718,6 +720,10 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
     row.colliderSignature = collider_signature(input);
     row.surface = surface;
     row.mirror = authored;
+    if (motion == motion_type::STATIC) {
+        // The velocity a STATIC rigid_body was authored with is none the body has (#358).
+        note_frozen_velocity(row);
+    }
     row.lastPulled = pose;
     row.lastScale = pose.scale;
     row.convexAsset = built.convexAsset;
@@ -1356,6 +1362,10 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
             apply_body_properties(*row, authored);
         }
         mirror_applied_fields(row->mirror, authored, dirty);
+        if (row->motion == motion_type::STATIC) {
+            // A rebuild that made the body STATIC took its velocity, as a motion type written alone does (#358).
+            note_frozen_velocity(*row);
+        }
     }
     pendingScratch.clear();
 }
