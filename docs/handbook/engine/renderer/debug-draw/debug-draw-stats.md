@@ -36,6 +36,7 @@ struct debug_draw_stats
 <tr><td>public</td><td><code class="signature">text<wbr>Dropped<wbr>Without<wbr>View</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">textQueued</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">text<wbr>Truncated</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">timed<wbr>Shapes<wbr>Dropped</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 </tbody>
 </table>
 

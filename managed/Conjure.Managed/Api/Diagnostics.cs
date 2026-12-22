@@ -153,6 +153,8 @@ public static unsafe class Diagnostics
     /// invalid argument throws) and then drawn in Debug and Development builds, the editor included, when a
     /// renderer runs; it is a silent no-op in Distribution and without a renderer (rendering disabled or
     /// compiled out).
+    /// A timed shape that would exceed 1,048,576 queued vertices in its depth mode is dropped whole,
+    /// with one warning in the log when drops begin.
     /// </summary>
     public static class Draw
     {

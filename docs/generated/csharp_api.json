@@ -6617,7 +6617,7 @@
         "public static class Draw"
       ],
       "doc": {
-        "summary": "Debug drawing in world space through the engine's debug lines; 'seconds' of 0 means this frame only, a\npositive value keeps the shape for that long. Colours are packed RGBA8. Every call is validated (an\ninvalid argument throws) and then drawn in Debug and Development builds, the editor included, when a\nrenderer runs; it is a silent no-op in Distribution and without a renderer (rendering disabled or\ncompiled out)."
+        "summary": "Debug drawing in world space through the engine's debug lines; 'seconds' of 0 means this frame only, a\npositive value keeps the shape for that long. Colours are packed RGBA8. Every call is validated (an\ninvalid argument throws) and then drawn in Debug and Development builds, the editor included, when a\nrenderer runs; it is a silent no-op in Distribution and without a renderer (rendering disabled or\ncompiled out).\nA timed shape that would exceed 1,048,576 queued vertices in its depth mode is dropped whole,\nwith one warning in the log when drops begin."
       },
       "members": [
         {

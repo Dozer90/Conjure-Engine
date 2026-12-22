@@ -53,6 +53,10 @@ class CONJURE_API debug_draw
 <tr><td>private</td><td><code class="signature">mMutex</code></td><td><code class="signature"><span class="k">mutable</span> std::mutex</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStats</code></td><td><code class="signature"><a href="debug-draw-stats.html">debug_draw_stats</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTimed</code></td><td><code class="signature">std::vector&lt;<a href="debug-draw-timed-entry.html">timed_entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Timed<wbr>Depth<wbr>Vertices</code></td><td><code class="signature"><a href="../../core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Timed<wbr>Dropped<wbr>This<wbr>Frame</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Timed<wbr>Overflow<wbr>Warned</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Timed<wbr>Overlay<wbr>Vertices</code></td><td><code class="signature"><a href="../../core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTimedText</code></td><td><code class="signature">std::vector&lt;<a href="debug-draw-text-record.html">text_record</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Timed<wbr>Text<wbr>Bytes</code></td><td><code class="signature">std::vector&lt;<span class="k">char</span>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
@@ -127,7 +131,7 @@ class CONJURE_API debug_draw
 
 <div class="function-declaration" id="function-stats-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="debug-draw-stats.html">debug_draw_stats</a> stats() <span class="k">const</span>;</code></pre></div>
 
-<p>The text counters and the size of the last <code>append_to</code>.</p>
+<p>The text and timed shape counters and the size of the last <code>append_to</code>.</p>
 
 #### `submit` {#function-submit}
 

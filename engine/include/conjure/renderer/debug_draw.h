@@ -81,8 +81,8 @@ namespace conjure::renderer {
     };
 
     /// <summary>
-    /// What a debug_draw did with its text, and the size of its last append. The text counters are cumulative
-    /// over the drawer's life.
+    /// What a debug_draw did with text and timed shapes, and the size of its last append. The counters are
+    /// cumulative over the drawer's life.
     /// </summary>
     struct debug_draw_stats {
         u64 textQueued = 0;                 // text calls kept (truncated ones included)
@@ -90,6 +90,7 @@ namespace conjure::renderer {
         u64 textDroppedWithoutView = 0;     // this-frame text appended without a view
         u64 textDroppedArenaFull = 0;       // calls refused at MAX_DEBUG_TEXT_ARENA_BYTES
         u32 lastAppendVertices = 0;         // vertices (lines and text) the last append_to added to its target
+        u64 timedShapesDropped = 0;         // whole calls refused at the timed vertex limit
 
         [[nodiscard]] bool operator==(const debug_draw_stats &other) const noexcept = default;
     };
@@ -207,9 +208,13 @@ namespace conjure::renderer {
     /// The engine-owned facade: immediate shapes and text (drawn for one frame) and timed shapes and text
     /// (kept for durationSeconds). Thread-safe; append_to() and tick() run on the main thread each frame.
     /// Immediate shapes are written straight into the frame list under the mutex; only timed shapes
-    /// build a buffer of their own (outside the lock). Text is kept as text in two byte arenas (this
-    /// frame's and the timed one) that keep their capacity, so a steady frame allocates nothing once
-    /// they have grown, and append_to expands it into lines against the view it is given.
+    /// build a buffer of their own (outside the lock). Timed shapes share MAX_DEBUG_VERTICES per depth
+    /// mode. A call exceeding either budget is dropped whole and counted in timedShapesDropped. The first
+    /// drop warns. A tick without drops arms the warning again once both lists are at most half full.
+    /// Empty shapes occupy no timed entry.
+    /// Text is kept as text in two byte arenas (this frame's and the timed one) that keep their capacity,
+    /// so a steady frame allocates nothing once they have grown, and append_to expands it into lines
+    /// against the view it is given.
     /// </summary>
     class CONJURE_API debug_draw {
         private:
@@ -233,6 +238,10 @@ namespace conjure::renderer {
             mutable std::mutex mMutex = {};
             debug_draw_buffer mImmediate = {};
             std::vector<timed_entry> mTimed = {};
+            usize mTimedDepthVertices = 0;
+            usize mTimedOverlayVertices = 0;
+            bool mTimedDroppedThisFrame = false;
+            bool mTimedOverflowWarned = false;
             std::vector<text_record> mImmediateText = {};
             std::vector<char> mImmediateTextBytes = {};
             std::vector<text_record> mTimedText = {};   // in arena order: the offsets grow along the list
@@ -342,7 +351,7 @@ namespace conjure::renderer {
             [[nodiscard]] usize timed_entry_count() const;
 
             /// <summary>
-            /// The text counters and the size of the last append_to.
+            /// The text and timed shape counters and the size of the last append_to.
             /// </summary>
             [[nodiscard]] debug_draw_stats stats() const;
 

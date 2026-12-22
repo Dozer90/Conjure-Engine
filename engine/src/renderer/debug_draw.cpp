@@ -1,4 +1,5 @@
 #include "conjure/renderer/debug_draw.h"
+#include "conjure/renderer/log_category.h"
 
 #include "renderer/debug_font.h"
 
@@ -355,22 +356,55 @@ void debug_draw::submit(const debug_draw_buffer &shape, f32 durationSeconds) {
 }
 
 void debug_draw::add_timed(debug_draw_buffer &&shape, f32 durationSeconds) {
-    // The entry (and the copy of its vertices) is built before the lock is taken.
-    timed_entry entry = {};
-    entry.shape = std::move(shape);
-    entry.remainingSeconds = durationSeconds;
-    const std::scoped_lock lock(mMutex);
-    mTimed.push_back(std::move(entry));
+    // Empty submissions would otherwise grow the list without spending any of the vertex budget.
+    if (shape.empty()) {
+        return;
+    }
+    const usize tested = shape.depth_tested().size();
+    const usize overlay = shape.overlay().size();
+    timed_entry entry = {.shape = std::move(shape), .remainingSeconds = durationSeconds};
+    {
+        const std::scoped_lock lock(mMutex);
+        if (mTimedDepthVertices + tested <= MAX_DEBUG_VERTICES &&
+            mTimedOverlayVertices + overlay <= MAX_DEBUG_VERTICES) {
+            mTimed.push_back(std::move(entry));
+            mTimedDepthVertices += tested;
+            mTimedOverlayVertices += overlay;
+            return;
+        }
+        ++mStats.timedShapesDropped;
+        mTimedDroppedThisFrame = true;
+        if (mTimedOverflowWarned) {
+            return;
+        }
+        mTimedOverflowWarned = true;
+    }
+    // Log sinks can call back into the drawer.
+    CONJURE_LOG_WARN(
+      LOG_RENDERER,
+      "debug_draw: dropping timed shapes that exceed MAX_DEBUG_VERTICES ({}) per depth mode",
+      MAX_DEBUG_VERTICES
+    );
 }
 
 void debug_draw::tick(f32 deltaSeconds) {
     const std::scoped_lock lock(mMutex);
     for (timed_entry &entry : mTimed) {
         entry.remainingSeconds -= deltaSeconds;
+        if (entry.remainingSeconds <= 0.0f) {
+            mTimedDepthVertices -= entry.shape.depth_tested().size();
+            mTimedOverlayVertices -= entry.shape.overlay().size();
+        }
     }
     std::erase_if(mTimed, [](const timed_entry &entry) {
         return entry.remainingSeconds <= 0.0f;
     });
+    // A frame without a fixed step may submit nothing while the lists are still full (R19).
+    if (!mTimedDroppedThisFrame && mTimedDepthVertices <= MAX_DEBUG_VERTICES / 2 &&
+        mTimedOverlayVertices <= MAX_DEBUG_VERTICES / 2) {
+        mTimedOverflowWarned = false;
+    }
+    mTimedDroppedThisFrame = false;
 
     // The live text records move to the front of their list and their bytes to the front of the arena, in
     // order, so the arena never holds the bytes of expired text and keeps its capacity.
@@ -439,6 +473,8 @@ void debug_draw::clear() {
     const std::scoped_lock lock(mMutex);
     mImmediate.clear();
     mTimed.clear();
+    mTimedDepthVertices = 0;
+    mTimedOverlayVertices = 0;
     mImmediateText.clear();
     mImmediateTextBytes.clear();
     mTimedText.clear();

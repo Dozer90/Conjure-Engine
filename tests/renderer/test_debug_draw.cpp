@@ -2,6 +2,7 @@
 
 #include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/approx.h"
+#include "conjure/testing/log_capture.h"
 #include "conjure/testing/test_environment.h"
 
 #include "renderer/debug_font.h"
@@ -11,6 +12,7 @@
 #include "conjure/renderer/limits.h"
 
 #include "conjure/core/jobs/job_system.h"
+#include "conjure/core/log.h"
 #include "conjure/core/math.h"
 #include "conjure/core/types.h"
 
@@ -313,6 +315,130 @@ TEST_SUITE("renderer/debug_draw") {
         frame.clear();
         facade.append_to(frame);
         CHECK(frame.empty());
+    }
+
+    TEST_CASE("regression - code sweep A7-3 timed shapes beyond the budget are dropped and counted") {
+        log_capture logs = {};
+        debug_draw facade = {};
+        debug_depth depth = debug_depth::TESTED;
+        SUBCASE("the depth-tested list fills first") {
+            depth = debug_depth::TESTED;
+        }
+        SUBCASE("the overlay list fills first") {
+            depth = debug_depth::OVERLAY;
+        }
+        const debug_depth other = depth == debug_depth::TESTED ? debug_depth::OVERLAY : debug_depth::TESTED;
+        const math::vec3 start = math::vec3(0.0f);
+        const math::vec3 end = math::vec3(1.0f);
+
+        // Queue one line short of the cap using a small reusable block.
+        constexpr u32 BLOCK_VERTICES = 2048;
+        constexpr u32 BLOCKS = MAX_DEBUG_VERTICES / BLOCK_VERTICES;
+        static_assert(BLOCKS * BLOCK_VERTICES == MAX_DEBUG_VERTICES);
+        debug_draw_buffer tail = {};
+        for (u32 index = 0; index < BLOCK_VERTICES - 2; index += 2) {
+            tail.line(start, end, RED, depth);
+        }
+        debug_draw_buffer block = tail;
+        block.line(start, end, RED, depth);
+        const auto fill = [&]() {
+            for (u32 index = 1; index < BLOCKS; ++index) {
+                facade.submit(block, 1.0f);
+            }
+            facade.submit(tail, 1.0f);
+        };
+        fill();
+        CHECK(facade.timed_entry_count() == BLOCKS);
+        CHECK(facade.stats().timedShapesDropped == 0);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+
+        facade.box(unit_box(), RED, 5.0f, depth);
+        CHECK(facade.timed_entry_count() == BLOCKS);
+        CHECK(facade.stats().timedShapesDropped == 1);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.contains(core::log_level::WARN, "MAX_DEBUG_VERTICES"));
+        debug_draw_buffer mixed = {};
+        mixed.line(start, end, RED, depth);
+        mixed.line(start, end, RED, other);
+        facade.submit(mixed, 5.0f);       // fills the list exactly
+        facade.submit(mixed, 5.0f);       // neither half may survive
+        facade.line(start, end, RED, 5.0f, other);
+        CHECK(facade.timed_entry_count() == BLOCKS + 2);
+        CHECK(facade.stats().timedShapesDropped == 2);
+
+        facade.tick(0.5f);
+        facade.line(start, end, RED, 5.0f, depth);
+        CHECK(facade.stats().timedShapesDropped == 3);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        facade.tick(0.5f);
+        CHECK(facade.timed_entry_count() == 2);
+        debug_draw_buffer frame = {};
+        facade.append_to(frame);
+        CHECK(frame.depth_tested().size() == (depth == debug_depth::TESTED ? 2u : 4u));
+        CHECK(frame.overlay().size() == (depth == debug_depth::OVERLAY ? 2u : 4u));
+
+        // The expired blocks fit again. A frame without drops arms the next warning.
+        facade.tick(0.5f);
+        fill();
+        CHECK(facade.timed_entry_count() == BLOCKS + 2);
+        facade.box(unit_box(), RED, 5.0f, depth);
+        CHECK(facade.timed_entry_count() == BLOCKS + 2);
+        CHECK(facade.stats().timedShapesDropped == 4);
+        CHECK(logs.count(core::log_level::WARN) == 2);
+        facade.clear();
+        facade.box(unit_box(), RED, 5.0f, depth);
+        CHECK(facade.timed_entry_count() == 1);
+        CHECK(facade.stats().timedShapesDropped == 4);
+    }
+
+    TEST_CASE("regression - A7-3 fixed step gaps do not repeat the timed shape warning") {
+        for (const debug_depth depth : {debug_depth::TESTED, debug_depth::OVERLAY}) {
+            CAPTURE(depth);
+            log_capture logs = {};
+            debug_draw facade = {};
+            debug_draw_buffer half = {};
+            const math::vec3 start = math::vec3(0.0f);
+            const math::vec3 end = math::vec3(1.0f);
+            for (u32 index = 0; index < MAX_DEBUG_VERTICES / 4; ++index) {
+                half.line(start, end, RED, depth);
+            }
+            const auto line = [&]() {
+                facade.line(start, end, RED, 1.0f, depth);
+            };
+            facade.submit(half, 8.0f);
+            facade.submit(half, 1.0f);
+            line();
+            facade.tick(0.25f);
+            facade.tick(0.25f);    // A frame without a fixed step submits nothing, but the list is full.
+            line();
+            CHECK(facade.stats().timedShapesDropped == 2);
+            CHECK(logs.count(core::log_level::WARN) == 1);
+
+            facade.tick(0.5f);     // Back at half, but there was a drop this frame.
+            line();
+            facade.submit(half, 1.0f);
+            facade.tick(0.25f);
+            facade.tick(0.25f);    // No drops, but still one line over half in this depth mode.
+            facade.submit(half, 1.0f);
+            CHECK(facade.stats().timedShapesDropped == 4);
+            CHECK(logs.count(core::log_level::WARN) == 1);
+
+            facade.tick(0.25f);
+            facade.tick(0.25f);    // The line expires on a drop-free tick, leaving exactly half.
+            facade.submit(half, 1.0f);
+            line();
+            line();
+            CHECK(facade.stats().timedShapesDropped == 6);
+            CHECK(logs.count(core::log_level::WARN) == 2);
+        }
+    }
+
+    TEST_CASE("debug_draw - empty timed shapes do not occupy the queue") {
+        debug_draw facade = {};
+        facade.submit(debug_draw_buffer{}, 1.0f);
+        facade.box(math::aabb(), RED, 1.0f);
+        CHECK(facade.timed_entry_count() == 0);
+        CHECK(facade.stats().timedShapesDropped == 0);
     }
 
     TEST_CASE("debug_draw - the depth mode is a typed argument that cannot be confused with a duration") {

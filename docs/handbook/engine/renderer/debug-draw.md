@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/renderer/debug_draw.h` |
 | C++ guides | [Rendering](guides/index.md), [Rendering a frame](guides/rendering-a-frame.md) |
 
-<p>The engine-owned facade: immediate shapes and text (drawn for one frame) and timed shapes and text (kept for <code>durationSeconds</code>). Thread-safe; <code>append_to()</code> and <code>tick()</code> run on the main thread each frame. Immediate shapes are written straight into the frame list under the mutex; only timed shapes build a buffer of their own (outside the lock). Text is kept as text in two <code><a href="../core/types.html#symbol-byte">byte</a></code> arenas (this frame&#x27;s and the timed one) that keep their capacity, so a steady frame allocates nothing once they have grown, and <code>append_to</code> expands it into lines against the view it is given.</p>
+<p>The engine-owned facade: immediate shapes and text (drawn for one frame) and timed shapes and text (kept for <code>durationSeconds</code>). Thread-safe; <code>append_to()</code> and <code>tick()</code> run on the main thread each frame. Immediate shapes are written straight into the frame list under the mutex; only timed shapes build a buffer of their own (outside the lock). Timed shapes share <code>MAX_DEBUG_VERTICES</code> per depth mode. A call exceeding either budget is dropped whole and counted in <code>timedShapesDropped</code>. The first drop warns. A tick without drops arms the warning again once both lists are at most half full. Empty shapes occupy no timed entry. Text is kept as text in two <code><a href="../core/types.html#symbol-byte">byte</a></code> arenas (this frame&#x27;s and the timed one) that keep their capacity, so a steady frame allocates nothing once they have grown, and <code>append_to</code> expands it into lines against the view it is given.</p>
 
 ## Structs
 
@@ -19,7 +19,7 @@ kind: header
 |---|---|
 | [`debug_draw::text_record`](debug-draw/debug-draw-text-record.md) | One text call: where it is anchored, how it is drawn and where its bytes are in its arena. |
 | [`debug_draw::timed_entry`](debug-draw/debug-draw-timed-entry.md) |  |
-| [`debug_draw_stats`](debug-draw/debug-draw-stats.md) | What a <code><a href="debug-draw/debug-draw.html">debug_draw</a></code> did with its text, and the size of its last append. The text counters are cumulative over the drawer&#x27;s life. |
+| [`debug_draw_stats`](debug-draw/debug-draw-stats.md) | What a <code><a href="debug-draw/debug-draw.html">debug_draw</a></code> did with text and timed shapes, and the size of its last append. The counters are cumulative over the drawer&#x27;s life. |
 | [`debug_text_view`](debug-draw/debug-text-view.md) | The camera debug text faces, built by the engine&#x27;s extraction from the main camera each frame. A <code>viewportHeightPixels</code> that is not a positive finite number means there is no view: the text queued for this frame is dropped and counted, and the timed text waits for an append that has a view. |
 | [`debug_vertex`](debug-draw/debug-vertex.md) | One line vertex as the GPU consumes it (<code>gpu_debug_vertex</code>): position and an RGBA8 colour. |
 
@@ -27,7 +27,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`debug_draw`](debug-draw/debug-draw.md) | The engine-owned facade: immediate shapes and text (drawn for one frame) and timed shapes and text (kept for <code>durationSeconds</code>). Thread-safe; <code>append_to()</code> and <code>tick()</code> run on the main thread each frame. Immediate shapes are written straight into the frame list under the mutex; only timed shapes build a buffer of their own (outside the lock). Text is kept as text in two <code><a href="../core/types.html#symbol-byte">byte</a></code> arenas (this frame&#x27;s and the timed one) that keep their capacity, so a steady frame allocates nothing once they have grown, and <code>append_to</code> expands it into lines against the view it is given. |
+| [`debug_draw`](debug-draw/debug-draw.md) | The engine-owned facade: immediate shapes and text (drawn for one frame) and timed shapes and text (kept for <code>durationSeconds</code>). Thread-safe; <code>append_to()</code> and <code>tick()</code> run on the main thread each frame. Immediate shapes are written straight into the frame list under the mutex; only timed shapes build a buffer of their own (outside the lock). Timed shapes share <code>MAX_DEBUG_VERTICES</code> per depth mode. A call exceeding either budget is dropped whole and counted in <code>timedShapesDropped</code>. The first drop warns. A tick without drops arms the warning again once both lists are at most half full. Empty shapes occupy no timed entry. Text is kept as text in two <code><a href="../core/types.html#symbol-byte">byte</a></code> arenas (this frame&#x27;s and the timed one) that keep their capacity, so a steady frame allocates nothing once they have grown, and <code>append_to</code> expands it into lines against the view it is given. |
 | [`debug_draw_buffer`](debug-draw/debug-draw-buffer.md) | Line primitives collected for one frame. Each shape call appends pairs of vertices to the depth-tested or the overlay list; the lists are capped at <code>MAX_DEBUG_VERTICES</code> each (excess is dropped and counted). |
 
 ## Enumerations

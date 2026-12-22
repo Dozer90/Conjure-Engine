@@ -463,6 +463,12 @@ target, and a swapchain refusing the acquire or the present without device loss.
 (`docs/handbook/engine/renderer.md` section 7) lists what each latch looks at and the warnings
 that are logged once and never armed again.
 
+Timed debug shapes share a budget of `MAX_DEBUG_VERTICES` for each depth mode. If either list
+cannot fit a submitted shape, the drawer refuses the entire submission, increments
+`debug_draw_stats::timedShapesDropped` and warns once. The next warning is possible after a tick
+without refusals ends with both lists at most half full.
+Empty submissions consume no entries. Expiry and clearing return the space.
+
 A stale gpu id draws the fallback (unit cube, white texture, magenta unlit material, grey
 environment) and WARNs once per id (for the first 1024 such ids). An empty material slot is not a
 fallback (#261): extraction leaves it the null id, which draws the default material

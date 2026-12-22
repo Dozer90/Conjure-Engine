@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Declared in | [`Diagnostics`](Diagnostics.md) |
 
-<p>Debug drawing in world space through the engine's debug lines; <code>seconds</code> of 0 means this frame only, a positive value keeps the shape for that long. Colours are packed RGBA8. Every call is validated (an invalid argument throws) and then drawn in Debug and Development builds, the editor included, when a renderer runs; it is a silent no-op in Distribution and without a renderer (rendering disabled or compiled out).</p>
+<p>Debug drawing in world space through the engine's debug lines; <code>seconds</code> of 0 means this frame only, a positive value keeps the shape for that long. Colours are packed RGBA8. Every call is validated (an invalid argument throws) and then drawn in Debug and Development builds, the editor included, when a renderer runs; it is a silent no-op in Distribution and without a renderer (rendering disabled or compiled out). A timed shape that would exceed 1,048,576 queued vertices in its depth mode is dropped whole, with one warning in the log when drops begin.</p>
 
 ## Syntax
 
