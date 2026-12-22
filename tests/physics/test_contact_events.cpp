@@ -1775,6 +1775,46 @@ TEST_SUITE("physics/contact_events") {
         CHECK(logs.count(core::log_level::WARN) == 0);
     }
 
+    TEST_CASE("regression - code sweep F063 exits that wait for room warn once a step and are all counted") {
+        // Twelve bodies enter a trigger four at a time, which the budget of four holds. All twelve are
+        // destroyed at once: their exits leave four a step.
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = awake_settings();
+        settings.gravity = math::vec3(0.0f);
+        settings.maxContactEventsPerStep = 4;
+        physics_fixture fixture(jobs, settings);
+        (void)fixture.spawn_static_trigger(math::vec3(0.0f, 0.5f, 0.0f), math::vec3(40.0f, 1.0f, 2.0f));
+        testing::log_capture logs = {};
+        std::array<ecs::entity, 12> boxes = {};
+        trigger_tally tally = {};
+        for (u32 index = 0; index < boxes.size(); ++index) {
+            boxes[index] = fixture.spawn_box(math::vec3(static_cast<f32>(index) * 1.5f - 9.0f, 0.5f, 0.0f));
+            if (index % 4 == 3) {
+                tally.run(fixture, 2);
+            }
+        }
+        REQUIRE(tally.enters == 12);
+        REQUIRE(fixture.physics.stats().droppedContactEvents == 0);
+        REQUIRE(logs.count(core::log_level::WARN) == 0);
+        for (const ecs::entity box : boxes) {
+            CONJURE_REQUIRE_OK(fixture.world.destroy_entity(box));
+        }
+        // Eight exits wait after the first step, four after the second. The first step also counts eight
+        // of the twelve REMOVED records Jolt made for the destroyed bodies, which the budget of four cut.
+        tally.run(fixture, 1);
+        CHECK(tally.exits == 4);
+        CHECK(fixture.physics.stats().droppedContactEvents == 8 + 8);
+        CHECK(warnings_with(logs, "contact event buffer full") == 1);
+        tally.run(fixture, 1);
+        CHECK(tally.exits == 8);
+        CHECK(fixture.physics.stats().droppedContactEvents == 8 + 8 + 4);
+        CHECK(warnings_with(logs, "contact event buffer full") == 2);
+        tally.run(fixture, 2);
+        CHECK(tally.exits == 12);
+        CHECK(fixture.physics.stats().droppedContactEvents == 8 + 8 + 4);
+        CHECK(warnings_with(logs, "contact event buffer full") == 2);
+    }
+
     TEST_CASE("regression - code sweep F063 a full slot keeps the records that rank first in any arrival order") {
         const auto kept = [](std::span<const u32> order) {
             physics::contact_collector collector = {};

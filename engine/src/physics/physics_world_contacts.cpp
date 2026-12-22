@@ -7,6 +7,7 @@
 #include "conjure/core/radix_sort.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <utility>
 
 namespace conjure::physics {
@@ -108,19 +109,21 @@ void physics_world::state::emit_transition(const contact_event &event, u64 key) 
 }
 
 void physics_world::state::emit_pending_exits() {
-    usize kept = 0;
-    for (usize index = 0; index < pendingExits.size(); ++index) {
-        if (reserve_transitions(1)) {
-            emit_transition(pendingExits[index], pendingExitKeys[index]);
-            eventsUnordered = true;
-            continue;
-        }
-        pendingExits[kept] = pendingExits[index];
-        pendingExitKeys[kept] = pendingExitKeys[index];
-        ++kept;
+    // Nothing else is in the buffer yet, so once one exit finds no room none of the later ones does. The
+    // refusal counted that one and logged; the ones behind it are counted without another WARN, so the
+    // limit on the WARN counts steps, not waiting exits.
+    usize sent = 0;
+    while (sent < pendingExits.size() && reserve_transitions(1)) {
+        emit_transition(pendingExits[sent], pendingExitKeys[sent]);
+        eventsUnordered = true;
+        ++sent;
     }
-    pendingExits.resize(kept);
-    pendingExitKeys.resize(kept);
+    const usize waiting = pendingExits.size() - sent;
+    if (waiting > 1) {
+        stats.droppedContactEvents += static_cast<u32>(waiting - 1);
+    }
+    pendingExits.erase(pendingExits.begin(), pendingExits.begin() + static_cast<std::ptrdiff_t>(sent));
+    pendingExitKeys.erase(pendingExitKeys.begin(), pendingExitKeys.begin() + static_cast<std::ptrdiff_t>(sent));
 }
 
 bool physics_world::state::contact_is_live(u32 bodyA, u32 bodyB, bool liveRecord) const {
