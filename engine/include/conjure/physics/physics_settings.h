@@ -32,14 +32,22 @@ namespace conjure::physics {
         // number at most the larger of this and maxContactEventsPerStep.
         u32 maxBodyPairs = 65536;
         u32 maxContactConstraints = 16384;      // 4 .. 1 << 24; a step past it reports ContactConstraintsFull
-        u32 collisionSteps = 1;                 // PhysicsSystem::Update inCollisionSteps
+        // PhysicsSystem::Update inCollisionSteps. One update holds every job of all its steps at once, and
+        // Jolt has room for 2048. From 4 steps on, a machine with many threads therefore splits a step into
+        // fewer jobs of a kind (4 steps: 31 at most, 8: 15, 16: 7), with a WARN when the world is built; the
+        // result of the step does not change. Above 53 steps the world uses 53, with a WARN.
+        u32 collisionSteps = 1;
         // The scratch block one step works in. A step that needs more takes the rest from the heap, slower
         // and with a WARN (physics_stats::tempAllocatorOverflows); how much a step needs grows with
         // maxContactConstraints and with the bodies that are awake.
         usize tempAllocatorBytes = 32 * MIB;
-        // jolt_job_system pool: a power of two of at least 64 (the pool pages by it) that covers the jobs
-        // one PhysicsSystem::Update creates, roughly ten per worker thread plus a dozen; Jolt's own
-        // cMaxPhysicsJobs is 2048. An exhausted pool is fatal (CONJURE_FATAL_ASSERT in CreateJob).
+        // The Jolt jobs that can be alive at once: a power of two of at least 64. Jolt's own limit is 2048,
+        // and above it the world uses 2048, with a WARN. The world starts its pool larger than this when
+        // collisionSteps and the worker count build more jobs in one update (about eight for each thread and
+        // step). A step that still needs more doubles the pool, slower and with a WARN
+        // (physics_stats::jobPoolGrowths), up to Jolt's limit. Half of that limit is kept for the jobs Jolt
+        // creates while a step runs, whose number depends on the scene; a step that needs more than 2048 jobs
+        // at once stops the process.
         u32 maxJobs = 2048;
         u32 maxBarriers = 8;                    // JPH::JobSystemWithBarrier::Init
         // The most contact events one step reports. A step with more drops STAY events first, and an ENTER or

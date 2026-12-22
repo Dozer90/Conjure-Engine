@@ -56,10 +56,33 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   allocator, so the "allocation free step" tests cover Jolt too.
 - **Jobs.** `core::jobs::job_system::schedule` allocates a counter per call, which would break P15, so
   the adapter uses `parallel_for_slots`. Its `run_parallel` dispatches `worker_count()` helper ranges that pop Jolt
-  jobs from a fixed ring while range 0 (always the caller) runs `PhysicsSystem::Update`; helpers wait on a
+  jobs from a ring while range 0 (always the caller) runs `PhysicsSystem::Update`; helpers wait on a
   generation counter with `std::atomic::wait`. With 0 workers every job runs inline inside `QueueJob`,
   like `JobSystemSingleThreaded`, and both paths are bit-identical (`slow/test_determinism_parallel.cpp`, 0 versus 4
-  workers, in `conjure_physics_slow_tests`, labelled `physics;slow`).
+  workers, in `conjure_physics_slow_tests`, labelled `physics;slow`). An update keeps a handle to every job it
+  builds before the step runs until it returns, so a step that needs more slots than the pool has cannot
+  count on one coming back: the pool and the ring double, with a `WARN` that names the old and the new size,
+  and keep what they gained (`test_jolt_job_system.cpp`). Like a scratch overflow (below), that is an
+  allocation inside a step, against P15; `physics_stats::jobPoolGrowths` counts the times. Growth stops at
+  `jolt_job_system::MAX_JOBS`, Jolt's `cMaxPhysicsJobs` (2,048): an update copies the handle of every job it
+  builds into a stack array of that size, which only a Jolt assert guards, and a barrier holds as many. A
+  step that needs one job more is a fatal assert in the adapter, before Jolt writes past either.
+- **Jobs and the settings (code sweep F418).** With validated settings the jobs an update builds before it
+  runs do not reach that assert. They are `collisionSteps` times eleven single jobs plus about eight for each
+  job of a kind (`jolt_job_system::built_jobs`), and Jolt builds as many jobs of a kind as
+  `GetMaxConcurrency()` reports, 32 at most. The world keeps what is built within `BUILT_JOBS_LIMIT` (1,024):
+  it stores the most jobs of a kind that fit its collision steps (`concurrency_for`), the adapter reports the
+  smaller of that and the threads there are, and a `WARN` says so when the world is built on more threads
+  than fit. A step is then split into fewer jobs (4 steps: 31 at most, 8: 15, 16: 7), the steps stay as the
+  game set them, and the result is the same bit for bit (`test_jolt_job_system.cpp` compares eight workers
+  under the limit with none). Up to 3 steps the world limits nothing: Jolt is told every thread there is, up
+  to its own 32, workers that start after the world was built included. `collisionSteps` above 53 does not
+  fit even with one job of a kind, and `maxJobs` cannot pass 2,048: the world lowers each with a `WARN`. The
+  other half of Jolt's limit is for the jobs it creates while a step runs. Those are not bounded: collision
+  jobs that start again depend on the scene and have no fixed maximum, and a step that needs more of them
+  than the limit leaves is the fatal assert. The pool starts with `maxJobs` slots, or with room for every job
+  one update builds on the threads the world is built on when that is more, so growing is a fallback for the
+  jobs Jolt adds while a step runs and for workers that start later.
 - **Layers.** Object layer = `(moving ? 32 : 0) + layer`: two broad-phase layers (static, moving), a
   64-entry `ObjectLayerPairFilterTable` derived from `physics_layer_table` (static-static never enabled),
   and mask filters for queries. The table comes from `project.json` `extensions.physics_layers`
@@ -375,8 +398,8 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   heap, through the hooks of `jolt_memory`. That breaks P15 for that step, on purpose and out loud:
   `report_scratch_overflow` adds the requests to `physics_stats::tempAllocatorOverflows` after the step and
   logs a WARN with the block size and the most scratch memory in use so far (the first eight steps, then
-  every 1024th). A step that fits allocates nothing, as before. The job pool's limit (`maxJobs`) is the
-  other half of F418 and is not changed here.
+  every 1024th). A step that fits allocates nothing, as before. The job pool is the other half of F418: see
+  "Jobs and the settings".
 - **The contact budget (code sweep F063).** `maxContactEventsPerStep` limits what one step reports and sizes
   the buffers of a step once: each slot's records, the merged records and the events. What is remembered
   across steps, the pair table, has as many entries as the larger of `maxBodyPairs` and
@@ -525,8 +548,8 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   approaches). `on_asset_reloaded` marks every body using the asset for a rebuild.
 - **Settings.** `physics_settings::from_json` reads the snake_case keys of `project.json` `physics`;
   invalid settings are logged and replaced by validated defaults at construction. `maxJobs` must be a
-  power of two (the job pool is a `JPH::FixedSizeFreeList` paged by it) large enough for one update's
-  jobs; `maxBodyPairs` and `maxContactConstraints` must be between 4 and 1 << 24 (Jolt's caches assert
+  power of two of at least 64; the world lowers a `maxJobs` above 2,048 and a `collisionSteps` above 53, each
+  with a WARN (see "Jobs and the settings"); `maxBodyPairs` and `maxContactConstraints` must be between 4 and 1 << 24 (Jolt's caches assert
   below four entries) and `maxCharacters` at least 1. Jolt's Development
   configuration gets `JPH_DEBUG_RENDERER` and `JPH_ENABLE_ASSERTS` PUBLIC on the Jolt target from
   `third_party/CMakeLists.txt` (Jolt's generator expressions cover only Debug and Release); the engine's
@@ -556,7 +579,8 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   `maxContactConstraints` outside 4 .. 1 << 24 and a zero `maxCharacters` (2.1 lists none of them).
 - The only `new` outside Jolt's factory is `jolt::make_jolt_ref` (`jolt_include.h`) for the
   `CharacterVirtual`, a Jolt ref-counted object without a factory; its `JPH_OVERRIDE_NEW_DELETE` keeps
-  the allocation on the tracked allocator.
+  the allocation on the tracked allocator. `jolt_job_system::CreateJob` uses placement `new` to build a job
+  in a slot of its pool, which allocates nothing.
 - `test_collision_mesh_asset.cpp` generates its GLB and OBJ fixtures in memory instead of reading
   `tests/assets/physics/ramp.glb` and `hull.obj`, so the module needs no binary test assets.
 - A character's `velocity` is written back every pull (Jolt leaves it as set, so walking into a wall

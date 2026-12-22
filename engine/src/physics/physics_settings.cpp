@@ -91,7 +91,8 @@ core::result<void> physics_settings::validate() const {
     if (tempAllocatorBytes < MIN_TEMP_ALLOCATOR_BYTES) {
         return setting_error("tempAllocatorBytes", "must be at least 1 MiB");
     }
-    // The job pool is a JPH::FixedSizeFreeList paged by maxJobs, which requires a power of two.
+    // The rule comes from a pool that paged by maxJobs. Today's pool takes any size (jolt_job_system.h), and
+    // a value above Jolt's limit is lowered when the world is built, not rejected here.
     if (maxJobs < MIN_JOBS || !std::has_single_bit(maxJobs)) {
         return setting_error("maxJobs", "must be a power of two of at least 64");
     }

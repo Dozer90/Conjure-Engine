@@ -340,7 +340,8 @@ namespace {
     /// about to unload. The event comes after the module's onDeactivating and before its binary closes: the last
     /// moment at which what a task of that module holds can still be destroyed, and the only one that also covers
     /// a task the module posts as it deactivates (code sweep F582). It is held only where every queued task is
-    /// about to be dropped anyway, while the subsystems stop; a reload in a running session keeps its tasks.
+    /// about to be dropped anyway, while the subsystems stop. A reload in a running session keeps its tasks,
+    /// except those whose code is in the library that closes (drop_tasks_of_a_closing_library).
     /// </summary>
     [[nodiscard]] core::event_subscription drop_tasks_before_each_unload(
       core::event_bus &events,

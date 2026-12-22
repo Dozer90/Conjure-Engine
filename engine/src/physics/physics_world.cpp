@@ -25,6 +25,67 @@
 
 namespace conjure::physics {
 
+namespace {
+
+    // What the job bridge is built with (code sweep F418).
+    struct world_job_limits {
+        u32 maxConcurrency = 1;   // the most jobs of a kind Jolt may build for one step, on any thread count
+        u32 poolJobs = 0;         // the pool's first size
+    };
+
+    /// <summary>
+    /// Fits the job settings to what one PhysicsSystem::Update can hold. It keeps every job it builds until
+    /// it returns, and Jolt's own arrays end at jolt_job_system::MAX_JOBS. A maxJobs above that limit and a
+    /// collisionSteps above jolt_job_system::MAX_COLLISION_STEPS are lowered to it, each with a WARN. Below
+    /// that the steps stay as the game set them: with many steps on many threads Jolt is told to build fewer
+    /// jobs of a kind instead, which changes how a step is split and not what it computes. That limit
+    /// depends on the steps alone: 'threads' are the threads there are now, and they decide only the WARN
+    /// and the pool's first size, which has room for every job an update builds on them, so that growing it
+    /// inside a step stays a rare fallback.
+    /// </summary>
+    [[nodiscard]] world_job_limits fit_world_jobs_to_jolt(physics_settings &settings, u32 threads) {
+        if (settings.maxJobs > jolt_job_system::MAX_JOBS) {
+            CONJURE_LOG_WARN(
+              LOG_PHYSICS,
+              "physics_settings::maxJobs {} is above Jolt's limit; {} is used",
+              settings.maxJobs,
+              jolt_job_system::MAX_JOBS
+            );
+            settings.maxJobs = jolt_job_system::MAX_JOBS;
+        }
+        if (settings.collisionSteps > jolt_job_system::MAX_COLLISION_STEPS) {
+            CONJURE_LOG_WARN(
+              LOG_PHYSICS,
+              "physics_settings::collisionSteps {} needs more jobs than one update can hold; {} is used",
+              settings.collisionSteps,
+              jolt_job_system::MAX_COLLISION_STEPS
+            );
+            settings.collisionSteps = jolt_job_system::MAX_COLLISION_STEPS;
+        }
+        world_job_limits limits = {};
+        // Not the limit for the threads there are now: a job system may start its workers after the world is
+        // built, and the bridge reports the smaller of this and the threads of the moment.
+        limits.maxConcurrency =
+          jolt_job_system::concurrency_for(settings.collisionSteps, jolt_job_system::MAX_CONCURRENCY);
+        const u32 available = std::min(threads, jolt_job_system::MAX_CONCURRENCY);
+        const u32 concurrency = std::min(available, limits.maxConcurrency);
+        if (concurrency < available) {
+            CONJURE_LOG_WARN(
+              LOG_PHYSICS,
+              "physics_settings::collisionSteps {} on {} threads: a step is split into at most {} job(s) of a "
+              "kind instead of {}, so that the jobs of one update fit Jolt's limit",
+              settings.collisionSteps,
+              threads,
+              concurrency,
+              available
+            );
+        }
+        limits.poolJobs = std::max(settings.maxJobs, jolt_job_system::built_jobs(settings.collisionSteps, concurrency));
+        return limits;
+    }
+}
+
+
 /*===========================================================================*/
 /*===========================================================================*/
 // physics_component_ids
@@ -66,7 +127,9 @@ physics_world::state::state(const physics_settings &requested, core::jobs::job_s
     }
     gravity = settings.gravity;
 
-    jobSystem.init(settings.maxJobs, settings.maxBarriers, *jobs);
+    const world_job_limits jobLimits = fit_world_jobs_to_jolt(settings, jobs->worker_count() + 1);
+    jobSystem.init(jobLimits.poolJobs, settings.maxBarriers, *jobs);
+    jobSystem.set_max_concurrency(jobLimits.maxConcurrency);
     tempAllocator = std::make_unique<jolt_temp_allocator>(settings.tempAllocatorBytes);
     layerTables = std::make_unique<jolt::layer_tables>(settings.layers);
     physicsSystem = std::make_unique<JPH::PhysicsSystem>();
@@ -693,6 +756,7 @@ physics_stats physics_world::stats() const noexcept {
     snapshot.activeBodies = active_body_count();
     snapshot.characters = mState->characterCount;
     snapshot.shapeCacheEntries = mState->shapes.size();
+    snapshot.jobPoolGrowths = mState->jobSystem.pool_growths();
     return snapshot;
 }
 

@@ -108,7 +108,7 @@ TEST_SUITE("physics/physics_settings") {
         settings = {};
         settings.maxJobs = 63;
         check_rejected(settings, "maxJobs");
-        // Jolt's FixedSizeFreeList pages by maxJobs and asserts on anything but a power of two.
+        // At least 64 and a power of two: 100 is not one.
         settings = {};
         settings.maxJobs = 100;
         check_rejected(settings, "maxJobs");

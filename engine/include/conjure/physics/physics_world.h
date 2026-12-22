@@ -64,6 +64,9 @@ namespace conjure::physics {
         // cumulative: scratch requests of a step that did not fit physics_settings::tempAllocatorBytes and
         // came from the heap. Above zero, the setting is too small for the scene: raise it.
         u32 tempAllocatorOverflows = 0;
+        // cumulative: times a step needed more Jolt jobs at once than the pool held, so that the pool grew
+        // inside the step. Above zero, raise physics_settings::maxJobs.
+        u32 jobPoolGrowths = 0;
         u64 stepMicroseconds = 0;
         u64 pushMicroseconds = 0;
         u64 pullMicroseconds = 0;
