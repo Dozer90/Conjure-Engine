@@ -1282,7 +1282,7 @@ core::result<import_report> asset_database::import(std::span<const asset_id> ids
               position == 0
                 ? std::format("{}; nothing was replaced", committed.get_error().message())
                 : std::format(
-                    "{} of {} cached files were replaced before '{}'; import it again to finish",
+                    "{} of {} cached files were replaced, then: {}. Reimport the asset to finish",
                     position,
                     staged.size(),
                     committed.get_error().message()

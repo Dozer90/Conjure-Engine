@@ -24,7 +24,7 @@ enum class assets_error : u16 {
     NO_IMPORTER,            // no importer registered for the source's extension
     NO_LOADER,              // no loader registered for the blob's type
     META_INVALID,           // the .meta sidecar does not parse or lacks required fields
-    DUPLICATE_UUID,         // two .meta files declare the same uuid
+    DUPLICATE_UUID,         // a uuid is declared twice: by two .meta files, or inside one
     IO_ERROR,               // the file system refused a read or write
     IMPORT_FAILED,          // the importer reported an error or produced invalid output
     CACHE_MISS,             // no cooked blob for the uuid at load time

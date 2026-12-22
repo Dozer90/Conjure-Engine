@@ -79,7 +79,7 @@ class CONJURE_API asset_cache
 <div class="function-declaration" id="function-commit-staged-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; commit_staged(
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id) <span class="k">const</span>;</code></pre></div>
 
-<p>Replaces the cached blob of <code>id</code> with the staged one. On failure the staged blob stays for the caller to commit again or discard.</p>
+<p>Replaces the cached blob of <code>id</code> with the staged one. <code>IO_ERROR</code> when the file system refuses, or when nothing is staged for <code>id</code>; the staged blob then stays for the caller to commit again or discard, and the cached blob is as it was.</p>
 
 #### `contains` {#function-contains}
 
@@ -147,14 +147,14 @@ class CONJURE_API asset_cache
 <div class="function-declaration" id="function-write-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; write(
     <span class="k">const</span> <a href="../cooked-blob/cooked-blob.html">cooked_blob</a> &amp;blob) <span class="k">const</span>;</code></pre></div>
 
-<p>Writes a blob through &lt;path&gt;.tmp + rename. <code>IO_ERROR</code> when the file system refuses.</p>
+<p>Writes a blob through &lt;path&gt;.tmp + rename. <code>IO_ERROR</code> when the file system refuses. It stages and commits in one call, so it replaces a blob staged under the same id.</p>
 
 #### `write_staged` {#function-write-staged}
 
 <div class="function-declaration" id="function-write-staged-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; write_staged(
     <span class="k">const</span> <a href="../cooked-blob/cooked-blob.html">cooked_blob</a> &amp;blob) <span class="k">const</span>;</code></pre></div>
 
-<p>Writes the blob beside its final place without replacing the cached one. <code><a href="#function-commit-staged-1">commit_staged</a>()</code> puts it in place, <code><a href="#function-discard-staged-1">discard_staged</a>()</code> removes it. Any thread; one staged blob per id at a time.</p>
+<p>Writes the blob beside its final place without replacing the cached one. <code><a href="#function-commit-staged-1">commit_staged</a>()</code> puts it in place, <code><a href="#function-discard-staged-1">discard_staged</a>()</code> removes it. Any thread; one staged blob per id at a time. <code>IO_ERROR</code> when the file system refuses; nothing is left staged then, and the cached blob is as it was.</p>
 
 <!-- doc-content:notes:start -->
 

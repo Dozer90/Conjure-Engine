@@ -83,19 +83,22 @@ namespace conjure::assets {
             [[nodiscard]] core::result<cooked_blob> read(const asset_id &id) const;
 
             /// <summary>
-            /// Writes a blob through <path>.tmp + rename. IO_ERROR when the file system refuses.
+            /// Writes a blob through <path>.tmp + rename. IO_ERROR when the file system refuses. It stages and
+            /// commits in one call, so it replaces a blob staged under the same id.
             /// </summary>
             [[nodiscard]] core::result<void> write(const cooked_blob &blob) const;
 
             /// <summary>
             /// Writes the blob beside its final place without replacing the cached one. commit_staged() puts it in
-            /// place, discard_staged() removes it. Any thread; one staged blob per id at a time.
+            /// place, discard_staged() removes it. Any thread; one staged blob per id at a time. IO_ERROR when
+            /// the file system refuses; nothing is left staged then, and the cached blob is as it was.
             /// </summary>
             [[nodiscard]] core::result<void> write_staged(const cooked_blob &blob) const;
 
             /// <summary>
-            /// Replaces the cached blob of 'id' with the staged one. On failure the staged blob stays for the
-            /// caller to commit again or discard.
+            /// Replaces the cached blob of 'id' with the staged one. IO_ERROR when the file system refuses, or
+            /// when nothing is staged for 'id'; the staged blob then stays for the caller to commit again or
+            /// discard, and the cached blob is as it was.
             /// </summary>
             [[nodiscard]] core::result<void> commit_staged(const asset_id &id) const;
 

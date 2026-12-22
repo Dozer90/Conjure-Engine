@@ -320,8 +320,11 @@ namespace conjure::assets {
             /// <summary>
             /// Imports the sources of the given ids (sub-asset ids import their primary), one job
             /// per source, writes blobs into the cache and merges the results. A failing source is
-            /// recorded IMPORT_FAILED and keeps its previous blob; the call itself fails only with
-            /// INVALID_STATE before open().
+            /// recorded IMPORT_FAILED and keeps its previous blobs; the call itself fails only with
+            /// INVALID_STATE before open(). The cached files of a source are replaced only once all of them
+            /// are written, so a write that fails replaces none. A source whose meta gives a sub-asset it
+            /// produces the uuid of another asset, or one uuid twice, is refused with DUPLICATE_UUID and nothing
+            /// of it is written. A call with nothing to import writes no import log and no snapshot.
             /// </summary>
             [[nodiscard]] core::result<import_report> import(
               std::span<const asset_id> ids,
@@ -334,7 +337,8 @@ namespace conjure::assets {
             /// <summary>
             /// Registers a source that exists on disk but was not scanned yet, creating its .meta.
             /// NOT_FOUND when the file is missing, ALREADY_EXISTS when it is known, INVALID_ARGUMENT
-            /// when the path leaves its mount ("assets://../x", an absolute path).
+            /// when the path leaves its mount ("assets://../x", an absolute path) or is inside the cache.
+            /// A sub-asset whose uuid in an existing .meta is already taken gets no record (WARN).
             /// </summary>
             [[nodiscard]] core::result<asset_id> add_file(std::string_view assetPath);
 

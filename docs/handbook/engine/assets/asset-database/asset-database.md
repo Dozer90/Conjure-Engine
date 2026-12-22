@@ -83,7 +83,7 @@ class CONJURE_API asset_database
 <div class="function-declaration" id="function-add-file-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; add_file(
     std::string_view assetPath);</code></pre></div>
 
-<p>Registers a source that exists on disk but was not scanned yet, creating its .meta. <code>NOT_FOUND</code> when the file is missing, <code>ALREADY_EXISTS</code> when it is known, <code>INVALID_ARGUMENT</code> when the path leaves its mount (&quot;assets://../x&quot;, an absolute path).</p>
+<p>Registers a source that exists on disk but was not scanned yet, creating its .meta. <code>NOT_FOUND</code> when the file is missing, <code>ALREADY_EXISTS</code> when it is known, <code>INVALID_ARGUMENT</code> when the path leaves its mount (&quot;assets://../x&quot;, an absolute path) or is inside the cache. A sub-asset whose uuid in an existing .meta is already taken gets no record (<code>WARN</code>).</p>
 
 #### `add_mount` {#function-add-mount}
 
@@ -198,7 +198,7 @@ class CONJURE_API asset_database
     std::span&lt;<span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; ids,
     <a href="../../core/jobs/job-system/jobs-job-system.html">core::jobs::job_system</a> &amp;jobs);</code></pre></div>
 
-<p>Imports the sources of the given ids (sub-asset ids import their primary), one job per source, writes blobs into the cache and merges the results. A failing source is recorded <code>IMPORT_FAILED</code> and keeps its previous blob; the call itself fails only with <code>INVALID_STATE</code> before <code><a href="#function-open-1">open</a>()</code>.</p>
+<p>Imports the sources of the given ids (sub-asset ids import their primary), one job per source, writes blobs into the cache and merges the results. A failing source is recorded <code>IMPORT_FAILED</code> and keeps its previous blobs; the call itself fails only with <code>INVALID_STATE</code> before <code><a href="#function-open-1">open</a>()</code>. The cached files of a source are replaced only once all of them are written, so a write that fails replaces none. A source whose meta gives a sub-asset it produces the uuid of another asset, or one uuid twice, is refused with <code>DUPLICATE_UUID</code> and nothing of it is written. A call with nothing to import writes no import log and no snapshot.</p>
 
 #### `import_stale` {#function-import-stale}
 

@@ -119,10 +119,11 @@ Every cache, meta, pack and snapshot write is `tmp + rename`. An import stages e
 first (`asset_cache::write_staged`) and replaces them only when all are on disk (`commit_staged`, sub-assets
 first, the primary last), so a write that fails leaves every previous file in place ("nothing was replaced") and
 no temporary behind. A failed import whose importer finished gives the record the hashes of what was imported,
-so the source stays stale and the next import replaces the whole set. Only a rename that fails after an earlier
-one succeeded leaves newer sub-assets beside the older primary: the failure says how many of the files were
-replaced, and the uuids of sub-assets that were new in that run are written to the meta so the next import
-reuses them (A9-5). The cooker alternates
+so a source whose bytes or settings had changed stays stale and the next import replaces the whole set (a source
+that had not changed is as it was: `IMPORT_FAILED`, and not stale until something changes). Only a rename that
+fails after an earlier one succeeded leaves newer sub-assets beside the older primary: the failure says how many
+of the files were replaced, and the uuids of sub-assets that were new in that run are written to the meta so the
+next import reuses them (A9-5). The cooker alternates
 `dependency_closure` and `import` until no member of the closure is left to import (each source at
 most once per cook), because a source's dependencies are only known once it has been imported; only
 members of the final closure can fail the cook. With `includeAll`, `NO_IMPORTER` and `MISSING_SOURCE` records
