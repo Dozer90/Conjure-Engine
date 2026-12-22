@@ -268,7 +268,7 @@
         },
         {
             "name": "asset.restore",
-            "summary": "Requires contentBase64 or metaBase64 or both. Metadata alone restores only the .meta of a registered asset with the same uuid and imports the current source. A missing source leaves history retryable. With content, replaces the source and optionally its .meta. A failed import restores previous files or keeps a new file marked failed for another attempt. Undo restores the replaced bytes or deletes a new asset. Refreshes it and changed sub-assets, retrying failed loads. Restoring a different importer can change the slot's type.",
+            "summary": "Requires contentBase64 or metaBase64 or both. Metadata alone restores only the .meta of a registered asset with the same uuid. It keeps later sub-asset ids and imports the current source. A missing source leaves history retryable. With content, replaces the source and optionally its .meta. A failed import restores previous files or keeps a new file marked failed for another attempt. Undo restores the replaced bytes or deletes a new asset. Refreshes it and changed sub-assets, retrying failed loads. Restoring a different importer can change the slot's type.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -5201,5 +5201,5 @@
         "UI_CONTRACT_NAME_TAKEN",
         "INTERNAL"
     ],
-    "schemaHash": "9e6b1483eb7f56ce"
+    "schemaHash": "ca6d43b0bfca4278"
 }

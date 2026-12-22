@@ -959,7 +959,60 @@ TEST_SUITE("editor/commands_asset_prefab") {
         check_settings_round_trip(editor, meta, before);
     }
 
-    TEST_CASE("regression - #341 a reimport switch in a Play batch becomes a file edit at stop") {
+    TEST_CASE("regression - #341 undo and redo keep a saved scene's reference to a mesh added after an options edit") {
+        editor_test::headless_editor editor = {};
+        const assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        constexpr std::string_view PATH = "models/expanded.gltf";
+        constexpr std::string_view SECOND = "assets://models/expanded.gltf#mesh/1";
+        const auto file = editor.project_directory() / "assets" / PATH;
+        write_file(file, TRIANGLE_GLTF);
+        (void) editor.ok("asset.import", core::json::object({{"source", PATH}}));
+        const auto options = core::json::object({{"scale", 2.0}});
+        (void) editor.ok("asset.import", core::json::object({{"source", PATH}, {"options", options}}));
+        REQUIRE_FALSE(database.find_by_path(SECOND).has_value());
+
+        // Neither side of the options edit knew the second mesh. A later export gives it a new uuid.
+        auto source = core::json::document::parse(TRIANGLE_GLTF);
+        CONJURE_REQUIRE_OK(source);
+        const auto triangle = core::json::document::from_value(source.value().root()["meshes"][0]);
+        source.value().set("meshes", core::json::array({triangle, triangle}));
+        write_file(file, source.value().to_string());
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", PATH}}));
+        const auto second = database.find_by_path(SECOND);
+        REQUIRE(second.has_value());
+        const auto rendererValue = core::json::object({{"mesh", second->to_string()}});
+        const auto components = core::json::object({{"conjure.renderer.mesh_renderer", rendererValue}});
+        (void) editor.ok("entity.create", core::json::object({{"name", "Extra"}, {"components", components}}));
+        (void) editor.ok("scene.save");
+
+        // Opening a scene clears history. Reopen the same saved file at each end of the round trip.
+        const auto checkSavedMesh = [&] {
+            (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}, {"discard", true}}));
+            const auto entity = editor.ok("entity.get", core::json::object({{"entity", "Extra"}}));
+            const auto mesh = entity.root()["components"]["conjure.renderer.mesh_renderer"]["mesh"];
+            const auto saved = core::uuid::parse(mesh.as_string());
+            REQUIRE(saved.has_value());
+            CHECK(*saved == *second);
+            REQUIRE(database.contains(*saved));
+            assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+            const auto held = manager.load(*saved);
+            manager.flush();
+            CHECK(CONJURE_REQUIRE_NOT_NULL(held.get<renderer::mesh_asset>()).triangle_count() == 1);
+        };
+        const auto both = core::json::object({{"count", 2}});
+        REQUIRE(editor.ok("history.undo", both).root()["applied"].as_u64() == 2);
+        CHECK(database.find_by_path(SECOND) == second);
+        SUBCASE("saved scene after undo") {
+            checkSavedMesh();
+        }
+        SUBCASE("saved scene after redo") {
+            REQUIRE(editor.ok("history.redo", both).root()["applied"].as_u64() == 2);
+            CHECK(database.find_by_path(SECOND) == second);
+            checkSavedMesh();
+        }
+    }
+
+    TEST_CASE("regression - #341 a reimport switch in Play becomes a file edit at stop") {
         editor_test::headless_editor editor = {};
         constexpr std::string_view PATH = "models/settings.gltf";
         const auto meta = import_triangle_with_settings(editor, PATH);
@@ -967,18 +1020,29 @@ TEST_SUITE("editor/commands_asset_prefab") {
         const auto before = editor_test::read_text_file(meta);
         const undo_stack &history = editor.context().undo();
         (void) editor.ok("play.start");
-        const auto change = core::json::object({
-          {"cmd", "asset.reimport"},
-          {"args", core::json::object({{"asset", PATH}, {"importer", "conjure.renderer.gltf"}})},
-        });
-        (void) editor.ok("editor.batch", core::json::object({{"commands", core::json::array({change})}}));
+        const auto args = core::json::object({{"asset", PATH}, {"importer", "conjure.renderer.gltf"}});
+        SUBCASE("direct command") {
+            (void) editor.ok("asset.reimport", args);
+        }
+        SUBCASE("inside a batch") {
+            const auto change = core::json::object({{"cmd", "asset.reimport"}, {"args", args}});
+            (void) editor.ok("editor.batch", core::json::object({{"commands", core::json::array({change})}}));
+        }
         CHECK(history.size() == 0);
         CHECK(editor.context().play().kept_file_edits() == 1);
         CHECK(editor.ok("play.stop").root()["fileChanges"].as_u64() == 1);
         REQUIRE(history.size() == 1);
         CHECK(history.entries().back()->label == "File changes during play");
         CHECK(editor.ok("asset.info", asset).root()["importer"].as_string() == "conjure.renderer.gltf");
-        check_settings_round_trip(editor, meta, before);
+        // The renderer added a mesh. Undo restores all old settings but keeps the mesh's identity.
+        auto expected = assets::parse_asset_meta(before);
+        CONJURE_REQUIRE_OK(expected);
+        const auto current = assets::parse_asset_meta(editor_test::read_text_file(meta));
+        CONJURE_REQUIRE_OK(current);
+        REQUIRE(expected.value().subAssets.empty());
+        REQUIRE(current.value().find_sub_asset("mesh/0") != nullptr);
+        expected.value().subAssets = current.value().subAssets;
+        check_settings_round_trip(editor, meta, assets::serialize_asset_meta(expected.value()));
     }
 
     TEST_CASE("regression - A9-2 asset.import, undo and redo refresh and re-type a loaded glTF in place") {

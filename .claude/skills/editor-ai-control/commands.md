@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `9e6b1483eb7f56ce`
+- schemaHash: `ca6d43b0bfca4278`
 - commands: 127
 
 ## `asset.create_folder`
@@ -169,10 +169,10 @@ Result:
 Flags: `mutates`, `requires_project`, `on_disk`
 
 Requires contentBase64 or metaBase64 or both. Metadata alone restores only the .meta of a registered asset with the
-same uuid and imports the current source. A missing source leaves history retryable. With content, replaces the
-source and optionally its .meta. A failed import restores previous files or keeps a new file marked failed for
-another attempt. Undo restores the replaced bytes or deletes a new asset. Refreshes it and changed sub-assets,
-retrying failed loads. Restoring a different importer can change the slot's type.
+same uuid. It keeps later sub-asset ids and imports the current source. A missing source leaves history retryable.
+With content, replaces the source and optionally its .meta. A failed import restores previous files or keeps a new
+file marked failed for another attempt. Undo restores the replaced bytes or deletes a new asset. Refreshes it and
+changed sub-assets, retrying failed loads. Restoring a different importer can change the slot's type.
 
 Arguments:
 

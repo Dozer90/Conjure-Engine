@@ -16,6 +16,7 @@
     #include "conjure/renderer/material_asset.h"
 #endif
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -23,6 +24,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -1191,6 +1193,26 @@ namespace conjure::editor::support {
         }
 
         /// <summary>
+        /// Import settings can go back in time, but sub-asset ids are append-only. Both tables come from
+        /// parse_asset_meta, sorted by sub path. Keep the original bytes whenever the snapshot is complete.
+        /// </summary>
+        [[nodiscard]] bool keep_sub_assets(assets::asset_meta &snapshot, const assets::asset_meta &current) {
+            const auto byPath = [](const assets::sub_asset_entry &a, const assets::sub_asset_entry &b) {
+                return a.subPath < b.subPath;
+            };
+            const auto &saved = snapshot.subAssets;
+            const auto &live = current.subAssets;
+            if (std::includes(saved.begin(), saved.end(), live.begin(), live.end(), byPath)) {
+                return false;
+            }
+            std::vector<assets::sub_asset_entry> merged = {};
+            merged.reserve(live.size());
+            std::set_union(saved.begin(), saved.end(), live.begin(), live.end(), std::back_inserter(merged), byPath);
+            snapshot.subAssets = std::move(merged);
+            return true;
+        }
+
+        /// <summary>
         /// Recooks the current source with the supplied metadata. Neither success nor rollback writes the source.
         /// </summary>
         [[nodiscard]] core::result<command_outcome> restore_import_settings(
@@ -1208,7 +1230,7 @@ namespace conjure::editor::support {
                 return invalid_args("asset.restore requires the primary asset's path for a metadata restore");
             }
             CONJURE_TRY(require_source_file(database, *id));
-            const auto parsed = parse_metadata(meta);
+            auto parsed = parse_metadata(meta);
             if (!parsed.has_value() || parsed.value().id != *id) {
                 return invalid_args("args.metaBase64: expected valid metadata with the source's uuid");
             }
@@ -1217,6 +1239,15 @@ namespace conjure::editor::support {
             const auto previous = files.read_file(metaPath);
             if (!previous.has_value()) {
                 return read_failure(metaPath, previous.get_error());
+            }
+            const auto current = parse_metadata(previous.value());
+            if (!current.has_value() || current.value().id != *id) {
+                return invalid_args(std::format("invalid metadata for '{}'", assetPath));
+            }
+            std::string merged = {};
+            if (keep_sub_assets(parsed.value(), current.value())) {
+                merged = assets::serialize_asset_meta(parsed.value());
+                meta = std::as_bytes(std::span(merged));
             }
             // The watcher may have seen the deletion but not the return. Import skips a missing record.
             const auto present = database.mark_source_present(*id);
@@ -1433,7 +1464,8 @@ namespace conjure::editor::support {
           make_command(
             "asset.restore",
             "Requires contentBase64 or metaBase64 or both. Metadata alone restores only the .meta of a registered "
-            "asset with the same uuid and imports the current source. A missing source leaves history retryable. "
+            "asset with the same uuid. It keeps later sub-asset ids and imports the current source. "
+            "A missing source leaves history retryable. "
             "With content, replaces the source and optionally its .meta. A failed import restores previous files "
             "or keeps a new file marked failed for another attempt. Undo restores the replaced bytes or deletes "
             "a new asset. Refreshes it and changed sub-assets, retrying failed loads. "

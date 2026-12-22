@@ -117,7 +117,9 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    `asset.import` refuses a destination that exists unless `overwrite: true` (D10); the replace keeps the uuid,
    and its undo, like that of an `asset.restore` over an existing file, writes the old bytes and `.meta` back.
    An in-place `asset.import` changing an existing importer or its settings and `asset.reimport` switching
-   importers record only the before and after `.meta` bytes. A metadata-only
+   importers record only the before and after `.meta` bytes. Restoring those settings keeps the exact saved
+   bytes unless a later export added sub-asset ids. In that case the restore includes those ids so references
+   in saved scenes and prefabs keep resolving. A metadata-only
    `asset.restore` cooks the current source without writing it. If a history step starts with this restore and
    the source is missing, it returns `PATH_NOT_FOUND` and the step can be retried. Registering a file or
    importing again with unchanged metadata records no undo entry.
