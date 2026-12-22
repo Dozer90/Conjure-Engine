@@ -106,13 +106,16 @@ Follow these test conventions:
 | Cases in Distribution, checked in review | the nightly runs the unit suite in Distribution, and no pull-request leg does. Distribution compiles out `CONJURE_ASSERT` and the assert of `CONJURE_VERIFY` (`CONJURE_FATAL_ASSERT` stays), TRACE and DEBUG logging, and the bindings call counters with their per-frame failure-log bit: a count of those asserts compares with `testing::expected_asserts(n)` (`n`, and 0 in Distribution); a check of their message or of the assert handler sits under `#if CONJURE_ASSERTS_ENABLED`; a case that checks what an asserting call returns makes the call in an `expect_assert` scope, not inside `CONJURE_CHECK_ASSERTS`, whose statement Distribution compiles but never runs; a TRACE or DEBUG expectation, a call-counter check and a `failure_logged_this_frame` check sit under `#if !CONJURE_DISTRIBUTION` |
 | Fixtures | locals in the case body; `TEST_CASE_FIXTURE` allowed, fixture inheritance not |
 | Coverage per public type | construction/destruction, happy path, failure path (every `error_code` a `result` function can return), edge cases (empty, max, invalid or stale handle) |
-| Forbidden, checked by `check_style.py` (`forbidden-in-tests`) | `std::thread` / `std::jthread` (use `core::jobs`), `sleep_for`, wall-clock reads (`steady_clock` / `system_clock` / `high_resolution_clock::now`), `getenv` (only `test_main` reads variables); `doctest-include` catches a direct `<doctest/doctest.h>` |
+| Forbidden, checked by `check_style.py` (`forbidden-in-tests`) | `std::thread` / `std::jthread` (use `core::jobs`), `sleep_for`, real clock reads (`steady_clock` / `system_clock` / `high_resolution_clock::now`, `core::stopwatch`, `core::default_clock()`: inject a clock instead), `getenv` (only `test_main` reads variables); `doctest-include` catches a direct `<doctest/doctest.h>` |
 | Forbidden, checked in review | randomness not derived from `environment().seed`, file I/O outside `temp_directory`, other third-party headers, absolute paths |
 | Skipping | `* doctest::skip()` needs a comment with the tracking issue; machine preconditions use `CONJURE_TEST_REQUIRE` (section 6) |
 
 The first group is mechanical: `check_style.py` reports `forbidden-in-tests`; a test file that the
-test infrastructure permits exceptions (core areas below `jobs` testing their thread-safety contract, the process
-tests' wall-clock timeouts) is listed under `forbidden_in_tests` in `tools/style_exceptions.json` with its reason.
+test infrastructure permits exceptions (core areas below `jobs` testing their thread-safety contract, the process tests'
+wall-clock timeouts, the clock's own tests, test helpers that bound a wait for work on other threads by a real deadline
+when no clock is injected) is listed under `forbidden_in_tests` in `tools/style_exceptions.json` with its reason. A case
+that tests a function taking a steady-clock deadline, such as `job_system::wait_until`, may read that clock to build the
+deadline. A performance budget is never a unit test's check: it is a benchmark threshold (below).
 The second group has no script behind it; the review checklist (section 5 of [Contribution Workflow](../contributing/contribution-workflow.md))
 is where it is caught.
 
@@ -1049,18 +1052,20 @@ nothing for it.
 
 `tests/benchmarks/` (`CONJURE_BUILD_BENCHMARKS`, ON) holds the benchmark harness: the library `conjure::bench_harness`
 (`conjure/bench/benchmark.h`: `CONJURE_BENCHMARK(name)`, `bench_context::measure`, fixed warm-up and measured
-iterations, min / p50 / p95 / p99 and the exact allocation count of the worst iteration; `conjure/bench/bench_runner.h`:
-the command line, thresholds, JSON output and exit codes), the executable `conjure_benchmarks` with one scenario file
-per module (`bench_core`, `bench_ecs`, `bench_scene`, `bench_assets`, `bench_physics`, `bench_render_null_frame`,
-`bench_render_extract`, `bench_scripts_update_phase`, `bench_bindings_spawn`, `bench_full_frame_10k`, and `bench_editor`
-in a tree with the editor), `thresholds.json` with the `desktop` and `ci` machine classes (`ci` is 3x looser), and the
-self-tests `conjure_benchmarks_tests` (label `benchmarks`). Every scenario is one CTest entry
-`benchmark.<module>.<scenario>` under the label `benchmark` (plus the module name; the scripting scenarios add
-`scripting` and `dotnet`), excluded from the default presets. Thresholds are enforced in Development and Distribution
-and only reported in Debug; `--enforce` / `--no-enforce` override. A scenario that returns without `measure()` or
-`skip()`, or that calls `bench_context::fail`, is `FAILED` with a reason rather than passing over zero samples.
-`--threads` means what `jobs_settings.workerCount` means: `0` is inline jobs (the determinism tests' mode), `auto`
-(default) is `hardware_concurrency - 1` clamped to 1..16.
+iterations, `bench_context::measure_fastest`, one warm-up and a run that stops at the first sample under the scenario's
+`min_ms` ceiling, min / p50 / p95 / p99 and the exact allocation count of the worst iteration;
+`conjure/bench/bench_runner.h`: the command line, thresholds, JSON output and exit codes), the executable
+`conjure_benchmarks` with one scenario file per module (`bench_core`, `bench_ecs`, `bench_scene`, `bench_assets`,
+`bench_physics`, `bench_render_null_frame`, `bench_render_extract`, `bench_scripts_update_phase`,
+`bench_bindings_spawn`, `bench_full_frame_10k`, `bench_headless_engine`, and `bench_editor` in a tree with the editor),
+`thresholds.json` with the `desktop` and `ci` machine classes (`ci` is 3x looser), and the self-tests
+`conjure_benchmarks_tests` (label `benchmarks`). Every scenario is one CTest entry `benchmark.<module>.<scenario>` under
+the label `benchmark` (plus the module name; the scripting scenarios add `scripting` and `dotnet`), excluded from the
+default presets. Thresholds are enforced in Development and Distribution and only reported in Debug; `--enforce` /
+`--no-enforce` override. A scenario that returns without `measure()` or `skip()`, or that calls `bench_context::fail`,
+is `FAILED` with a reason rather than passing over zero samples. `--threads` means what `jobs_settings.workerCount`
+means: `0` is inline jobs (the determinism tests' mode), `auto` (default) is `hardware_concurrency - 1` clamped to
+1..16.
 
 `bench_full_frame_10k` also holds `engine.full_frame_10k_stress_sample`, the frame of `samples/stress_test`: the
 sample's command file is replayed in process over a scratch copy, the saved scene boots with physics on and the
@@ -1068,6 +1073,15 @@ renderer on the null device, and one iteration is one `step_frame()` over its 10
 renderers, a camera and a directional light, with the budgets of `engine.full_frame_10k_physics`. The row is
 registered only where physics, the renderer and the editor core are built; `conjure_benchmarks` then links
 `conjure::editor_core` and `conjure::test_support_engine`, whose `stress_sample.h` stages and replays the sample.
+
+`bench_headless_engine` holds `engine.headless_engine_construct`, the start-up of the headless tests' fixture with
+rendering and audio off. After one untimed warm-up it times at least three constructions, each followed by an untimed
+shutdown and the fixture's checks, and goes on while none is under its `min_ms` ceiling of 250 ms, up to ten, whatever
+`--warmup` and `--iterations` say; the result records the counts it ran. `min_ms` in `thresholds.json` limits the
+fastest sample, since a start descheduled on a loaded machine slows some samples and a real regression slows every one.
+The 5 ms design target stays in the testing design; the ceiling catches a gross regression. The time of a 10,000-script
+update is likewise `scripting.update_10k`'s, and the lifecycle test of those scripts checks only that one update phase
+reaches every instance.
 
 ```
 python tools/build.py --preset windows-msvc-dev --build-dir build/bench --target conjure_benchmarks --test -L benchmark

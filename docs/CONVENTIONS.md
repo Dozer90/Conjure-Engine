@@ -163,8 +163,9 @@ is its summary.
   allocation gates, `temp_directory` for file I/O, `repo_asset()` / `downloaded_asset()`,
   `environment()` for the seed and thread count, `CONJURE_TEST_REQUIRE(precondition)` as the first
   statement of a case with a machine precondition (exits 77 under CTest, returns in a direct run).
-- Forbidden in tests: `sleep_for`, wall-clock reads, `std::thread` (use `core::jobs`), randomness
-  not derived from `environment().seed`, file I/O outside `temp_directory`, third-party headers
+- Forbidden in tests: `sleep_for`, real clock reads (a standard clock's `now()`, `core::stopwatch`,
+  `core::default_clock()`: inject a clock instead; amended 2026-12-22, #346), `std::thread` (use `core::jobs`),
+  randomness not derived from `environment().seed`, file I/O outside `temp_directory`, third-party headers
   (test through the public API), absolute paths, reading environment variables (only `test_main`
   does). `* doctest::skip()` requires a comment with the tracking issue; `[scripting]` cases carry
   `* doctest::timeout(60)`. Two kinds of case are sanctioned exceptions to the wall-clock rule. The steady-clock cases
@@ -173,7 +174,11 @@ is its summary.
   through those, never through `sleep_for` (amended 2026-12-11, code sweep F230). A case that tests a function taking a
   `std::chrono::steady_clock` deadline, such as `job_system::wait_until`, may read that clock to build the deadline,
   directly or through `testing::far_deadline()` in `tests/core/jobs/jobs_test_support.h`: the function has no other
-  clock to hold it against (amended 2026-12-22, code sweep F584).
+  clock to hold it against (amended 2026-12-22, code sweep F584). `tools/check_style.py` reports every read it finds; a
+  file with a real need, these included, has an entry with its reason in `tools/style_exceptions.json` (a test helper
+  that bounds a wait for work on other threads by a real deadline when no clock is injected, a golden test that must not
+  hang). A performance budget is a benchmark threshold, which the nightly run enforces, and not a unit test's check
+  (amended 2026-12-22, #346).
 - Tests are headless: use the `null` backends. No test may require a GPU, window, or audio device.
 - Every public type gets at least: construction/destruction, happy path, failure path (each
   `error_code` a `result` function can return), edge cases (empty, max, invalid or stale handle).
