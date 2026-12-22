@@ -111,20 +111,42 @@ core::result<cooked_blob> asset_cache::read(const asset_id &id) const {
 }
 
 core::result<void> asset_cache::write(const cooked_blob &blob) const {
-    const std::string path = blob_path(blob.header.id);
-    const std::string temporary = path + std::string(TEMPORARY_SUFFIX);
+    CONJURE_TRY(write_staged(blob));
+    core::result<void> committed = commit_staged(blob.header.id);
+    if (!committed.has_value()) {
+        discard_staged(blob.header.id);
+    }
+    return committed;
+}
+
+core::result<void> asset_cache::write_staged(const cooked_blob &blob) const {
+    // The staged file has the name an interrupted write leaves, so remove_temporaries() clears it after a crash.
+    const std::string temporary = blob_path(blob.header.id) + std::string(TEMPORARY_SUFFIX);
     const std::vector<std::byte> bytes = write_cooked_blob(blob);
 
     core::result<void> written = mFileSystem->write_file(temporary, bytes);
     if (!written.has_value()) {
+        static_cast<void>(mFileSystem->remove(temporary));   // a full disk can leave part of it behind
         return asset_cache_io_error("write blob", temporary, written.get_error());
     }
-    core::result<void> renamed = mFileSystem->rename(temporary, path);
+    return core::status::success();
+}
+
+core::result<void> asset_cache::commit_staged(const asset_id &id) const {
+    const std::string path = blob_path(id);
+    core::result<void> renamed = mFileSystem->rename(path + std::string(TEMPORARY_SUFFIX), path);
     if (!renamed.has_value()) {
-        static_cast<void>(mFileSystem->remove(temporary));
         return asset_cache_io_error("rename blob", path, renamed.get_error());
     }
     return core::status::success();
+}
+
+void asset_cache::discard_staged(const asset_id &id) const {
+    const std::string temporary = blob_path(id) + std::string(TEMPORARY_SUFFIX);
+    core::result<void> removed = mFileSystem->remove(temporary);
+    if (!removed.has_value() && removed.get_error().generic_code() != core::error_code::NOT_FOUND) {
+        CONJURE_LOG_WARN(LOG_ASSETS, "cannot remove temporary '{}': {}", temporary, removed.get_error().message());
+    }
 }
 
 bool asset_cache::is_valid(const cooked_blob_header &header, const cache_expectation &expected) noexcept {

@@ -164,4 +164,76 @@ TEST_SUITE("assets/asset_cache") {
         const asset_cache cache(fileSystem, "cache", "test");
         CONJURE_CHECK_ERROR(cache.write(make_test_blob(test_id(1), "x")), assets_error::IO_ERROR);
     }
+
+    TEST_CASE("asset_cache - a staged blob replaces the cached one only on commit") {
+        core::vfs::memory_file_system fileSystem = {};
+        const asset_cache cache(fileSystem, "cache", "test");
+        const asset_id id = test_id(1);
+        CONJURE_REQUIRE_OK(cache.write(make_test_blob(id, "v1")));
+
+        CONJURE_REQUIRE_OK(cache.write_staged(make_test_blob(id, "v2")));
+        CHECK(cache.contains(id));
+        CHECK(text_of(cache.read(id).value().payload) == "v1");
+        CHECK(fileSystem.exists(cache.blob_path(id) + ".tmp"));
+
+        CONJURE_REQUIRE_OK(cache.commit_staged(id));
+        CHECK(text_of(cache.read(id).value().payload) == "v2");
+        CHECK_FALSE(fileSystem.exists(cache.blob_path(id) + ".tmp"));
+
+        // A first blob is staged the same way: nothing is cached under its uuid until the commit.
+        const asset_id first = test_id(2);
+        CONJURE_REQUIRE_OK(cache.write_staged(make_test_blob(first, "new")));
+        CHECK_FALSE(cache.contains(first));
+        CONJURE_CHECK_ERROR(cache.read(first), assets_error::CACHE_MISS);
+        CONJURE_REQUIRE_OK(cache.commit_staged(first));
+        CHECK(text_of(cache.read(first).value().payload) == "new");
+    }
+
+    TEST_CASE("asset_cache - a discarded staged blob leaves the cached one, and discarding nothing is quiet") {
+        core::vfs::memory_file_system fileSystem = {};
+        conjure::testing::log_capture logs = {};
+        const asset_cache cache(fileSystem, "cache", "test");
+        const asset_id id = test_id(1);
+        CONJURE_REQUIRE_OK(cache.write(make_test_blob(id, "v1")));
+        CONJURE_REQUIRE_OK(cache.write_staged(make_test_blob(id, "v2")));
+
+        cache.discard_staged(id);
+        CHECK_FALSE(fileSystem.exists(cache.blob_path(id) + ".tmp"));
+        CHECK(text_of(cache.read(id).value().payload) == "v1");
+
+        // Nothing staged, for a cached uuid and for an unknown one: no error and no warning.
+        cache.discard_staged(id);
+        cache.discard_staged(test_id(2));
+        CHECK(logs.messages(core::log_level::WARN).empty());
+        CHECK(text_of(cache.read(id).value().payload) == "v1");
+
+        // A commit with nothing staged fails and leaves the cached blob.
+        CONJURE_CHECK_ERROR(cache.commit_staged(id), assets_error::IO_ERROR);
+        CHECK(text_of(cache.read(id).value().payload) == "v1");
+    }
+
+    TEST_CASE("asset_cache - a failed commit leaves the cached blob and the staged file for the caller") {
+        using operation = probe_file_system::operation;
+        core::vfs::memory_file_system fileSystem = {};
+        probe_file_system probe(fileSystem);
+        const asset_cache cache(probe, "cache", "test");
+        const asset_id id = test_id(1);
+        CONJURE_REQUIRE_OK(cache.write(make_test_blob(id, "v1")));
+        CONJURE_REQUIRE_OK(cache.write_staged(make_test_blob(id, "v2")));
+
+        probe.fail_call(operation::RENAME, ".cab", 1);
+        CONJURE_CHECK_ERROR(cache.commit_staged(id), assets_error::IO_ERROR);
+        CHECK(text_of(cache.read(id).value().payload) == "v1");
+        CHECK(fileSystem.exists(cache.blob_path(id) + ".tmp"));
+
+        // The caller decides what becomes of the staged file: here it commits again.
+        CONJURE_REQUIRE_OK(cache.commit_staged(id));
+        CHECK(text_of(cache.read(id).value().payload) == "v2");
+
+        // write() is both steps in one, and discards the staged file itself when its commit fails.
+        probe.fail_call(operation::RENAME, ".cab", 1);
+        CONJURE_CHECK_ERROR(cache.write(make_test_blob(id, "v3")), assets_error::IO_ERROR);
+        CHECK_FALSE(fileSystem.exists(cache.blob_path(id) + ".tmp"));
+        CHECK(text_of(cache.read(id).value().payload) == "v2");
+    }
 }

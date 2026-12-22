@@ -88,6 +88,23 @@ namespace conjure::assets {
             [[nodiscard]] core::result<void> write(const cooked_blob &blob) const;
 
             /// <summary>
+            /// Writes the blob beside its final place without replacing the cached one. commit_staged() puts it in
+            /// place, discard_staged() removes it. Any thread; one staged blob per id at a time.
+            /// </summary>
+            [[nodiscard]] core::result<void> write_staged(const cooked_blob &blob) const;
+
+            /// <summary>
+            /// Replaces the cached blob of 'id' with the staged one. On failure the staged blob stays for the
+            /// caller to commit again or discard.
+            /// </summary>
+            [[nodiscard]] core::result<void> commit_staged(const asset_id &id) const;
+
+            /// <summary>
+            /// Removes the staged blob of 'id'; an id with nothing staged is not an error.
+            /// </summary>
+            void discard_staged(const asset_id &id) const;
+
+            /// <summary>
             /// True when the header matches the expectation and the current blob format.
             /// </summary>
             [[nodiscard]] static bool is_valid(

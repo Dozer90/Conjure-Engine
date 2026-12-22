@@ -74,12 +74,26 @@ class CONJURE_API asset_cache
 
 <p>Deletes every blob of this platform.</p>
 
+#### `commit_staged` {#function-commit-staged}
+
+<div class="function-declaration" id="function-commit-staged-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; commit_staged(
+    <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id) <span class="k">const</span>;</code></pre></div>
+
+<p>Replaces the cached blob of <code>id</code> with the staged one. On failure the staged blob stays for the caller to commit again or discard.</p>
+
 #### `contains` {#function-contains}
 
 <div class="function-declaration" id="function-contains-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> contains(
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id) <span class="k">const</span>;</code></pre></div>
 
 <p>True when a blob file exists for the uuid (not validated).</p>
+
+#### `discard_staged` {#function-discard-staged}
+
+<div class="function-declaration" id="function-discard-staged-1"><pre><code><span class="k">void</span> discard_staged(
+    <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id) <span class="k">const</span>;</code></pre></div>
+
+<p>Removes the staged blob of <code>id</code>; an id with nothing staged is not an error.</p>
 
 #### `is_valid` {#function-is-valid}
 
@@ -134,6 +148,13 @@ class CONJURE_API asset_cache
     <span class="k">const</span> <a href="../cooked-blob/cooked-blob.html">cooked_blob</a> &amp;blob) <span class="k">const</span>;</code></pre></div>
 
 <p>Writes a blob through &lt;path&gt;.tmp + rename. <code>IO_ERROR</code> when the file system refuses.</p>
+
+#### `write_staged` {#function-write-staged}
+
+<div class="function-declaration" id="function-write-staged-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; write_staged(
+    <span class="k">const</span> <a href="../cooked-blob/cooked-blob.html">cooked_blob</a> &amp;blob) <span class="k">const</span>;</code></pre></div>
+
+<p>Writes the blob beside its final place without replacing the cached one. <code><a href="#function-commit-staged-1">commit_staged</a>()</code> puts it in place, <code><a href="#function-discard-staged-1">discard_staged</a>()</code> removes it. Any thread; one staged blob per id at a time.</p>
 
 <!-- doc-content:notes:start -->
 
