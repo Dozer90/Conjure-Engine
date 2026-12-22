@@ -45,7 +45,18 @@
 // and a scene keeps its data as unresolved. The next attach of a binary that registers the type, the same
 // module reloaded or another one, gives it that binary's code (rebind_ops). When the registry refuses the
 // detach, the record stays and live_use_count keeps counting it, so the module manager keeps the binary
-// resident (FAULTED) rather than close it under the type. rebind_ops and detach_ops run only at a quiescent point,
+// resident (FAULTED) rather than close it under the type.
+//
+// A supplied type without code (code sweep F008): a trivially copyable type described by reflection points at
+// nothing in its binary, but the registry holds what that binary said about it: the bytes a new component starts
+// from (its member initialisers) and its field description. Such a type keeps working when its supplier detaches,
+// and its columns stay in place across a reload, so its code is not taken out. Detach still hands it to another
+// loaded module that registered it; with none, the consumer remembers it as waiting for a supplier (mOrphaned).
+// The next attach of a record of that name takes it over through rebind_ops, as for a type with code: a module
+// rebuilt with other initialisers or renamed members starts new components from the new values and is described
+// by the new names after its reload, with no engine restart. A type the engine registered itself is never
+// supplied by a module and never taken over. When the registry refuses the take-over (it is busy), the type
+// keeps what it has, with a WARN, until the next reload. rebind_ops and detach_ops run only at a quiescent point,
 // so the engine holds the registry (component_registry::hold_for_redefinition) across every module request it
 // applies (application::run_frame) and across the unload at shutdown: an off-thread reader that starts between
 // can_detach and those steps waits instead of making them fail. A caller that drives the module_manager directly
@@ -85,6 +96,9 @@ namespace conjure::engine {
             ecs::scheduler *mScheduler = nullptr;
             core::string_id mName = {};
             std::vector<module_record> mRecords = {};
+            // Supplied types without code whose supplier has detached: the next record of the name takes each
+            // over (see the header comment).
+            std::vector<ecs::component_id> mOrphaned = {};
             std::function<void(std::span<const ecs::component_id>)> mReleaseArchived = {};   // see the header comment
 
         public:
@@ -199,8 +213,9 @@ namespace conjure::engine {
             [[nodiscard]] bool supplies_code(const module_record &record) const;
 
             /// <summary>
-            /// Gives 'component' the code of another loaded module that registered it too; false when there
-            /// is none or the registry refuses every one.
+            /// Hands 'component' to another loaded module that registered it too, which then supplies its code,
+            /// its starting values and its description; false when there is none or the registry refuses
+            /// every one.
             /// </summary>
             [[nodiscard]] bool hand_over(const module_record &record, ecs::component_id component);
 

@@ -49,6 +49,7 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <cstring>
 #include <memory>
 #include <span>
 #include <stop_token>
@@ -79,8 +80,30 @@ namespace {
     struct module_label {
         std::string text = "module default";
     };
+
+    /// <summary>
+    /// A trivially copyable module component with member initialisers, as the first build of its module
+    /// compiled it.
+    /// </summary>
+    struct dial {
+        f32 speed = 1.0f;
+        f32 scale = 2.0f;
+    };
+
+    /// <summary>
+    /// The same component as the rebuilt module compiles it: other initialisers, and the first member
+    /// renamed in place. The layout is the same, so a reload accepts it. It has no CONJURE_REFLECT_STRUCT:
+    /// the process-wide reflection registry holds one description for a name, and both builds live in this
+    /// one test binary (rebuilt_dial_set).
+    /// </summary>
+    struct dial_rebuilt {
+        f32 pace = 3.0f;
+        f32 scale = 4.0f;
+    };
 }
 
+CONJURE_REFLECT_STRUCT(dial, "test.module.dial", CONJURE_FIELD(speed), CONJURE_FIELD(scale));
+CONJURE_COMPONENT(dial, "test.module.dial");
 CONJURE_COMPONENT(spinner, "test.module.spinner");
 CONJURE_REFLECT_STRUCT(module_label, "test.module.label", CONJURE_FIELD(text));
 CONJURE_COMPONENT(module_label, "test.module.label");
@@ -271,6 +294,63 @@ namespace {
             registrar.register_extension(system);
         }
     };
+
+    /// <summary>
+    /// A registration set holding the dial component as the first build of its module describes it.
+    /// </summary>
+    [[nodiscard]] modules::module_registration_set dial_set() {
+        modules::module_registration_set set = {};
+        modules::module_registrar registrar(set);
+        registrar.register_extension(ecs::describe_component<dial>());
+        return set;
+    }
+
+    /// <summary>
+    /// The same, as the rebuilt module describes it: dial_rebuilt's initialisers, and a description of its
+    /// own in which the first member has its new name.
+    /// </summary>
+    [[nodiscard]] modules::module_registration_set rebuilt_dial_set() {
+        static const core::reflect::type_info sDescription = [] {
+            const core::reflect::type_info *first = core::reflect::type_info_of<dial>();
+            REQUIRE(first != nullptr);
+            core::reflect::type_info described = *first;
+            described.fields.at(0).name = "pace";
+            return described;
+        }();
+        ecs::component_type_desc record = ecs::describe_component<dial>();
+        record.reflection = &sDescription;
+        const std::span<const std::byte> values = ecs::default_component_image<dial_rebuilt>();
+        record.defaultValue = values.data();
+        record.defaultValueSize = static_cast<u32>(values.size());
+        modules::module_registration_set set = {};
+        modules::module_registrar registrar(set);
+        registrar.register_extension(record);
+        return set;
+    }
+
+    /// <summary>
+    /// The two members of a dial added to a new entity without a value: what a new component starts from.
+    /// </summary>
+    [[nodiscard]] std::array<f32, 2> new_dial(consumer_fixture &fixture, ecs::component_id component) {
+        const core::result<ecs::entity> holder = fixture.world.create_entity();
+        REQUIRE(holder.has_value());
+        REQUIRE(fixture.world.add_raw(holder.value(), component).has_value());
+        const void *stored = fixture.world.get_raw(holder.value(), component, false);
+        REQUIRE(stored != nullptr);
+        std::array<f32, 2> values = {};
+        std::memcpy(values.data(), stored, sizeof(values));
+        return values;
+    }
+
+    /// <summary>
+    /// The name the registry's description gives the first member of the dial.
+    /// </summary>
+    [[nodiscard]] std::string first_member(const consumer_fixture &fixture, ecs::component_id component) {
+        const core::reflect::type_info *described = fixture.registry.info(component).reflection;
+        REQUIRE(described != nullptr);
+        REQUIRE(described->fields.size() == 2);
+        return described->fields[0].name;
+    }
 
     /// <summary>
     /// A scene or prefab asset, loaded through a real asset_manager and the scene loaders, whose one entity holds a
@@ -898,6 +978,188 @@ TEST_SUITE("engine/module_consumers") {
         CHECK(sLabelOpsCalls[0] == 0);
         CHECK(sLabelOpsCalls[1] == 1);
         consumer.detach(otherId, nullptr);
+    }
+
+    TEST_CASE("regression - code sweep F008 a reloaded module's component takes the rebuilt binary's values") {
+        consumer_fixture fixture = {};
+        fixture.set = dial_set();
+        ecs_module_consumer consumer(fixture.registry, fixture.world, fixture.scheduler);
+        CONJURE_REQUIRE_OK(consumer.validate(fixture.id, fixture.set, fixture.moduleRegistry));
+        consumer.attach(fixture.id, *fixture.context, fixture.set);
+        const ecs::component_id component = consumer.components_of(fixture.id).at(0);
+        CHECK(new_dial(fixture, component) == std::array<f32, 2>{1.0f, 2.0f});
+        CHECK(first_member(fixture, component) == "speed");
+        // A value that lives across the reloads: its column stays in place.
+        const core::result<ecs::entity> kept = fixture.world.create_entity();
+        CONJURE_REQUIRE_OK(kept);
+        const std::array<f32, 2> keptValues = {7.0f, 8.0f};
+        CONJURE_REQUIRE_OK(fixture.world.add_raw(kept.value(), component, std::as_bytes(std::span(keptValues))));
+        const u32 before = fixture.world.instance_count(component);
+
+        // The module is rebuilt with other initialisers and a renamed member, and hot reloaded.
+        const log_capture logs = {};
+        modules::reload_context snapshot = {};
+        CONJURE_REQUIRE_OK(consumer.can_detach(fixture.id, modules::unload_policy::REMOVE_INSTANCES));
+        consumer.detach(fixture.id, &snapshot);
+        CHECK(fixture.world.instance_count(component) == before);
+        fixture.set = rebuilt_dial_set();
+        CONJURE_REQUIRE_OK(consumer.validate(fixture.id, fixture.set, fixture.moduleRegistry));
+        consumer.attach(fixture.id, *fixture.context, fixture.set);
+        consumer.restore(fixture.id, snapshot);
+        CHECK(consumer.components_of(fixture.id).at(0) == component);
+        CHECK(new_dial(fixture, component) == std::array<f32, 2>{3.0f, 4.0f});
+        CHECK(first_member(fixture, component) == "pace");
+        std::array<f32, 2> stored = {};
+        std::memcpy(stored.data(), fixture.world.get_raw(kept.value(), component, false), sizeof(stored));
+        CHECK(stored == keptValues);
+
+        // A second reload, back to the first build: the type is still this module's to supply.
+        modules::reload_context second = {};
+        consumer.detach(fixture.id, &second);
+        fixture.set = dial_set();
+        CONJURE_REQUIRE_OK(consumer.validate(fixture.id, fixture.set, fixture.moduleRegistry));
+        consumer.attach(fixture.id, *fixture.context, fixture.set);
+        consumer.restore(fixture.id, second);
+        CHECK(new_dial(fixture, component) == std::array<f32, 2>{1.0f, 2.0f});
+        CHECK(first_member(fixture, component) == "speed");
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+        consumer.detach(fixture.id, nullptr);
+    }
+
+    TEST_CASE("regression - code sweep F008 a module loaded again after an unload brings its own starting values") {
+        consumer_fixture fixture = {};
+        fixture.set = dial_set();
+        ecs_module_consumer consumer(fixture.registry, fixture.world, fixture.scheduler);
+        consumer.attach(fixture.id, *fixture.context, fixture.set);
+        const ecs::component_id component = consumer.components_of(fixture.id).at(0);
+        CHECK(new_dial(fixture, component) == std::array<f32, 2>{1.0f, 2.0f});
+
+        const log_capture logs = {};
+        consumer.detach(fixture.id, nullptr);
+        CHECK(fixture.world.instance_count(component) == 0);
+        fixture.set = rebuilt_dial_set();
+        CONJURE_REQUIRE_OK(consumer.validate(fixture.id, fixture.set, fixture.moduleRegistry));
+        consumer.attach(fixture.id, *fixture.context, fixture.set);
+        CHECK(consumer.components_of(fixture.id).at(0) == component);
+        CHECK(new_dial(fixture, component) == std::array<f32, 2>{3.0f, 4.0f});
+        CHECK(first_member(fixture, component) == "pace");
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        consumer.detach(fixture.id, nullptr);
+    }
+
+    TEST_CASE("regression - code sweep F008 a shared component takes the values of the module that stays loaded") {
+        consumer_fixture fixture = {};
+        fixture.set = dial_set();
+        ecs_module_consumer consumer(fixture.registry, fixture.world, fixture.scheduler);
+        consumer.attach(fixture.id, *fixture.context, fixture.set);
+        const ecs::component_id component = consumer.components_of(fixture.id).at(0);
+
+        consumer_fixture other = {};
+        modules::module_id otherId = {};
+        otherId.index = 4;
+        otherId.generation = 1;
+        modules::module_context otherContext(
+          otherId,
+          modules::module_host_kind::TEST,
+          modules::host_engine_version(),
+          other.manifest,
+          std::filesystem::path("C:/modules/other"),
+          other.services
+        );
+        other.set = rebuilt_dial_set();
+        {
+            // Two loaded modules that disagree: the first one's values stand, and the difference is said.
+            const log_capture logs = {};
+            consumer.attach(otherId, otherContext, other.set);
+            CHECK(logs.count(core::log_level::WARN) == 1);
+        }
+        CHECK(consumer.components_of(otherId).at(0) == component);
+        CHECK(new_dial(fixture, component) == std::array<f32, 2>{1.0f, 2.0f});
+
+        // The first module unloads: the type is now the other module's, with its values and its description.
+        consumer.detach(fixture.id, nullptr);
+        CHECK(new_dial(fixture, component) == std::array<f32, 2>{3.0f, 4.0f});
+        CHECK(first_member(fixture, component) == "pace");
+
+        // It comes back while the other is loaded, and is again the one that registered the name second.
+        {
+            const log_capture logs = {};
+            consumer.attach(fixture.id, *fixture.context, fixture.set);
+            CHECK(logs.count(core::log_level::WARN) == 1);
+        }
+        CHECK(new_dial(fixture, component) == std::array<f32, 2>{3.0f, 4.0f});
+        consumer.detach(otherId, nullptr);
+        CHECK(new_dial(fixture, component) == std::array<f32, 2>{1.0f, 2.0f});
+        consumer.detach(fixture.id, nullptr);
+    }
+
+    TEST_CASE("ecs_module_consumer - a component taken over while the registry is busy takes its values later") {
+        consumer_fixture fixture = {};
+        fixture.set = dial_set();
+        ecs_module_consumer consumer(fixture.registry, fixture.world, fixture.scheduler);
+        consumer.attach(fixture.id, *fixture.context, fixture.set);
+        const ecs::component_id component = consumer.components_of(fixture.id).at(0);
+        consumer.detach(fixture.id, nullptr);
+
+        // A reader on another thread: the registry refuses to swap the type's description.
+        std::atomic<bool> opened = false;
+        core::jobs::dedicated_thread reader("registry reader", [&](std::stop_token stop) {
+            const ecs::registry_read_scope reading(fixture.registry);
+            opened.store(true, std::memory_order_release);
+            while (!stop.stop_requested()) {
+                std::this_thread::yield();
+            }
+        });
+        while (!opened.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+        fixture.set = rebuilt_dial_set();
+        {
+            // One WARN from the consumer, which names the module and the remedy, and the registry's own.
+            const log_capture logs = {};
+            consumer.attach(fixture.id, *fixture.context, fixture.set);
+            CHECK(logs.count(core::log_level::WARN) == 2);
+            CHECK(logs.count(core::log_level::ERR) == 0);
+        }
+        reader.request_stop();
+        reader.join();
+        CHECK(consumer.components_of(fixture.id).at(0) == component);
+        CHECK(new_dial(fixture, component) == std::array<f32, 2>{1.0f, 2.0f});
+
+        // The module's next reload finds the registry quiet.
+        modules::reload_context snapshot = {};
+        consumer.detach(fixture.id, &snapshot);
+        consumer.attach(fixture.id, *fixture.context, fixture.set);
+        consumer.restore(fixture.id, snapshot);
+        CHECK(new_dial(fixture, component) == std::array<f32, 2>{3.0f, 4.0f});
+        CHECK(first_member(fixture, component) == "pace");
+        consumer.detach(fixture.id, nullptr);
+    }
+
+    TEST_CASE("ecs_module_consumer - an engine component a module registers too keeps the engine's values") {
+        consumer_fixture fixture = {};
+        const core::result<ecs::component_id> engineOwn = fixture.registry.register_component<dial>();
+        CONJURE_REQUIRE_OK(engineOwn);
+        const ecs::component_id component = engineOwn.value();
+        fixture.set = rebuilt_dial_set();
+        ecs_module_consumer consumer(fixture.registry, fixture.world, fixture.scheduler);
+        CONJURE_REQUIRE_OK(consumer.validate(fixture.id, fixture.set, fixture.moduleRegistry));
+        consumer.attach(fixture.id, *fixture.context, fixture.set);
+        CHECK(consumer.components_of(fixture.id).at(0) == component);
+        CHECK(new_dial(fixture, component) == std::array<f32, 2>{1.0f, 2.0f});
+
+        // Reloaded and loaded again, the module never becomes the type's supplier.
+        modules::reload_context snapshot = {};
+        consumer.detach(fixture.id, &snapshot);
+        consumer.attach(fixture.id, *fixture.context, fixture.set);
+        consumer.restore(fixture.id, snapshot);
+        CHECK(new_dial(fixture, component) == std::array<f32, 2>{1.0f, 2.0f});
+        consumer.detach(fixture.id, nullptr);
+        consumer.attach(fixture.id, *fixture.context, fixture.set);
+        CHECK(new_dial(fixture, component) == std::array<f32, 2>{1.0f, 2.0f});
+        CHECK(first_member(fixture, component) == "speed");
+        consumer.detach(fixture.id, nullptr);
     }
 
     TEST_CASE("regression - before-U0 W1 S3 a FULL reload destroys a cached archive's module values with the old "

@@ -712,7 +712,8 @@ core::result<component_id> component_registry::register_info(component_info info
             // F008); rebind_ops and redefine_dynamic are how a type takes new ones.
             CONJURE_LOG_WARN(
               LOG_ECS,
-              "component '{}' is registered again with other starting values; it keeps the ones it has",
+              "component '{}' is registered again with other starting values; it keeps the ones it has. Every "
+              "binary that registers the component should give its members the same initialisers",
               info.name
             );
         }

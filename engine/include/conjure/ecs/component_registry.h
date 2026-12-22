@@ -247,7 +247,8 @@ namespace conjure::ecs {
             /// <summary>
             /// Gives a type registered from a module record (register_described) the code of another binary
             /// while keeping its id: the lifecycle ops, the serializer hooks, the reflection description and the
-            /// starting values of 'desc' replace the type's own (07_modules.md 3.6, code sweep A14-3). So a
+            /// starting values of 'desc' replace the type's own (07_modules.md 3.6, code sweep A14-3). The
+            /// engine's module consumer calls it when a module loads a type whose supplier has closed, so a
             /// module rebuilt with other member initialisers starts new components from the new values after its
             /// reload; components that exist keep the values they have. A module loaded again, by a
             /// hot reload or after an unload, brings that code at new addresses, and a re-registration of the

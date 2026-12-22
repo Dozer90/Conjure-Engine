@@ -349,17 +349,29 @@ reused, so a stale id can never alias another type and every world on the same r
   `defaultValue` / `defaultValueSize` at `default_component_image<T>()` (built on first use without an
   allocation, one image per type and binary), and `register_described` copies them into
   `component_info::defaultValue`. A new component, an archive read that leaves members out and a prefab
-  node start from that copy, and nothing points into the module after it has unloaded. A record without
-  them (all-zero initialisers, tags, a hand-filled record such as scripting's) gives a zero-filled
-  component; a type with `constructDefault` builds its own values and must carry none
+  node start from that copy. The copy is of the bytes only: a member initialiser that holds an address
+  inside the module (a function pointer, a pointer to a static) would be kept after the module has
+  closed, so a module's component must not have one. A record without starting values (all-zero
+  initialisers, tags, a type without a default constructor, a hand-filled record such as scripting's)
+  gives a zero-filled component; a type with `constructDefault` builds its own values and must carry none
   (`INVALID_ARGUMENT`, like a pointer without a size or a size other than the component's).
-  `rebind_ops` takes the record's values together with its code, so a module rebuilt with other
-  initialisers starts new components from the new values after its reload; components that exist keep
-  the values they have. A name that is registered again keeps the values it has, like its code, and
-  when the second registration brings other ones a `WARN` names the component (an empty image equals an
-  all-zero one; runtime-described types go through the same check). The record is part of the module
-  ABI: the header hash in `conjure/modules/abi_identity.h` covers this header, so a module built against
-  an earlier record is refused with `ABI_MISMATCH` on `headerHash` before its entry runs.
+
+  Who supplies them. `rebind_ops` takes the record's values and its description together with its code;
+  components that exist keep the values they have. The engine's module consumer
+  (`engine/src/engine/module_consumers/ecs_module_consumer`) calls it for a type whose supplier has
+  closed, also for a type without code, which stays usable meanwhile: a module rebuilt with other
+  initialisers or renamed members applies them at its reload, and a module loaded after an unload brings
+  its own. A name that is registered again while its supplier is loaded (by a second module, or by a
+  module after the engine) keeps the values it has, like its code, and when the second registration
+  brings other ones a `WARN` names the component (an empty image equals an all-zero one;
+  runtime-described types go through the same check). Limits: a scene or prefab archive that was decoded
+  before the reload keeps the old values for the members its file left out, until the asset is loaded
+  again. And the process-wide reflection registry (`core::reflect::registry()`) keeps the first
+  description of a name, so `type_info_of<T>()` in a rebuilt binary returns the old one when only
+  initialisers changed (its `defaultValueJson` is then stale) and fails when a member was renamed or
+  moved; the record then arrives without a description. The record is part of the module ABI: the header
+  hash in `conjure/modules/abi_identity.h` covers this header, so a module built against an earlier
+  record is refused with `ABI_MISMATCH` on `headerHash` before its entry runs.
 - **Module code (code sweep A14-3).** A type registered from a module record keeps its id across the module's
   unload and reload: `rebind_ops` gives it the code of the binary loaded again, and `detach_ops` takes the
   module's code out before the binary closes, leaving the type unavailable. Both write the `component_info` in

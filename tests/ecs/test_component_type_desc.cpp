@@ -42,10 +42,21 @@ namespace type_desc_test {
 
         [[nodiscard]] bool operator==(const spinner &) const = default;
     };
+
+    /// <summary>
+    /// A trivially copyable component that cannot be default constructed.
+    /// </summary>
+    struct no_default {
+        f32 speed;
+
+        explicit no_default(f32 value) noexcept :
+            speed(value) {}
+    };
 }
 
 CONJURE_REFLECT_STRUCT(type_desc_test::spinner, "test.spinner", CONJURE_FIELD(speed), CONJURE_FIELD(scale));
 CONJURE_COMPONENT(type_desc_test::spinner, "test.spinner");
+CONJURE_COMPONENT(type_desc_test::no_default, "test.no_default");
 
 namespace {
     using type_desc_test::spinner;
@@ -387,6 +398,18 @@ TEST_SUITE("ecs/component_type_desc") {
         CONJURE_REQUIRE_OK(registry.rebind_ops(id, plain));
         CHECK(registry.info(id).defaultValue.empty());
         CHECK(added_spinner(world, id) == spinner{0.0f, 0.0f});
+    }
+
+    TEST_CASE("regression - code sweep F008 a component without a default constructor is described without values") {
+        // Such a type compiled before the record had starting values, and must go on compiling: there is no
+        // default value to take, so its new components are zero-filled as they were.
+        const ecs::component_type_desc described =
+          ecs::describe_component<type_desc_test::no_default>(ecs::component_flags::TRANSIENT);
+        CHECK(described.size == sizeof(type_desc_test::no_default));
+        CHECK(described.defaultValue == nullptr);
+        CHECK(described.defaultValueSize == 0);
+        ecs::component_registry registry = {};
+        CONJURE_CHECK_OK(registry.register_described(described));
     }
 
     TEST_CASE("component_type_desc - a hand-filled record without starting values is zero-filled") {

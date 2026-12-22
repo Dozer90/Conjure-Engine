@@ -252,12 +252,25 @@ void ecs_module_consumer::attach(
 
     for (const ecs::component_type_desc *desc : modules::extensions_of<ecs::component_type_desc>(set)) {
         const ecs::component_id existing = mRegistry->find(core::string_id(std::string_view(desc->name)));
-        if (existing.is_valid() && !mRegistry->is_available(existing)) {
-            // The type lost its code when the binary that supplied it closed (a reload of this module, or
-            // another module that registered the name unloaded). This binary's code takes over; a
-            // re-registration alone would keep the old addresses (code sweep A14-3).
+        const bool unavailable = existing.is_valid() && !mRegistry->is_available(existing);
+        const auto waiting = std::find(mOrphaned.begin(), mOrphaned.end(), existing);
+        const bool orphaned = existing.is_valid() && waiting != mOrphaned.end();
+        if (unavailable || orphaned) {
+            // The binary that supplied the type has closed (a reload of this module, or another module that
+            // registered the name unloaded). This binary takes over: its code (code sweep A14-3), and the
+            // starting values and the description it gives the type (code sweep F008). A re-registration alone
+            // would keep the old ones.
             const core::result<void> rebound = mRegistry->rebind_ops(existing, *desc);
-            if (!rebound.has_value()) {
+            if (rebound.has_value()) {
+                if (orphaned) {
+                    mOrphaned.erase(waiting);
+                }
+                record.components.push_back(existing);
+                record.descriptions.push_back(*desc);
+                record.supplied.push_back(existing);
+                continue;
+            }
+            if (unavailable) {
                 CONJURE_LOG_ERROR(
                   LOG_ENGINE,
                   "ecs module consumer: module '{}': component '{}' could not take this module's code and stays "
@@ -268,10 +281,16 @@ void ecs_module_consumer::attach(
                 );
                 continue;
             }
-            record.components.push_back(existing);
-            record.descriptions.push_back(*desc);
-            record.supplied.push_back(existing);
-            continue;
+            // A type without code stays usable as it is. The module registers it below and supplies it from
+            // now on, so its next reload tries again.
+            CONJURE_LOG_WARN(
+              LOG_ENGINE,
+              "ecs module consumer: module '{}': component '{}' keeps the starting values and the field "
+              "description it had before this module loaded; reload the module to apply its own: {}",
+              module,
+              desc->name,
+              rebound.get_error().to_string()
+            );
         }
         core::result<ecs::component_id> registered = mRegistry->register_described(*desc);
         if (!registered.has_value()) {
@@ -286,8 +305,11 @@ void ecs_module_consumer::attach(
         }
         record.components.push_back(registered.value());
         record.descriptions.push_back(*desc);
-        if (!existing.is_valid()) {
-            // A name already registered (by the engine or a loaded module) keeps its own code.
+        if (orphaned) {
+            mOrphaned.erase(std::find(mOrphaned.begin(), mOrphaned.end(), existing));
+        }
+        if (!existing.is_valid() || orphaned) {
+            // A name already registered (by the engine or a loaded module) keeps what that one gave it.
             record.supplied.push_back(registered.value());
         }
     }
@@ -409,13 +431,22 @@ void ecs_module_consumer::detach(modules::module_id id, modules::reload_context 
         }
     }
 
-    // The binary closes after detach (code sweep A14-3). A type whose code it supplied is handed to another
-    // loaded module that registered the same type, or left without code (unavailable) until a binary that
-    // supplies it loads again. One the registry refuses keeps this record, so live_use_count keeps the
-    // module counted and the module manager keeps the binary resident instead of closing it under the type.
+    // The binary closes after detach (code sweep A14-3). A type it supplied is handed to another loaded module
+    // that registered the same type. With none, a type whose code is the binary's is left without code
+    // (unavailable) until a binary that supplies it loads again; one the registry refuses keeps this record,
+    // so live_use_count keeps the module counted and the module manager keeps the binary resident instead of
+    // closing it under the type. A type without code stays usable and waits for the next record of its name,
+    // which brings its starting values and its description (code sweep F008).
     std::vector<ecs::component_id> stuck = {};
     for (const ecs::component_id component : record->supplied) {
-        if (!references_module_code(mRegistry->info(component)) || hand_over(*record, component)) {
+        const bool hasCode = references_module_code(mRegistry->info(component));
+        if (hand_over(*record, component)) {
+            continue;
+        }
+        if (!hasCode) {
+            if (std::find(mOrphaned.begin(), mOrphaned.end(), component) == mOrphaned.end()) {
+                mOrphaned.push_back(component);
+            }
             continue;
         }
         const core::result<void> detached = mRegistry->detach_ops(component);
@@ -519,7 +550,7 @@ bool ecs_module_consumer::hand_over(const module_record &record, ecs::component_
         if (!rebound.has_value()) {
             CONJURE_LOG_WARN(
               LOG_ENGINE,
-              "ecs module consumer: component '{}' could not take the code of module {}, which registered it "
+              "ecs module consumer: component '{}' could not be taken over by module {}, which registered it "
               "too: {}",
               mRegistry->info(component).name.to_string(),
               modules::to_string(other.id),

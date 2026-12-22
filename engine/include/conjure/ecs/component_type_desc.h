@@ -49,7 +49,10 @@ namespace conjure::ecs {
     /// trivially copyable type travel as its default bytes (default_component_image): such a type has
     /// no constructor hook, and without them a new component would be zero-filled, unlike the same
     /// type registered through register_component. The registry copies the bytes, so they outlive the
-    /// module. A type with a constructor hook builds its own values and carries none.
+    /// module; a member initialiser must therefore not hold an address inside the module (a function
+    /// pointer, a pointer to a static), which the copy would keep after the module has closed. A type
+    /// with a constructor hook builds its own values and carries none, and neither does a trivially
+    /// copyable type without a default constructor: its new components are zero-filled.
     /// </summary>
     template <named_component ComponentType>
     [[nodiscard]] component_type_desc describe_component(component_flags flags = component_flags::NONE) noexcept {
@@ -63,10 +66,12 @@ namespace conjure::ecs {
         if constexpr (core::reflect::reflected_struct<plain_type>) {
             desc.reflection = core::reflect::type_info_of<plain_type>();
         }
-        const std::span<const std::byte> startingValues = default_component_image<plain_type>();
-        if (!startingValues.empty()) {
-            desc.defaultValue = startingValues.data();
-            desc.defaultValueSize = static_cast<u32>(startingValues.size());
+        if constexpr (std::is_default_constructible_v<plain_type>) {
+            const std::span<const std::byte> startingValues = default_component_image<plain_type>();
+            if (!startingValues.empty()) {
+                desc.defaultValue = startingValues.data();
+                desc.defaultValueSize = static_cast<u32>(startingValues.size());
+            }
         }
         return desc;
     }
