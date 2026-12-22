@@ -36,7 +36,7 @@ namespace conjure::assets {
         OK = 0,
         MISSING_SOURCE,         // the source file disappeared; a loaded payload stays loaded
         META_INVALID,           // the sidecar is corrupt; never overwritten
-        DUPLICATE_UUID,         // another source (first in sorted path order) owns this uuid
+        DUPLICATE_UUID,         // another source owns this uuid: the one scan() asks first
         IMPORT_FAILED,          // the last import failed; the previous blob, if any, is kept
         NO_IMPORTER,            // no importer for the extension; browsable, never loadable
         CYCLIC_DEPENDENCY       // member of a dependency cycle found at import
@@ -290,9 +290,13 @@ namespace conjure::assets {
             // Scan and import (main thread)
 
             /// <summary>
-            /// Walks every mount in sorted order, creates missing .meta files, applies the
-            /// duplicate-uuid policy, hashes changed sources, marks removed sources MISSING_SOURCE,
-            /// computes the stale set, deletes leftover *.tmp blobs and saves the snapshot. A .meta
+            /// Walks every mount, creates missing .meta files, applies the duplicate-uuid policy,
+            /// hashes changed sources, marks removed sources MISSING_SOURCE, computes the stale set,
+            /// deletes leftover *.tmp blobs and saves the snapshot. A uuid that two sources declare
+            /// stays with the one asked first: a read-only mount's source, then by mount, then the
+            /// shorter path, then the path that sorts first (a copy nearly always has the longer
+            /// name). The records keep their path order. A scan that finds a source owed an import
+            /// for a sub-asset it lost leaves the snapshot to that import. A .meta
             /// that cannot be written leaves its record META_INVALID (retried by the next scan)
             /// instead of failing the scan. INVALID_STATE before open().
             /// </summary>
@@ -455,8 +459,9 @@ namespace conjure::assets {
             /// open() or lies inside it. The snapshot, the import log and the cooked blobs live there and are
             /// never sources, also when a mount's root holds the cache (an assets folder outside the project
             /// is mounted as the whole file system, with the cache inside it): scan() and hot reload skip such
-            /// a file, and add_file(), create_asset() and move_asset() refuse it with INVALID_ARGUMENT. False
-            /// before open(), and always for a cache opened at the root of the file system. Main thread.
+            /// a file, and add_file(), create_asset() and move_asset() refuse it with INVALID_ARGUMENT. The
+            /// path is compared exactly, letter case included. False before open(), and always for a cache
+            /// opened at the root of the file system. Main thread.
             /// </summary>
             [[nodiscard]] bool is_cache_path(std::string_view filePath) const;
 

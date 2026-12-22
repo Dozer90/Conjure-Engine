@@ -822,5 +822,19 @@ TEST_SUITE("assets/hot_reload") {
         CHECK(probe.count(operation::WRITE_FILE_ATOMIC, "db.bin") == 0);
         CHECK(probe.count(operation::WRITE_FILE_ATOMIC, ".meta") == 0);
         CHECK(probe.count(operation::WRITE_FILE_ATOMIC, "import_log.txt") == 0);
+
+        // A new source while the editor runs. Its import writes a cached file that was not there before, so
+        // the watcher reports a file added inside the cache. The scan's rule cannot help here: only the
+        // controller's own skip keeps it from asking the database to add that file, which the database refuses
+        // with a warning for every new asset.
+        conjure::testing::log_capture logs = {};
+        CONJURE_REQUIRE_OK(outside.write_file("new.ta", bytes_of("new")));
+        for (u32 later = 0; later < 3; ++later) {
+            CAPTURE(later);
+            frame();
+        }
+        CHECK(database.find_by_path("assets://new.ta").has_value());
+        CHECK(database.record_count() == 2);
+        CHECK(logs.count(core::log_level::WARN) == 0);
     }
 }

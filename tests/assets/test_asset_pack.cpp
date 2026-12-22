@@ -31,6 +31,7 @@ namespace {
     constexpr usize HEADER_PADDING_OFFSET = CONTENT_HASH_OFFSET + 8;
     constexpr usize FIRST_BLOB_OFFSET = 64 + 32;
     constexpr usize FIRST_BLOB_SIZE = 64 + 40;
+    constexpr usize FIRST_NAME_RANGE = 64 + 64;   // nameOffset (u32), then nameLength (u32)
 
     void poke_u64(std::vector<std::byte> &bytes, usize offset, u64 value) {
         for (usize index = 0; index < 8; ++index) {
@@ -420,6 +421,29 @@ TEST_SUITE("assets/asset_pack") {
         resign(resigned);
         CHECK(resigned == good);
         CONJURE_CHECK_OK(pack_reader().open_bytes(resigned));
+    }
+
+    TEST_CASE("regression - a pack whose names overlap in its string table is rejected at open") {
+        pack_stats stats = {};
+        const std::vector<std::byte> good = make_writer(2).build(stats);
+        const u64 bothNames = 2 * std::string_view("assets://item1.ta").size();
+        const u64 wholeTable = bothNames << 32;   // nameOffset 0 in the low half, nameLength in the high half
+
+        // Both names cover the whole string table. Each range lies inside it, so only their sum shows that
+        // they overlap. The writer lays names end to end; a pack made like this one could carry megabytes of
+        // names in a few bytes of table, and ordering them took seconds for a pack of two megabytes.
+        std::vector<std::byte> overlapping = good;
+        poke_u64(overlapping, FIRST_NAME_RANGE, wholeTable);
+        poke_u64(overlapping, FIRST_NAME_RANGE + pack_toc_entry::SIZE, wholeTable);
+        resign(overlapping);
+        CONJURE_CHECK_ERROR(pack_reader().open_bytes(overlapping), assets_error::PACK_CORRUPT);
+
+        // One name of that length beside an entry without a name fits the table, and opens.
+        std::vector<std::byte> oneLong = good;
+        poke_u64(oneLong, FIRST_NAME_RANGE, wholeTable);
+        poke_u64(oneLong, FIRST_NAME_RANGE + pack_toc_entry::SIZE, 0);
+        resign(oneLong);
+        CONJURE_CHECK_OK(pack_reader().open_bytes(oneLong));
     }
 
     TEST_CASE("regression - code sweep F315 opening a pack keeps its tables in memory and none of its payloads") {

@@ -602,6 +602,7 @@ core::result<void> pack_reader::parse_tables() {
         mStrings.pop_back();
     }
 
+    u64 nameBytes = 0;
     for (const pack_toc_entry &entry : mToc) {
         if (entry.blobOffset < mHeader.blobsOffset || !range_fits(entry.blobOffset, entry.blobSize, mFileSize) ||
             entry.blobOffset % pack_header::PAYLOAD_ALIGNMENT != 0) {
@@ -613,6 +614,14 @@ core::result<void> pack_reader::parse_tables() {
         if (!range_fits(entry.nameOffset, entry.nameLength, stringBytes)) {
             return corrupt(std::format("entry {} has an invalid name range", entry.id));
         }
+        nameBytes += entry.nameLength;
+    }
+    // The writer lays the names end to end, so together they fit the table. Names that overlap would let a
+    // small pack carry very long ones, and ordering them below would take seconds for a pack of a megabyte.
+    if (nameBytes > stringBytes) {
+        return corrupt(
+          std::format("pack names take {} bytes in a string table of {}, so they overlap", nameBytes, stringBytes)
+        );
     }
 
     // Lookup by name (code sweep F733): the entries that have a name, ordered by it. Entries that share a name

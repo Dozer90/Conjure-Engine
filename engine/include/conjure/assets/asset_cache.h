@@ -90,8 +90,10 @@ namespace conjure::assets {
 
             /// <summary>
             /// Writes the blob beside its final place without replacing the cached one. commit_staged() puts it in
-            /// place, discard_staged() removes it. Any thread; one staged blob per id at a time. IO_ERROR when
-            /// the file system refuses; nothing is left staged then, and the cached blob is as it was.
+            /// place, discard_staged() removes it. Any thread; one staged blob per id at a time, in every
+            /// process together: the staged file has one name whichever process writes it, so one process at a
+            /// time imports into a cache. IO_ERROR when the file system refuses; nothing is left staged then,
+            /// and the cached blob is as it was.
             /// </summary>
             [[nodiscard]] core::result<void> write_staged(const cooked_blob &blob) const;
 

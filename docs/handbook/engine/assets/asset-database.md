@@ -42,7 +42,7 @@ enum class asset_record_status : u8 {
     OK = 0,
     MISSING_SOURCE,         // the source file disappeared; a loaded payload stays loaded
     META_INVALID,           // the sidecar is corrupt; never overwritten
-    DUPLICATE_UUID,         // another source (first in sorted path order) owns this uuid
+    DUPLICATE_UUID,         // another source owns this uuid: the one scan() asks first
     IMPORT_FAILED,          // the last import failed; the previous blob, if any, is kept
     NO_IMPORTER,            // no importer for the extension; browsable, never loadable
     CYCLIC_DEPENDENCY       // member of a dependency cycle found at import

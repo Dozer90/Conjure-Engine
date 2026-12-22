@@ -118,7 +118,9 @@ written into the blob header and compared at scan; mtime + size only decides whe
 Every cache, meta, pack and snapshot write is `tmp + rename`. An import stages every cached file of a source
 first (`asset_cache::write_staged`) and replaces them only when all are on disk (`commit_staged`, sub-assets
 first, the primary last), so a write that fails leaves every previous file in place ("nothing was replaced") and
-no temporary behind. A failed import whose importer finished gives the record the hashes of what was imported,
+no temporary behind. A staged file has one name whichever process writes it, so one process at a time imports
+into a cache: an editor and a cook, or two editors, on the cache of one project can replace each other's staged
+files. A failed import whose importer finished gives the record the hashes of what was imported,
 so a source whose bytes or settings had changed stays stale and the next import replaces the whole set (a source
 that had not changed is as it was: `IMPORT_FAILED`, and not stale until something changes). Only a rename that
 fails after an earlier one succeeded leaves newer sub-assets beside the older primary: the failure says how many
@@ -144,6 +146,10 @@ start of such a project registered its own cache files as assets, and every hot 
 set off the next. A snapshot written before this holds those files as records; the next `scan()` drops them (one INFO
 line) instead of keeping them as `MISSING_SOURCE`. The `.meta` files that were written beside the cache files stay on
 disk and are ignored. A mount over another file system has no cache, so the same path there is an ordinary source.
+The rule has two edges. A mount whose own root is the cache root or lies below it has no sources at all: its scan
+finds none and says nothing more, so `assets_root` must not point into the cache. And the path is compared exactly,
+letter case included, also on Windows: a cache folder whose name on disk is spelled another way than the path given
+to `open()` (`.Conjure/Cache`) is not recognised, and its files are taken for sources.
 
 Cooked only when used (`docs/design/19_ui_system.md` 12.8, D65). Every `engine://` record is a root of a cook, except a
 record of a type registered with `asset_type_flags::COOK_WHEN_REFERENCED` (the font and UI types): it is cooked only
