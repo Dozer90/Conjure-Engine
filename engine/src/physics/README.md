@@ -111,6 +111,23 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   pose, so the next push zeroes it (`expire_kinematic_moves`, after the component pass and before the commands)
   unless a velocity was queued or written into `rigid_body` since, or the body was made dynamic; a new move in that
   push sets its own.
+- **Collider and material edits (code sweep F058).** A field written into a collider or a `physics_material`
+  that is already on a body reaches it in the next push. `push_collider_changes` runs first in the push, over
+  five persistent queries with a `changed` filter on the five collider columns, `physics_material` and
+  `local_transform`. A query asks for all of its `with` components, so "any collider" is one query per collider
+  kind, each without the kinds before it: the five are disjoint and a chunk is visited once. A stamp says a
+  chunk was written, not which row, so every row of a stamped chunk is compared with what its body was built
+  from: `body_record::colliderSignature` (`collider_signature()`, a hash of the fields' bits, the mesh of a convex
+  or mesh collider by its asset id) and `body_record::surface` (the friction and restitution Jolt holds). Only a
+  row that differs is marked, SHAPE or PROPERTIES, and `apply_rebuilds` rebuilds it in the same push; a rebuild
+  wakes its body, so the other bodies of the chunk are left asleep. `isTrigger` is part of the signature: the
+  rebuild sets the sensor flag (and replaces an implicit static body that becomes a trigger, P21). A chunk
+  where only `local_transform` was stamped, which is every chunk of awake bodies after a pull, is left after
+  eight column lookups. The same pass is where a root body made of colliders alone follows its
+  `local_transform` (pose and scale, `follow_root_transform`, shared with the `rigid_body` rows): no other query
+  sees a chunk without a `rigid_body`. `apply_rebuilds` copies into the row's mirror only the `rigid_body` fields
+  it applied (`mirror_applied_fields`): it runs before the `rigid_body` diff, so a whole copy would hide a
+  velocity or motion type written in the frame of a collider or material edit.
 - **Pull.** `pull_transforms` acquires a chunk's non-const spans at the first row that needs writing
   (awake, first pull, teleported), so chunks of sleeping bodies are left unstamped and every row resolves
   its record once; the pull that first sees a row asleep writes `previous = current`, so a sleeping body's

@@ -95,6 +95,34 @@ namespace {
     }
 
     /// <summary>
+    /// Copies into a row's mirror the rigid_body fields a rebuild with the flags 'applied' gave Jolt, and no
+    /// other (code sweep F058): the motion type and layer with MOTION or LAYER, mass, damping, gravity factor
+    /// and velocity limit with PROPERTIES, the flags only with both (each reads some of them), the velocities
+    /// and the sleep state never. apply_rebuilds runs before push_changed_components compares the rigid_body,
+    /// and a rebuild that a collider or a physics_material asked for says nothing about the rest of it: a
+    /// whole copy would make a velocity or motion type written in the same frame look applied.
+    /// </summary>
+    void mirror_applied_fields(rigid_body &mirror, const rigid_body &authored, record_dirty_flags applied) noexcept {
+        const bool motion = has_flag(applied, record_dirty_flags::MOTION)
+          || has_flag(applied, record_dirty_flags::LAYER);
+        const bool properties = has_flag(applied, record_dirty_flags::PROPERTIES);
+        if (motion) {
+            mirror.motionType = authored.motionType;
+            mirror.layer = authored.layer;
+        }
+        if (properties) {
+            mirror.mass = authored.mass;
+            mirror.linearDamping = authored.linearDamping;
+            mirror.angularDamping = authored.angularDamping;
+            mirror.gravityFactor = authored.gravityFactor;
+            mirror.maxLinearVelocity = authored.maxLinearVelocity;
+        }
+        if (motion && properties) {
+            mirror.flags = authored.flags;
+        }
+    }
+
+    /// <summary>
     /// The rigid_body a collider-only entity behaves as: an implicit static body (P8) that never
     /// changes motion type, so a rebuild compares against STATIC instead of the DYNAMIC default.
     /// </summary>
@@ -595,6 +623,8 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
       && has_flag(authored.flags, rigid_body_flags::KINEMATIC_MOVES_WITH_TRANSFORM);
     row.implicitStatic = body == nullptr;
     row.shapeKey = built.leafKey;
+    row.colliderSignature = collider_signature(input);
+    row.surface = surface;
     row.mirror = authored;
     row.lastPulled = pose;
     row.lastScale = pose.scale;
@@ -708,6 +738,7 @@ void physics_world::state::apply_body_properties(body_record &row, const rigid_b
     const physics_material surface = material == nullptr ? physics_material() : *material;
     bodies.SetFriction(row.bodyId, surface.friction);
     bodies.SetRestitution(row.bodyId, surface.restitution);
+    row.surface = surface;
     if (row.motion == motion_type::STATIC) {
         return;
     }
@@ -891,6 +922,9 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
             const math::transform pose = compose_world_pose(target);
             const shape_build_input input = gather_colliders(target, row->motion, pose.scale);
             const shape_build_result built = build_shape(input, shapes);
+            // Whatever the build made of them, these colliders have been read: a build that failed keeps the
+            // body's shape and is not tried again until a collider changes.
+            row->colliderSignature = collider_signature(input);
             if (!built.hasCollider) {
                 const u32 index = static_cast<u32>(row - records.data());
                 destroy_body(index, &deferred, true);
@@ -932,7 +966,7 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
         if (has_flag(dirty, record_dirty_flags::PROPERTIES)) {
             apply_body_properties(*row, authored);
         }
-        row->mirror = authored;
+        mirror_applied_fields(row->mirror, authored, dirty);
     }
     pendingScratch.clear();
 }

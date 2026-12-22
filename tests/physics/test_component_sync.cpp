@@ -6,6 +6,7 @@
 #include "conjure/core/math/transform.h"
 #include "conjure/ecs/archetype.h"
 #include "conjure/physics/components.h"
+#include "conjure/physics/queries.h"
 #include "conjure/scene/components.h"
 
 #include <array>
@@ -469,5 +470,271 @@ TEST_SUITE("physics/component_sync") {
         local->position.x += 0.001f;
         fixture.run_step();
         CHECK(std::abs(fixture.position_of(box).x - before - 0.001f) < 2.5e-4f);
+    }
+
+    TEST_CASE("regression - code sweep F058 editing box_collider.halfExtents on a live body rebuilds its shape") {
+        // Only an added or removed collider reached the body: a field written into a collider that was already
+        // there never did, because nothing compared the collider columns. The push now does, in the push that
+        // follows the write.
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture fixture(jobs, settings);
+        ecs::entity box = {};
+        SUBCASE("a dynamic body") {
+            box = fixture.spawn_box(math::vec3(0.0f, 5.0f, 0.0f));
+        }
+        SUBCASE("a static body") {
+            box = fixture.spawn_box(math::vec3(0.0f, 5.0f, 0.0f), physics::motion_type::STATIC);
+        }
+        SUBCASE("colliders without a rigid_body") {
+            box = fixture.create_at(math::vec3(0.0f, 5.0f, 0.0f));
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(box, physics::box_collider()));
+        }
+        fixture.run_step();
+        REQUIRE(fixture.physics.has_body(box));
+        std::array<ecs::entity, 2> out = {};
+        CHECK(fixture.physics.overlap_sphere(math::vec3(0.0f, 5.0f, 1.8f), 0.05f, out) == 0);
+
+        physics::box_collider *collider = fixture.world.get<physics::box_collider>(box);
+        REQUIRE(collider != nullptr);
+        collider->halfExtents = math::vec3(2.0f);
+        fixture.run_step();
+        CHECK(fixture.physics.overlap_sphere(math::vec3(0.0f, 5.0f, 1.8f), 0.05f, out) == 1);
+        CHECK(fixture.physics.body_count() == 1);
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
+    TEST_CASE("regression - code sweep F058 a collider edit under the scheduler reaches the body") {
+        // The systems of register_systems, where the scheduler moves the world version between the runs.
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture fixture(jobs, settings);
+        scheduled_physics schedule(fixture);
+        const ecs::entity ball = fixture.spawn_sphere(math::vec3(0.0f, 5.0f, 0.0f));
+        schedule.run_steps(2);
+        std::array<ecs::entity, 2> out = {};
+        CHECK(fixture.physics.overlap_sphere(math::vec3(0.0f, 5.0f, 1.8f), 0.05f, out) == 0);
+
+        physics::sphere_collider *collider = fixture.world.get<physics::sphere_collider>(ball);
+        REQUIRE(collider != nullptr);
+        collider->radius = 2.0f;
+        schedule.run_step();
+        CHECK(fixture.physics.overlap_sphere(math::vec3(0.0f, 5.0f, 1.8f), 0.05f, out) == 1);
+    }
+
+    TEST_CASE("regression - code sweep F058 a collider edit rebuilds its own body and no other of the chunk") {
+        // Change detection is per chunk: writing one collider stamps the column of every body that shares the
+        // chunk. Only the row whose colliders differ is rebuilt; a rebuild wakes its body, so the neighbour
+        // that still sleeps was left alone. A collider written with the value it had is no edit either.
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = test_settings();
+        settings.timeBeforeSleepSeconds = 0.1f;
+        physics_fixture fixture(jobs, settings);
+        (void)fixture.spawn_ground();
+        const ecs::entity edited = fixture.spawn_box(math::vec3(0.0f, 0.5f, 0.0f));
+        const ecs::entity neighbour = fixture.spawn_box(math::vec3(20.0f, 0.5f, 0.0f));
+        const ecs::entity rewritten = fixture.spawn_box(math::vec3(-20.0f, 0.5f, 0.0f));
+        fixture.run_steps(240);
+        REQUIRE(fixture.settled(edited));
+        REQUIRE(fixture.settled(neighbour));
+        REQUIRE(fixture.settled(rewritten));
+        std::array<ecs::entity, 2> out = {};
+        CHECK(fixture.physics.overlap_sphere(math::vec3(1.8f, 0.5f, 0.0f), 0.05f, out) == 0);
+
+        physics::box_collider *same = fixture.world.get<physics::box_collider>(rewritten);
+        REQUIRE(same != nullptr);
+        const physics::box_collider value = *same;
+        *same = value;
+        physics::box_collider *collider = fixture.world.get<physics::box_collider>(edited);
+        REQUIRE(collider != nullptr);
+        collider->halfExtents = math::vec3(2.0f, 0.5f, 0.5f);
+        fixture.run_step();
+        CHECK(fixture.physics.overlap_sphere(math::vec3(1.8f, 0.5f, 0.0f), 0.05f, out) == 1);
+        CHECK_FALSE(fixture.physics.is_sleeping(edited));
+        CHECK(fixture.physics.is_sleeping(neighbour));
+        CHECK(fixture.physics.is_sleeping(rewritten));
+    }
+
+    TEST_CASE("regression - code sweep F058 a collider stamped without a change costs the push no allocation") {
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture fixture(jobs, settings);
+        const ecs::entity box = fixture.spawn_box(math::vec3(0.0f, 5.0f, 0.0f));
+        (void)fixture.spawn_box(math::vec3(5.0f, 5.0f, 0.0f), physics::motion_type::STATIC);
+        fixture.run_steps(3);
+        // A non-const access stamps the column: the push visits the chunk and finds every collider as it was.
+        REQUIRE(fixture.world.get<physics::box_collider>(box) != nullptr);
+        CONJURE_CHECK_NO_ALLOCATIONS(fixture.physics.push_transforms(STEP));
+    }
+
+    TEST_CASE("regression - code sweep F058 editing a collider's isTrigger on a live body makes it a trigger") {
+        // The floor under a resting box becomes a trigger: the box falls through it.
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = test_settings();
+        settings.allowSleeping = false;
+        physics_fixture fixture(jobs, settings);
+        ecs::entity floor = {};
+        SUBCASE("a static body") {
+            floor = fixture.spawn_ground();
+        }
+        SUBCASE("colliders without a rigid_body") {
+            floor = fixture.create_at(math::vec3(0.0f, -0.5f, 0.0f));
+            physics::box_collider slab = {};
+            slab.halfExtents = math::vec3(50.0f, 0.5f, 50.0f);
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(floor, slab));
+        }
+        const ecs::entity box = fixture.spawn_box(math::vec3(0.0f, 0.5f, 0.0f));
+        fixture.run_steps(30);
+        REQUIRE(fixture.position_of(box).y == doctest::Approx(0.5f).epsilon(0.02));
+        // A query skips triggers unless it asks for them: the floor is solid here.
+        const math::vec3 inFloor = math::vec3(30.0f, -0.5f, 30.0f);
+        std::array<ecs::entity, 2> out = {};
+        REQUIRE(fixture.physics.overlap_sphere(inFloor, 0.05f, out) == 1);
+
+        physics::box_collider *collider = fixture.world.get<physics::box_collider>(floor);
+        REQUIRE(collider != nullptr);
+        collider->isTrigger = true;
+        fixture.run_step();
+        CHECK(fixture.physics.overlap_sphere(inFloor, 0.05f, out) == 0);
+        physics::query_filter withTriggers = {};
+        withTriggers.includeTriggers = true;
+        CHECK(fixture.physics.overlap_sphere(inFloor, 0.05f, out, withTriggers) == 1);
+        fixture.run_steps(30);
+        CHECK(fixture.position_of(box).y < 0.0f);
+        CHECK(fixture.physics.body_count() == 2);
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
+    TEST_CASE("regression - code sweep F058 editing physics_material.friction on a live body reaches Jolt") {
+        // A box slides over a floor, one of the two surfaces without friction (friction combines as
+        // sqrt(f1 * f2)). That surface then gets friction through its component and the box stops. The edited
+        // physics_material is on the box, on a static floor, or on a floor made of colliders alone.
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = test_settings();
+        settings.allowSleeping = false;
+        physics_fixture fixture(jobs, settings);
+        ecs::entity floor = {};
+        bool editBox = false;
+        SUBCASE("the material of the moving body") {
+            floor = fixture.spawn_ground();
+            editBox = true;
+        }
+        SUBCASE("the material of a static body") {
+            floor = fixture.spawn_ground();
+        }
+        SUBCASE("the material of colliders without a rigid_body") {
+            floor = fixture.create_at(math::vec3(0.0f, -0.5f, 0.0f));
+            physics::box_collider slab = {};
+            slab.halfExtents = math::vec3(50.0f, 0.5f, 50.0f);
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(floor, slab));
+        }
+        const ecs::entity box = fixture.create_at(math::vec3(0.0f, 0.5f, 0.0f));
+        physics::rigid_body body = {};
+        body.linearDamping = 0.0f;
+        body.flags |= physics::rigid_body_flags::LOCK_ROTATION;
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(box, body));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(box, physics::box_collider()));
+        physics::physics_material rough = {};
+        rough.friction = 1.0f;
+        physics::physics_material slippery = {};
+        slippery.friction = 0.0f;
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::physics_material>(floor, editBox ? rough : slippery));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::physics_material>(box, editBox ? slippery : rough));
+        fixture.run_steps(5);
+        CONJURE_REQUIRE_OK(fixture.physics.set_linear_velocity(box, math::vec3(4.0f, 0.0f, 0.0f)));
+        fixture.run_steps(30);
+        const physics::rigid_body *sliding = fixture.world.get<physics::rigid_body>(box);
+        REQUIRE(sliding != nullptr);
+        REQUIRE(sliding->linearVelocity.x > 3.9f);
+
+        physics::physics_material *surface = fixture.world.get<physics::physics_material>(editBox ? box : floor);
+        REQUIRE(surface != nullptr);
+        surface->friction = 1.0f;
+        fixture.run_steps(120);
+        const physics::rigid_body *stopped = fixture.world.get<physics::rigid_body>(box);
+        REQUIRE(stopped != nullptr);
+        CHECK(std::abs(stopped->linearVelocity.x) < 0.05f);
+    }
+
+    TEST_CASE("regression - code sweep F058 colliders without a rigid_body follow their local_transform") {
+        // The change query asked for a rigid_body, so a body made of colliders alone stayed where it was
+        // created whatever its transform said.
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture fixture(jobs, settings);
+        const ecs::entity wall = fixture.create_at(math::vec3(0.0f, 5.0f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(wall, physics::box_collider()));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::sphere_collider>(wall, physics::sphere_collider()));
+        fixture.run_step();
+        REQUIRE(fixture.position_of(wall).x == doctest::Approx(0.0f));
+
+        const math::quat turned = glm::angleAxis(math::radians(90.0f), math::vec3(0.0f, 1.0f, 0.0f));
+        scene::local_transform *local = fixture.world.get<scene::local_transform>(wall);
+        REQUIRE(local != nullptr);
+        local->position = math::vec3(10.0f, 5.0f, 0.0f);
+        local->rotation = turned;
+        fixture.run_step();
+        const std::optional<math::transform> pose = fixture.physics.body_pose(wall);
+        REQUIRE(pose.has_value());
+        CHECK(testing::approx_equal(pose->position, math::vec3(10.0f, 5.0f, 0.0f), 1.0e-5f));
+        CHECK(testing::approx_equal(pose->rotation, turned, 1.0e-5f));
+        std::array<ecs::entity, 2> out = {};
+        CHECK(fixture.physics.overlap_sphere(math::vec3(0.0f, 5.0f, 0.0f), 0.05f, out) == 0);
+        CHECK(fixture.physics.overlap_sphere(math::vec3(10.0f, 5.0f, 0.0f), 0.05f, out) == 1);
+
+        // Its scale reaches the shape like the scale of a body with a rigid_body.
+        local = fixture.world.get<scene::local_transform>(wall);
+        REQUIRE(local != nullptr);
+        local->scale = math::vec3(4.0f);
+        fixture.run_steps(2);
+        CHECK(fixture.physics.overlap_sphere(math::vec3(10.0f, 5.0f, 1.8f), 0.05f, out) == 1);
+        CHECK(fixture.physics.body_count() == 1);
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
+    TEST_CASE("regression - code sweep F058 a collider edit and a velocity written in one frame both arrive") {
+        // The rebuild of the shape runs before the rigid_body is compared: it must leave that comparison the
+        // fields it did not apply itself, or the velocity written beside the collider is lost.
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture fixture(jobs, settings);
+        const ecs::entity box = fixture.spawn_box(math::vec3(0.0f, 5.0f, 0.0f));
+        fixture.run_step();
+
+        physics::box_collider *collider = fixture.world.get<physics::box_collider>(box);
+        REQUIRE(collider != nullptr);
+        collider->halfExtents = math::vec3(0.5f, 0.5f, 2.0f);
+        physics::rigid_body *body = fixture.world.get<physics::rigid_body>(box);
+        REQUIRE(body != nullptr);
+        body->linearDamping = 0.0f;
+        body->linearVelocity = math::vec3(2.0f, 0.0f, 0.0f);
+        fixture.run_steps(30);
+        CHECK(fixture.position_of(box).x == doctest::Approx(1.0f).epsilon(0.02));
+        std::array<ecs::entity, 2> out = {};
+        CHECK(fixture.physics.overlap_sphere(math::vec3(1.0f, 5.0f, 1.8f), 0.05f, out) == 1);
+    }
+
+    TEST_CASE("regression - code sweep F058 a physics_material added in the frame the motion type changes") {
+        // The rebuild a new physics_material asks for applies the surface alone. It used to copy the whole
+        // rigid_body into the row's mirror, so the motion type written in the same frame looked applied and
+        // the body went on falling.
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        const ecs::entity box = fixture.spawn_box(math::vec3(0.0f, 50.0f, 0.0f));
+        fixture.run_steps(10);
+        const f32 before = fixture.position_of(box).y;
+        REQUIRE(before < 50.0f);
+
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::physics_material>(box, physics::physics_material()));
+        physics::rigid_body *body = fixture.world.get<physics::rigid_body>(box);
+        REQUIRE(body != nullptr);
+        body->motionType = physics::motion_type::STATIC;
+        fixture.run_steps(10);
+        CHECK(fixture.position_of(box).y == doctest::Approx(before).epsilon(1.0e-5));
     }
 }

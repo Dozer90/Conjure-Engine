@@ -25,6 +25,7 @@
 #include <Jolt/Physics/Body/BodyID.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <limits>
@@ -259,6 +260,11 @@ namespace conjure::physics {
         /// </summary>
         static constexpr f32 TELEPORT_RELATIVE_EPSILON = 16.0f * std::numeric_limits<f32>::epsilon();
 
+        /// <summary>
+        /// The collider components: box, sphere, capsule, convex, mesh.
+        /// </summary>
+        static constexpr usize COLLIDER_KIND_COUNT = 5;
+
         physics_settings settings = {};
         core::jobs::job_system *jobs = nullptr;
         std::thread::id ownerThread = {};
@@ -286,6 +292,11 @@ namespace conjure::physics {
         std::optional<ecs::query> pullQuery = std::nullopt;
         std::optional<ecs::query> bodyChangeQuery = std::nullopt;
         std::optional<ecs::query> characterChangeQuery = std::nullopt;
+        // Code sweep F058: the chunks whose colliders, physics_material or local_transform were stamped. A
+        // query asks for all of its 'with' components, so "any collider" takes one query per collider kind:
+        // query k asks for kind k without the kinds before it (box, sphere, capsule, convex, mesh), which
+        // makes the five disjoint and visits a chunk once however many colliders its entities carry.
+        std::array<std::optional<ecs::query>, COLLIDER_KIND_COUNT> colliderChangeQueries = {};
 
         // Records. rowOfEntity holds every entity the world knows (live rows and the two pending markers);
         // liveRowByEntityIndex is the pull's fast path to the same live rows: indexed by entity index,
@@ -468,7 +479,28 @@ namespace conjure::physics {
         /*---------------------------------------------------------------*/
         // Sync (physics_world_sync.cpp)
 
-        void push_changed_components(ecs::command_buffer &deferred);
+        /// <summary>
+        /// Finds the collider and physics_material edits made since 'since' (code sweep F058) and marks their
+        /// rows for a SHAPE or PROPERTIES rebuild, which apply_rebuilds then makes in the same push. A stamped
+        /// column says a chunk was written, not which row, so each row of a stamped chunk is compared against
+        /// what its body was built from (body_record::colliderSignature, body_record::surface): only a row
+        /// that differs is rebuilt. Also where a body made of colliders alone follows its local_transform: no
+        /// other query sees a chunk without a rigid_body.
+        /// </summary>
+        void push_collider_changes(u64 since);
+
+        /// <summary>
+        /// Diffs the rigid_body and character_controller rows of the chunks stamped since 'since' against
+        /// their mirrors and applies what changed; a root row's pose and scale follow its local_transform.
+        /// </summary>
+        void push_changed_components(ecs::command_buffer &deferred, u64 since);
+
+        /// <summary>
+        /// What a root BODY row takes from its local_transform: a pose that differs from the last pulled one
+        /// teleports the body, a new scale marks its shape for a rebuild. Not for the rows push_hierarchy_rows
+        /// re-poses every step (parented ones, kinematic ones that follow their transform).
+        /// </summary>
+        void follow_root_transform(body_record &row);
         void push_hierarchy_rows(f32 fixedDeltaTime);
         void apply_commands(f32 fixedDeltaTime);
 

@@ -57,4 +57,14 @@ namespace conjure::physics {
     /// (no collider, every collider failed, or an asset is pending, which is checked before anything is built).
     /// </summary>
     [[nodiscard]] shape_build_result build_shape(const shape_build_input &input, shape_cache &cache);
+
+    /// <summary>
+    /// A value that changes when the authored colliders change: which collider kinds the entity has and every
+    /// field of each (the asset of a convex or mesh collider by its id). Motion type and scale are not part
+    /// of it. Hashed from the fields' bits, never from the structs' bytes, so padding cannot differ between
+    /// two equal colliders, and a NaN field compares equal to itself. The world keeps the signature a body's
+    /// shape was built from and compares it when a collider column was stamped (code sweep F058): change
+    /// detection is per chunk, so a stamp alone does not say which row was edited.
+    /// </summary>
+    [[nodiscard]] u64 collider_signature(const shape_build_input &input) noexcept;
 }

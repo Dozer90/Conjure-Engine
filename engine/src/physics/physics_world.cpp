@@ -376,6 +376,22 @@ core::result<void> physics_world::attach(ecs::world &target) {
     characterDesc.changed.set(ids.character);
     characterDesc.changed.set(ids.localTransform);
     mState->characterChangeQuery.emplace(target, characterDesc);
+    const ecs::component_id colliderKinds[state::COLLIDER_KIND_COUNT] = {
+        ids.box, ids.sphere, ids.capsule, ids.convex, ids.mesh
+    };
+    for (usize kind = 0; kind < state::COLLIDER_KIND_COUNT; ++kind) {
+        ecs::query_desc colliderDesc = {};
+        colliderDesc.with.set(colliderKinds[kind]);
+        for (usize earlier = 0; earlier < kind; ++earlier) {
+            colliderDesc.without.set(colliderKinds[earlier]);
+        }
+        for (const ecs::component_id collider : colliderKinds) {
+            colliderDesc.changed.set(collider);
+        }
+        colliderDesc.changed.set(ids.material);
+        colliderDesc.changed.set(ids.localTransform);
+        mState->colliderChangeQueries[kind].emplace(target, colliderDesc);
+    }
     mState->install_observers();
 
     // Entities that already carry body components (a scene loaded before the attach) are created at
@@ -427,6 +443,9 @@ void physics_world::detach() {
     mState->pullQuery.reset();
     mState->bodyChangeQuery.reset();
     mState->characterChangeQuery.reset();
+    for (std::optional<ecs::query> &colliderChanges : mState->colliderChangeQueries) {
+        colliderChanges.reset();
+    }
     mState->commands.clear();
     mState->kinematicMoves.clear();
 }

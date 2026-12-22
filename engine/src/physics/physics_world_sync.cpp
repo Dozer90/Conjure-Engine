@@ -90,14 +90,23 @@ void physics_world::push_transforms(f32 fixedDeltaTime, ecs::command_buffer *def
     s.contacts.clear();
 
     ecs::command_buffer &buffer = deferred != nullptr ? *deferred : *s.ownDeferred;
-    // Rebuilds go first: one that replaces a body (a rigid_body removed so the colliders make an implicit
-    // static body, an implicit static body given a rigid_body, an implicit static body whose colliders became
-    // triggers (it has no motion properties, P21), a shape left without colliders) queues the replacement for
-    // creation, which the flush below then creates in this same push.
+    // A non-const access stamps its chunk with the world version current at that moment and the changed
+    // filter keeps chunks stamped strictly after 'since'. The version only moves on structural changes and
+    // scheduler runs, so the push bumps it itself: writes made after this point (the pull's own among them,
+    // which the pose diff ignores) carry a version above the one remembered.
+    const u64 since = s.sinceVersion;
+    s.sinceVersion = s.world->version();
+    s.world->bump_version();
+    // Collider and physics_material edits are found first, so the rebuilds below apply them in this push.
+    s.push_collider_changes(since);
+    // Rebuilds go before the creations: one that replaces a body (a rigid_body removed so the colliders make
+    // an implicit static body, an implicit static body given a rigid_body, an implicit static body whose
+    // colliders became triggers (it has no motion properties, P21), a shape left without colliders) queues
+    // the replacement for creation, which the flush below then creates in this same push.
     s.apply_rebuilds(buffer);
     s.flush_pending_creates(buffer);
     s.replacedInPush = false;
-    s.push_changed_components(buffer);
+    s.push_changed_components(buffer, since);
     if (s.replacedInPush) {
         // A motion change pushed through the component can replace an implicit static body after the
         // flush above; its replacement is created here so that no fixed step runs without it.
@@ -194,14 +203,74 @@ void physics_world::pull_transforms(ecs::system_context *context) {
 /*===========================================================================*/
 // state: push
 
-void physics_world::state::push_changed_components(ecs::command_buffer &deferred) {
-    // A non-const access stamps its chunk with the world version current at that moment and the
-    // changed filter keeps chunks stamped strictly after 'since'. The version only moves on structural
-    // changes and scheduler runs, so the push bumps it itself: writes made after this push (including
-    // the pull's own, which the pose diff below ignores) carry a version above the one remembered.
-    const u64 since = sinceVersion;
-    sinceVersion = world->version();
-    world->bump_version();
+void physics_world::state::push_collider_changes(u64 since) {
+    for (std::optional<ecs::query> &changes : colliderChangeQueries) {
+        ecs::query_desc desc = changes->desc();
+        desc.sinceVersion = since;
+        changes->reset(desc);
+        changes->for_each_chunk([&](ecs::chunk_view &chunk) {
+            const bool shapeEdited = chunk.column_version(ids.box) > since || chunk.column_version(ids.sphere) > since
+              || chunk.column_version(ids.capsule) > since || chunk.column_version(ids.convex) > since
+              || chunk.column_version(ids.mesh) > since;
+            const bool surfaceEdited = chunk.column_version(ids.material) > since;
+            // A body with a rigid_body and a character follow their transform in push_changed_components.
+            const bool followsHere = !chunk.has(ids.rigidBody) && !chunk.has(ids.character);
+            if (!shapeEdited && !surfaceEdited && !followsHere) {
+                // Only local_transform was stamped, which the pull does to every awake body's chunk.
+                return;
+            }
+            const std::span<const ecs::entity> entities = chunk.entities();
+            const std::span<const box_collider> boxes = chunk.get_optional<const box_collider>();
+            const std::span<const sphere_collider> spheres = chunk.get_optional<const sphere_collider>();
+            const std::span<const capsule_collider> capsules = chunk.get_optional<const capsule_collider>();
+            const std::span<const convex_collider> convexes = chunk.get_optional<const convex_collider>();
+            const std::span<const mesh_collider> meshes = chunk.get_optional<const mesh_collider>();
+            const std::span<const physics_material> materials = chunk.get_optional<const physics_material>();
+            const u32 count = chunk.count();
+            for (u32 index = 0; index < count; ++index) {
+                body_record *row = find_row(entities[index]);
+                if (row == nullptr || row->kind != record_kind::BODY) {
+                    // Pending entities are built from their components when they are created; a character
+                    // takes nothing from colliders or a physics_material.
+                    continue;
+                }
+                if (shapeEdited) {
+                    shape_build_input colliders = {};
+                    colliders.box = boxes.empty() ? nullptr : &boxes[index];
+                    colliders.sphere = spheres.empty() ? nullptr : &spheres[index];
+                    colliders.capsule = capsules.empty() ? nullptr : &capsules[index];
+                    colliders.convex = convexes.empty() ? nullptr : &convexes[index];
+                    colliders.mesh = meshes.empty() ? nullptr : &meshes[index];
+                    if (collider_signature(colliders) != row->colliderSignature) {
+                        mark_rebuild(row->entity, record_dirty_flags::SHAPE);
+                    }
+                }
+                if (surfaceEdited) {
+                    const physics_material surface = materials.empty() ? physics_material() : materials[index];
+                    if (surface != row->surface) {
+                        mark_rebuild(row->entity, record_dirty_flags::PROPERTIES);
+                    }
+                }
+                if (followsHere && !row->hasParent) {
+                    follow_root_transform(*row);
+                }
+            }
+        });
+    }
+}
+
+void physics_world::state::follow_root_transform(body_record &row) {
+    const math::transform pose = compose_world_pose(row.entity);
+    const pose_change change = pose_difference(pose, row.lastPulled, TELEPORT_EPSILON, TELEPORT_EPSILON);
+    if (!row.awaitingPull && change.any()) {
+        teleport_row(row, pose, change.position);
+    }
+    if (!math::nearly_equal(pose.scale, row.lastScale, 1.0e-6f)) {
+        mark_rebuild(row.entity, record_dirty_flags::SHAPE);
+    }
+}
+
+void physics_world::state::push_changed_components(ecs::command_buffer &deferred, u64 since) {
     JPH::BodyInterface &bodies = physicsSystem->GetBodyInterface();
 
     const auto visitBody = [&](ecs::entity target, const rigid_body &body) {
@@ -255,14 +324,7 @@ void physics_world::state::push_changed_components(ecs::command_buffer &deferred
             // push_hierarchy_rows every step.
             return;
         }
-        const math::transform pose = compose_world_pose(target);
-        const pose_change change = pose_difference(pose, row->lastPulled, TELEPORT_EPSILON, TELEPORT_EPSILON);
-        if (!row->awaitingPull && change.any()) {
-            teleport_row(*row, pose, change.position);
-        }
-        if (!math::nearly_equal(pose.scale, row->lastScale, 1.0e-6f)) {
-            mark_rebuild(target, record_dirty_flags::SHAPE);
-        }
+        follow_root_transform(*row);
     };
     ecs::query_desc bodyDesc = bodyChangeQuery->desc();
     bodyDesc.sinceVersion = since;

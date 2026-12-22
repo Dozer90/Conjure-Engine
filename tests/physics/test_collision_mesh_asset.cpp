@@ -760,6 +760,34 @@ TEST_SUITE("physics/collision_mesh_asset") {
         CONJURE_CHECK_OK(fixture.physics.validate());
     }
 
+    TEST_CASE("regression - code sweep F058 a convex collider edited on a live body rebuilds its shape") {
+        core::jobs::job_system jobs = {};
+        const loaded_mesh loaded(box_mesh(math::vec3(0.5f)));
+        physics::physics_settings settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture fixture(jobs, settings);
+        const ecs::entity prop = fixture.create_at(math::vec3(0.0f, 5.0f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(prop));
+        physics::convex_collider convex = {};
+        convex.mesh = loaded.ref();
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::convex_collider>(prop, convex));
+        fixture.run_step();
+        REQUIRE(fixture.physics.has_body(prop));
+        std::array<ecs::entity, 2> out = {};
+        CHECK(fixture.physics.overlap_sphere(math::vec3(0.0f, 5.0f, 0.0f), 0.05f, out) == 1);
+        CHECK(fixture.physics.overlap_sphere(math::vec3(3.0f, 5.0f, 0.0f), 0.05f, out) == 0);
+
+        // The hull moves within its entity: the body stays, its shape is the hull at the new offset.
+        physics::convex_collider *edited = fixture.world.get<physics::convex_collider>(prop);
+        REQUIRE(edited != nullptr);
+        edited->offset = math::vec3(3.0f, 0.0f, 0.0f);
+        fixture.run_step();
+        CHECK(fixture.physics.overlap_sphere(math::vec3(0.0f, 5.0f, 0.0f), 0.05f, out) == 0);
+        CHECK(fixture.physics.overlap_sphere(math::vec3(3.0f, 5.0f, 0.0f), 0.05f, out) == 1);
+        CHECK(fixture.physics.body_count() == 1);
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
     TEST_CASE("collision_mesh_asset - a collider on an unloaded asset keeps the body pending") {
         core::jobs::job_system jobs = {};
         physics_fixture fixture(jobs);

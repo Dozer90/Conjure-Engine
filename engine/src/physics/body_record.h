@@ -65,6 +65,12 @@ namespace conjure::physics {
         math::transform lastPulled = {};             // world pose written by the last pull (teleport detection)
         math::vec3 lastScale = math::vec3(1.0f);     // world scale the shape was built with
         u64 shapeKey = 0;                            // shape_cache key of the leaf (0 = per-entity compound)
+        // BODY rows (code sweep F058): what the push compares when a collider or physics_material column of
+        // the row's chunk was stamped. colliderSignature is collider_signature() of the colliders the last
+        // shape build read, surface the friction and restitution Jolt holds (the defaults without a
+        // physics_material).
+        u64 colliderSignature = 0;
+        physics_material surface = {};
         character_controller characterMirror = {};   // CHARACTER rows: last pushed authored fields
         // CHARACTER rows: the velocity queued by character_move, consumed by the next step so the push
         // never writes character_controller (the push system declares the component as a read).

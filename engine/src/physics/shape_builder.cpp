@@ -78,6 +78,17 @@ namespace {
                 add(value.z);
             }
 
+            void add(const math::quat &value) noexcept {
+                add(value.x);
+                add(value.y);
+                add(value.z);
+                add(value.w);
+            }
+
+            void add(bool value) noexcept {
+                add(static_cast<u8>(value ? 1 : 0));
+            }
+
             void add(const core::uuid &value) noexcept {
                 add(value.high());
                 add(value.low());
@@ -434,6 +445,47 @@ collider_body_plan plan_collider_body(
         }
     }
     return plan;
+}
+
+u64 collider_signature(const shape_build_input &input) noexcept {
+    // A kind's tag goes in only when the entity has that collider, so a removed collider and one whose
+    // fields were all zeroed do not hash alike.
+    key_builder key = {};
+    if (input.box != nullptr) {
+        key.add(static_cast<u8>(leaf_kind::BOX));
+        key.add(input.box->halfExtents);
+        key.add(input.box->offset);
+        key.add(input.box->rotation);
+        key.add(input.box->isTrigger);
+    }
+    if (input.sphere != nullptr) {
+        key.add(static_cast<u8>(leaf_kind::SPHERE));
+        key.add(input.sphere->radius);
+        key.add(input.sphere->offset);
+        key.add(input.sphere->isTrigger);
+    }
+    if (input.capsule != nullptr) {
+        key.add(static_cast<u8>(leaf_kind::CAPSULE));
+        key.add(input.capsule->radius);
+        key.add(input.capsule->halfHeight);
+        key.add(input.capsule->offset);
+        key.add(input.capsule->rotation);
+        key.add(input.capsule->isTrigger);
+    }
+    if (input.convex != nullptr) {
+        key.add(static_cast<u8>(leaf_kind::CONVEX));
+        key.add(input.convex->mesh.id());
+        key.add(input.convex->offset);
+        key.add(input.convex->rotation);
+        key.add(input.convex->convexRadius);
+        key.add(input.convex->isTrigger);
+    }
+    if (input.mesh != nullptr) {
+        key.add(static_cast<u8>(leaf_kind::MESH));
+        key.add(input.mesh->mesh.id());
+        key.add(input.mesh->isTrigger);
+    }
+    return key.value();
 }
 
 shape_build_result build_shape(const shape_build_input &input, shape_cache &cache) {
