@@ -152,19 +152,20 @@ declares both as reads (or is `EXCLUSIVE`), so the scheduler keeps it apart from
 
 ## Contact events
 
-`collect_contact_events()` folds the step's raw contacts into one `contact_event` per body pair, sorted by body
-pair, so the order is the same whatever the worker count: `a` and `b` (the entities), `point` and `normal`
-(world space, from `a` towards `b`, zero on exits), `impulse` (estimated on `ENTER` when
-`estimateContactImpulses` is on), `kind` (`ENTER`, `STAY`, `EXIT`, `TRIGGER_ENTER`, `TRIGGER_EXIT`),
-`contactCount`, `layerA`, `layerB`. The span lives until the next `push_transforms`; destroying a body in contact
-synthesises its exits. The engine feeds this span to scripts one fixed step later (`OnCollisionEnter` and
-friends).
+`collect_contact_events()` folds the step's raw contacts into one `contact_event` per body pair, sorted by body pair, so
+the order is the same whatever the worker count: `a` and `b` (the entities), `point` and `normal` (world space, from `a`
+towards `b`, zero on exits), `impulse` (estimated on `ENTER` when `estimateContactImpulses` is on), `kind` (`ENTER`,
+`STAY`, `EXIT`, `TRIGGER_ENTER`, `TRIGGER_EXIT`), `contactCount` (the points of every contact record of the step, at
+most 255), `layerA`, `layerB`. The span lives until the next `push_transforms`; destroying a body in contact synthesises
+its exits. The engine feeds this span to scripts one fixed step later (`OnCollisionEnter` and friends).
 
 Several collision steps, or continuous collision detection, can give one pair more than one contact record in a step.
-Such records keep the order they were recorded in, so with more than one worker the point and normal of a `STAY`, and
-with three or more collision steps those of an `ENTER`, can differ from run to run; the events themselves do not. A
+The events are still the same on every run and for any worker count, point, normal and impulse included: the records
+are put in a fixed order, an event takes its point and normal from the first and its impulse from the sum of them. A
 contact that starts and ends within one fixed step, which more than one collision step makes possible, reports its
-`ENTER` and its `EXIT` in that step when there is room for the two.
+`ENTER` and its `EXIT` in that step when there is room for the two. A pair that begins twice in one step (a ball that
+bounces within it) reports one `ENTER` with both impulses added up, and a pair that parts and touches again within one
+step reports only a `STAY`.
 
 > [!WARNING]
 > An `EXIT` or `TRIGGER_EXIT` synthesised because an entity was destroyed still names that entity, which is no

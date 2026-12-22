@@ -456,7 +456,22 @@ play.stop    engine.set_simulation_mode(PAUSED); engine.cancel_fixed_steps() (a 
              failed restore: the files do not depend on the scene)
              persist_list.apply(captured) as one recorded edit (3.13), pushed after the file edits' entry, so a
              single history.undo takes back the pins first; persist_list.clear(); emit play.state
+tick()       every frame, after its fixed steps and before its TRANSFORM phase: transforms().set_interpolation_enabled(
+             PLAYING && a fixed step ran since play.start or play.resume && time.interpolatePhysics)  (#363)
 ```
+
+**Interpolation follows the play state** (amended 2026-12-23, #363). An entity with a DYNAMIC or KINEMATIC `rigid_body`,
+or a `character_controller`, carries `interpolated_transform`, and with interpolation on the scene draws it and what
+hangs on it from that component's two poses, which only a fixed step writes (`13_scene.md` 3.4). While editing no step
+runs, so a body moved with the gizmo or the Inspector stayed drawn where it stood when its body component arrived, until
+Play. `play_controller::tick` therefore sets the switch every frame, and it is on only while playing, once a fixed step
+has run since play started or resumed (`play.start` and `play.resume` record the engine's `fixedStepIndex`), and when
+the project's `time.interpolatePhysics` is on. So it is off while editing; while play is paused, where an entity moved
+in the paused game is drawn where it is and a `play.step` shows the step that ran (pausing moves the picture by less
+than one fixed step); and in the frames before the first fixed step after play starts or resumes. At a start the
+component still holds what the editor left in it, and after a pause the poses of the last step before it, so an entity
+moved while play was paused would jump back to where that step left it and forward again with the next. With the switch
+off the scene draws every entity from its `world_transform`.
 
 What an edit made while not `EDITING` leaves behind depends on where its effect lives (D9, D21):
 

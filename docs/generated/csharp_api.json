@@ -5139,7 +5139,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "A rigid body: how the entity moves (MotionType), its mass, damping, gravity factor and speed limit. LinearVelocity,\nAngularVelocity and IsSleeping are written back by every physics step; change them through the Rigidbody facade."
+        "summary": "A rigid body: how the entity moves (MotionType), its mass, damping, gravity factor and speed limit. LinearVelocity,\nAngularVelocity and IsSleeping are written back by every physics step; change them through the Rigidbody facade. The\nvelocities are the ones the body has: zero while it is Static, and the velocity of its last move while it is\nKinematic and follows its transform. A Static body that is released starts at rest, unless a velocity is set with\nthe change (in the same data, or through Rigidbody after it); one written into a Static body's data is dropped. A\ncarried body that is let go keeps the velocity of its last move, as a thrown thing does, unless another is set with\nthe change; from the step after a teleport it shows no velocity, and let go then it starts at rest where it was put\n(a Dynamic body then falls as usual). A body asleep on something that is moved, resized, made a trigger, put on\nanother layer or destroyed wakes and falls, and so does one resting on a Kinematic body that starts to move."
       },
       "members": [
         {
@@ -17204,7 +17204,7 @@
             " collision)"
           ],
           "doc": {
-            "summary": "Runs when this entity's body starts touching a solid body, with the other entity, the contact point, the normal\nand the impulse of the hit. A fixed step with more contacts than the project's max_contact_events_per_step\nreports some of them a step or more late. A late enter has an impulse of 0, or only that of another part of the\nbody that touched in the step that reports it, and a contact that ends before its late enter was reported calls\nneither this nor OnCollisionExit."
+            "summary": "Runs when this entity's body starts touching a solid body, with the other entity, the contact point, the normal\nand the impulse of the hit. A fixed step with more contacts than the project's max_contact_events_per_step\nreports some of them a step or more late. A late enter has an impulse of 0, or only that of another part of the\nbody that touched in the step that reports it, and a contact that ends before its late enter was reported calls\nneither this nor OnCollisionExit. With several collision steps a fast body can touch, leave and touch again\nwithin one fixed step: a contact that begins twice calls this once, with the impulses of both hits added up, and\none that was touching, left and touches again calls neither this nor OnCollisionExit."
           }
         },
         {
@@ -17876,7 +17876,7 @@
             " Interpolated { get; }"
           ],
           "doc": {
-            "summary": "The pose physics interpolated for this frame (InterpolatedTransform). An entity with a RigidBodyData or a\nCharacterControllerData that physics does not move gives its World transform, which is where it is drawn:\none whose body is not made yet (its collider is still loading or missing) and one whose body is static.\nThrows ConjureNativeException(ComponentMissing) for an entity with neither component."
+            "summary": "The pose of the last fixed step that physics wrote for the entity (InterpolatedTransform.Current). An entity\nwith a RigidBodyData or a CharacterControllerData that physics does not move gives its World transform, which is\nwhere it is drawn: one whose body is not made yet (its collider is still loading or missing) and one whose body\nis static. Throws ConjureNativeException(ComponentMissing) for an entity with neither component."
           }
         },
         {

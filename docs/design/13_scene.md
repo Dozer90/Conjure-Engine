@@ -60,7 +60,7 @@ All components are named `conjure.scene.<name>` through `CONJURE_COMPONENT` and 
 | `local_transform` | `math::vec3 position = {0,0,0}; math::quat rotation = identity; math::vec3 scale = {1,1,1};` | - | yes | `static_assert(sizeof == 40 && trivially copyable)`; byte-identical to `math::transform`, mirrored by C# `LocalTransform` (layout hash checked). `to_transform()` / `from_transform()` inline helpers. |
 | `world_transform` | `math::mat4 matrix = identity;` | TRANSIENT | no | Simulation truth. Reflection with `readOnly` attribute for the inspector. |
 | `render_world_transform` | `math::mat4 matrix = identity;` | TRANSIENT | no | What extraction reads. |
-| `interpolated_transform` | `math::transform previous; math::transform current;` | TRANSIENT | no | World-space poses. Scene only defines and registers it; physics adds it (deferred buffer, `ADDED` observer of a dynamic/kinematic `rigid_body` or a `character_controller`), writes it in `physics.pull_transforms` and removes it when the body dies on a living entity (`14_physics.md` 3.3, `06_engine_loop.md` 3.2, R47). |
+| `interpolated_transform` | `math::transform previous; math::transform current;` | TRANSIENT | no | World-space poses. Scene only defines and registers it; physics adds it (deferred buffer, `ADDED` observer of a dynamic/kinematic `rigid_body` or a `character_controller`), writes it in `physics.pull_transforms` and removes it when the body dies on a living entity (`14_physics.md` 3.3, `06_engine_loop.md` 3.2, R47). Past its first push an entity carries it only while it has a body or a character: a `rigid_body` that finds no body loses it and gets it back with the body (amended 2026-12-23, #349). With interpolation disabled the transform pass leaves it out (3.4, "Interpolation disabled"; amended 2026-12-23, #363). |
 | `transform_state` | `u32 lastUpdateRun = 0; transform_state_flags flags = NONE; bool pending = false;` | TRANSIENT, EDITOR_HIDDEN | no | `enum class transform_state_flags : u8 { NONE = 0, INTERPOLATED_SUBTREE = 1 << 0 }` + `CONJURE_ENUM_FLAGS`. Still 8 bytes (`static_assert`); `pending` is set by the parent's level when the parent's world matrix changed, it sits in an interpolated subtree or its flags changed, and cleared by the child's level (3.4). |
 | `transform_dirty` | (tag) | TRANSIENT, EDITOR_HIDDEN | no | Set by structural hierarchy changes; cleared by the propagation pass through its command buffer. |
 | `depth_tag<D>` (D = 1..31) | (tag) | TRANSIENT, EDITOR_HIDDEN | no | Names `conjure.scene.depth_01` .. `depth_31`. Roots carry none. |
@@ -301,7 +301,7 @@ lookup) and marks the row's children pending. The join of the dispatch is the ba
 ```text
 run(ctx):
     runId = ++mRunCounter (never 0); since = ctx.since_version()
-    alpha = mInterpolationEnabled ? ctx.frame().interpolationAlpha : 1.0f
+    alpha = ctx.frame().interpolationAlpha
     run_level(mRootQuery)                                                  // level 0
     for d in 1 .. scene.max_depth_in_use(): run_level(mLevelQuery[d])
 
@@ -328,7 +328,8 @@ process_chunk(item):                                                       // a 
         recomputeWorld = item.recomputeAll || (p && p.state.lastUpdateRun == runId)
         if recomputeWorld:
             worlds[row] = parentWorld * locals[row].to_transform().to_matrix(); states[row].lastUpdateRun = runId
-        self = chunk holds poses; subtree = self || (p && p.state.flags & INTERPOLATED_SUBTREE)
+        self = chunk holds poses && mInterpolationEnabled     // disabled: the poses are not read (#363)
+        subtree = self || (p && p.state.flags & INTERPOLATED_SUBTREE)
         hadSubtree = states[row].flags & INTERPOLATED_SUBTREE
         if self:         renders[row] = math::transform::lerp(poses[row].previous, poses[row].current, alpha).to_matrix()
         elif subtree:    renders[row] = parentRender * locals[row].to_transform().to_matrix()
@@ -355,6 +356,17 @@ the level scratch (`mLevelChunks`, `mJobBounds`) keeps its capacity and dirty ta
 so the pass allocates nothing from the third frame after a structural change. Budget: 10k entities, 8 workers,
 ~0.3 ms (`06_engine_loop.md` 8).
 
+**Interpolation disabled** (amended 2026-12-23, #363). Only fixed steps write the poses of `interpolated_transform`, so
+nothing says they still describe the entity when no step runs. With interpolation disabled the pass leaves the
+component out and draws every entity from its `world_transform`: a row that holds poses is no `self`, and one that was
+drawn from them still has its `INTERPOLATED_SUBTREE` flag, so the first run after the switch rewrites its render pose
+from its world pose, and its children's. Until 2026-12-23 "disabled" drew the component's current pose (alpha 1),
+which is the entity's place only while fixed steps keep the component current. The engine sets the switch once from
+`time.interpolatePhysics` (8); the editor's play controller sets it every frame, off while editing, while play is
+paused and before the first fixed step after play starts or resumes (`04_editor.md` 3.7). A game with
+`time.interpolatePhysics` off draws an entity with a body that a script moves between two fixed steps at its new place
+at once.
+
 ### 3.5 Dirty tracking summary
 
 | Cause | Mechanism | Who recomputes |
@@ -363,7 +375,7 @@ so the pass allocates nothing from the third frame after a structural change. Bu
 | Reparent at same depth | `transform_dirty` tag on the reparented entity | its chunk, then descendants |
 | Reparent across depths / new entity / instantiate / load | archetype move stamps all columns + `transform_dirty` | chunk, then descendants |
 | Parent recomputed | `transform_state::lastUpdateRun == runId`, found through the `transform_state::pending` mark the parent's visit sets | the child |
-| `interpolated_transform` present on self or ancestor | `INTERPOLATED_SUBTREE` bit | render matrix only, every frame |
+| `interpolated_transform` present on self or ancestor, interpolation enabled | `INTERPOLATED_SUBTREE` bit | render matrix only, every frame |
 
 ### 3.6 Destroy
 
@@ -792,7 +804,7 @@ namespace conjure::scene {
     class transform_system {       // explicit transform_system(scene &); ~transform_system()
         public:
             void run(ecs::system_context &context);                 // body of scene.propagate_transforms
-            void set_interpolation_enabled(bool enabled) noexcept; // engine_time.interpolatePhysics
+            void set_interpolation_enabled(bool enabled) noexcept; // time.interpolatePhysics; off: render = world
             [[nodiscard]] bool interpolation_enabled() const noexcept;
             [[nodiscard]] const propagation_stats &last_stats() const noexcept;
             [[nodiscard]] ecs::system_desc describe();            // name, phase, flags, reads/writes
@@ -1016,19 +1028,19 @@ layout, 24 bytes), `asset_manager::bind_slot`, `load`, `load_blocking`, `load_ba
 dependencies; `asset_type_registry::register_type`, `importer_registry::register_importer`,
 `CONJURE_DECLARE_ASSET_TYPE`, `typed_asset_loader`, `import_context::settings/source_bytes/add_warning`.
 
-**Offers to `engine` (06_engine_loop.md 3.1, 3.4, 8):** `scene_manager(world, assets)`, `register_components`
-and `register_asset_types` at startup step 10 (before `scan()` at 17, R33), `register_systems` (step 18),
-synchronous `load` at step 20, `unload_all` at shutdown step 2, `set_interpolation_enabled(config.
-interpolatePhysics)`, `layer_table` from `project.json`, `propagation_stats` for `frame_stats`. The
+**Offers to `engine` (06_engine_loop.md 3.1, 3.4, 8):** `scene_manager(world, assets)`, `register_components` and
+`register_asset_types` at startup step 10 (before `scan()` at 17, R33), `register_systems` (step 18), synchronous `load`
+at step 20, `unload_all` at shutdown step 2, `set_interpolation_enabled(config. interpolatePhysics)` (the editor sets it
+each frame instead, 3.4), `layer_table` from `project.json`, `propagation_stats` for `frame_stats`. The
 `renderer_subsystem` owns `engine.render_bounds` (SYNC, `MAIN_THREAD | RUNS_WHILE_PAUSED`), added with or without a
 renderer (the bounds come from the mesh asset, not the GPU: the null device and rendering disabled have it, a build
 without the renderer has none): it adds or rewrites `local_bounds` from the loaded mesh asset's bounds on every
-`mesh_renderer_component` entity, removes it while the mesh reference is null, not loaded or without valid bounds,
-and once the mesh renderer goes removes only the bounds it wrote itself (other writers' stay). The subsystem also
-reads `render_world_transform` during EXTRACT and implements `model_asset -> prefab` over `prefab_builder` (3.13).
-`physics` reads `local_transform`/`parent` on push (its own ancestor walk, `14_physics.md` 3.3), adds and removes
-`interpolated_transform` through the deferred buffer (R47) and writes `interpolated_transform` + `local_transform`
-on pull; scene never adds that component.
+`mesh_renderer_component` entity, removes it while the mesh reference is null, not loaded or without valid bounds, and
+once the mesh renderer goes removes only the bounds it wrote itself (other writers' stay). The subsystem also reads
+`render_world_transform` during EXTRACT and implements `model_asset -> prefab` over `prefab_builder` (3.13). `physics`
+reads `local_transform`/`parent` on push (its own ancestor walk, `14_physics.md` 3.3), adds and removes
+`interpolated_transform` through the deferred buffer (R47) and writes `interpolated_transform` + `local_transform` on
+pull; scene never adds that component.
 
 **Offers to `scripting` (03_scripting.md 8) and `bindings`:** stable 40-byte `local_transform` (layout hash
 checked by the C# mirror); `set_parent`, `parent_of`, `children_of`, `find_path`, `find_by_*`, `set_enabled`,
@@ -1092,7 +1104,9 @@ One file per public header plus the topic files required by `08_testing.md` 5.2 
 - `test_guid_index.cpp`: `insert find erase`, `collision keeps first`, `rebind`, `observer indexes on add and removes on destroy`, `reserve prevents allocation during batch`.
 - `test_scene.cpp`: `create_entity has guid name transform companions and dirty`, `create under parent gets depth tag`, `destroy is deferred until destroy_pending`, `destroy_now cascades 10k subtree without recursion`, `destroy unlinks from alive parent`, `raw remove parent repaired same frame with one WARN`, `raw add parent repaired`, `set_enabled propagates inactive`, `reparent under disabled parent sets inactive`, `find_path`, `find_by_name tag layer`, `world_bounds and subtree_bounds`, `structure_version increments once per operation`, `clear empties roots and index`, `create_entities 100 from template`, `set_local_transform takes the math::transform local_transform_of returns`.
 - `test_name_tag_layer.cpp`: `names survive round trip as strings`, `tag query`, `layer index 31 max`, `layer_table lookup`, `an archive layer of 32 or more fails before anything is created` (file, snapshot, prefab), `a capture refuses a layer of 32 or more, naming the entity` (snapshot, save, subtree, prefab document, duplicate).
-- `test_transform_system.cpp`: `describe declares reads and writes`, `stats count visited and skipped`, `interpolation disabled uses current pose`.
+- `test_transform_system.cpp`: `describe declares reads and writes`, `stats count visited and skipped`, `interpolation
+  disabled draws from the world transform`, `regression - #363 with interpolation disabled a moved entity and its child
+  are drawn where they are`.
 - `test_transform_propagation.cpp`: `depth 8 chain matches glm product` (random TRS per level, compare `world_transform` with `glm` matrix products, epsilon 1e-4), `moving root updates leaf only through stamps`, `unchanged chunks are skipped`, `dirty propagation touches only the subtree` (10k entities in two trees; move one root; `worldRecomputed == subtree size`), `10k entities allocation-free after frame 2` (`CONJURE_CHECK_NO_ALLOCATIONS` around frames 3..10, both job modes), `whole TRANSFORM phase through the scheduler allocation-free after frame 2` (the same gate around `scheduler::run_phase(TRANSFORM)`, so the scheduler's per-stage bookkeeping and the command buffer flushes are inside it; the ECS-level gate with job closures is `test_scheduler.cpp`'s `a warmed-up phase allocates nothing of its own`), `interpolated entity renders lerp at alpha half`, `child of interpolated parent follows render parent`, `root without pose render equals world`, `pose removed restores render equals world`, `reparent same depth sets dirty and recomputes`, `inline and parallel give identical matrices`.
 - `test_scene_serializer.cpp`: `header keys in order`, `bad format and newer version rejected before creating entities`, `roots order from header`, `missing root listed appended with WARN`, `parent local index remapped`, `asset_ref written as uuid and bound after load`, `bind_entity rebinds edited uuid`, `save_subtree instantiate_subtree duplicate regenerates guids`, `keepGuids true collision is DUPLICATE_GUID`, `unknown component preserved verbatim with one WARN`, `script-like custom serializer component round trips` (test component with custom hooks).
 - `test_scene_serialisation.cpp`: `save load save byte identical` (programmatic 500-entity scene with every scene component, nested hierarchy, asset refs, an unknown component), `roundtrip.scene.json fixture byte identical`, `regression - code sweep F606 a scene file in component id order saves in name order`, `load into additive scene keeps existing entities`, `empty scene round trip`.

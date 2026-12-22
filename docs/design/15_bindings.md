@@ -121,7 +121,7 @@ CONJURE_NATIVE_FN(transform, set_parent,           int32_t,  (uint64_t entity, u
 CONJURE_NATIVE_FN(transform, get_world,            int32_t,  (uint64_t entity, conjure_transform *out))
 CONJURE_NATIVE_FN(transform, set_world,            int32_t,  (uint64_t entity, const conjure_transform *value))  // local = inverse(parentWorld) * value
 CONJURE_NATIVE_FN(transform, set_parent_ex,        int32_t,  (uint64_t entity, uint64_t parent, int32_t keepWorld, int32_t index))  // struct.
-CONJURE_NATIVE_FN(transform, get_interpolated,     int32_t,  (uint64_t entity, conjure_transform *out))          // physics-written; COMPONENT_MISSING otherwise
+CONJURE_NATIVE_FN(transform, get_interpolated,     int32_t,  (uint64_t entity, conjure_transform *out))          // physics-written; without it a physics entity's world pose, else COMPONENT_MISSING (3.2)
 
 // entity_* beyond core (hierarchy, tag, layer, guid, enabled: need scene::scene)
 CONJURE_NATIVE_FN(entity,    set_name,             int32_t,  (uint64_t entity, const char *utf8, int32_t length))   // scene::name (interned); see the names paragraph below
@@ -570,6 +570,14 @@ test of `transform_set_local` is unchanged. The velocity, force, torque, gravity
 to the physics world, whose command queue refuses a non-finite value with `INVALID_ARGUMENT` (14 P18), and the
 shape-cast and overlap entries check their own floats and rotation; only writes through a `ComponentQuery` span bypass
 every check.
+
+`transform_get_interpolated` reads `interpolated_transform`, which physics gives an entity only while it has a body that
+moves (`14_physics.md` 3.3 step 6). An entity with a `rigid_body` or a `character_controller` and no
+`interpolated_transform`, one that waits for its body (its collider asset still loading, no collider yet, the body
+limit) or one whose body is STATIC, gets its world transform instead, which is where the scene draws it, so a script
+that follows it reads that pose and not an error in every frame. An entity with neither component is
+`COMPONENT_MISSING`, as before (amended 2026-12-23, #349). Built without the physics module, the entry knows neither
+component and answers `COMPONENT_MISSING` for every entity without `interpolated_transform`.
 
 ### 3.3 Structural routing while a query scope is open (R5)
 

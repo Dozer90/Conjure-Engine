@@ -131,7 +131,8 @@ hierarchy or the scene file's order; give entities you look up a unique name. Wi
 returns any one of the live entities a script named.
 `Transform` reads and writes `LocalTransform` and the world pose: `Position`, `Rotation`, `Scale` and `Local`
 (one call each way), `World` and `WorldMatrix`, `Forward`, `Right`, `Up`, `Translate`, `Rotate`, `LookAt`,
-`Interpolated` (the physics-interpolated pose the renderer draws). The hierarchy half: `Parent`,
+`Interpolated` (the pose of the last fixed step physics wrote; the world pose for an entity with a rigid body or a
+character that physics does not move). The hierarchy half: `Parent`,
 `SetParent(parent, keepWorld = true, index = -1)`, `ChildCount`, `GetChildren(Span<Entity>)`, `Entity.Root`,
 `Enabled`, `Tag`, `HasTag`, `Layer`, `Guid`, `Duplicate()`, `Entity.CreateMany(count, span, parent)`.
 
@@ -187,8 +188,10 @@ a valid pose.
 
 > [!CAUTION]
 > `WorldTransform`, `InterpolatedTransform` and the `[runtime]` fields of `RigidBodyData` (velocities,
-> `IsSleeping`) are written by the engine every frame. Writing them back with `SetComponent` is overwritten at
-> the next step; use `Transform`, `Rigidbody` and the facades to change state.
+> `IsSleeping`) are written by the engine every frame. Writing the poses or `IsSleeping` back with `SetComponent` is
+> overwritten at the next step. A velocity written into `RigidBodyData` is given to the body at the next step
+> (dropped on a Static body) and then replaced by the one the body has; use `Transform`, `Rigidbody` and the facades
+> to change state.
 
 ## Physics, audio, input
 

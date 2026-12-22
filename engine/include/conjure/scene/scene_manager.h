@@ -169,8 +169,8 @@ namespace conjure::scene {
             }
 
             /// <summary>
-            /// The propagation system register_systems adds to the scheduler (the engine toggles its
-            /// interpolation from engine_time.interpolatePhysics).
+            /// The propagation system register_systems adds to the scheduler (the engine sets its interpolation
+            /// once from time.interpolatePhysics; the editor sets it every frame).
             /// </summary>
             [[nodiscard]] transform_system &transforms() noexcept {
                 return mTransforms;

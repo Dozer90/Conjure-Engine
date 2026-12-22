@@ -309,6 +309,17 @@ capture, `play.persisted`, the edit log, the Persist panel), or the next play wo
 place of OnCreate. The UI pins through `play_controller` directly as client 0. Handbook: `applications.md`,
 "Play-mode persist and the play edit log"; `user-interface.md`, "Play-mode persist in the UI".
 
+## Physics interpolation in the editor
+
+An entity with a DYNAMIC or KINEMATIC `rigid_body`, or a `character_controller`, carries `interpolated_transform`, and
+with interpolation on the scene draws it, and what hangs on it, from that component's poses, which only a fixed step
+writes. `play_controller::tick` runs every frame, after the frame's fixed steps and before its TRANSFORM phase, and sets
+`transform_system::set_interpolation_enabled`: on only while playing, once a fixed step has run since play started or
+resumed (`start` and `resume` record the engine's `fixedStepIndex`), and when the project's `time.interpolatePhysics` is
+on (04_editor.md 3.7, #363). So while editing, while play is paused and in the frames before the first step after play
+starts or resumes, an entity moved with the gizmo or the Inspector is drawn where it is, and a single step shows the
+step that ran; an entity moved during a pause does not jump back to where the last step left it when play goes on.
+
 For the Hierarchy's Play markers, `command_dispatcher::note_touched` reads the result guids and the
 inverse's entity targets. This includes each `component.set_many` entry (gizmo drags) and the component
 restores in a `prefab.unpack` inverse batch. A nonrecursive unpack leaves nested instances unmarked.

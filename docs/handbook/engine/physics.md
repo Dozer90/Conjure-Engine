@@ -115,8 +115,11 @@ once (`stats().bodiesWithoutShape` counts it with the entities that wait); `rigi
 `CONFLICTING_BODY_COMPONENTS` and the character wins. `interpolated_transform` is added to dynamic and kinematic bodies
 and characters through the deferred command buffer, seeded with the entity's world pose so nothing renders at the origin
 before the first pull; a body that turns out static at creation loses one queued while it was pending, and `detach`
-removes every one physics added. A parked entity keeps it, and with no body to pull from, it is drawn where it stood
-when its `rigid_body` was added until it gets a body. Shapes are gathered from all colliders of the entity (offset,
+removes every one physics added. Past its first push an entity carries it only while it has a body or a character:
+scene propagation draws an entity that carries it from it alone, and only a body's pull writes it. So `park`, the
+waiting path for an asset or the body limit (which looks for the component first, so a long wait costs no command) and
+a character that waits for room take it away, and the body's creation adds it back, seeded with the pose of that
+moment. Shapes are gathered from all colliders of the entity (offset,
 rotation, world scale), shared through `shape_cache` by value, and wrapped in a `StaticCompoundShape` when there is more
 than one. A convex or mesh collider whose asset is not loaded keeps a new body pending and an existing one on its
 current shape (`build_shape` reports `pendingAsset` before building or logging anything). Rebuilds run before the
@@ -162,13 +165,35 @@ coordinates, since the pull's local = parent^-1 * world round trip loses more th
 ancestor that moves less than that tolerance in one push does not carry an awake parented body (the pull re-expresses
 the body in the moved parent's frame): 16 * `FLT_EPSILON` times the largest coordinate, roughly 6 mm at 3 km.
 
-A body that has come to rest sleeps, and Jolt wakes a sleeping body only through a contact with a body that is awake. A
-shape, pose, layer or trigger change, or a removed body, wakes nobody but the body it is made on, so a body asleep on a
-floor that is moved, resized, made a trigger or removed stays where it is until something else wakes it.
+A body that has come to rest sleeps, and Jolt wakes a sleeping body only through a contact with a body that is awake:
+`SetShape`, `SetPositionAndRotation`, `SetObjectLayer`, the sensor flag and `RemoveBody` wake nobody but the body they
+are called on. So every place that makes such a change (`destroy_body`, `teleport_row`, the `teleport` command, the
+shape branch of `apply_rebuilds`, `apply_motion_type`) reads a `support_state` before and after it and hands both to
+`note_support_change`, which notes in `supportChanges` the space the body left and the space it took (one box when they
+overlap; nothing for a body that was a trigger and still is one, or that is as it was). `wake_resting_bodies` runs once
+at the end of `push_transforms`, and at once for a body destroyed between two pushes. It asks the broad phase for the
+moving bodies in each noted box grown by `speculativeContactDistance + penetrationSlop`, the distance at which Jolt sees
+two bodies touch, keeps the DYNAMIC ones that are no trigger and whose layer collides with the noted one, leaves out the
+noted body itself, sorts the list by body id so the order of Jolt's active list stays deterministic, and wakes it with
+one `ActivateBodies` call. `supportChanges` and `wakeScratch` are reserved at construction for up to 1,024 entries and
+keep what they grow to, so the pass allocates only when it needs more than they have held.
 
-`pull_transforms` acquires a chunk's non-const spans only when a row of it needs writing (awake, first pull,
-teleported), so chunks of sleeping bodies are left unstamped, and the pull that first sees a row asleep writes `previous
-= current` so its render pose holds still; parented bodies and characters are written in a serial tail (local pose =
+Bodies that are awake but calm are woken too. Jolt puts an island to sleep as a whole, so a body whose neighbour still
+moves, or that rides a kinematic body without `ALLOW_SLEEPING`, can be awake with a sleep timer that ran out long ago;
+without a new one (`ActivateBodies` starts it) it would fall a few millimetres and sleep in the air. For the same
+reason a kinematic body is noted when it starts to move: `note_kinematic_start` sets the row's linear or angular moving
+flag when a point of the body is faster than twice `pointVelocitySleepThreshold`, and notes the space it is in only when
+the flag was clear, so a plate that keeps moving costs the pass nothing; `settle_ended_moves` clears the flags of a move
+that ended. A DYNAMIC body's own layer, gravity factor or lock flags wake it, and a push whose `set_gravity` commands
+leave a gravity other than the one before them wakes every DYNAMIC body in order of body id. Not covered: a new body (a
+note per new body would wake every body that starts asleep at scene load), a change of motion type alone, a sleeping
+kinematic body, a character as a support, a dynamic body shot away from under bodies that are calm, and a kinematic body
+that shakes within a few centimetres and then drops.
+
+`pull_transforms` acquires a chunk's non-const spans only when a row of it needs writing (awake, first pull, teleported,
+or following its transform with a velocity that changed; the velocity of a body that became STATIC is cleared after the
+passes), so chunks of sleeping bodies are left unstamped, and the pull that first sees a row asleep writes `previous =
+current` so its render pose holds still; parented bodies and characters are written in a serial tail (local pose =
 parent world pose inverse times body pose). `pull_transforms(system_context *)` is the scheduled form (parallel chunks).
 
 ### Jobs and memory
@@ -189,10 +214,13 @@ The listener records raw added / persisted / removed contacts into per-slot buff
 buffer count; persisted contacts of sensor pairs are not recorded, a trigger pair has no `STAY`);
 `collect_contact_events` merges them, sorts twice with the stable `core::radix_sort_u64` (sub-shape pair, then body
 pair) and folds each body pair into one `ENTER` / `STAY` / `EXIT` (or `TRIGGER_ENTER` / `TRIGGER_EXIT`) per step, so the
-span is sorted by body id pair and which events it holds does not depend on which thread recorded what. Some values do:
-the records of one sub-shape pair in a step, which continuous collision detection and more than one collision step
-produce, keep the order they were recorded in, so the point and normal of a `STAY`, and with three or more collision
-steps those of an `ENTER`, come from whichever was recorded first. A `STAY` takes its point and normal from a live
+span is sorted by body id pair and does not depend on which thread recorded what, its values included. The records of
+one sub-shape pair in a step, which continuous collision detection and more than one collision step produce, sort as
+equal, so `order_repeated_records` orders them by rank, kind and values; only a body pair with more than one record is
+looked at. An event takes its point and normal from the first record in that order and its impulse from the sum of
+them, and `contactCount` adds the points of every record of the step (at most 255). A pair that begins twice in one step
+reports one `ENTER` with both impulses, and an `EXIT` too when the contact is over at the end of the step; a pair that
+parts and touches again within one step reports only a `STAY`. A `STAY` takes its point and normal from a live
 (added or persisted) record, never from a removed one. Destroying a body in contact synthesises its exits: each row
 counts the pairs its body is part of, and the pairs of the destroyed bodies are ended in one pass over the table at the
 start of the next step or collect. Jolt removes a contact when the last active body of the pair falls asleep, so a solid
@@ -326,18 +354,17 @@ contact budget and Jolt's maximum concurrency do not change with them. Change th
 ## Testing
 
 <!-- doc-content:testing:start -->
-`tests/physics/` (`conjure_physics_tests`, headless; it links Jolt for the contact cases that drive the job adapter
-and the collector directly): one `test_<header>.cpp` per public header
-plus topic files (`test_layers`, `test_rigid_body`, `test_colliders`, `test_fixed_step`,
-`test_component_sync`, `test_physics_stack`, `test_determinism`). `physics_test_fixture.h` builds a registry,
-world and attached physics world with small budgets and runs push / step / pull / collect; `for_each_job_mode`
-runs a body with 0 and 4 workers. Spawn helpers and `trigger_tally` live in the fixture; a helper two test files
-need goes there, never into both. The free-fall and `collisionSteps` tests compare against Jolt's semi-implicit
-Euler closed form; the stack test allows 2 cm at the top (Jolt's solver residual); the GLB and OBJ fixtures of
-`test_collision_mesh_asset.cpp` are generated in memory. `test_physics_world.cpp` holds the command tables of
-: every command is sent to a body of every kind, once existing (queued or `WRONG_BODY_KIND`) and once
-pending (accepted, the inapplicable ones dropped and counted), `character_move` included with its own code
-(`NOT_A_CHARACTER`); a new command or kind extends its `command` list and `spawn_each_kind`.
+`tests/physics/` (`conjure_physics_tests`, headless; it links Jolt for the contact cases that drive the job adapter and
+the collector directly): one `test_<header>.cpp` per public header plus topic files (`test_layers`, `test_rigid_body`,
+`test_colliders`, `test_fixed_step`, `test_component_sync`, `test_resting_bodies`, `test_physics_stack`,
+`test_determinism`). `physics_test_fixture.h` builds a registry, world and attached physics world with small budgets and
+runs push / step / pull / collect; `for_each_job_mode` runs a body with 0 and 4 workers. Spawn helpers and
+`trigger_tally` live in the fixture; a helper two test files need goes there, never into both. The free-fall and
+`collisionSteps` tests compare against Jolt's semi-implicit Euler closed form; the stack test allows 2 cm at the top
+(Jolt's solver residual); the GLB and OBJ fixtures of `test_collision_mesh_asset.cpp` are generated in memory.
+`test_physics_world.cpp` holds the command tables of : every command is sent to a body of every kind, once existing
+(queued or `WRONG_BODY_KIND`) and once pending (accepted, the inapplicable ones dropped and counted), `character_move`
+included with its own code (`NOT_A_CHARACTER`); a new command or kind extends its `command` list and `spawn_each_kind`.
 
 ```
 python tools/build.py --build-dir build/mod_physics --target conjure_physics_tests --test -R physics

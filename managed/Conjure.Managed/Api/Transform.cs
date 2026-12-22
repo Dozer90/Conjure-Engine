@@ -148,10 +148,10 @@ public readonly struct Transform
     }
 
     /// <summary>
-    /// The pose physics interpolated for this frame (InterpolatedTransform). An entity with a RigidBodyData or a
-    /// CharacterControllerData that physics does not move gives its World transform, which is where it is drawn:
-    /// one whose body is not made yet (its collider is still loading or missing) and one whose body is static.
-    /// Throws ConjureNativeException(ComponentMissing) for an entity with neither component.
+    /// The pose of the last fixed step that physics wrote for the entity (InterpolatedTransform.Current). An entity
+    /// with a RigidBodyData or a CharacterControllerData that physics does not move gives its World transform, which is
+    /// where it is drawn: one whose body is not made yet (its collider is still loading or missing) and one whose body
+    /// is static. Throws ConjureNativeException(ComponentMissing) for an entity with neither component.
     /// </summary>
     public unsafe TransformData Interpolated
     {

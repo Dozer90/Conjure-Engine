@@ -72,7 +72,14 @@ public enum CharacterFlags : byte
 // 52 bytes.
 /// <summary>
 /// A rigid body: how the entity moves (MotionType), its mass, damping, gravity factor and speed limit. LinearVelocity,
-/// AngularVelocity and IsSleeping are written back by every physics step; change them through the Rigidbody facade.
+/// AngularVelocity and IsSleeping are written back by every physics step; change them through the Rigidbody facade. The
+/// velocities are the ones the body has: zero while it is Static, and the velocity of its last move while it is
+/// Kinematic and follows its transform. A Static body that is released starts at rest, unless a velocity is set with
+/// the change (in the same data, or through Rigidbody after it); one written into a Static body's data is dropped. A
+/// carried body that is let go keeps the velocity of its last move, as a thrown thing does, unless another is set with
+/// the change; from the step after a teleport it shows no velocity, and let go then it starts at rest where it was put
+/// (a Dynamic body then falls as usual). A body asleep on something that is moved, resized, made a trigger, put on
+/// another layer or destroyed wakes and falls, and so does one resting on a Kinematic body that starts to move.
 /// </summary>
 [NativeComponent("conjure.physics.rigid_body")]
 [StructLayout(LayoutKind.Sequential)]

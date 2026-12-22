@@ -119,14 +119,18 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   `children` read is what keeps a TRANSFORM-phase writer of the lists out of the pass's stage (the
   scheduler packs stages from the declared masks alone). Both matrices are written in one visit: `render` is the lerp of
   `interpolated_transform` for the entity itself, `parentRender * local` below one, and the world matrix
-  elsewhere; the `INTERPOLATED_SUBTREE` bit carries the mode down the tree. A transformless ancestor
-  contributes the identity (the pass and `compute_world_transform` both skip it and continue upwards).
-  The second frame after a structural change recomputes the moved rows once more and the pass is
-  allocation-free from the third (the level scratch, `mLevelChunks` and `mJobBounds`, keeps its
-  capacity). Work is proportional to the dirty rows, where a dirty row is one of a stamped chunk or a
-  descendant of one: moving one root recomputes every root of its chunk and their subtrees (S4 is
-  chunk-granular), so `scene.transform_propagation_10k_sparse` (10 of 100 roots in one 67-row chunk)
-  recomputes 6,770 of its 10,000 rows, 68 % of the dense scenario.
+  elsewhere; the `INTERPOLATED_SUBTREE` bit carries the mode down the tree. With interpolation disabled
+  (`set_interpolation_enabled(false)`) the pass leaves `interpolated_transform` out and every row is drawn from its
+  world matrix: only fixed steps write those poses, so a caller turns interpolation off for the frames in which no
+  step keeps them current, as the editor does while editing, while play is paused and before the first fixed step after
+  play starts or resumes (#363). A row that was drawn from the poses still carries `INTERPOLATED_SUBTREE`, so the first
+  run after the switch rewrites its render matrix, and its children's, from the world matrix. A transformless ancestor
+  contributes the identity (the pass and `compute_world_transform` both skip it and continue upwards). The second frame
+  after a structural change recomputes the moved rows once more and the pass is allocation-free from the third (the
+  level scratch, `mLevelChunks` and `mJobBounds`, keeps its capacity). Work is proportional to the dirty rows, where a
+  dirty row is one of a stamped chunk or a descendant of one: moving one root recomputes every root of its chunk and
+  their subtrees (S4 is chunk-granular), so `scene.transform_propagation_10k_sparse` (10 of 100 roots in one 67-row
+  chunk) recomputes 6,770 of its 10,000 rows, 68 % of the dense scenario.
 - **Instantiation (3.9).** `instantiate_archive` validates the archive, its shape (pre-order, depths,
   cycles), every `layer` index (`detail::check_layers`: 32 or more is `BAD_FORMAT` naming the entry, S15;
   `layer` is a grouping label, never a render mask) and the guid policy before anything exists, then runs

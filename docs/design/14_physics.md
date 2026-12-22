@@ -32,7 +32,7 @@ of the Jolt 5.3 headers.
 | P13 | **Character controller = `JPH::CharacterVirtual` with an inner body.** Updated sequentially on the main thread inside `physics.step` before `PhysicsSystem::Update` with `ExtendedUpdate` (stick to floor, walk stairs); the inner body (`mInnerBodyShape`) gives it a `BodyID`, so raycasts, triggers and `body_record` treat it like any other body. | Virtual characters have the best stepping behaviour; the inner body avoids a second entity mapping. |
 | P14 | **Mesh and convex colliders reference `conjure.physics.collision_mesh` assets.** Physics cannot depend on `renderer` (ARCHITECTURE 2.2) and `mesh_asset::cpu_geometry()` exists only in Debug/Development (R11), so physics registers its own asset type and importer (positions + indices from `.gltf/.glb/.obj`; listed in `05_assets.md` 8 and `ARCHITECTURE.md` 5, R44). Shapes are built on the asset job (`load_cpu`) and cached per `(asset, version, scale, convex)`. | Distribution builds need collision geometry; one cooked blob per mesh, one Jolt shape per distinct scale. |
 | P15 | **Allocation-free steady state.** Job pool, contact buffers, command queue, record table, sort scratch and `JPH::TempAllocatorImpl` are sized at construction (`physics_settings`); overflow degrades with a counted, rate-limited `WARN`, never an allocation inside `step`. `physics.step_10k_sleeping` is the gate. Amended 2026-12-22 (code sweep F418): the step's scratch block is `jolt_temp_allocator`, not `JPH::TempAllocatorImpl`, which ends the process when its block is full. A step that needs more than `tempAllocatorBytes` takes the rest from the heap, on purpose and out loud: `physics_stats::tempAllocatorOverflows` counts the requests, and a WARN names the block size and the most scratch memory in use so far (the first eight steps that overflow, then every 1024th). A step that fits allocates nothing. | `08_testing.md` 7.1 budgets (`allocs = 0`). |
-| P16 | **Deterministic by construction.** `JPH::PhysicsSettings::mDeterministicSimulation = true`, body creation and commands applied in a fixed order, contacts sorted. Results are identical for 0 and N workers on the same binary; cross-platform bit equality needs `CONJURE_PHYSICS_CROSS_PLATFORM_DETERMINISTIC` (maps to Jolt's `CROSS_PLATFORM_DETERMINISTIC`, OFF by default; `ARCHITECTURE.md` 9, R59). Amended 2026-12-22 (#116): which events a step reports does not depend on the threads, but some of their values do. A sub-shape pair can have two records in one step (continuous collision detection, or more than one collision step); they sort as equal and keep the order they were recorded in, so the point and normal of a `STAY` come from whichever was recorded first, and with three or more collision steps those of an `ENTER` or `TRIGGER_ENTER` can too (3.6). #349 holds the fix. | `tests/physics/test_determinism.cpp` compares 0 vs 4 workers; `08_testing.md` 12 keeps the engine-wide determinism test physics-free until this is proven. |
+| P16 | **Deterministic by construction.** `JPH::PhysicsSettings::mDeterministicSimulation = true`, body creation and commands applied in a fixed order, contacts sorted. Results are identical for 0 and N workers on the same binary; cross-platform bit equality needs `CONJURE_PHYSICS_CROSS_PLATFORM_DETERMINISTIC` (maps to Jolt's `CROSS_PLATFORM_DETERMINISTIC`, OFF by default; `ARCHITECTURE.md` 9, R59). Amended 2026-12-23 (#349): the values of the events do not depend on the threads either. A sub-shape pair can have several records in one step (continuous collision detection, or more than one collision step); the contact walk puts them in a fixed order, so the point, normal and impulse of every event are the same for 0 and N workers (3.6). | `tests/physics/test_determinism.cpp` compares 0 vs 4 workers; `08_testing.md` 12 keeps the engine-wide determinism test physics-free until this is proven. |
 | P17 | **Debug drawing is a sink interface.** `physics_debug_draw { line, triangle, text }` is implemented by the engine over `renderer` debug draw; `physics_world::debug_draw(sink, flags)` wraps the sink in a `JPH::DebugRendererSimple` (compiled only when `JPH_DEBUG_RENDERER`, i.e. not in Distribution). | Physics stays renderer-agnostic; tests use a counting sink. |
 | P18 | **A body command is refused at the call when the kind of body is known and cannot take it** (code sweep F413). `physics_error::WRONG_BODY_KIND` when the entity has a body and the command does not apply: forces, impulses and torques on anything but a `DYNAMIC` body; velocities on a static body; `move_kinematic` on anything but a `KINEMATIC` body without `KINEMATIC_MOVES_WITH_TRANSFORM`; every one of these on a character. `teleport` applies to every kind; `wake` and `sleep` succeed on every kind and do nothing on a static body (never awake: `is_sleeping` is true for it) and on a character (never asleep); `character_move` keeps `NOT_A_CHARACTER`. The kind is read from the entity's components (`character_controller`, else `rigid_body::motionType` and flags, else colliders alone = static), never from the row; a system that sends body commands therefore declares `rigid_body` and `character_controller` as reads (or is `EXCLUSIVE`). An entity still pending at the call has no kind: its command is queued and the push that creates the body drops it, counted in `droppedCommands`, when the new body cannot take it (a command whose entity still has no body at the second push after the call is dropped and counted as before); the same late drop meets a command whose target changed kind between the call and the push. One table (`command_applies`, `physics_world_internal.h`) decides the refusal and the late drop. | A command that returned success and then vanished hid the caller's mistake; `CONJURE_TRY` users and C# (`INVALID_ARGUMENT`, `ArgumentException`) now see it at once. The push applies component changes (a motion type written this frame, a `rigid_body` added to or removed from colliders) before the commands, so the row of the last push would refuse a force sent in the frame that makes a body dynamic. |
 | P19 | **Rotations are compared per quaternion component** (code sweep F213). `math::same_rotation(a, b, epsilon)` aligns the sign and then is `nearly_equal`; physics passes it `TELEPORT_EPSILON` (1e-4) for teleport detection and the default 1e-6 for a collider's identity placement. A rotation written into `local_transform` is a teleport above 2e-4 to 4e-4 rad (0.011 to 0.023 degrees, depending on the axis); a lone collider keeps a rotation above 2e-6 to 4e-6 rad (below that it is used as the body's shape without a compound). | The former test, `|dot| >= 1 - epsilon`, was a cosine tolerance: 1e-4 hid turns below 1.6 degrees from the push, which the next pull then overwrote, and 1e-6 dropped collider rotations below 0.16 degrees. The round trip of a pulled rotation (bit-exact for root rows, a few 1e-7 for parented ones) stays far below the new threshold. |
@@ -172,7 +172,10 @@ struct rigid_body {                                   // "conjure.physics.rigid_
     f32 angularDamping = 0.05f;
     f32 gravityFactor = 1.0f;
     f32 maxLinearVelocity = 500.0f;                   // m/s
-    math::vec3 linearVelocity = math::vec3(0.0f);     // [runtime] pulled each step; a write before PHYSICS_STEP sets it
+    // [runtime] The velocity the body has, written by every pull: the simulated one, that of its last move while it
+    // follows its transform, zero while it is STATIC (3.7). A write before PHYSICS_STEP gives it to the body; a STATIC
+    // body takes none, so write it together with the change from STATIC (3.4).
+    math::vec3 linearVelocity = math::vec3(0.0f);     // [runtime] m/s
     math::vec3 angularVelocity = math::vec3(0.0f);    // [runtime] radians/s
     bool isSleeping = false;                          // [runtime]
 };
@@ -256,7 +259,9 @@ struct contact_event {                                // 48 bytes, trivially cop
     math::vec3 normal = math::vec3(0.0f);             // world space, points from a towards b (zero for EXIT)
     f32 impulse = 0.0f;                               // kg*m/s, estimated on ENTER when estimateContactImpulses; else 0
     contact_kind kind = contact_kind::ENTER;
-    u8 contactCount = 0;                              // manifold points summed over sub-shapes
+    // manifold points of every contact record of the step (sub-shapes, collision steps, continuous collision),
+    // at most 255 (3.6)
+    u8 contactCount = 0;
     u8 layerA = 0;
     u8 layerB = 0;
 };
@@ -436,23 +441,34 @@ pair key. The exits reach the same collect as before.
    allocation); position/rotation feed `BodyCreationSettings`, scale feeds the shape (`JPH::ScaledShapeSettings` when
    `scale != 1`; `Shape::IsValidScale` failures -> `INVALID_SHAPE_SCALE`, WARN, built unscaled).
 4. `BodyCreationSettings s(shape, position, rotation, EMotionType, object_layer(layer, motion))` (`EMotionType` is the
-   motion type, except `Kinematic` for a static trigger, whose velocities are created zero, P21) with
-   `mUserData = entity.to_u64()`, damping, `mGravityFactor`, `mMaxLinearVelocity`, `mMotionQuality = LinearCast` when
+   motion type, except `Kinematic` for a static trigger, whose velocities are created zero, P21) with `mUserData =
+   entity.to_u64()`, damping, `mGravityFactor`, `mMaxLinearVelocity`, `mMotionQuality = LinearCast` when
    `CONTINUOUS_COLLISION`, `mAllowSleeping`, `mIsSensor`, `mFriction/mRestitution` from `physics_material` (0.5 / 0.0),
    `mAllowedDOFs` from the lock flags, `mApplyGyroscopicForce`, initial velocities from the component (a saved scene
-   resumes), `mOverrideMassProperties = CalculateInertia` + `mMassPropertiesOverride.mMass = mass` when `mass > 0`
-   (else `CalculateMassAndInertia`), `mCollideKinematicVsNonDynamic = isTrigger && motion == KINEMATIC`.
+   resumes) except for a STATIC body, which is created without one (amended 2026-12-23, #358: Jolt would keep it for the
+   day the body is made to move), `mOverrideMassProperties = CalculateInertia` + `mMassPropertiesOverride.mMass = mass`
+   when `mass > 0` (else `CalculateMassAndInertia`), `mCollideKinematicVsNonDynamic = isTrigger && motion == KINEMATIC`.
 5. `CreateBody` per entity, then one `AddBodiesPrepare/AddBodiesFinalize` for the batch (`DontActivate` for STATIC
    and `START_ASLEEP`, else `Activate`; a static trigger is always added with `Activate`, P21). A null `CreateBody` ->
    `BODY_LIMIT_REACHED`, ERROR once per step, entity stays pending.
-6. Rows: `mRecords[bodyId.GetIndex()] = {...}`, `mirror = rigid_body`, `lastPulled = pose`, `awake` from activation.
+6. Rows: `mRecords[bodyId.GetIndex()] = {...}`, `mirror = rigid_body` (a STATIC row's mirror then holds no velocity,
+   3.7), `lastPulled = pose`, `awake` from activation.
    `scene::interpolated_transform` is defined and registered by `scene` (`13_scene.md` 2.1) but added only by physics:
    the `ADDED` observer of a `DYNAMIC`/`KINEMATIC` `rigid_body` or of a `character_controller` enqueues
    `deferred.add<scene::interpolated_transform>(entity)`, and the first `pull` writes `previous = current = pose`, so
    nothing interpolates from the origin; a `rigid_body` that becomes `STATIC` or a destroyed body on a living entity
-   removes it again (R47; `06_engine_loop.md` 3.2 describes the same rule). A parked entity (below) keeps the component,
-   which nothing writes while it has no body, so it is drawn where it stood when its `rigid_body` was added, wherever it
-   is moved to (amended 2026-12-22, #116; #349 holds the fix).
+   removes it again (R47; `06_engine_loop.md` 3.2 describes the same rule). Past its first push an entity carries the
+   component only while it has a body or a character (amended 2026-12-23, #349): scene propagation draws an entity that
+   carries it from it alone, and only a body's pull writes it. So the push that finds no body for an entity takes it
+   away, whatever motion type the entity asks for: `park` for components that make no shape, the waiting path for an
+   asset that is not loaded or the body limit (which looks for the component first, so an entity that waits many pushes
+   costs them no command), and `create_character` for a character that waits for room under `maxCharacters` or the body
+   limit. Each adds it back, seeded with the pose of that moment, when the entity gets its body. The `ADDED` observer
+   still gives it at once: a body that follows its transform has its poses written by the push, and a component that
+   came with the commands of the push that makes the body would miss that body's first move. Two things follow. An
+   entity moved between the arrival of its `rigid_body` and its first push is drawn at the earlier place until that
+   push, and a body that follows its transform and got its body late (after being parked or waiting) does not
+   interpolate its first move.
 7. If more than `max(64, bodies / 20)` bodies were added since the last call, `PhysicsSystem::OptimizeBroadPhase()`
    (scene load path; cheap otherwise).
 
@@ -502,11 +518,11 @@ pose and scale, as it moves a `rigid_body` row (`follow_root_transform`). `isTri
 rebuild sets the sensor flag (and replaces an implicit static body that becomes a trigger, as above). A `SHAPE` rebuild
 wakes the body it is made on unless that body is static. A change of `isTrigger` alone on one collider at the origin
 gets the same shape back from the cache, for which `SetShape` does nothing, so `apply_rebuilds` wakes the body itself. A
-`PROPERTIES` rebuild wakes nothing. No rebuild wakes another body: one asleep on a collider that shrank, moved or became
-a trigger stays where it is until something else wakes it (#348 holds the fix). A body that already touches a collider
-when it becomes a trigger in place gets no `TRIGGER_ENTER` for that contact, which later ends with the `EXIT` of the
-solid contact it began as. Every distinct collider size builds a leaf that `shape_cache` keeps until shapes are
-collected after a scene unload.
+`PROPERTIES` rebuild wakes nothing for friction or restitution. The bodies that rest on a collider that shrank, moved or
+became a trigger are woken by the push (3.9, "Supports that change"; amended 2026-12-23, #348). A body that already
+touches a collider when it becomes a trigger in place gets no `TRIGGER_ENTER` for that contact, which later ends with
+the `EXIT` of the solid contact it began as. Every distinct collider size builds a leaf that `shape_cache` keeps until
+shapes are collected after a scene unload.
 
 A rebuild that finds nothing to build destroys the body: the asset of its convex or mesh collider was cleared, or the
 colliders that made its shape were removed and a `mesh_collider` on a DYNAMIC body is all that is left. Its contacts end
@@ -538,11 +554,15 @@ for each chunk of view<const rigid_body, const scene::local_transform, maybe<con
         .changed<rigid_body>(sinceVersion)
   or .changed<scene::local_transform>(sinceVersion):                 // chunk-granular, so compare per row
     row = mRowOfEntity[entity]; skip if none
-    if rigid_body differs from row.mirror:
-        velocities differ, row not STATIC -> SetLinearAndAngularVelocity (the user wrote them)
-        motion / layer / flags / mass / damping differ -> dirty bits, applied now (after the velocities, so one
-            written with a change from STATIC is lost; #349 holds the fix)
-        row.mirror = rigid_body
+    if rigid_body differs from row.mirror:                                         // order amended 2026-12-23, #349
+        motion / layer differ -> apply_motion_type first: a velocity written with a change from STATIC is for the
+            body the row becomes
+        flags / mass / damping / gravityFactor / maxLinearVelocity differ -> apply_body_properties next: Jolt cuts a
+            velocity to the locks and the speed limit in force when it is set
+        velocities differ, row (by now) not STATIC -> SetLinearAndAngularVelocity (the user wrote them); a kinematic
+            row that does not follow its transform notes a start (3.9)
+        row.mirror = rigid_body; a STATIC row's mirror then holds no velocity and the entity is listed for the
+            pull to write zero into its component (3.7, #358)
     pose = compose_world_pose(entity)
     if row.motion == KINEMATIC && KINEMATIC_MOVES_WITH_TRANSFORM:
         BodyInterface::MoveKinematic(bodyId, pos, rot, fixedDeltaTime)
@@ -572,7 +592,10 @@ for each queued body_command in order (P9): AddForce / AddImpulse / AddTorque / 
     a command the row's kind cannot take (command_applies, P18) is dropped (droppedCommands++): the call
     refused it when the body existed, so this is one queued for a pending entity or one whose target
     changed kind since the call
-mCommands.clear()
+mCommands.clear(); a push whose set_gravity commands leave another gravity than the one before them wakes every
+    DYNAMIC body in order of body id (3.9)
+settle_ended_moves(): a row whose move ended and that got no new move and no velocity clears its moving flags (3.9)
+wake_resting_bodies(): the bodies resting where a changed body was or now is are woken, once (3.9)
 ```
 
 A `move_kinematic` lasts one fixed step. Jolt's `MoveKinematic` sets the velocity that reaches the pose in one step
@@ -736,12 +759,19 @@ new contact's `ENTER` is served before the `EXIT` the sweep owes an older pair, 
 until new contacts slow down; and when Jolt's own caches overflow (`maxBodyPairs`, `maxContactConstraints`) Jolt reports
 no contact for the pairs it could not store, and neither does this.
 
-**Records of one sub-shape pair** (amended 2026-12-22, #116). A sub-shape pair can have several records in one step: a
-body with continuous collision detection can have an ordinary and a continuous contact for it, and with more than one
-collision step every contact has one record per collision step. Which events the step holds does not depend on the
-threads, but such records sort as equal in the two sorts of step 1 and keep the order the slot buffers were joined in,
-so the point and normal of a `STAY` come from whichever was recorded first, and with three or more collision steps those
-of an `ENTER` or `TRIGGER_ENTER` can too. #349 holds the fix.
+**Records of one sub-shape pair** (amended 2026-12-22, #116; 2026-12-23, #349). A sub-shape pair can have several
+records in one step: a body with continuous collision detection can have an ordinary and a continuous contact for it,
+and with more than one collision step every contact has one record per collision step; with three or more a pair can
+begin, end and begin again in one step. The two sorts of step 1 leave such records in the order the slot buffers were
+joined in, so the walk orders them itself, by rank, kind and values (`order_repeated_records`, with the order the
+budget already ranks records by). Only a body pair with more than one record is looked at, so a scene of single
+contacts pays one comparison per pair. An event takes its point and normal from the first record in that order, which
+is not the latest in time, and its impulse from the sum of them; the event is then the same for every worker count and
+on every run (7). A pair that begins twice in one step (a ball that bounces within it) reports one `ENTER` with the
+impulses of both hits added up, and an `EXIT` as well when the contact is over at the end of the step; a pair that was
+in contact, parts and touches again within one step reports only a `STAY`, so that bounce is not in the events.
+`contactCount` adds the points of every record of the step: with N collision steps a resting pair's `STAY` counts each
+of its points N times, and a double begin counts the points of both contacts.
 
 ### 3.7 `physics.pull_transforms` (FIXED_END, PARALLEL, `before("physics.contact_events")`)
 
@@ -752,16 +782,22 @@ plus a second pass for characters.
 ```
 parallel over chunks (context.parallel_for_chunks):
     for each row: record = row of entity (mRowOfEntity lookup, read-only after push)
-        if record.motion == STATIC or (KINEMATIC with KINEMATIC_MOVES_WITH_TRANSFORM) : skip
+        if record.motion == STATIC: skip                    // its velocity is cleared after the passes (#358)
+        if KINEMATIC with KINEMATIC_MOVES_WITH_TRANSFORM:   // the push writes its poses
+            its velocities differ from what rigid_body shows -> write them into rigid_body and the mirror; next row
         if !record.awake and record.mirror.isSleeping: continue   // already written as sleeping: one branch per body
         BodyInterfaceNoLock::GetPositionAndRotation(bodyId, position, rotation)   // no step runs; NoLock is safe
         interpolated.previous = interpolated.current; interpolated.current = {position, rotation, current.scale}
         record.lastPulled = interpolated.current
-        rigid_body.linearVelocity / angularVelocity = Get*Velocity; isSleeping = !awake; record.mirror = rigid_body
+        rigid_body.linearVelocity / angularVelocity = Get*Velocity; isSleeping = !awake
+        record.mirror takes these three fields and no other (#349)
         if parent is null: local_transform.position/rotation = current (scale untouched)
         else: push the row index into the per-grain "parented" list (small_vector<u32, 16>, arena overflow)
 serial tail on the calling thread: for each parented row, parentWorld = compose_world_pose(parent);
-    local = parentWorld.inverse() * current (scale kept)
+    local = parentWorld.inverse() * current (scale kept); a parented row that follows its transform gets its
+    velocities as above
+clear_frozen_velocities(): each entity the push listed whose row is still STATIC and whose rigid_body shows a
+    velocity gets zero written into it (#358)
 characters (serial, calling thread): position = character->GetPosition(); ground = GetGroundState(); groundNormal;
     groundEntity from the ground BodyID's row; velocity = GetLinearVelocity() - row.carriedVelocity (P20: Jolt keeps the
     velocity the step set, so this is the character's own again); same interpolated/local write as a root, with
@@ -772,6 +808,38 @@ The serial tail exists because a parent may itself be a dynamic body whose `loca
 roots (the overwhelming case) stay parallel. Writing `local_transform` stamps the chunk, so `scene.propagate_transforms`
 recomputes `world_transform` and the interpolated `render_world_transform` (`06_engine_loop.md` 3.2); push (3.4) does
 not mistake that write for a teleport because it compares against `lastPulled`.
+
+**What the pull takes as applied** (amended 2026-12-23, #349). The pull takes into a row's mirror what it wrote itself,
+the two velocities and `isSleeping`, and no other field. A motion type, layer, flag, mass, damping or gravity factor
+that a system wrote between the step and the pull (in `PHYSICS_STEP` after `physics.step`, or in `FIXED_END` before the
+pull) still differs from the mirror when the next push compares the two, and is applied then. For a body that is awake
+the pull overwrites the velocities and the `local_transform` written in that window, which is what the pull is for, so
+only part of such a write arrives: a body made `KINEMATIC` there keeps the speed it had, and one made `STATIC` stays
+where it was. A change of motion type made in that window needs `set_linear_velocity` or `teleport` beside it. A body
+that was already asleep is skipped by the pull and keeps what was written.
+
+**The velocity a component shows** (amended 2026-12-23, #358). The push finds a written velocity by comparing the
+component with the mirror (3.4), which is right only while the component shows the velocity the body has. Two kinds of
+body change their velocity without the simulation, and both are written back:
+
+- A STATIC row shows zero. Its mirror holds no velocity, whatever its component says (`note_frozen_velocity`, wherever a
+  STATIC row's mirror is set: a new body, the push's comparison, a rebuild), and `clear_frozen_velocities` writes zero
+  into the component after the passes. The push lists the entity for it, because the push only reads `rigid_body` and a
+  STATIC entity is not in the pull's view.
+- A body that follows its transform shows the velocity of its last move, written when it differs from what the component
+  shows. The component is asked, not the mirror: `teleport` and the two velocity setters change the body and the
+  mirror together, so against the mirror nothing would differ after them, and the component would go on showing the
+  velocity of the last move, which a release one step later would give back to the body. After a `teleport` such a
+  body shows zero, and after a setter the velocity it set.
+
+For a game this means: a velocity written with the change from STATIC always arrives, the one the body had before it was
+frozen included; a body released with nothing else written starts at rest; a velocity written to a STATIC body, or
+authored on one, is dropped; and a carried body that is let go keeps the velocity of its last move, as a thing that is
+thrown does, unless another is written with the change, while one that was teleported shows no velocity from the pull on
+and, let go a step later, starts at rest where it was put (a DYNAMIC body then falls as usual). The component is right
+from the pull on, which in the scheduler is the same fixed step: a caller that pushes twice with no pull between sees
+the old velocity in a frozen body's component for that long, and a motion type written alone then releases the body with
+it.
 
 ### 3.8 Queries
 
@@ -795,9 +863,57 @@ All `const`, callable from any thread while `!mStepping` (`STEP_IN_PROGRESS` ass
 `ACTIVATE`/`DEACTIVATE` commands, which do nothing on a static row; `active_body_count()` =
 `PhysicsSystem::GetNumActiveBodies(EBodyType::RigidBody)` less the static triggers, which Jolt keeps active (P21) and
 the engine counts as static (the world keeps their number). Thresholds come from `physics_settings`; `ALLOW_SLEEPING`
-off per body disables sleep for that body only. A body asleep on a support that is moved, reshaped, made a trigger, put
-on another layer or removed stays asleep until something else wakes it, since Jolt wakes only the body such a change is
-made on (amended 2026-12-22, #116; #348 holds the fix).
+off per body disables sleep for that body only.
+
+**Supports that change** (amended 2026-12-23, #348). Jolt wakes a sleeping body only through a contact with a body that
+is awake; `SetShape`, `SetPositionAndRotation`, `SetObjectLayer`, the sensor flag and `RemoveBody` wake nobody but the
+body they are called on. So `physics_world` wakes what rested on a body it changed. Every place that makes such a change
+reads the body from Jolt before and after it (bounds, pose, shape, layer, solid or sensor) and notes the space the body
+left and the space it took, as one box when the two overlap: `destroy_body`, `teleport_row`, the `teleport` command, the
+shape branch of `apply_rebuilds` (where the trigger flag changes too) and `apply_motion_type` (the layer). A body that
+was a trigger and still is one notes nothing, since nothing rests on a trigger, and neither does a body that is as it
+was. `wake_resting_bodies` then asks the broad phase for the moving bodies in each noted box, grown by the distance at
+which Jolt sees two bodies touch (`speculativeContactDistance + penetrationSlop`). It keeps those that are DYNAMIC, no
+trigger and on a layer that collides with the noted one, leaves out the body the note is about (what changed it woke it
+where that was needed, so a body teleported and put to sleep in the same push stays asleep), sorts them by body id and
+wakes them with one `ActivateBodies` call, so the order of Jolt's active list does not depend on the order of the
+changes (P16). `push_transforms` runs the pass once, at its end; a body destroyed outside a push (its entity destroyed,
+its last body component removed) runs it at once; the teardown of `detach` notes nothing. The lists are reserved at
+construction for up to 1,024 entries and keep what they grow to, so a push allocates only when it notes or wakes more
+than they have held.
+
+- **Calm and awake bodies are taken too.** Jolt puts an island to sleep as a whole, so a crate on a kinematic plate
+  without `ALLOW_SLEEPING`, or one whose neighbour still moves, stays awake with a sleep timer that ran out long ago,
+  and on any floor the timer has nearly run out in the last steps before a body sleeps. Such a body would fall 3 mm in
+  its first step without its support and go to sleep there, in the air. `ActivateBodies` also starts the timer of a body
+  that is awake anew.
+- **A kinematic body that starts to move** is noted as well: its contact wakes a rider that sleeps and does nothing for
+  one that is awake and calm, so a lift without `ALLOW_SLEEPING` that went down at 1 m/s or more left its crate in the
+  air. The push in which the body starts to move notes the space it is in (`note_kinematic_start`). The row keeps one
+  flag for the linear and one for the angular half, set from the velocity the body gets: from the transform it follows,
+  `move_kinematic`, `set_linear_velocity`, `set_angular_velocity` or `rigid_body`. A body moves when a point of it is
+  faster than twice `pointVelocitySleepThreshold`, the speed above which nothing that rides on a body that keeps going
+  one way can be calm. A body that keeps moving is noted once, at its start, so moving plates cost the pass nothing
+  however many there are. That counts on a transform that changes before every push: a plate moved once a frame stands
+  still in the second fixed step of a frame that runs two, so the next frame's push is a start again and what lies in
+  its bounding box is woken and reports `ENTER` anew. Such plates belong in the fixed update. A move that ended without
+  a new one clears the flags (`settle_ended_moves`, after the commands), and so do a teleport, `sleep()` and a new
+  motion type.
+- **The body's own state.** A DYNAMIC body is woken when its layer, its `gravityFactor` or its lock flags change. When
+  the gravity that a push's `set_gravity` commands leave differs from the one before them, the push wakes every DYNAMIC
+  body, in the order of the body ids. It asks once, after the commands, so two systems that set the gravity in turn and
+  end on the old value wake nobody.
+- **What it costs.** The space searched is the bounding box of the whole body before and after the change, so a turned
+  bar, an L shape or a mesh collider reaches more than it touches, and a large static collider that is edited every
+  frame keeps every body in its box awake. A body the pass wakes reports its contacts as any body that wakes does:
+  `ENTER` when it wakes, `EXIT` when it sleeps again. A `sleep()` queued in the push that changes a body's support, or
+  the gravity, is undone, because the pass runs after the commands.
+- **Not covered.** A new body is not noted, so a static body created where a body sleeps leaves it asleep inside (a note
+  per new body would wake every `START_ASLEEP` body at scene load). A body that changes motion type notes nothing. A
+  sleeping KINEMATIC body is left asleep. A character is no support for the pass (#359). Only kinematic bodies are
+  watched for their start, so a DYNAMIC body shot away from under bodies that are calm and awake leaves them hanging.
+  Nor is a kinematic body that shakes within about 3 cm and then drops: it counts as moving while what rides on it goes
+  calm, so its drop is no start.
 
 ### 3.10 Debug draw
 
@@ -1055,9 +1171,12 @@ null backend exists or is needed. What matters for tests:
 - 0 workers make every Jolt job run inline inside `QueueJob` (P2); `tests/physics/physics_test_fixture.h` offers
   `for_each_job_mode(callable)` running a body with 0 and 4 workers, mirroring `01_ecs.md` 7.
 - With `deterministic = true` the same `push/step/pull` sequence on the same binary yields bit-identical poses for any
-  worker count (Jolt guarantee, P16) and the same `contact_events()` (sorted). With continuous collision detection or
-  more than one collision step, the point and normal of a `STAY`, and with three or more collision steps those of an
-  `ENTER`, can differ between runs (3.6; amended 2026-12-22, #116; #349 holds the fix). Cross-platform bit equality
+  worker count (Jolt guarantee, P16) and the same `contact_events()` (sorted), point, normal and impulse included, also
+  with several collision steps and continuous collision detection (3.6; amended 2026-12-23, #349). The determinism
+  suite compares whole events between no workers and several and between two runs with workers: 40 boxes with two and
+  three collision steps, 40 spheres that bounce several times a step with four, and, in the slow suite, 80 boxes over
+  120 steps with four collision steps, with boxes thrown with continuous collision at one, and with both. It also runs
+  a scene of sleeping stacks whose supports are edited (3.9, #348). Cross-platform bit equality
   needs `CONJURE_PHYSICS_CROSS_PLATFORM_DETERMINISTIC=ON` plus `-ffp-contract=off` / `/fp:precise`; CI does not enable
   it.
 - Tests drive `physics_world` directly at `1/60` or through `scheduler::run_phase(PHYSICS_STEP / FIXED_END, frame_info)`;
@@ -1191,8 +1310,9 @@ paths are testable), `spawn_box(world, position, motion, halfExtents)`, `spawn_g
 | `test_layers.cpp` (topic) | `ignore [["a", "a"]]`: two layer-`a` boxes pass through each other, `a` vs `default` collide; `rigid_body.layer` change at runtime re-filters next step; unknown layer index -> WARN + layer 0 |
 | `test_fixed_step.cpp` (topic) | 600 steps at 1/60 equal 10 s of fall; `interpolated_transform` after a step: `transform::lerp(previous, current, 0.5)` is the midpoint of the two pulled poses; `collisionSteps = 2` matches `collisionSteps = 1` within 1 mm for free fall |
 | `test_component_sync.cpp` (topic) | parented dynamic body under a rotated parent writes a `local_transform` whose composed world pose equals `body_pose` within 1e-4; sleeping bodies are not written (chunk versions unchanged); teleport via `local_transform` write detected while the pull's own write is not; a half degree turn written into `local_transform` reaches the body (root, static, parented, through the parent, character; P19); scale change rebuilds the shape; 10k sleeping bodies: `pull_transforms` allocation-free and < 0.3 ms in Development (`[bench]` tag, informative) |
+| `test_resting_bodies.cpp` (topic) | at the default sleeping settings a body on a static, kinematic, dynamic or collider-only support falls when the support is destroyed, loses its collider, is teleported, moved through `local_transform`, shrunk, scaled down, made a trigger or put on another layer; the two-crate stack; a support that goes between two pushes; a static support that arrives where a body sleeps; only the bodies that touch the changed space and collide with its layer are woken; the waking push allocates nothing; calm, awake riders on a plate without `ALLOW_SLEEPING`, lifts at 1, 2 and 6 m/s, a plate pulled away or opened like a trapdoor; a new layer, a `gravityFactor` back from 0, a cleared lock flag and a reversed gravity wake the body; a body teleported and put to sleep in one frame stays asleep |
 | `test_physics_stack.cpp` (topic) | 10 boxes stacked over a plane, 180 steps: top box y within 1 cm of `10 * 1 m`; `active_body_count() == 0` at the end; `physics.step_10k_sleeping`-style check: 2,000 settled boxes, one `step()` under `CONJURE_CHECK_NO_ALLOCATIONS`; the same gate over 100 static triggers holding 400 sleeping boxes, each entered once and never left (P21) |
-| `test_determinism.cpp` (topic) | 200 boxes dropped for 300 steps with 0 and 4 workers: every `body_pose` bit-identical and `contact_events()` identical per step |
+| `test_determinism.cpp` (topic) | two inline runs of 200 dropped boxes over 300 steps are bit-identical; with 40 boxes over 60 steps and two or three collision steps, and with 40 spheres that bounce several times a step at four, whole events (point, normal, impulse) are the same with 0 and several workers and between two runs with workers; a scene of sleeping stacks whose supports are edited falls the same on every run and with and without workers. `slow/test_determinism_parallel.cpp` (`conjure_physics_slow_tests`): the 200 boxes with 0 and 4 workers, and 80 boxes over 120 steps with four collision steps, with thrown boxes at one, and with both |
 
 Benchmarks (`tests/benchmarks/bench_physics.cpp`, not in ctest, thresholds of `08_testing.md` 7.1):
 `physics.step_10k_active` (8.0 ms, 0 allocations), `physics.step_10k_sleeping` (0.8 ms, 0 allocations),

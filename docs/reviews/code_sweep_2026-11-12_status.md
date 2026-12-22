@@ -236,8 +236,9 @@ What each fix did, where it adds to or differs from the plan in its entry:
 - F058: a pass at the start of the push compares every collider and `physics_material` of a stamped chunk
   with what its body was built from, and rebuilds the shape or applies the surface in the same push; a body of
   colliders alone follows its transform. A rebuild no longer hides a `rigid_body` edit of the same frame.
-  A shape or `isTrigger` edit wakes the body it is made on, a friction or restitution edit wakes nothing, and
-  no edit wakes a neighbour (#348). Every field of every collider kind is edited on a live body by a test.
+  A shape or `isTrigger` edit wakes the body it is made on, and a friction or restitution edit wakes nothing.
+  The push also wakes the bodies that rest on a body that an edit reshaped, moved or made a trigger (#348,
+  `04e8cdcd`). Every field of every collider kind is edited on a live body by a test.
 - F059: already fixed. The velocity a `move_kinematic` gives lasts one fixed step (`expire_kinematic_moves`).
 - F061: an entity whose colliders can make no shape is parked: built once, warned about once, and tried again
   only when a collider, its `rigid_body` or a named asset changes. An entity that waits for an asset to load
@@ -263,7 +264,8 @@ What each fix did, where it adds to or differs from the plan in its entry:
   runs each). The medians of the same runs are 1.20 to 1.29 ms, 1.72 to 1.89 ms and 1.50 to 1.73 ms: the
   slowdown is only partly recovered, and collecting is still a quarter to a third slower than before the
   table grew. These times come from a scenario that is not in the repository, run on a machine under
-  load; no committed benchmark times the collect phase with contacts.
+  load; no committed benchmark timed the collect phase with contacts then. `physics.step_10k_active` and
+  `physics.step_2k_settling` now report it as the phase `physics.contact_events` (#349, `56e22aac`).
 - F412: a body with a `mesh_collider` gets a new shape when it becomes DYNAMIC or stops being DYNAMIC; a body
   that is left with no shape is destroyed and parked, as at creation.
 - F414: the systems declare what the code does. `physics.push_transforms` also writes `local_transform`,
@@ -296,7 +298,9 @@ What each fix did, where it adds to or differs from the plan in its entry:
   type name, so a rebuilt binary whose member was renamed, moved or retyped gets no description from
   `type_info_of<T>()`. Its record is then neither taken over nor registered: until the engine restarts the
   component keeps its old description and starting values, the module does not own it, and reloading the
-  module again changes nothing. A
+  module again changes nothing. That holds for a type without code; a type with code (a component with a
+  `std::string` member, for one) stays unavailable until the restart, and the consumer logs an ERROR (the ecs
+  README says so since `643ac3c6`). A
   module built against the earlier record is refused with `ABI_MISMATCH` on `headerHash`, so every native
   module is rebuilt once.
 
@@ -307,13 +311,7 @@ Seen while fixing, not in the sweep report and not fixed:
   replaced and gets EXIT and TRIGGER_ENTER. Which events a change of kind should send is undecided.
 - With `maxBodies` reached, `BODY_LIMIT_REACHED` logs an ERROR on every push and every waiting entity's shape
   is built again on every push, with its warnings.
-- A resting body is not woken when what it rests on moves, shrinks, becomes a trigger or is destroyed: the
-  top crate of a sleeping stack hangs in the air when the bottom one is picked up (#348).
-- Two records of one sub-shape pair in a step keep the order of the threads that recorded them. That happens
-  with continuous collision detection (an ordinary and a continuous contact), with one collision step too,
-  and for every contact with more than one collision step. The point and normal of a STAY then differ
-  between runs with workers, and with three or more collision steps those of an ENTER or TRIGGER_ENTER can
-  too (#349).
+- A character is no support for the wake pass, and cannot carry a crate on its head (#359).
 - Every distinct collider size edited on a live body leaves a shape in the shape cache until a scene unloads.
 - Contact records lost to an invalid job slot, which only follows an internal error that is logged, are not
   counted as lost transitions, so the pair table is not checked against Jolt after them.
@@ -328,6 +326,62 @@ Seen while fixing, not in the sweep report and not fixed:
 - `conjure_scripting_tests` run as one process fails two `[dotnet]` hot-reload cases that count the load
   contexts still alive, after the case that leaks one on purpose. The test runner starts each case in its own
   process, so it does not show there. Not compared with a build from before these fixes.
+
+Seen while fixing, not in the sweep report, and fixed later under tickets of their own (2026-12-23):
+
+- #348 (`04e8cdcd`): a body at rest was not woken when what it rested on moved, shrank, became a trigger, changed layer
+  or was destroyed, so the top crate of a sleeping stack hung in the air when the bottom one was picked up. The push now
+  wakes the DYNAMIC bodies that rest on, or inside, a solid body it teleported, reshaped, made a trigger, put on another
+  layer or removed, whether they sleep or are awake with a sleep timer that has run out; a body removed between two
+  pushes wakes them at once. A KINEMATIC body that starts to move (its transform, `move_kinematic`, a velocity) wakes
+  what rests on it, so a lift without `ALLOW_SLEEPING` takes its crate down. A DYNAMIC body is woken when its own layer,
+  `gravityFactor` or lock flags change, and a push whose `set_gravity` calls leave another gravity than the one before
+  them wakes every DYNAMIC body. The pass at the end of the push leaves out the body that was changed, so one that is
+  teleported and put to sleep in the same frame stays asleep. Not covered: a STATIC body created where a body sleeps (it
+  stays asleep inside), a body that changes only its motion type, a character as a support (#359), a sleeping KINEMATIC
+  body, a DYNAMIC support that is shot away from under bodies that are calm and awake, and a KINEMATIC body that shakes
+  within about 3 cm and then drops. A plate that is moved once a frame instead of once a fixed step wakes what lies in
+  its bounding box again after every step in which it did not move: move plates in the fixed update.
+- #349 item 1 (`4ce1f89b`): a velocity written together with a change from STATIC was lost; the push now applies the
+  motion type, the layer and the body's properties before the velocities, so a velocity written together with the
+  lock flag or the `maxLinearVelocity` that held it back arrives too.
+- #349 item 2 (`7e9da547`): a `rigid_body` field written between the physics step and the pull is applied at the next
+  push. For a body that is awake the pull still overwrites a velocity and a `local_transform` written there, so a
+  change of motion type made in that window needs `set_linear_velocity` or `teleport` beside it.
+- #349 item 3 (`1fdda8dd`): an entity with a `rigid_body` and no body (no collider, colliders that make no shape, a
+  collider asset that is not loaded, the body limit), or a character refused by the character limit, was drawn where
+  it stood when the component arrived. The push that finds no body for it now takes its `interpolated_transform`
+  away, whatever motion type it asks for, and the entity gets it back with its body. For a script:
+  `Transform.Interpolated` of an entity that has a `rigid_body` or a `character_controller` and no
+  `interpolated_transform` is its world transform, which is where it is drawn (an entity that waits for its body,
+  and one whose body is STATIC, for which the property threw until now); an entity with neither component is still
+  `ComponentMissing`. Not covered: an entity moved between the arrival of its `rigid_body` and its first push is
+  drawn at the earlier place until that push; a body that follows its transform and got its body late does not
+  interpolate its first move.
+- #349 item 4 (`554ee0fc`): two records of one sub-shape pair in a step, which several collision steps and continuous
+  collision detection both produce, are put in a fixed order, so the point, normal and impulse of an event no longer
+  depend on the worker that recorded a contact. Stated with it: a pair that begins twice in a step reports one ENTER
+  with the summed impulse, and `contactCount` is the manifold points of every contact record of the step (sub-shapes,
+  collision steps, continuous collision), at most 255.
+- #363 (`a5d1a5ad`): an entity with a DYNAMIC or KINEMATIC `rigid_body`, or a `character_controller`, and everything
+  parented to it, stayed drawn where it stood when the body component arrived, however it was moved in the editor:
+  the gizmo moved and the mesh did not, until Play. The scene drew such an entity from `interpolated_transform`
+  alone, which only a fixed step writes. With interpolation off the scene now leaves that component out and draws
+  from `world_transform`, as `06_engine_loop.md` 3.2 says, and the editor turns interpolation off while editing,
+  while play is paused, and in the frames before the first fixed step after play starts or resumes, so an entity
+  moved while play is paused does not jump back when play goes on. For a game: with `time.interpolatePhysics` off, a
+  body that a script moves between two fixed steps is drawn at its new place at once. Not covered: a game that moves
+  an entity with a body while no fixed step runs and interpolation is on (a time scale of 0) sees it move at the
+  next step.
+- #358 (`cc42fbec`): a `rigid_body` showed a velocity its body did not have, so writing that velocity did nothing. A
+  body that was made STATIC and released with the velocity it had, or with a saved copy of its component, stood still; a
+  body carried with `KINEMATIC_MOVES_WITH_TRANSFORM` and let go with a velocity of zero went on at the carrying speed.
+  The component now shows what the body has from the pull on: zero while it is STATIC, the velocity of its last move
+  while it follows its transform, and zero after `teleport` (or the velocity a setter gave it), so a carried body that
+  is teleported and let go one step later starts at rest where it was put. A velocity written with the change from
+  STATIC always arrives, a body released with nothing else written starts at rest, and a velocity written to a STATIC
+  body, or authored on one, is dropped. Not covered: between a push and its pull the component of a frozen body still
+  shows the old velocity.
 
 - **F058** MAJOR (fixed: `91f9f6a6`; an `isTrigger` edit wakes its body: `fd1870d3`) Edits of collider and physics_material fields on a live body are never detected; collider-only (implicit static) bodies never follow their transform (`engine/src/physics/physics_world.cpp:287`). Still present: the only change queries are rigid_body+local_transform and character_controller+local_transform (physics_world.cpp:287-298). Collider and physics_material columns are observed only for ADDED/REMOVED (physics_world_bodies.cpp:103-109, 134-139), and implicit-static (collider-only) rows match neither query. Field edits therefore never reach Jolt, and a moved collider-only root never teleports. A fix needs new persistent change queries, per-row value diffs (change detection is per chunk column) and a teleport path for implicit statics, all within the P15 and physics.sync_10k budgets. *Fix:* Shape: build persistent changed-filter queries over the five collider ids and physics_material, plus one collider-only query (any collider, without rigid_body and character_controller) whose changed(local_transform) visits implicit-static rows for the existing teleport logic. For each visited row, compare against a per-row 64-bit hash or copy of the collider and material data stored in body_record. mark_rebuild(SHAPE) on a collider diff (isTrigger included, since it changes the sensor flag) and PROPERTIES on a material diff, so unrelated writes in the same chunk do not rebuild. Risks: query cost at 10k bodies, pending and asset-loading entities, interplay with hierarchy rows and the MIXED_TRIGGER rules, determinism. Document in docs/api anything that stays unsupported. *Test:* tests/physics/test_component_sync.cpp: 'component_sync - editing box_collider.halfExtents on a live body rebuilds its shape', 'component_sync - editing physics_material.friction on a live body reaches Jolt', 'component_sync - moving a collider-only static entity's local_transform teleports its body'
 - **F059** MAJOR (fixed: `9c07f355`) A single move_kinematic leaves the body flying with the MoveKinematic velocity forever (`engine/src/physics/physics_world_sync.cpp:446`). Still present: MOVE_KINEMATIC calls MoveKinematic once (physics_world_sync.cpp:446-455), which only sets the velocity that reaches the pose in one step. Nothing zeroes it later: the pull mirrors the 120 m/s into rigid_body (sync.cpp:532-535), so the push sees no diff and the body keeps flying. The fix needs state carried across pushes, a rule for which velocity wins when the same push also sets one (component edit or set_linear_velocity), and an allocation-free container. The docs half-describe move_kinematic as velocity driving (docs/handbook/engine/physics/guides/bodies-and-colliders.md:87-88). *Fix:* Shape: follow the header's promise ('towards the pose over the next fixed step') and stop at arrival. Keep a reserved std::vector<ecs::entity> of entities moved by MOVE_KINEMATIC in the previous push (reserve maxQueuedCommands) and a per-row flag set when a MOVE_KINEMATIC is applied this push. At the end of apply_commands, for each entity moved last push that got no MOVE_KINEMATIC, SET_LINEAR_VELOCITY or SET_ANGULAR_VELOCITY this push, and whose row is still KINEMATIC and not movesWithTransform: SetLinearAndAngularVelocity(zero) and zero row->mirror's velocities so the next component diff does not resurrect them. Then swap the vectors. Update physics_world.h and both API pages: the body stops at the pose unless move_kinematic is issued again. Risks: a velocity written into the component in the same push after a move (decide that a component edit wins, which means detecting it in visitBody), determinism, and the P15 allocation rule. *Test:* tests/physics/test_rigid_body.cpp: extend "rigid_body - move_kinematic reaches the pose over one step and is refused for dynamic bodies" with a second and third run_step after the move: CHECK position_of(plate).y stays Approx(2.0) and the pulled rigid_body.linearVelocity is zero. Add "rigid_body - move_kinematic issued every step drives a kinematic body smoothly" (10 consecutive moves of 0.1 m reach 1.0 m and stop).

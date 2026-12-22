@@ -205,7 +205,7 @@ class CONJURE_API scene_manager
 
 <div class="function-declaration" id="function-transforms-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../transform-system/transform-system.html">transform_system</a> &amp;transforms() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The propagation system <code>register_systems</code> adds to the scheduler (the engine toggles its interpolation from <code><a href="../../engine/engine-time/engine-time.html">engine_time</a>.interpolatePhysics</code>).</p>
+<p>The propagation system <code>register_systems</code> adds to the scheduler (the engine sets its interpolation once from <code>time.interpolatePhysics</code>; the editor sets it every frame).</p>
 
 #### `unload` {#function-unload}
 

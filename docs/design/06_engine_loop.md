@@ -852,20 +852,26 @@ RUNTIME_FAILURE; break; } }` then `shutdown()`; returns `static_cast<int>(mExitC
   writer and the only module that adds or removes the component: the `ADDED` observer of a DYNAMIC/KINEMATIC
   `rigid_body` or a `character_controller` enqueues `add<interpolated_transform>` through the deferred buffer,
   the first pull writes `previous = current = pose`, and body destruction on a surviving entity removes it again
-  (`14_physics.md` 3.3, R47).
+  (`14_physics.md` 3.3, R47). Past its first push an entity carries it only while it has a body or a character: the
+  push that finds no body for a `rigid_body` (no usable collider, an asset that is not loaded, the body limit) takes it
+  away, and the body's creation adds it back seeded with the pose of that moment (amended 2026-12-23, #349).
 - `physics.pull_transforms` (FIXED_END, PARALLEL), for every dynamic body entity: `previous = current;
   current = jolt pose; local_transform = parentWorldInverse * current`. Kinematic and teleported entities are
   pushed by `physics.push_transforms` (PHYSICS_STEP, ordered `before("physics.step")`).
-- `scene.propagate_transforms` (TRANSFORM, PARALLEL by hierarchy depth level, `RUNS_WHILE_PAUSED`) computes in one
-  pass `world_transform = parentWorld * local` and `render_world_transform = parentRender * R`, where `R` is
+- `scene.propagate_transforms` (TRANSFORM, PARALLEL by hierarchy depth level, `RUNS_WHILE_PAUSED`) computes in one pass
+  `world_transform = parentWorld * local` and `render_world_transform = parentRender * R`, where `R` is
   `lerp/slerp(previous, current, alpha)` expressed in parent-render space when the entity carries
-  `interpolated_transform` and `time.interpolatePhysics`, otherwise `local`. Roots without a pose get
-  `render == world`. This system is the single owner of transform propagation (R3): dirty tracking uses the ECS
-  `changed<local_transform>` chunk filter plus scene's own `transform_dirty` tag and applies to
-  `world_transform`; `render_world_transform` is recomputed for dirty entities and for every entity with an
-  `interpolated_transform` in its ancestry (one "interpolated subtree" bit). Parallelism is per hierarchy depth
-  level (`parallel_for_chunks` over the entities of one level, then the next), so wide trees under a single root
-  still fan out.
+  `interpolated_transform` and `time.interpolatePhysics`, otherwise `local`. Roots without a pose get `render == world`.
+  With interpolation off the pass leaves the component out, so every entity renders where it is: only fixed steps write
+  its poses, and nothing says they still describe an entity moved while none runs. The editor turns interpolation off
+  while editing, while play is paused and before the first fixed step after play starts or resumes (`04_editor.md` 3.7;
+  amended 2026-12-23, #363; until then "off" drew the component's current pose). This system is the single owner of
+  transform propagation (R3): dirty tracking uses the ECS `changed<local_transform>` chunk filter plus scene's own
+  `transform_dirty` tag and applies to `world_transform`; `render_world_transform` is recomputed for dirty entities and
+  for every entity with an
+  `interpolated_transform` in its ancestry (one "interpolated subtree" bit). Parallelism is per hierarchy depth level
+  (`parallel_for_chunks` over the entities of one level, then the next), so wide trees under a single root still fan
+  out.
 - Renderer extraction reads `render_world_transform` only. Editor gizmos read `world_transform` (simulation truth).
   Result: one fixed step of visual latency, correct children of bodies, zero mutation of simulation state.
 
@@ -1408,7 +1414,7 @@ wall; leaves >12 ms of the 16.6 ms frame for Jolt and scripts. `bench_engine_fra
 | `test_phase_order.cpp` | `probe_systems_record_exact_sequence_with_two_fixed_steps_at_1_over_30`, `entity_created_in_phase_visible_next_phase_not_same`, `paused_skips_update_but_runs_flagged`, `step_once_runs_one_frame_then_pauses`, `transform_and_extract_run_while_paused` |
 | `test_frame_pacer.cpp` | `sleeps_to_target_with_manual_clock`, `never_negative`, `skips_when_behind`, `inactive_with_forced_delta`, `inactive_after_vsync_present`, `headless_defaults_to_fixed_rate`, `unfocused_drops_to_30hz` |
 | `test_application_headless.cpp` | `initialise_and_shutdown_leak_free`, `run_with_max_frames_10_returns_ok`, `step_frame_ten_times_equals_run_ten`, `request_quit_from_layer_returns_code`, `step_before_initialise_errors`, `context_pointers_null_for_disabled_modules`, `context_pointers_stable_across_frames`, `render_enabled_null_device_runs_extract` |
-| `test_render_transform.cpp` (scene + engine) | `interpolated_entity_between_previous_and_current_at_half`, `child_inherits_interpolated_parent`, `interpolate_physics_off_yields_current`, `root_without_pose_equals_world` |
+| `test_render_transform.cpp` (scene + engine) | `interpolated_entity_between_previous_and_current_at_half`, `child_inherits_interpolated_parent`, `interpolate_physics_off_renders_the_entity_where_it_is`, `root_without_pose_equals_world` |
 | `tests/integration/test_engine_physics_interpolation.cpp` | falling body, 300 frames at forced 1/30; rendered height monotonic and within one fixed step of simulation |
 | `tests/integration/test_engine_project_boot.cpp` | the in-repo project `tests/assets/projects/minimal` boots headless, loads its startup scene, runs 60 frames, quits clean, no leaks; once through the `headless_engine` fixture and once as an application built from `--project <dir> --headless --frames 60`, whose `run()` returns `exit_code::OK`. It boots `minimal` because `samples/feature_test` needs the downloaded assets and this case runs in the default suite without network. The downloaded tests cover `feature_test`'s own boot: `tests/downloaded/test_feature_test_scene.cpp` runs it for 600 frames, and `tests/downloaded/test_export_roundtrip.cpp` boots the exported copy in `conjure_runtime` for 60 frames |
 | `tests/integration/test_engine_render_failure.cpp` | instrumented null renderer: three consecutive failures quit with `RUNTIME_FAILURE`; device lost quits with `DEVICE_LOST` |

@@ -208,7 +208,9 @@ public abstract class ScriptBehaviour
     /// and the impulse of the hit. A fixed step with more contacts than the project's max_contact_events_per_step
     /// reports some of them a step or more late. A late enter has an impulse of 0, or only that of another part of the
     /// body that touched in the step that reports it, and a contact that ends before its late enter was reported calls
-    /// neither this nor OnCollisionExit.
+    /// neither this nor OnCollisionExit. With several collision steps a fast body can touch, leave and touch again
+    /// within one fixed step: a contact that begins twice calls this once, with the impulses of both hits added up, and
+    /// one that was touching, left and touches again calls neither this nor OnCollisionExit.
     /// </summary>
     protected virtual void OnCollisionEnter(in Collision collision)
     {

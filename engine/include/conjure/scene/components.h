@@ -133,7 +133,7 @@ namespace conjure::scene {
     /// </summary>
     enum class transform_state_flags : u8 {
         NONE = 0,
-        INTERPOLATED_SUBTREE = 1 << 0    // self or an ancestor carries interpolated_transform
+        INTERPOLATED_SUBTREE = 1 << 0    // self or an ancestor is drawn from interpolated_transform
     };
     CONJURE_ENUM_FLAGS(transform_state_flags);
 

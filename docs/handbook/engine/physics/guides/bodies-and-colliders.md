@@ -48,14 +48,19 @@ The body appears at the next `push_transforms`; from then on the `rigid_body` fi
 `angularVelocity`, `isSleeping`) are written back every step, and editing the authored ones (mass, damping, flags,
 layer, motion type) is picked up by the next push. So is an edit of a collider or a `physics_material` on a live body:
 the push rebuilds the shape or the friction and restitution of that body only, and a body made of colliders alone,
-without a `rigid_body`, follows its `local_transform`. A velocity written in the same write as a change from `STATIC`
-does not reach the body, which starts at rest: write the velocity after its first fixed step.
+without a `rigid_body`, follows its `local_transform`. The velocity fields show the velocity the body has: zero while it
+is `STATIC`, and the velocity of its last move while it is kinematic and follows its transform. So a velocity written in
+the same write as a change from `STATIC` arrives with it, a body released with nothing else written starts at rest, and
+a velocity written to a `STATIC` body is dropped. A carried body that is let go (made `DYNAMIC`) keeps the velocity of
+its last move, as a thrown thing does, unless you write another with the change. A carried body shows no velocity from
+the step after a `teleport`, so let go then, it starts at rest where it was put and falls from there as usual.
 
 Dynamic and kinematic bodies and characters get a `scene::interpolated_transform`, which the renderer blends between the
 last two fixed steps. Physics adds it (starting at the pose the entity has when its body component arrives), keeps it
 current and removes it again; a static body never has one, and a body that falls asleep holds still in it. An entity
-whose components make no body (below) keeps the one it got and is drawn where it stood when its `rigid_body` was added,
-until it has a body.
+whose components make no body (below), or that waits for an asset or for room under the body limit, loses it until it
+has a body, so it is drawn where it is. A script's `Transform.Interpolated` gives such an entity, and one with a static
+`rigid_body`, its world transform; an entity with colliders alone has no `rigid_body`, and there it throws.
 <!-- doc-content:syntax:end -->
 
 ## At a glance
@@ -122,9 +127,12 @@ An entity may carry several colliders; they become one compound shape scaled by 
 Bodies follow the scene hierarchy: a body under a moving parent is re-posed when the parent moves, and the pull
 writes the body's pose back as a local transform relative to its parent.
 
-A body that rests long enough falls asleep, and only a contact with a body that is awake wakes it. Moving, resizing or
-removing what it rests on, or making that a trigger, wakes nobody but the body you change: a crate asleep on a floor you
-delete stays in the air until something wakes it, such as `physics_world::wake(entity)`.
+A body that rests long enough falls asleep, and only a contact with a body that is awake wakes it in the simulation. The
+push wakes the rest: a floor that is moved, resized, made a trigger, put on another layer or removed drops what rested
+on it, and so does a kinematic plate or lift that starts to move. A body put on another layer, given another gravity
+factor or other lock flags wakes, and so does every dynamic body when the gravity changes. A crate does not wake when a
+static body, or one that starts asleep, is created where it sleeps, or when the body under it changes only its motion
+type; there `physics_world::wake(entity)` does it.
 
 ## Motion types and kinematics
 
