@@ -596,7 +596,9 @@ the asset loaded changes to the new version a few frames later (`editor.wait_fra
 a same-type reload that fails keeps the old version. Instances of a prefab already in the scene keep their values:
 `prefab.revert` rebuilds one from the new prefab. The undo and redo of an `asset.import` that replaced a file, of
 `asset.set` and of `prefab.apply` refresh what is loaded the same way; `asset.reimport` and an import of a file already
-in the project record nothing for undo.
+in the project record nothing for undo. A load that had failed is tried again too: after a successful cook, the asset
+and each of its sub-assets that had failed to load are retried, also when the cooked data is unchanged (a missing or
+damaged cooked file rebuilt as it was).
 
 An `importer` that gives the asset another type, such as a `.glb` imported as `conjure.physics.collision_mesh_importer`
 instead of a model, keeps the uuid: a component field that expects the old type reads nothing from it, a script's
@@ -646,6 +648,9 @@ Four commands author the game's UI documents (`.ui.json`) and the C# scripts rea
   of the last `ui.get` or the `documentRevision` of the last edit; another one answers `STALE_STATE` with the current
   one in `details.revision`. A failing op answers with `details.failedIndex`, and a result that is not a valid
   document with every problem in `details.diagnostics`. `contractChanged` says when the C# needs generating again.
+  An edit of an existing document asks for a reload of it, so a loaded document shows the edit a few frames after the
+  answer, and a document that had failed to load is tried again; the undo and redo of `ui.edit` do the same. A new
+  document loads nothing.
 - `ui.generate` writes the C# facades into `scripts/Generated/UI`, removes the generated files no document makes any
   more, and adds a `Conjure.Ui` reference to an existing `scripts/Game.csproj` that lacks one. It answers
   `{written, removed, referenceAdded}`; any problem writes nothing and lists every problem in `details.diagnostics`.
