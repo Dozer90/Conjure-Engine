@@ -5,6 +5,7 @@
 #include "conjure/editor/log_category.h"
 
 #include "conjure/assets/asset_manager.h"
+#include "conjure/assets/asset_meta.h"
 #include "conjure/core/assert.h"
 #include "conjure/core/dynamic_library.h"
 #include "conjure/core/json/writer.h"
@@ -675,6 +676,18 @@ namespace conjure::editor::support {
         );
     }
 
+    void refresh_imported_asset(editor_context &context, const assets::asset_id &id) {
+        assets::asset_manager *manager = context.assets();
+        if (manager == nullptr) {
+            return;
+        }
+        if (manager->state_of(id) == assets::asset_state::FAILED) {
+            manager->retry_failed(id);
+        } else {
+            manager->reload(id);
+        }
+    }
+
     core::result<void> import_now(
       editor_context &context,
       assets::asset_database &database,
@@ -694,10 +707,27 @@ namespace conjure::editor::support {
             }
         }
         // Only this report names changed sub-assets. Callers decide whether the primary needs a reload.
-        if (context.assets() != nullptr) {
-            for (const assets::asset_id &changed : imported.value().changed) {
-                if (changed != id) {
-                    context.assets()->reload(changed);
+        for (const assets::asset_id &changed : imported.value().changed) {
+            if (changed != id) {
+                refresh_imported_asset(context, changed);
+            }
+        }
+        // Rebuilding a missing or corrupt blob with the same hash leaves it out of changed. Check the
+        // imported source's own table, which can also retain IDs for children that no longer have a record.
+        assets::asset_manager *manager = context.assets();
+        if (manager == nullptr || manager->stats().failed == 0) {
+            return core::result<void>::success();
+        }
+        const auto meta = database.read_meta(id);
+        if (meta.has_value()) {
+            for (const assets::sub_asset_entry &child : meta.value().subAssets) {
+                if (child.id == id || manager->state_of(child.id) != assets::asset_state::FAILED) {
+                    continue;
+                }
+                const auto record = database.find(child.id);
+                if (record.has_value() && record->parentId == meta.value().id &&
+                  record->status == assets::asset_record_status::OK) {
+                    manager->retry_failed(child.id);
                 }
             }
         }

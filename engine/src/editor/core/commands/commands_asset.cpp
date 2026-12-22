@@ -285,9 +285,7 @@ namespace conjure::editor::support {
                   )
                 );
             }
-            if (context.assets() != nullptr) {
-                context.assets()->reload(*now);
-            }
+            refresh_imported_asset(context, *now);
             return failure;
         }
 
@@ -372,9 +370,7 @@ namespace conjure::editor::support {
                 return *id;
             }
             CONJURE_TRY(import_now(context, database, *id));
-            if (context.assets() != nullptr) {
-                context.assets()->reload(*id);
-            }
+            refresh_imported_asset(context, *id);
             return *id;
         }
 
@@ -596,9 +592,7 @@ namespace conjure::editor::support {
                 }
             }
             CONJURE_TRY(import_now(context, database, id));
-            if (context.assets() != nullptr) {
-                context.assets()->reload(id);
-            }
+            refresh_imported_asset(context, id);
             std::optional<assets::asset_record> record = database.find(id);
             if (!record.has_value()) {
                 return internal("the imported asset vanished from the database");
@@ -907,9 +901,7 @@ namespace conjure::editor::support {
             CONJURE_TRY(require_source_file(*database, id));
             CONJURE_TRY(apply_importer_argument(*database, id, invocation.args));
             CONJURE_TRY(import_now(context, *database, id));
-            if (context.assets() != nullptr) {
-                context.assets()->reload(id);
-            }
+            refresh_imported_asset(context, id);
             const std::optional<assets::asset_record> record = database->find(id);
             command_outcome outcome = {};
             outcome.result = record.has_value() ? describe_record(*database, *record) : core::json::document::object();
@@ -1084,9 +1076,7 @@ namespace conjure::editor::support {
             if (!imported.has_value()) {
                 return roll_back_source(context, *database, backup, imported.get_error());
             }
-            if (context.assets() != nullptr) {
-                context.assets()->reload(id);
-            }
+            refresh_imported_asset(context, id);
             command_outcome outcome = {};
             outcome.label = std::format("Set {} on asset", pathText);
             outcome.result = core::json::object({{"uuid", id.to_string()}, {"path", pathText}, {"previous", previous}});
@@ -1167,7 +1157,8 @@ namespace conjure::editor::support {
             "importer's defaults. A copy onto a file that is already there is refused unless overwrite is true "
             "(result.replaced); a copy whose import fails leaves the destination as it was. Undo removes a copied "
             "file, or writes back the file it replaced. Importing a file already inside the project records nothing. "
-            "Reloads the asset and changed sub-assets if loaded. Switching importers can change the slot's type.",
+            "Refreshes the asset and changed sub-assets, retrying failed loads. Switching importers can change "
+            "the slot's type.",
             R"({"type":"object","properties":{"source":{"type":"string"},"destination":{"type":"string"},)"
             R"("importer":{"type":"string"},"overwrite":{"type":"boolean"},)"
             R"("options":{"type":"object","additionalProperties":true}},"required":["source"]})",
@@ -1230,7 +1221,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "asset.reimport",
-            "Cooks the asset again. Reloads the asset and changed sub-assets if loaded. The importer argument "
+            "Cooks the asset again. Refreshes it and changed sub-assets, retrying failed loads. The importer argument "
             "switches to another registered importer first. This keeps the uuid, resets the settings to the "
             "new importer's defaults and can change the slot's type.",
             R"({"type":"object","properties":{"asset":{"type":"string"},"importer":{"type":"string"}},)"
@@ -1280,7 +1271,7 @@ namespace conjure::editor::support {
             "Writes a source (and its .meta) back from base64 and imports it, replacing what is there; the inverse "
             "of asset.delete. An import that fails over a file that was there puts the files back as they were; "
             "onto nothing it leaves them, marked failed, to import again once the cause is fixed. Undo writes back "
-            "a file it replaced, or deletes the asset. Reloads the asset and changed sub-assets if loaded. "
+            "a file it replaced, or deletes the asset. Refreshes it and changed sub-assets, retrying failed loads. "
             "Restoring a different importer can change the slot's type.",
             R"({"type":"object","properties":{"path":{"type":"string"},"contentBase64":{"type":"string"},)"
             R"("metaBase64":{"type":"string"}},"required":["path","contentBase64"]})",

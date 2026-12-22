@@ -116,8 +116,8 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    sends it too, because its callers settled the scene first.
    `asset.import` refuses a destination that exists unless `overwrite: true` (D10); the replace keeps the uuid,
    and its undo, like that of an `asset.restore` over an existing file, writes the old bytes and `.meta` back.
-   After a successful cook, `asset.import`, `asset.restore` and `asset.reimport` request a reload of the primary
-   asset and its changed sub-assets. A loaded asset refreshes even when its type stays the same. Switching
+   After a successful cook, `asset.import`, `asset.restore` and `asset.reimport` refresh the primary asset and
+   changed sub-assets. They retry failed loads, including children whose cooked bytes are unchanged. Switching
    importers can change the type in the same slot, so references expecting the old type then read null.
    An import, restore or `asset.set` whose import fails puts the destination back as it was (F090, F507).
 4. `ASYNC` handlers park an `async_reply`; `editor_context::tick` resolves completions once per frame and

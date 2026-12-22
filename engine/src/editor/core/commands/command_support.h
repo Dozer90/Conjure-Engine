@@ -371,8 +371,14 @@ namespace conjure::editor::support {
     [[nodiscard]] core::result<void> require_writable(editor_context &context, std::string_view assetPath);
 
     /// <summary>
-    /// Imports synchronously and requests a reload of every other changed ID. Reloading 'id' is the caller's
-    /// choice. Returns NOT_AVAILABLE without a job system or INVALID_ARGS with the importer's failure message.
+    /// Refreshes a slot after a successful import. Retries a failed load even when its type is unchanged.
+    /// </summary>
+    void refresh_imported_asset(editor_context &context, const assets::asset_id &id);
+
+    /// <summary>
+    /// Imports synchronously, refreshes other changed IDs and retries failed children even for identical blobs.
+    /// Refreshing 'id' is the caller's choice.
+    /// Returns NOT_AVAILABLE without a job system or INVALID_ARGS with the importer's failure message.
     /// </summary>
     [[nodiscard]] core::result<void> import_now(
       editor_context &context,

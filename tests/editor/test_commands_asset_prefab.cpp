@@ -10,11 +10,14 @@
 #include "conjure/assets/asset_meta.h"
 #include "conjure/assets/asset_ref.h"
 #include "conjure/assets/asset_types.h"
+#include "conjure/assets/assets_error.h"
+#include "conjure/assets/cooked_blob.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/result.h"
 #include "conjure/core/uuid.h"
+#include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/command_registry.h"
@@ -24,6 +27,7 @@
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/physics/collision_mesh_asset.h"
+#include "conjure/renderer/mesh_asset.h"
 #include "conjure/renderer/model_asset.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/register.h"
@@ -31,6 +35,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -423,6 +428,107 @@ TEST_SUITE("editor/commands_asset_prefab") {
         const core::json::document result = editor.ok("asset.reimport", core::json::object({{"asset", uuid}}));
         CHECK(result.root()["uuid"].as_string() == uuid);
         CHECK(result.root()["status"].as_string() == "OK");
+    }
+
+    TEST_CASE("regression - #340 reimport of an unchanged glTF retries a held mesh after cache repair") {
+        editor_test::headless_editor editor = {};
+        assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        const assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const assets::asset_cache &cache = CONJURE_REQUIRE_NOT_NULL(database.cache());
+        constexpr std::string_view PATH = "models/crate.gltf";
+        write_file(editor.project_directory() / "assets" / PATH, TRIANGLE_GLTF);
+        const core::json::document imported = editor.ok("asset.import", core::json::object({{"source", PATH}}));
+        const std::string_view uuid = imported.root()["uuid"].as_string();
+
+        // Leave the model unloaded so only the command can trigger the mesh retry.
+        std::optional<assets::asset_id> meshId = {};
+        for (const core::json::value child : imported.root()["subAssets"]) {
+            if (child["type"].as_string() == renderer::MESH_ASSET_TYPE_NAME) {
+                meshId = core::uuid::parse(child["uuid"].as_string());
+                break;
+            }
+        }
+        REQUIRE(meshId.has_value());
+        const core::result<assets::cooked_blob> original = cache.read(*meshId);
+        CONJURE_REQUIRE_OK(original);
+        assets::assets_error expected = assets::assets_error::CACHE_MISS;
+        SUBCASE("missing mesh blob") {
+            CONJURE_REQUIRE_OK(cache.remove(*meshId));
+        }
+        SUBCASE("corrupt mesh payload with a readable header") {
+            const std::string path = cache.blob_path(*meshId);
+            core::result<std::vector<std::byte>> bytes = cache.vfs().read_file(path);
+            CONJURE_REQUIRE_OK(bytes);
+            REQUIRE_FALSE(bytes.value().empty());
+            bytes.value().back() ^= std::byte{1};
+            CONJURE_REQUIRE_OK(cache.vfs().write_file(path, bytes.value()));
+            CONJURE_REQUIRE_OK(cache.read_header(*meshId));
+            expected = assets::assets_error::CACHE_CORRUPT;
+        }
+        CONJURE_CHECK_ERROR(cache.read(*meshId), expected);
+        const assets::asset_handle held = manager.load(*meshId);
+        manager.flush();
+        REQUIRE(held.state() == assets::asset_state::FAILED);
+        REQUIRE(CONJURE_REQUIRE_NOT_NULL(manager.last_error(*meshId)).is(expected));
+        REQUIRE(held.get<renderer::mesh_asset>() == nullptr);
+
+        const core::json::document result = editor.ok("asset.reimport", core::json::object({{"asset", uuid}}));
+        REQUIRE(result.root()["status"].as_string() == "OK");
+        const core::result<assets::cooked_blob> repaired = cache.read(*meshId);
+        CONJURE_REQUIRE_OK(repaired);
+        REQUIRE(repaired.value().header.payloadHash == original.value().header.payloadHash);
+        manager.flush();
+        REQUIRE(held.state() == assets::asset_state::LOADED);
+        CHECK(manager.last_error(*meshId) == nullptr);
+        const renderer::mesh_asset &mesh = CONJURE_REQUIRE_NOT_NULL(held.get<renderer::mesh_asset>());
+        CHECK(mesh.triangle_count() == 1);
+        CHECK(mesh.write_blob() == original.value().payload);
+    }
+
+    TEST_CASE("regression - #340 a successful editor import retries a failed load without a watcher") {
+        editor_test::headless_editor editor = {};
+        assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        constexpr std::string_view PATH = "models/missing.gltf";
+        const auto file = editor.project_directory() / "assets" / PATH;
+        write_file(file, TRIANGLE_GLTF);
+        const auto imported = editor.ok("asset.import", core::json::object({{"source", PATH}}));
+        const auto id = core::uuid::parse(imported.root()["uuid"].as_string());
+        REQUIRE(id.has_value());
+        CONJURE_REQUIRE_OK(CONJURE_REQUIRE_NOT_NULL(database.cache()).remove(*id));
+        const auto held = manager.load(*id);
+        manager.flush();
+        REQUIRE(held.state() == assets::asset_state::FAILED);
+        REQUIRE(CONJURE_REQUIRE_NOT_NULL(manager.last_error(*id)).is(assets::assets_error::CACHE_MISS));
+
+        std::string repaired(TRIANGLE_GLTF);
+        constexpr std::string_view NAME = "triangle";
+        static_assert(TRIANGLE_GLTF.find(NAME) != std::string_view::npos);
+        repaired.replace(repaired.find(NAME), NAME.size(), "repaired");
+        SUBCASE("reimport") {
+            write_file(file, repaired);
+            (void) editor.ok("asset.reimport", core::json::object({{"asset", id->to_string()}}));
+        }
+        SUBCASE("overwrite") {
+            write_file(editor.project_directory() / "incoming.gltf", repaired);
+            (void) editor.ok(
+              "asset.import",
+              core::json::object({{"source", "incoming.gltf"}, {"destination", PATH}, {"overwrite", true}})
+            );
+        }
+        SUBCASE("restore") {
+            const auto bytes = std::as_bytes(std::span(repaired));
+            (void) editor.ok(
+              "asset.restore",
+              core::json::object({{"path", PATH}, {"contentBase64", support::base64_encode(bytes)}})
+            );
+        }
+        manager.flush();
+        CHECK(held.state() == assets::asset_state::LOADED);
+        CHECK(manager.last_error(*id) == nullptr);
+        const auto nodes = CONJURE_REQUIRE_NOT_NULL(held.get<renderer::model_asset>()).nodes();
+        REQUIRE_FALSE(nodes.empty());
+        CHECK(nodes.front().name == "repaired");
     }
 
     TEST_CASE("regression - A9-2 asset.import, undo and redo refresh and re-type a loaded glTF in place") {

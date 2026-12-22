@@ -697,7 +697,7 @@ namespace conjure::editor::support {
                 return io_error(std::format("cannot write '{}': {}", *filePath, written.get_error().message()));
             }
             CONJURE_TRY(import_now(context, *database, id));
-            context.assets()->reload(id);
+            refresh_imported_asset(context, id);
             CONJURE_TRY_ASSIGN(const std::string guid, guid_string(scene, root));
             // The previous file content, base64 encoded through asset.restore's contract.
             const std::string encoded = base64_encode(previous.value());
