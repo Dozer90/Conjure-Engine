@@ -24,7 +24,7 @@
 // physics_* (docs/design/15_bindings.md 2.3, 14_physics.md 8, R49): queries and the entity-keyed body API
 // of physics_world. Every query takes conjure_query_flags (triggers skipped and static bodies hit unless a flag
 // says otherwise) and an entity to ignore. Velocities are read from the rigid_body mirror (the pull writes them),
-// force modes map onto add_force / add_impulse with the component's mass, characters go through character_move /
+// forces queue for the next push, and characters go through character_move /
 // character_ground. This file is built only with CONJURE_WITH_PHYSICS; the stubs cover the group otherwise.
 
 using namespace conjure;
@@ -146,24 +146,6 @@ namespace {
         return true;
     }
 
-    /// <summary>
-    /// The mass a VELOCITY_CHANGE or ACCELERATION request scales by: the component's explicit mass (a
-    /// derived mass, 0, cannot be known here).
-    /// </summary>
-    [[nodiscard]] bool explicit_mass(native_function_id id, uint64_t entity, f32 &mass, int32_t &status) noexcept {
-        const physics::rigid_body *body = component_for_read<physics::rigid_body>(id, entity, RIGID_BODY, status);
-        if (body == nullptr) {
-            return false;
-        }
-        if (!(body->mass > 0.0f)) {
-            status =
-              fail_entry(id, bindings_error::INVALID_ARGUMENT, "mode needs an explicit mass (rigid_body.mass > 0)");
-            return false;
-        }
-        mass = body->mass;
-        return true;
-    }
-
     [[nodiscard]] int32_t finish(native_function_id id, const core::result<void> &outcome) noexcept {
         if (!outcome.has_value()) {
             return fail_entry(id, outcome.get_error());
@@ -189,17 +171,30 @@ namespace {
         if (target.is_null()) {
             return status;
         }
-        if (!active_world()->has<physics::rigid_body>(target)) {
+        const ecs::world &entities = *active_world();
+        const physics::rigid_body *body = entities.get<physics::rigid_body>(target);
+        if (body == nullptr) {
             return fail_entry(id, bindings_error::COMPONENT_MISSING, RIGID_BODY);
         }
         math::vec3 value = marshal::to_vec3(*force);
         const conjure_force_mode forceMode = static_cast<conjure_force_mode>(mode);
         if (forceMode == conjure_force_mode::VELOCITY_CHANGE || forceMode == conjure_force_mode::ACCELERATION) {
-            f32 mass = 0.0f;
-            if (!explicit_mass(id, entity, mass, status)) {
-                return status;
+            // A collider supplies its mass only after the push creates or rebuilds the body. Queue the
+            // unscaled value in that case. An explicit mass keeps the original calculation at the call.
+            if (body->mass == 0.0f) {
+                std::optional<math::vec3> point = {};
+                if (worldPoint != nullptr) {
+                    point = marshal::to_vec3(*worldPoint);
+                }
+                if (forceMode == conjure_force_mode::VELOCITY_CHANGE) {
+                    return finish(id, world()->add_velocity_change(target, value, point));
+                }
+                return finish(id, world()->add_acceleration(target, value, point));
             }
-            value *= mass;
+            if (!(body->mass > 0.0f)) {
+                return fail_entry(id, bindings_error::INVALID_ARGUMENT, "rigid_body.mass must be non-negative");
+            }
+            value *= body->mass;
         }
         const bool impulse =
           forceMode == conjure_force_mode::IMPULSE || forceMode == conjure_force_mode::VELOCITY_CHANGE;

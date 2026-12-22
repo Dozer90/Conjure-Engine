@@ -106,7 +106,7 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`ButtonAction`](ButtonAction.md) | The action of an injected key, mouse or gamepad button event (<code><a href="Input.Inject.html">Input.Inject</a></code>). |
 | [`CursorMode`](CursorMode.md) | The cursor mode of the main window (<code><a href="Input.html#property-cursormode">Input.CursorMode</a></code>): Normal shows the cursor, Hidden hides it over the window, <code><a href="../Conjure.Components/Disabled.html">Disabled</a></code> hides and locks it for mouse look, Captured keeps it visible but confined to the window. |
 | [`EnginePhase`](EnginePhase.md) | The phases the engine runs every frame, in the order it runs them; <code><a href="FrameStats.html#function-phasems">FrameStats.PhaseMs</a></code> reports the milliseconds spent in each. |
-| [`ForceMode`](ForceMode.md) | How <code><a href="Rigidbody.html#function-addforce">Rigidbody.AddForce</a></code>, AddForceAtPosition and AddTorque apply their vector: Force and Acceleration act over the next fixed step, Impulse and VelocityChange at once. |
+| [`ForceMode`](ForceMode.md) | How <code><a href="Rigidbody.html#function-addforce">Rigidbody.AddForce</a></code> and AddForceAtPosition apply their vector. |
 | [`GamepadAxis`](GamepadAxis.md) | Gamepad axes; triggers are reported in [0, 1]. |
 | [`GamepadButton`](GamepadButton.md) | Gamepad buttons: bit index of the frame block's gamepad masks. |
 | [`Key`](Key.md) | Key codes, in GLFW numbering. |

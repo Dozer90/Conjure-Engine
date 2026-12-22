@@ -828,7 +828,7 @@ TEST_SUITE("bindings/physics_bindings") {
         fixture.run_steps(1);
         REQUIRE(api.physics_get_angular_velocity(body.to_u64(), &read) == 0);
         CHECK(read.y > 0.0f);
-        // Failure paths: bad mode, null force, missing body, derived mass.
+        // Failure paths: bad mode, null force, missing body.
         CHECK(api.physics_add_force(body.to_u64(), &force, 9) == to_status(bindings_error::INVALID_ARGUMENT));
         CHECK(api.physics_add_force(body.to_u64(), nullptr, 0) == to_status(bindings_error::INVALID_ARGUMENT));
         CHECK(
@@ -840,11 +840,64 @@ TEST_SUITE("bindings/physics_bindings") {
         );
         const ecs::entity plain = fixture.base.create("plain");
         CHECK(api.physics_add_force(plain.to_u64(), &force, 0) == to_status(bindings_error::COMPONENT_MISSING));
+        // F451: switching from 2 kg to the collider's mass takes effect on the same push as the command.
         fixture.base.world.get<physics::rigid_body>(body)->mass = 0.0f;
+        REQUIRE(api.physics_get_linear_velocity(body.to_u64(), &read) == 0);
+        const f32 before = read.x;
         CHECK(
-          api.physics_add_force(body.to_u64(), &push, static_cast<uint8_t>(conjure_force_mode::VELOCITY_CHANGE))
-          == to_status(bindings_error::INVALID_ARGUMENT)
+          api.physics_add_force(body.to_u64(), &push, static_cast<uint8_t>(conjure_force_mode::VELOCITY_CHANGE)) == 0
         );
+        fixture.run_steps(1);
+        REQUIRE(api.physics_get_linear_velocity(body.to_u64(), &read) == 0);
+        CHECK(read.x == doctest::Approx(before + push.x).epsilon(0.01));
+    }
+
+    TEST_CASE("regression - F451 both mass-independent modes use the collider at the push") {
+        physics_fixture fixture = {};
+        conjure_native_api &api = fixture.base.api();
+        const ecs::entity body = fixture.spawn_box(math::vec3(0.0f));
+        auto &authored = CONJURE_REQUIRE_NOT_NULL(fixture.base.world.get<physics::rigid_body>(body));
+        authored.mass = 0.0f;
+        authored.gravityFactor = 0.0f;
+        authored.linearDamping = 0.0f;
+        const uint64_t id = body.to_u64();
+        const uint8_t change = static_cast<uint8_t>(conjure_force_mode::VELOCITY_CHANGE);
+        const uint8_t accelerate = static_cast<uint8_t>(conjure_force_mode::ACCELERATION);
+        const conjure_vec3 velocity = {2.0f, 0.0f, 0.0f};
+        const conjure_vec3 acceleration = {0.0f, 0.0f, 60.0f};
+        SUBCASE("in the frame that creates the body") {
+            CHECK(api.physics_add_force(id, &velocity, change) == 0);
+            CHECK(api.physics_add_force(id, &acceleration, accelerate) == 0);
+            fixture.run_steps(1);
+        }
+        SUBCASE("off centre after a resize in the same frame") {
+            fixture.run_steps(1);
+            auto &collider = CONJURE_REQUIRE_NOT_NULL(fixture.base.world.get<physics::box_collider>(body));
+            collider.halfExtents = math::vec3(1.0f);
+            const conjure_vec3 point = {0.0f, 0.5f, 0.0f};
+            CHECK(api.physics_add_force_at(id, &velocity, &point, change) == 0);
+            CHECK(api.physics_add_force_at(id, &acceleration, &point, accelerate) == 0);
+            fixture.run_steps(1);
+            conjure_vec3 angular = {};
+            REQUIRE(api.physics_get_angular_velocity(id, &angular) == 0);
+            CHECK(angular.x > 0.0f);
+            CHECK(angular.z < 0.0f);
+        }
+        SUBCASE("a dynamic body turns static before the push") {
+            fixture.run_steps(1);
+            CHECK(api.physics_add_force(id, &velocity, change) == 0);
+            CHECK(api.physics_add_force(id, &acceleration, accelerate) == 0);
+            auto &live = CONJURE_REQUIRE_NOT_NULL(fixture.base.world.get<physics::rigid_body>(body));
+            live.motionType = physics::motion_type::STATIC;
+            fixture.run_steps(1);
+            CHECK(fixture.base.physics->stats().droppedCommands == 2);
+            return;
+        }
+        conjure_vec3 linear = {};
+        REQUIRE(api.physics_get_linear_velocity(id, &linear) == 0);
+        CHECK(linear.x == doctest::Approx(velocity.x));
+        CHECK(linear.z == doctest::Approx(acceleration.z * STEP));
+        CHECK(fixture.base.physics->stats().droppedCommands == 0);
     }
 
     TEST_CASE("regression - code sweep F591 teleport and move_kinematic refuse a zero rotation before queuing") {

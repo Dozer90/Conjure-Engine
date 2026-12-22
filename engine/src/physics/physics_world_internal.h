@@ -72,6 +72,7 @@ namespace conjure::physics {
 
         kind type = kind::ADD_FORCE;
         bool kept = false;                        // already carried over one step for a pending entity
+        bool scaleByMass = false;                 // vectorA is acceleration or velocity change until the push
         ecs::entity target = {};
         math::vec3 vectorA = math::vec3(0.0f);    // force / impulse / velocity / position
         math::vec3 vectorB = math::vec3(0.0f);    // application point
@@ -126,16 +127,16 @@ namespace conjure::physics {
     /// <summary>
     /// The public function a command came from ("add_force"), for the message of a refusal.
     /// </summary>
-    [[nodiscard]] constexpr std::string_view command_name(body_command::kind type) noexcept {
-        switch (type) {
+    [[nodiscard]] constexpr std::string_view command_name(const body_command &command) noexcept {
+        switch (command.type) {
             case body_command::kind::ADD_FORCE:
-                return "add_force";
+                return command.scaleByMass ? "add_acceleration" : "add_force";
             case body_command::kind::ADD_FORCE_AT:
-                return "add_force_at";
+                return command.scaleByMass ? "add_acceleration" : "add_force_at";
             case body_command::kind::ADD_IMPULSE:
-                return "add_impulse";
+                return command.scaleByMass ? "add_velocity_change" : "add_impulse";
             case body_command::kind::ADD_IMPULSE_AT:
-                return "add_impulse_at";
+                return command.scaleByMass ? "add_velocity_change" : "add_impulse_at";
             case body_command::kind::ADD_TORQUE:
                 return "add_torque";
             case body_command::kind::ADD_ANGULAR_IMPULSE:

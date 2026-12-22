@@ -15,6 +15,9 @@
 #include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Body/BodyLockInterface.h>
+#include <Jolt/Physics/Body/MassProperties.h>
+#include <Jolt/Physics/Body/MotionProperties.h>
+#include <Jolt/Physics/Collision/Shape/Shape.h>
 #include <Jolt/Physics/EActivation.h>
 
 #include <algorithm>
@@ -25,6 +28,32 @@
 namespace conjure::physics {
 
 namespace {
+
+    /// <summary>
+    /// The owner has finished creating and reshaping bodies and the step has not started, so the push can
+    /// read the dynamic body without a lock. The point of application stays in world coordinates.
+    /// </summary>
+    [[nodiscard]] bool scale_body_command(
+      const JPH::BodyLockInterfaceNoLock &bodies,
+      const body_record &row,
+      math::vec3 &value
+    ) noexcept {
+        f32 mass = row.mirror.mass;
+        if (mass == 0.0f) {
+            const JPH::Body *body = bodies.TryGetBody(row.bodyId);
+            if (body == nullptr || !body->IsDynamic()) {
+                return false;
+            }
+            // With all translations locked Jolt's inverse mass is zero, but a force off centre can still spin it.
+            const f32 inverseMass = body->GetMotionProperties()->GetInverseMass();
+            mass = inverseMass == 0.0f ? body->GetShape()->GetMassProperties().mMass : 1.0f / inverseMass;
+        }
+        if (!(mass > 0.0f) || !std::isfinite(mass)) {
+            return false;
+        }
+        value *= mass;
+        return is_finite(value);
+    }
 
     [[nodiscard]] bool velocities_differ(const rigid_body &a, const rigid_body &b) noexcept {
         return a.linearVelocity != b.linearVelocity || a.angularVelocity != b.angularVelocity;
@@ -660,7 +689,7 @@ void physics_world::state::apply_commands(f32 fixedDeltaTime) {
     JPH::BodyInterface &bodies = physicsSystem->GetBodyInterface();
     commandsScratch.clear();
     const math::vec3 gravityBefore = gravity;
-    for (const body_command &command : commands) {
+    for (body_command &command : commands) {
         if (command.type == body_command::kind::SET_GRAVITY) {
             gravity = command.vectorA;
             physicsSystem->SetGravity(jolt::to_jolt(gravity));
@@ -686,6 +715,11 @@ void physics_world::state::apply_commands(f32 fixedDeltaTime) {
         }
         if (row->kind == record_kind::CHARACTER) {
             apply_character_command(*row, command);
+            continue;
+        }
+        if (command.scaleByMass
+          && !scale_body_command(physicsSystem->GetBodyLockInterfaceNoLock(), *row, command.vectorA)) {
+            ++stats.droppedCommands;
             continue;
         }
         const JPH::BodyID id = row->bodyId;

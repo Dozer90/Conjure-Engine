@@ -66,7 +66,7 @@ public readonly struct Rigidbody
     <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> force,
     <a href="ForceMode.html">ForceMode</a> mode = ForceMode.Force)</code></pre></div>
 
-<p>Applies a force (or an impulse, velocity change or acceleration) at the centre of mass; takes effect in the next fixed step. Dynamic bodies only (<code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code> otherwise).</p>
+<p>Applies a force, impulse, velocity change or acceleration at the centre of mass in the next fixed step. All four modes work when the collider supplies the mass, even on the frame you create the body. Dynamic bodies only (<code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code> otherwise).</p>
 
 #### `AddForceAtPosition` {#function-addforceatposition}
 
@@ -75,7 +75,7 @@ public readonly struct Rigidbody
     <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> worldPoint,
     <a href="ForceMode.html">ForceMode</a> mode = ForceMode.Force)</code></pre></div>
 
-<p>Applies a force at a world point, which also produces torque. Dynamic bodies only (<code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code> otherwise).</p>
+<p>Applies a force at a world point, which can also produce torque. All four modes work when the collider supplies the mass. Dynamic bodies only (<code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code> otherwise).</p>
 
 #### `AddTorque` {#function-addtorque}
 

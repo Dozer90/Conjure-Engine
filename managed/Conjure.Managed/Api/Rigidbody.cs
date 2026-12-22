@@ -80,8 +80,9 @@ public readonly struct Rigidbody
     }
 
     /// <summary>
-    /// Applies a force (or an impulse, velocity change or acceleration) at the centre of mass; takes
-    /// effect in the next fixed step. Dynamic bodies only (ArgumentException otherwise).
+    /// Applies a force, impulse, velocity change or acceleration at the centre of mass in the next fixed
+    /// step. All four modes work when the collider supplies the mass, even on the frame you create the body.
+    /// Dynamic bodies only (ArgumentException otherwise).
     /// </summary>
     public unsafe void AddForce(Vector3 force, ForceMode mode = ForceMode.Force)
     {
@@ -95,8 +96,8 @@ public readonly struct Rigidbody
     }
 
     /// <summary>
-    /// Applies a force at a world point, which also produces torque. Dynamic bodies only (ArgumentException
-    /// otherwise).
+    /// Applies a force at a world point, which can also produce torque. All four modes work when the
+    /// collider supplies the mass. Dynamic bodies only (ArgumentException otherwise).
     /// </summary>
     public unsafe void AddForceAtPosition(Vector3 force, Vector3 worldPoint, ForceMode mode = ForceMode.Force)
     {
@@ -224,10 +225,11 @@ public readonly struct Rigidbody
 
 // Mirrors conjure_force_mode.
 /// <summary>
-/// How Rigidbody.AddForce, AddForceAtPosition and AddTorque apply their vector: Force
-/// and Acceleration act over the next fixed step, Impulse and VelocityChange at once. The effect of Force and
-/// Impulse depends on the body's mass; Acceleration and VelocityChange ignore it and need an explicit
-/// rigid_body mass. AddTorque takes Force and Impulse only.
+/// How Rigidbody.AddForce and AddForceAtPosition apply their vector. Force and Acceleration act over the
+/// next fixed step. Impulse and VelocityChange apply at its start. Force and Impulse depend on the body's
+/// mass. Acceleration and VelocityChange specify the change in motion directly. They use the mass set
+/// at the call or, if RigidBodyData.Mass is zero, the mass of the collider at the next physics step.
+/// AddTorque takes Force and Impulse only.
 /// </summary>
 public enum ForceMode : byte
 {

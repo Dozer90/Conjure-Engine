@@ -63,6 +63,15 @@ class CONJURE_API physics_world
 
 <p>The dynamic and kinematic bodies that are awake, the inner bodies of characters among them. Static bodies never count, although every static trigger costs the step what an awake body costs: Jolt keeps it active so that it sees sleeping bodies (<code>contact_events.h</code>).</p>
 
+#### `add_acceleration` {#function-add-acceleration}
+
+<div class="function-declaration" id="function-add-acceleration-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; add_acceleration(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> target,
+    <span class="k">const</span> <a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a> &amp;acceleration,
+    std::optional&lt;<a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a>&gt; point = {});</code></pre></div>
+
+<p>Accelerate a <code>DYNAMIC</code> body for one fixed step (m/s^2), at its centre of mass or a world point. The push converts to force using the mass after creation or a collider edit. If the result is non-finite the command is dropped and counted in <code>physics_stats::droppedCommands</code>.</p>
+
 #### `add_angular_impulse` {#function-add-angular-impulse}
 
 <div class="function-declaration" id="function-add-angular-impulse-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; add_angular_impulse(
@@ -112,6 +121,15 @@ class CONJURE_API physics_world
     <span class="k">const</span> <a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a> &amp;torque);</code></pre></div>
 
 <p>A torque for the next fixed step. <code>DYNAMIC</code> bodies only, as <code>add_force</code>.</p>
+
+#### `add_velocity_change` {#function-add-velocity-change}
+
+<div class="function-declaration" id="function-add-velocity-change-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; add_velocity_change(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> target,
+    <span class="k">const</span> <a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a> &amp;velocityChange,
+    std::optional&lt;<a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a>&gt; point = {});</code></pre></div>
+
+<p>Change a <code>DYNAMIC</code> body&#x27;s velocity (m/s) at its centre of mass or a world point. The push converts to an impulse using the same mass and overflow rules as <code>add_acceleration</code>.</p>
 
 #### `attach` {#function-attach}
 

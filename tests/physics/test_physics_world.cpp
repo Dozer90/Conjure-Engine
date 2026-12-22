@@ -37,6 +37,8 @@ namespace {
         ADD_FORCE_AT,
         ADD_IMPULSE,
         ADD_IMPULSE_AT,
+        ADD_ACCELERATION,
+        ADD_VELOCITY_CHANGE,
         ADD_TORQUE,
         ADD_ANGULAR_IMPULSE,
         SET_LINEAR_VELOCITY,
@@ -56,6 +58,8 @@ namespace {
         "add_force_at",
         "add_impulse",
         "add_impulse_at",
+        "add_acceleration",
+        "add_velocity_change",
         "add_torque",
         "add_angular_impulse",
         "set_linear_velocity",
@@ -72,7 +76,8 @@ namespace {
     }
 
     constexpr u32 FORCES = bit_of(command::ADD_FORCE) | bit_of(command::ADD_FORCE_AT) | bit_of(command::ADD_IMPULSE)
-      | bit_of(command::ADD_IMPULSE_AT) | bit_of(command::ADD_TORQUE) | bit_of(command::ADD_ANGULAR_IMPULSE);
+      | bit_of(command::ADD_IMPULSE_AT) | bit_of(command::ADD_ACCELERATION) | bit_of(command::ADD_VELOCITY_CHANGE)
+      | bit_of(command::ADD_TORQUE) | bit_of(command::ADD_ANGULAR_IMPULSE);
     constexpr u32 VELOCITIES = bit_of(command::SET_LINEAR_VELOCITY) | bit_of(command::SET_ANGULAR_VELOCITY);
     // teleport moves every kind; wake and sleep succeed on every kind (no-ops where nothing sleeps).
     constexpr u32 EVERY_KIND = bit_of(command::TELEPORT) | bit_of(command::WAKE) | bit_of(command::SLEEP);
@@ -94,6 +99,10 @@ namespace {
                 return physics.add_impulse(target, value);
             case command::ADD_IMPULSE_AT:
                 return physics.add_impulse_at(target, value, pose.position);
+            case command::ADD_ACCELERATION:
+                return physics.add_acceleration(target, value, pose.position);
+            case command::ADD_VELOCITY_CHANGE:
+                return physics.add_velocity_change(target, value);
             case command::ADD_TORQUE:
                 return physics.add_torque(target, value);
             case command::ADD_ANGULAR_IMPULSE:
@@ -134,6 +143,12 @@ namespace {
                 CONJURE_CHECK_ERROR(outcome, physics::physics_error::NOT_A_CHARACTER);
             } else {
                 CONJURE_CHECK_ERROR(outcome, physics::physics_error::WRONG_BODY_KIND);
+                if (!outcome.has_value()) {
+                    const auto &message = outcome.get_error().message();
+                    CHECK_MESSAGE(
+                      message.starts_with(COMMAND_NAMES[index]), COMMAND_NAMES[index] << " got " << message
+                    );
+                }
             }
         }
     }
@@ -543,6 +558,62 @@ TEST_SUITE("physics/physics_world") {
         REQUIRE(body != nullptr);
         CHECK(body->linearVelocity.x == doctest::Approx(5.0f).epsilon(0.01));
         CHECK(fixture.physics.stats().droppedCommands == 0);
+    }
+
+    TEST_CASE("regression - code sweep F451 acceleration and velocity change use the mass at the push") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        const ecs::entity box = fixture.create_at(math::vec3(0.0f));
+        const physics::rigid_body body = {
+            .mass = 0.0f, .linearDamping = 0.0f, .angularDamping = 0.0f, .gravityFactor = 0.0f
+        };
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(box, body));
+
+        SUBCASE("an acceleration survives a push without a collider") {
+            CONJURE_CHECK_OK(fixture.physics.add_acceleration(box, math::vec3(60.0f, 0.0f, 0.0f)));
+            fixture.run_step();
+            CHECK_FALSE(fixture.physics.has_body(box));
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(box));
+            fixture.run_step();
+            const auto &pulled = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::rigid_body>(box));
+            CHECK(pulled.linearVelocity.x == doctest::Approx(1.0f));
+            CHECK(fixture.physics.stats().droppedCommands == 0);
+        }
+        SUBCASE("a collider doubled in width after queuing doubles the impulse needed") {
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(box));
+            fixture.run_step();
+            CONJURE_CHECK_OK(fixture.physics.add_velocity_change(box, math::vec3(2.0f, 0.0f, 0.0f)));
+            CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::box_collider>(box)).halfExtents.x = 1.0f;
+            fixture.run_step();
+            const auto &pulled = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::rigid_body>(box));
+            CHECK(pulled.linearVelocity.x == doctest::Approx(2.0f));
+            CHECK(fixture.physics.stats().droppedCommands == 0);
+        }
+        SUBCASE("locking every translation still lets an off-centre impulse spin the box") {
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(box));
+            using flags = physics::rigid_body_flags;
+            CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::rigid_body>(box)).flags =
+              flags::LOCK_TRANSLATION_X | flags::LOCK_TRANSLATION_Y | flags::LOCK_TRANSLATION_Z;
+            const math::vec3 point = math::vec3(0.5f, 0.0f, 0.0f);
+            CONJURE_CHECK_OK(fixture.physics.add_velocity_change(box, math::vec3(0.0f, 1.0f, 0.0f), point));
+            fixture.run_step();
+            const auto &pulled = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::rigid_body>(box));
+            CHECK(pulled.linearVelocity == math::vec3(0.0f));
+            // For a unit cube I = m / 6, so the angular impulse at 0.5 m gives 3 rad/s.
+            CHECK(pulled.angularVelocity.z == doctest::Approx(3.0f));
+            CHECK(fixture.physics.stats().droppedCommands == 0);
+        }
+        SUBCASE("a finite acceleration that overflows when scaled is dropped once") {
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(box));
+            const math::vec3 large = math::vec3(std::numeric_limits<f32>::max(), 0.0f, 0.0f);
+            CONJURE_CHECK_OK(fixture.physics.add_acceleration(box, large));
+            CONJURE_CHECK_OK(fixture.physics.add_velocity_change(box, math::vec3(1.0f, 0.0f, 0.0f)));
+            fixture.run_step();
+            const auto &pulled = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::rigid_body>(box));
+            CHECK(pulled.linearVelocity.x == doctest::Approx(1.0f));
+            CHECK(fixture.physics.stats().droppedCommands == 1);
+        }
+        CONJURE_CHECK_OK(fixture.physics.validate());
     }
 
     TEST_CASE("physics_world - a command the kind of body cannot take is WRONG_BODY_KIND at the call") {

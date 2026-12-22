@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <format>
+#include <optional>
 #include <utility>
 
 namespace conjure::physics {
@@ -350,7 +351,7 @@ core::result<void> physics_world::state::check_command_target(const body_command
     return core::make_error(
       physics_error::WRONG_BODY_KIND,
       "{} does not apply to entity {}, which is {}",
-      command_name(command.type),
+      command_name(command),
       command.target,
       command_target_name(kind)
     );
@@ -583,6 +584,34 @@ core::result<void> physics_world::add_impulse_at(
     command.vectorA = impulse;
     command.vectorB = point;
     return mState->queue(command);
+}
+
+core::result<void> physics_world::add_acceleration(
+  ecs::entity target,
+  const math::vec3 &acceleration,
+  std::optional<math::vec3> point
+) {
+    return mState->queue({
+        .type = point.has_value() ? body_command::kind::ADD_FORCE_AT : body_command::kind::ADD_FORCE,
+        .scaleByMass = true,
+        .target = target,
+        .vectorA = acceleration,
+        .vectorB = point.value_or(math::vec3(0.0f))
+    });
+}
+
+core::result<void> physics_world::add_velocity_change(
+  ecs::entity target,
+  const math::vec3 &velocityChange,
+  std::optional<math::vec3> point
+) {
+    return mState->queue({
+        .type = point.has_value() ? body_command::kind::ADD_IMPULSE_AT : body_command::kind::ADD_IMPULSE,
+        .scaleByMass = true,
+        .target = target,
+        .vectorA = velocityChange,
+        .vectorB = point.value_or(math::vec3(0.0f))
+    });
 }
 
 core::result<void> physics_world::add_torque(ecs::entity target, const math::vec3 &torque) {

@@ -223,6 +223,27 @@ namespace conjure::physics {
             );
 
             /// <summary>
+            /// Accelerate a DYNAMIC body for one fixed step (m/s^2), at its centre of mass or a world point.
+            /// The push converts to force using the mass after creation or a collider edit. If the result is
+            /// non-finite the command is dropped and counted in physics_stats::droppedCommands.
+            /// </summary>
+            [[nodiscard]] core::result<void> add_acceleration(
+              ecs::entity target,
+              const math::vec3 &acceleration,
+              std::optional<math::vec3> point = {}
+            );
+
+            /// <summary>
+            /// Change a DYNAMIC body's velocity (m/s) at its centre of mass or a world point. The push
+            /// converts to an impulse using the same mass and overflow rules as add_acceleration.
+            /// </summary>
+            [[nodiscard]] core::result<void> add_velocity_change(
+              ecs::entity target,
+              const math::vec3 &velocityChange,
+              std::optional<math::vec3> point = {}
+            );
+
+            /// <summary>
             /// A torque for the next fixed step. DYNAMIC bodies only, as add_force.
             /// </summary>
             [[nodiscard]] core::result<void> add_torque(ecs::entity target, const math::vec3 &torque);
