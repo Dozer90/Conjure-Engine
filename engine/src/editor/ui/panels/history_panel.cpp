@@ -64,7 +64,11 @@ namespace conjure::editor::ui {
         if (stack.frozen() || cursor == 0) {
             return false;
         }
-        support::fire_command(context, "history.undo", core::json::object({{"count", static_cast<u64>(cursor)}}));
+        support::fire_command(
+          context,
+          "history.undo",
+          core::json::object({{"count", static_cast<u64>(cursor)}, {"countSkipped", true}})
+        );
         return true;
     }
 
@@ -84,7 +88,7 @@ namespace conjure::editor::ui {
         support::fire_command(
           context,
           undo ? "history.undo" : "history.redo",
-          core::json::object({{"count", static_cast<u64>(count)}})
+          core::json::object({{"count", static_cast<u64>(count)}, {"countSkipped", true}})
         );
         return true;
     }

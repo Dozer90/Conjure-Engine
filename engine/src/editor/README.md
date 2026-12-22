@@ -119,15 +119,19 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    An in-place `asset.import` or `asset.reimport` that assigns or switches an importer, or an in-place
    `asset.import` that changes its settings, records only the before and after `.meta` bytes. Restoring
    an unassigned importer returns the record to `NO_IMPORTER` without a cook. Restoring keeps the exact saved
-   bytes unless a later export added sub-asset ids. In that case the restore includes those ids so references
-   in saved scenes and prefabs keep resolving. Registering a file or importing again with unchanged
+   bytes unless a later export or external edit added or changed sub-asset ids. Current ids take precedence
+   by sub-path so references in saved scenes and prefabs keep resolving. A saved-only path returns only
+   if its id is unused in the current sidecar. The saved importer and settings
+   overwrite external edits to those fields. Registering a file or importing again with unchanged
    metadata records no undo entry. Reimporting a sub-asset cooks its primary, reports any failure of that
    source and refuses an importer switch because the two share a sidecar.
    A metadata-only `asset.restore` never writes the source. On failure it reports `unchanged` if no write
    took place or rollback restored the settings. When this is the first command of a step, undo or redo
-   leaves the scene clean and the entry available. A second consecutive failure skips the entry and continues
-   without counting it. Any intervening history change resets the retry. A partially executed step is discarded.
-   If earlier steps succeeded in the same call, error details include their `applied` count and `labels`.
+   leaves the scene clean and reports `blockedLabel` and `willSkip`. A second consecutive failure skips
+   the whole entry, including any grouped changes, and warns in the Console. Any intervening history change
+   resets the retry. A partially executed step is discarded. Results and partial errors report the `applied`
+   count, its `labels` and the `skipped` labels. Only the History panel sets `countSkipped` by default,
+   so jumping to a row stops at the selected edit even when a skipped entry disappears.
    After a successful cook, `asset.import`, `asset.restore` and `asset.reimport` refresh the primary asset and
    changed sub-assets. They retry failed loads, including children whose cooked bytes are unchanged. Switching
    importers can change the type in the same slot, so references expecting the old type then read null.

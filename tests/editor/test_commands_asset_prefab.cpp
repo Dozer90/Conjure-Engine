@@ -33,6 +33,10 @@
 #include "conjure/scene/register.h"
 #include "editor/core/commands/command_support.h"
 
+#if CONJURE_PLATFORM_WINDOWS
+    #include <share.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -83,6 +87,43 @@ namespace {
         REQUIRE(output.is_open());
         output << text;
     }
+
+    // Deny reads of one scratch source without removing it or blocking writes to its sidecar.
+    class source_read_blocker {
+        private:
+#if CONJURE_PLATFORM_WINDOWS
+            std::ifstream mReader = {};
+#else
+            std::filesystem::path mFile = {};
+            std::filesystem::perms mMode = std::filesystem::perms::unknown;
+#endif
+
+        public:
+            explicit source_read_blocker(const std::filesystem::path &file) {
+#if CONJURE_PLATFORM_WINDOWS
+                // Windows permissions() toggles only the read-only attribute. Deny shared reads instead.
+                mReader.open(file.c_str(), std::ios::binary, _SH_DENYRD);
+                REQUIRE(mReader.is_open());
+#else
+                mFile = file;
+                std::error_code error = {};
+                mMode = std::filesystem::status(file, error).permissions();
+                REQUIRE_FALSE(error);
+                std::filesystem::permissions(file, std::filesystem::perms::none, error);
+                REQUIRE_FALSE(error);
+#endif
+            }
+
+            ~source_read_blocker() {
+#if !CONJURE_PLATFORM_WINDOWS
+                std::error_code ignored = {};
+                std::filesystem::permissions(mFile, mMode, ignored);
+#endif
+            }
+
+            source_read_blocker(const source_read_blocker &) = delete;
+            source_read_blocker &operator=(const source_read_blocker &) = delete;
+    };
 
     std::filesystem::path import_triangle_with_settings(editor_test::headless_editor &editor, std::string_view path) {
         write_file(editor.project_directory() / "assets" / path, TRIANGLE_GLTF);
@@ -959,6 +1000,106 @@ TEST_SUITE("editor/commands_asset_prefab") {
         check_settings_round_trip(editor, meta, before);
     }
 
+    TEST_CASE("regression - #341 a checked-out mesh id never returns under a second path") {
+        editor_test::headless_editor editor = {};
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        constexpr std::string_view PATH = "models/moved.gltf";
+        const auto file = editor.project_directory() / "assets" / PATH;
+        const auto meta = editor.project_directory() / "assets/models/moved.gltf.meta";
+        auto source = core::json::document::parse(TRIANGLE_GLTF);
+        CONJURE_REQUIRE_OK(source);
+        const auto triangle = core::json::document::from_value(source.value().root()["meshes"][0]);
+        source.value().set("meshes", core::json::array({triangle, triangle, triangle}));
+        write_file(file, source.value().to_string());
+        (void) editor.ok("asset.import", core::json::object({{"source", PATH}}));
+        const auto moved = database.find_by_path("assets://models/moved.gltf#mesh/1");
+        const auto spare = database.find_by_path("assets://models/moved.gltf#mesh/2");
+        REQUIRE(moved.has_value());
+        REQUIRE(spare.has_value());
+        const auto rendererValue = core::json::object({{"mesh", moved->to_string()}});
+        const auto components = core::json::object({{"conjure.renderer.mesh_renderer", rendererValue}});
+        (void) editor.ok("entity.create", core::json::object({{"name", "Tracked"}, {"components", components}}));
+        (void) editor.ok("scene.save");
+        (void) editor.ok("history.clear");
+        const auto options = core::json::object({{"scale", 2.0}});
+        (void) editor.ok("asset.import", core::json::object({{"source", PATH}, {"options", options}}));
+
+        // A checkout moved the second mesh into the first slot and removed the other two.
+        auto checkout = assets::parse_asset_meta(editor_test::read_text_file(meta));
+        CONJURE_REQUIRE_OK(checkout);
+        checkout.value().subAssets = {{"mesh/0", *moved}};
+        write_file(file, TRIANGLE_GLTF);
+        write_file(meta, assets::serialize_asset_meta(checkout.value()));
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", PATH}}));
+        REQUIRE(database.find_by_path("assets://models/moved.gltf#mesh/0") == *moved);
+        REQUIRE(editor.context().undo().size() == 1);
+
+        const auto step = [&](std::string_view command) {
+            REQUIRE(editor.ok(command).root()["applied"].as_u64() == 1);
+            const auto current = assets::parse_asset_meta(editor_test::read_text_file(meta));
+            CONJURE_REQUIRE_OK(current);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(current.value().find_sub_asset("mesh/0")).id == *moved);
+            CHECK(current.value().find_sub_asset("mesh/1") == nullptr);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(current.value().find_sub_asset("mesh/2")).id == *spare);
+            const auto tracked = editor.ok("entity.get", core::json::object({{"entity", "Tracked"}}));
+            const auto mesh = tracked.root()["components"]["conjure.renderer.mesh_renderer"]["mesh"];
+            const auto referenced = core::uuid::parse(mesh.as_string());
+            REQUIRE(referenced == moved);
+            CHECK(database.find_by_path("assets://models/moved.gltf#mesh/0") == referenced);
+            assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+            const auto held = manager.load(*referenced);
+            manager.flush();
+            CHECK(CONJURE_REQUIRE_NOT_NULL(held.get<renderer::mesh_asset>()).triangle_count() == 1);
+            return current.value().subAssets;
+        };
+        const auto undone = step("history.undo");
+        const auto redone = step("history.redo");
+        CHECK(undone == redone);
+    }
+
+    TEST_CASE("regression - #341 importer history keeps a checked-out mesh uuid and restores the saved settings") {
+        editor_test::headless_editor editor = {};
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        constexpr std::string_view PATH = "models/checkout.gltf";
+        constexpr std::string_view MESH = "assets://models/checkout.gltf#mesh/0";
+        const auto meta = editor.project_directory() / "assets/models/checkout.gltf.meta";
+        write_file(editor.project_directory() / "assets" / PATH, TRIANGLE_GLTF);
+        const auto importAtScale = [&](f64 scale) {
+            const auto options = core::json::object({{"scale", scale}, {"generateTangents", true}});
+            (void) editor.ok("asset.import", core::json::object({{"source", PATH}, {"options", options}}));
+        };
+        importAtScale(1.5);
+        importAtScale(2.0);
+
+        // A checkout replaced both the settings and the uuid of a mesh present in both snapshots.
+        auto outside = assets::parse_asset_meta(editor_test::read_text_file(meta));
+        CONJURE_REQUIRE_OK(outside);
+        const auto live = core::uuid::generate();
+        for (auto &entry : outside.value().subAssets) {
+            if (entry.subPath == "mesh/0") {
+                entry.id = live;
+            }
+        }
+        outside.value().settings.set("scale", 7.0);
+        outside.value().settings.set("generateTangents", false);
+        write_file(meta, assets::serialize_asset_meta(outside.value()));
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", PATH}}));
+        REQUIRE(database.find_by_path(MESH) == live);
+        REQUIRE(editor.context().undo().size() == 1);
+
+        const auto checkStep = [&](std::string_view command, f64 scale) {
+            REQUIRE(editor.ok(command).root()["applied"].as_u64() == 1);
+            CHECK(database.find_by_path(MESH) == live);
+            const auto current = assets::parse_asset_meta(editor_test::read_text_file(meta));
+            CONJURE_REQUIRE_OK(current);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(current.value().find_sub_asset("mesh/0")).id == live);
+            CHECK(current.value().settings.root()["scale"].as_f64() == doctest::Approx(scale));
+            CHECK(current.value().settings.root()["generateTangents"].as_bool());
+        };
+        checkStep("history.undo", 1.5);
+        checkStep("history.redo", 2.0);
+    }
+
     TEST_CASE("regression - #341 undo and redo keep a saved scene's reference to a mesh added after an options edit") {
         editor_test::headless_editor editor = {};
         const assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
@@ -1169,6 +1310,90 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK_FALSE(editor.context().scene_dirty());
     }
 
+    TEST_CASE("regression - #341 adjacent blocked steps name each retry and skip in both directions") {
+        const auto exercise = [](bool undo, bool countSkipped) {
+            editor_test::headless_editor editor = {};
+            constexpr std::string_view FIRST = "models/first.gltf";
+            constexpr std::string_view SECOND = "models/second.gltf";
+            (void) import_triangle_with_settings(editor, FIRST);
+            (void) import_triangle_with_settings(editor, SECOND);
+            for (const std::string_view path : {FIRST, SECOND}) {
+                (void) editor.ok("asset.reimport", core::json::object({
+                  {"asset", path}, {"importer", "conjure.renderer.gltf"},
+                }));
+            }
+            const undo_stack &history = editor.context().undo();
+            REQUIRE(history.size() == 2);
+            const std::string first = history.entries()[undo ? 1u : 0u]->label;
+            const std::string second = history.entries()[undo ? 0u : 1u]->label;
+            REQUIRE(first != second);
+            if (!undo) {
+                const auto reset = editor.ok("history.undo", core::json::object({{"count", 2}}));
+                REQUIRE(reset.root()["applied"].as_u64() == 2);
+            }
+            const std::string_view command = undo ? "history.undo" : "history.redo";
+            std::error_code error = {};
+            const auto assets = editor.project_directory() / "assets";
+            REQUIRE(std::filesystem::remove(assets / FIRST, error));
+            REQUIRE(std::filesystem::remove(assets / SECOND, error));
+            const u64 revision = editor.context().revision();
+            editor.clear_events();
+
+            const auto blocked = editor.send(command);
+            REQUIRE_FALSE(blocked.ok);
+            CHECK(blocked.errorCode == protocol_error_code::PATH_NOT_FOUND);
+            CHECK(blocked.errorDetails.root()["willSkip"].as_bool());
+            CHECK(blocked.errorDetails.root()["blockedLabel"].as_string() == first);
+            CHECK(history.size() == 2);
+
+            const auto next = countSkipped
+              ? editor.send(command, core::json::object({{"countSkipped", true}}))
+              : editor.send(command);
+            if (countSkipped) {
+                REQUIRE(next.ok);
+                CHECK(next.result.root()["applied"].as_u64(1) == 0);
+                CHECK(next.result.root()["labels"].size() == 0);
+                CHECK(next.result.root()["skipped"].size() == 1);
+                CHECK(next.result.root()["skipped"][0].as_string() == first);
+            } else {
+                REQUIRE_FALSE(next.ok);
+                CHECK(next.errorCode == protocol_error_code::PATH_NOT_FOUND);
+                CHECK(next.errorDetails.root()["skipped"].size() == 1);
+                CHECK(next.errorDetails.root()["skipped"][0].as_string() == first);
+                CHECK(next.errorDetails.root()["willSkip"].as_bool());
+                CHECK(next.errorDetails.root()["blockedLabel"].as_string() == second);
+            }
+            CHECK(editor.log().contains(core::log_level::WARN, first));
+            CHECK(history.size() == 1);
+            if (countSkipped) {
+                const auto again = editor.send(command);
+                REQUIRE_FALSE(again.ok);
+                CHECK(again.errorDetails.root()["blockedLabel"].as_string() == second);
+            }
+            const auto last = editor.ok(command);
+            CHECK(last.root()["applied"].as_u64(1) == 0);
+            CHECK(last.root()["skipped"].size() == 1);
+            CHECK(last.root()["skipped"][0].as_string() == second);
+            CHECK(editor.log().contains(core::log_level::WARN, second));
+            CHECK(history.size() == 0);
+            CHECK(editor.context().revision() == revision);
+            CHECK_FALSE(editor.context().scene_dirty());
+            CHECK_FALSE(editor.saw_event("scene.changed"));
+        };
+        SUBCASE("undo continues to the second blocked step") {
+            exercise(true, false);
+        }
+        SUBCASE("redo continues to the second blocked step") {
+            exercise(false, false);
+        }
+        SUBCASE("undo one row ends after the skip") {
+            exercise(true, true);
+        }
+        SUBCASE("redo one row ends after the skip") {
+            exercise(false, true);
+        }
+    }
+
     TEST_CASE("regression - #341 a failed importer restore reports completed steps and leaves history usable") {
         enum class restore_failure {
             FIRST_COMMAND,
@@ -1314,6 +1539,47 @@ TEST_SUITE("editor/commands_asset_prefab") {
         write_file(file, TRIANGLE_GLTF);
         CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
         CHECK(history.cursor() == 0);
+        CHECK_FALSE(editor.context().scene_dirty());
+    }
+
+    TEST_CASE("regression - #341 a present but unreadable source leaves importer undo clean and retryable") {
+        editor_test::headless_editor editor = {};
+        constexpr std::string_view PATH = "models/unreadable.gltf";
+        const auto file = editor.project_directory() / "assets" / PATH;
+        const auto meta = import_triangle_with_settings(editor, PATH);
+        const auto original = editor_test::read_text_file(meta);
+        const auto options = core::json::object({{"weld_distance", 0.02}});
+        (void) editor.ok("asset.import", core::json::object({{"source", PATH}, {"options", options}}));
+        const auto before = editor_test::read_text_file(meta);
+        REQUIRE(before != original);
+        const undo_stack &history = editor.context().undo();
+        const u64 revision = editor.context().revision();
+        editor.clear_events();
+        {
+            const source_read_blocker blocker(file);
+            const bool readable = std::ifstream(file, std::ios::binary).is_open();
+            if constexpr (CONJURE_PLATFORM_WINDOWS == 0) {
+                if (readable) {
+                    MESSAGE("This account can read files without read permission. The unreadable case did not run.");
+                    return;
+                }
+            }
+            REQUIRE_FALSE(readable);
+            REQUIRE(std::filesystem::is_regular_file(file));
+            const auto reply = editor.send("history.undo");
+            CHECK_FALSE(reply.ok);
+            CHECK(reply.errorCode == protocol_error_code::IO_ERROR);
+            CHECK(reply.errorMessage.find(PATH) != std::string::npos);
+            CHECK(editor_test::read_text_file(meta) == before);
+            CHECK_FALSE(editor.context().scene_dirty());
+            CHECK_FALSE(editor.saw_event("scene.changed"));
+            CHECK(editor.context().revision() == revision);
+            REQUIRE(history.cursor() == 1);
+        }
+        CHECK(editor_test::read_text_file(file) == TRIANGLE_GLTF);
+        CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        CHECK(history.cursor() == 0);
+        CHECK(editor_test::read_text_file(meta) == original);
         CHECK_FALSE(editor.context().scene_dirty());
     }
 

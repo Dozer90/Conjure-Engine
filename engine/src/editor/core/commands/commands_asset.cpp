@@ -24,7 +24,6 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
-#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -32,6 +31,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -1235,8 +1235,8 @@ namespace conjure::editor::support {
         }
 
         /// <summary>
-        /// Import settings can go back in time, but sub-asset ids are append-only. Both tables come from
-        /// parse_asset_meta, sorted by sub path. Keep the original bytes whenever the snapshot is complete.
+        /// Keep the current id for every live sub-path, including replacements from an external edit.
+        /// Both tables come from parse_asset_meta, sorted by sub-path. Keep the original bytes if possible.
         /// </summary>
         [[nodiscard]] bool keep_sub_assets(assets::asset_meta &snapshot, const assets::asset_meta &current) {
             const auto byPath = [](const assets::sub_asset_entry &a, const assets::sub_asset_entry &b) {
@@ -1244,12 +1244,26 @@ namespace conjure::editor::support {
             };
             const auto &saved = snapshot.subAssets;
             const auto &live = current.subAssets;
-            if (std::includes(saved.begin(), saved.end(), live.begin(), live.end(), byPath)) {
+            if (live.empty() || live == saved) {
                 return false;
             }
-            std::vector<assets::sub_asset_entry> merged = {};
-            merged.reserve(live.size());
-            std::set_union(saved.begin(), saved.end(), live.begin(), live.end(), std::back_inserter(merged), byPath);
+            std::unordered_set<assets::asset_id> liveIds = {};
+            liveIds.reserve(live.size());
+            for (const auto &entry : live) {
+                liveIds.insert(entry.id);
+            }
+            // A checkout can move a mesh to another slot. Restoring its old path as well would
+            // make two meshes write to the same cooked asset on the next export.
+            auto merged = live;
+            for (const auto &entry : saved) {
+                if (!liveIds.contains(entry.id) && !std::binary_search(live.begin(), live.end(), entry, byPath)) {
+                    merged.push_back(entry);
+                }
+            }
+            std::sort(merged.begin(), merged.end(), byPath);
+            if (merged == saved) {
+                return false;
+            }
             snapshot.subAssets = std::move(merged);
             return true;
         }
@@ -1419,7 +1433,8 @@ namespace conjure::editor::support {
             "importer's defaults. A copy onto a file that is already there is refused unless overwrite is true "
             "(result.replaced); a copy whose import fails leaves the destination as it was. Undo removes a copied "
             "file, or writes back the file it replaced. Assigning or changing an importer or its settings in place "
-            "records undo only if the .meta changes. Undo and redo use the current source with the saved .meta. "
+            "records undo only if the .meta changes. Undo and redo use the current source and sub-asset ids. "
+            "The saved importer and settings overwrite changes made outside the editor. "
             "Refreshes the asset and changed sub-assets, retrying failed loads. Switching importers can change "
             "the slot's type.",
             R"({"type":"object","properties":{"source":{"type":"string"},"destination":{"type":"string"},)"
@@ -1487,7 +1502,8 @@ namespace conjure::editor::support {
             "Cooks the asset again. Refreshes it and changed sub-assets, retrying failed loads. The importer argument "
             "assigns a registered importer first. A switch keeps the uuid, resets the settings to the "
             "new importer's defaults and can change the slot's type. If the switch changes the .meta, undo and "
-            "redo restore the settings and cook the current source when an importer is assigned. A sub-asset "
+            "redo keep current sub-asset ids but restore the saved importer and settings, overwriting external "
+            "changes to those settings. They cook the current source when an importer is assigned. A sub-asset "
             "shares its primary's importer. An unchanged reimport records nothing.",
             R"({"type":"object","properties":{"asset":{"type":"string"},"importer":{"type":"string"}},)"
             R"("required":["asset"]})",
@@ -1534,8 +1550,9 @@ namespace conjure::editor::support {
           make_command(
             "asset.restore",
             "Requires contentBase64 or metaBase64 or both. Metadata alone restores only the .meta of a registered "
-            "asset with the same uuid. It keeps later sub-asset ids and imports the current source unless "
-            "the saved settings have no importer. "
+            "asset with the same uuid. It keeps current sub-asset ids and restores old paths only if their ids "
+            "are unused in this .meta. It overwrites external changes to the importer and settings and imports "
+            "the current source unless the saved importer is empty. "
             "A failed metadata restore reports unchanged when it preserved the previous settings. "
             "With content, replaces the source and optionally its .meta. A failed import restores previous files "
             "or keeps a new file marked failed for another attempt. Undo restores the replaced bytes or deletes "

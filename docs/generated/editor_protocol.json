@@ -144,7 +144,7 @@
         },
         {
             "name": "asset.import",
-            "summary": "Imports a source file (copied under assets:// when outside) and cooks it; options merge into the .meta settings. source is an asset path or a file on disk; a relative one that is no asset is looked up under the project root. importer names the importer to use instead of the one chosen by extension (a .glb as \"conjure.physics.collision_mesh_importer\"); switching resets the settings to that importer's defaults. A copy onto a file that is already there is refused unless overwrite is true (result.replaced); a copy whose import fails leaves the destination as it was. Undo removes a copied file, or writes back the file it replaced. Assigning or changing an importer or its settings in place records undo only if the .meta changes. Undo and redo use the current source with the saved .meta. Refreshes the asset and changed sub-assets, retrying failed loads. Switching importers can change the slot's type.",
+            "summary": "Imports a source file (copied under assets:// when outside) and cooks it; options merge into the .meta settings. source is an asset path or a file on disk; a relative one that is no asset is looked up under the project root. importer names the importer to use instead of the one chosen by extension (a .glb as \"conjure.physics.collision_mesh_importer\"); switching resets the settings to that importer's defaults. A copy onto a file that is already there is refused unless overwrite is true (result.replaced); a copy whose import fails leaves the destination as it was. Undo removes a copied file, or writes back the file it replaced. Assigning or changing an importer or its settings in place records undo only if the .meta changes. Undo and redo use the current source and sub-asset ids. The saved importer and settings overwrite changes made outside the editor. Refreshes the asset and changed sub-assets, retrying failed loads. Switching importers can change the slot's type.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -240,7 +240,7 @@
         },
         {
             "name": "asset.reimport",
-            "summary": "Cooks the asset again. Refreshes it and changed sub-assets, retrying failed loads. The importer argument assigns a registered importer first. A switch keeps the uuid, resets the settings to the new importer's defaults and can change the slot's type. If the switch changes the .meta, undo and redo restore the settings and cook the current source when an importer is assigned. A sub-asset shares its primary's importer. An unchanged reimport records nothing.",
+            "summary": "Cooks the asset again. Refreshes it and changed sub-assets, retrying failed loads. The importer argument assigns a registered importer first. A switch keeps the uuid, resets the settings to the new importer's defaults and can change the slot's type. If the switch changes the .meta, undo and redo keep current sub-asset ids but restore the saved importer and settings, overwriting external changes to those settings. They cook the current source when an importer is assigned. A sub-asset shares its primary's importer. An unchanged reimport records nothing.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -268,7 +268,7 @@
         },
         {
             "name": "asset.restore",
-            "summary": "Requires contentBase64 or metaBase64 or both. Metadata alone restores only the .meta of a registered asset with the same uuid. It keeps later sub-asset ids and imports the current source unless the saved settings have no importer. A failed metadata restore reports unchanged when it preserved the previous settings. With content, replaces the source and optionally its .meta. A failed import restores previous files or keeps a new file marked failed for another attempt. Undo restores the replaced bytes or deletes a new asset. Refreshes it and changed sub-assets, retrying failed loads. Restoring a different importer can change the slot's type.",
+            "summary": "Requires contentBase64 or metaBase64 or both. Metadata alone restores only the .meta of a registered asset with the same uuid. It keeps current sub-asset ids and restores old paths only if their ids are unused in this .meta. It overwrites external changes to the importer and settings and imports the current source unless the saved importer is empty. A failed metadata restore reports unchanged when it preserved the previous settings. With content, replaces the source and optionally its .meta. A failed import restores previous files or keeps a new file marked failed for another attempt. Undo restores the replaced bytes or deletes a new asset. Refreshes it and changed sub-assets, retrying failed loads. Restoring a different importer can change the slot's type.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -1874,7 +1874,7 @@
         },
         {
             "name": "history.redo",
-            "summary": "Redoes the most recently undone entries. A blocked metadata restore can be retried. If it fails again without a history change, skips that entry and continues. A partial error reports applied and labels.",
+            "summary": "Redoes the most recently undone entries. A blocked metadata restore reports blockedLabel and willSkip. A second failure without a history change skips the whole entry. Results and partial errors report applied, labels and skipped. With countSkipped, a skipped step uses up one of count.",
             "flags": [
                 "not_in_batch"
             ],
@@ -1885,6 +1885,10 @@
                     "count": {
                         "type": "integer",
                         "minimum": 1
+                    },
+                    "countSkipped": {
+                        "type": "boolean",
+                        "description": "A skipped step uses up one of count. Defaults to false."
                     }
                 }
             },
@@ -1896,13 +1900,19 @@
                     },
                     "labels": {
                         "type": "array"
+                    },
+                    "skipped": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
                     }
                 }
             }
         },
         {
             "name": "history.undo",
-            "summary": "Undoes the most recent entries. A blocked metadata restore can be retried. If it fails again without a history change, skips that entry and continues. A partial error reports applied and labels.",
+            "summary": "Undoes the most recent entries. A blocked metadata restore reports blockedLabel and willSkip. A second failure without a history change skips the whole entry. Results and partial errors report applied, labels and skipped. With countSkipped, a skipped step uses up one of count.",
             "flags": [
                 "not_in_batch"
             ],
@@ -1913,6 +1923,10 @@
                     "count": {
                         "type": "integer",
                         "minimum": 1
+                    },
+                    "countSkipped": {
+                        "type": "boolean",
+                        "description": "A skipped step uses up one of count. Defaults to false."
                     }
                 }
             },
@@ -1924,6 +1938,12 @@
                     },
                     "labels": {
                         "type": "array"
+                    },
+                    "skipped": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
                     }
                 }
             }
@@ -5201,5 +5221,5 @@
         "UI_CONTRACT_NAME_TAKEN",
         "INTERNAL"
     ],
-    "schemaHash": "a093d733799126e6"
+    "schemaHash": "5b4aaceb437606f6"
 }

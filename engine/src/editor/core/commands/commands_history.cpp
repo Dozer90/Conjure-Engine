@@ -17,6 +17,7 @@ namespace conjure::editor::support {
             if (count == 0) {
                 return invalid_args("args.count: expected at least 1");
             }
+            const bool countSkipped = bool_or(invocation.args, "countSkipped", false);
             if (stack.frozen()) {
                 return core::make_error(
                   protocol_error_code::WRONG_PLAY_STATE,
@@ -34,8 +35,10 @@ namespace conjure::editor::support {
                 );
             }
             core::json::document labels = core::json::document::array();
+            core::json::document skipped = core::json::document::array();
             u32 applied = 0;
-            while (applied < count) {
+            u32 remaining = count;
+            while (remaining != 0) {
                 std::optional<undo_entry> entry = undo ? stack.pop_for_undo() : stack.pop_for_redo();
                 if (!entry.has_value()) {
                     break;
@@ -46,14 +49,25 @@ namespace conjure::editor::support {
                   : context.dispatcher().dispatch_replays(entry->redo, invocation.clientId, &unchanged);
                 if (!done.has_value()) {
                     if (unchanged && !stack.keep_failed_step(undo)) {
-                        continue;   // a repeated failure skips the entry without counting it as applied
+                        skipped.push_back(std::string_view(entry->label));
+                        CONJURE_LOG_WARN(
+                          LOG_EDITOR, "{} skipped '{}': {}", command, entry->label, done.get_error().message()
+                        );
+                        // A panel jump crosses rows. An ordinary undo or redo counts only applied entries.
+                        if (countSkipped) {
+                            --remaining;
+                        }
+                        continue;
                     }
                     context.selection().rebuild(context.scene());
-                    if (applied != 0) {
+                    if (applied != 0 || skipped.root().size() != 0) {
                         invocation.errorDetails.set("applied", applied);
                         invocation.errorDetails.set("labels", labels);
+                        invocation.errorDetails.set("skipped", skipped);
                     }
                     if (unchanged) {
+                        invocation.errorDetails.set("willSkip", true);
+                        invocation.errorDetails.set("blockedLabel", std::string_view(entry->label));
                         return core::make_error(
                           static_cast<protocol_error_code>(done.get_error().code()),
                           std::format(
@@ -81,6 +95,7 @@ namespace conjure::editor::support {
                 }
                 labels.push_back(std::string_view(entry->label));
                 ++applied;
+                --remaining;
                 // The dirty flag follows what the step changed: each inverse or replay marks the scene through the
                 // dispatcher unless it changes only the project's files (ON_DISK, code sweep F473).
                 const u64 revision = context.bump_revision();
@@ -98,6 +113,7 @@ namespace conjure::editor::support {
             outcome.result = core::json::object({
               {"applied", applied},
               {"labels", labels},
+              {"skipped", skipped},
               {"canUndo", stack.can_undo()},
               {"canRedo", stack.can_redo()},
               {"revision", context.revision()},
@@ -163,14 +179,22 @@ namespace conjure::editor::support {
     }
 
     void register_history_commands(command_registry &registry) {
+        constexpr const char *STEP_ARGS =
+          R"({"type":"object","properties":{"count":{"type":"integer","minimum":1},)"
+          R"("countSkipped":{"type":"boolean",)"
+          R"("description":"A skipped step uses up one of count. Defaults to false."}}})";
+        constexpr const char *STEP_RESULT =
+          R"({"type":"object","properties":{"applied":{"type":"integer"},"labels":{"type":"array"},)"
+          R"("skipped":{"type":"array","items":{"type":"string"}}}})";
         add_command(
           registry,
           make_command(
             "history.undo",
-            "Undoes the most recent entries. A blocked metadata restore can be retried. If it fails again "
-            "without a history change, skips that entry and continues. A partial error reports applied and labels.",
-            R"({"type":"object","properties":{"count":{"type":"integer","minimum":1}}})",
-            R"({"type":"object","properties":{"applied":{"type":"integer"},"labels":{"type":"array"}}})",
+            "Undoes the most recent entries. A blocked metadata restore reports blockedLabel and willSkip. "
+            "A second failure without a history change skips the whole entry. Results and partial errors "
+            "report applied, labels and skipped. With countSkipped, a skipped step uses up one of count.",
+            STEP_ARGS,
+            STEP_RESULT,
             command_flags::NOT_IN_BATCH,
             &history_undo
           )
@@ -179,10 +203,11 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "history.redo",
-            "Redoes the most recently undone entries. A blocked metadata restore can be retried. If it fails again "
-            "without a history change, skips that entry and continues. A partial error reports applied and labels.",
-            R"({"type":"object","properties":{"count":{"type":"integer","minimum":1}}})",
-            R"({"type":"object","properties":{"applied":{"type":"integer"},"labels":{"type":"array"}}})",
+            "Redoes the most recently undone entries. A blocked metadata restore reports blockedLabel and willSkip. "
+            "A second failure without a history change skips the whole entry. Results and partial errors "
+            "report applied, labels and skipped. With countSkipped, a skipped step uses up one of count.",
+            STEP_ARGS,
+            STEP_RESULT,
             command_flags::NOT_IN_BATCH,
             &history_redo
           )

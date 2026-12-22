@@ -21,6 +21,7 @@
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/history_panel.h"
 #include "conjure/editor/undo_stack.h"
+#include "conjure/scene/scene.h"
 #include "editor/core/protocol/stdio_transport.h"
 #include "editor/ui/ui_common.h"
 
@@ -28,11 +29,13 @@
 #include <imgui_internal.h>
 
 #include <array>
+#include <filesystem>
 #include <format>
 #include <memory>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 // history_panel.h: the undo stack drawn with the widget kit (04b 3.16.5, 3.16.11 phase 4): the Start row, then one
@@ -297,6 +300,58 @@ TEST_SUITE("editor/ui/panels/history_panel") {
         CHECK_FALSE(panel.step_to(editor.context(), 3));
         CHECK_FALSE(panel.step_to(editor.context(), 400));
         CHECK(stack.cursor() == 3);
+    }
+
+    TEST_CASE("regression - #341 history_panel stops at the chosen row after skipping a blocked import") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor_test::write_tiny_png(editor.project_directory() / "assets" / "row.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "row.png"}}));
+
+        // A, B, a metadata-only change, C, D. Each direction has an extra row beyond the target.
+        (void) editor.create_entity("A");
+        (void) editor.create_entity("B");
+        const auto options = core::json::object({{"generateMips", false}});
+        (void) editor.ok("asset.import", core::json::object({{"source", "row.png"}, {"options", options}}));
+        (void) editor.create_entity("C");
+        (void) editor.create_entity("D");
+        const undo_stack &stack = editor.context().undo();
+        REQUIRE(stack.size() == 5);
+        REQUIRE(stack.cursor() == 5);
+        REQUIRE(stack.entries()[2]->single_command_name() == "asset.restore");
+
+        const auto retry = [&](bool undo) {
+            std::error_code error = {};
+            REQUIRE(std::filesystem::remove(file, error));
+            history_panel panel = {};
+            const usize target = undo ? 0u : 3u;
+            const u64 revision = editor.context().revision();
+            REQUIRE(panel.step_to(editor.context(), target));
+            CHECK(stack.size() == 5);
+            CHECK(stack.cursor() == (undo ? 3u : 2u));
+            CHECK(editor.context().revision() == revision + 2);
+            CHECK_FALSE(editor.scene().find_path("A").is_null());
+            CHECK_FALSE(editor.scene().find_path("B").is_null());
+            CHECK(editor.scene().find_path("C").is_null());
+            CHECK(editor.scene().find_path("D").is_null());
+
+            // The retry crosses two rows. Dropping the import leaves just B to undo or C to redo.
+            REQUIRE(panel.step_to(editor.context(), target));
+            CHECK(stack.size() == 4);
+            CHECK(stack.cursor() == (undo ? 1u : 3u));
+            CHECK(editor.context().revision() == revision + 3);
+            CHECK_FALSE(editor.scene().find_path("A").is_null());
+            CHECK(editor.scene().find_path("B").is_null() == undo);
+            CHECK(editor.scene().find_path("C").is_null() == undo);
+            CHECK(editor.scene().find_path("D").is_null());
+        };
+        SUBCASE("undo to A") {
+            retry(true);
+        }
+        SUBCASE("redo to C") {
+            (void) editor.ok("history.undo", core::json::object({{"count", 5}}));
+            REQUIRE(stack.cursor() == 0);
+            retry(false);
+        }
     }
 
     TEST_CASE("history_panel - the keyboard steps too: the arrows move between rows, Enter steps to the row") {
