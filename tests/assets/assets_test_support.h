@@ -13,12 +13,17 @@
 #include "conjure/assets/cooked_blob.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/jobs/job_system.h"
+#include "conjure/core/result.h"
+#include "conjure/core/types.h"
+#include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/memory_file_system.h"
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -27,8 +32,9 @@
 
 // Shared fixtures of the assets tests (docs/design/05_assets.md 7): a deterministic `test_asset`
 // type whose source format is plain text, importers that declare dependencies and sub-assets from
-// that text, a loader that can be told to fail or to block, and the pipeline_fixture wiring a
-// memory file system, the registries, the database, the cache and a manager together.
+// that text, a loader that can be told to fail or to block, the probe_file_system that counts and
+// fails file system calls, and the pipeline_fixture wiring a memory file system, the registries,
+// the database, the cache and a manager together.
 //
 // Source text format of a test asset (one directive per line, everything else is content):
 //   dep <uuid>                 a dependency on another asset
@@ -330,12 +336,115 @@ namespace conjure::assets::testing {
     };
 
     /// <summary>
+    /// A file system that forwards to another one, counts the calls a case asks about and can fail chosen
+    /// ones, so a case can state "this edit opened one cached file" or "the second write fails, as on a full
+    /// disk" through the engine's own file system interface. Safe from any thread: import jobs call it from
+    /// workers. The calls without an operation (stat, exists, enumerate, read_text_file, remove_all,
+    /// create_directories) are forwarded only.
+    /// </summary>
+    class probe_file_system final : public core::vfs::file_system {
+        public:
+            /// <summary>
+            /// The calls a case can count and fail.
+            /// </summary>
+            enum class operation : u8 {
+                OPEN_READ,
+                READ_FILE,
+                WRITE_FILE,
+                WRITE_FILE_ATOMIC,
+                RENAME,
+                REMOVE,
+            };
+
+        private:
+            static constexpr usize OPERATION_COUNT = 6;
+
+            struct call {
+                operation kind = operation::OPEN_READ;
+                std::string path = {};
+            };
+
+            struct failure_rule {
+                std::string pathPart = {};
+                usize remaining = 0;   // matching calls until the one that fails; 0 when there is no rule
+            };
+
+            core::vfs::file_system *mInner = nullptr;
+            mutable std::mutex mMutex = {};
+            std::vector<call> mCalls = {};                              // guarded by mMutex
+            std::array<failure_rule, OPERATION_COUNT> mFailures = {};   // guarded by mMutex
+
+        public:
+            explicit probe_file_system(core::vfs::file_system &inner);
+            ~probe_file_system() override;
+
+        public:
+            /// <summary>
+            /// Calls of 'kind' whose path (for RENAME: the destination) contains 'pathPart', since the last
+            /// reset_counts(). A call that a rule failed is counted too.
+            /// </summary>
+            [[nodiscard]] usize count(operation kind, std::string_view pathPart) const;
+
+            void reset_counts();
+
+            /// <summary>
+            /// The nth (1-based) later call of 'kind' whose path contains 'pathPart' fails with
+            /// core::error_code::IO_FAILURE, what a real backend answers for a full disk, and does not reach
+            /// the inner file system. One rule per kind: a second one replaces the first, and a rule that
+            /// has fired is gone.
+            /// </summary>
+            void fail_call(operation kind, std::string_view pathPart, usize nth);
+
+            void clear_failures();
+
+            [[nodiscard]] core::result<std::vector<std::byte>> read_file(std::string_view path) override;
+            [[nodiscard]] core::result<std::string> read_text_file(std::string_view path) override;
+            [[nodiscard]] core::result<void> write_file(
+              std::string_view path,
+              std::span<const std::byte> data
+            ) override;
+            [[nodiscard]] core::result<void> write_file_atomic(
+              std::string_view path,
+              std::span<const std::byte> data
+            ) override;
+            [[nodiscard]] core::result<core::vfs::file_stat> stat(std::string_view path) override;
+            [[nodiscard]] bool exists(std::string_view path) override;
+            [[nodiscard]] core::result<void> enumerate(
+              std::string_view directory,
+              core::vfs::enumerate_flags flags,
+              const core::vfs::enumerate_callback &callback
+            ) override;
+            [[nodiscard]] core::result<void> rename(std::string_view from, std::string_view to) override;
+            [[nodiscard]] core::result<void> remove(std::string_view path) override;
+            [[nodiscard]] core::result<void> remove_all(std::string_view path) override;
+            [[nodiscard]] core::result<void> create_directories(std::string_view path) override;
+            [[nodiscard]] core::result<std::unique_ptr<core::vfs::file>> open_read(std::string_view path) override;
+            [[nodiscard]] bool is_read_only() const noexcept override;
+
+        private:
+            /// <summary>
+            /// Records the call and answers with the error of the rule it sets off, if any.
+            /// </summary>
+            [[nodiscard]] core::result<void> admit(operation kind, std::string_view path);
+    };
+
+    /// <summary>
+    /// Selects the pipeline_fixture whose database, cache and snapshot work through its probe_file_system.
+    /// </summary>
+    struct probed_database_tag {
+        explicit probed_database_tag() = default;
+    };
+
+    inline constexpr probed_database_tag PROBED_DATABASE{};
+
+    /// <summary>
     /// A complete editor-side pipeline over a memory file system.
     /// </summary>
     class pipeline_fixture {
         public:
             std::shared_ptr<core::vfs::memory_file_system> fileSystem =
               std::make_shared<core::vfs::memory_file_system>();
+            probe_file_system probe{*fileSystem};   // the database's file system in a probed fixture, else unused
             core::jobs::job_system jobs = {};
             importer_registry importers = {};
             std::unique_ptr<asset_database> database = nullptr;
@@ -343,6 +452,16 @@ namespace conjure::assets::testing {
 
         public:
             pipeline_fixture(u32 workerCount = 0, asset_type_flags testAssetFlags = asset_type_flags::NONE);
+
+            /// <summary>
+            /// The same pipeline with the database built over 'probe'. Cases still write their sources through
+            /// 'fileSystem', so only the engine's own calls are counted.
+            /// </summary>
+            explicit pipeline_fixture(
+              probed_database_tag probed,
+              u32 workerCount = 0,
+              asset_type_flags testAssetFlags = asset_type_flags::NONE
+            );
             ~pipeline_fixture();
 
             pipeline_fixture(const pipeline_fixture &) = delete;
@@ -367,5 +486,8 @@ namespace conjure::assets::testing {
             [[nodiscard]] const asset_cache &cache() const noexcept {
                 return *database->cache();
             }
+
+        private:
+            void start(core::vfs::file_system &databaseFileSystem, u32 workerCount, asset_type_flags testAssetFlags);
     };
 }

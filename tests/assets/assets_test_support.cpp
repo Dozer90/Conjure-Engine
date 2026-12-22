@@ -8,10 +8,15 @@
 #include <array>
 #include <format>
 #include <functional>
+#include <memory>
+#include <mutex>
 #include <optional>
+#include <span>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 
 using namespace conjure;
 using namespace conjure::assets;
@@ -196,6 +201,119 @@ park_release::park_release(parking_controls &controls) :
 
 park_release::~park_release() {
     mControls->park.store(false, std::memory_order_release);
+}
+
+/*===========================================================================*/
+/*===========================================================================*/
+// probe_file_system
+
+probe_file_system::probe_file_system(core::vfs::file_system &inner) :
+    mInner(&inner) {}
+
+probe_file_system::~probe_file_system() {}
+
+usize probe_file_system::count(operation kind, std::string_view pathPart) const {
+    const std::lock_guard lock(mMutex);
+    usize matching = 0;
+    for (const call &made : mCalls) {
+        if (made.kind == kind && made.path.find(pathPart) != std::string::npos) {
+            ++matching;
+        }
+    }
+    return matching;
+}
+
+void probe_file_system::reset_counts() {
+    const std::lock_guard lock(mMutex);
+    mCalls.clear();
+}
+
+void probe_file_system::fail_call(operation kind, std::string_view pathPart, usize nth) {
+    REQUIRE_MESSAGE(nth > 0, "fail_call counts the matching calls from 1");
+    const std::lock_guard lock(mMutex);
+    mFailures.at(static_cast<usize>(kind)) = failure_rule{.pathPart = std::string(pathPart), .remaining = nth};
+}
+
+void probe_file_system::clear_failures() {
+    const std::lock_guard lock(mMutex);
+    mFailures = {};
+}
+
+core::result<std::vector<std::byte>> probe_file_system::read_file(std::string_view path) {
+    CONJURE_TRY(admit(operation::READ_FILE, path));
+    return mInner->read_file(path);
+}
+
+core::result<std::string> probe_file_system::read_text_file(std::string_view path) {
+    return mInner->read_text_file(path);
+}
+
+core::result<void> probe_file_system::write_file(std::string_view path, std::span<const std::byte> data) {
+    CONJURE_TRY(admit(operation::WRITE_FILE, path));
+    return mInner->write_file(path, data);
+}
+
+core::result<void> probe_file_system::write_file_atomic(std::string_view path, std::span<const std::byte> data) {
+    CONJURE_TRY(admit(operation::WRITE_FILE_ATOMIC, path));
+    return mInner->write_file_atomic(path, data);
+}
+
+core::result<core::vfs::file_stat> probe_file_system::stat(std::string_view path) {
+    return mInner->stat(path);
+}
+
+bool probe_file_system::exists(std::string_view path) {
+    return mInner->exists(path);
+}
+
+core::result<void> probe_file_system::enumerate(
+  std::string_view directory,
+  core::vfs::enumerate_flags flags,
+  const core::vfs::enumerate_callback &callback
+) {
+    return mInner->enumerate(directory, flags, callback);
+}
+
+core::result<void> probe_file_system::rename(std::string_view from, std::string_view to) {
+    CONJURE_TRY(admit(operation::RENAME, to));
+    return mInner->rename(from, to);
+}
+
+core::result<void> probe_file_system::remove(std::string_view path) {
+    CONJURE_TRY(admit(operation::REMOVE, path));
+    return mInner->remove(path);
+}
+
+core::result<void> probe_file_system::remove_all(std::string_view path) {
+    return mInner->remove_all(path);
+}
+
+core::result<void> probe_file_system::create_directories(std::string_view path) {
+    return mInner->create_directories(path);
+}
+
+core::result<std::unique_ptr<core::vfs::file>> probe_file_system::open_read(std::string_view path) {
+    CONJURE_TRY(admit(operation::OPEN_READ, path));
+    return mInner->open_read(path);
+}
+
+bool probe_file_system::is_read_only() const noexcept {
+    return mInner->is_read_only();
+}
+
+core::result<void> probe_file_system::admit(operation kind, std::string_view path) {
+    const std::lock_guard lock(mMutex);
+    mCalls.push_back(call{.kind = kind, .path = std::string(path)});
+
+    failure_rule &rule = mFailures.at(static_cast<usize>(kind));
+    if (rule.remaining == 0 || path.find(rule.pathPart) == std::string_view::npos) {
+        return core::status::success();
+    }
+    --rule.remaining;
+    if (rule.remaining > 0) {
+        return core::status::success();
+    }
+    return core::error(core::error_code::IO_FAILURE, std::format("the probe file system refused '{}'", path));
 }
 
 /*===========================================================================*/
@@ -394,31 +512,11 @@ void conjure::assets::testing::register_test_types(asset_type_registry &types, a
 // pipeline_fixture
 
 pipeline_fixture::pipeline_fixture(u32 workerCount, asset_type_flags testAssetFlags) {
-    controls().failLoadCpu = false;
-    controls().failFinalise = false;
-    controls().blockLoadCpu = false;
-    controls().loadCpuCalls = 0;
-    controls().finaliseCalls = 0;
+    start(*fileSystem, workerCount, testAssetFlags);
+}
 
-    core::jobs::job_system_desc jobsDesc = {};
-    jobsDesc.workerCount = workerCount;
-    CONJURE_REQUIRE_OK(jobs.start(jobsDesc));
-
-    CONJURE_REQUIRE_OK(importers.register_importer(std::make_unique<test_importer>()));
-    CONJURE_REQUIRE_OK(importers.register_importer(std::make_unique<failing_importer>()));
-
-    // The manager owns the type registry; the database reads it.
-    asset_manager_desc desc = {};
-    desc.jobs = &jobs;
-    manager = std::make_unique<asset_manager>(std::move(desc));
-    register_test_types(manager->types(), testAssetFlags);
-
-    database = std::make_unique<asset_database>(*fileSystem, importers, manager->types(), &jobs);
-    CONJURE_REQUIRE_OK(database->add_mount("assets", "assets"));
-    CONJURE_REQUIRE_OK(database->add_mount("engine", "engine"));
-    CONJURE_REQUIRE_OK(fileSystem->create_directories("assets"));
-    CONJURE_REQUIRE_OK(database->open(".conjure/cache", "test"));
-    manager->swap_source(std::make_unique<cache_asset_source>(*database->cache(), *database));
+pipeline_fixture::pipeline_fixture(probed_database_tag, u32 workerCount, asset_type_flags testAssetFlags) {
+    start(probe, workerCount, testAssetFlags);
 }
 
 pipeline_fixture::~pipeline_fixture() {
@@ -446,4 +544,36 @@ asset_id pipeline_fixture::id_of(std::string_view relativePath) const {
     const std::optional<asset_id> found = database->find_by_path(std::string("assets://") + std::string(relativePath));
     REQUIRE_MESSAGE(found.has_value(), "unknown source ", std::string(relativePath));
     return *found;
+}
+
+void pipeline_fixture::start(
+  core::vfs::file_system &databaseFileSystem,
+  u32 workerCount,
+  asset_type_flags testAssetFlags
+) {
+    controls().failLoadCpu = false;
+    controls().failFinalise = false;
+    controls().blockLoadCpu = false;
+    controls().loadCpuCalls = 0;
+    controls().finaliseCalls = 0;
+
+    core::jobs::job_system_desc jobsDesc = {};
+    jobsDesc.workerCount = workerCount;
+    CONJURE_REQUIRE_OK(jobs.start(jobsDesc));
+
+    CONJURE_REQUIRE_OK(importers.register_importer(std::make_unique<test_importer>()));
+    CONJURE_REQUIRE_OK(importers.register_importer(std::make_unique<failing_importer>()));
+
+    // The manager owns the type registry; the database reads it.
+    asset_manager_desc desc = {};
+    desc.jobs = &jobs;
+    manager = std::make_unique<asset_manager>(std::move(desc));
+    register_test_types(manager->types(), testAssetFlags);
+
+    database = std::make_unique<asset_database>(databaseFileSystem, importers, manager->types(), &jobs);
+    CONJURE_REQUIRE_OK(database->add_mount("assets", "assets"));
+    CONJURE_REQUIRE_OK(database->add_mount("engine", "engine"));
+    CONJURE_REQUIRE_OK(fileSystem->create_directories("assets"));
+    CONJURE_REQUIRE_OK(database->open(".conjure/cache", "test"));
+    manager->swap_source(std::make_unique<cache_asset_source>(*database->cache(), *database));
 }

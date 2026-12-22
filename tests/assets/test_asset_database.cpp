@@ -1254,4 +1254,83 @@ TEST_SUITE("assets/asset_database") {
         CHECK(*reimported != *body);
         CHECK(file_contents(content) == before);
     }
+
+    TEST_CASE("probe_file_system - a forwarded call reaches the inner file system and is counted once") {
+        using operation = probe_file_system::operation;
+        core::vfs::memory_file_system inner = {};
+        probe_file_system probe(inner);
+
+        CONJURE_REQUIRE_OK(probe.write_file("cache/a.cab", bytes_of("one")));
+        core::result<std::vector<std::byte>> stored = inner.read_file("cache/a.cab");
+        CONJURE_REQUIRE_OK(stored);
+        CHECK(text_of(stored.value()) == "one");
+        CHECK(probe.count(operation::WRITE_FILE, ".cab") == 1);
+        CHECK(probe.count(operation::WRITE_FILE, "cache/a") == 1);
+        CHECK(probe.count(operation::WRITE_FILE, ".meta") == 0);
+        CHECK(probe.count(operation::WRITE_FILE_ATOMIC, ".cab") == 0);
+
+        // The calls without an operation go to the inner file system as they are: the base class would make a
+        // stat of exists() and a read_file of read_text_file(), and the counts would drift.
+        CHECK(probe.exists("cache/a.cab"));
+        CONJURE_REQUIRE_OK(probe.stat("cache/a.cab"));
+        core::result<std::string> text = probe.read_text_file("cache/a.cab");
+        CONJURE_REQUIRE_OK(text);
+        CHECK(text.value() == "one");
+        CHECK(probe.count(operation::READ_FILE, "") == 0);
+        CHECK_FALSE(probe.is_read_only());
+
+        CONJURE_REQUIRE_OK(probe.read_file("cache/a.cab"));
+        CONJURE_REQUIRE_OK(probe.open_read("cache/a.cab"));
+        CONJURE_REQUIRE_OK(probe.write_file_atomic("cache/db.bin", bytes_of("index")));
+        CHECK(probe.count(operation::READ_FILE, "a.cab") == 1);
+        CHECK(probe.count(operation::OPEN_READ, "a.cab") == 1);
+        CHECK(probe.count(operation::WRITE_FILE_ATOMIC, "db.bin") == 1);
+
+        // A rename is counted under its destination.
+        CONJURE_REQUIRE_OK(probe.rename("cache/a.cab", "cache/b.cab"));
+        CHECK(probe.count(operation::RENAME, "b.cab") == 1);
+        CHECK(probe.count(operation::RENAME, "a.cab") == 0);
+        CHECK(inner.exists("cache/b.cab"));
+
+        CONJURE_REQUIRE_OK(probe.remove("cache/b.cab"));
+        CHECK(probe.count(operation::REMOVE, "b.cab") == 1);
+        CHECK_FALSE(inner.exists("cache/b.cab"));
+
+        probe.reset_counts();
+        CHECK(probe.count(operation::WRITE_FILE, "") == 0);
+        CHECK(probe.count(operation::RENAME, "") == 0);
+    }
+
+    TEST_CASE("probe_file_system - the chosen call fails before the inner file system and the next one succeeds") {
+        using operation = probe_file_system::operation;
+        core::vfs::memory_file_system inner = {};
+        probe_file_system probe(inner);
+        const auto stored_text = [&inner](std::string_view path) {
+            core::result<std::vector<std::byte>> stored = inner.read_file(path);
+            CONJURE_REQUIRE_OK(stored);
+            return text_of(stored.value());
+        };
+
+        probe.fail_call(operation::WRITE_FILE, ".cab", 2);
+        CONJURE_REQUIRE_OK(probe.write_file("a.cab", bytes_of("first")));
+        CONJURE_REQUIRE_OK(probe.write_file("a.meta", bytes_of("another path")));     // does not use the rule up
+        CONJURE_REQUIRE_OK(probe.write_file_atomic("b.cab", bytes_of("another kind")));
+        CONJURE_CHECK_ERROR(probe.write_file("a.cab", bytes_of("second")), core::error_code::IO_FAILURE);
+        CHECK(stored_text("a.cab") == "first");
+
+        // The rule has fired and is gone.
+        CONJURE_REQUIRE_OK(probe.write_file("a.cab", bytes_of("third")));
+        CHECK(stored_text("a.cab") == "third");
+        CHECK(probe.count(operation::WRITE_FILE, ".cab") == 3);
+
+        // A rename is matched by its destination, and a rule that was cleared never fires.
+        probe.fail_call(operation::RENAME, "c.cab", 1);
+        CONJURE_CHECK_ERROR(probe.rename("a.cab", "c.cab"), core::error_code::IO_FAILURE);
+        CHECK(inner.exists("a.cab"));
+        CHECK_FALSE(inner.exists("c.cab"));
+        probe.fail_call(operation::REMOVE, "a.cab", 1);
+        probe.clear_failures();
+        CONJURE_REQUIRE_OK(probe.remove("a.cab"));
+        CHECK_FALSE(inner.exists("a.cab"));
+    }
 }
