@@ -234,7 +234,8 @@ The arrow stays where a click selects, opens or carries rather than acts: an `as
 a text field and shows the I-beam, as every text field does), `FIELD`-look dropdowns and `enum_field`, tabs, section
 and group header rows, the rows of menus, lists, trees and tables, and `grid_view` tiles, which are rows laid out in
 a grid (a click selects, a double click opens, a drag carries). A sortable `table_view` header keeps it too, since a
-header cell sorts as a row selects; the resize grips at its column edges show the horizontal resize arrows. The
+header cell sorts as a row selects; the resize grips at its column edges show the horizontal resize arrows, as do
+the column lines of a resizable `list_view` and a resizable grid's dividers ([Property rows](#property-rows)). The
 arrow also stays on the Hierarchy's row markers, a read-only `checkbox`, a read-only or mixed `colour_swatch`, a
 covered pin (a wider pin holds its target, so the covered one never presses) and disabled text and number fields.
 A covering window, an item that holds the mouse, and a resize grip or text field that set the pointer earlier in
@@ -313,11 +314,27 @@ the starting label width for all rows in pixels at 100 % scale. `property_label_
 For long labels, pass the smaller of the widest label and `property_label_room(gridWidth, tokens)` to leave
 198 px for values where space permits (`PROPERTY_VALUES_WIDTH`).
 
-Set `property_grid_props::resizable` to `true` to enable the Inspector's divider. Hovering over the gap between
-a label and its values shows a line across the rows and groups. Dragging changes the width for the whole grid.
-The window remembers the choice by grid key, even if the panel temporarily narrows. Double-clicking the gap
-restores the starting width. A drag can take labels down to 48 px and leaves 165 px for values where possible
-at 100 % scale. Read `property_grid::label_width()` for the effective width in screen pixels.
+Set `property_grid_props::resizable` to `true` to let the user resize the labels, as the Inspector, Project
+settings, Themes and the Profiler do. Each open section of rows or groups then has its own label width and its own
+divider: a 1 px `line2` line down the gap between labels and values, from just below the section's header to the
+section's bottom. The line never enters a header and keeps its colour under the pointer and while dragged; the
+horizontal resize arrows alone show that it moves. A collapsed section, or one with no row or group, draws none. A
+full-width note (`property_section::note`) or a full-width widget placed across the gap with
+`property_section::place()` covers the line, which stops at its top and goes on below it, so no text is crossed.
+
+A drag from any part of the line resizes that section's rows alone, and a double click puts the section back on the
+grid's width. A click changes no width: nothing is stored until the pointer moves 3 px sideways, so a press that slips
+up or down stays a click. A press on a header at the gap's x opens or closes the section, as any press on the header
+does, and drags nothing.
+
+`property_section_props::widthKey` names what keeps a section's width; empty, it is the section's key. Sections with
+one width key share one width and move together. The Inspector keys a component by its type and a script by its
+class (`script:<class>`), so a type keeps its width whichever entity shows it. Undragged sections share the grid's
+width, so at rest their lines and values line up. The window keeps the widths for the session. A panel narrowed
+after a drag squeezes the dragged width and gives it back when it grows. A drag can take labels down to 48 px and
+leaves 165 px for values where possible, at 100 % scale. Read `property_section::label_width()` for a section's
+width in screen pixels, as the theme editor's colour rows do to cut their labels; `property_grid::label_width()` is
+the width of an undragged section.
 
 `property_grid_props::pinColumn` says pins exist (play), so section headers show their pins at their right edge;
 rows keep no pin slot either way.
@@ -411,8 +428,8 @@ how many rows there are, draws the rows the view asks for in a `while (view.step
 |---|---|
 | `tree_view` | a hierarchy: selection, expansion, keyboard moves, drag and drop, inline rename; `events()` reports what the user asked for. A `tree_row` ends with its count, then a pin (`pinned`) and the change dot; with `markers` it keeps the pin and dot columns even when empty, so they line up down the tree |
 | `grid_view` | tiles with thumbnails or type icons, dragged out as `GRID_DRAG_PAYLOAD` |
-| `list_view` | console lines (`LOG`) or undo history entries (`HISTORY`), optionally following the bottom |
-| `table_view`, `table_row` | sortable, resizable columns of cells |
+| `list_view` | console lines (`LOG`) or undo history entries (`HISTORY`), optionally following the bottom; with `list_view_props::resizable` a `LOG` list's time, level and category columns resize, one unbroken 1 px `line2` line down each gap, and `arrange_log_line` takes the dragged widths |
+| `table_view`, `table_row` | sortable, resizable columns of cells: a resizable column shows one unbroken 1 px `line2` line from the header's top through every row, and one after the `FILL` column is dragged by its leading edge |
 | `empty_state` | an icon, one line, and an optional action where there is nothing to show |
 
 Every view scrolls under the kit's overlay scrollbar, which lies over the rows' right edge and shows while the

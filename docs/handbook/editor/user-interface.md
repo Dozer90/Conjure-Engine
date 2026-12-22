@@ -522,9 +522,9 @@ without the engine's `imgui_layer`; the folders and labels are described in
 
 | Support | Gives |
 |---|---|
-| `draw_test_support.h` | `ui_kit` (a current kit context with the canary on, and fixed text metrics until fonts load) and `kit_frame` (one kit frame, the shown theme applied when it changed), the vertices of a window's draw list in a theme colour, and two test fonts told apart by their glyphs |
+| `draw_test_support.h` | `ui_kit` (a current kit context with the canary on, and fixed text metrics until fonts load) and `kit_frame` (one kit frame, the shown theme applied when it changed), the vertices of a window's draw list in a theme colour, `drawn_in` (the bounds of what a window drew in one colour inside an area, such as a divider's line) and `drawn_runs` (the unbroken runs of one colour down a column, in one window or merged over every window whose name holds a given part, so a test sees where a line breaks), and two test fonts told apart by their glyphs |
 | `font_test_support.h` | a TrueType font built in memory, with the tables ImGui's rasteriser reads |
-| `panel_test_support.h` | one frame of a panel in a window at the origin, a widget's ImGui id from the scopes the panel pushes, a click through `ImGui::ActivateItemByID`, and the text a frame showed |
+| `panel_test_support.h` | one frame of a panel in a window at the origin, a widget's ImGui id from the scopes the panel pushes, a click through `ImGui::ActivateItemByID`, and the text a frame showed; and input as a backend sends it: `alt_click`, plus `drag_with_mouse` (a left-button drag between two points) and `double_click`, which first rest `DOUBLE_CLICK_PAUSE` frames so that an earlier click does not pair with their first press |
 | `picture_test_support.h` | an `editor_context` over an engine rendering on the null device, plus a second renderer with a null swapchain, so an ImGui renderer exists as in a windowed editor |
 | `module_test_support.h` | a static module with a kit panel, a legacy panel, a kit icon and a kit drawer |
 

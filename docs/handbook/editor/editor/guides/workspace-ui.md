@@ -459,8 +459,9 @@ registry opens for it, and writes the new value back through `component.set` whe
 constructor installs the built-in drawers; `set(kind, drawer)` replaces one, and an empty function restores the
 built-in one.
 
-The Inspector enables the [property grid divider](widget-kit.md#property-rows). Each drawer gets the space
-left for values after the grid applies the user's label width.
+The Inspector enables the [property grid divider](widget-kit.md#property-rows) and keys each component's width by its
+type, and a script's by its class. Each drawer gets the space left for values after its section applies the label
+width the user gave that type.
 
 The built-in drawers: a bool is a checkbox, an integer or a float a number field (dragged, or typed), a string a text
 field, a guid a field of its guid, an asset reference an asset slot showing the asset's file name at rest and its

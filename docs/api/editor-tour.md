@@ -62,8 +62,9 @@ click will do:
   that look like buttons, colour swatches, the bar of a colour gradient while a click there can add a stop, and the
   Scene view's axis balls.
 - A **forbidden sign** shows over one of those that is disabled.
-- **Left-right arrows** show over a number field, which you can drag to change, and over a gradient's colour stop,
-  which you drag along the bar. They stay while you drag.
+- **Left-right arrows** show over a number field, which you can drag to change, over a gradient's colour stop,
+  which you drag along the bar, and over the line between two columns, which you drag to resize them. They stay
+  while you drag.
 - An **I-beam** shows over text you can type or select: a text field, the name in an asset slot, a number field
   while you type in it, and a read-only number field, whose value you can select and copy.
 
@@ -71,6 +72,12 @@ The ordinary arrow stays where a click selects, opens or points rather than acts
 dropdowns that look like fields, tabs, the header rows of sections and groups, the rows of lists, trees, tables and
 menus, and the colour picker's square and strips, where you pick a colour by pointing. It also stays on a read-only
 checkbox or swatch, on a pin that a wider pin already covers, and on a disabled field.
+
+Several panels show their contents in columns: names beside values in the Inspector, Project settings, the Profiler
+and Themes, and the columns of the Assets and Persist tables, the Console and the AI session. A thin line runs down
+between two columns wherever you can change their widths. Drag it to resize them, and double-click it to give a
+column its starting width back. The line looks the same when you point at it or drag it: the left-right arrows of
+the pointer are the only sign that it moves. Your widths stay when you close and reopen a panel.
 
 ### Hierarchy
 
@@ -137,9 +144,11 @@ expands its parents and scrolls to it.
 The Inspector shows the selected entity and lets you change it. With several entities selected, it shows the one you
 selected last and says so at the top. It does not edit several entities at once.
 
-To give a long property name more room, hover in the gap between the name and its value. A thin divider appears
-and the pointer changes to a horizontal resize arrow. Drag right to widen the names or left to widen the values
-for every row. The Inspector remembers your choice for the session. Double-click the divider to reset it.
+To give long property names more room, drag the thin line between the names and their values. Each component has
+its own line, from just below its header to the bottom of the component, and dragging it resizes that component's
+rows alone: right widens the names, left the values. The width belongs to the component's type, so every entity's
+Transform uses the width you gave Transform, and scripts of one class share one width. Double-click the line to give
+that component its starting width back.
 
 From the top:
 
@@ -229,7 +238,8 @@ panel, the mouse pointer is the editor's again.
 The **Assets** panel lists your project's assets in a table with three columns: **Path**, **Type** and **Status**.
 Each path starts with `assets://`, which stands for your project's `assets` folder: `assets://scenes/main.scene.json`
 is the file `assets/scenes/main.scene.json`. Hover over a row to see the asset's UUID. Conjure's own content, such as
-the engine font, is not listed: you name it by its `engine://` path ([Fonts](fonts.md#the-engine-font)).
+the engine font, is not listed: you name it by its `engine://` path ([Fonts](fonts.md#the-engine-font)). To resize
+**Type** or **Status**, drag the line just before its name; **Path** takes the rest of the width.
 
 - **Filter** narrows the table to the paths that contain what you type. Letter case must match.
 - The wide field beside it takes a file to import, as a full path or one relative to `assets://`. Press Enter or
@@ -263,7 +273,8 @@ materials and scripts, use the **Assets** menu ([The menus](#the-menus)).
 ![The Console with Info and Warning lines](images/editor-tour/console.jxl)
 
 The **Console** lists the editor's and the game's log lines, newest at the bottom, each with its time, level and
-category. Messages your scripts log appear here under the category `scripting`.
+category. Messages your scripts log appear here under the category `scripting`. Drag the line after the time, the
+level or the category to resize that column; the message takes the rest.
 
 - The level dropdown on the left lists the lines at that level and above: **All levels**, **Debug**, **Info** (the
   starting choice), **Warning**, **Error** or **Fatal**.
@@ -281,7 +292,8 @@ The Console's tab shows a badge with the number of warnings and errors since the
 The **Persist** panel lists the values you have chosen to keep when play stops. While you edit, it explains how pins
 work and shows what the last Stop kept. [Keeping values with Persist](#keeping-values-with-persist) explains how to
 use it. **Changed by** says how each value changed, such as **gizmo drag**, **inspector** or **game**; **AI client**
-means an AI agent changed it, as in the picture.
+means an AI agent changed it, as in the picture. To resize a column, drag the line after **Entity** or **Value**, or
+the line just before **Changed by**.
 
 ### Project settings
 
@@ -296,8 +308,9 @@ names.
 Change a value and it is saved to `project.json` at once. Most settings take effect in the editor the next time
 the project opens. [Exporting](exporting.md#exporting-your-game) uses your current settings.
 **Undo** takes a change back. Hover over a row to see where it lives in `project.json`.
-A value the project cannot use keeps the old value and shows why under its row. [Project settings](project-settings.md)
-lists every section and row.
+A value the project cannot use keeps the old value and shows why under its row. Each section has its own line between
+the names and the values, which you drag as in the Inspector. [Project settings](project-settings.md) lists every
+section and row.
 
 ### History
 
@@ -320,7 +333,8 @@ nothing.
 The **Profiler** (closed at first: **Window > Profiler**) plots how long each frame takes. Its sections show the latest
 frame (**Frame**), the time each stage of the frame took (**Phases**), the number of entities and the frame's
 temporary memory (**World**), and, when scripts run, the memory your scripts allocate and how often it is collected
-(**Scripts**). Tick **Pause** to hold the plot still; the numbers stay live.
+(**Scripts**). Tick **Pause** to hold the plot still; the numbers stay live. Each section has its own line between
+the names and the numbers, which you drag as in the Inspector.
 
 The Scene panel keeps drawing behind the Game tab, so close the Scene panel when you measure your game's frame time.
 
@@ -334,7 +348,8 @@ first: **Window > AI session**) lets you send those commands yourself, and see t
 
 Type a command in the field at the top and press Enter or **Send**. A command name alone works, such as
 `editor.state`, and so does a name followed by its arguments as JSON, such as `entity.create {"name":"Player"}`.
-The transcript below shows what was sent and what came back. Right-click a line and choose **Copy line** to copy it.
+The transcript below shows what was sent and what came back, and its columns resize as the Console's do.
+Right-click a line and choose **Copy line** to copy it.
 The footer shows whether the editor is listening, on which port, and how many agents are connected.
 
 Every command an agent can send is listed in Learn the Source:
@@ -348,7 +363,8 @@ Every command an agent can send is listed in Learn the Source:
   the `scripting` section of `project.json` sets `"debug_symbols": true`. Kept symbols hold no address of your
   project's repository, and their source paths read `/_/...` in place of your project's folders.
   [Exporting](exporting.md) explains what the export packs and ships, and its messages.
-- **Themes** opens from **Edit > Preferences > Themes...** and changes how the editor looks. See
+- **Themes** opens from **Edit > Preferences > Themes...** and changes how the editor looks. Each of its sections
+  has its own line between the names and the values, which you drag as in the Inspector. See
   [Make it yours](make-it-yours.md).
 - **Widget gallery** (**Window > Widget gallery**) shows every control the editor draws, in every state, in the
   current theme. It is useful when you make or check a theme.

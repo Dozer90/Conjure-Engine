@@ -535,12 +535,12 @@ keyboard focused.
 - **Property containers.** A `property_grid` holds `property_section`s, which hold `property_row`s and
   `property_group`s. A `property_row` arranges a status column, the label, and the values with `GAP_ROW` between
   them. In a 340 px Inspector the defaults are 11, 78, and 219 px. A
-  [resizable grid](editor/guides/widget-kit.md#property-rows) resolves the label width before laying out the first
-  row so every row follows the same drag. The row hosts the widgets in its values and takes its marks from
-  `row_marks`. Each row reserves its status column in edit and in play, so labels stay aligned and the row
-  needs no pin slot at its end. The column shows a filled `persist.pin` for `PINNED` or `COVERED` and an outline
-  `persist.pin.outline` for `PARTIAL`. A `COVERED` pin is passive. With `row_marks::pin` set to `OFF`, the column
-  shows the play change dot if `changedByPlay` is set and stays blank otherwise.
+  [resizable grid](editor/guides/widget-kit.md#property-rows) gives each section its own label width, resolved before
+  its first row is laid out, so each section's rows follow its own drag. The row hosts the widgets in its values and
+  takes its marks from `row_marks`. Each row reserves its status column in edit and in play, so labels stay aligned and
+  the row needs no pin slot at its end. The column shows a filled `persist.pin` for `PINNED` or `COVERED` and an outline
+  `persist.pin.outline` for `PARTIAL`. A `COVERED` pin is passive. With `row_marks::pin` set to `OFF`, the column shows
+  the play change dot if `changedByPlay` is set and stays blank otherwise.
   Alt + left click pins a `pinnable` row. The row claims
   the left button in its constructor, before its values are submitted, so they start no edit, drag, or popup, and
   `pin_pressed()` reports the click with `alt_pin_at()` giving its point (a vector's component is found from it). A

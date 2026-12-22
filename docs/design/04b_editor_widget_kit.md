@@ -775,12 +775,13 @@ The default layout constants of 3.14 (262, 340, 236, a 0.59 bottom-left share) a
 | Add component | full width, 28 tall, dashed 1 px `controlLine`, 12 px add icon; wrapper padding 12 10 | |
 | Thumbnail | 72 x 72, radius 6, `sunken`, 1 px `line`; caption 76 wide, `CAPTION`, one line with ellipsis | |
 | Panel tool row | 30 plus 1 px `line2`, padding 0 10, gap 8 (Persist: info text, spacer, Clear all; Console: All levels, filter, Auto-scroll, Clear) | |
-| Persist table | columns `150 170 1fr 150 26`, gap 10; header 24 `CAPTION` `faint` with a `line` rule; rows 30 with `line` rules; edit column `LOG`: before `faint`, arrow `text`, after `persist`. Since 2026-12-09 the rows are selectable, the primary selection's pins drawn selected (3.16.11) | |
-| Console line `.log` | `LOG`, 19 tall, gap 10: time (12 cells) `faint`, level (40) INFO `accent` / WARN `play`, category (64) `muted`, message `text` (WARN rows `playText`), ellipsis | `sunken` |
+| Persist table | columns `150 170 1fr 150 26`, gap 10; header 24 `CAPTION` `faint` with a `line` rule; rows 30 with `line` rules; edit column `LOG`: before `faint`, arrow `text`, after `persist`. Since 2026-12-09 the rows are selectable, the primary selection's pins drawn selected (3.16.11). Since 2026-12-22 (3.16.12, #327) Entity, Value and Changed by resize, Changed by (after the `1fr` column) by its leading edge, and the skipped table's Entity and Value; one unbroken 1 px `line2` line per resizable column from the header's top through every row | |
+| Console line `.log` | `LOG`, 19 tall, gap 10: time (12 cells) `faint`, level (40) INFO `accent` / WARN `play`, category (64) `muted`, message `text` (WARN rows `playText`), ellipsis. Since 2026-12-22 (3.16.12, #327) the Console and AI Session logs resize the time, level and category columns (the AI Session's level and kind: it has no time column), one unbroken 1 px `line2` line down the gap after each through the lines shown | `sunken` |
 | Status bar | 24, padding 0 10, gap 16, no separators. Since 2026-12-09: the `ONLINE` dot + AI port and clients, leading, only while an AI transport is open (the TCP port listens or a stdio agent is connected), spacer, build and GPU, fps and ms (`MONO_SMALL`). The mockup's AI state ("Ready"), scene and unsaved (`statusDim`) and pin + persist count are gone (3.16.12); the title area's dot marks unsaved changes | `chrome.status`; `CAPTION` status text |
 
 Structural lines are `line2`, data rules are `line`, control edges are `controlLine`; there are no rules inside content
-and splitters are 1 px.
+and splitters are 1 px. The one exception is a resizable column boundary, a 1 px `line2` line at rest in a property
+section, a table and a log (amended 2026-12-22, #327; 3.16.12).
 
 ## 3.16.4 Widgets
 
@@ -997,10 +998,10 @@ All containers are RAII scope objects and cannot be copied.
 |---|---|
 | `panel_shell` | the body of every panel. Publishes the tab decoration (icon, badge, status dot, unsaved), adds header actions, wraps the content below its strips in a scrolling child, and offers `footer(start, end)`: 24 px, `CAPTION` in `faint` |
 | `toolbar_strip`, `toolbar_group` | strip sizes MAIN 40, SUB 32, TOOL 30. Groups are PLAIN or SEGMENTED (`sunken`, padding 2, gap 2, radius 1.2r). `spacer()` is flexible; `separator()` |
-| `property_grid`, `property_section`, `property_row` | section header 28: chevron, icon, title, then a trailing pin, checkbox or mono tag; the header's pin shows only while pins can exist (`property_grid_props::pinColumn`, play; since 2026-12-09 it reserves no row slot). Body padding 8 10 10, row gap 5. Row slots `[status 11][label 78][values...]`, gap 6, since 2026-12-09 (`property_row_slots {status, label, values}`; they were `[change 6][label 78][values...][pin 20]`): the status column shows the row's pin while anything in it is pinned, else its play change dot, so a label starts at the same x on every row; a pinnable row is pinned by an Alt + left click, which its values never see, and its label then takes `persist`. `row_marks {changedByPlay, persisted, pinnable, pinned}` replaces `property_field_hooks`; `note()` adds an inline `CAPTION` note. As built, `property_row_props` holds `label`, `hint` (the row's tooltip), `marks`, `pinLabel`, `changeLabel`, `lines`, `readOnly`, `mixed` and `wrapLabel`: a label its slot would cut wraps between words onto lines of its own, the row as tall as its lines need (3.16.12, Project settings) |
+| `property_grid`, `property_section`, `property_row` | section header 28: chevron, icon, title, then a trailing pin, checkbox or mono tag; the header's pin shows only while pins can exist (`property_grid_props::pinColumn`, play; since 2026-12-09 it reserves no row slot). Body padding 8 10 10, row gap 5. Row slots `[status 11][label 78][values...]`, gap 6, since 2026-12-09 (`property_row_slots {status, label, values}`; they were `[change 6][label 78][values...][pin 20]`): the status column shows the row's pin while anything in it is pinned, else its play change dot, so a label starts at the same x on every row; a pinnable row is pinned by an Alt + left click, which its values never see, and its label then takes `persist`. `row_marks {changedByPlay, persisted, pinnable, pinned}` replaces `property_field_hooks`; `note()` adds an inline `CAPTION` note. As built, `property_row_props` holds `label`, `hint` (the row's tooltip), `marks`, `pinLabel`, `changeLabel`, `lines`, `readOnly`, `mixed` and `wrapLabel`: a label its slot would cut wraps between words onto lines of its own, the row as tall as its lines need (3.16.12, Project settings). Since 2026-12-22 (#327) each open section of a resizable grid has its own label width, kept by `property_section_props::widthKey`, and its own `line2` divider (3.16.12) |
 | `tree_view` | `ImGuiListClipper`, 22 px rows, indent 6 + 16 per depth, chevron, type icon, name, trailing badge, count or dot (since 2026-12-09 a pin and a dot in marker columns of their own, `tree_row::pinned` and `tree_row::markers`, placed at `tree_row_parts::pin` and `dot`); selected row `accentSoft` with radius 4; drag and drop with an insert line; inline rename |
-| `list_view` | log rows (time, level, category, message columns) and history rows |
-| `table_view` | column template such as `150 170 1fr 150 26` with gap 10; header 24 in `faint`; rows 30; `line` rules; ImGui's resize and sort kept under kit header cells |
+| `list_view` | log rows (time, level, category, message columns) and history rows. Since 2026-12-22 (#327) a `LOG` list with `list_view_props::resizable` drags its time, level and category columns, one unbroken 1 px `line2` line down each gap (3.16.12) |
+| `table_view` | column template such as `150 170 1fr 150 26` with gap 10; header 24 in `faint`; rows 30; `line` rules; ImGui's resize and sort kept under kit header cells (as built the kit resizes and sorts, 3.16.12). Since 2026-12-22 (#327) a resizable column shows one unbroken 1 px `line2` line from the header's top through every row, and one after the `1fr` column is dragged by its leading edge |
 | `grid_view` | 72 px thumbnails with 76 px captions |
 | `status_strip` | 24 px; segments measured in the same frame; gap 16; no separators; gradient fill |
 | `overlay_card`, `banner` | overlay card: corner-anchored, `overlay` fill, radius 5 or 6. Banner: prefab tone (`prefabSoft`, `prefabLine`) or play tone (`playSoft`, `playText`) |
@@ -1605,21 +1606,56 @@ date below, and since then the approved editor, not the mockup, is the reference
   - the goldens and the structural references are regenerated (`--conjure-update-golden`) only from a build the owner
     approved, never to make a failing check pass. The first capture is of build 196cc68c, approved on 2026-12-10: the
     goldens in the six original themes at 100 and 150 %, the structural references in the same six at 100 %.
-- **Inspector columns (in practice, U1-H, 2026-12-17).** The 78 px label is the default. Dragging the gap between a
-  label and its value in any row or group moves the divider for every row in that Inspector. Hovering or dragging
-  shows the horizontal resize cursor and a 1 px `line2` divider through the rows. The gap stays clear at rest.
-  A double-click restores the default. The panel remembers the width for the session, even after closing and
-  reopening. At 100 % the label can shrink to 48 px. Values keep 165 px for three 15 px axis tags and three 40 px
+- **Resizable columns (in practice; the Inspector's built in U1-H, 2026-12-17; every panel's rebuilt 2026-12-22,
+  #327).** A resizable property grid (the Inspector, Project settings, the Theme editor and the Profiler) gives each
+  open section of rows or groups its own label width and its own divider: one 1 px `line2` line down the gap between
+  labels and values, from just below the section's header to the section's bottom (its last line and the body's 10 px
+  bottom padding, where it meets the next section's `line2` rule in a T). The line is `line2` at rest, under the
+  pointer and while dragged; the horizontal resize pointer alone shows that it moves. It never enters a header, and a
+  collapsed section, a section with no row or group (a note alone) and the Inspector's entity block draw none. A
+  full-width note or widget across the gap (`property_section::note`, `property_section::place()`, the Profiler's
+  Frame sparkline) covers it: the line stops at the note's top and goes on below it, so no text is crossed, and a
+  section whose first line is such a note starts its line under it. Past `MAX_DIVIDER_PIECES` (16) covers, the rest of
+  the section draws no line. The drag strip is the gap alone, so labels, values and row buttons keep their clicks and
+  an Alt+press in the gap still pins the row. A drag from any part of the line resizes that section's rows alone, a
+  double click puts the section back on the grid's width, and a press on a header at the gap's x opens or closes the
+  section like any press on it and drags nothing. `property_section_props::widthKey` names what keeps the width (the
+  section's key when empty): the Inspector keys a component by its type and a script by its class (`script:<class>`),
+  so a type or class keeps its width whichever entity or slot shows it, and sections of one width key drag together.
+  Undragged sections share the grid's default (the Inspector's 78 px; the other three the panel's widest label,
+  capped by `property_label_room`), so at rest every line and value sits at one x, as in the mock-up. The width lives
+  in the panel window's state storage for as long as the editor runs: it survives other selections, closing and
+  reopening the panel, Play and Stop and scene changes, and is not written to the layout (#352 is open to keep it).
+  At 100 % the label can shrink to 48 px and the values keep 165 px, for three 15 px axis tags and three 40 px
   fields, giving labels a range of 48 to 132 px in a 340 px panel. Below 286 px the widest label is the default
-  78 px. Narrowing the panel temporarily preserves the choice for when the panel grows again.
-  **Overruled by the owner (2026-12-17, check-in 17c; recorded 2026-12-21, #327).** His check of the columns failed on
-  this ruling, though the Inspector's drag passed: "Works in inspector according to test, but does not appear to be
-  adjustable on Project Settings, Console, or any other panel with columns. These should also have a vertical dividing
-  line that shows where the user can click and drag to resize." So the gap does not stay clear at rest: a quiet vertical
-  rule marks every adjustable column boundary before hover, and the boundary being hovered or dragged is highlighted.
-  The same resizable boundary goes into every panel with columns, not only the Inspector: Project settings, the Theme
-  editor, the Profiler, the Assets and Pins tables, the Console and AI Session logs, and the other multi-column views.
-  Until #327 lands, the paragraph above describes the Inspector as built.
+  78 px. A panel narrowed after a drag squeezes the dragged width and gives it back when it grows.
+  Tables and logs resize the same way, with one unbroken 1 px `line2` line per resizable column in every state: the
+  Assets table's Type and Status, the Persist pins table's Entity, Value and Changed by and its skipped table's Entity
+  and Value, from the header's top through every row, selected rows included; and the Console and AI Session logs'
+  time, level and category (the AI Session's level and kind: it has no time column), down every line shown. A
+  resizable column after the `FILL` column is dragged by its leading edge (Assets Type and Status, Pins Changed by).
+  No column goes under `TABLE_MIN_COLUMN`, and a drag never widens one past what leaves the `FILL` column its least;
+  there the line stops and the pointer runs on. A narrowed panel squeezes the dragged columns and gives the widths
+  back when it grows. The build-errors dialog's log list stays fixed: the dialog sizes itself from its lines' natural
+  widths, which dragged widths would fight.
+  Everywhere, a click stores nothing: nothing is stored until the pointer moves 3 px sideways (half ImGui's drag
+  threshold, shared with a number field's scrub), so a press that slips up or down stays a click; a drag in a narrowed
+  panel starts from the widths shown, and a press whose pointer position is unknown writes nothing. Differences from the
+  mock-up: the line shows at rest; it meets the next section's rule in a T; a section whose first line is a note starts
+  its line under the note (Project settings' Project, the Theme editor's sections, the Profiler's Frame); and collapsed
+  or row-less sections and the entity block have none.
+  **The rulings.** Built first (U1-H, 2026-12-17) for the Inspector alone: one width for the whole grid, its divider
+  shown only under the pointer and while dragged, the gap clear at rest. **Overruled by the owner (2026-12-17,
+  check-in 17c; recorded 2026-12-21, #327).** His check of the columns failed on that ruling, though the Inspector's
+  drag passed: "Works in inspector according to test, but does not appear to be adjustable on Project Settings,
+  Console, or any other panel with columns. These should also have a vertical dividing line that shows where the user
+  can click and drag to resize." So a quiet rule marks every adjustable boundary at rest, in every panel with columns.
+  The next build drew one line through every row and header of a grid, lit under the pointer and while dragged. The
+  owner's answer to that look (2026-12-22, #327): "Keep the line using the dark accent colour, I don't like the
+  changing hovered or clicked. I think width should be per component, a single line running from the header bar to
+  the bottom of it's panel, so you can then resize individual components rather than the whole inspector. It must
+  not cross headings like the mock-up shows." "The dark accent colour" is read as the dark resting line, `line2`, so
+  no boundary is highlighted when hovered or dragged; the paragraphs above describe the result.
 - **Fields and controls:**
   - axis tags join their fields, so vector fields are 48 px wide (the mockup's 6 px gap left 42 px, too narrow for
     "-1.25"). Since 2026-12-09 (owner) the components abut as well (`GAP_VECTOR` 0, was 5), so a 340 px inspector's
@@ -2092,7 +2128,16 @@ date below, and since then the approved editor, not the mockup, is the reference
   - a drop goes before or after a row in its top or bottom quarter (halves for a row that takes no children), inside
     in between, and to the end below the rows; the marker is a 2 px accent line at the target's depth or an outline;
   - `table_view` lays out, sorts (ascending, then descending) and resizes its columns itself (padding 10, gap 10), not
-    through ImGui's tables, whose draw channels and header the kit would paint around; both apply from the next frame;
+    through ImGui's tables, whose draw channels and header the kit would paint around; both apply from the next frame.
+    Amended 2026-12-22 (#327): a resizable column has one unbroken 1 px `line2` line from the header's top through
+    every row shown, selected rows included, in every state, and a drag from the header or from any row's part of the
+    gap resizes it. A `FILL` column takes what the others leave, so a resizable column after it is dragged by its
+    leading edge: the boundary that moves follows the pointer and the column's trailing edge stays;
+  - a `LOG` list with `list_view_props::resizable` drags the widths of its time, level and category columns
+    (`LOG_RESIZABLE_COLUMNS`): one unbroken 1 px `line2` line down the gap after each, through the lines shown, in
+    every state. The widths live in the view's window state, and `arrange_log_line(..., widths)` takes them (in pixels
+    at 100 %, an entry of 0 keeping the column's own width, never under `TABLE_MIN_COLUMN`) (amended 2026-12-22,
+    #327);
   - a log line is one line, cut with an ellipsis and whole in a tooltip (wrapping would break the clipper's even rows);
     TRACE and DEBUG are muted, ERROR and FATAL in `error`;
   - a history entry is its label with a muted detail right-aligned in at most half the row; the current entry is
