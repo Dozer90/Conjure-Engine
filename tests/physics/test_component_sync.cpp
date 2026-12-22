@@ -4,6 +4,7 @@
 #include "physics_test_fixture.h"
 
 #include "conjure/core/math/transform.h"
+#include "conjure/core/string_id.h"
 #include "conjure/ecs/archetype.h"
 #include "conjure/physics/components.h"
 #include "conjure/physics/queries.h"
@@ -13,6 +14,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <initializer_list>
 #include <span>
 #include <vector>
 
@@ -1235,6 +1237,78 @@ TEST_SUITE("physics/component_sync") {
             REQUIRE(after != nullptr);
             CHECK(after->linearVelocity.x == doctest::Approx(speed).epsilon(0.001));
             CHECK(after->angularVelocity.y == doctest::Approx(1.0f).epsilon(0.001));
+        }
+    }
+
+    TEST_CASE("regression - #349 a rigid_body edit made between the step and the pull reaches the body") {
+        // The pull took the whole component for the row's mirror, so a field written after the push looked
+        // applied at the next push and never reached Jolt. A system that runs in PHYSICS_STEP after the step,
+        // or before the pull in FIXED_END, writes in that window.
+        enum class late_edit : u8 {
+            MOTION_TYPE,
+            GRAVITY_FACTOR,
+            LAYER,
+        };
+        core::jobs::job_system jobs = {};
+        for (const bool parented : {false, true}) {
+            for (const late_edit edit : {late_edit::MOTION_TYPE, late_edit::GRAVITY_FACTOR, late_edit::LAYER}) {
+                CAPTURE(parented);
+                CAPTURE(static_cast<u32>(edit));
+                physics::physics_settings settings = test_settings();
+                settings.allowSleeping = false;
+                REQUIRE(settings.layers.add_layer(core::string_id("apart")).has_value());
+                settings.layers.set_collides(0, 1, false);
+                physics_fixture fixture(jobs, settings);
+                (void)fixture.spawn_ground();
+                // The LAYER box rests on the ground, which its new layer does not collide with; the others fall.
+                const f32 startHeight = edit == late_edit::LAYER ? 0.5f : 50.0f;
+                const ecs::entity box = fixture.spawn_box(math::vec3(0.0f, startHeight, 0.0f));
+                if (parented) {
+                    // The pull writes a parented body row by row (pull_parented_rows), not chunk by chunk.
+                    const ecs::entity parent = fixture.create_at(math::vec3(0.0f));
+                    scene::parent link = {};
+                    link.value = parent;
+                    CONJURE_REQUIRE_OK(fixture.world.add<scene::parent>(box, link));
+                }
+                fixture.run_steps(10);
+
+                fixture.physics.push_transforms(STEP);
+                fixture.physics.step(STEP);
+                physics::rigid_body *body = fixture.world.get<physics::rigid_body>(box);
+                REQUIRE(body != nullptr);
+                switch (edit) {
+                    case late_edit::MOTION_TYPE: body->motionType = physics::motion_type::STATIC; break;
+                    case late_edit::GRAVITY_FACTOR: body->gravityFactor = 0.0f; break;
+                    case late_edit::LAYER: body->layer = 1; break;
+                }
+                fixture.physics.pull_transforms();
+                fixture.physics.collect_contact_events();
+
+                // The next push sees the edit.
+                fixture.run_step();
+                const math::vec3 position = fixture.position_of(box);
+                const physics::rigid_body *now = fixture.world.get<physics::rigid_body>(box);
+                REQUIRE(now != nullptr);
+                const f32 fallSpeed = now->linearVelocity.y;
+                fixture.run_steps(30);
+                switch (edit) {
+                    case late_edit::MOTION_TYPE:
+                        CHECK(fixture.position_of(box).y == doctest::Approx(position.y).epsilon(1.0e-5));
+                        break;
+                    case late_edit::GRAVITY_FACTOR: {
+                        // Without gravity only the damping changes the speed, and it makes it smaller.
+                        const physics::rigid_body *later = fixture.world.get<physics::rigid_body>(box);
+                        REQUIRE(later != nullptr);
+                        REQUIRE(fallSpeed < -1.0f);
+                        CHECK(later->linearVelocity.y >= fallSpeed);
+                        break;
+                    }
+                    case late_edit::LAYER:
+                        // Through the ground it no longer collides with.
+                        CHECK(fixture.position_of(box).y < -0.5f);
+                        break;
+                }
+            }
         }
     }
 }

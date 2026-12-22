@@ -264,6 +264,14 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   render pose stands still; the body is fetched once per row through `BodyLockInterfaceNoLock::TryGetBody`
   (no step runs during the pull) and its pose and velocities read from the `JPH::Body`. Parented bodies and
   characters are written in a serial tail (local pose = parent world pose inverse times body pose).
+  The pull takes into a row's mirror what it wrote itself, the two velocities and `isSleeping`, and no other
+  field: a motion type, layer, flag, mass or damping that a system wrote after the push still differs from
+  the mirror when the next push compares the two, and is applied then (#349). For a body that is awake
+  the pull overwrites the velocities and the `local_transform` written in that window, so only part of
+  such a write arrives: a body made KINEMATIC there keeps the speed it had, and one made STATIC stays
+  where it was. A change of motion type made in the window needs `set_linear_velocity` or `teleport`
+  beside it. A body that was already asleep is skipped by the pull and keeps what was written, and the
+  next push applies it.
   `pull_transforms(system_context *)` is the scheduled form: the persistent pull query (the match list,
   nothing more) is fanned out through `system_context::parallel_for_chunks`, so the step allocates
   nothing (a `context.view<>()` per run would allocate its match list every time); the dispatching

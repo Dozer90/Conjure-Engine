@@ -36,6 +36,16 @@ namespace {
     }
 
     /// <summary>
+    /// Takes into a row's mirror what the pull wrote into the component, and nothing else: a field a system
+    /// wrote after the push has to differ from the mirror still when the next push compares the two (#349).
+    /// </summary>
+    void mirror_pulled_fields(rigid_body &mirror, const rigid_body &pulled) noexcept {
+        mirror.linearVelocity = pulled.linearVelocity;
+        mirror.angularVelocity = pulled.angularVelocity;
+        mirror.isSleeping = pulled.isSleeping;
+    }
+
+    /// <summary>
     /// What a pose composed from local_transform changed against the pose of the last pull. The two parts are
     /// told apart because a character that was only turned keeps what its ground carries it with (teleport_row).
     /// </summary>
@@ -919,7 +929,7 @@ void physics_world::state::pull_chunk(ecs::chunk_view &chunk) {
         body.linearVelocity = jolt::from_jolt(joltBody->GetLinearVelocity());
         body.angularVelocity = jolt::from_jolt(joltBody->GetAngularVelocity());
         body.isSleeping = !awakeNow;
-        row->mirror = body;
+        mirror_pulled_fields(row->mirror, body);
 
         locals[index].position = current.position;
         locals[index].rotation = current.rotation;
@@ -964,7 +974,7 @@ void physics_world::state::pull_parented_rows() {
         body->linearVelocity = jolt::from_jolt(joltBody->GetLinearVelocity());
         body->angularVelocity = jolt::from_jolt(joltBody->GetAngularVelocity());
         body->isSleeping = !awakeNow;
-        row.mirror = *body;
+        mirror_pulled_fields(row.mirror, *body);
         write_local_pose(row.entity, current);
     }
 }
