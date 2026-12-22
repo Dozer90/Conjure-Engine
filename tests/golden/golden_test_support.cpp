@@ -98,6 +98,9 @@ namespace {
     /// (FRAME_END, after the extraction), so after render_offscreen it describes the frame that was read back.
     /// </summary>
     struct frame_statistics {
+        // A failed registration in the warm-up application must survive a successful second registration.
+        bool probeRegistrationFailed = false;
+        bool drawRegistrationFailed = false;
         u32 frames = 0;                             // frames the probe ran in
         bool rendererFound = false;                 // the application had a renderer subsystem
         engine::render_extract_stats extract = {};
@@ -461,7 +464,9 @@ namespace {
           }
         );
         probe.flags = ecs::system_flags::MAIN_THREAD;
-        CONJURE_REQUIRE_OK(scheduler.add_system(std::move(probe)));
+        if (!scheduler.add_system(std::move(probe)).has_value()) {
+            sStatistics.probeRegistrationFailed = true;
+        }
     }
 
     /// <summary>
@@ -494,7 +499,9 @@ namespace {
             drawer->text(math::vec3(0.0f, 2.2f, 0.0f), "Conjure golden", math::vec4(1.0f, 1.0f, 1.0f, 1.0f));
             ++sStatistics.debugDrawFrames;
         };
-        CONJURE_REQUIRE_OK(scheduler.add_system(std::move(draw)));
+        if (!scheduler.add_system(std::move(draw)).has_value()) {
+            sStatistics.drawRegistrationFailed = true;
+        }
     }
 }
 
@@ -626,6 +633,8 @@ void conjure::golden_test::check_scene(std::string_view sceneName, const scene_e
 
     sStatistics = {};
     const core::result<core::image> actual = golden_image::render_offscreen(sceneId, options);
+    REQUIRE_FALSE(sStatistics.probeRegistrationFailed);
+    REQUIRE_FALSE(sStatistics.drawRegistrationFailed);
     CONJURE_REQUIRE_OK(actual);
 
     // The frame that was read back drew what the scene holds, with every asset it names on the GPU.
