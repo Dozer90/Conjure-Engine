@@ -1066,6 +1066,7 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
             if (built.shape != nullptr) {
                 // The sensor flags and, for a static body that became or stopped being a trigger, the motion
                 // type Jolt holds (code sweep F408).
+                const bool triggerChanged = row->isTrigger != built.isTrigger;
                 row->isTrigger = built.isTrigger;
                 if (!sync_jolt_motion(*row)) {
                     // An implicit static body was created without motion properties and cannot turn into the
@@ -1080,6 +1081,14 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
                 // Mass properties follow separately: SetShape alone would either keep the stale inertia
                 // (false) or discard the authored mass (true).
                 bodies.SetShape(row->bodyId, built.shape.GetPtr(), false, JPH::EActivation::Activate);
+                if (triggerChanged && row->motion != motion_type::STATIC) {
+                    // SetShape does nothing, waking included, when it is handed the shape the body has, and a
+                    // single collider at the origin comes out of the shape cache as that very shape. A body
+                    // that became a trigger has to wake to fall through what it rested on and to see what is
+                    // inside it, and one that stopped being a trigger to be pushed out of it (code sweep F058).
+                    // A static body is never awake; a static trigger was woken by sync_jolt_motion.
+                    bodies.ActivateBody(row->bodyId);
+                }
                 if (shapeFirst) {
                     // Not an implicit static body, so the row stays.
                     apply_motion_type(*row, authored, deferred);

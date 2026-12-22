@@ -610,6 +610,73 @@ TEST_SUITE("physics/component_sync") {
         CONJURE_CHECK_OK(fixture.physics.validate());
     }
 
+    TEST_CASE("regression - code sweep F058 an isTrigger edit wakes the sleeping body it is made on") {
+        // Sleeping is on, as it is in a game. The body's shape is one collider at the origin, which the shape
+        // cache hands back unchanged, so the rebuild gives Jolt the shape the body already has.
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        const ecs::entity ground = fixture.spawn_ground();
+        ecs::entity body = {};
+        bool sphere = false;
+        SUBCASE("a box") {
+            body = fixture.spawn_box(math::vec3(0.0f, 0.5f, 0.0f));
+        }
+        SUBCASE("a sphere") {
+            sphere = true;
+            body = fixture.spawn_sphere(math::vec3(0.0f, 0.5f, 0.0f));
+        }
+        fixture.run_steps(240);
+        REQUIRE(fixture.settled(body));
+        REQUIRE(fixture.position_of(body).y == doctest::Approx(0.5f).epsilon(0.02));
+
+        if (sphere) {
+            physics::sphere_collider *collider = fixture.world.get<physics::sphere_collider>(body);
+            REQUIRE(collider != nullptr);
+            collider->isTrigger = true;
+        } else {
+            physics::box_collider *collider = fixture.world.get<physics::box_collider>(body);
+            REQUIRE(collider != nullptr);
+            collider->isTrigger = true;
+        }
+        fixture.run_steps(60);
+        // A trigger collides with nothing: the body wakes and falls through the floor.
+        CHECK_FALSE(fixture.settled(body));
+        CHECK(fixture.position_of(body).y < 0.0f);
+        CHECK(fixture.physics.has_body(ground));
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
+    TEST_CASE("regression - code sweep F058 a sleeping kinematic body made a trigger reports what is inside it") {
+        // A kinematic trigger is kept awake so that it sees static and sleeping bodies (contact_events.h). One
+        // that was asleep when it became a trigger has to wake for that.
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        const ecs::entity zone =
+          fixture.spawn_box(math::vec3(0.0f, 5.0f, 0.0f), physics::motion_type::KINEMATIC, math::vec3(2.0f));
+        const ecs::entity post =
+          fixture.spawn_box(math::vec3(0.0f, 5.0f, 0.0f), physics::motion_type::STATIC, math::vec3(0.25f));
+        bool asleep = false;
+        SUBCASE("while it is awake") {
+            fixture.run_steps(2);
+        }
+        SUBCASE("after it fell asleep") {
+            asleep = true;
+            fixture.run_steps(240);
+        }
+        REQUIRE(fixture.settled(zone) == asleep);
+
+        physics::box_collider *collider = fixture.world.get<physics::box_collider>(zone);
+        REQUIRE(collider != nullptr);
+        collider->isTrigger = true;
+        trigger_tally tally = {};
+        tally.trigger = zone;
+        tally.other = post;
+        tally.run(fixture, 5);
+        CHECK(tally.enters == 1);
+        CHECK(tally.exits == 0);
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
     TEST_CASE("regression - code sweep F058 editing physics_material.friction on a live body reaches Jolt") {
         // A box slides over a floor, one of the two surfaces without friction (friction combines as
         // sqrt(f1 * f2)). That surface then gets friction through its component and the box stops. The edited

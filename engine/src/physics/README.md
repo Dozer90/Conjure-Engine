@@ -137,9 +137,16 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   chunk was written, not which row, so every row of a stamped chunk is compared with what its body was built
   from: `body_record::colliderSignature` (`collider_signature()`, a hash of the fields' bits, the mesh of a convex
   or mesh collider by its asset id) and `body_record::surface` (the friction and restitution Jolt holds). Only a
-  row that differs is marked, SHAPE or PROPERTIES, and `apply_rebuilds` rebuilds it in the same push; a rebuild
-  wakes its body, so the other bodies of the chunk are left asleep. `isTrigger` is part of the signature: the
-  rebuild sets the sensor flag (and replaces an implicit static body that becomes a trigger, P21). A chunk
+  row that differs is marked, SHAPE or PROPERTIES, and `apply_rebuilds` rebuilds it in the same push; the
+  other bodies of the chunk are not touched. `isTrigger` is part of the signature: the rebuild sets the
+  sensor flag (and replaces an implicit static body that becomes a trigger, P21). What a rebuild wakes: a
+  SHAPE rebuild wakes the body it is made on, unless that body is static. Jolt does so when it is given a
+  new shape; a change of `isTrigger` alone on a single collider at the origin gets the shape the body
+  already has back from the shape cache, for which `SetShape` does nothing, so `apply_rebuilds` wakes the
+  body itself. A PROPERTIES rebuild (friction, restitution) wakes nothing. No rebuild wakes another body: one
+  asleep on a collider that shrank, moved or became a trigger stays where it is until something else wakes
+  it (#348). And a body that already touches a collider when it becomes a trigger in place gets no
+  `TRIGGER_ENTER` for that contact, which later ends with the `EXIT` of the solid contact it began as. A chunk
   where only `local_transform` was stamped, which is every chunk of awake bodies after a pull, is left after
   eight column lookups. The same pass is where a root body made of colliders alone follows its
   `local_transform` (pose and scale, `follow_root_transform`, shared with the `rigid_body` rows): no other query
