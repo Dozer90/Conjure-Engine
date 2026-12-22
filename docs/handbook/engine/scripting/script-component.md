@@ -27,7 +27,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`script_store`](script-component/script-store.md) | Generational storage of script sets plus the managed slot -&gt; entry reverse map. Handles pack a 20-bit index and a 12-bit generation (1..4095, 0 never issued) into the component&#x27;s 32 bits. |
+| [`script_store`](script-component/script-store.md) | Generational storage of script sets plus the managed slot -&gt; entry reverse map. Handles pack a 19-bit index, a table selector and a 12-bit generation (1..4095, 0 never issued) into the component&#x27;s 32 bits. <code>INDEX_BITS</code> includes the selector. The upper half of that field names worker-parsed sets. |
 
 ## Enumerations
 
@@ -90,13 +90,13 @@ CONJURE_ENUM_FLAGS(script_entry_flags)
 
 <div class="function-declaration" id="function-script-component-ops-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../ecs/component/component-ops.html">ecs::component_ops</a> script_component_ops() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The lifecycle hooks the component registers: copy deep-copies the set, destruct frees it; both go through <code>script_runtime::active()</code> and do nothing when no runtime is alive.</p>
+<p>Copy creates a fresh set in the active runtime. Destruct releases a parsed archive set even after runtime teardown. Ordinary sets need the active runtime for both hooks.</p>
 
 #### `script_component_serializer` {#function-script-component-serializer}
 
 <div class="function-declaration" id="function-script-component-serializer-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../ecs/component/component-serializer.html">ecs::component_serializer</a> script_component_serializer() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The serializer hooks of the component: {&quot;scripts&quot;:[{&quot;class&quot;,&quot;hash&quot;,&quot;fields&quot;}]} (plus &quot;<code>entityFields</code>&quot; for an entry with marked entity fields) through the active runtime; remapEntities rewrites the <code>ENTITY</code> fields of every entry with the class schema and the marked fields the schema does not describe. Without a live runtime writeJson writes {&quot;scripts&quot;:[]} for a component without a set and fails with <code>INVALID_STATE</code> for one with a set (its scripts would be lost), readJson fails with <code>INVALID_STATE</code>, remapEntities does nothing.</p>
+<p>The serializer hooks of the component: {&quot;scripts&quot;:[{&quot;class&quot;,&quot;hash&quot;,&quot;fields&quot;}]} (plus &quot;<code>entityFields</code>&quot; for an entry with marked entity fields). Loader threads parse into independent archive sets. On the main thread, remapEntities rewrites the <code>ENTITY</code> fields of every entry with the class schema and the marked fields the schema does not describe. Without a live runtime writeJson writes {&quot;scripts&quot;:[]} for a component without a set and fails with <code>INVALID_STATE</code> for one with a set (its scripts would be lost), readJson fails with <code>INVALID_STATE</code>, remapEntities does nothing.</p>
 
 <!-- doc-content:notes:start -->
 

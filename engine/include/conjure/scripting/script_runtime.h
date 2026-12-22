@@ -41,7 +41,9 @@
 // per process (asserted; script_runtime::active() is what the component hooks and the core table entries
 // reach). It owns the host, the class registry, the store, the frame block, the pending queues and the
 // DOD query scopes; attach_world() wires the ADDED/REMOVED observers of script_component and of the activity
-// tags (set_activity_tags). Every method runs on the main thread.
+// tags (set_activity_tags). The main thread owns the runtime and may run a queued load itself. Only a
+// replacement with live instances processes activity. A worker checks only for runtime presence on a read.
+// An import joined by the main thread can also read class names to write its parsed sets.
 
 namespace conjure::scripting {
 
@@ -924,7 +926,8 @@ namespace conjure::scripting {
             core::delegate<void(conjure_native_api &table)> on_core_entries_filled = {};
 
             /// <summary>
-            /// The single live runtime of the process, or nullptr.
+            /// The single runtime or nullptr. A loader running on a worker can only check presence. A queued
+            /// load taken by the main thread uses the ordinary store, like a blocking load.
             /// </summary>
             [[nodiscard]] static script_runtime *active() noexcept;
 
@@ -937,7 +940,7 @@ namespace conjure::scripting {
             // Component hooks (called by the script_component ops and serializer, R29)
 
             /// <summary>
-            /// ops.copy: a deep copy of the set for a new component instance (owner unknown until ADDED).
+            /// ops.copy: deep-copy a stored or parsed set for a new instance (owner unknown until ADDED).
             /// </summary>
             [[nodiscard]] u32 clone_set_for_copy(u32 handle);
 
@@ -949,7 +952,8 @@ namespace conjure::scripting {
 
             /// <summary>
             /// serializer.writeJson: the {"scripts":[...]} object of a set (live fields refreshed first; the
-            /// serialize_entity_scripts form, "started", "created" and "entityFields" included).
+            /// serialize_entity_scripts form, "started", "created" and "entityFields" included). An importer may
+            /// write a parsed set on a worker while the main thread waits and the registry is stable.
             /// </summary>
             void write_set_json(u32 handle, core::json::writer &out);
 
@@ -1019,7 +1023,7 @@ namespace conjure::scripting {
             );
             void warn_missing_class_once(u64 classHash);
             void log_faulted(i32 slot, script_callback callback, const script_entry &entryValue) const;
-            void write_set_entries_json(script_set &set, core::json::writer &out);
+            void write_set_entries_json(const script_set &set, core::json::writer &out);
             [[nodiscard]] core::result<void> replace_set_entries(u32 handle, const core::json::value &in);
     };
 

@@ -77,6 +77,7 @@ conjure_add_module(scripting
         native_api.cpp
         native_api_core.cpp
         null_script_host.cpp
+        script_archive.h
         script_class_registry.cpp
         script_component.cpp
         script_fields.cpp

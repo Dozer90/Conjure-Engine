@@ -115,7 +115,7 @@ class CONJURE_API script_runtime
 
 <div class="function-declaration" id="function-active-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="script-runtime.html">script_runtime</a> *active() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The single live runtime of the process, or <code>nullptr</code>.</p>
+<p>The single runtime or <code>nullptr</code>. A loader running on a worker can only check presence. A queued load taken by the main thread uses the ordinary store, like a blocking load.</p>
 
 #### `activity_tags` {#function-activity-tags}
 
@@ -202,7 +202,7 @@ class CONJURE_API script_runtime
 <div class="function-declaration" id="function-clone-set-for-copy-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> clone_set_for_copy(
     <a href="../../core/types.html#symbol-u32">u32</a> handle);</code></pre></div>
 
-<p><code>ops.copy</code>: a deep copy of the set for a new component instance (owner unknown until <code>ADDED</code>).</p>
+<p><code>ops.copy</code>: deep-copy a stored or parsed set for a new instance (owner unknown until <code>ADDED</code>).</p>
 
 #### `collect_entry_fields` {#function-collect-entry-fields}
 
@@ -629,7 +629,7 @@ class CONJURE_API script_runtime
     <a href="../../core/types.html#symbol-u32">u32</a> handle,
     <a href="../../core/json/writer/json-writer.html">core::json::writer</a> &amp;out);</code></pre></div>
 
-<p><code>serializer.writeJson</code>: the {&quot;scripts&quot;:[...]} object of a set (live fields refreshed first; the <code>serialize_entity_scripts</code> form, &quot;started&quot;, &quot;created&quot; and &quot;<code>entityFields</code>&quot; included).</p>
+<p><code>serializer.writeJson</code>: the {&quot;scripts&quot;:[...]} object of a set (live fields refreshed first; the <code>serialize_entity_scripts</code> form, &quot;started&quot;, &quot;created&quot; and &quot;<code>entityFields</code>&quot; included). An importer may write a parsed set on a worker while the main thread waits and the registry is stable.</p>
 
 ### Private
 
@@ -794,7 +794,7 @@ class CONJURE_API script_runtime
 #### `write_set_entries_json` {#function-write-set-entries-json}
 
 <div class="function-declaration" id="function-write-set-entries-json-1"><pre><code><span class="k">void</span> write_set_entries_json(
-    <a href="../script-component/script-set.html">script_set</a> &amp;set,
+    <span class="k">const</span> <a href="../script-component/script-set.html">script_set</a> &amp;set,
     <a href="../../core/json/writer/json-writer.html">core::json::writer</a> &amp;out);</code></pre></div>
 
 <!-- doc-content:notes:start -->

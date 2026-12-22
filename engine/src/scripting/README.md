@@ -117,11 +117,12 @@ destroyed by any path or the world is detached.
 
 ## Threading
 
-Everything is main-thread only: the CLR is started and every managed call is made from the thread
+The live script store, managed calls and CLR startup all belong to the thread
 `core::jobs::is_main_thread()` names, and every native entry but `log_write` asserts on other threads and
 fails softly (0 / `-NOT_INITIALIZED`; the SDK throws `InvalidOperationException` before reaching native, so
-only a raw function pointer captured by a `Task` gets that far). `managed_build_runner` is the one
-exception: the build process runs on a dedicated thread named "dotnet-build", never on a job worker, joined by
+only a raw function pointer captured by a `Task` gets that far). A scene or prefab loader on a worker
+parses into the archive table described below. `managed_build_runner` runs the build process on a dedicated
+thread named "dotnet-build", never on a job worker, joined by
 `wait()` and the destructor, and its report is posted with `core::jobs::post_to_main_thread`, so the caller drains
 that queue. The frame block is written by native
 before each phase and read by managed during it.
@@ -168,10 +169,25 @@ nullptr}`: the copy hook deep-copies the set, destruct frees it, `writeJson` / `
 consults it for types without reflection) and the marked entity fields below. Every ECS path
 (`component_to_json`, `write_archive_json` / `read_archive_json`, archives, scene files, prefabs, snapshots)
 therefore carries scripts without the scene module knowing scripting exists (R29); `tests/scripting/test_script_component.cpp` and
-`tests/integration/test_scripting_scene.cpp` assert the round trips. All hooks resolve the runtime through
-`script_runtime::active()`. Without a live runtime, the copy hook drops the set (WARN), destruct and
-`remapEntities` do nothing, and `readJson` as well as a `writeJson` of a component that has a set fail with `INVALID_STATE`, so a
-save never silently writes an empty script list.
+`tests/integration/test_scripting_scene.cpp` assert the round trips. Without a live runtime, the copy hook
+drops the set (WARN), `remapEntities` does nothing and `readJson` and a `writeJson` of a component with a
+set fail with `INVALID_STATE`. Destruction can still release a worker-parsed set.
+
+A loader on a worker checks for a runtime without dereferencing it. It decodes the same fields as a main-thread read,
+then publishes an immutable set in a process-wide table. The archive owns its handle until destruction,
+including on a refused file or a startup failure that tears down scripting before the last asset job.
+A mutex protects the slots and free list. A reader keeps the data alive after unlocking. The 4-byte handle
+keeps its 12 generation bits. Bit 19 selects the table and the low 19 bits address up to 524,288 sets per
+table. Releasing a slot advances its generation.
+
+A main-thread read uses the ordinary store, even when `wait()` or `parallel_for` takes a queued load.
+Only replacement of live instances needs to dispatch pending activity. Parsing a fresh set leaves that
+work for the normal flush. Play snapshots and other main-thread copies count towards the 524,288 sets.
+The first failed allocation at capacity logs the limit. Freeing a set allows a later limit error to be reported.
+Clearing the ordinary store, reloading an assembly and shutting down the host leave worker archives
+alone. Writing one uses the current class names. Importers also write on workers, but the main thread joins
+the import before it can reload or tear down the class registry. Spawning copies the fields into a fresh ordinary
+set before remapping entity references. Neither the archive nor an earlier spawn shares the new set.
 
 A saved script entry may carry `"entityFields"`, the key of `script_entry::entityFields` (`add_script`'s
 `entityFields` argument): the sorted names of the top-level fields that hold packed entity ids, written only when

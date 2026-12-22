@@ -22,11 +22,12 @@
 
 // The script component and its store (docs/design/03_scripting.md D6, 2.2, R29).
 //
-// script_component is 4 bytes: a generational handle into the script_store the runtime owns. A set holds
+// script_component is 4 bytes: a generational handle into the runtime's script_store or, for an
+// archive parsed by a loader, the separate table of immutable parsed sets. A set holds
 // up to MAX_SCRIPTS_PER_ENTITY entries (class hash, managed slot, serialised JSON fields, marked entity fields,
 // flags). The component registers with custom copy/destruct hooks (deep copy of the set, so archives, duplicates
 // and snapshots never alias a store entry) and memcpy relocation; its serializer hooks write and read the script
-// set as JSON through the active runtime.
+// set as JSON. A loader needs no access to the live script instances.
 
 namespace conjure::scripting {
 
@@ -115,12 +116,13 @@ namespace conjure::scripting {
 
     /// <summary>
     /// Generational storage of script sets plus the managed slot -> entry reverse map. Handles pack a
-    /// 20-bit index and a 12-bit generation (1..4095, 0 never issued) into the component's 32 bits.
+    /// 19-bit index, a table selector and a 12-bit generation (1..4095, 0 never issued) into the component's
+    /// 32 bits. INDEX_BITS includes the selector. The upper half of that field names worker-parsed sets.
     /// </summary>
     class CONJURE_API script_store {
         public:
             static constexpr u32 INDEX_BITS = 20;
-            static constexpr u32 MAX_SETS = 1u << INDEX_BITS;
+            static constexpr u32 MAX_SETS = 1u << (INDEX_BITS - 1);
             static constexpr u32 GENERATION_MASK = 0xFFFu;
 
         private:
@@ -135,6 +137,7 @@ namespace conjure::scripting {
             std::vector<script_entry_id> mSlotToEntry = {};     // indexed by managed slot
             usize mMappedCount = 0;                             // valid records of mSlotToEntry
             usize mLiveCount = 0;
+            bool mLimitReported = false;
 
         public:
             script_store();
@@ -153,7 +156,7 @@ namespace conjure::scripting {
             [[nodiscard]] u32 create_set(ecs::entity owner);
 
             /// <summary>
-            /// Deep-copies a set into a new one: same class hashes, JSON and marked entity fields, no managed
+            /// Deep-copies a stored or parsed set: same class hashes, JSON and marked entity fields, no managed
             /// slots, flags reset to CLASS_MISSING where it was set. INVALID_SET_HANDLE for an invalid source.
             /// </summary>
             [[nodiscard]] u32 clone_set(u32 handle, ecs::entity owner = {});
@@ -226,11 +229,11 @@ namespace conjure::scripting {
             /// Handle arithmetic.
             /// </summary>
             [[nodiscard]] static constexpr u32 make_handle(u32 index, u32 generation) noexcept {
-                return (generation & GENERATION_MASK) << INDEX_BITS | (index & (MAX_SETS - 1));
+                return (generation & GENERATION_MASK) << INDEX_BITS | (index & ((1u << INDEX_BITS) - 1));
             }
 
             [[nodiscard]] static constexpr u32 handle_index(u32 handle) noexcept {
-                return handle & (MAX_SETS - 1);
+                return handle & ((1u << INDEX_BITS) - 1);
             }
 
             [[nodiscard]] static constexpr u32 handle_generation(u32 handle) noexcept {
@@ -243,14 +246,15 @@ namespace conjure::scripting {
     };
 
     /// <summary>
-    /// The lifecycle hooks the component registers: copy deep-copies the set, destruct frees it; both go
-    /// through script_runtime::active() and do nothing when no runtime is alive.
+    /// Copy creates a fresh set in the active runtime. Destruct releases a parsed archive set even after
+    /// runtime teardown. Ordinary sets need the active runtime for both hooks.
     /// </summary>
     [[nodiscard]] CONJURE_API ecs::component_ops script_component_ops() noexcept;
 
     /// <summary>
     /// The serializer hooks of the component: {"scripts":[{"class","hash","fields"}]} (plus "entityFields" for an
-    /// entry with marked entity fields) through the active runtime; remapEntities rewrites the ENTITY fields of
+    /// entry with marked entity fields). Loader threads parse into independent archive sets. On the main
+    /// thread, remapEntities rewrites the ENTITY fields of
     /// every entry with the class schema and the marked fields the schema does not describe. Without a live
     /// runtime writeJson writes {"scripts":[]} for a component without a set and fails with INVALID_STATE for
     /// one with a set (its scripts would be lost), readJson fails with INVALID_STATE, remapEntities does nothing.

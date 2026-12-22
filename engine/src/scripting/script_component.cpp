@@ -1,9 +1,12 @@
 #include "conjure/scripting/script_component.h"
 
+#include "scripting/script_archive.h"
+
 #include "conjure/scripting/log_category.h"
 #include "conjure/scripting/script_runtime.h"
 
 #include "conjure/core/assert.h"
+#include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/log.h"
@@ -11,6 +14,7 @@
 #include "conjure/ecs/component_type_desc.h"
 
 #include <cstring>
+#include <memory>
 #include <utility>
 
 using namespace conjure;
@@ -31,6 +35,14 @@ u32 script_store::create_set(ecs::entity owner) {
         mFreeList.pop_back();
     } else {
         if (mSlots.size() >= MAX_SETS) {
+            if (!mLimitReported) {
+                mLimitReported = true;
+                CONJURE_LOG_ERROR(
+                  LOG_SCRIPTING,
+                  "Script set limit of {} reached. New scripts and copies, including Play snapshots, cannot be stored.",
+                  MAX_SETS
+                );
+            }
             CONJURE_ASSERT(false, "script_store: {} sets are live", MAX_SETS);
             return INVALID_SET_HANDLE;
         }
@@ -47,7 +59,14 @@ u32 script_store::create_set(ecs::entity owner) {
 }
 
 u32 script_store::clone_set(u32 handle, ecs::entity owner) {
-    const set_slot *source = live_slot(handle);
+    std::shared_ptr<const script_set> parsed = {};
+    const script_set *source = nullptr;
+    if (detail::is_parsed_set(handle)) {
+        parsed = detail::find_parsed_set(handle);
+        source = parsed.get();
+    } else {
+        source = find(handle);
+    }
     if (source == nullptr) {
         return INVALID_SET_HANDLE;
     }
@@ -55,7 +74,7 @@ u32 script_store::clone_set(u32 handle, ecs::entity owner) {
     // The copy is built before the new slot is taken: create_set may reallocate mSlots.
     script_set copy = {};
     copy.owner = owner;
-    for (const script_entry &entryValue : source->set.entries) {
+    for (const script_entry &entryValue : source->entries) {
         script_entry cloned = {};
         cloned.classHash = entryValue.classHash;
         cloned.managedSlot = INVALID_SLOT;
@@ -91,6 +110,7 @@ bool script_store::free_set(u32 handle) {
     }
     mFreeList.push_back(handle_index(handle));
     --mLiveCount;
+    mLimitReported = false;
     return true;
 }
 
@@ -292,15 +312,16 @@ namespace {
 
     void destruct_script_components(void *object, u32 count) {
         auto *components = static_cast<script_component *>(object);
-        script_runtime *runtime = script_runtime::active();
         for (u32 index = 0; index < count; ++index) {
-            if (components[index].setHandle == INVALID_SET_HANDLE) {
+            const u32 handle = std::exchange(components[index].setHandle, INVALID_SET_HANDLE);
+            if (handle == INVALID_SET_HANDLE) {
                 continue;
             }
-            if (runtime != nullptr) {
-                runtime->free_set_from_destruct(components[index].setHandle);
+            if (detail::is_parsed_set(handle)) {
+                detail::release_parsed_set(handle);
+            } else if (script_runtime *runtime = script_runtime::active()) {
+                runtime->free_set_from_destruct(handle);
             }
-            components[index].setHandle = INVALID_SET_HANDLE;
         }
     }
 
@@ -314,8 +335,7 @@ namespace {
             out.end_object();
             return core::result<void>::success();
         }
-        // The set lives in the runtime's store: without it an empty list would be written, and a save that
-        // succeeds while dropping every script is worse than one that fails.
+        // Writing a set needs the current class registry. Never silently save an empty script list.
         script_runtime *runtime = script_runtime::active();
         if (runtime == nullptr) {
             return core::error(
@@ -333,7 +353,12 @@ namespace {
         if (runtime == nullptr) {
             return core::error(core::error_code::INVALID_STATE, "script_component read without a live script_runtime");
         }
-        CONJURE_TRY_ASSIGN(const u32 handle, runtime->read_set_json(value->setHandle, in));
+        // Workers check presence only. On a failed startup the runtime can be destroyed during this read.
+        CONJURE_TRY_ASSIGN(
+          const u32 handle,
+          core::jobs::is_main_thread() ? runtime->read_set_json(value->setHandle, in)
+                                      : detail::read_parsed_set(value->setHandle, in)
+        );
         value->setHandle = handle;
         return core::result<void>::success();
     }

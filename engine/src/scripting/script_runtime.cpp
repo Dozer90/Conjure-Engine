@@ -1,5 +1,6 @@
 #include "conjure/scripting/script_runtime.h"
 
+#include "scripting/script_archive.h"
 #include "scripting/scripting_internal.h"
 
 #include "conjure/scripting/log_category.h"
@@ -17,7 +18,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <utility>
 
@@ -26,7 +30,9 @@ using namespace conjure::scripting;
 
 namespace {
 
-    script_runtime *sActiveRuntime = nullptr;
+    // A loader can outlive scripting on a failed startup. During parsing this pointer only answers
+    // whether a runtime is installed. In contrast, import joins its writers before the registry can change.
+    std::atomic<script_runtime *> sActiveRuntime = nullptr;
 
     constexpr usize SCRATCH_ARENA_BYTES = 512 * KIB;
     constexpr usize SCRATCH_BLOCK_BYTES = 64 * KIB;
@@ -73,6 +79,81 @@ namespace {
         sorted.erase(std::unique(sorted.begin(), sorted.end()), sorted.end());
         return sorted;
     }
+
+    // An archive owns its handle until destruction, even on a failed startup where assets can outlive
+    // the runtime. A reader takes a stable, immutable snapshot under the lock. Neither JSON parsing nor
+    // a spawn's deep copy nor destruction of the last snapshot needs the lock.
+    class parsed_set_table {
+        private:
+            struct parsed_slot {
+                std::shared_ptr<const script_set> value = {};
+                u32 generation = 1;
+            };
+
+            std::mutex mMutex = {};
+            std::vector<parsed_slot> mSlots = {};
+            std::vector<u32> mFreeList = {};
+
+            [[nodiscard]] parsed_slot *live_slot(u32 handle) {
+                const u32 index = script_store::handle_index(handle) & ~detail::PARSED_SET_BIT;
+                if (!detail::is_parsed_set(handle) || index >= mSlots.size()) {
+                    return nullptr;
+                }
+                parsed_slot &slot = mSlots[index];
+                return slot.generation == script_store::handle_generation(handle) && slot.value ? &slot : nullptr;
+            }
+
+        public:
+            [[nodiscard]] core::result<u32> publish(u32 handle, std::shared_ptr<const script_set> value) {
+                const std::lock_guard lock(mMutex);
+                if (handle != INVALID_SET_HANDLE) {
+                    parsed_slot *slot = live_slot(handle);
+                    if (slot == nullptr) {
+                        return core::make_error(scripting_error::INSTANCE_NOT_FOUND, "unknown parsed script set");
+                    }
+                    slot->value.swap(value);
+                    return handle;
+                }
+
+                u32 index = 0;
+                if (!mFreeList.empty()) {
+                    index = mFreeList.back();
+                    mFreeList.pop_back();
+                } else {
+                    if (mSlots.size() == script_store::MAX_SETS) {
+                        return core::error(core::error_code::OUT_OF_RANGE, "too many archived script sets");
+                    }
+                    index = static_cast<u32>(mSlots.size());
+                    mSlots.emplace_back();
+                }
+                parsed_slot &slot = mSlots[index];
+                slot.value = std::move(value);
+                return script_store::make_handle(index, slot.generation) | detail::PARSED_SET_BIT;
+            }
+
+            [[nodiscard]] std::shared_ptr<const script_set> find(u32 handle) {
+                const std::lock_guard lock(mMutex);
+                const parsed_slot *slot = live_slot(handle);
+                return slot == nullptr ? nullptr : slot->value;
+            }
+
+            void release(u32 handle) {
+                std::shared_ptr<const script_set> retired = {};
+                const std::lock_guard lock(mMutex);
+                parsed_slot *slot = live_slot(handle);
+                if (slot == nullptr) {
+                    return;
+                }
+                retired.swap(slot->value);
+                slot->generation = slot->generation == script_store::GENERATION_MASK ? 1u : slot->generation + 1;
+                mFreeList.push_back(script_store::handle_index(handle) & ~detail::PARSED_SET_BIT);
+            }
+    };
+
+    [[nodiscard]] parsed_set_table &parsed_sets() {
+        static parsed_set_table sParsedSets = {};
+        return sParsedSets;
+    }
 }
 
 
@@ -94,7 +175,6 @@ script_runtime::script_runtime(std::unique_ptr<script_host> host) :
     mScratch(SCRATCH_ARENA_BYTES, SCRATCH_BLOCK_BYTES) {
     CONJURE_ASSERT(mHost != nullptr, "script_runtime needs a host");
     CONJURE_ASSERT(sActiveRuntime == nullptr, "one script_runtime per process (03_scripting.md 5)");
-    sActiveRuntime = this;
     *mFrameBlock = {};
     mNativeApi = make_native_api(mFrameBlock.get());
     mFrameBlock->time_scale = 1.0f;
@@ -104,6 +184,7 @@ script_runtime::script_runtime(std::unique_ptr<script_host> host) :
     // Reserved once: a scope open or close must not grow either list in steady state (08_testing.md 7.1).
     mQueryScopes.reserve(QUERY_SCOPE_RESERVE);
     mFreeQueryScopes.reserve(QUERY_SCOPE_RESERVE);
+    sActiveRuntime.store(this, std::memory_order_release);
 }
 
 script_runtime::~script_runtime() {
@@ -120,7 +201,7 @@ script_runtime::~script_runtime() {
     }
     attach_world(nullptr);
     if (sActiveRuntime == this) {
-        sActiveRuntime = nullptr;
+        sActiveRuntime.store(nullptr, std::memory_order_release);
     }
 }
 
@@ -1310,7 +1391,7 @@ managed_memory_delta script_runtime::sample_managed_memory() {
 }
 
 script_runtime *script_runtime::active() noexcept {
-    return sActiveRuntime;
+    return sActiveRuntime.load(std::memory_order_acquire);
 }
 
 
@@ -1323,6 +1404,10 @@ u32 script_runtime::clone_set_for_copy(u32 handle) {
 }
 
 void script_runtime::free_set_from_destruct(u32 handle) {
+    if (detail::is_parsed_set(handle)) {
+        detail::release_parsed_set(handle);
+        return;
+    }
     script_set *set = mStore.find(handle);
     if (set == nullptr) {
         return;
@@ -1340,11 +1425,19 @@ void script_runtime::free_set_from_destruct(u32 handle) {
 }
 
 void script_runtime::write_set_json(u32 handle, core::json::writer &out) {
-    script_set *set = mStore.find(handle);
     out.begin_object();
     out.key("scripts");
     out.begin_array();
-    if (set != nullptr) {
+    if (detail::is_parsed_set(handle)) {
+        // An importer can also write here. The main thread joins the import, so its workers can
+        // read the active class names. No store, managed fields or host calls on that path.
+        if (const auto parsed = detail::find_parsed_set(handle)) {
+            write_set_entries_json(*parsed, out);
+        }
+    } else if (script_set *set = mStore.find(handle)) {
+        for (script_entry &entryValue : set->entries) {
+            refresh_live_fields(entryValue);
+        }
         write_set_entries_json(*set, out);
     }
     out.end_array();
@@ -1352,6 +1445,9 @@ void script_runtime::write_set_json(u32 handle, core::json::writer &out) {
 }
 
 core::result<u32> script_runtime::read_set_json(u32 handle, const core::json::value &in) {
+    if (detail::is_parsed_set(handle) || !core::jobs::is_main_thread()) {
+        return detail::read_parsed_set(handle, in);
+    }
     if (!in.is_object() || !in["scripts"].is_array()) {
         return core::error(core::error_code::INVALID_ARGUMENT, "script_component JSON must be {\"scripts\":[...]}");
     }
@@ -2146,9 +2242,8 @@ bool script_runtime::remap_entry_entities(
     return true;
 }
 
-void script_runtime::write_set_entries_json(script_set &set, core::json::writer &out) {
-    for (script_entry &entryValue : set.entries) {
-        refresh_live_fields(entryValue);
+void script_runtime::write_set_entries_json(const script_set &set, core::json::writer &out) {
+    for (const script_entry &entryValue : set.entries) {
         const script_class_info *info = mClasses.find(entryValue.classHash);
         out.begin_object();
         out.key("class");
@@ -2180,78 +2275,113 @@ void script_runtime::write_set_entries_json(script_set &set, core::json::writer 
     }
 }
 
+namespace {
+
+    // The shared decoder has no live state. Only a replacement on the main thread can run callbacks.
+    [[nodiscard]] core::result<void> parse_script_entries(
+      const core::json::value &in,
+      core::small_vector<script_entry, 2> &parsed
+    ) {
+        if (!in.is_object() || !in["scripts"].is_array()) {
+            return core::error(core::error_code::INVALID_ARGUMENT, "expected {\"scripts\":[...]}");
+        }
+
+        const core::json::value scripts = in["scripts"];
+        for (const core::json::value item : scripts) {
+            if (!item.is_object()) {
+                return core::error(core::error_code::INVALID_ARGUMENT, "every script entry must be an object");
+            }
+            u64 classHash = 0;
+            if (item["hash"].is_number()) {
+                classHash = item["hash"].as_u64();
+            } else if (item["class"].is_string() && !item["class"].as_string().empty()) {
+                classHash = script_name_hash(item["class"].as_string());
+            }
+            if (classHash == 0) {
+                return core::error(
+                  core::error_code::INVALID_ARGUMENT,
+                  "a script entry needs a \"class\" or a \"hash\""
+                );
+            }
+            if (parsed.size() >= MAX_SCRIPTS_PER_ENTITY) {
+                CONJURE_LOG_WARN(
+                  LOG_SCRIPTING, "more than {} scripts on an entity; extra dropped", MAX_SCRIPTS_PER_ENTITY
+                );
+                break;
+            }
+            script_entry entryValue = {};
+            entryValue.classHash = classHash;
+            const core::json::value fieldsValue = item["fields"];
+            entryValue.fields =
+              fieldsValue.is_object() ? core::json::document::from_value(fieldsValue) : core::json::document::object();
+            if (item["started"].as_bool(false)) {
+                entryValue.flags |= script_entry_flags::STARTED;
+            }
+            // JSON written before "created" existed reads as not created: its OnCreate runs.
+            if (item["created"].as_bool(false)) {
+                entryValue.flags |= script_entry_flags::CREATED;
+            }
+            const core::json::value marked = item["entityFields"];
+            if (marked.is_valid()) {
+                if (!marked.is_array()) {
+                    return core::error(
+                      core::error_code::INVALID_ARGUMENT,
+                      "a script entry's \"entityFields\" must be an array of field names"
+                    );
+                }
+                std::vector<std::string> names = {};
+                for (const core::json::value name : marked) {
+                    if (!name.is_string() || name.as_string().empty()) {
+                        return core::error(
+                          core::error_code::INVALID_ARGUMENT,
+                          "every name in a script entry's \"entityFields\" must be a non-empty string"
+                        );
+                    }
+                    names.emplace_back(name.as_string());
+                }
+                entryValue.entityFields = normalised_entity_fields(names);
+            }
+            parsed.push_back(std::move(entryValue));
+        }
+        return core::result<void>::success();
+    }
+}
+
+std::shared_ptr<const script_set> conjure::scripting::detail::find_parsed_set(u32 handle) {
+    return parsed_sets().find(handle);
+}
+
+core::result<u32> conjure::scripting::detail::read_parsed_set(u32 handle, const core::json::value &in) {
+    auto parsed = std::make_shared<script_set>();
+    CONJURE_TRY(parse_script_entries(in, parsed->entries));
+    return parsed_sets().publish(handle, std::move(parsed));
+}
+
+void conjure::scripting::detail::release_parsed_set(u32 handle) {
+    parsed_sets().release(handle);
+}
+
 core::result<void> script_runtime::replace_set_entries(u32 handle, const core::json::value &in) {
     if (mStore.find(handle) == nullptr) {
         return core::make_error(scripting_error::INSTANCE_NOT_FOUND, "replace_set_entries on an unknown set");
     }
-    const core::json::value scripts = in["scripts"];
-    if (!in.is_object() || !scripts.is_array()) {
-        return core::error(core::error_code::INVALID_ARGUMENT, "expected {\"scripts\":[...]}");
-    }
-
-    // Parse first so a malformed document leaves the set untouched.
     core::small_vector<script_entry, 2> parsed = {};
-    for (const core::json::value item : scripts) {
-        if (!item.is_object()) {
-            return core::error(core::error_code::INVALID_ARGUMENT, "every script entry must be an object");
-        }
-        u64 classHash = 0;
-        if (item["hash"].is_number()) {
-            classHash = item["hash"].as_u64();
-        } else if (item["class"].is_string() && !item["class"].as_string().empty()) {
-            classHash = script_name_hash(item["class"].as_string());
-        }
-        if (classHash == 0) {
-            return core::error(core::error_code::INVALID_ARGUMENT, "a script entry needs a \"class\" or a \"hash\"");
-        }
-        if (parsed.size() >= MAX_SCRIPTS_PER_ENTITY) {
-            CONJURE_LOG_WARN(LOG_SCRIPTING, "more than {} scripts on an entity; extra dropped", MAX_SCRIPTS_PER_ENTITY);
-            break;
-        }
-        script_entry entryValue = {};
-        entryValue.classHash = classHash;
-        const core::json::value fieldsValue = item["fields"];
-        entryValue.fields =
-          fieldsValue.is_object() ? core::json::document::from_value(fieldsValue) : core::json::document::object();
-        if (item["started"].as_bool(false)) {
-            entryValue.flags |= script_entry_flags::STARTED;
-        }
-        // JSON written before "created" existed reads as not created: its OnCreate runs.
-        if (item["created"].as_bool(false)) {
-            entryValue.flags |= script_entry_flags::CREATED;
-        }
-        const core::json::value marked = item["entityFields"];
-        if (marked.is_valid()) {
-            if (!marked.is_array()) {
-                return core::error(
-                  core::error_code::INVALID_ARGUMENT,
-                  "a script entry's \"entityFields\" must be an array of field names"
-                );
-            }
-            std::vector<std::string> names = {};
-            for (const core::json::value name : marked) {
-                if (!name.is_string() || name.as_string().empty()) {
-                    return core::error(
-                      core::error_code::INVALID_ARGUMENT,
-                      "every name in a script entry's \"entityFields\" must be a non-empty string"
-                    );
-                }
-                names.emplace_back(name.as_string());
-            }
-            entryValue.entityFields = normalised_entity_fields(names);
-        }
-        parsed.push_back(std::move(entryValue));
-    }
+    CONJURE_TRY(parse_script_entries(in, parsed));
 
-    // A recorded activity change takes effect on the live instances first, as in reload_internal: the instances
-    // recreated below read their entity's tags, so a change still pending would never reach a script. Its
-    // OnDisable and OnEnable may change the store, so the set is resolved again.
-    process_activity_changes();
-    if (mStore.find(handle) == nullptr) {
-        return core::make_error(
-          scripting_error::INSTANCE_NOT_FOUND,
-          "the script set was freed by OnDisable or OnEnable"
-        );
+    // A replacement must deliver pending activity before recreating live instances from the current tags.
+    // A new archive has no instances. The main thread may parse it while helping in a parallel pass, where
+    // running an unrelated OnDisable or OnEnable could edit the very components workers are reading.
+    const auto &entries = mStore.find(handle)->entries;
+    if (std::any_of(entries.begin(), entries.end(), [](const script_entry &entryValue) {
+            return entryValue.is_live();
+        })) {
+        process_activity_changes();
+        if (mStore.find(handle) == nullptr) {
+            return core::make_error(
+              scripting_error::INSTANCE_NOT_FOUND,
+              "the script set was freed by OnDisable or OnEnable"
+            );
+        }
     }
 
     // A live entry the JSON brings back as already created (a play-mode snapshot restore, or a replace from the

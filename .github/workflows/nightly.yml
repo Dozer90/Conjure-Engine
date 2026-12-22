@@ -255,8 +255,8 @@ jobs:
   # ThreadSanitizer over the job-system users (08_testing.md D13): the preset filters to the labels core, ecs, scene,
   # engine, integration, audio, assets, renderer, physics, text and ui, excludes the benchmark, build and ui_visual
   # labels, puts the suppressions of tests/tsan_suppressions.txt in front of this job's TSAN_OPTIONS (08_testing.md
-  # 7.3) and turns scripting off (CoreCLR is not sanitizer-clean), so the job needs no .NET SDK. Its downloaded cases
-  # run, so it fetches the assets.
+  # 7.3) and turns scripting off. Its downloaded cases run, so it fetches the assets. A second pass builds just the
+  # scripting tests with the installed .NET host pack and runs the null-host background load suite without CoreCLR.
   linux-clang-tsan:
     name: linux-clang-tsan
     runs-on: [self-hosted, Linux, X64]
@@ -297,6 +297,7 @@ jobs:
           fi
           echo "SANITIZER_SYMBOLIZER_OPTION=:external_symbolizer_path=$symbolizer" >> "$GITHUB_ENV"
       - name: Build
+        id: tsan_build
         run: cmake --build --preset linux-clang-tsan
       # -j 12 replaces the preset's 4 jobs.
       - name: Test
@@ -307,6 +308,24 @@ jobs:
         run: >
           python tools/ctest_check_skips.py --build-dir build/linux-clang-tsan
           --junit build/linux-clang-tsan/junit.xml --allow-tag window --allow-tag audio_device --allow-tag gpu
+      # Enabling scripting in the first pass would add engine and integration cases, including ones that need
+      # CoreCLR. Reuse the tree after its skip check, even if a race in another suite failed the first pass.
+      - name: Check background script loading under ThreadSanitizer
+        if: ${{ !cancelled() && steps.tsan_build.outcome == 'success' }}
+        env:
+          DOTNET_ROOT: ${{ runner.tool_cache }}/dotnet
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1${{ env.SANITIZER_SYMBOLIZER_OPTION }}
+        run: |
+          cmake --preset linux-clang-tsan -DCONJURE_WITH_SCRIPTING=ON -DCONJURE_BUILD_MANAGED=OFF \
+            -DFETCHCONTENT_FULLY_DISCONNECTED=ON | tee "$RUNNER_TEMP/configure-script-load.log"
+          if ! grep -Eq 'Scripting \.+ ON \(managed build=OFF\)' "$RUNNER_TEMP/configure-script-load.log"; then
+            echo '::error::background script loading needs the .NET host pack with the managed build off'
+            exit 1
+          fi
+          cmake --build --preset linux-clang-tsan --target conjure_scripting_tests
+          ctest --preset linux-clang-tsan-script-load -j 12 --output-junit junit_script_load.xml
+          python tools/ctest_check_skips.py --build-dir build/linux-clang-tsan \
+            --junit build/linux-clang-tsan/junit_script_load.xml
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -314,6 +333,7 @@ jobs:
           name: nightly-reports-linux-clang-tsan
           path: |
             build/linux-clang-tsan/junit.xml
+            build/linux-clang-tsan/junit_script_load.xml
             build/linux-clang-tsan/test_output
           if-no-files-found: ignore
 

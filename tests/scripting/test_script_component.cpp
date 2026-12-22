@@ -118,6 +118,36 @@ TEST_SUITE("scripting/script_component") {
         CHECK(script_store::handle_generation(script_store::make_handle(5, 0xFFF)) == 0xFFF);
     }
 
+    TEST_CASE("script_component - copies at the live set limit report the capacity once") {
+        scripting_fixture fixture = {};
+        script_store &store = fixture.runtime.store();
+        const script_component source = {store.create_set({})};
+        REQUIRE(store.add_entry(source.setHandle, make_entry(42)).is_valid());
+        u32 last = INVALID_SET_HANDLE;
+        for (u32 index = 1; index < script_store::MAX_SETS; ++index) {
+            last = store.create_set({});
+        }
+        REQUIRE(store.size() == script_store::MAX_SETS);
+        const auto ops = script_component_ops();
+        script_component copy = {};
+        log_capture logs = {};
+        logs.allow_errors();
+        {
+            expect_assert guard = {};
+            ops.copy(&copy, &source, 1);
+            CHECK(copy.setHandle == INVALID_SET_HANDLE);
+            ops.copy(&copy, &source, 1);
+            CHECK(copy.setHandle == INVALID_SET_HANDLE);
+        }
+        CHECK(logs.count(core::log_level::ERR) == 1);
+        CHECK(logs.contains(core::log_level::ERR, std::to_string(script_store::MAX_SETS)));
+        REQUIRE(store.free_set(last));
+        ops.copy(&copy, &source, 1);
+        CHECK(store.contains(copy.setHandle));
+        CHECK(copy.setHandle != source.setHandle);
+        ops.destruct(&copy, 1);
+    }
+
     TEST_CASE("script_store - reverse map follows slots through map, unmap and remove") {
         script_store store = {};
         const u32 handle = store.create_set({});

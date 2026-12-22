@@ -51,8 +51,9 @@ class CONJURE_API script_store
 <tbody>
 <tr><td>public</td><td><code class="signature">GENERATION_<wbr>MASK</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span>xFFFu</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">INDEX_BITS</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">20</span></code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">MAX_SETS</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">1</span>u &lt;&lt; INDEX_BITS</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">MAX_SETS</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">1</span>u &lt;<wbr>&lt;<wbr> (INDEX_<wbr>BITS - <span class="mi">1</span>)</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFreeList</code></td><td><code class="signature">std::vector&lt;<a href="../../core/types.html#symbol-u32">u32</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Limit<wbr>Reported</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLiveCount</code></td><td><code class="signature"><a href="../../core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMappedCount</code></td><td><code class="signature"><a href="../../core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSlots</code></td><td><code class="signature">std::vector&lt;<a href="script-store-set-slot.html">set_slot</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -84,7 +85,7 @@ class CONJURE_API script_store
     <a href="../../core/types.html#symbol-u32">u32</a> handle,
     <a href="../../ecs/entity/entity.html">ecs::entity</a> owner = {});</code></pre></div>
 
-<p>Deep-copies a set into a new one: same class hashes, JSON and marked entity fields, no managed slots, flags reset to <code>CLASS_MISSING</code> where it was set. <code>INVALID_SET_HANDLE</code> for an invalid source.</p>
+<p>Deep-copies a stored or parsed set: same class hashes, JSON and marked entity fields, no managed slots, flags reset to <code>CLASS_MISSING</code> where it was set. <code>INVALID_SET_HANDLE</code> for an invalid source.</p>
 
 #### `contains` {#function-contains}
 

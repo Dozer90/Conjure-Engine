@@ -128,6 +128,8 @@
       "environment": { "TSAN_OPTIONS": "suppressions='${sourceDir}/tests/tsan_suppressions.txt':$penv{TSAN_OPTIONS}" },
       "filter": { "include": { "label": "core|ecs|scene|engine|integration|audio|assets|renderer|physics|text|ui" },
                   "exclude": { "label": "benchmark|build|ui_visual" } } },
+    { "name": "linux-clang-tsan-script-load", "inherits": "linux-clang-tsan",
+      "filter": { "include": { "label": "^scripting$", "name": "^scripting[.]regression - #362 " } } },
     { "name": "windows-msvc-debug-nightly", "inherits": "nightly-test", "configurePreset": "windows-msvc-debug" },
     { "name": "linux-gcc-debug-nightly", "inherits": "nightly-test", "configurePreset": "linux-gcc-debug" },
     { "name": "macos-debug", "inherits": "base-test", "configurePreset": "macos-debug" },
