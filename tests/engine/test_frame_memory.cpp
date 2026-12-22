@@ -36,6 +36,10 @@ namespace {
         const std::byte *bEnd = b.data() + b.size();
         return a.data() < bEnd && b.data() < aEnd;
     }
+
+    [[nodiscard]] constexpr usize allocation_size(u32 job, u32 index) noexcept {
+        return 16 + (index * 7 + job) % 240;
+    }
 }
 
 TEST_SUITE("engine/frame_memory") {
@@ -80,9 +84,11 @@ TEST_SUITE("engine/frame_memory") {
             std::vector<std::span<std::byte>> *target = &results[job];
             handles.push_back(jobs.schedule([&memory, target, job]() {
                 for (u32 index = 0; index < PER_JOB; ++index) {
-                    const usize size = 16 + (index * 7 + job) % 240;
+                    const usize size = allocation_size(job, index);
                     std::span<std::byte> block = memory.allocate_span<std::byte>(size);
-                    REQUIRE(block.size() == size);
+                    if (block.size() != size) {
+                        return;
+                    }
                     std::memset(block.data(), static_cast<int>(job + 1), size);
                     target->push_back(block);
                 }
@@ -95,7 +101,11 @@ TEST_SUITE("engine/frame_memory") {
 
         std::vector<std::span<std::byte>> all = {};
         for (u32 job = 0; job < JOB_COUNT; ++job) {
-            for (const std::span<std::byte> &block : results[job]) {
+            CAPTURE(job);
+            REQUIRE(results[job].size() == PER_JOB);
+            for (u32 index = 0; index < PER_JOB; ++index) {
+                const std::span<std::byte> block = results[job][index];
+                REQUIRE(block.size() == allocation_size(job, index));
                 CHECK(std::all_of(block.begin(), block.end(), [job](std::byte value) {
                     return value == static_cast<std::byte>(job + 1);
                 }));

@@ -22,6 +22,7 @@
 #include "conjure/core/math.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/reflect/reflect.h"
+#include "conjure/core/result.h"
 #include "conjure/core/runtime_loading.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/types.h"
@@ -585,14 +586,15 @@ namespace {
     /// Loads the asset module into a started engine, then its one asset, and returns the handle that keeps the
     /// asset LOADED. Until that handle is gone and the asset collected, the module's type is in use.
     /// </summary>
-    [[nodiscard]] assets::asset_handle load_held_note(
+    [[nodiscard]] core::result<assets::asset_handle> load_held_note(
       const engine_context &context,
       const modules::static_module_desc &moduleDesc
     ) {
-        modules::module_manager &manager = CONJURE_REQUIRE_NOT_NULL(context.modules);
-        const core::result<modules::module_id> added = manager.add_static_module(moduleDesc);
-        CONJURE_REQUIRE_OK(added);
-        CONJURE_REQUIRE_OK(manager.load(added.value()));
+        if (context.modules == nullptr) {
+            return core::make_error(core::error_code::INVALID_STATE, "no module manager for the held note");
+        }
+        CONJURE_TRY_ASSIGN(const modules::module_id added, context.modules->add_static_module(moduleDesc));
+        CONJURE_TRY(context.modules->load(added));
 
         assets::cooked_blob_header header = {};
         header.type = assets::asset_type_traits<held_note>::id();
@@ -601,11 +603,16 @@ namespace {
         header.id = held_note_id();
         std::unique_ptr<assets::memory_asset_source> source = std::make_unique<assets::memory_asset_source>();
         source->add(assets::make_cooked_blob(header, {}, {std::byte{1}}), "assets://held.note");
-        assets::asset_manager &assetManager = CONJURE_REQUIRE_NOT_NULL(context.assets);
+        if (context.assets == nullptr) {
+            return core::make_error(core::error_code::INVALID_STATE, "no asset manager for the held note");
+        }
+        assets::asset_manager &assetManager = *context.assets;
         assetManager.add_source(std::move(source));
         assets::asset_handle handle = assetManager.load(held_note_id());
         assetManager.flush();
-        REQUIRE(handle.state() == assets::asset_state::LOADED);
+        if (handle.state() != assets::asset_state::LOADED) {
+            return core::make_error(core::error_code::INVALID_STATE, "the held note did not load");
+        }
         return handle;
     }
 
@@ -1889,8 +1896,9 @@ TEST_SUITE("engine/application") {
         CONJURE_REQUIRE_OK(app.initialise());
         CONJURE_REQUIRE_OK(app.step_frame());
 
-        std::shared_ptr<assets::asset_handle> held =
-          std::make_shared<assets::asset_handle>(load_held_note(app.context(), moduleDesc));
+        core::result<assets::asset_handle> note = load_held_note(app.context(), moduleDesc);
+        CONJURE_REQUIRE_OK(note);
+        std::shared_ptr<assets::asset_handle> held = std::make_shared<assets::asset_handle>(std::move(note).value());
         if (inOwnQueue) {
             app.post_to_main_thread([held]() {});
         } else {
@@ -1915,18 +1923,25 @@ TEST_SUITE("engine/application") {
         log_capture logs = {};
         logs.allow_errors();   // the failed start is logged as an error
         const run_core_queue_at_exit emptied = {};
+        core::result<void> loaded = core::make_error(core::error_code::INVALID_STATE, "startup did not run");
         application app(engine_test::make_desc(config_with_info_lines()));
         // A game's subsystem starts after the modules loaded: it loads an asset of a module's type and leaves the
         // handle with a task. The subsystem after it fails the start.
-        app.add_subsystem(std::make_unique<startup_call_subsystem>([&moduleDesc](engine_context &context) {
-            const std::shared_ptr<assets::asset_handle> held =
-              std::make_shared<assets::asset_handle>(load_held_note(context, moduleDesc));
+        app.add_subsystem(std::make_unique<startup_call_subsystem>([&moduleDesc, &loaded](engine_context &context) {
+            core::result<assets::asset_handle> note = load_held_note(context, moduleDesc);
+            if (!note.has_value()) {
+                loaded = note.get_error();
+                return;
+            }
+            const auto held = std::make_shared<assets::asset_handle>(std::move(note).value());
             core::jobs::post_to_main_thread([held]() {});
+            loaded = core::result<void>::success();
         }));
         app.add_subsystem(std::make_unique<engine_test::probe_subsystem>("failing", log, true));
 
         const expect_assert asserts;
         CONJURE_CHECK_ERROR(app.initialise(), engine_error::LAYER_ATTACH_FAILED);
+        CONJURE_REQUIRE_OK(loaded);
         CHECK(asserts.count() == 0);
         CHECK_FALSE(logs.contains(core::log_level::ERR, "is faulted"));
         CHECK(logs.contains(core::log_level::INFO, "unloaded module 'test.f582_assets'"));
