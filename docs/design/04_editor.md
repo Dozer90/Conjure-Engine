@@ -403,6 +403,42 @@ removal of `guid`. `guid`, `name`, `layer` and `disabled` go through `scene::set
 without a value), `set_name`, `set_layer` and `set_enabled`. A prefab marker may still be added and removed: undoing
 `prefab.unpack` restores the markers with `component.add`, and the scene keeps no index of them (amended 2026-12-15).
 
+**What a write must hold** (amended 2026-12-23, code sweep F591 and F159). A `local_transform` rotation that
+`component.set` (the whole component, its `rotation` or one coordinate), `component.add`, `component.set_many`,
+`entity.create`, `entity.create_many` (components and overrides) or `entity.set_transform` would write goes through
+`scene::storable_rotation`, the rule script writes use (`15_bindings.md` 3.2): a rotation whose squared length is within
+`ROTATION_UNIT_TOLERANCE` of 1 keeps its exact bits, another finite one is normalised, and one with a non-finite
+coordinate or a length of 1e-6 or less is refused with `INVALID_ARGS` (`rotation (x, y, z, w) is unusable`) before
+anything is written or recorded, so a refusal leaves the revision and the unsaved flag as they were. A zero scale stays
+legal. A whole-component edit that carries the stored rotation back unchanged, as the Inspector's does, keeps it, also
+one no new edit could write; a rotation written through its own path (`<type>.rotation` or a coordinate, also in a batch
+that writes the whole component as well) is checked even when it equals the stored one. Normalising can change all four
+coordinates for a one-coordinate edit, so the reply to an edit of the rotation, or of the whole `local_transform`, adds
+`value` (what the path holds now) and `rotation` (the stored quaternion), and `component.set_many` adds `rotations:
+[{entity, rotation}]` for its items of either kind. A batch assembles each rotation from all of its items before it
+checks it, so a coordinate on the way may be zero. The inverse holds the whole previous rotation and the redo the
+accepted one; an edit of the rotation alone names only `<type>.rotation` in its inverse, so the play edit log (3.13)
+does not count a position or scale change. Only the dispatcher's replay (undo, redo), a batch's rollback and the seed
+from the settings in effect (`access::write_source::SNAPSHOT`) write a value without these checks: the argument schema
+refuses the replay members from a client.
+
+An integer written into an enum field must fit the enum's sign and width and name a declared value; in a flags enum
+(`enum_info::isFlags`) each bit must occur in a declared value, so a composite name such as `XY` declares both of its
+bits. Anything else is `INVALID_ARGS` `<path>: <number> is not a valid <enum>. Expected one of <names>` (`a combination
+of` for flags). The check walks nested structs, enum arrays and arrays of structs. A number equal to the one stored
+passes, so an edit keeps a legacy number in a field it leaves alone, a sparse `component.set_many` patch included, and
+so does the seed of a `render_settings` or `post_process` the editor adds; a later item of a batch cannot bring back a
+legacy number an earlier item replaced. Files and archives still read any number that fits, so a scene saved with
+projection 99 loads, and `entity.restore` (the undo of a destroy) reads its archive through the prefab reader, which
+keeps old enum numbers and writes identity over an unusable rotation with a WARN. An undo that writes back a field of a
+live component restores it exactly.
+
+Queries, replies and history keep the component serializer's spelling of non-finite floats, `"inf"`, `"-inf"` and `null`
+for NaN, so the repair of an infinite position can be undone; when the pose an undo restores holds one, history restores
+it with `component.set` of the transform, and the play edit log still notes only the members it changed. New
+`entity.set_transform` arguments must be finite numbers. Framing an entity whose bounds are not finite leaves the camera
+where it is.
+
 ### 3.6 Bulk create
 
 `entity.create_many {count, nameFormat?="Entity_{i}", parent?, components?, overrides?:[json patch]}`:
@@ -688,6 +724,11 @@ Rules:
   have no entity to land on after the restore.
 - Entries are deduplicated: an ENTITY pin subsumes FIELD and COMPONENT pins on the same entity, a COMPONENT pin
   subsumes FIELD pins inside it. Unpinning the wider entry does not resurrect the narrower ones.
+- A FIELD pin on one coordinate of a `local_transform` rotation pins the whole rotation (amended 2026-12-23, code sweep
+  F591): Stop writes one `component.set` per pin, and normalising after one coordinate would change the others before
+  their pins apply. The reply's `entry.path` is the stored `<type>.rotation`, a second coordinate pin answers `added:
+  false` with that entry, and Stop applies and counts the rotation once. `play.unpersist` matches the stored pointer, so
+  it takes the returned path (or `transform.rotation`); a coordinate path removes nothing.
 - Pins are UI state, like selection (D12): not recorded by the undo stack, announced by the `persist.changed` event.
 - Values are **not** captured when pinned. They are read at Stop, so a designer can pin first and keep tuning. A
   value the game keeps rewriting (a timer, a moving body) keeps whatever it held at the moment of Stop; the Persist
@@ -1877,13 +1918,13 @@ other command. Required args in **bold**. Every mutating result includes `revisi
 | `entity.restore` | M S | `{archive, parent?, index?}` -> `{guid, entities}`: the inverse of `entity.destroy`, reinstates a captured subtree with its guids (undo payload, also accepted from clients) |
 | `entity.duplicate` | M S | `{entity, count?, offset?}` -> `{guids}` |
 | `entity.rename` / `entity.set_parent` / `entity.set_enabled` | M S | `{entity, name}` / `{entity, parent, keepWorld?, index?}` / `{entity, enabled}` |
-| `entity.set_transform` | M S | `{entity, position?, rotation?, scale?, space?:"local"\|"world"}` |
+| `entity.set_transform` | M S | `{entity, position?, rotation?, scale?, space?:"local"\|"world"}` -> `{guid, local}` (only the fields given change, and the stored rotation and scale keep their bits when they are not given; with `space: "world"` a position goes through each ancestor's inverse point transform from the root down, skipping ancestors without a transform, and a rotation or scale through the parent's inverse world transform, the rotation checked as in 3.5; amended 2026-12-23, code sweep F591) |
 | `entity.get` | S | `{entity, components?:[types]}` -> `{guid, name, parent, children, enabled, components:{type:json}}` |
 | `entity.find` | S | `{name?, tag?, layer?, component?, limit?}` -> `{guids}` |
 | `entity.bounds` | S | `{entity}` -> `{min, max}` |
 | `component.add` / `component.remove` | M S | `{entity, type, value?, entityRefs?}` / `{entity, type}` (`entityRefs` as for `component.set`; with it the redo replays `value` and `entityRefs`, not the stored value) |
-| `component.set` | M S | `{entity, path, value, entityRefs?}` -> `{previous}` (`entityRefs` `[{pointer, guid}]`: each pointer of `value`, relative to it, is replaced by the packed id of the entity carrying the guid when the command runs, the null entity for a null guid; `INVALID_ARGS` for a pointer `value` lacks or a malformed guid, `ENTITY_NOT_FOUND` for an unknown one. For a form the component's serializer owns, the script component's packed entity ids: the redo resolves the guids again (3.13). `path` = type name replaces whole component; a qualified path `<type>.<field>.<subfield>` or `<type>.<array>[i]` sets one field; `<type>` is the registered name `conjure.scene.local_transform`, one of the aliases `editor.schema` lists (`transform`, `name`, `script`, `sprite_renderer`, `camera`, ...) or a unique registered-name suffix) |
-| `component.set_many` | M S | `{sets:[{entity, path, value}]}` |
+| `component.set` | M S | `{entity, path, value, entityRefs?}` -> `{guid, path, previous, value?, rotation?}` (`value` and `rotation`, the stored value at `path` and the stored quaternion, for an edit of a `local_transform` or its rotation, 3.5; `entityRefs` `[{pointer, guid}]`: each pointer of `value`, relative to it, is replaced by the packed id of the entity carrying the guid when the command runs, the null entity for a null guid; `INVALID_ARGS` for a pointer `value` lacks or a malformed guid, `ENTITY_NOT_FOUND` for an unknown one. For a form the component's serializer owns, the script component's packed entity ids: the redo resolves the guids again (3.13). `path` = type name replaces whole component; a qualified path `<type>.<field>.<subfield>` or `<type>.<array>[i]` sets one field; `<type>` is the registered name `conjure.scene.local_transform`, one of the aliases `editor.schema` lists (`transform`, `name`, `script`, `sprite_renderer`, `camera`, ...) or a unique registered-name suffix) |
+| `component.set_many` | M S | `{sets:[{entity, path, value}]}` -> `{applied, rotations}` (`rotations` `[{entity, rotation}]`: the stored quaternion of each item that writes a `local_transform` or its rotation, 3.5) |
 | `component.get` / `component.list` | S | `{entity, path}` -> `{value}` / `{entity}` -> `{types}` |
 | `asset.import` | M P D | `{source, destination?, importer?, overwrite?, options?}` -> `{uuid, path, type, subAssets:[{uuid, name, type}], copied, replaced}` (`source`: an asset path, or a file on disk, a relative one under the project root, D24; synchronous in v1: `asset_database::add_file` + `import`; database mutations are main-thread only, R35. A copy onto a file that is already there is refused before anything is read or written, `INVALID_ARGS` "'<path>' already exists: pass overwrite: true to replace it (undo puts it back)", unless `overwrite` is true; the replaced file keeps its `.meta`, and so its uuid, and `replaced` is true. The copy replaces the file in one step, `write_file_atomic` of 10_core.md C11, so a copy that fails leaves it whole, `IO_ERROR` with the cause; a copy whose import fails is rolled back before the answer: a record it added is dropped, the file and its `.meta` get their old bytes back (or the copy is removed) and an asset that was registered is cooked again from them, a failure of that rollback added to the error's message (D4). Undo removes a copied file (`asset.delete`), or after a replace writes the old file and its `.meta` back (`asset.restore`; a replaced file that had no `.meta`, one the database had not registered, gets its bytes back and keeps the `.meta` and record the import made). Importing a file already inside the project records nothing when it only registers it (amended 2026-12-11, code sweep F090). On a registered file, an importer assigned or switched, or new `options`, that change the `.meta` record only its bytes before and after, undone and redone by a metadata-only `asset.restore` that cooks the source as it is then; a switch or settings change whose import fails writes the previous `.meta` back and cooks the old importer before it answers the import's error (amended 2026-12-22, #341: before, an in-place switch recorded nothing and was taken back only by importing again with the first importer). After a successful cook the command asks the asset manager to reload the asset and each sub-asset whose blob changed, so a loaded asset refreshes even when its type stays the same; an `importer` that gives the asset another type re-types its slot in place: the uuid, its handles and its pin stay, a reference of the old type reads null, and an asset that was loaded or requested loads again as the new type. Amended 2026-12-22, #83: before, an overwrite or an in-place import left a loaded asset's old payload published. The asset and each of its sub-assets that had failed to load are retried as well (`retry_failed`), also when the cook produced the same bytes, as when a missing or corrupt blob is rebuilt with the same hash; #340 left `asset_manager::reload` unchanged; since #347 it also remembers a request made during a load (05 3.3); amended 2026-12-22, #340, #347) |
 | `asset.list` / `asset.info` / `asset.create_folder` / `asset.reimport` | P (`asset.create_folder`, `asset.reimport`: M P D) | uuid-or-path based (`asset.reimport`: `PATH_NOT_FOUND` when the asset's source file vanished, `IO_ERROR` when it cannot be read, checked before the importer is switched, D20; after the cook it reloads the asset and each changed sub-asset, and an `importer` switch can re-type the slot in place, as `asset.import` does; amended 2026-12-22, #83. Failed loads of the asset and its sub-assets are retried as for `asset.import`, also when the cooked bytes are unchanged; amended 2026-12-22, #340. An `importer` that changes the `.meta` is recorded and rolled back as for `asset.import`; a reimport that changes nothing records nothing, and bumps the revision with the scene left clean. A sub-asset's reimport cooks its primary and answers that cook's failure, and an importer switch on a sub-asset is refused, since the two share the primary's `.meta`; amended 2026-12-22, #341) |

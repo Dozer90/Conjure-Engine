@@ -321,6 +321,25 @@ was: every capture (`play.start`'s snapshot, `scene.save`, `entity.duplicate`, a
 `0..31` range `reflection.components` reports for the field is otherwise only an inspector hint; the write path does
 not enforce reflected ranges.
 
+Transforms and enums are checked before anything is written or recorded. `access::write_component` and
+`access::add_component` take a `write_source`. `EDIT`, the default, decodes a `local_transform` with
+`access::read_pose`, which passes the rotation through `scene::storable_rotation`: kept exactly within
+`ROTATION_UNIT_TOLERANCE`, normalised, or `INVALID_ARGS` as unusable. A whole-component edit that carries the stored
+rotation back unchanged keeps it, so the Inspector can still edit an entity a scene saved before the check.
+`ROTATION_FIELD`, a write through the rotation's own path, checks it every time. `SNAPSHOT` writes what it is given;
+only the dispatcher's history (undo, redo), a batch's rollback and the seed from the rendering settings in effect use
+it, and the argument schema refuses a client request that claims to be one. Enum numbers go through
+`access::check_enum_number` (one field) or `access::check_enum_fields(type, object, previous)` (the enum leaves of a
+value, nested structs and arrays included), which pass a number equal to the one in `previous`.
+
+Those are the checks of a direct change. Reading an archive is not one: `entity.restore`, the undo of `entity.destroy`,
+reads its archive with the prefab reader, as a file load does, which writes identity over an unusable rotation with a
+WARN and keeps any enum number that fits. `entity.set_transform` with `space: "world"` converts only the fields it is
+given: the position through each ancestor's inverse point transform from the root down, skipping ancestors without a
+transform, and the rotation and scale through the parent's inverse world transform; an omitted local rotation or scale
+keeps its bits. When the pose its undo puts back holds a non-finite number, which the command's schema refuses, the
+inverse is a `component.set` of the whole transform instead.
+
 A component path whose leading segments spell a full registered name (`transform.rig.weight` with a registered
 `transform.rig`) addresses that type, even when its first segment is an alias or another type's short name; the
 inspector always sends the registered name.
@@ -472,10 +491,14 @@ is `FIELD`, `COMPONENT` or `ENTITY`.
   codes of `component.set`), promotes a pin on an entity created during play to `ENTITY` and one inside a component
   added during play to `COMPONENT`, and deduplicates: a pin that a wider one covers changes nothing, and a wider
   pin replaces the narrower ones. It answers `persist_pin_result { entry, added, promoted, subsumed }`.
+- A `FIELD` pin on one coordinate of a `local_transform` rotation is stored as a pin on `/rotation` (path
+  `<component>.rotation`), so Stop captures, writes and counts one whole rotation: one `component.set` per pin would
+  normalise after the first coordinate and change the others.
 - `unpin(persist_unpin_request { entity, component, path, all })` removes pins and answers how many went. Both emit
-  `persist.changed` when the list changed, and both answer `WRONG_PLAY_STATE` while editing.
-- `persisted()` is the list: `entries()`, `size()`, `is_pinned(guid)` and `version()`, which moves on every change.
-  `marker_version()` moves with it and with the entities touched in play, so a UI cache compares one number.
+  `persist.changed` when the list changed, and both answer `WRONG_PLAY_STATE` while editing. It matches the stored
+  pointer exactly, so a coordinate's path removes no rotation pin.- `persisted()` is the list: `entries()`, `size()`,
+  `is_pinned(guid)` and `version()`, which moves on every change. `marker_version()` moves with it and with the entities
+  touched in play, so a UI cache compares one number.
 - `pins_added()` counts the `pin()` calls that added an entry, over every play session, from the Inspector and
   `play.persist` alike; the workspace brings the Persist panel forward when it grows.
 

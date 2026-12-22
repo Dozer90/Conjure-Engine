@@ -242,13 +242,14 @@ mode below), `read_only` (the command changes nothing, so an inspect-only sessio
   `{"entity":..,"path":"script.scripts[0].fields.speed"}` one field. The value is read at `play.stop`, which
   restores the snapshot and then writes the pinned values back as one undo entry, `Persist from play (N)`; its
   result adds `applied`, `skipped:[{entity, component, path, reason, message}]` and `undoLabel`. Pins are not
-  undoable and end with the session. A pin on an entity created during play is promoted to the entity
-  (`promoted: true`); a value naming an entity created during play needs that entity pinned too, or the pin is
-  skipped (`REFERENCE_NOT_PERSISTED`), also when that entity's pin failed. A pinned script field never set before
-  play is added to the edited script at the stop. `play.unpersist {entity?, component?,
-  path?, all?}` removes pins, `play.persisted` lists them with the value now (`current`) and before play
-  (`before`); a running script's `started` and `created` flags are left out of both. Events
-  `persist.changed {entries}` and `persist.applied {applied, skipped, undoLabel}`.
+  undoable and end with the session. A pin on an entity created during play is promoted to the entity (`promoted:
+  true`); a value naming an entity created during play needs that entity pinned too, or the pin is skipped
+  (`REFERENCE_NOT_PERSISTED`), also when that entity's pin failed. A pinned script field never set before play is
+  added to the edited script at the stop. `play.unpersist {entity?, component?, path?, all?}` removes pins (a pin on
+  one rotation coordinate keeps the whole rotation: unpin it with the `entry.path` `play.persist` returned, since
+  the coordinate's path removes nothing), `play.persisted` lists them with the value now (`current`) and before play
+  (`before`); a running script's `started` and `created` flags are left out of both. Events `persist.changed
+  {entries}` and `persist.applied {applied, skipped, undoLabel}`.
 - **Determinism for files**: pass `guid` / `guids` / `uuid` to `entity.create`, `entity.create_many`,
   `prefab.instantiate` and `prefab.create` so a command file replays identically. A pinned `prefab.instantiate`
   root guid also fixes every member guid, nested instances included.
@@ -362,6 +363,17 @@ Notes on particular commands:
   off or on with its descendants, as `entity.set_enabled` does. A marker can still be added and removed: undoing
   `prefab.unpack` puts the markers back that way. The components and overrides of `entity.create` and
   `entity.create_many` follow the same rules.
+- Transform rotations: `component.set`, `component.add`, `component.set_many`, `entity.create`, `entity.create_many`
+  and `entity.set_transform` keep a rotation of about unit length (squared length within 0.002 of 1) exactly,
+  normalise another finite one, and refuse one with a non-finite coordinate or a length of 1e-6 or less with
+  `INVALID_ARGS` (`rotation (0, 0, 0, 0) is unusable`), changing nothing. A zero scale is allowed. A `component.set`
+  of the rotation (or a coordinate) or of the whole transform answers `value` (the stored value at `path`) and
+  `rotation` (the stored quaternion), and `component.set_many` answers `rotations: [{entity, rotation}]`: read them
+  back, since normalising changes the other coordinates. `entity.set_transform` changes only the fields given; with
+  `"space":"world"` an omitted local rotation or scale stays as it is.
+- Enum fields: a number must name a declared value (in flags, each bit must belong to one), else `INVALID_ARGS`
+  listing the names; a number already stored passes. Non-finite floats read as `"inf"`, `"-inf"` and `null` (NaN);
+  `entity.set_transform` takes finite numbers only.
 - `editor.layout.reset` rebuilds the default docked layout of the windowed UI: `NOT_AVAILABLE` headless, and it
   needs a project (`PROJECT_NOT_OPEN` on the start screen).
 - `editor.theme.set` needs the windowed UI as well (`NOT_AVAILABLE` headless, after the name is checked); the

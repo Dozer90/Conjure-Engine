@@ -186,7 +186,8 @@ Each value has a field that suits it:
 | an asset, such as a material or a mesh | a slot that shows the asset's file name; click it and paste the asset's UUID (**Copy UUID** in the [Assets](#assets) panel copies one) |
 | another entity | a field that shows the entity's name; click it and paste that entity's guid (shown with **Advanced** on) |
 
-A number is kept within the limits its component allows. A whole drag of a field is one step to undo.
+A number is kept within the limits its component allows. A whole drag of a field is one step to undo. An edit the
+entity cannot take changes nothing: the [Console](#console) says why, and the field shows the value it had.
 
 A prefab instance's root shows a **Prefab** banner with the prefab's path and how many overrides the instance has.
 **Revert** puts the instance back as its prefab has it, and **Apply** writes the instance's changes back into the
@@ -428,7 +429,8 @@ key meanwhile. Each drag is one step to undo.
 
 The **space** button beside the tools switches the gizmo between the world's axes (a globe, **Global space**) and the
 entity's own axes (a cube, **Local space**). With several entities selected, the gizmo sits at their centre and
-follows the world's axes. A selected entity whose parent is also selected moves with its parent.
+follows the world's axes. A selected entity whose parent is also selected moves with its parent. Moving changes only
+the position, in either space: the rotation and the scale stay exactly as they were.
 
 The **Gizmos** toggle in the view's strip hides the gizmo, along with the game camera's frame.
 

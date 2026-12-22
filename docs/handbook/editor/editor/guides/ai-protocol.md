@@ -309,6 +309,47 @@ the command to use instead; the rest goes through the scene.
 - `entity.get` and `component.list` still show the guid, the parent link and the markers (the children list is never
   shown).
 
+### Rotations and enum values
+
+`component.set` (of the whole transform, its `rotation` or one coordinate), `component.add`, `component.set_many`,
+`entity.create`, `entity.create_many` and `entity.set_transform` check a transform's rotation before they write
+anything. A rotation whose squared length is within 0.002 of 1 is kept exactly as given, another finite one is
+normalised, and one with a coordinate that is not a finite number, or a length of 1e-6 or less, is `INVALID_ARGS` naming
+it, such as `rotation (0, 0, 0, 0) is unusable`. Nothing changes then: not the scene, the undo history or the unsaved
+flag. A zero scale is allowed.
+
+`entity.set_transform` changes only the fields it is given, and an omitted rotation or scale keeps its exact bits. With
+`space: "world"` it turns a world position into the parent's space through each ancestor in turn, from the root down
+(skipping one without a transform), and a world rotation or scale through the parent's world transform, so moving an
+object in world space leaves its rotation and scale alone.
+
+Normalising after a one-coordinate edit changes the other coordinates too, so the reply says what was stored. A
+`component.set` of a rotation path or of the whole transform answers `{guid, path, previous, value, rotation}`: `value`
+is what the path holds now and `rotation` the whole stored rotation, `[x, y, z, w]`. `component.set_many` adds
+`rotations`, one `{entity, rotation}` for each item that writes a transform or its rotation; it puts each rotation
+together from all of its items first, so a coordinate on the way may be zero. Undo puts back the whole previous
+rotation, and redo writes the stored one.
+
+```
+-> {"id":30,"cmd":"component.set","args":{"entity":"Crate","path":"transform.rotation.y","value":1}}
+<- {"id":30,"ok":true,"result":{"guid":"5b1f...","path":"conjure.scene.local_transform.rotation.y","previous":0,"value":0.7071068,"rotation":[0,0.7071068,0,0.7071068],"revision":42}}
+```
+
+An edit of the whole transform that carries the stored rotation back unchanged keeps it, even one that no edit could
+write now (a scene saved before the check), so changing the position through the whole component still works. A rotation
+written through its own path is checked every time.
+
+A number written into an enum field must name one of its values; in a set of flags each bit must belong to a named
+value. Otherwise the command is `INVALID_ARGS`, and the message names the field and the number and lists the values
+(`Expected one of PERSPECTIVE, ORTHOGRAPHIC`, or `Expected a combination of ...` for flags). The ALL_CAPS names work as
+before. A number already stored passes, so an edit of another field keeps an old number; scene files and the archive
+`entity.restore` reads still load any number that fits.
+
+Replies, `entity.get`, `component.get` and the undo history spell a float that is not finite the way scene files do:
+`"inf"`, `"-inf"`, and `null` for NaN, so the repair of an infinite position can be undone. `entity.set_transform` takes
+only finite numbers. `entity.restore` (the undo of `entity.destroy`) reads its archive as a prefab is read: an unusable
+rotation becomes no rotation, with a warning in the log.
+
 ### Prefabs
 
 `prefab.create`, `prefab.instantiate`, `prefab.apply` and `prefab.revert` wait for their prefab asset to load, so
@@ -503,6 +544,10 @@ files, that entry is pushed after `File changes during play` and is the first on
 - A pin that a wider one covers changes nothing (`added: false`). A wider pin replaces the narrower ones
   (`subsumed` counts them), and unpinning it does not bring them back. An entity pin covers the component and field
   pins of its entity (with `children`, every pin in its subtree); a component pin covers its fields.
+- A pin on one coordinate of a transform's rotation keeps the whole rotation: `transform.rotation.y` answers with the
+  entry path `conjure.scene.local_transform.rotation`, and a pin on another coordinate adds nothing (`added: false`).
+  Remove it with `play.unpersist` and the path `play.persist` returned (or `transform.rotation`): with the coordinate's
+  path, `play.unpersist` removes nothing (`removed: 0`).
 - A pin on an entity created during play becomes an entity pin, and a field pin inside a component added during
   play becomes a component pin (`promoted: true`): the value needs something to land on after the restore. An
   entity created during play comes back with its guid, under its parent of the stop when that exists after the
