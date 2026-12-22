@@ -257,6 +257,11 @@ these rows 4 to 30 times slower. The configure now refuses such a tree and print
 - `scripting.native_call_100k` `[dotnet]`: one `Conjure.TestScripts.NativeCallProbe` whose `OnUpdate` makes
   100,000 `Entity.IsAlive` calls on its own entity (the design row's `Entity.IsValid`; `IsAlive` is the
   managed API's spelling of the native liveness check, one bridge call each), one `run_phase(UPDATE)`.
+  Before the harness's `--warmup`, the scenario runs 512 untimed setup updates of the same work, about 51 million
+  native calls, and it runs them with `--warmup 0` too. CoreCLR counts calls for tiered compilation after a delay,
+  and in a cold process the phase dispatchers, which run once per update, tier up late: the runtime grows an array
+  of its own on the measuring thread for about the first 190 updates. That is a bounded one-time startup cost, not
+  per-call work. The measured workload, the process-wide allocation count and its limit of zero are unchanged.
 - `scripting.ui_dispatch_1k_events` `[dotnet]`: the game UI's event delivery to C# (`docs/design/19_ui_system.md`
   8.5, 22.1). `UiDispatchBenchProbe` subscribes 1,000 handlers to the Health `Changed` occurrences of the HUD fixture
   registered as "Hud"; one published change is taken from the UI runtime once and handed back as 1,000 PENDING records
