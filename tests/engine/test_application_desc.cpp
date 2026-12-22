@@ -271,6 +271,19 @@ TEST_SUITE("engine/application_desc") {
         CONJURE_CHECK_OK(from_arguments({"--rhi", "null", "--headless"}));
     }
 
+    TEST_CASE("regression - code sweep A13-3 --fixed-hz 5 starts, in a window and headless") {
+        // Before the fix both merges ended in INVALID_CONFIG naming time.maxFrameDeltaSeconds.
+        const core::result<application_desc> windowed = from_arguments({"--fixed-hz", "5"});
+        CONJURE_REQUIRE_OK(windowed);
+        CHECK(windowed.value().config.time.fixedDeltaSeconds == 1.0f / 5.0f);
+        CHECK(windowed.value().config.time.maxFrameDeltaSeconds == 1.0f / 5.0f);
+
+        const core::result<application_desc> headless = from_arguments({"--headless", "--fixed-hz", "5"});
+        CONJURE_REQUIRE_OK(headless);
+        CHECK(headless.value().config.time.maxFrameDeltaSeconds == 1.0f / 5.0f);
+        CHECK(headless.value().config.time.forcedFrameDeltaSeconds == 1.0f / 60.0f);
+    }
+
     TEST_CASE("application_desc - --rhi with --headless warns that it has no effect") {
         log_capture logs = {};
         const core::result<application_desc> desc = from_arguments({"--headless", "--rhi", "d3d12"});

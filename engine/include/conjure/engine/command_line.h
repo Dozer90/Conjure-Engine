@@ -92,7 +92,8 @@ namespace conjure::engine {
     /// jobs, the GPU validation level, the software adapter (only ever turned on) and log settings. --rhi null
     /// leaves rendering enabled on the null device; --audio off disables audio. `scripting` sets
     /// scripting.enabled, `noScripting` clears it and is applied second, so options filled by hand with both
-    /// (parse_command_line refuses the pair) end with scripting off.
+    /// (parse_command_line refuses the pair) end with scripting off. --fixed-hz also raises
+    /// time.maxFrameDeltaSeconds to the new fixed step when it is lower, so a rate below 10 validates.
     /// </summary>
     CONJURE_API void apply_command_line(const command_line_options &options, engine_config &config);
 

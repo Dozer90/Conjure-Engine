@@ -299,6 +299,46 @@ TEST_SUITE("engine/command_line") {
         CHECK(config.window.fullscreen);
     }
 
+    TEST_CASE("regression - code sweep A13-3 --fixed-hz below the frame clamp raises the clamp, and the config "
+              "validates") {
+        // Before the fix the 0.1 s frame clamp stayed, so validate() refused --fixed-hz 5 with a message about
+        // time.maxFrameDeltaSeconds, which no flag sets.
+        const core::result<command_line_options> slow = parse({"--fixed-hz", "5"});
+        CONJURE_REQUIRE_OK(slow);
+        engine_config config = engine_config::defaults();
+        REQUIRE(config.time.maxFrameDeltaSeconds == 0.1f);
+        apply_command_line(slow.value(), config);
+        CHECK(config.time.fixedDeltaSeconds == 1.0f / 5.0f);
+        CHECK(config.time.maxFrameDeltaSeconds == 1.0f / 5.0f);
+        CONJURE_CHECK_OK(config.validate());
+
+        SUBCASE("a rate the clamp already allows leaves the clamp alone") {
+            const core::result<command_line_options> fast = parse({"--fixed-hz", "30"});
+            CONJURE_REQUIRE_OK(fast);
+            engine_config unchanged = engine_config::defaults();
+            apply_command_line(fast.value(), unchanged);
+            CHECK(unchanged.time.fixedDeltaSeconds == 1.0f / 30.0f);
+            CHECK(unchanged.time.maxFrameDeltaSeconds == 0.1f);
+            CONJURE_CHECK_OK(unchanged.validate());
+        }
+
+        SUBCASE("a clamp the project raised above the new step is kept") {
+            engine_config raised = engine_config::defaults();
+            raised.time.maxFrameDeltaSeconds = 0.5f;
+            apply_command_line(slow.value(), raised);
+            CHECK(raised.time.maxFrameDeltaSeconds == 0.5f);
+            CONJURE_CHECK_OK(raised.validate());
+        }
+
+        SUBCASE("without the flag a clamp below the fixed step is still refused") {
+            // Only the flag lifts the clamp: a configuration that pairs the two by hand keeps its error.
+            engine_config paired = engine_config::defaults();
+            paired.time.fixedDeltaSeconds = 1.0f / 5.0f;
+            apply_command_line(command_line_options{}, paired);
+            CONJURE_CHECK_ERROR(paired.validate(), engine_error::INVALID_CONFIG);
+        }
+    }
+
     TEST_CASE("command_line - --gpu-validation takes off, debug and gpu in any case and sets the level") {
         struct sample {
             std::string_view text = {};

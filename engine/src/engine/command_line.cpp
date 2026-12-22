@@ -4,6 +4,7 @@
 
 #include "conjure/core/string_utils.h"
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <limits>
@@ -265,6 +266,10 @@ void conjure::engine::apply_command_line(const command_line_options &options, en
     }
     if (options.fixedHz.has_value()) {
         config.time.fixedDeltaSeconds = 1.0f / static_cast<f32>(*options.fixedHz);
+        // No flag sets the frame clamp, and validate() refuses a clamp below the fixed step: a rate under 10 would
+        // end the run with a message about a setting the user never touched. A clamp that already allows the step
+        // is kept.
+        config.time.maxFrameDeltaSeconds = std::max(config.time.maxFrameDeltaSeconds, config.time.fixedDeltaSeconds);
     }
     if (options.fixedFrameDelta.has_value()) {
         config.time.forcedFrameDeltaSeconds = *options.fixedFrameDelta;

@@ -692,6 +692,10 @@ changes nothing because rendering is off.
 under `headless` (`project::apply_to`). `--scripting` sets
 `scripting.enabled = true` with the remaining flags, which is how a headless run executes scripts (D12);
 `--scripting` with `--no-scripting` returns `BAD_ARGUMENTS`. Bad numeric values return `BAD_ARGUMENTS`.
+`--fixed-hz <n>` sets `time.fixedDeltaSeconds = 1 / n` and raises `time.maxFrameDeltaSeconds` to that step when it is
+lower, so a rate below 10 starts: no flag sets the clamp, and `validate()` (2.3) refused such a run with a message
+about a field the user never set (amended 2026-12-22, code sweep A13-3). A clamp that is already higher is kept.
+`time.fixed_hz` in `project.json` does not raise it: the file has its own `time.max_frame_delta_seconds`.
 
 ### 2.12 Errors and exit codes (`engine_error.h`, `exit_code.h`)
 
