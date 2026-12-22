@@ -344,6 +344,22 @@ reused, so a stale id can never alias another type and every world on the same r
   component never calls into the module after it has unloaded (`make_default_serializer<T>` would point
   at the module's instantiation). A type without reflection must supply `writeJson` and `readJson`,
   which is how scripting's `script_component` serialises its store handle as the script set.
+- **Starting values of a module's type (code sweep F008).** A trivially copyable type has no constructor
+  hook, so its member initialisers travel in the record as bytes: `describe_component<T>` points
+  `defaultValue` / `defaultValueSize` at `default_component_image<T>()` (built on first use without an
+  allocation, one image per type and binary), and `register_described` copies them into
+  `component_info::defaultValue`. A new component, an archive read that leaves members out and a prefab
+  node start from that copy, and nothing points into the module after it has unloaded. A record without
+  them (all-zero initialisers, tags, a hand-filled record such as scripting's) gives a zero-filled
+  component; a type with `constructDefault` builds its own values and must carry none
+  (`INVALID_ARGUMENT`, like a pointer without a size or a size other than the component's).
+  `rebind_ops` takes the record's values together with its code, so a module rebuilt with other
+  initialisers starts new components from the new values after its reload; components that exist keep
+  the values they have. A name that is registered again keeps the values it has, like its code, and
+  when the second registration brings other ones a `WARN` names the component (an empty image equals an
+  all-zero one; runtime-described types go through the same check). The record is part of the module
+  ABI: the header hash in `conjure/modules/abi_identity.h` covers this header, so a module built against
+  an earlier record is refused with `ABI_MISMATCH` on `headerHash` before its entry runs.
 - **Module code (code sweep A14-3).** A type registered from a module record keeps its id across the module's
   unload and reload: `rebind_ops` gives it the code of the binary loaded again, and `detach_ops` takes the
   module's code out before the binary closes, leaving the type unavailable. Both write the `component_info` in

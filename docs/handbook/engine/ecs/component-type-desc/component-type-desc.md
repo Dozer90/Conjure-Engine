@@ -32,6 +32,8 @@ struct component_type_desc
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature">alignment</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">1</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">defaultValue</code></td><td><code class="signature"><span class="k">const</span> std::byte *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">default<wbr>Value<wbr>Size</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">EXTENSION_<wbr>POINT</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../core/string-id/string-id.html">core::<wbr>string_<wbr>id</a></code></td><td><code class="signature">{<span class="s">"ecs.component"</span>}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">flags</code></td><td><code class="signature"><a href="../component.html#symbol-component-flags">component_flags</a></code></td><td><code class="signature">component_<wbr>flags::<wbr>NONE</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">name</code></td><td><code class="signature"><span class="k">const</span> <span class="k">char</span> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>

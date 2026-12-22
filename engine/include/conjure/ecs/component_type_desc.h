@@ -9,6 +9,8 @@
 #include "conjure/core/string_id.h"
 #include "conjure/core/types.h"
 
+#include <cstddef>
+#include <span>
 #include <type_traits>
 
 // Module extension records (docs/design/01_ecs.md 4.7, R2/R19). Plugins cannot hand the module system
@@ -31,6 +33,8 @@ namespace conjure::ecs {
         component_ops ops = {};
         component_serializer serializer = {};       // custom JSON / remap hooks; null = the registry's reflection walk
         const core::reflect::type_info *reflection = nullptr;   // deep-copied by the registry at attach
+        const std::byte *defaultValue = nullptr;    // the bytes a new component starts from; null = zero-filled
+        u32 defaultValueSize = 0;                   // 0, or 'size'; the bytes are copied by the registry at attach
     };
 
     static_assert(std::is_trivially_copyable_v<component_type_desc>, "component_type_desc crosses the module ABI");
@@ -41,7 +45,11 @@ namespace conjure::ecs {
     /// this is not a constant expression). The serializer stays null: the registry serialises a
     /// reflected type through its own deep copy of the description, so no code of the module is
     /// reached once it has unloaded. A type without reflection (scripting's script_component) fills
-    /// the record by hand and supplies its own serializer hooks.
+    /// the record by hand and supplies its own serializer hooks. The member initialisers of a
+    /// trivially copyable type travel as its default bytes (default_component_image): such a type has
+    /// no constructor hook, and without them a new component would be zero-filled, unlike the same
+    /// type registered through register_component. The registry copies the bytes, so they outlive the
+    /// module. A type with a constructor hook builds its own values and carries none.
     /// </summary>
     template <named_component ComponentType>
     [[nodiscard]] component_type_desc describe_component(component_flags flags = component_flags::NONE) noexcept {
@@ -54,6 +62,11 @@ namespace conjure::ecs {
         desc.ops = make_component_ops<plain_type>();
         if constexpr (core::reflect::reflected_struct<plain_type>) {
             desc.reflection = core::reflect::type_info_of<plain_type>();
+        }
+        const std::span<const std::byte> startingValues = default_component_image<plain_type>();
+        if (!startingValues.empty()) {
+            desc.defaultValue = startingValues.data();
+            desc.defaultValueSize = static_cast<u32>(startingValues.size());
         }
         return desc;
     }

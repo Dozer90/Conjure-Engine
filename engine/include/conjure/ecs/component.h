@@ -10,6 +10,7 @@
 #include "conjure/core/string_id.h"
 #include "conjure/core/types.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <bit>
@@ -18,6 +19,7 @@
 #include <cstring>
 #include <memory>
 #include <new>
+#include <span>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -432,36 +434,46 @@ namespace conjure::ecs {
     /// <summary>
     /// The default bytes of a trivially copyable type with a non-trivial default constructor (member
     /// initialisers), constructed into zeroed storage so padding stays zero. Empty when zero-fill is
-    /// already the default or the type is not trivially copyable.
+    /// already the default or the type is not trivially copyable. The bytes are built on first use, without
+    /// an allocation, and live as long as the binary that asks: a module record points at them
+    /// (component_type_desc.h) and the registry copies them when the module attaches.
     /// </summary>
     template <typename ComponentType>
-    [[nodiscard]] std::vector<std::byte> default_component_bytes() {
+    [[nodiscard]] std::span<const std::byte> default_component_image() noexcept {
         if constexpr (std::is_empty_v<ComponentType> || !std::is_trivially_copyable_v<ComponentType> ||
           std::is_trivially_default_constructible_v<ComponentType>) {
             return {};
         } else {
-            // The object is built in storage aligned for the type (a std::vector only guarantees the
-            // default new alignment, too weak for alignas(32/64) types). Its bytes are read and copied
-            // out while it is alive: after destroy_at the storage holds no value, and an optimiser that
-            // removes stores to dead objects (GCC's lifetime DSE at -O2) may have dropped the constructor's
-            // writes, so a copy taken afterwards could read garbage (code sweep W5-LINUX-DEV-BUILD).
-            alignas(ComponentType) std::byte storage[sizeof(ComponentType)] = {};
-            ComponentType *object = ::new (static_cast<void *>(storage)) ComponentType();
-            bool allZero = true;
-            for (const std::byte value : storage) {
-                if (value != std::byte{0}) {
-                    allZero = false;
-                    break;
-                }
-            }
-            std::vector<std::byte> bytes = {};
-            if (!allZero) {
-                bytes.resize(sizeof(ComponentType));
+            static const std::array<std::byte, sizeof(ComponentType)> sImage = []() noexcept {
+                // The object is built in zeroed storage aligned for the type. Its bytes are copied out
+                // while it is alive: after destroy_at the storage holds no value, and an optimiser that
+                // removes stores to dead objects (GCC's lifetime DSE at -O2) may have dropped the
+                // constructor's writes, so a copy taken afterwards could read garbage (code sweep
+                // W5-LINUX-DEV-BUILD).
+                std::array<std::byte, sizeof(ComponentType)> bytes = {};
+                alignas(ComponentType) std::byte storage[sizeof(ComponentType)] = {};
+                ComponentType *object = ::new (static_cast<void *>(storage)) ComponentType();
                 std::memcpy(bytes.data(), storage, sizeof(ComponentType));
+                std::destroy_at(object);
+                return bytes;
+            }();
+            static const bool sAllZero = std::all_of(sImage.begin(), sImage.end(), [](std::byte value) {
+                return value == std::byte{0};
+            });
+            if (sAllZero) {
+                return {};
             }
-            std::destroy_at(object);
-            return bytes;
+            return std::span<const std::byte>(sImage);
         }
+    }
+
+    /// <summary>
+    /// default_component_image as a vector of its own: what component_info::defaultValue holds.
+    /// </summary>
+    template <typename ComponentType>
+    [[nodiscard]] std::vector<std::byte> default_component_bytes() {
+        const std::span<const std::byte> image = default_component_image<ComponentType>();
+        return std::vector<std::byte>(image.begin(), image.end());
     }
 }
 

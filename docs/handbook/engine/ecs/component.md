@@ -109,7 +109,13 @@ CONJURE_ENUM_FLAGS(component_flags)
 
 <div class="function-declaration" id="function-default-component-bytes-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> ComponentType&gt; [[<span class="na">nodiscard</span>]] std::vector&lt;std::byte&gt; default_component_bytes();</code></pre></div>
 
-<p>The default bytes of a trivially copyable type with a non-trivial default constructor (member initialisers), constructed into zeroed storage so padding stays zero. Empty when zero-fill is already the default or the type is not trivially copyable.</p>
+<p><code>default_component_image</code> as a vector of its own: what <code>component_info::defaultValue</code> holds.</p>
+
+#### `default_component_image` {#function-default-component-image}
+
+<div class="function-declaration" id="function-default-component-image-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> ComponentType&gt; [[<span class="na">nodiscard</span>]] std::span&lt;<span class="k">const</span> std::byte&gt; default_component_image() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The default bytes of a trivially copyable type with a non-trivial default constructor (member initialisers), constructed into zeroed storage so padding stays zero. Empty when zero-fill is already the default or the type is not trivially copyable. The bytes are built on first use, without an allocation, and live as long as the binary that asks: a module record points at them (<code><a href="component-type-desc/component-type-desc.html">component_type_desc</a>.h</code>) and the registry copies them when the module attaches.</p>
 
 #### `derive_component_flags` {#function-derive-component-flags}
 

@@ -16,10 +16,13 @@
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <cstddef>
+#include <format>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 using namespace conjure;
 using namespace conjure::ecs;
@@ -110,6 +113,49 @@ namespace {
             return false;
         }
         return true;
+    }
+
+    /// <summary>
+    /// True when a component built from either image starts with the same bytes. An empty image is
+    /// zero-fill, so it equals an image of zeros.
+    /// </summary>
+    bool same_starting_values(const std::vector<std::byte> &first, const std::vector<std::byte> &second) noexcept {
+        if (first.empty() == second.empty()) {
+            return first == second;
+        }
+        const std::vector<std::byte> &given = first.empty() ? second : first;
+        return std::all_of(given.begin(), given.end(), [](std::byte value) {
+            return value == std::byte{0};
+        });
+    }
+
+    /// <summary>
+    /// The registry's own copy of a record's starting values, so nothing points into the module once it
+    /// has unloaded (code sweep F008). Empty for a record without them. INVALID_ARGUMENT when the record's
+    /// pointer and size disagree with each other or with the component's size.
+    /// </summary>
+    core::result<std::vector<std::byte>> copy_starting_values(const component_type_desc &desc) {
+        if ((desc.defaultValue == nullptr) != (desc.defaultValueSize == 0)) {
+            return core::error(
+              core::error_code::INVALID_ARGUMENT,
+              std::format("component '{}': starting values need both a pointer and a size", desc.name)
+            );
+        }
+        if (desc.defaultValue == nullptr) {
+            return std::vector<std::byte>();
+        }
+        if (desc.defaultValueSize != desc.size) {
+            return core::error(
+              core::error_code::INVALID_ARGUMENT,
+              std::format(
+                "component '{}': the size of the starting values ({}) differs from the component size ({})",
+                desc.name,
+                desc.defaultValueSize,
+                desc.size
+              )
+            );
+        }
+        return std::vector<std::byte>(desc.defaultValue, desc.defaultValue + desc.defaultValueSize);
     }
 
     /// <summary>
@@ -288,6 +334,7 @@ core::result<component_id> component_registry::register_described(const componen
     info.flags = desc.flags;
     info.ops = desc.ops;
     info.serializer = desc.serializer;
+    CONJURE_TRY_ASSIGN(info.defaultValue, copy_starting_values(desc));
 
     // The module may unload: the registry keeps a private deep copy of the description. The copy is
     // owned locally until registration succeeds so a refused type leaves nothing behind.
@@ -451,7 +498,9 @@ core::result<void> component_registry::rebind_ops(component_id id, const compone
     replacement.flags = desc.flags;
     replacement.ops = desc.ops;
     replacement.serializer = desc.serializer;
-    replacement.defaultValue = current.defaultValue;
+    // The starting values come with the code: a module rebuilt with other member initialisers starts new
+    // components from them after its reload (code sweep F008).
+    CONJURE_TRY_ASSIGN(replacement.defaultValue, copy_starting_values(desc));
     if (!same_layout(current, replacement)) {
         return core::make_error(
           ecs_error::NAME_CONFLICT,
@@ -629,6 +678,8 @@ core::result<component_id> component_registry::register_info(component_info info
     CONJURE_TRY(collect_field_offsets(info));
 
     const component_info *registered = nullptr;
+    component_id known = {};
+    bool otherStartingValues = false;
     {
         const std::scoped_lock lock(mMutex);
         const auto existing = mByName.find(info.name);
@@ -640,18 +691,32 @@ core::result<component_id> component_registry::register_info(component_info info
                   "component '" + info.name.to_string() + "' is already registered with a different layout"
                 );
             }
-            return existing->second;
+            known = existing->second;
+            otherStartingValues = !same_starting_values(current.defaultValue, info.defaultValue);
+        } else {
+            const u32 count = mCount.load(std::memory_order_relaxed);
+            if (count >= MAX_COMPONENTS) {
+                return core::make_error(ecs_error::COMPONENT_LIMIT_REACHED, "MAX_COMPONENTS types are registered");
+            }
+            info.id = component_id{static_cast<u16>(count)};
+            mTypes.push_back(std::move(info));
+            registered = &mTypes.back();
+            mByName.emplace(registered->name, registered->id);
+            mCount.store(count + 1, std::memory_order_release);
         }
-
-        const u32 count = mCount.load(std::memory_order_relaxed);
-        if (count >= MAX_COMPONENTS) {
-            return core::make_error(ecs_error::COMPONENT_LIMIT_REACHED, "MAX_COMPONENTS types are registered");
+    }
+    if (known.is_valid()) {
+        if (otherStartingValues) {
+            // The registered type keeps its starting values, like its code. The caller's own code builds the
+            // component with others, so the difference is said once instead of being dropped (code sweep
+            // F008); rebind_ops and redefine_dynamic are how a type takes new ones.
+            CONJURE_LOG_WARN(
+              LOG_ECS,
+              "component '{}' is registered again with other starting values; it keeps the ones it has",
+              info.name
+            );
         }
-        info.id = component_id{static_cast<u16>(count)};
-        mTypes.push_back(std::move(info));
-        registered = &mTypes.back();
-        mByName.emplace(registered->name, registered->id);
-        mCount.store(count + 1, std::memory_order_release);
+        return known;
     }
 
     CONJURE_LOG_TRACE(LOG_ECS, "registered component '{}' as id {}", registered->name, registered->id.value);
@@ -693,6 +758,14 @@ core::result<void> component_registry::validate_layout(const component_info &inf
     }
     if (!info.defaultValue.empty() && info.defaultValue.size() != info.size) {
         return core::error(core::error_code::INVALID_ARGUMENT, "default value size differs from the component size");
+    }
+    if (!info.defaultValue.empty() && info.ops.constructDefault != nullptr) {
+        return core::error(
+          core::error_code::INVALID_ARGUMENT,
+          "component '" + info.name.to_string() +
+            "' has starting values and a constructDefault hook; the hook builds the component, so the values "
+            "would never be used"
+        );
     }
 
     const bool hasCustomHooks = info.serializer.writeJson != nullptr && info.serializer.readJson != nullptr;

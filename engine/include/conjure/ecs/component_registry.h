@@ -173,8 +173,10 @@ namespace conjure::ecs {
             /// core::reflect::type_info_of (required unless the type is TRANSIENT or a tag), the entity
             /// and asset-reference field offsets and the default serializer from the description.
             /// Re-registering a name with the same layout and flags returns the existing id;
-            /// NAME_CONFLICT otherwise. COMPONENT_LIMIT_REACHED, COMPONENT_TOO_LARGE, BAD_ALIGNMENT and
-            /// UNSUPPORTED_FIELD as documented in 01_ecs.md 6.
+            /// NAME_CONFLICT otherwise. The registered type keeps its default bytes: when the second
+            /// registration would start a component from other values (other member initialisers), a
+            /// WARN names the component, on every registration path. COMPONENT_LIMIT_REACHED,
+            /// COMPONENT_TOO_LARGE, BAD_ALIGNMENT and UNSUPPORTED_FIELD as documented in 01_ecs.md 6.
             /// </summary>
             template <named_component ComponentType>
             [[nodiscard]] core::result<component_id> register_component(component_flags flags = component_flags::NONE) {
@@ -200,7 +202,13 @@ namespace conjure::ecs {
             /// <summary>
             /// Registers a type from a module extension record (component_type_desc.h). The reflection
             /// description is deep-copied into the registry, nested struct and enum descriptions
-            /// included, so the module may unload. The record's serializer hooks are copied as given:
+            /// included, so the module may unload; so are the record's starting values (defaultValue),
+            /// which a new component of a type without a constructor hook is copied from. A record
+            /// whose starting values have a pointer without a size, a size without a pointer, a size
+            /// other than the component's, or stand beside a constructDefault hook is
+            /// INVALID_ARGUMENT. A name that is registered already keeps the starting values it has,
+            /// like its code; when the record brings other ones, one WARN says so (rebind_ops is how
+            /// a type takes those of another binary). The record's serializer hooks are copied as given:
             /// null for a reflected type (describe_component leaves them null and the registry's
             /// reflection walker serialises the deep copy, so nothing points into the module), while a
             /// type without reflection must supply writeJson and readJson (UNSUPPORTED_FIELD otherwise).
@@ -238,8 +246,10 @@ namespace conjure::ecs {
 
             /// <summary>
             /// Gives a type registered from a module record (register_described) the code of another binary
-            /// while keeping its id: the lifecycle ops, the serializer hooks and the reflection description of
-            /// 'desc' replace the type's own (07_modules.md 3.6, code sweep A14-3). A module loaded again, by a
+            /// while keeping its id: the lifecycle ops, the serializer hooks, the reflection description and the
+            /// starting values of 'desc' replace the type's own (07_modules.md 3.6, code sweep A14-3). So a
+            /// module rebuilt with other member initialisers starts new components from the new values after its
+            /// reload; components that exist keep the values they have. A module loaded again, by a
             /// hot reload or after an unload, brings that code at new addresses, and a re-registration of the
             /// name keeps the old ones. The description is deep-copied as register_described copies it; the
             /// superseded copy stays alive for the registry's lifetime. A type detach_ops made unavailable is
