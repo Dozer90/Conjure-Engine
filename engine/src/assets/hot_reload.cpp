@@ -54,8 +54,7 @@ namespace {
         if (canonical_settings_hash(meta.value().settings.root()) != record->settingsHash) {
             return true;
         }
-        const std::vector<asset_id> stale = database.stale_ids();
-        return std::find(stale.begin(), stale.end(), owner) != stale.end();
+        return database.is_stale(owner);
     }
 }
 
