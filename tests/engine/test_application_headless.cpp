@@ -9,7 +9,6 @@
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_meta.h"
 #include "conjure/assets/asset_types.h"
-#include "conjure/core/clock.h"
 #include "conjure/core/event_bus.h"
 #include "conjure/core/file_lock.h"
 #include "conjure/core/process.h"
@@ -277,12 +276,7 @@ TEST_SUITE("engine/application_headless") {
     TEST_CASE(
       "application_headless - construction creates no subsystem and initialise / shutdown leave the object reusable"
     ) {
-        const core::stopwatch watch = {};
         application app(engine_test::make_desc(engine_test::inline_config()));
-        // Construction creates no module object (06 3.4). The design's 5 ms budget is only reported here:
-        // wall-clock limits belong to the benchmark harness (08 11), not to a unit test on a loaded machine.
-        const f64 seconds = watch.elapsed_seconds();
-        MESSAGE("application construction took " << seconds * 1000.0 << " ms (design budget 5 ms, not asserted)");
         CHECK(app.subsystems().empty());
         CHECK(app.state() == application_state::CREATED);
         for (u32 cycle = 0; cycle < 2; ++cycle) {

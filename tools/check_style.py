@@ -50,8 +50,8 @@ Checks every C++ file under engine/, editor/, runtime/, tests/ and samples/ for:
                         and contain no ';' or unbalanced '[' / ']' (doctest_discover_tests splits them as
                         a CMake list)
   forbidden-in-tests    test code (tests/) creates no std::thread / std::jthread, never sleeps with
-                        sleep_for, never reads the wall clock (steady_clock::now, system_clock::now) and
-                        never reads environment variables (getenv); files allowed to, with their reason,
+                        sleep_for, never reads a real clock (standard clocks, core::stopwatch, core::default_clock)
+                        and never reads environment variables (getenv); files allowed to, with their reason,
                         are listed under "forbidden_in_tests" in tools/style_exceptions.json
   thread-outside-jobs   code that is not test code (engine/, editor/, runtime/, samples/) creates no std::thread
                         / std::jthread outside engine/src/core/jobs/ and engine/include/conjure/core/jobs/
@@ -228,6 +228,7 @@ FORBIDDEN_IN_TESTS = (
     (THREAD_PATTERN, "std::thread: use core::jobs (job_system, dedicated_thread)"),
     (re.compile(r"\bsleep_for\s*\("), "sleep_for: wait on a condition or a bounded spin instead"),
     (re.compile(r"\b(?:steady|system|high_resolution)_clock::now\s*\("), "wall-clock read: inject a clock"),
+    (re.compile(r"\bcore\s*::\s*(?:stopwatch\b|default_clock\s*\()"), "engine clock read: inject a clock"),
     (re.compile(r"(?<![A-Za-z0-9_])(?:std::)?getenv\s*\("), "environment variable read: only test_main reads them"),
 )
 

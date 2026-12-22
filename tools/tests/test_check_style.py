@@ -502,6 +502,36 @@ def thread_in_tests_is_the_other_rule(checker, root: pathlib.Path) -> None:
     assert len(forbidden) == 1 and forbidden[0].startswith("tests/foo/test_bar.cpp:1:"), result.findings
 
 
+def engine_clocks_in_tests(checker, root: pathlib.Path) -> None:
+    write(root, "tests/foo/test_timing.cpp",
+          "const core::stopwatch watch = {};\n"
+          "auto started = conjure::core::stopwatch{};\n"
+          "auto now = core::default_clock().now_seconds();\n"
+          "auto &source = ::conjure::core :: default_clock ();\n"
+          "core::manual_clock manual = {};\n"
+          "auto injected = manual.now_seconds();\n"
+          "// core::stopwatch watch = {};\n"
+          "const char *TEXT = \"core::default_clock()\";\n"
+          "core::stopwatch_info info = {};\n"
+          "auto other = score::default_clock();\n")
+    write(root, "engine/src/foo/timing.cpp", "core::stopwatch watch(core::default_clock());\n")
+    result = run(checker, root)
+    reported = [line.split(": ")[0] for line in result.of_rule("forbidden-in-tests")]
+    assert reported == [f"tests/foo/test_timing.cpp:{line}" for line in (1, 2, 3, 4)], result.findings
+    assert result.code == 1, result.code
+
+
+def engine_clock_exception_covers_only_its_header(checker, root: pathlib.Path) -> None:
+    helper = "#pragma once\n\nvoid wait(core::clock &clock = conjure::core::default_clock());\n"
+    write(root, "tests/foo/wait.h", helper)
+    write(root, "tests/bar/wait.h", helper)
+    write(root, "tools/style_exceptions.json",
+          json.dumps({"forbidden_in_tests": {"tests/foo/wait.h": "fallback clock for a paced wait"}}))
+    result = run(checker, root)
+    reported = [line.split(": ")[0] for line in result.of_rule("forbidden-in-tests")]
+    assert reported == ["tests/bar/wait.h:3"], result.findings
+
+
 def forbidden_in_tests_stale_exception(checker, root: pathlib.Path) -> None:
     write(root, "tests/foo/test_allowed.cpp", "std::thread worker;\n")
     write(root, "tools/style_exceptions.json",
@@ -1030,6 +1060,9 @@ CASES = [
     ("thread-outside-jobs - a comment or a string literal is not reported", thread_in_comment_or_string),
     ("thread-outside-jobs - test code is left to forbidden-in-tests and its exception table",
      thread_in_tests_is_the_other_rule),
+    ("forbidden-in-tests - reports core::stopwatch and core::default_clock() in test code", engine_clocks_in_tests),
+    ("forbidden-in-tests - a fallback clock exception covers only the named header",
+     engine_clock_exception_covers_only_its_header),
     ("forbidden-in-tests - an entry naming a missing file is stale on a whole-repository run",
      forbidden_in_tests_stale_exception),
     ("thread-outside-jobs - std::async and the raw OS thread calls are reported in every folder",
