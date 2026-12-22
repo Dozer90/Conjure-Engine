@@ -69,6 +69,7 @@ class CONJURE_API asset_database
 <tr><td>private</td><td><code class="signature">mSnapshotDue</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Snapshot<wbr>Holds</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Stale<wbr>Fingerprint</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Sub<wbr>Asset<wbr>Claims</code></td><td><code class="signature"><a href="../../core/containers/flat-hash-map/flat-hash-map.html">core::<wbr>flat_<wbr>hash_<wbr>map</a>&lt;<wbr>asset_<wbr>id,<wbr> <a href="asset-database-sub-asset-claim.html">sub_<wbr>asset_<wbr>claim</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTypes</code></td><td><code class="signature"><span class="k">const</span> <a href="../asset-type-registry/asset-type-registry.html">asset_<wbr>type_<wbr>registry</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 </tbody>
 </table>
@@ -458,9 +459,11 @@ class CONJURE_API asset_database
 
 #### `sub_asset_owner_locked` {#function-sub-asset-owner-locked}
 
-<div class="function-declaration" id="function-sub-asset-owner-locked-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;std::string&gt; sub_asset_owner_locked(
+<div class="function-declaration" id="function-sub-asset-owner-locked-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="asset-database-sub-asset-owner.html">sub_asset_owner</a>&gt; sub_asset_owner_locked(
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;source,
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;subAsset) <span class="k">const</span>;</code></pre></div>
+
+<p>Who else has the uuid <code>subAsset</code> that the meta of <code>source</code> gives to a sub-asset, or nullopt when <code>source</code> may use it: nothing has it, it is a sub-asset of <code>source</code> already, or it is the record of a sub-asset whose source is missing (which <code>source</code> takes over). Another asset has it through a record, or through its meta alone (<code>mSubAssetClaims</code>; the meta is read again, since a claim is as old as the last scan). Main thread, with <code>mMutex</code> held.</p>
 
 #### `write_import_log` {#function-write-import-log}
 

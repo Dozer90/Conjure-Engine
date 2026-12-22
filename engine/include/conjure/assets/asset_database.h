@@ -157,11 +157,29 @@ namespace conjure::assets {
                 std::vector<asset_id> dependencies = {};   // sorted, unique
                 std::vector<std::string> sideFiles = {};   // asset paths, primaries only
                 bool importerSwitched = false;             // meta names another importer; stale until imported
+                bool lostSubAsset = false;                 // a scan gave one of its records away; stale until imported
                 bool stale = false;                        // the source needs an import; primaries only
                 u32 firstEdge = 0;                         // CSR into mForwardEdges
                 u32 edgeCount = 0;
                 u32 firstReverseEdge = 0;                  // CSR into mReverseEdges
                 u32 reverseEdgeCount = 0;
+            };
+
+            /// <summary>
+            /// A sub-asset uuid that a meta holds for a sub-asset its source does not produce now, so no record
+            /// says whose it is: the primary whose meta the scan read first, and the sub path there.
+            /// </summary>
+            struct sub_asset_claim {
+                asset_id source = {};
+                std::string subPath = {};
+            };
+
+            /// <summary>
+            /// The sub-asset that a uuid belongs to, when a meta of another asset names that uuid.
+            /// </summary>
+            struct sub_asset_owner {
+                std::string assetPath = {};   // "mount://path#sub"
+                bool recorded = false;        // a record has the uuid; otherwise the owner's meta alone keeps it
             };
 
             struct source_job;
@@ -184,6 +202,7 @@ namespace conjure::assets {
             std::vector<std::vector<usize>> mChildren = {};                        // sub-asset entries per entry
             std::vector<usize> mForwardEdges = {};
             std::vector<usize> mReverseEdges = {};
+            core::flat_hash_map<asset_id, sub_asset_claim> mSubAssetClaims = {};   // by sub-asset uuid; main thread
             u64 mStaleFingerprint = 0;   // the importers and types the last full stale pass saw; main thread
             u32 mSnapshotHolds = 0;      // open hold_snapshot() calls; main thread
             bool mSnapshotDue = false;   // an edit asked for the snapshot while a hold was open; main thread
@@ -476,7 +495,15 @@ namespace conjure::assets {
             [[nodiscard]] std::optional<u32> mount_index(std::string_view mountName) const noexcept;
             [[nodiscard]] const entry *find_entry_locked(const asset_id &id) const noexcept;
             [[nodiscard]] entry *find_entry_locked(const asset_id &id) noexcept;
-            [[nodiscard]] std::optional<std::string> sub_asset_owner_locked(
+
+            /// <summary>
+            /// Who else has the uuid 'subAsset' that the meta of 'source' gives to a sub-asset, or nullopt when
+            /// 'source' may use it: nothing has it, it is a sub-asset of 'source' already, or it is the record
+            /// of a sub-asset whose source is missing (which 'source' takes over). Another asset has it through
+            /// a record, or through its meta alone (mSubAssetClaims; the meta is read again, since a claim is as
+            /// old as the last scan). Main thread, with mMutex held.
+            /// </summary>
+            [[nodiscard]] std::optional<sub_asset_owner> sub_asset_owner_locked(
               const asset_id &source,
               const asset_id &subAsset
             ) const;

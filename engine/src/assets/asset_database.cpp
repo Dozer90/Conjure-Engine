@@ -122,6 +122,18 @@ namespace {
         return {};
     }
 
+    /// <summary>
+    /// The clause a refusal adds when more entries of the meta than the one it names repeat a uuid.
+    /// </summary>
+    std::string others_with_the_same_problem(u32 count) {
+        if (count == 0) {
+            return std::string();
+        }
+        return count == 1
+          ? std::string(" (so does 1 other entry of its meta)")
+          : std::format(" (so do {} other entries of its meta)", count);
+    }
+
     core::error inside_cache(std::string_view assetPath) {
         return core::error(
           core::error_code::INVALID_ARGUMENT,
@@ -228,6 +240,7 @@ struct asset_database::source_job {
     asset_meta meta = {};
     const asset_importer *importer = nullptr;
     std::unique_ptr<sub_asset_table> subAssets = nullptr;   // not movable itself (mutex)
+    core::flat_hash_map<std::string, std::string> takenSubAssets = {};   // sub path -> who has its meta's uuid
     std::vector<produced> outputs = {};
     std::vector<std::string> sideFiles = {};
     std::vector<std::string> warnings = {};
@@ -466,6 +479,91 @@ core::result<scan_report> asset_database::scan() {
         return !declared.has_value() || declared.value().id != id;
     };
 
+    // A uuid in a sub-asset entry stays with the asset that had it before this scan, while that asset's source
+    // is still there and its meta still holds the uuid. The path order alone would give it to whichever meta
+    // is read first, and a copy named "robot - Copy.ta" sorts before "robot.ta": its import would then write
+    // the original's cached file (A9-4). The owner's meta is read here only when another source names the uuid.
+    struct declared_meta {
+        u32 mountIndex = 0;
+        std::string relativePath = {};
+        std::vector<sub_asset_entry> subAssets = {};
+    };
+    auto declared_by = [&](u32 mountIndex, const std::string &relativePath) -> std::optional<asset_meta> {
+        core::result<asset_meta> declared =
+          read_asset_meta(file_system_of(mountIndex), meta_path_of(file_path_for(mountIndex, relativePath)));
+        return declared.has_value() ? std::optional<asset_meta>(std::move(declared).value()) : std::nullopt;
+    };
+    // Where every primary uuid is declared now, for an owner that left its old path (moved with its meta while
+    // the editor was closed). Built on first use, because it reads every meta once more.
+    std::optional<core::flat_hash_map<asset_id, declared_meta>> declaredNow = std::nullopt;
+    core::flat_hash_map<asset_id, std::optional<declared_meta>> ownersNow = {};   // by primary uuid, on demand
+    auto owner_now = [&](const asset_record &owner) -> const declared_meta * {
+        auto known = ownersNow.find(owner.id);
+        if (known != ownersNow.end()) {
+            return known->second.has_value() ? &*known->second : nullptr;
+        }
+        std::optional<declared_meta> now = std::nullopt;
+        if (scannedPaths.contains(make_asset_path(mMounts[owner.mountIndex].name, owner.relativePath))) {
+            std::optional<asset_meta> meta = declared_by(owner.mountIndex, owner.relativePath);
+            if (meta.has_value() && meta->id == owner.id) {
+                now = declared_meta{owner.mountIndex, owner.relativePath, std::move(meta->subAssets)};
+            }
+        }
+        if (!now.has_value()) {
+            if (!declaredNow.has_value()) {
+                declaredNow.emplace();
+                for (const scanned_source &source : sources) {
+                    std::optional<asset_meta> meta = declared_by(source.mountIndex, source.relativePath);
+                    if (meta.has_value()) {
+                        declaredNow->try_emplace(
+                          meta->id,
+                          declared_meta{source.mountIndex, source.relativePath, std::move(meta->subAssets)}
+                        );
+                    }
+                }
+            }
+            const auto moved = declaredNow->find(owner.id);
+            if (moved != declaredNow->end()) {
+                now = moved->second;
+            }
+        }
+        known = ownersNow.try_emplace(owner.id, std::move(now)).first;
+        return known->second.has_value() ? &*known->second : nullptr;
+    };
+    // The sub-asset (or asset) that had 'id' before this scan and keeps it, when that is not 'source' itself.
+    auto previous_owner = [&](const asset_id &id, const asset_id &source, const std::string &sourcePath)
+      -> std::optional<std::string> {
+        const auto known = previousById.find(id);
+        if (known == previousById.end()) {
+            return std::nullopt;
+        }
+        const asset_record &knownRecord = previous[known->second].record;
+        const asset_id ownerId = knownRecord.is_sub_asset() ? knownRecord.parentId : knownRecord.id;
+        const auto ownerAt = previousById.find(ownerId);
+        if (ownerId == source || ownerAt == previousById.end()) {
+            return std::nullopt;
+        }
+        const asset_record &owner = previous[ownerAt->second].record;
+        const declared_meta *now = is_transient(owner.status) ? nullptr : owner_now(owner);
+        if (now == nullptr) {
+            return std::nullopt;   // its source is gone, or its meta declares another asset now
+        }
+        const std::string &ownerMount = mMounts[now->mountIndex].name;
+        if (make_asset_path(ownerMount, now->relativePath) == sourcePath) {
+            return std::nullopt;   // this very file, which had another uuid before
+        }
+        if (!knownRecord.is_sub_asset()) {
+            return make_asset_path(ownerMount, now->relativePath);
+        }
+        for (const sub_asset_entry &held : now->subAssets) {
+            if (held.id == id) {
+                return make_asset_path(ownerMount, now->relativePath, held.subPath);
+            }
+        }
+        return std::nullopt;   // its meta gave the uuid up
+    };
+    core::flat_hash_map<asset_id, sub_asset_claim> subAssetClaims = {};   // becomes mSubAssetClaims
+
     for (const scanned_source &source : sources) {
         const asset_mount &mount = mMounts[source.mountIndex];
         const std::string filePath = file_path_for(source.mountIndex, source.relativePath);
@@ -637,6 +735,7 @@ core::result<scan_report> asset_database::scan() {
             primary.sideFiles = old->sideFiles;
             primary.importerSwitched = old->importerSwitched ||
               (primaryImported && old->record.importerId != primary.record.importerId);
+            primary.lostSubAsset = old->lostSubAsset;
             if (primary.record.status == asset_record_status::OK && status_from_previous_import(old->record.status)) {
                 primary.record.status = old->record.status;
             }
@@ -658,18 +757,38 @@ core::result<scan_report> asset_database::scan() {
 
         for (const sub_asset_entry &sub : meta->subAssets) {
             const std::string subAssetPath = make_asset_path(mount.name, source.relativePath, sub.subPath);
-            if (owner_other_than(sub.id, subAssetPath) != nullptr) {
-                CONJURE_LOG_WARN(LOG_ASSETS, "{}#{} duplicates uuid {}; excluded", assetPath, sub.subPath, sub.id);
+            std::optional<std::string> keptBy = std::nullopt;
+            if (const std::string *claimedBy = owner_other_than(sub.id, subAssetPath); claimedBy != nullptr) {
+                keptBy = *claimedBy;
+            } else if (!readOnlyClaims.contains(sub.id)) {
+                // (A uuid this read-only source reserved is its own whoever had it before: the asset that had
+                // it is the one excluded when the walk reaches it.)
+                keptBy = previous_owner(sub.id, meta->id, assetPath);
+            }
+            if (keptBy.has_value()) {
+                CONJURE_LOG_WARN(LOG_ASSETS, "{} duplicates uuid {} of {}; excluded", subAssetPath, sub.id, *keptBy);
                 ++report.duplicateUuids;
+                // A source whose record this was until now loses it without a word: its other cached files are
+                // still good, so nothing would import it. The same holds for a source that was missing and is
+                // back, whose sub-asset another asset took meanwhile. It is marked, and its next import says who
+                // has the uuid. A source that was never imported is imported anyway.
+                const auto had = previousById.find(sub.id);
+                const bool hadRecord = had != previousById.end() && previous[had->second].record.parentId == meta->id;
+                const bool cameBack = old != nullptr && old->record.status == asset_record_status::MISSING_SOURCE;
+                if (hadRecord || cameBack) {
+                    next[primaryIndex].lostSubAsset = true;
+                }
                 continue;
             }
-            claimed.try_emplace(sub.id, assetPath);
+            claimed.try_emplace(sub.id, subAssetPath);
 
             // The meta is append-only, the record table is not: a sub-asset the importer dropped
             // at its last import has neither a record nor a blob, and gets neither back until an
             // import produces it again. A fresh clone (no previous primary) creates every one.
+            // Its uuid is still this asset's: without a record to say so, the claim is kept for import().
             const entry *oldSub = previous_for(sub.id, subAssetPath);
             if (oldSub == nullptr && primaryImported && !mCache->contains(sub.id)) {
+                subAssetClaims.try_emplace(sub.id, sub_asset_claim{meta->id, sub.subPath});
                 continue;
             }
 
@@ -780,6 +899,7 @@ core::result<scan_report> asset_database::scan() {
         rebuild_graphs_locked();
         detect_cycles_locked();
     }
+    mSubAssetClaims = std::move(subAssetClaims);
     recompute_stale();
     report.stale = stale_ids();
 
@@ -901,11 +1021,14 @@ core::result<import_report> asset_database::import(std::span<const asset_id> ids
         job.importerVersion = job.importer->version();
     }
 
-    // A uuid names one asset (D1). A meta that gives a sub-asset a uuid another asset has (a copied .meta whose
-    // top uuid alone was changed is the usual cause) is refused here, before its importer runs: the import would
-    // write the other asset's cached file and re-point its record. The uuids are never rewritten for the user.
-    // Between two sources of this import that name a uuid no record has yet, the first in scan order keeps it:
-    // read-only mounts, then mount and path.
+    // A uuid names one asset (D1). A meta can give a sub-asset a uuid another asset has: a copied .meta whose
+    // top uuid alone was changed is the usual cause. Writing that sub-asset would replace the other asset's
+    // cached file and re-point its record, so each such entry is noted here (takenSubAssets), and the source is
+    // refused when its importer produces one. An entry the importer does not produce harms nothing: a meta is
+    // append-only and keeps the uuids of sub-assets its importer dropped. The uuids are never rewritten for
+    // the user. Whose a uuid is: a record's asset, else the asset whose meta the last scan read first, else,
+    // between two sources of this import, the first in scan order (read-only mounts, then mount and path).
+    // A meta that repeats a uuid inside itself is refused before its importer runs.
     {
         std::vector<usize> scanOrder(sourceJobs.size());
         std::iota(scanOrder.begin(), scanOrder.end(), usize{0});
@@ -934,33 +1057,46 @@ core::result<import_report> asset_database::import(std::span<const asset_id> ids
             std::string refusal = {};
             u32 repeated = 0;
             for (const sub_asset_entry &sub : job.meta.subAssets) {
-                // Whose the uuid is already: the asset itself, an earlier entry of this meta, a record of another
-                // asset, or a source earlier in this import.
                 std::string reason = {};
                 const auto own = ownEntries.find(sub.id);
-                const auto earlier = claimed.find(sub.id);
-                const std::optional<std::string> owner = sub_asset_owner_locked(job.id, sub.id);
                 if (sub.id == job.id) {
                     reason = std::format("sub-asset '{}' the uuid {} of the asset itself", sub.subPath, sub.id);
                 } else if (own != ownEntries.end()) {
                     reason = std::format("sub-assets '{}' and '{}' the same uuid {}", own->second, sub.subPath, sub.id);
-                } else if (owner.has_value() || earlier != claimed.end()) {
-                    reason = std::format(
-                      "sub-asset '{}' the uuid {}, but that uuid belongs to {}",
-                      sub.subPath,
-                      sub.id,
-                      owner.has_value() ? *owner : earlier->second
-                    );
                 }
-                if (reason.empty()) {
-                    ownEntries.try_emplace(sub.id, sub.subPath);
-                    claimed.try_emplace(sub.id, make_asset_path(mountName, job.relativePath, sub.subPath));
+                if (!reason.empty()) {
+                    ++repeated;
+                    if (refusal.empty()) {
+                        refusal = std::move(reason);
+                    }
                     continue;
                 }
-                ++repeated;
-                if (refusal.empty()) {
-                    refusal = std::move(reason);
+                ownEntries.try_emplace(sub.id, sub.subPath);
+
+                // Another asset's: a record or a meta the last scan read says so, or a source earlier in this
+                // import.
+                std::optional<sub_asset_owner> owner = sub_asset_owner_locked(job.id, sub.id);
+                if (!owner.has_value()) {
+                    const auto earlier = claimed.find(sub.id);
+                    if (earlier != claimed.end()) {
+                        owner = sub_asset_owner{earlier->second, false};
+                    }
                 }
+                if (owner.has_value()) {
+                    job.takenSubAssets.try_emplace(
+                      sub.subPath,
+                      std::format(
+                        "sub-asset '{}' the uuid {}, which {}",
+                        sub.subPath,
+                        sub.id,
+                        owner->recorded
+                          ? std::format("belongs to {}", owner->assetPath)
+                          : std::format("another meta keeps for {}", owner->assetPath)
+                      )
+                    );
+                    continue;
+                }
+                claimed.try_emplace(sub.id, make_asset_path(mountName, job.relativePath, sub.subPath));
             }
             if (repeated == 0 || job.failure.has_value()) {
                 continue;
@@ -968,10 +1104,10 @@ core::result<import_report> asset_database::import(std::span<const asset_id> ids
             job.failure = core::make_error(
               assets_error::DUPLICATE_UUID,
               std::format(
-                "the meta gives {}{}; nothing was imported. Remove the repeated entry from '{}' and the next import "
-                "gives that sub-asset its own uuid",
+                "its meta gives {}{}; nothing was imported. Remove the repeated entry from '{}' and the next import "
+                "gives that sub-asset a uuid of its own",
                 refusal,
-                repeated > 1 ? std::format(" ({} more of its entries repeat uuids)", repeated - 1) : std::string(),
+                others_with_the_same_problem(repeated - 1),
                 meta_path_of(job.filePath)
               )
             );
@@ -1040,6 +1176,36 @@ core::result<import_report> asset_database::import(std::span<const asset_id> ids
             job.failure = core::make_error(
               assets_error::IMPORT_FAILED,
               std::format("importer '{}' produced {} primary assets instead of one", job.importer->id(), primaries)
+            );
+            return;
+        }
+
+        // A produced sub-asset whose uuid is another asset's would be written over that asset's cached file.
+        // Nothing is staged for this source; job.sourceHash stays 0, so the failure reads as "not imported".
+        std::string_view taken = {};
+        u32 takenCount = 0;
+        for (const imported_asset &asset : output.value().assets) {
+            const auto found = job.takenSubAssets.find(asset.subPath);
+            if (asset.subPath.empty() || found == job.takenSubAssets.end()) {
+                continue;
+            }
+            ++takenCount;
+            if (taken.empty()) {
+                taken = found->second;
+            }
+        }
+        if (takenCount != 0) {
+            job.failure = core::make_error(
+              assets_error::DUPLICATE_UUID,
+              std::format(
+                "its meta gives {}{}; nothing was imported. One of the two metas is a copy of the other. Remove the "
+                "entry from the copy's meta, and the copy's next import gives its sub-asset a uuid of its own. "
+                "Leave the original's meta as it is: references to its sub-asset use that uuid. If this asset is "
+                "the copy, its meta is '{}'",
+                taken,
+                others_with_the_same_problem(takenCount - 1),
+                meta_path_of(job.filePath)
+              )
             );
             return;
         }
@@ -1212,6 +1378,7 @@ core::result<void> asset_database::apply_import_results(std::vector<source_job> 
                 primary.record.settingsHash = canonical_settings_hash(job.meta.settings.root());
             } else if (job.importer != nullptr) {
                 primary.importerSwitched = false;   // the switch was tried; IMPORT_FAILED waits for a change
+                primary.lostSubAsset = false;       // and so was the import that says whose the uuid is
             }
             for (const usize child : children) {
                 mEntries[child].record.status = status;
@@ -1258,17 +1425,21 @@ core::result<void> asset_database::apply_import_results(std::vector<source_job> 
             primary.record.settingsHash = canonical_settings_hash(job.meta.settings.root());
             primary.sideFiles = job.sideFiles;
             primary.importerSwitched = false;
+            primary.lostSubAsset = false;
             primary.record.status = asset_record_status::OK;
         }
 
         core::flat_hash_set<asset_id> producedIds = {};
         for (source_job::produced &item : job.outputs) {
             if (!item.subPath.empty()) {
-                // import() refuses a meta that names another asset's uuid before its importer runs, so no meta
-                // leads here. Should another path ever do, the other asset's record is not this source's to
-                // rewrite.
+                // import() refuses a source that produces a sub-asset under another asset's uuid before anything
+                // is staged, so no meta leads here. Should another path ever do, the other asset's record is not
+                // this source's to rewrite. The record of a sub-asset whose source is missing is no other
+                // asset's: this source takes it over below (a meta restored after it was lost).
                 const entry *known = find_entry_locked(item.id);
-                if (known != nullptr && known->record.parentId != job.id) {
+                const bool anothers = known != nullptr && known->record.parentId != job.id &&
+                  !(known->record.is_sub_asset() && known->record.status == asset_record_status::MISSING_SOURCE);
+                if (anothers) {
                     CONJURE_LOG_ERROR(
                       LOG_ASSETS,
                       "{}#{}: the uuid {} belongs to another asset, whose record was left alone",
@@ -1296,6 +1467,9 @@ core::result<void> asset_database::apply_import_results(std::vector<source_job> 
             }
             const entry &owner = mEntries[job.entryIndex];
             const bool changed = target->record.payloadHash != item.payloadHash || target->record.type != item.type;
+            if (!item.subPath.empty()) {
+                target->record.parentId = job.id;   // already so, except for a record taken over
+            }
             target->record.mountIndex = owner.record.mountIndex;
             target->record.relativePath = owner.record.relativePath;
             target->record.subPath = item.subPath;
@@ -1327,6 +1501,14 @@ core::result<void> asset_database::apply_import_results(std::vector<source_job> 
         for (const usize child : children) {
             if (!producedIds.contains(mEntries[child].record.id)) {
                 droppedSubAssets.insert(mEntries[child].record.id);
+            }
+        }
+
+        // A uuid the meta keeps for a sub-asset this import did not produce has no record to say whose it is.
+        // The claim is noted as a scan notes it, so that no other source's import takes the uuid meanwhile.
+        for (const sub_asset_entry &sub : job.meta.subAssets) {
+            if (!producedIds.contains(sub.id) && !job.takenSubAssets.contains(sub.subPath)) {
+                mSubAssetClaims.try_emplace(sub.id, sub_asset_claim{job.id, sub.subPath});
             }
         }
 
@@ -1602,8 +1784,8 @@ core::result<asset_id> asset_database::register_source(
                 owner = make_asset_path(mountName, relativePath);
             } else if (own != ownEntries.end()) {
                 owner = make_asset_path(mountName, relativePath, own->second);
-            } else {
-                owner = sub_asset_owner_locked(meta.id, sub.id);
+            } else if (std::optional<sub_asset_owner> other = sub_asset_owner_locked(meta.id, sub.id)) {
+                owner = std::move(other->assetPath);
             }
             if (owner.has_value()) {
                 CONJURE_LOG_WARN(
@@ -1881,8 +2063,8 @@ core::result<void> asset_database::write_meta(const asset_id &id, const asset_me
         // blob); a primary that was never imported gets every sub-asset of its meta.
         const bool primaryImported = primaryRecord.type != asset_type_id::INVALID;
         for (const sub_asset_entry &sub : meta.subAssets) {
-            if (find_entry_locked(sub.id) != nullptr) {
-                continue;
+            if (find_entry_locked(sub.id) != nullptr || sub_asset_owner_locked(id, sub.id).has_value()) {
+                continue;   // the uuid has a record, or another asset's meta keeps it
             }
             if (primaryImported && !mCache->contains(sub.id)) {
                 continue;
@@ -2292,20 +2474,53 @@ asset_database::entry *asset_database::find_entry_locked(const asset_id &id) noe
     return &mEntries[found->second];
 }
 
-std::optional<std::string> asset_database::sub_asset_owner_locked(
+std::optional<asset_database::sub_asset_owner> asset_database::sub_asset_owner_locked(
   const asset_id &source,
   const asset_id &subAsset
 ) const {
-    // Free for 'source' when no record has the uuid yet, or when it is a sub-asset of 'source' already.
     const entry *found = find_entry_locked(subAsset);
-    if (found == nullptr || (found->record.is_sub_asset() && found->record.parentId == source)) {
+    if (found != nullptr) {
+        const asset_record &record = found->record;
+        if (record.is_sub_asset() &&
+            (record.parentId == source || record.status == asset_record_status::MISSING_SOURCE)) {
+            // Its own already, or the record of a sub-asset whose source is gone: no asset has it now, and the
+            // source that produces it takes the record over (a scan decides the same way).
+            return std::nullopt;
+        }
+        return sub_asset_owner{
+          make_asset_path(mMounts[record.mountIndex].name, record.relativePath, record.subPath),
+          true
+        };
+    }
+
+    // No record: a meta keeps the uuid for a sub-asset its source does not produce now. A claim is as old as
+    // the scan or import that noted it, so the meta itself decides whether it still holds. The claim of an asset
+    // that was deleted since, or whose source is missing, holds nothing.
+    const auto claim = mSubAssetClaims.find(subAsset);
+    if (claim == mSubAssetClaims.end() || claim->second.source == source) {
         return std::nullopt;
     }
-    return make_asset_path(
-      mMounts[found->record.mountIndex].name,
-      found->record.relativePath,
-      found->record.subPath
+    const entry *holder = find_entry_locked(claim->second.source);
+    if (holder == nullptr || holder->record.status == asset_record_status::MISSING_SOURCE) {
+        return std::nullopt;
+    }
+    const asset_record &held = holder->record;
+    const core::result<asset_meta> meta = read_asset_meta(
+      file_system_of(held.mountIndex),
+      meta_path_of(file_path_for(held.mountIndex, held.relativePath))
     );
+    if (!meta.has_value()) {
+        return std::nullopt;
+    }
+    for (const sub_asset_entry &sub : meta.value().subAssets) {
+        if (sub.id == subAsset) {
+            return sub_asset_owner{
+              make_asset_path(mMounts[held.mountIndex].name, held.relativePath, sub.subPath),
+              false
+            };
+        }
+    }
+    return std::nullopt;
 }
 
 core::result<void> asset_database::ensure_open() const {
@@ -2642,7 +2857,8 @@ void asset_database::compute_stale(const std::vector<asset_id> *only) {
                 return;
             }
 
-            candidate.stale = primary.importerSwitched;   // the blob header cannot tell two importers apart
+            // The blob headers cannot tell two importers apart, nor that a scan took a record away.
+            candidate.stale = primary.importerSwitched || primary.lostSubAsset;
             const auto probe = [&](const entry &item) {
                 if (item.record.type == asset_type_id::INVALID) {
                     candidate.stale = true;   // never imported

@@ -1383,6 +1383,51 @@ TEST_SUITE("assets/asset_database") {
         CHECK(snapshot_writes() == 4);
     }
 
+    TEST_CASE("regression - A9-4 a source that loses a sub-asset record at a scan is imported again and told why") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        core::vfs::memory_file_system content = {};
+        asset_database database(*fixture.fileSystem, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        CONJURE_REQUIRE_OK(database.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(database.add_mount("engine", "", content, true));
+        CONJURE_REQUIRE_OK(database.open(".conjure/cache", "test"));
+        fixture.write_source("robot.ta", "sub Body\nrobot");
+        CONJURE_REQUIRE_OK(database.scan());
+        CONJURE_REQUIRE_OK(database.import_stale(fixture.jobs));
+        const asset_id robot = database.find_by_path("assets://robot.ta").value();
+        const asset_id body = database.find_by_path("assets://robot.ta#Body").value();
+        REQUIRE(database.stale_ids().empty());
+
+        // An update of the read-only content brings an asset whose committed meta has that uuid for a sub-asset.
+        // A read-only mount's uuids come first, so the project's asset loses its record.
+        asset_meta committed = {};
+        committed.id = test_id(1);
+        committed.importerId = std::string(test_importer::ID);
+        committed.importerVersion = 1;
+        committed.subAssets = {sub_asset_entry{"Body", body}};
+        CONJURE_REQUIRE_OK(content.write_file("kit.ta", bytes_of("sub Body\nkit")));
+        CONJURE_REQUIRE_OK(write_asset_meta(content, "kit.ta.meta", committed));
+        CONJURE_REQUIRE_OK(database.scan());
+        CHECK(database.find(body)->parentId == test_id(1));
+        CHECK_FALSE(database.find_by_path("assets://robot.ta#Body").has_value());
+
+        // Its own cached file is as good as before, so only this makes it stale. The import says who has the uuid.
+        CHECK(database.is_stale(robot));
+        core::result<import_report> report = database.import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().sourcesImported == 1);   // the read-only asset
+        REQUIRE(report.value().failures.size() == 1);
+        CHECK(report.value().failures[0].id == robot);
+        CHECK(report.value().failures[0].message.find("engine://kit.ta#Body") != std::string::npos);
+        CHECK(database.status_of(robot) == std::optional(asset_record_status::IMPORT_FAILED));
+        CHECK(text_of(database.cache()->read(body).value().payload) == "Body:kit");
+
+        // Told once: it is not imported at every scan from now on.
+        CONJURE_REQUIRE_OK(database.scan());
+        CHECK(database.stale_ids().empty());
+    }
+
     TEST_CASE("regression - A9-4 deleting an added copy keeps the original's sub-asset blob") {
         pipeline_fixture fixture = {};
         conjure::testing::log_capture logs = {};

@@ -55,6 +55,62 @@ namespace {
         std::vector<std::byte> headBlob = {};
     };
 
+    /// <summary>
+    /// Where the A9-4 cases start: robot.ta with the sub-asset Body, imported, and what its cached mesh and
+    /// record were then.
+    /// </summary>
+    struct imported_robot {
+        asset_id robot = {};
+        asset_id body = {};
+        asset_record bodyRecord = {};
+        std::vector<std::byte> bodyBlob = {};
+    };
+
+    imported_robot import_robot(pipeline_fixture &fixture) {
+        fixture.write_source("robot.ta", "sub Body\nrobot");
+        fixture.scan_and_import();
+        imported_robot result = {};
+        result.robot = fixture.id_of("robot.ta");
+        result.body = fixture.database->find_by_path("assets://robot.ta#Body").value();
+        result.bodyRecord = fixture.database->find(result.body).value();
+        result.bodyBlob = blob_bytes(fixture, result.body);
+        return result;
+    }
+
+    /// <summary>
+    /// A person copies robot.ta and its meta by hand and changes only the top uuid: the copy's meta still gives
+    /// its Body the uuid of the original's. Nothing is scanned. The copy's uuid is test_id(77).
+    /// </summary>
+    void write_copy_of_robot(pipeline_fixture &fixture, const imported_robot &original, std::string_view copyName) {
+        asset_meta copied = fixture.database->read_meta(original.robot).value();
+        copied.id = test_id(77);
+        fixture.write_source(copyName, "sub Body\nsecond robot");
+        const std::string metaPath = "assets/" + std::string(copyName) + ".meta";
+        CONJURE_REQUIRE_OK(write_asset_meta(*fixture.fileSystem, metaPath, copied));
+    }
+
+    /// <summary>
+    /// The original still has its Body: the record under it and the cached file, byte for byte.
+    /// </summary>
+    void check_robot_keeps_its_body(
+      const pipeline_fixture &fixture,
+      const asset_database &database,
+      const imported_robot &original
+    ) {
+        const std::optional<asset_record> body = database.find(original.body);
+        REQUIRE(body.has_value());
+        CHECK(body->parentId == original.robot);
+        CHECK(body->relativePath == "robot.ta");
+        CHECK(body->status == asset_record_status::OK);
+        CHECK(body->payloadHash == original.bodyRecord.payloadHash);
+        CHECK(body->sourceHash == original.bodyRecord.sourceHash);
+        CHECK(database.find_by_path("assets://robot.ta#Body") == std::optional<asset_id>(original.body));
+        CHECK(database.status_of(original.robot) == std::optional(asset_record_status::OK));
+        CHECK_FALSE(database.is_stale(original.robot));
+        REQUIRE(fixture.cache().contains(original.body));
+        CHECK(blob_bytes(fixture, original.body) == original.bodyBlob);
+    }
+
     rewritten_robot import_then_rewrite_robot(pipeline_fixture &fixture) {
         fixture.write_source("robot.ta", "sub Body\nsub Head\nv1");
         fixture.scan_and_import();
@@ -471,7 +527,7 @@ TEST_SUITE("assets/import_cache") {
         CHECK(fixture.database->find_by_path("assets://robot.ta#Body") == body);
         CHECK_FALSE(fixture.database->find_by_path("assets://robot2.ta#Body").has_value());
 
-        // The copy is refused before its importer runs, and the error names the asset the uuid belongs to.
+        // The copy is refused before anything of it is written, and the error names the asset the uuid belongs to.
         CHECK(report.value().sourcesImported == 0);
         CHECK(fixture.database->find(copy)->status == asset_record_status::IMPORT_FAILED);
         CHECK_FALSE(fixture.cache().contains(copy));
@@ -568,6 +624,295 @@ TEST_SUITE("assets/import_cache") {
         CHECK_FALSE(fixture.cache().contains(test_id(80)));
         REQUIRE(report.value().failures.size() == 1);
         CHECK(report.value().failures[0].message.find(named) != std::string::npos);
+    }
+
+    TEST_CASE("regression - A9-4 a copy that sorts before the original does not take its sub-asset at the next start") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        const imported_robot original = import_robot(fixture);
+
+        // The copy was made while the editor was closed, with the name a file manager gives one. It sorts before
+        // "robot.ta", so the scan reads its meta first.
+        write_copy_of_robot(fixture, original, "robot - Copy.ta");
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        core::result<import_report> report = fixture.database->import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        const asset_id copy = fixture.id_of("robot - Copy.ta");
+        REQUIRE(copy == test_id(77));
+
+        // The uuid stays with the asset that had it. The copy is the one refused, and it says whose the uuid is.
+        check_robot_keeps_its_body(fixture, *fixture.database, original);
+        CHECK_FALSE(fixture.database->find_by_path("assets://robot - Copy.ta#Body").has_value());
+        CHECK(report.value().sourcesImported == 0);
+        CHECK(report.value().sourcesFailed == 1);
+        CHECK(fixture.database->find(copy)->status == asset_record_status::IMPORT_FAILED);
+        REQUIRE(report.value().failures.size() == 1);
+        CHECK(report.value().failures[0].id == copy);
+        CHECK(report.value().failures[0].message.find("assets://robot.ta#Body") != std::string::npos);
+        CHECK(logs.contains(core::log_level::WARN, "of assets://robot.ta#Body; excluded"));   // the scan names it
+
+        // Deleting the copy removes nothing of the original, now and after another start.
+        CONJURE_REQUIRE_OK(fixture.database->delete_asset(copy));
+        check_robot_keeps_its_body(fixture, *fixture.database, original);
+        fixture.scan_and_import();
+        check_robot_keeps_its_body(fixture, *fixture.database, original);
+        CHECK(fixture.database->record_count() == 2);
+    }
+
+    TEST_CASE("regression - A9-4 a copy refused while the editor runs is refused again after a restart") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        const imported_robot original = import_robot(fixture);
+
+        write_copy_of_robot(fixture, original, "robot - Copy.ta");
+        core::result<asset_id> added = fixture.database->add_file("assets://robot - Copy.ta");
+        CONJURE_REQUIRE_OK(added);
+        core::result<import_report> report =
+          fixture.database->import(std::vector<asset_id>{added.value()}, fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().sourcesFailed == 1);
+        check_robot_keeps_its_body(fixture, *fixture.database, original);
+
+        // The next start: a database opened from the snapshot scans and imports what is stale.
+        asset_database restarted(*fixture.fileSystem, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        CONJURE_REQUIRE_OK(restarted.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(restarted.add_mount("engine", "engine"));
+        CONJURE_REQUIRE_OK(restarted.open(".conjure/cache", "test"));
+        CONJURE_REQUIRE_OK(restarted.scan());
+        report = restarted.import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().sourcesImported == 0);
+        CHECK(report.value().sourcesFailed == 1);
+        REQUIRE(report.value().failures.size() == 1);
+        CHECK(report.value().failures[0].id == added.value());
+        check_robot_keeps_its_body(fixture, restarted, original);
+        CHECK_FALSE(restarted.find_by_path("assets://robot - Copy.ta#Body").has_value());
+    }
+
+    TEST_CASE("regression - A9-4 a restored meta takes its sub-asset back from the record of the lost source") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        const imported_robot original = import_robot(fixture);
+        const std::string metaText = fixture.fileSystem->read_text_file("assets/robot.ta.meta").value();
+
+        // The meta is lost (not committed, say). The next start gives the model a new meta and a new uuid, and
+        // the records of the old uuid stay as missing.
+        CONJURE_REQUIRE_OK(fixture.fileSystem->remove("assets/robot.ta.meta"));
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        const asset_id fresh = fixture.id_of("robot.ta");
+        REQUIRE(fresh != original.robot);
+        REQUIRE(fixture.database->status_of(original.body) == std::optional(asset_record_status::MISSING_SOURCE));
+
+        // The meta comes back from version control and the model is saved again. No other asset has the uuid of
+        // Body, so the import is not refused: the model takes its sub-asset's record back.
+        CONJURE_REQUIRE_OK(fixture.fileSystem->write_file("assets/robot.ta.meta", bytes_of(metaText)));
+        fixture.write_source("robot.ta", "sub Body\nrobot, saved again");
+        core::result<import_report> report = fixture.database->import(std::vector<asset_id>{fresh}, fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().sourcesImported == 1);
+        CHECK(report.value().sourcesFailed == 0);
+        const std::optional<asset_record> body = fixture.database->find(original.body);
+        REQUIRE(body.has_value());
+        CHECK(body->parentId == fresh);
+        CHECK(body->status == asset_record_status::OK);
+        CHECK(fixture.database->find_by_path("assets://robot.ta#Body") == std::optional<asset_id>(original.body));
+        CHECK(text_of(fixture.cache().read(original.body).value().payload) == "Body:robot, saved again");
+        usize recordsOfBody = 0;
+        for (const asset_record &record : fixture.database->records()) {
+            recordsOfBody += record.id == original.body ? 1u : 0u;
+        }
+        CHECK(recordsOfBody == 1);
+    }
+
+    TEST_CASE("regression - A9-4 two sources that share a sub-asset entry neither produces are imported together") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        // robot.ta once produced Old and no longer does. A meta is append-only, so it keeps the uuid.
+        fixture.write_source("robot.ta", "sub Body\nsub Old\nrobot");
+        fixture.scan_and_import();
+        const asset_id robot = fixture.id_of("robot.ta");
+        const asset_id old = fixture.database->find_by_path("assets://robot.ta#Old").value();
+        fixture.write_source("robot.ta", "sub Body\nrobot without Old");
+        fixture.scan_and_import();
+        REQUIRE_FALSE(fixture.database->find(old).has_value());
+
+        // A copy with its own top uuid and without the Body entry, but still with the unused entry of Old.
+        asset_meta copied = fixture.database->read_meta(robot).value();
+        copied.id = test_id(77);
+        std::erase_if(copied.subAssets, [](const sub_asset_entry &sub) {
+            return sub.subPath == "Body";
+        });
+        REQUIRE(copied.subAssets.size() == 1);
+        fixture.write_source("robot2.ta", "sub Body\nsecond robot");
+        CONJURE_REQUIRE_OK(write_asset_meta(*fixture.fileSystem, "assets/robot2.ta.meta", copied));
+        fixture.scan_and_import();
+        const asset_id copy = fixture.id_of("robot2.ta");
+        REQUIRE(fixture.database->status_of(copy) == std::optional(asset_record_status::OK));
+
+        // Both are stale in one import. Neither writes anything under the shared uuid, so neither is refused.
+        fixture.write_source("robot.ta", "sub Body\nrobot, edited");
+        fixture.write_source("robot2.ta", "sub Body\nsecond robot, edited");
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        core::result<import_report> report = fixture.database->import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().sourcesImported == 2);
+        CHECK(report.value().sourcesFailed == 0);
+        CHECK(fixture.database->status_of(robot) == std::optional(asset_record_status::OK));
+        CHECK(fixture.database->status_of(copy) == std::optional(asset_record_status::OK));
+        CHECK_FALSE(fixture.cache().contains(old));
+    }
+
+    TEST_CASE("regression - A9-4 a sub-asset uuid that another meta holds without a record is not given away") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        const imported_robot original = import_robot(fixture);
+        // The original stops producing Body: no record and no cached file, but its meta keeps the uuid for the
+        // day the model has a Body again.
+        fixture.write_source("robot.ta", "robot without a body");
+        fixture.scan_and_import();
+        REQUIRE_FALSE(fixture.database->find(original.body).has_value());
+        REQUIRE_FALSE(fixture.cache().contains(original.body));
+
+        // A copy whose meta still lists that uuid, and which does produce Body.
+        write_copy_of_robot(fixture, original, "robot2.ta");
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        core::result<import_report> report = fixture.database->import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        const asset_id copy = fixture.id_of("robot2.ta");
+        CHECK(report.value().sourcesImported == 0);
+        CHECK(report.value().sourcesFailed == 1);
+        REQUIRE(report.value().failures.size() == 1);
+        CHECK(report.value().failures[0].id == copy);
+        CHECK(report.value().failures[0].message.find("assets://robot.ta#Body") != std::string::npos);
+        CHECK_FALSE(fixture.database->find(original.body).has_value());
+        CHECK_FALSE(fixture.cache().contains(original.body));
+
+        // Another start changes nothing, and no cached file was written that a later import would delete.
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        report = fixture.database->import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().sourcesFailed == 1);
+        CHECK(fixture.database->status_of(original.robot) == std::optional(asset_record_status::OK));
+        CHECK_FALSE(fixture.cache().contains(original.body));
+
+        // The original gets its Body back under the uuid its meta kept.
+        fixture.write_source("robot.ta", "sub Body\nrobot with a body again");
+        fixture.scan_and_import();
+        CHECK(fixture.database->find_by_path("assets://robot.ta#Body") == std::optional<asset_id>(original.body));
+        CHECK(text_of(fixture.cache().read(original.body).value().payload) == "Body:robot with a body again");
+    }
+
+    TEST_CASE("regression - A9-4 a copy does not take the sub-asset of an original moved while the editor was closed") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        const imported_robot original = import_robot(fixture);
+        write_copy_of_robot(fixture, original, "a copy.ta");
+        fixture.scan_and_import();
+        REQUIRE(fixture.database->status_of(test_id(77)) == std::optional(asset_record_status::IMPORT_FAILED));
+
+        // The original and its meta are moved to a folder in a file manager. The refused copy is still there, and
+        // its path is the first one the next scan reads.
+        const std::string source = fixture.fileSystem->read_text_file("assets/robot.ta").value();
+        const std::string meta = fixture.fileSystem->read_text_file("assets/robot.ta.meta").value();
+        CONJURE_REQUIRE_OK(fixture.fileSystem->remove("assets/robot.ta"));
+        CONJURE_REQUIRE_OK(fixture.fileSystem->remove("assets/robot.ta.meta"));
+        fixture.write_source("models/robot.ta", source);
+        CONJURE_REQUIRE_OK(fixture.fileSystem->write_file("assets/models/robot.ta.meta", bytes_of(meta)));
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        core::result<import_report> report = fixture.database->import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+
+        // The uuid went with the original. The copy is refused as before.
+        const std::optional<asset_record> body = fixture.database->find(original.body);
+        REQUIRE(body.has_value());
+        CHECK(body->parentId == original.robot);
+        CHECK(body->relativePath == "models/robot.ta");
+        CHECK(body->status == asset_record_status::OK);
+        CHECK(fixture.database->find_by_path("assets://models/robot.ta") == std::optional<asset_id>(original.robot));
+        CHECK(text_of(fixture.cache().read(original.body).value().payload) == "Body:robot");
+        CHECK_FALSE(fixture.database->find_by_path("assets://a copy.ta#Body").has_value());
+        CHECK(fixture.database->status_of(test_id(77)) == std::optional(asset_record_status::IMPORT_FAILED));
+        REQUIRE(report.value().failures.size() == 1);
+        CHECK(report.value().failures[0].message.find("assets://models/robot.ta#Body") != std::string::npos);
+    }
+
+    TEST_CASE("regression - A9-4 a source that comes back is told that a copy has taken its sub-asset uuid") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        const imported_robot original = import_robot(fixture);
+        const std::string source = fixture.fileSystem->read_text_file("assets/robot.ta").value();
+        const std::string meta = fixture.fileSystem->read_text_file("assets/robot.ta.meta").value();
+        write_copy_of_robot(fixture, original, "robot2.ta");
+        fixture.scan_and_import();
+        const asset_id copy = test_id(77);
+        REQUIRE(fixture.database->status_of(copy) == std::optional(asset_record_status::IMPORT_FAILED));
+
+        // The original is deleted in a file manager. Nothing has the uuid of its Body now, so the copy's next
+        // import takes it, with the record.
+        CONJURE_REQUIRE_OK(fixture.fileSystem->remove("assets/robot.ta"));
+        CONJURE_REQUIRE_OK(fixture.fileSystem->remove("assets/robot.ta.meta"));
+        fixture.scan_and_import();
+        REQUIRE(fixture.database->status_of(copy) == std::optional(asset_record_status::OK));
+        REQUIRE(fixture.database->find(original.body)->parentId == copy);
+        REQUIRE(text_of(fixture.cache().read(original.body).value().payload) == "Body:second robot");
+
+        // The delete is undone, byte for byte. The uuid stays where it is: the copy's cached file is not written
+        // over. The original's own cached file is still good, so nothing but this would import it. It is
+        // imported, refused, and the error says who has the uuid.
+        fixture.write_source("robot.ta", source);
+        CONJURE_REQUIRE_OK(fixture.fileSystem->write_file("assets/robot.ta.meta", bytes_of(meta)));
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        CHECK(fixture.database->is_stale(original.robot));
+        core::result<import_report> report = fixture.database->import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().sourcesImported == 0);
+        REQUIRE(report.value().failures.size() == 1);
+        CHECK(report.value().failures[0].id == original.robot);
+        CHECK(report.value().failures[0].message.find("assets://robot2.ta#Body") != std::string::npos);
+        CHECK(fixture.database->status_of(original.robot) == std::optional(asset_record_status::IMPORT_FAILED));
+        CHECK(fixture.database->find(original.body)->parentId == copy);
+        CHECK(text_of(fixture.cache().read(original.body).value().payload) == "Body:second robot");
+
+        // Told once: the next start does not import it again while nothing changes.
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        CHECK(fixture.database->stale_ids().empty());
+    }
+
+    TEST_CASE("regression - A9-4 on a fresh clone the later source that shares a sub-asset uuid is told what to do") {
+        // No snapshot and no cache say whose the uuid was, so the first path keeps it. The other one is told.
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        for (const std::string_view name : {"robot - Copy.ta", "robot.ta"}) {
+            asset_meta meta = {};
+            meta.id = name == "robot.ta" ? test_id(70) : test_id(77);
+            meta.importerId = std::string(test_importer::ID);
+            meta.importerVersion = 1;
+            meta.subAssets = {sub_asset_entry{"Body", test_id(71)}};
+            fixture.write_source(name, "sub Body\n" + std::string(name));
+            CONJURE_REQUIRE_OK(write_asset_meta(*fixture.fileSystem, "assets/" + std::string(name) + ".meta", meta));
+        }
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        core::result<import_report> report = fixture.database->import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().sourcesImported == 1);
+        CHECK(report.value().sourcesFailed == 1);
+        const std::optional<asset_id> kept = fixture.database->find_by_path("assets://robot - Copy.ta#Body");
+        CHECK(kept == std::optional<asset_id>(test_id(71)));
+        CHECK_FALSE(fixture.database->find_by_path("assets://robot.ta#Body").has_value());
+        CHECK(text_of(fixture.cache().read(test_id(71)).value().payload) == "Body:robot - Copy.ta");
+        REQUIRE(report.value().failures.size() == 1);
+        CHECK(report.value().failures[0].id == test_id(70));
+        CHECK(report.value().failures[0].message.find("assets://robot - Copy.ta#Body") != std::string::npos);
+        // The text never sends the user to the original's meta without saying which asset is meant.
+        CHECK(report.value().failures[0].message.find("If this asset is the copy") != std::string::npos);
     }
 
     TEST_CASE("regression - A9-5 an import whose second cached file cannot be written keeps every previous file") {

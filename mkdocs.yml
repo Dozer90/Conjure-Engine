@@ -311,6 +311,8 @@ nav:
                   - handbook/engine/assets/asset-database.md
                   - "asset_database": handbook/engine/assets/asset-database/asset-database.md
                   - "asset_database::entry": handbook/engine/assets/asset-database/asset-database-entry.md
+                  - "asset_database::sub_asset_claim": handbook/engine/assets/asset-database/asset-database-sub-asset-claim.md
+                  - "asset_database::sub_asset_owner": handbook/engine/assets/asset-database/asset-database-sub-asset-owner.md
                   - "asset_mount": handbook/engine/assets/asset-database/asset-mount.md
                   - "asset_path_parts": handbook/engine/assets/asset-database/asset-path-parts.md
                   - "asset_record": handbook/engine/assets/asset-database/asset-record.md
