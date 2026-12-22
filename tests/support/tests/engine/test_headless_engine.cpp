@@ -139,6 +139,7 @@ namespace {
         std::array<hook_event, 16> events = {};
         u32 count = 0;
         u32 starts = 0;     // recording subsystem startups over the process, warm-ups included
+        bool registrationFailed = false;
 
         void record(hook_event event) noexcept {
             if (count < events.size()) {
@@ -204,7 +205,9 @@ namespace {
         probe.run = [](ecs::system_context &) {
             sHookLog.record(hook_event::TEST_SYSTEM_RAN);
         };
-        CONJURE_REQUIRE_OK(scheduler.add_system(std::move(probe)));
+        if (!scheduler.add_system(std::move(probe)).has_value()) {
+            sHookLog.registrationFailed = true;
+        }
     }
 
     /// <summary>
@@ -724,10 +727,12 @@ TEST_SUITE("testing/headless_engine") {
     TEST_CASE("headless_engine - addSubsystems adds before startup, ahead of registerSystems, warm-up included") {
         headless_engine_options options = quiet_options();
         options.registerSystems = &register_hook_probe;
+        sHookLog.registrationFailed = false;
         {
             // The same configuration and systems without the hook: warms that start, so the fixture below must
             // tell the two apart by addSubsystems to warm its own (headless_engine.cpp, warm_up_process).
             headless_engine unhooked(options);
+            REQUIRE_FALSE(sHookLog.registrationFailed);
         }
         sHookLog.clear_events();
         options.addSubsystems = &add_recording_subsystem;
@@ -735,6 +740,7 @@ TEST_SUITE("testing/headless_engine") {
         const u32 startsBefore = sHookLog.starts;
         {
             headless_engine engine(options);
+            REQUIRE_FALSE(sHookLog.registrationFailed);
             // The warm-up's throwaway application ran the hook too (started, registered, shut down), then the
             // fixture's: the recording subsystem starts before startup step 18 and registers ahead of the
             // registerSystems subsystem added after it.
@@ -759,6 +765,7 @@ TEST_SUITE("testing/headless_engine") {
         // The same options again: the warm-up is cached, so only the fixture's own application starts.
         sHookLog.clear_events();
         headless_engine again(options);
+        REQUIRE_FALSE(sHookLog.registrationFailed);
         constexpr std::array<hook_event, 3> STARTED_AGAIN = {
           hook_event::SUBSYSTEM_STARTED,
           hook_event::SUBSYSTEM_REGISTERED,

@@ -131,6 +131,7 @@ namespace {
     // warm-up application registers it too but never steps a frame, so only the rendering fixture's frames
     // count: one run per frame (UPDATE phase).
     u32 sQuadSystemRuns = 0;
+    bool sQuadRegistrationFailed = false;
 
     constexpr string_id QUAD_PROBE_SYSTEM("testing.golden_image.quad_probe");
 
@@ -147,7 +148,9 @@ namespace {
         probe.run = [](ecs::system_context &) {
             ++sQuadSystemRuns;
         };
-        CONJURE_REQUIRE_OK(scheduler.add_system(std::move(probe)));
+        if (!scheduler.add_system(std::move(probe)).has_value()) {
+            sQuadRegistrationFailed = true;
+        }
     }
 
     /// <summary>
@@ -194,6 +197,14 @@ namespace {
         options.height = height;
         options.registerSystems = &register_quad_probe;
         return options;
+    }
+
+    // Check the warm-up and the render together, once the engine has returned from both registration hooks.
+    [[nodiscard]] result<image> render_quad(const std::filesystem::path &scenePath, const golden_options &options) {
+        sQuadRegistrationFailed = false;
+        result<image> rendered = golden_image::render_headless(scenePath, options);
+        REQUIRE_FALSE(sQuadRegistrationFailed);
+        return rendered;
     }
 
 #endif
@@ -874,7 +885,7 @@ TEST_SUITE("testing/golden_image") {
                 golden_options quad = quad_render_options(options.width, options.height);
                 quad.settleFrames = 0;
 
-                const result<image> rendered = golden_image::render_headless(scenePath, quad);
+                const result<image> rendered = render_quad(scenePath, quad);
 
                 CONJURE_CHECK_ERROR(rendered, error_code::INVALID_STATE);
                 CHECK_FALSE(rendered.has_value());
@@ -929,7 +940,7 @@ TEST_SUITE("testing/golden_image") {
         CAPTURE(scenePath.generic_string());
         const u32 systemRunsBefore = sQuadSystemRuns;
 
-        const result<image> rendered = golden_image::render_headless(scenePath, options);
+        const result<image> rendered = render_quad(scenePath, options);
 
         CONJURE_REQUIRE_OK(rendered);
         // The hook's system ran once in each settled frame: the rendering fixture installed it, and the warm-up
@@ -958,7 +969,7 @@ TEST_SUITE("testing/golden_image") {
         golden_options options = quad_render_options(RENDER_SIDE, RENDER_SIDE);
         options.aoDebugView = true;
 
-        const result<image> rendered = golden_image::render_headless(scratch.file("quad.scene.json"), options);
+        const result<image> rendered = render_quad(scratch.file("quad.scene.json"), options);
 
         // The debug view replaces the lit picture, whose centre is the orange quad (red 255, blue 0): what it shows
         // there is the ambient-occlusion term as grey.
