@@ -541,7 +541,7 @@ def include_spelling(target: str, quoted: bool) -> str:
 
 
 def case_name(code: str, index: int) -> str:
-    """Join adjacent C++ name literals. Comments have already been replaced with whitespace."""
+    """Join the visible parts of a C++ test name, including literals after a macro such as CONJURE_GOLDEN_BACKEND."""
     parts: list[str] = []
     while index < len(code):
         if code.startswith('R"', index):
@@ -557,6 +557,8 @@ def case_name(code: str, index: int) -> str:
             if not terminated:
                 break
             parts.append(code[index + 1:end - 1].replace("\\\n", ""))
+        elif parts and (macro := IDENTIFIER_TOKEN_PATTERN.match(code, index)):
+            end = macro.end()
         else:
             break
         index = end

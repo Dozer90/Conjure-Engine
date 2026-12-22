@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <format>
+#include <string>
 #include <string_view>
 
 using namespace conjure;
@@ -75,10 +76,22 @@ result<void> conjure::modules::compare_abi(
         return mismatch("architecture", hostSignature.architecture, moduleSignature.architecture);
     }
     if (moduleSignature.runtimeFlags != hostSignature.runtimeFlags) {
-        const bool tsan = ((moduleSignature.runtimeFlags ^ hostSignature.runtimeFlags) & ABI_RUNTIME_TSAN) != 0;
-        return mismatch_hex(
-          "runtimeFlags", hostSignature.runtimeFlags, moduleSignature.runtimeFlags, tsan ? " (ThreadSanitizer)" : ""
-        );
+        const std::uint32_t difference = moduleSignature.runtimeFlags ^ hostSignature.runtimeFlags;
+        std::string detail = {};
+        const auto appendFlag = [difference, &detail](std::uint32_t flag, std::string_view name) {
+            if ((difference & flag) != 0) {
+                detail.append(detail.empty() ? " (" : ", ");
+                detail.append(name);
+            }
+        };
+        appendFlag(ABI_RUNTIME_DYNAMIC_CRT, "dynamic CRT");
+        appendFlag(ABI_RUNTIME_ASAN, "AddressSanitizer");
+        appendFlag(ABI_RUNTIME_UBSAN, "UBSan");
+        appendFlag(ABI_RUNTIME_TSAN, "ThreadSanitizer");
+        if (!detail.empty()) {
+            detail.push_back(')');
+        }
+        return mismatch_hex("runtimeFlags", hostSignature.runtimeFlags, moduleSignature.runtimeFlags, detail);
     }
     if (moduleSignature.featureFlags != hostSignature.featureFlags) {
         return mismatch_hex("featureFlags", hostSignature.featureFlags, moduleSignature.featureFlags);

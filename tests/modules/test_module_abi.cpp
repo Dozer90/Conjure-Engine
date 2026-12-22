@@ -97,14 +97,24 @@ TEST_SUITE("modules/module_abi") {
         static_assert(CONJURE_ABI_RUNTIME_TSAN == CONJURE_SANITIZER_THREAD);
     }
 
-    TEST_CASE("module_abi - a ThreadSanitizer mismatch names the runtime flag") {
-        conjure_module_abi_signature changed = host_abi_signature();
-        changed.runtimeFlags ^= 1u << 3;
-        const result<void> compared = compare_abi(changed, host_abi_signature());
-        CONJURE_CHECK_ERROR(compared, module_error::ABI_MISMATCH);
-        REQUIRE_FALSE(compared.has_value());
-        CHECK(compared.get_error().message().find("'runtimeFlags'") != std::string::npos);
-        CHECK(compared.get_error().message().find("ThreadSanitizer") != std::string::npos);
+    TEST_CASE("module_abi - runtime mismatches name exactly the differing flags") {
+        const conjure_module_abi_signature &host = host_abi_signature();
+        // Exercise every combination of the four runtime bits, then an unknown bit alone.
+        constexpr std::uint32_t FIRST_UNKNOWN_BIT = 1u << 4;
+        for (std::uint32_t difference = 1; difference <= FIRST_UNKNOWN_BIT; ++difference) {
+            CAPTURE(difference);
+            conjure_module_abi_signature changed = host;
+            changed.runtimeFlags ^= difference;
+            const result<void> compared = compare_abi(changed, host);
+            CONJURE_CHECK_ERROR(compared, module_error::ABI_MISMATCH);
+            REQUIRE_FALSE(compared.has_value());
+            const std::string &message = compared.get_error().message();
+            CHECK(message.find("'runtimeFlags'") != std::string::npos);
+            CHECK((message.find("dynamic CRT") != std::string::npos) == ((difference & (1u << 0)) != 0));
+            CHECK((message.find("AddressSanitizer") != std::string::npos) == ((difference & (1u << 1)) != 0));
+            CHECK((message.find("UBSan") != std::string::npos) == ((difference & (1u << 2)) != 0));
+            CHECK((message.find("ThreadSanitizer") != std::string::npos) == ((difference & (1u << 3)) != 0));
+        }
     }
 
     TEST_CASE("module_abi - each field mutated on its own is rejected naming that field") {

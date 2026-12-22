@@ -92,13 +92,15 @@ def adjacent_case_names(checker, root: pathlib.Path) -> None:
           'WRAPPED_CASE("wrapper - escaped \\"quote\\" " R"tag(raw; [tag])tag") {}\n'
           'TEST_CASE("good - name" * doctest::description("unrelated ; [")) {}\n'
           'TEST_CASE("ok - name " // "ignored ;"\n'
-          '          "continued") {}\n')
+          '          "continued") {}\n'
+          'TEST_CASE("golden - scene on " CONJURE_GOLDEN_BACKEND " keeps ; and [open") {}\n')
     result = run(checker, root)
     errors = result.of_rule("test-case-name")
-    assert [line.split(":")[1] for line in errors] == ["1", "3", "5"], result.findings
+    assert [line.split(":")[1] for line in errors] == ["1", "3", "5", "9"], result.findings
     assert "thing - protects the tail against ;" in errors[0], errors
     assert "fixture - name [open" in errors[1], errors
     assert "raw; [tag]" in errors[2], errors
+    assert "keeps ; and [open" in errors[3], errors
     assert result.code == 1, result.code
 
 

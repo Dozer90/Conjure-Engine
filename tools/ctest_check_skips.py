@@ -58,6 +58,7 @@ TAG_PRECONDITIONS = {
     "downloaded": {"DOWNLOADED_ASSETS"},
     "audio_device": {"AUDIO_DEVICE"},
     "gpu": {"SOFTWARE_GPU_ADAPTER", "SOFTWARE_VULKAN_ADAPTER"},
+    "dotnet": {"DOTNET_RUNTIME"},
 }
 LABEL_PRECONDITIONS = {**TAG_PRECONDITIONS, "golden": {"SOFTWARE_GPU_ADAPTER"}}
 
@@ -542,6 +543,9 @@ def self_test_skip_reasons(expect) -> None:
 
     expect("a [window] case that skipped for DOTNET_RUNTIME is unexpected",
            len(unexpected(report("case [window]", dotnet))) == 1)
+    dotnet_skip = collect_skips(report("case [dotnet]", dotnet, labels="unit;dotnet"), SELF_TEST_LABELS)
+    expect("a local dotnet tag allows DOTNET_RUNTIME", not unexpected_skips(dotnet_skip, set(), {"dotnet"}))
+    expect("a local dotnet label allows DOTNET_RUNTIME", not unexpected_skips(dotnet_skip, {"dotnet"}, set()))
     expect("a [gpu] skip may name a software Vulkan adapter",
            not unexpected(report("case [gpu]", gpu.replace("GPU", "VULKAN"))))
     expect("an allowed label cannot excuse the wrong precondition",
@@ -672,6 +676,17 @@ def run_self_test() -> int:
     expect("the environment variable is split on commas", labels == {"golden", "slow"}, str(labels))
     expect("an absent variable allows nothing", allowed_labels_from_environment({}) == set())
 
+    for option, value in (("--allow-tag", "golden"), ("--allow-label", "dotnett"),
+                          (ALLOWED_LABELS_VARIABLE, "unknown_label")):
+        environment = dict(os.environ)
+        environment[ALLOWED_LABELS_VARIABLE] = value if option == ALLOWED_LABELS_VARIABLE else ""
+        command = [sys.executable, "-I", __file__, "--build-dir", ".", "--junit", "."]
+        if option != ALLOWED_LABELS_VARIABLE:
+            command.extend([option, value])
+        result = subprocess.run(command, env=environment, capture_output=True, text=True, errors="replace")
+        expect(f"{option} names an unmapped value before opening reports",
+               result.returncode == EXIT_USAGE and option in result.stderr and value in result.stderr, result.stderr)
+
     self_test_skip_reasons(expect)
     self_test_ctest_schema(expect)
     self_test_workflow_policies(expect)
@@ -691,11 +706,21 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--junit", action="append", default=[], metavar="FILE",
                         help="a report ctest --output-junit wrote (repeatable: one per ctest run of the job)")
     parser.add_argument("--allow-label", action="append", default=[], metavar="LABEL",
-                        help=f"a label whose skips are allowed (in addition to {ALLOWED_LABELS_VARIABLE})")
+                        help=f"allow a label's matching precondition in addition to {ALLOWED_LABELS_VARIABLE} "
+                             f"({', '.join(sorted(LABEL_PRECONDITIONS))})")
     parser.add_argument("--allow-tag", action="append", default=[], metavar="TAG",
-                        help="a bracketed case-name tag whose skips are allowed, e.g. window")
+                        help=f"allow a case-name tag's matching precondition ({', '.join(sorted(TAG_PRECONDITIONS))})")
     parser.add_argument("--self-test", action="store_true", help="run the matcher over embedded reports")
     args = parser.parse_args(argv)
+
+    environment_labels = allowed_labels_from_environment(dict(os.environ))
+    for option, values, known in (("--allow-tag", args.allow_tag, TAG_PRECONDITIONS),
+                                  ("--allow-label", args.allow_label, LABEL_PRECONDITIONS),
+                                  (ALLOWED_LABELS_VARIABLE, sorted(environment_labels), LABEL_PRECONDITIONS)):
+        for value in values:
+            if value.lower() not in known:
+                print(f"ctest_check_skips: {option} has no precondition for {value!r}", file=sys.stderr)
+                return EXIT_USAGE
 
     if args.self_test:
         return run_self_test()
@@ -703,7 +728,7 @@ def main(argv: list[str]) -> int:
         parser.print_usage(sys.stderr)
         print("ctest_check_skips: pass --build-dir and --junit, or --self-test", file=sys.stderr)
         return EXIT_USAGE
-    allowed_labels = allowed_labels_from_environment(dict(os.environ)) | set(args.allow_label)
+    allowed_labels = environment_labels | set(args.allow_label)
     junits = [pathlib.Path(junit) for junit in args.junit]
     return run_check(pathlib.Path(args.build_dir), junits, allowed_labels, set(args.allow_tag), args.config)
 

@@ -2,10 +2,7 @@
 # Only this CTest reads the directory tree. The build still lists every input explicitly.
 cmake_minimum_required(VERSION 3.28)
 
-file(GLOB_RECURSE expected RELATIVE "${CONJURE_INCLUDE_ROOT}"
-    "${CONJURE_INCLUDE_ROOT}/*.h"
-    "${CONJURE_INCLUDE_ROOT}/*.inl"
-)
+file(GLOB_RECURSE expected RELATIVE "${CONJURE_INCLUDE_ROOT}" "${CONJURE_INCLUDE_ROOT}/*")
 foreach(directory IN LISTS CONJURE_ABI_EXCLUDED_DIRECTORIES)
     list(FILTER expected EXCLUDE REGEX "^conjure/${directory}/")
 endforeach()

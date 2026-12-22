@@ -36,21 +36,25 @@ public readonly struct AssetId : IEquatable<AssetId>
     public static bool TryParse(string? text, out AssetId id)
     {
         id = default;
-        if (text == null)
+        if (text == null || (text.Length != 32 && text.Length != 36))
         {
             return false;
         }
         ulong high = 0;
         ulong low = 0;
         int digits = 0;
-        foreach (char character in text)
+        for (int position = 0; position < text.Length; ++position)
         {
-            if (character == '-')
+            if (text.Length == 36 && position is 8 or 13 or 18 or 23)
             {
+                if (text[position] != '-')
+                {
+                    return false;
+                }
                 continue;
             }
-            int value = HexValue(character);
-            if (value < 0 || digits >= 32)
+            int value = HexValue(text[position]);
+            if (value < 0)
             {
                 return false;
             }
@@ -63,10 +67,6 @@ public readonly struct AssetId : IEquatable<AssetId>
                 low = (low << 4) | (uint)value;
             }
             ++digits;
-        }
-        if (digits != 32)
-        {
-            return false;
         }
         id = new AssetId(high, low);
         return true;

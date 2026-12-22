@@ -323,7 +323,12 @@ public sealed class BindingHelperProbe : ScriptBehaviour
         Upper = Parse(Id.ToUpperInvariant());
         Compact = Parse(compact);
         Refusals = 0;
-        foreach (string? invalid in new string?[] { null, "", compact[1..], compact + "0", "z" + compact[1..] })
+        string?[] invalidIds =
+        {
+            null, "", compact[1..], compact + "0", "z" + compact[1..],
+            "0-123456789abcdefba9876543210fedc---", Id.Replace("-89ab", "89ab"), compact[..31] + "-"
+        };
+        foreach (string? invalid in invalidIds)
         {
             if (!AssetId.TryParse(invalid, out AssetId result) && result.IsNull)
             {
@@ -333,7 +338,8 @@ public sealed class BindingHelperProbe : ScriptBehaviour
 
         const string Text = "Café風🎮";
         ShortHash = NameHash.Fnv1a64(Text).ToString("x16", CultureInfo.InvariantCulture);
-        LongHash = NameHash.Fnv1a64(new string('x', 250) + Text).ToString("x16", CultureInfo.InvariantCulture);
+        // 252 UTF-16 code units, but 257 UTF-8 bytes. Only the byte count crosses the stack buffer limit.
+        LongHash = NameHash.Fnv1a64(new string('x', 245) + Text).ToString("x16", CultureInfo.InvariantCulture);
     }
 
     private static string Parse(string text) => AssetId.TryParse(text, out AssetId id) ? id.ToString() : "";

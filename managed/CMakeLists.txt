@@ -165,7 +165,8 @@ set_tests_properties(conjure_managed_sources_match.bootstrap PROPERTIES LABELS "
 # Only an explicitly scoped column is protected from return. Dispose does not bound an ordinary native span.
 add_test(NAME managed.scoped_query_span_cannot_return
     COMMAND "${CMAKE_COMMAND}"
-        "-DDOTNET=${CONJURE_DOTNET_EXECUTABLE}"
+        "-DCONJURE_DOTNET_EXECUTABLE=${CONJURE_DOTNET_EXECUTABLE}"
+        "-DSOURCE_ROOT=${PROJECT_SOURCE_DIR}"
         "-DSDK=${CONJURE_MANAGED_OUTPUT_ROOT}"
         "-DTEMPLATE=${CMAKE_CURRENT_SOURCE_DIR}/Conjure.Templates/Game/Game.csproj"
         "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/scoped_span/$<CONFIG>"

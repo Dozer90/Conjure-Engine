@@ -1022,9 +1022,11 @@ TEST_SUITE("bindings/physics_bindings") {
         CHECK(second == "player");
         CHECK(api.physics_layers_collide(0, 1) == 1);
         CHECK(api.physics_layers_collide(1, 1) == 0);                   // the fixture's table ignores player/player
-        const utf8_argument unknown = utf8("ghost");
+        // Other cases in the same process may have interned common names. This lookup must leave its key absent.
+        constexpr std::string_view UNKNOWN_LAYER = "bindings_unregistered_physics_layer_lookup";
+        const utf8_argument unknown = utf8(UNKNOWN_LAYER);
         CHECK(api.physics_layer_index(unknown.data, unknown.length) == to_status(bindings_error::NOT_FOUND));
-        CHECK(core::string_id::from_hash(core::hash::fnv1a64("ghost")).view().empty());   // a lookup never interns
+        CHECK(core::string_id::from_hash(core::hash::fnv1a64(UNKNOWN_LAYER)).view().empty());
         CHECK(api.physics_layer_index(nullptr, 3) == to_status(bindings_error::INVALID_ARGUMENT));
         const std::string name = read_string([&](char *buffer, int32_t capacity) {
             return api.physics_layer_name(0, buffer, capacity);

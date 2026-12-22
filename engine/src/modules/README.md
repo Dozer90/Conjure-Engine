@@ -120,7 +120,8 @@ and keeps refusals in `last_error()` (except on a `FAULTED` module, which keeps 
 - `make_abi_signature()` reads the compiler major, dynamic CRT (bit 0), ASan (bit 1) and ThreadSanitizer
   (bit 3) settings of the translation unit via `platform_detect.h`. This also applies to plugins built with an
   installed SDK. UBSan (bit 2) has no reliable compiler macro and uses the generated engine setting.
-  `compare_abi` names a ThreadSanitizer mismatch before a module can enter the engine.
+  `compare_abi` names each differing runtime setting (dynamic CRT, AddressSanitizer, UBSan and ThreadSanitizer)
+  before a module can enter the engine.
 - `conjure_abi_identity` in `cmake/ConjureSharedLibrary.cmake` writes the engine build's facts and public-header
   hash to `conjure/modules/abi_identity.h`. The hash is the first 64 bits of the SHA-256 over every header's
   relative path and SHA-256 digest, sorted by path. CMake lacks unsigned 64-bit arithmetic for the design's FNV-1a.

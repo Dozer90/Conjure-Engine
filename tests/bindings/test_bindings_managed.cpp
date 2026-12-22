@@ -570,7 +570,7 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(static_cast<u64>(fixture.field_i64(probe, "Low")) == EXPECTED.low());
         CHECK(fixture.field_string(probe, "Upper") == EXPECTED.to_string());
         CHECK(fixture.field_string(probe, "Compact") == EXPECTED.to_string());
-        CHECK(fixture.field_i64(probe, "Refusals") == 5);
+        CHECK(fixture.field_i64(probe, "Refusals") == 8);
     }
 
     TEST_CASE("bindings_managed - NameHash hashes UTF-8 bytes like native [dotnet]" * doctest::timeout(120)) {
@@ -579,7 +579,8 @@ TEST_SUITE("bindings/bindings_managed") {
         const auto probe = fixture.attach(fixture.create("probe"), HELPER_PROBE);
         const std::string text = "Caf\xc3\xa9\xe9\xa2\xa8\xf0\x9f\x8e\xae";
         CHECK(fixture.field_string(probe, "ShortHash") == std::format("{:016x}", core::hash::fnv1a64(text)));
-        const std::string longer = std::string(250, 'x') + text;
+        const std::string longer = std::string(245, 'x') + text;
+        CHECK(longer.size() == 257);
         CHECK(fixture.field_string(probe, "LongHash") == std::format("{:016x}", core::hash::fnv1a64(longer)));
     }
 
