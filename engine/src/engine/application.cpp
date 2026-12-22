@@ -592,8 +592,15 @@ void application::add_subsystem(std::unique_ptr<engine_subsystem> subsystem) {
         mUserSubsystems.push_back(std::move(subsystem));
         return;
     }
-    if (mState == application_state::STARTING && mAcceptingModuleSubsystems) {
-        mSubsystems.push_back(std::move(subsystem));
+    // The services' pointer, not the context's: that one is set only once the startup modules have loaded.
+    modules::module_manager *manager = mServices != nullptr ? mServices->modules.get() : nullptr;
+    if (manager != nullptr && manager->loading().is_valid()) {
+        // A module's entry or onActivated. The engine cannot yet shut a module's subsystem down and destroy it
+        // before the module's library unloads (issue #351), so it takes none (code sweep F073): the load fails.
+        // The module may have kept a pointer to the object, for the rest of this callback and for its
+        // onDeactivating, so the object goes only when the load has been taken back (start_subsystems listens).
+        mRefusedSubsystems.push_back({manager->loading(), std::move(subsystem)});
+        manager->refuse_loading("it adds an engine subsystem, which a module cannot do yet (issue #351)");
         return;
     }
     CONJURE_ASSERT(false, "add_subsystem() after initialise(): subsystems are added before startup only");
@@ -910,6 +917,19 @@ core::result<void> application::start_subsystems() {
     engine_services &services = *mServices;
     mSubsystems.clear();
     mStartedSubsystemCount = 0;
+    // The subsystems refused from a module go when its last code has run and its library is still mapped: as the
+    // library closes, or, for a module that closes none (a static one), as its load is reported failed. Before the
+    // library's tasks are dropped, because a destructor may post one.
+    services.closingLibrarySubsystems = services.events.subscribe<modules::module_binary_closing_event>(
+      [this](const modules::module_binary_closing_event &closing) {
+          drop_refused_subsystems(closing.id);
+      }
+    );
+    services.failedLoadSubsystems = services.events.subscribe<modules::module_load_failed_event>(
+      [this](const modules::module_load_failed_event &failed) {
+          drop_refused_subsystems(failed.id);
+      }
+    );
     services.closingLibraryTasks = drop_tasks_of_a_closing_library(services, *mMainThreadQueue);
 
     // Built-in adapters in the documented order (steps 6-15).
@@ -946,13 +966,11 @@ core::result<void> application::start_subsystems() {
     mUserSubsystemBegin = mSubsystems.size();
     mUserSubsystemCount = 0;
 
-    // Steps 6-16: startup in order. Module entries append subsystems during step 15 (they belong to that
-    // step); the user-added ones join after them, so step 16 follows every module subsystem (06 3.4).
+    // Steps 6-16: startup in order. The user-added subsystems join once the modules step (15) has run, so
+    // step 16 follows it (06 3.4). A module adds none: add_subsystem() refuses it and fails its load.
     for (usize index = 0; index < mSubsystems.size(); ++index) {
-        mAcceptingModuleSubsystems = index == modulesIndex;
         engine_subsystem &subsystem = *mSubsystems[index];
         const core::result<void> started = subsystem.startup(mContext);
-        mAcceptingModuleSubsystems = false;
         if (!started.has_value()) {
             // The failed step cleans up what it half-built; the started ones unwind in reverse. When it is the
             // modules step, that unloads the modules which did load, so the tasks queued by then go first, as they
@@ -1007,7 +1025,22 @@ core::result<void> application::start_subsystems() {
     return load_startup_scene();
 }
 
+void application::drop_refused_subsystems(modules::module_id module) {
+    // Out of the list first: the destructors are the module's code, which may call back into the application.
+    std::vector<std::unique_ptr<engine_subsystem>> dropped = {};
+    for (refused_subsystem &refused : mRefusedSubsystems) {
+        if (refused.module == module) {
+            dropped.push_back(std::move(refused.subsystem));
+        }
+    }
+    std::erase_if(mRefusedSubsystems, [](const refused_subsystem &refused) {
+        return refused.subsystem == nullptr;
+    });
+}
+
 void application::stop_subsystems() {
+    // What is left belongs to modules that ended FAULTED: they run no more code, and their libraries stay mapped.
+    mRefusedSubsystems.clear();
     const usize userBegin = std::min(mUserSubsystemBegin, mSubsystems.size());
 
     // Reverse startup order, with one exception: the asset manager owns payloads (scene and prefab archives,

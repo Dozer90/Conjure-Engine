@@ -20,6 +20,7 @@
 #include "conjure/core/runtime_loading.h"
 #include "conjure/core/types.h"
 #include "conjure/modules/module_service.h"
+#include "conjure/modules/module_types.h"
 
 #include <filesystem>
 #include <functional>
@@ -89,6 +90,14 @@ namespace conjure::engine {
         private:
             friend class frame_loop;
 
+            /// <summary>
+            /// A subsystem a module handed over and the engine did not take (add_subsystem).
+            /// </summary>
+            struct refused_subsystem {
+                modules::module_id module = {};
+                std::unique_ptr<engine_subsystem> subsystem = nullptr;
+            };
+
             application_desc mDesc;                                     // no default: moved in by the constructor
             engine_context mContext = {};
             engine_time mTime = {};
@@ -98,6 +107,7 @@ namespace conjure::engine {
             std::unique_ptr<main_thread_queue> mMainThreadQueue{};
             std::vector<std::unique_ptr<engine_subsystem>> mSubsystems = {};       // startup order
             std::vector<std::unique_ptr<engine_subsystem>> mUserSubsystems = {};   // added before initialise()
+            std::vector<refused_subsystem> mRefusedSubsystems = {};     // kept until their module's code is done
             std::unique_ptr<engine_services> mServices{};                           // owns every module object
             // The runtime components startup step 5 holds for this application, in table order; it lets them go
             // after the subsystems stop.
@@ -123,7 +133,6 @@ namespace conjure::engine {
             bool mTimeScalePending = false;
             bool mQuitRequested = false;
             bool mInFrame = false;
-            bool mAcceptingModuleSubsystems = false;                    // true during startup step 15 only
 
         public:
             explicit application(application_desc desc);
@@ -221,11 +230,13 @@ namespace conjure::engine {
             void post_to_main_thread(std::function<void()> task);
 
             /// <summary>
-            /// Executables and plugins add subsystems before initialise() only (a module entry may add one
-            /// during startup step 15, through the application service); afterwards the call asserts and is
-            /// ignored. A null pointer asserts and is ignored. Startup order (06 3.4): the built-in adapters,
-            /// then the subsystems module entries added (step 15), then the ones added here in push order
-            /// (step 16); shutdown reverses it.
+            /// An executable adds its subsystems before initialise() only; afterwards the call asserts and is
+            /// ignored. A null pointer asserts and is ignored. Startup order (06 3.4): the built-in adapters, the
+            /// modules step (15), then the ones added here in push order (step 16); shutdown reverses it.
+            /// A module cannot add one yet (issue #351): called from a module's entry or onActivated, through the
+            /// application service, the subsystem never starts and the module's load fails with a message that says
+            /// so (module_manager::refuse_loading). The object lives until the module has run its last code, so the
+            /// rest of the module's entry or onActivated and its onDeactivating may still use it.
             /// </summary>
             void add_subsystem(std::unique_ptr<engine_subsystem> subsystem);
 
@@ -452,6 +463,7 @@ namespace conjure::engine {
             void stop_core();
             [[nodiscard]] core::result<void> start_subsystems();
             void stop_subsystems();
+            void drop_refused_subsystems(modules::module_id module);
             [[nodiscard]] core::result<void> load_startup_scene();
             [[nodiscard]] core::result<void> run_frame(std::optional<f64> deltaOverride);
             void raise_exit_code(exit_code code) noexcept;

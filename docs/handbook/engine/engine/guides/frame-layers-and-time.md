@@ -30,7 +30,7 @@ Usage and complete examples are described in the reference sections below.
 | You want to... | Use |
 |---|---|
 | React to window events, draw ImGui, run code once per frame outside the ECS | derive from `layer`, push it with `application::layers().push_layer()` |
-| Add a module object with systems of its own (a plugin's subsystem) | derive from `engine_subsystem`, `application::add_subsystem()` before `initialise()` |
+| Add an object with systems of its own to an executable | derive from `engine_subsystem`, `application::add_subsystem()` before `initialise()` |
 | Read the frame delta, the fixed delta, the frame index | `application::time()` (an `engine_time`), or `system_context::frame()` inside a system |
 | Know whether a phase is a fixed one | `is_fixed_phase(phase)`, `FIXED_PHASES`, `to_string(phase)` |
 | Profile the last frames | `application::stats().latest()`, `history()`, `average_frame_milliseconds(n)` |
@@ -373,13 +373,14 @@ scene with no camera still reaches the screen.
 
 ## Subsystems
 
-`engine_subsystem` is the adapter interface the engine uses for its own modules and offers to plugins and
+`engine_subsystem` is the adapter interface the engine uses for its own modules and offers to
 executables: `name()`, `startup(context)` (create the module object, publish its pointer), `post_startup(context)`
 (after every startup), `register_systems(scheduler, context)` (before the scheduler is finalised),
 `begin_frame`, `end_frame` and `shutdown(context)`, which must be safe after a failed or skipped startup.
-Executables add subsystems with `application::add_subsystem()` before `initialise()`; a module entry adds them
-through the `application` service during startup. The bindings module's `scripting_bindings_subsystem` is the
-first user (C++ guide: [Scripting from C#](../../bindings/guides/index.md)).
+Executables add subsystems with `application::add_subsystem()` before `initialise()`. A module cannot add one yet:
+called from a module's entry or `onActivated`, the subsystem never starts and the module fails to load (issue
+#351). The bindings module's `scripting_bindings_subsystem` is the first user (C++ guide:
+[Scripting from C#](../../bindings/guides/index.md)).
 
 ## Time
 

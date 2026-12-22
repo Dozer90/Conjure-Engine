@@ -28,6 +28,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // docs/design/08_testing.md 6.1 test_module_plugin: a project whose modules.search_paths names the built
 // sample_plugin fixture loads it at startup; entities carrying its plugin_counter component are counted by its
@@ -40,6 +41,10 @@
 // as it deactivates: an unload or a full reload in a running session drops the tasks whose code is in the library
 // it closes, and no others, and a managed-only reload drops none. A third fixture, failing_entry_plugin, queues
 // tasks in its entry and then fails: the library of a load that failed closes too, and its tasks go the same way.
+//
+// The code sweep F073 cases use subsystem_plugin, built as two modules that each hand the engine a subsystem, one
+// from its entry and one from its onActivated. A module cannot add a subsystem yet (issue #351): the module fails to
+// load, and the engine destroys the object after the plugin's last code has run, while the plugin's library is mapped.
 
 using namespace conjure;
 using namespace conjure::testing;
@@ -52,6 +57,12 @@ using namespace conjure::testing;
 #endif
 #ifndef CONJURE_INTEGRATION_FAILING_MODULE_DIR
     #define CONJURE_INTEGRATION_FAILING_MODULE_DIR ""
+#endif
+#ifndef CONJURE_INTEGRATION_SUBSYSTEM_ENTRY_MODULE_DIR
+    #define CONJURE_INTEGRATION_SUBSYSTEM_ENTRY_MODULE_DIR ""
+#endif
+#ifndef CONJURE_INTEGRATION_SUBSYSTEM_ACTIVATED_MODULE_DIR
+    #define CONJURE_INTEGRATION_SUBSYSTEM_ACTIVATED_MODULE_DIR ""
 #endif
 
 namespace {
@@ -77,14 +88,28 @@ namespace {
     constexpr std::string_view FAILING_PLUGIN_NAME = "failing_entry_plugin";
     constexpr std::string_view RAN_BY_FAILED_ENTRY = "ran a task queued by the failed entry";
 
+    // subsystem_plugin (tests/integration/fixtures/subsystem_plugin), built as two modules: the part of each WARN
+    // line its code writes that names the moment.
+    constexpr std::string_view SUBSYSTEM_ENTRY_PLUGIN_NAME = "subsystem_entry_plugin";
+    constexpr std::string_view SUBSYSTEM_ACTIVATED_PLUGIN_NAME = "subsystem_activated_plugin";
+    constexpr std::string_view SUBSYSTEM_DESTROYED = "the plugin's subsystem was destroyed";
+    constexpr std::string_view SUBSYSTEM_CALL_RETURNED = "add_subsystem returned to the plugin";
+    constexpr std::string_view SUBSYSTEM_STARTED = "the plugin's subsystem started";
+    constexpr std::string_view SUBSYSTEM_SHUT_DOWN = "the plugin's subsystem shut down";
+    constexpr std::string_view SUBSYSTEM_PLUGIN_DEACTIVATED = "the plugin deactivated and read plugin_subsystem";
+    constexpr std::string_view SUBSYSTEM_REFUSAL = "adds an engine subsystem, which a module cannot do yet";
+
     /// <summary>
     /// A project whose module search path is the directory the build placed a fixture plugin in. The path is
-    /// written through the JSON writer, so whatever characters the build directory holds are escaped.
+    /// written through the JSON writer, so whatever characters the build directory holds are escaped. The plugin
+    /// is one the project requires unless 'required' says otherwise: an engine does not start without a required
+    /// module, and starts without an optional one that failed to load.
     /// </summary>
     void write_host_project(
       const std::filesystem::path &directory,
       const std::filesystem::path &moduleRoot = std::filesystem::path(CONJURE_INTEGRATION_MODULE_DIR),
-      std::string_view pluginName = PLUGIN_NAME
+      std::string_view pluginName = PLUGIN_NAME,
+      bool required = true
     ) {
         REQUIRE_FALSE(moduleRoot.empty());
         core::json::writer modules = {};
@@ -97,7 +122,9 @@ namespace {
         modules.value(false);
         modules.key("required");
         modules.begin_array();
-        modules.value(pluginName);
+        if (required) {
+            modules.value(pluginName);
+        }
         modules.end_array();
         modules.end_object();
         const std::string project =
@@ -148,6 +175,29 @@ namespace {
             }
         }
         return count;
+    }
+
+    /// <summary>
+    /// What the code of subsystem_plugin has said so far, in order: of each of its WARN lines, the part that
+    /// names the moment.
+    /// </summary>
+    [[nodiscard]] std::vector<std::string_view> subsystem_plugin_lines(headless_engine &engine) {
+        constexpr std::array<std::string_view, 5> KNOWN = {
+          SUBSYSTEM_DESTROYED,
+          SUBSYSTEM_CALL_RETURNED,
+          SUBSYSTEM_STARTED,
+          SUBSYSTEM_SHUT_DOWN,
+          SUBSYSTEM_PLUGIN_DEACTIVATED,
+        };
+        std::vector<std::string_view> said = {};
+        for (const std::string &message : engine.logs().messages(core::log_level::WARN)) {
+            for (const std::string_view known : KNOWN) {
+                if (message.find(known) != std::string::npos) {
+                    said.push_back(known);
+                }
+            }
+        }
+        return said;
     }
 
     /// <summary>
@@ -247,7 +297,7 @@ TEST_SUITE("integration/module_plugin") {
         post_host_tasks(engine, hostTasksRun);
         const usize queuedOnCore = core::jobs::main_thread_queue_size();
 
-        // What the editor does when a consumer is installed or a build lands: the library closes and loads again,
+        // What the editor does when a build lands: the library closes and loads again,
         // with frames going on. The tasks of the closed library go; the reloaded one queues its two as it
         // activates, and those run.
         CONJURE_REQUIRE_OK(engine.context().modules->reload(plugin, modules::reload_scope::FULL));
@@ -289,6 +339,101 @@ TEST_SUITE("integration/module_plugin") {
         CHECK(hostTasksRun == 2);
         CHECK(tasks_run(engine, RAN_AT_ACTIVATION) == ACTIVATION_TASKS);
         CHECK(tasks_run(engine, RAN_BY_FAILED_ENTRY) == 0);
+        CHECK(engine.logs().count(core::log_level::ERR) == 1);
+    }
+
+    TEST_CASE("regression - code sweep F073 a plugin that adds an engine subsystem as the engine starts fails to "
+              "load, and the engine runs and stops without it") {
+        std::filesystem::path moduleRoot = {};
+        std::string_view pluginName = {};
+        // The subsystem is destroyed once the plugin has run its last code, and none of its other code runs.
+        std::vector<std::string_view> said = {SUBSYSTEM_CALL_RETURNED, SUBSYSTEM_DESTROYED};
+        SUBCASE("from its entry") {
+            moduleRoot = std::filesystem::path(CONJURE_INTEGRATION_SUBSYSTEM_ENTRY_MODULE_DIR);
+            pluginName = SUBSYSTEM_ENTRY_PLUGIN_NAME;
+        }
+        SUBCASE("from its onActivated") {
+            moduleRoot = std::filesystem::path(CONJURE_INTEGRATION_SUBSYSTEM_ACTIVATED_MODULE_DIR);
+            pluginName = SUBSYSTEM_ACTIVATED_PLUGIN_NAME;
+            // It had activated, so it is taken out as an unload takes a module out, and may still use the subsystem.
+            said = {SUBSYSTEM_CALL_RETURNED, SUBSYSTEM_PLUGIN_DEACTIVATED, SUBSYSTEM_DESTROYED};
+        }
+        temp_directory directory("integration_subsystem_startup");
+        write_host_project(directory.path(), moduleRoot, pluginName, false);
+        headless_engine_options options = integration_test::quiet_options();
+        options.projectDirectory = &directory.path();
+        options.checkMemory = false;   // LINK_ENGINE_SHARED: the counters see nothing here (ConjureTesting.cmake)
+        options.allowErrors = true;    // the refused load is an ERROR line of the module manager
+        headless_engine engine(options);
+
+        modules::module_manager *manager = engine.context().modules;
+        REQUIRE(manager != nullptr);
+        const modules::module_id plugin = manager->registry().find(core::string_id(pluginName));
+        REQUIRE(manager->registry().is_valid(plugin));
+        CHECK(manager->registry().state(plugin) == modules::module_state::FAILED);
+        const std::string reason = manager->registry().last_error(plugin).message();
+        CHECK(reason.find(pluginName) != std::string::npos);
+        CHECK(reason.find(SUBSYSTEM_REFUSAL) != std::string::npos);
+        CHECK(reason.find("#351") != std::string::npos);
+        CHECK(subsystem_plugin_lines(engine) == said);
+        CHECK(engine.logs().count(core::log_level::ERR) == 1);
+
+        // The engine runs without the plugin and stops: no code of the closed library is called on the way out.
+        engine.step_frames(3);
+        engine.application().shutdown();
+        CHECK(subsystem_plugin_lines(engine) == said);
+        CHECK(engine.logs().count(core::log_level::ERR) == 1);
+    }
+
+    TEST_CASE("regression - code sweep F073 a plugin loaded in a running session that adds an engine subsystem "
+              "fails to load, and the session goes on") {
+        std::filesystem::path moduleRoot = {};
+        std::string_view pluginName = {};
+        std::vector<std::string_view> said = {SUBSYSTEM_CALL_RETURNED, SUBSYSTEM_DESTROYED};
+        SUBCASE("from its entry") {
+            moduleRoot = std::filesystem::path(CONJURE_INTEGRATION_SUBSYSTEM_ENTRY_MODULE_DIR);
+            pluginName = SUBSYSTEM_ENTRY_PLUGIN_NAME;
+        }
+        SUBCASE("from its onActivated") {
+            moduleRoot = std::filesystem::path(CONJURE_INTEGRATION_SUBSYSTEM_ACTIVATED_MODULE_DIR);
+            pluginName = SUBSYSTEM_ACTIVATED_PLUGIN_NAME;
+            said = {SUBSYSTEM_CALL_RETURNED, SUBSYSTEM_PLUGIN_DEACTIVATED, SUBSYSTEM_DESTROYED};
+        }
+        REQUIRE_FALSE(moduleRoot.empty());
+        temp_directory directory("integration_subsystem_running");
+        write_host_project(directory.path());
+        headless_engine_options options = integration_test::quiet_options();
+        options.projectDirectory = &directory.path();
+        options.checkMemory = false;   // LINK_ENGINE_SHARED: the counters see nothing here (ConjureTesting.cmake)
+        options.allowErrors = true;    // the refused load is an ERROR line of the module manager
+        headless_engine engine(options);
+        engine.step_frames(1);
+
+        modules::module_manager *manager = engine.context().modules;
+        REQUIRE(manager != nullptr);
+        const std::filesystem::path manifest = moduleRoot / pluginName / modules::MODULE_MANIFEST_FILE_NAME;
+        const core::result<modules::module_id> added = manager->add_manifest(manifest);
+        CONJURE_REQUIRE_OK(added);
+        const usize subsystemsBefore = engine.application().subsystems().size();
+
+        const core::result<void> loaded = manager->load(added.value());
+
+        CONJURE_CHECK_ERROR(loaded, modules::module_error::ENTRY_FAILED);
+        REQUIRE_FALSE(loaded.has_value());
+        CHECK(loaded.get_error().message().find(pluginName) != std::string::npos);
+        CHECK(loaded.get_error().message().find(SUBSYSTEM_REFUSAL) != std::string::npos);
+        REQUIRE(manager->registry().is_valid(added.value()));
+        CHECK(manager->registry().state(added.value()) == modules::module_state::FAILED);
+        CHECK(engine.application().subsystems().size() == subsystemsBefore);
+        CHECK(subsystem_plugin_lines(engine) == said);
+
+        // The session goes on with the plugin it had, and stops.
+        const modules::module_id sample = manager->registry().find(core::string_id(PLUGIN_NAME));
+        REQUIRE(manager->registry().is_valid(sample));
+        CHECK(manager->registry().state(sample) == modules::module_state::LOADED);
+        engine.step_frames(3);
+        engine.application().shutdown();
+        CHECK(subsystem_plugin_lines(engine) == said);
         CHECK(engine.logs().count(core::log_level::ERR) == 1);
     }
 

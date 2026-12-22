@@ -10,8 +10,8 @@
 // Subsystem adapters (docs/design/06_engine_loop.md 2.9, D7): the one interface the engine uses to start,
 // register, step and stop every module object, so the startup unwind is uniform. The built-in adapters
 // (platform, rhi, assets, ecs, scene, audio, physics, renderer, scripting, modules) live in
-// engine/src/engine/subsystems; executables and plugins add their own through application::add_subsystem
-// before initialise() (the bindings subsystem is the first user).
+// engine/src/engine/subsystems; executables add their own through application::add_subsystem before initialise()
+// (the bindings subsystem is the first user). A module cannot add one yet: its load fails (issue #351).
 
 namespace conjure::ecs {
     class scheduler;

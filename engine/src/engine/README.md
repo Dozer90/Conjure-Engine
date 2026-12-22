@@ -22,8 +22,9 @@ go through `application::step_frame()`.
 `application::initialise()` runs the twenty steps of 06 3.4: log sinks, `validate()`, the job system, frame
 memory, the vfs mounts (`project://`, `assets://`, `engine://`, `cooked://`; `modules://` joins at step 15),
 then the adapters in the order platform, rhi, assets, ecs, scene, audio, physics, renderer, ui, scripting,
-modules (the subsystems a module entry adds through the `application` service join right behind it, step
-15), the user-added subsystems (step 16), every `post_startup` (the asset scan happens here, R33), every
+modules (step 15; a module that hands the engine a subsystem through the `application` service fails to load, since
+the engine cannot yet destroy it before the module's library unloads, issue #351), the user-added subsystems (step
+16), every `post_startup` (the asset scan happens here, R33), every
 `register_systems` + `scheduler::finalise()`, the layers' `on_attach` and the startup scene. `register_systems`
 returns a result: a subsystem that cannot add a system stops startup with `SCHEDULER_CONFLICT` naming it, and when
 the scheduler refused a name a startup module took first the error also names that module and the system (found

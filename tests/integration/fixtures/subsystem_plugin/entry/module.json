@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "name": "subsystem_entry_plugin",
+  "displayName": "Subsystem plugin (entry)",
+  "description": "Integration fixture: its entry hands the engine a subsystem, which a module cannot do yet",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "engine": "*",
+  "binary": "subsystem_entry_plugin"
+}

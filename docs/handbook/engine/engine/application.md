@@ -13,7 +13,11 @@ kind: header
 
 <p>The <code><a href="application/application.html">application</a></code>: one object that owns every module object (through <code><a href="application.html">engine_services</a></code>), starts them in the documented order with reverse unwind on failure, drives one frame per <code>step_frame()</code> and exposes the <code><a href="engine-context/engine-context.html">engine_context</a></code> service table. Headless is configuration, not a code path: tests, servers, the editor&#x27;s step button and the runtime all go through <code>step_frame()</code>.</p>
 
+## Structs
 
+| File | Description |
+|---|---|
+| [`application::refused_subsystem`](application/application-refused-subsystem.md) | A subsystem a module handed over and the engine did not take (<code>add_subsystem</code>). |
 
 ## Classes
 
@@ -217,7 +221,6 @@ through this call.
 <a id="simulation_modepaused"></a>
 <a id="simulation_moderunning"></a>
 <a id="simulation_modestep_once"></a>
-<a id="structs"></a>
 <a id="structs-and-types"></a>
 <a id="tests"></a>
 <a id="threading-model"></a>

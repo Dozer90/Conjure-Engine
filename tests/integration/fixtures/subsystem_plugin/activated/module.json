@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "name": "subsystem_activated_plugin",
+  "displayName": "Subsystem plugin (onActivated)",
+  "description": "Integration fixture: its onActivated hands the engine a subsystem, which a module cannot do yet",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "engine": "*",
+  "binary": "subsystem_activated_plugin"
+}

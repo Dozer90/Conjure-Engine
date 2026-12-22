@@ -317,8 +317,8 @@ The value survives `shutdown()`, and the next `initialise()` clears it.
 
 > [!WARNING]
 > `add_subsystem()` and the layer stack's `push_layer()` are for *before* `initialise()`: a subsystem added later
-> asserts and is ignored, a layer pushed later attaches at the next frame boundary. Plugins add subsystems from
-> their module entry during startup instead.
+> asserts and is ignored, a layer pushed later attaches at the next frame boundary. A plugin cannot add a
+> subsystem yet: called from its entry or `onActivated`, the call fails the plugin's load (issue #351).
 
 ### Runtime components
 

@@ -51,7 +51,7 @@ backends.
 | `conjure/engine/command_line.h` | `command_line_options`, `parse_command_line()`, `apply_command_line()`, `command_line_help()` |
 | `conjure/engine/project.h` | `project`, `project_description`, `project_module_entry`, `PROJECT_SCHEMA_VERSION` |
 | `conjure/engine/engine_context.h` | `engine_context`, the service table |
-| `conjure/engine/engine_subsystem.h` | `engine_subsystem`, the adapter interface plugins and executables implement |
+| `conjure/engine/engine_subsystem.h` | `engine_subsystem`, the adapter interface executables implement |
 | `conjure/engine/layer.h`, `conjure/engine/layer_stack.h` | `layer`, `layer_stack` |
 | `conjure/engine/game_layer.h`, `conjure/engine/imgui_layer.h`, `conjure/engine/debug_overlay_layer.h` | the three built-in layers |
 | `conjure/engine/ui_event_router.h` | `ui_event_router`, `ui_capture_flags`, `ui_may_consume()`, `game_ui_surface`, `game_ui_surface_mode`, `make_game_ui_surface()` |

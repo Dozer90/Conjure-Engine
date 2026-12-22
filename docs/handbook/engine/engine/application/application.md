@@ -48,7 +48,6 @@ class CONJURE_API application
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td>private</td><td><code class="signature">m<wbr>Accepting<wbr>Module<wbr>Subsystems</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mClock</code></td><td><code class="signature"><a href="../../core/clock/clock.html">core::clock</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mContext</code></td><td><code class="signature"><a href="../engine-context/engine-context.html">engine_context</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDesc</code></td><td><code class="signature"><a href="../application-desc/application-desc.html">application_desc</a></code></td><td>—</td><td></td></tr>
@@ -66,6 +65,7 @@ class CONJURE_API application
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Fixed<wbr>Steps</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Time<wbr>Scale</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">1.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Quit<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Refused<wbr>Subsystems</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="application-refused-subsystem.html">refused_<wbr>subsystem</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Runtime<wbr>Components</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../../core/runtime-loading.html#symbol-runtime-component">core::<wbr>runtime_<wbr>component</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mServices</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../application.html">engine_<wbr>services</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Simulation<wbr>Mode</code></td><td><code class="signature"><a href="../application.html#symbol-simulation-mode">simulation_mode</a></code></td><td><code class="signature">simulation_<wbr>mode::<wbr>RUNNING</code></td><td></td></tr>
@@ -93,7 +93,7 @@ class CONJURE_API application
 <div class="function-declaration" id="function-add-subsystem-1"><pre><code><span class="k">void</span> add_subsystem(
     std::unique_ptr&lt;<a href="../engine-subsystem/engine-subsystem.html">engine_subsystem</a>&gt; subsystem);</code></pre></div>
 
-<p>Executables and plugins add subsystems before <code><a href="#function-initialise-1">initialise</a>()</code> only (a module entry may add one during startup step 15, through the <code><a href="application.html">application</a></code> service); afterwards the call asserts and is ignored. A <code>null</code> pointer asserts and is ignored. Startup order: the built-in adapters, then the subsystems module entries added (step 15), then the ones added here in push order (step 16); shutdown reverses it.</p>
+<p>An executable adds its subsystems before <code><a href="#function-initialise-1">initialise</a>()</code> only; afterwards the call asserts and is ignored. A <code>null</code> pointer asserts and is ignored. Startup order: the built-in adapters, the modules step (15), then the ones added here in push order (step 16); shutdown reverses it. A module cannot add one yet (issue #351): called from a module&#x27;s entry or onActivated, through the <code><a href="application.html">application</a></code> service, the subsystem never starts and the module&#x27;s load fails with a message that says so (<code>module_manager::refuse_loading</code>). The object lives until the module has run its last code, so the rest of the module&#x27;s entry or onActivated and its onDeactivating may still use it.</p>
 
 #### `cancel_fixed_steps` {#function-cancel-fixed-steps}
 
@@ -332,6 +332,11 @@ class CONJURE_API application
 <p>The capture flags the router settled after this frame&#x27;s last pumped event (frame step 3); <code>NONE</code> without a router, before the first frame and after <code><a href="#function-shutdown-1">shutdown</a>()</code>. Gameplay reads them to skip input the game UI holds.</p>
 
 ### Private
+
+#### `drop_refused_subsystems` {#function-drop-refused-subsystems}
+
+<div class="function-declaration" id="function-drop-refused-subsystems-1"><pre><code><span class="k">void</span> drop_refused_subsystems(
+    <a href="../../modules/module-types/module-id.html">modules::module_id</a> module);</code></pre></div>
 
 #### `load_startup_scene` {#function-load-startup-scene}
 

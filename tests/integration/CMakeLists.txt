@@ -255,4 +255,35 @@ if(integrationHasEngine AND TARGET conjure::shared AND TARGET conjure::test_supp
     target_compile_definitions(conjure_integration_plugin_tests PRIVATE
         CONJURE_INTEGRATION_FAILING_MODULE_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${failingModuleDir}>"
     )
+
+    # The subsystem plugin of the code sweep F073 cases, built twice from one source: one module hands the engine a
+    # subsystem from its entry, the other from its onActivated. Each has a root of its own, so that a project loads
+    # one of them and a test adds the other's manifest to a running session.
+    set(subsystemSourceDir "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/subsystem_plugin")
+    foreach(variant IN ITEMS entry activated)
+        set(subsystemModuleDir "${PROJECT_BINARY_DIR}/test_modules_integration_subsystem_${variant}")
+        configure_file(
+            "${subsystemSourceDir}/${variant}/module.json"
+            "${subsystemModuleDir}/subsystem_${variant}_plugin/module.json"
+            COPYONLY
+        )
+        set(subsystemDefines "")
+        if(variant STREQUAL "activated")
+            set(subsystemDefines SUBSYSTEM_PLUGIN_FROM_ACTIVATED)
+        endif()
+        conjure_add_game_module(conjure_integration_subsystem_${variant}_plugin
+            MANIFEST "${subsystemSourceDir}/${variant}/module.json"
+            OUTPUT_ROOT "${subsystemModuleDir}/subsystem_${variant}_plugin"
+            SOURCES "${subsystemSourceDir}/subsystem_plugin.cpp"
+            DEFINES ${subsystemDefines}
+        )
+        set_target_properties(conjure_integration_subsystem_${variant}_plugin PROPERTIES
+            FOLDER "Tests/ModuleFixtures"
+        )
+        add_dependencies(conjure_integration_plugin_tests conjure_integration_subsystem_${variant}_plugin)
+        string(TOUPPER "${variant}" upper)
+        target_compile_definitions(conjure_integration_plugin_tests PRIVATE
+            CONJURE_INTEGRATION_SUBSYSTEM_${upper}_MODULE_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${subsystemModuleDir}>"
+        )
+    endforeach()
 endif()

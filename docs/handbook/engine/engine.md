@@ -32,7 +32,7 @@ See `engine/src/engine/README.md` for additional implementation notes.
 
 | File | Description | Provides |
 |---|---|---|
-| [application.h](engine/application.md) | The <code><a href="engine/application/application.html">application</a></code>: one object that owns every module object (through <code><a href="engine/application.html">engine_services</a></code>), starts them in the documented order with reverse unwind on failure, drives one frame per <code>step_frame()</code> and exposes the <code><a href="engine/engine-context/engine-context.html">engine_context</a></code> service table. | [`application`](engine/application/application.md) |
+| [application.h](engine/application.md) | The <code><a href="engine/application/application.html">application</a></code>: one object that owns every module object (through <code><a href="engine/application.html">engine_services</a></code>), starts them in the documented order with reverse unwind on failure, drives one frame per <code>step_frame()</code> and exposes the <code><a href="engine/engine-context/engine-context.html">engine_context</a></code> service table. | [`application`](engine/application/application.md)<br>[`application::refused_subsystem`](engine/application/application-refused-subsystem.md) |
 | [application_desc.h](engine/application-desc.md) | The application descriptor: the final, validated configuration plus the loaded project and an optional clock override. | [`application_desc`](engine/application-desc/application-desc.md) |
 | [check_registry.h](engine/diagnostics/check-registry.md) | Self-verifying samples: scripts report named checks through the <code>Conjure.Diagnostics.Check</code> binding and the test harness asserts <code>all_passed()</code> after the run. | [`diagnostics::check_record`](engine/diagnostics/check-registry/diagnostics-check-record.md)<br>[`diagnostics::check_registry`](engine/diagnostics/check-registry/diagnostics-check-registry.md) |
 | [command_line.h](engine/command-line.md) | The command line: <code>parse_command_line()</code> turns the arguments into a set of optional overrides, <code>apply_command_line()</code> lays them over an <code><a href="engine/engine-config/engine-config.html">engine_config</a></code>, and <code>application_desc::from_command_line()</code> orders the whole merge (defaults &lt; --headless defaults &lt; <code>project.json</code> &lt; the remaining flags). | [`command_line_options`](engine/command-line/command-line-options.md) |
@@ -95,8 +95,8 @@ reverse), `executable_path.{h,cpp}`, `export_commands.{h,cpp}` (the dotnet comma
 the vfs mounts (`project://`, `assets://`, `engine://` next to the executable, `cooked://` for an exported folder;
 `modules://<name>/` joins at step 15), the engine's runtime components
 ([Runtime components](engine/guides/running-the-engine.md#runtime-components)), then the adapters in the order
-platform, rhi, assets, ecs, scene, audio, physics, renderer, ui, scripting, modules (a module entry may add subsystems through the `application` service while
-step 15 runs; they start right behind it), the user subsystems added before `initialise()` (step 16), every
+platform, rhi, assets, ecs, scene, audio, physics, renderer, ui, scripting, modules (a module that hands the engine a subsystem through the
+`application` service fails to load, issue #351), the user subsystems added before `initialise()` (step 16), every
 `post_startup` (the asset scan and import happen here,; the scripting handshake and game assembly load), every
 `register_systems` followed by `scheduler::finalise()`, the layers' `on_attach`, the startup scene. A startup scene
 that does not load fails a runtime's `initialise()` with `STARTUP_SCENE_FAILED`; an editor engine
@@ -384,9 +384,9 @@ answer "inside a frame" for the module manager's refusal hook. No render thread 
 ## Extension Points
 
 <!-- doc-content:extensions:start -->
-- `engine_subsystem`: executables add adapters with `application::add_subsystem()` before `initialise()`, module
-  entries through the `application` service during step 15 (the bindings' `scripting_bindings_subsystem` is the
-  reference implementation).
+- `engine_subsystem`: executables add adapters with `application::add_subsystem()` before `initialise()` (the
+  bindings' `scripting_bindings_subsystem` is the reference implementation). A module cannot add one yet: the
+  subsystem never starts and the module fails to load (issue #351).
 - `layer`: `push_layer` / `push_overlay` on the layer stack, applied at frame boundaries once running.
 - Module records consumed here: `ecs::component_type_desc`, `ecs::system_extension_desc`,
   `assets::importer_extension_desc`, `assets::asset_type_extension_desc`, managed assembly paths.

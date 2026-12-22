@@ -570,8 +570,16 @@ The cursor shape is new in U1-H (`11_platform.md` 3.3).
 
 ### 2.9 Subsystems (`conjure/engine/engine_subsystem.h`)
 
-Adapters between the engine and each module share one interface so unwind is uniform. Public so plugins (area G)
-and executables can add their own.
+Adapters between the engine and each module share one interface so unwind is uniform. Public so executables can
+add their own, before `initialise()`. A module cannot add one yet: `application::add_subsystem`, called through the
+`application` service from a module's entry or `onActivated`, fails the module's load with a message that says so
+(`modules::module_manager::refuse_loading`, `07_modules.md` 3.3) and never starts the subsystem. The application keeps
+the object while the module may still use a pointer to it, in the rest of the callback and in its `onDeactivating`, and
+destroys it on `module_binary_closing_event`, while the library is mapped, or on `module_load_failed_event` for a
+module that closes no library; one whose module ended `FAULTED` goes as the subsystems stop. A plugin the project
+requires therefore stops the start, and an optional one is left out with an `ERROR`. The engine cannot yet shut a module's subsystem down and destroy it before that module's library unloads, and
+an object left to the application's own teardown would be destroyed by code that is no longer mapped; issue #351 brings
+that support (amended 2026-12-23, code sweep F073).
 
 ```cpp
 class engine_subsystem {
@@ -931,7 +939,7 @@ target would run near 30 Hz (amended 2026-12-11, code sweep F230).
 | 13 | `renderer_subsystem`: `renderer::create(renderer_desc)`; `renderer::register_asset_types`; registers renderer component types into the ECS; subscribes to asset events for `upload_*` / `release_*` (R7/R10) | `RENDERER_INIT_FAILED` |
 | 13a | `ui_subsystem` (since U1; `19_ui_system.md` 4.1, 17.3; amended 2026-12-16): owns the game's `ui::ui_runtime` (`engine_context::ui`), registers the UI asset types before step 17's scan and, in a project with `ui.registry`, installs the game UI's event router; at step 17 it installs the UI's providers and, in a runtime, loads the `ui.default_font` family and creates the registry's STARTUP instances before step 20; at step 18 it registers `engine.ui_publish` and `engine.ui_update` (SYNC, also while paused, before `engine.render_sync` and `engine.audio_sync`) and, with a renderer, `engine.ui_extract` (EXTRACT) | a `ui.registry` that names no asset, or an asset that is not a registry, fails step 17 naming the key |
 | 14 | `scripting_subsystem`: constructs `script_runtime` and registers `script_component`; no `initialize` yet because the bindings fill the native table at step 16 (R27) | never fails |
-| 15 | `modules_subsystem`: `module_manager` + consumers (`ecs`, `assets`, `scripting`; the editor's joins the loaded modules after the start, `07_modules.md` 4.5), services (`engine_context`, `application`, `ecs::world`, `assets::asset_database`, `scene::scene_manager`), manifest-only static modules for the built-in libraries, `discover` + `add_manifest` + `load_all` (R18/R19); a `modules.required` failure is fatal, others warn; entries reach `application::add_subsystem` through the `application` service during this step only | `MODULE_LOAD_FAILED` |
+| 15 | `modules_subsystem`: `module_manager` + consumers (`ecs`, `assets`, `scripting`; the editor's joins the loaded modules after the start, `07_modules.md` 4.5), services (`engine_context`, `application`, `ecs::world`, `assets::asset_database`, `scene::scene_manager`), manifest-only static modules for the built-in libraries, `discover` + `add_manifest` + `load_all` (R18/R19); a `modules.required` failure is fatal, others warn; a module that calls `application::add_subsystem` fails to load (2.9) | `MODULE_LOAD_FAILED` |
 | 16 | user-added subsystems (e.g. `bindings::scripting_bindings_subsystem` added by the executables, which fills the non-core `conjure_native_api` entries) in push order | their error |
 | 17 | every subsystem `post_startup` in order: `assets_subsystem` runs `scan()` + `import_stale()` (R33); `scripting_subsystem` calls `script_runtime::initialise` (handshake; missing runtime is an error when `scripting.required`, else `WARN` + null context pointer) then `load_game_assembly` | `SCRIPT_RUNTIME_NOT_FOUND`, `SCRIPT_ASSEMBLY_LOAD_FAILED` |
 | 18 | every subsystem `register_systems(scheduler)` in order; `scheduler.finalise()` validates access sets and labels (R2). The first `register_systems` error stops startup (2.9): the error names the subsystem and carries the scheduler's, and when the scheduler refused a name that a module loaded at startup took first (ecs `NAME_CONFLICT`), it names that module, the system and its phase instead, because a module must not take an engine system's name (`01_ecs.md` D13) (amended 2026-12-11, code sweep F078) | `SCHEDULER_CONFLICT` |
@@ -1173,7 +1181,7 @@ namespace conjure::engine {
             /// <summary>Thread-safe. The task runs on the main thread before the next FRAME_BEGIN.</summary>
             void post_to_main_thread(std::move_only_function<void()> task);
 
-            /// <summary>Executables and plugins add subsystems before initialise() only.</summary>
+            /// <summary>Executables add subsystems before initialise() only; a module's is refused (2.9).</summary>
             void add_subsystem(std::unique_ptr<engine_subsystem> subsystem);
 
             void set_time_scale(float timeScale) noexcept;    // engine_time and the configured scale at once
@@ -1397,7 +1405,7 @@ component types and owns `engine.audio_sync` (SYNC, `RUNS_WHILE_PAUSED`) and `en
 
 **Needs from `modules` (wave 2, area G):** `module_manager` with `module_consumer`s and a `service_table` (R19);
 entry points receive `modules::module_context &` and reach `engine_context` / `application` as services
-(`add_subsystem` only during startup step 15); manifest-only static modules for the built-in libraries, which
+(`add_subsystem` refuses a module and fails its load, 2.9); manifest-only static modules for the built-in libraries, which
 register nothing through the module system (R18); `export_layout` for 3.6.
 
 **Needs from `bindings` (wave 4):** `bindings::scripting_bindings_subsystem : engine_subsystem` whose `startup`

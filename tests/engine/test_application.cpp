@@ -42,6 +42,7 @@
 #include "conjure/engine/log_category.h"
 #include "conjure/engine/project.h"
 #include "conjure/engine/ui_event_router.h"
+#include "conjure/modules/module_consumer.h"
 #include "conjure/modules/module_context.h"
 #include "conjure/modules/module_entry.h"
 #include "conjure/modules/module_manager.h"
@@ -500,6 +501,139 @@ namespace {
 
             void shutdown(engine_context &context) override {
                 (void) context;
+            }
+    };
+
+    /*-----------------------------------------------------------------------*/
+    // A static module that hands the engine a subsystem, from its entry or from its onActivated.
+
+    /// <summary>
+    /// What the subsystem-adding module does. A case sets it before the module loads: the log its probe subsystem
+    /// and its own code write to, and whether the subsystem is added from onActivated (from the entry otherwise).
+    /// </summary>
+    struct subsystem_adder_setup {
+        std::vector<std::string> *log = nullptr;
+        bool fromActivated = false;
+        const engine_subsystem *added = nullptr;        // what the module keeps of the subsystem it handed over
+    };
+
+    subsystem_adder_setup sSubsystemAdder = {};
+
+    void hand_over_probe_subsystem(modules::module_context &context, std::string_view moment) {
+        application *app = context.try_service<application>();
+        if (app == nullptr || sSubsystemAdder.log == nullptr) {
+            return;
+        }
+        std::unique_ptr<engine_subsystem> subsystem =
+          std::make_unique<engine_test::probe_subsystem>("of_module", *sSubsystemAdder.log);
+        sSubsystemAdder.added = subsystem.get();
+        app->add_subsystem(std::move(subsystem));
+        sSubsystemAdder.log->push_back(std::string(moment) + ": add_subsystem returned");
+    }
+
+    /// <summary>
+    /// What the module finds of its subsystem as it deactivates. Whether it is gone is read from the log, which the
+    /// subsystem's destructor writes to, so the pointer is only followed while there is an object behind it.
+    /// </summary>
+    [[nodiscard]] std::string subsystem_seen_by_module() {
+        const std::vector<std::string> &log = *sSubsystemAdder.log;
+        if (std::find(log.begin(), log.end(), "of_module.destroyed") != log.end()) {
+            return "a destroyed subsystem";
+        }
+        return sSubsystemAdder.added != nullptr ? std::string(sSubsystemAdder.added->name()) : "no subsystem";
+    }
+
+    void subsystem_adder_activated(modules::module_context &context) {
+        if (sSubsystemAdder.fromActivated) {
+            hand_over_probe_subsystem(context, "onActivated");
+        }
+    }
+
+    void subsystem_adder_deactivating(modules::module_context &context) {
+        CONJURE_UNUSED(context);
+        if (sSubsystemAdder.log != nullptr) {
+            sSubsystemAdder.log->push_back("onDeactivating reads " + subsystem_seen_by_module());
+        }
+    }
+
+    modules::module_entry_status subsystem_adder_entry(modules::module_context &context) {
+        context.registrar().set_lifecycle(
+          modules::module_lifecycle{&subsystem_adder_activated, &subsystem_adder_deactivating}
+        );
+        if (!sSubsystemAdder.fromActivated) {
+            hand_over_probe_subsystem(context, "entry");
+        }
+        return modules::module_entry_status::OK;
+    }
+
+    constexpr std::string_view SUBSYSTEM_ADDER = "test.f073_subsystem";
+    constexpr const char *SUBSYSTEM_ADDER_MANIFEST =
+      R"({"schema": 1, "name": "test.f073_subsystem", "version": "1.0.0", "engine": "*"})";
+
+    [[nodiscard]] modules::static_module_desc subsystem_adder_desc() {
+        modules::static_module_desc desc = {};
+        desc.identifier = "test.f073_subsystem";
+        desc.manifestJson = SUBSYSTEM_ADDER_MANIFEST;
+        desc.entry = &modules::detail::entry_thunk<&subsystem_adder_entry>;
+        return desc;
+    }
+
+    /// <summary>
+    /// Sets what the subsystem-adding module does for one case, and clears it when the case ends.
+    /// </summary>
+    struct subsystem_adder_scope {
+        subsystem_adder_scope(std::vector<std::string> &log, bool fromActivated) {
+            sSubsystemAdder = {&log, fromActivated};
+        }
+
+        ~subsystem_adder_scope() {
+            sSubsystemAdder = {};
+        }
+
+        subsystem_adder_scope(const subsystem_adder_scope &) = delete;
+        subsystem_adder_scope &operator=(const subsystem_adder_scope &) = delete;
+    };
+
+    /// <summary>
+    /// A consumer that never lets go of the module 'keeps': the module manager then marks the module FAULTED as it
+    /// detaches and never closes it.
+    /// </summary>
+    class keeping_consumer final : public modules::module_consumer {
+        public:
+            modules::module_id keeps = {};
+
+        public:
+            keeping_consumer() = default;
+            ~keeping_consumer() override = default;
+
+        public:
+            [[nodiscard]] core::string_id name() const noexcept override {
+                return core::string_id("test.keeping");
+            }
+
+            [[nodiscard]] core::result<void> validate(
+              modules::module_id,
+              const modules::module_registration_set &,
+              const modules::module_registry &
+            ) override {
+                return {};
+            }
+
+            void attach(
+              modules::module_id,
+              modules::module_context &,
+              const modules::module_registration_set &
+            ) override {}
+
+            [[nodiscard]] core::result<void> can_detach(modules::module_id, modules::unload_policy) override {
+                return {};
+            }
+
+            void detach(modules::module_id, modules::reload_context *) override {}
+            void restore(modules::module_id, const modules::reload_context &) override {}
+
+            [[nodiscard]] u32 live_use_count(modules::module_id id) const override {
+                return keeps.is_valid() && id == keeps ? 1 : 0;
             }
     };
 
@@ -1637,6 +1771,118 @@ TEST_SUITE("engine/application") {
         CONJURE_CHECK_ASSERTS(app.add_subsystem(std::make_unique<engine_test::probe_subsystem>("late", log)));
         CHECK(engine_test::filter_log(log, "late.startup").empty());
         app.shutdown();
+    }
+
+    TEST_CASE("regression - code sweep F073 a module that adds an engine subsystem fails to load, and the "
+              "subsystem lives until the module's last code has run") {
+        // The descriptor must outlive the manager (module_manager.h), so it is declared first.
+        const modules::static_module_desc moduleDesc = subsystem_adder_desc();
+        std::vector<std::string> log = {};
+        bool fromActivated = false;
+        // The subsystem goes once the module has run its last code, and only its destructor ever runs.
+        std::vector<std::string> expected = {"entry: add_subsystem returned", "of_module.destroyed"};
+        SUBCASE("from its entry") {}
+        SUBCASE("from its onActivated") {
+            fromActivated = true;
+            // The module had activated, so it is taken out as an unload takes a module out: its onDeactivating runs,
+            // and may still use the subsystem it handed over.
+            expected = {
+                "onActivated: add_subsystem returned", "onDeactivating reads of_module", "of_module.destroyed"
+            };
+        }
+        const subsystem_adder_scope setup(log, fromActivated);
+        log_capture logs = {};
+        logs.allow_errors();   // the refused load is an ERROR line of the module manager
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        modules::module_manager &manager = CONJURE_REQUIRE_NOT_NULL(app.context().modules);
+        const core::result<modules::module_id> added = manager.add_static_module(moduleDesc);
+        CONJURE_REQUIRE_OK(added);
+        const usize subsystemsBefore = app.subsystems().size();
+
+        const expect_assert asserts;
+        const core::result<void> loaded = manager.load(added.value());
+
+        CHECK(asserts.count() == 0);
+        CONJURE_CHECK_ERROR(loaded, modules::module_error::ENTRY_FAILED);
+        REQUIRE_FALSE(loaded.has_value());
+        CHECK(loaded.get_error().message().find(SUBSYSTEM_ADDER) != std::string::npos);
+        CHECK(loaded.get_error().message().find("adds an engine subsystem") != std::string::npos);
+        CHECK(loaded.get_error().message().find("#351") != std::string::npos);
+        REQUIRE(manager.registry().is_valid(added.value()));
+        CHECK(manager.registry().state(added.value()) == modules::module_state::FAILED);
+        CHECK_FALSE(manager.loading().is_valid());
+        CHECK(app.subsystems().size() == subsystemsBefore);
+        CHECK(log == expected);
+
+        // The session goes on without the module and stops; the log gains nothing of the refused subsystem.
+        CONJURE_REQUIRE_OK(app.step_frame());
+        app.shutdown();
+        CHECK(log == expected);
+    }
+
+    TEST_CASE("regression - code sweep F073 a module loaded while the engine starts adds no subsystem either") {
+        // The descriptor must outlive the manager (module_manager.h), so it is declared first.
+        const modules::static_module_desc moduleDesc = subsystem_adder_desc();
+        std::vector<std::string> log = {};
+        const subsystem_adder_scope setup(log, false);
+        log_capture logs = {};
+        logs.allow_errors();   // the refused load is an ERROR line of the module manager
+        core::result<void> loaded = {};
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        // A game's subsystem loads the module as it starts: the engine is still starting, as it is while the
+        // project's plugins load.
+        app.add_subsystem(std::make_unique<startup_call_subsystem>([&moduleDesc, &loaded](engine_context &context) {
+            if (context.modules == nullptr) {
+                return;
+            }
+            const core::result<modules::module_id> added = context.modules->add_static_module(moduleDesc);
+            if (added.has_value()) {
+                loaded = context.modules->load(added.value());
+            }
+        }));
+
+        const expect_assert asserts;
+        CONJURE_REQUIRE_OK(app.initialise());
+
+        CHECK(asserts.count() == 0);
+        CONJURE_CHECK_ERROR(loaded, modules::module_error::ENTRY_FAILED);
+        const std::vector<std::string> expected = {"entry: add_subsystem returned", "of_module.destroyed"};
+        CHECK(log == expected);
+        for (const std::unique_ptr<engine_subsystem> &subsystem : app.subsystems()) {
+            CHECK(subsystem->name() != "of_module");
+        }
+        CONJURE_REQUIRE_OK(app.step_frame());
+        app.shutdown();
+        CHECK(log == expected);
+    }
+
+    TEST_CASE("application - a refused subsystem whose module is never closed is destroyed at the shutdown") {
+        // The descriptor and the consumer must outlive the manager, so they are declared first.
+        const modules::static_module_desc moduleDesc = subsystem_adder_desc();
+        keeping_consumer keeping = {};
+        std::vector<std::string> log = {};
+        const subsystem_adder_scope setup(log, true);
+        log_capture logs = {};
+        logs.allow_errors();   // the FAULTED module is an ERROR line of the module manager
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        modules::module_manager &manager = CONJURE_REQUIRE_NOT_NULL(app.context().modules);
+        CONJURE_REQUIRE_OK(manager.add_late_consumer(keeping));
+        const core::result<modules::module_id> added = manager.add_static_module(moduleDesc);
+        CONJURE_REQUIRE_OK(added);
+        keeping.keeps = added.value();
+
+        const expect_assert asserts;
+        CONJURE_CHECK_ERROR(manager.load(added.value()), modules::module_error::FAULTED);
+        CHECK(asserts.count() == testing::expected_asserts(1));
+        // Something still uses the module, so its library would stay mapped, and the subsystem stays with it.
+        std::vector<std::string> expected = {"onActivated: add_subsystem returned", "onDeactivating reads of_module"};
+        CHECK(log == expected);
+
+        app.shutdown();
+        expected.push_back("of_module.destroyed");
+        CHECK(log == expected);
     }
 
     TEST_CASE("regression - code sweep F582 a task left in core's main-thread queue does not run in the next "

@@ -939,6 +939,7 @@ nav:
               - "application.h":
                   - handbook/engine/engine/application.md
                   - "application": handbook/engine/engine/application/application.md
+                  - "application::refused_subsystem": handbook/engine/engine/application/application-refused-subsystem.md
               - "application_desc.h":
                   - handbook/engine/engine/application-desc.md
                   - "application_desc": handbook/engine/engine/application-desc/application-desc.md

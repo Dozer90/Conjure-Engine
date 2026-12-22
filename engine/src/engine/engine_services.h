@@ -135,6 +135,10 @@ namespace conjure::engine {
         // Drops the queued main-thread tasks of a module's library before it closes (issue #354). Declared
         // after the manager and the event bus, so it is released before either.
         core::event_subscription closingLibraryTasks = {};
+        // Drop the subsystems the engine refused from a module once the module's code is done with them (code
+        // sweep F073): as its library closes, and as its load fails.
+        core::event_subscription closingLibrarySubsystems = {};
+        core::event_subscription failedLoadSubsystems = {};
 
         engine_services();
         ~engine_services();
