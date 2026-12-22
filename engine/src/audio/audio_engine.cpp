@@ -82,7 +82,7 @@ namespace conjure::audio::detail {
         u32 mixerIndex = INVALID_INDEX;
         u32 mixerGeneration = 0;
         bool hasMixerSlot = false;           // PLAY sent; the slot is owned until the mixer acknowledges the end
-        bool awaitingSlot = false;           // waiting for a stolen slot to be acknowledged
+        bool awaitingSlot = false;           // holds the reservation of slot mixerIndex and starts there
         bool releaseRequested = false;
         bool stolen = false;
         bool reported = false;               // appeared in finished_voices()
@@ -155,6 +155,7 @@ struct audio_engine::state {
     u32 freeHead = INVALID_INDEX;
     u32 liveVoices = 0;
     std::array<u32, MAX_VOICES> slotOwner = {};           // voice entry owning each mixer slot
+    std::array<u32, MAX_VOICES> slotReserved = {};        // voice entry that starts on each mixer slot next
     std::array<u32, MAX_VOICES> slotGeneration = {};      // last generation issued per mixer slot
     std::array<stream_slot, MAX_STREAMING_VOICES> streams = {};
     group_table groups = {};
@@ -426,6 +427,7 @@ struct conjure::audio::detail::audio_engine_helpers {
           && state.slotOwner[entry.slot.mixerIndex] == entryIndex) {
             state.slotOwner[entry.slot.mixerIndex] = INVALID_INDEX;
         }
+        release_reservation(state, entryIndex);
         release_stream_slot(state, entry.slot);
         entry.slot = {};
         entry.live = false;
@@ -599,13 +601,41 @@ struct conjure::audio::detail::audio_engine_helpers {
     /*-----------------------------------------------------------------------*/
     // Mixer slot lifecycle
 
+    /// <summary>
+    /// A mixer slot that no voice owns and none waits for.
+    /// </summary>
     [[nodiscard]] static u32 find_free_mixer_slot(const engine_state &state) noexcept {
         for (u32 index = 0; index < MAX_VOICES; ++index) {
-            if (state.slotOwner[index] == INVALID_INDEX) {
+            if (state.slotOwner[index] == INVALID_INDEX && state.slotReserved[index] == INVALID_INDEX) {
                 return index;
             }
         }
         return INVALID_INDEX;
+    }
+
+    /// <summary>
+    /// Keeps mixer slot 'mixerIndex' for the voice until it starts there: a free slot while the voice's stream
+    /// decodes its first chunk, or a stolen one until the mixer acknowledges the end of its occupant. No other
+    /// voice takes a reserved slot, so a voice play() accepted is not overtaken by one that was played later or
+    /// primed sooner (code sweep F024).
+    /// </summary>
+    static void reserve_mixer_slot(engine_state &state, u32 entryIndex, u32 mixerIndex) noexcept {
+        CONJURE_ASSERT(state.slotReserved[mixerIndex] == INVALID_INDEX, "a mixer slot is kept for one voice at a time");
+        voice_slot &slot = state.voices[entryIndex].slot;
+        state.slotReserved[mixerIndex] = entryIndex;
+        slot.mixerIndex = mixerIndex;
+        slot.awaitingSlot = true;
+    }
+
+    /// <summary>
+    /// Gives back the slot the voice was waiting for, if any: it started there, or it ended before it could.
+    /// </summary>
+    static void release_reservation(engine_state &state, u32 entryIndex) noexcept {
+        voice_slot &slot = state.voices[entryIndex].slot;
+        if (slot.awaitingSlot && slot.mixerIndex < MAX_VOICES && state.slotReserved[slot.mixerIndex] == entryIndex) {
+            state.slotReserved[slot.mixerIndex] = INVALID_INDEX;
+        }
+        slot.awaitingSlot = false;
     }
 
     static void start_mixer_voice(engine_state &state, u32 entryIndex, u32 mixerIndex) {
@@ -616,13 +646,13 @@ struct conjure::audio::detail::audio_engine_helpers {
         if (generation == 0) {
             generation = 1;
         }
+        release_reservation(state, entryIndex);
         state.slotGeneration[mixerIndex] = generation;
         state.slotOwner[mixerIndex] = entryIndex;
         slot.mixerIndex = mixerIndex;
         slot.mixerGeneration = generation;
         slot.seeksSent = 0;                  // the mixer zeroes its count on PLAY
         slot.hasMixerSlot = true;
-        slot.awaitingSlot = false;
 
         refresh_spatial(state, slot);
 
@@ -682,7 +712,7 @@ struct conjure::audio::detail::audio_engine_helpers {
             state.slotOwner[slot.mixerIndex] = INVALID_INDEX;
         }
         slot.hasMixerSlot = false;
-        slot.awaitingSlot = false;
+        release_reservation(state, entryIndex);
         release_stream_slot(state, slot);
         if (slot.stolen || slot.releaseRequested) {
             free_entry(state, entryIndex);
@@ -776,7 +806,9 @@ struct conjure::audio::detail::audio_engine_helpers {
     }
 
     /// <summary>
-    /// Gives stolen slots to the voices waiting for them and starts primed streamed voices.
+    /// Starts every waiting voice whose reserved slot has become free and whose stream, if any, is primed. Each
+    /// voice play() left in PRIMING holds a reservation (reserve_mixer_slot), so the order of the walk decides
+    /// nothing: no voice can start on a slot another one waits for.
     /// </summary>
     static void start_pending_voices(engine_state &state) {
         for (u32 entryIndex = 0; entryIndex < VOICE_TABLE_CAPACITY; ++entryIndex) {
@@ -790,18 +822,17 @@ struct conjure::audio::detail::audio_engine_helpers {
             if (slot.stream != nullptr && (slot.seekPhase != seek_phase::NONE || !stream_primed(*slot.stream))) {
                 continue;
             }
-            u32 mixerIndex = INVALID_INDEX;
-            if (slot.awaitingSlot) {
-                if (slot.mixerIndex < MAX_VOICES && state.slotOwner[slot.mixerIndex] == INVALID_INDEX) {
-                    mixerIndex = slot.mixerIndex;
-                }
-            } else {
-                mixerIndex = find_free_mixer_slot(state);
-            }
-            if (mixerIndex == INVALID_INDEX) {
+            CONJURE_ASSERT(
+              slot.awaitingSlot && slot.mixerIndex < MAX_VOICES && state.slotReserved[slot.mixerIndex] == entryIndex,
+              "a PRIMING voice without a mixer slot holds the reservation play() made"
+            );
+            if (!slot.awaitingSlot || slot.mixerIndex >= MAX_VOICES) {
                 continue;
             }
-            start_mixer_voice(state, entryIndex, mixerIndex);
+            if (state.slotOwner[slot.mixerIndex] != INVALID_INDEX) {
+                continue;   // the stolen voice has not ended yet
+            }
+            start_mixer_voice(state, entryIndex, slot.mixerIndex);
         }
     }
 
@@ -1165,6 +1196,7 @@ audio_engine::audio_engine(audio_settings settings) :
     }
     engine.freeHead = 0;
     engine.slotOwner.fill(INVALID_INDEX);
+    engine.slotReserved.fill(INVALID_INDEX);
     engine.slotGeneration.fill(0);
 
     bool settingsValid = true;
@@ -1537,8 +1569,7 @@ core::result<voice_id> audio_engine::play(const audio_clip &clip, const play_par
         }
         voice_slot &victimSlot = engine.voices[victim].slot;
         victimSlot.stolen = true;
-        slot.awaitingSlot = true;
-        slot.mixerIndex = victimSlot.mixerIndex;
+        helpers::reserve_mixer_slot(engine, entryIndex, victimSlot.mixerIndex);
         stop(helpers::id_of(engine, victim), STEAL_FADE_SECONDS);
         helpers::publish_mirror(entry);
         return helpers::id_of(engine, entryIndex);
@@ -1546,6 +1577,10 @@ core::result<voice_id> audio_engine::play(const audio_clip &clip, const play_par
 
     if (stream == nullptr || helpers::stream_primed(*stream)) {
         helpers::start_mixer_voice(engine, entryIndex, mixerIndex);
+    } else {
+        // The stream's first chunk is still being decoded. The slot is kept for the voice, so the voices played
+        // meanwhile cannot fill the mixer in front of it (code sweep F024).
+        helpers::reserve_mixer_slot(engine, entryIndex, mixerIndex);
     }
     helpers::publish_mirror(entry);
     return helpers::id_of(engine, entryIndex);

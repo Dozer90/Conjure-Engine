@@ -53,7 +53,10 @@ files that include `miniaudio.h`), one `.cpp` per public header.
   thread republishes it after `play()`, every setter that changes `voice_info` and every `update()`. `play()` clamps the parameters (A15), rejects a stale
   group with `INVALID_GROUP`, takes a free mixer slot or steals the lowest-priority
   non-looping-retained voice (2 ms fade; the new voice waits in PRIMING), pushes PLAY and mirrors
-  the state. One-shots are erased by `end_frame()` once acknowledged; retained voices live until
+  the state. A voice that waits in PRIMING holds a reservation on its mixer slot (`slotReserved`): the
+  stolen slot until the mixer acknowledges the end of its occupant, or the free slot it found while its
+  stream decodes its first chunk. No other voice takes a reserved slot, so every voice `play()` accepted
+  starts, whatever is played or primed meanwhile (code sweep F024). One-shots are erased by `end_frame()` once acknowledged; retained voices live until
   `release()`. `finished_voices()` publishes every voice that ended during the frame exactly once.
   The mixer publishes a slot's generation last (after its fields and state, release), so the
   main-thread reconcile pass that compares the generation first can never pair a new occupant

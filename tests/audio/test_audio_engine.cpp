@@ -1972,4 +1972,129 @@ TEST_SUITE("audio/audio_engine") {
         }
         jobs.stop();
     }
+
+    /*-----------------------------------------------------------------------*/
+    // Mixer slot reservations (code sweep F024)
+
+    TEST_CASE("regression - code sweep F024 a voice waiting for a stolen slot is not overtaken by a loading stream") {
+        testing::log_capture logs = {};
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = 1;
+        CONJURE_REQUIRE_OK(jobs.start(desc));
+        {
+            audio_settings settings = testing::null_settings();
+            settings.jobs = &jobs;
+            audio_engine engine(settings);
+
+            // The only worker is held, so the stream's first chunk stays queued and the voice waits in PRIMING
+            // while the mixer fills up behind it.
+            held_worker worker(jobs);
+            const core::result<voice_id> stream = engine.play(streamed_clip(0.5), retained(true));
+            CONJURE_REQUIRE_OK(stream);
+            fill_mixer_with_stealable_voices(engine);
+            REQUIRE(engine.voice(stream.value())->state == voice_state::PRIMING);
+
+            play_params important = retained(true);
+            important.priority = 200;
+            const core::result<voice_id> stealer = engine.play(testing::make_sine_pcm(440.0, 2.0, 0.01f), important);
+            CONJURE_REQUIRE_OK(stealer);
+            REQUIRE(engine.voice(stealer.value())->state == voice_state::PRIMING);
+
+            // The chunk lands before the mixer acknowledges the stolen voice's end, so both waiting voices are
+            // ready in the frame in which the stolen slot becomes free. The stream was played first.
+            worker.release();
+            for (u32 frame = 0; frame < 4; ++frame) {
+                jobs.wait_idle();
+                testing::step_frames(engine, 1);
+            }
+
+            CHECK(engine.voice(stealer.value())->state == voice_state::PLAYING);
+            CHECK(engine.voice(stream.value())->state == voice_state::PLAYING);
+            CHECK(engine.stats().activeVoices == MAX_VOICES);
+            CHECK(engine.stats().underruns == 0);
+        }
+        jobs.stop();
+    }
+
+    TEST_CASE("regression - code sweep F024 a streamed voice keeps the mixer slot it found while it was loading") {
+        testing::log_capture logs = {};
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = 1;
+        CONJURE_REQUIRE_OK(jobs.start(desc));
+        {
+            audio_settings settings = testing::null_settings();
+            settings.jobs = &jobs;
+            audio_engine engine(settings);
+
+            // The stream is played into an empty mixer; MAX_VOICES looping voices are played while its first
+            // chunk is still queued. It holds one of the slots, so the last of them has to steal.
+            held_worker worker(jobs);
+            const core::result<voice_id> stream = engine.play(streamed_clip(0.5), retained(true));
+            CONJURE_REQUIRE_OK(stream);
+            fill_mixer_with_stealable_voices(engine);
+            REQUIRE(engine.voice(stream.value())->state == voice_state::PRIMING);
+            CHECK(engine.active_voice_count() == MAX_VOICES);
+
+            worker.release();
+            for (u32 frame = 0; frame < 4; ++frame) {
+                jobs.wait_idle();
+                testing::step_frames(engine, 1);
+            }
+
+            CHECK(engine.voice(stream.value())->state == voice_state::PLAYING);
+            CHECK(engine.stats().activeVoices == MAX_VOICES);
+            CHECK(engine.stats().underruns == 0);
+        }
+        jobs.stop();
+    }
+
+    TEST_CASE("audio_engine - a voice that ends before it starts gives the slot it waited for back") {
+        testing::log_capture logs = {};
+        const std::shared_ptr<const pcm_buffer> tone = testing::make_sine_pcm(440.0, 2.0, 0.01f);
+
+        SUBCASE("a stream stopped while its first chunk is queued") {
+            core::jobs::job_system jobs = {};
+            core::jobs::job_system_desc desc = {};
+            desc.workerCount = 1;
+            CONJURE_REQUIRE_OK(jobs.start(desc));
+            {
+                audio_settings settings = testing::null_settings();
+                settings.jobs = &jobs;
+                audio_engine engine(settings);
+                held_worker worker(jobs);
+                const core::result<voice_id> stream = engine.play(streamed_clip(0.5), retained(true));
+                CONJURE_REQUIRE_OK(stream);
+                engine.stop(stream.value());
+                REQUIRE(engine.voice(stream.value())->state == voice_state::STOPPED);
+
+                // Every one of the MAX_VOICES voices finds a slot of its own: none has to steal.
+                fill_mixer_with_stealable_voices(engine);
+                testing::step_frames(engine, 1);
+                CHECK(engine.stats().activeVoices == MAX_VOICES);
+                CHECK(engine.stats().voicesDropped == 0);
+            }
+            jobs.stop();
+        }
+
+        SUBCASE("a voice stopped while the voice it stole from fades out") {
+            audio_engine engine(testing::null_settings());
+            fill_mixer_with_stealable_voices(engine);
+            play_params important = retained(true);
+            important.priority = 200;
+            const core::result<voice_id> stealer = engine.play(tone, important);
+            CONJURE_REQUIRE_OK(stealer);
+            REQUIRE(engine.voice(stealer.value())->state == voice_state::PRIMING);
+            engine.stop(stealer.value());
+            testing::step_frames(engine, 1);   // the stolen voice ends; nothing waits for its slot any more
+
+            // The next voice takes that slot at once instead of stealing a second one.
+            const core::result<voice_id> next = engine.play(tone, retained(true));
+            CONJURE_REQUIRE_OK(next);
+            CHECK(engine.voice(next.value())->state == voice_state::PLAYING);
+            testing::step_frames(engine, 1);
+            CHECK(engine.stats().activeVoices == MAX_VOICES);
+        }
+    }
 }
