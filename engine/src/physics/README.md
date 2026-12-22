@@ -105,8 +105,8 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   DYNAMIC body is all that is left. `apply_rebuilds` destroys the body, its contacts end with `EXIT`, and
   the entity is parked, so it does not go on colliding with the shape of colliders it no longer has. Only a
   shape Jolt refused (`shape_build_result::refused`) leaves the body with the shape it has, with the
-  `WARN`: the row records the colliders and the scale it read, so the build is not run again until one of
-  them changes.
+  `WARN`: the row records the colliders and the scale it read and the assets the colliders name, so the
+  build is not run again until one of them changes or one of those assets reloads.
 - **Change detection.** `push_transforms` visits the chunks whose `rigid_body`, `character_controller` or
   `local_transform` column was stamped since the previous push (persistent `ecs::query` objects with a
   `changed` filter), diffs each row against the mirror kept in its record (velocities, motion type,

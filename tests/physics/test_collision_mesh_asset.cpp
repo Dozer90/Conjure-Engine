@@ -266,6 +266,25 @@ f -4 -8 -5 -1
         REQUIRE(mesh.has_value());
         return mesh.value();
     }
+
+    /// <summary>
+    /// One triangle so thin that it loads as a collision mesh while Jolt refuses to build its convex hull at
+    /// radius 0: the two checks round its area differently. An asset that loads and makes no hull.
+    /// </summary>
+    [[nodiscard]] physics::collision_mesh_asset sliver_mesh() {
+        const std::array<math::vec3, 3> positions = {
+            math::vec3(0.000163571531f, 0.000935553864f, -0.000869695155f),
+            math::vec3(0.000423031102f, 0.000920262886f, -0.000313848868f),
+            math::vec3(-0.000801608781f, 0.000677780015f, 0.000877513201f),
+        };
+        const std::array<u32, 3> indices = {0, 1, 2};
+        const core::result<physics::collision_mesh_asset> mesh = physics::collision_mesh_asset::from_geometry(
+          positions,
+          indices
+        );
+        REQUIRE(mesh.has_value());
+        return mesh.value();
+    }
 }
 
 TEST_SUITE("physics/collision_mesh_asset") {
@@ -922,6 +941,75 @@ TEST_SUITE("physics/collision_mesh_asset") {
         fixture.run_steps(5);
         CHECK(warnings_with(logs, "UNSUPPORTED_SHAPE_FOR_MOTION") == 2);
         CHECK(fixture.physics.stats().bodiesWithoutShape == 1);
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
+    TEST_CASE("regression - code sweep F061 an entity parked for a hull Jolt refuses is tried again at a reload") {
+        core::jobs::job_system jobs = {};
+        const loaded_mesh sliver(sliver_mesh(), core::uuid(0x5EEDu, 0x8u));
+        physics_fixture fixture(jobs);
+        const ecs::entity prop = fixture.create_at(math::vec3(0.0f, 2.0f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(prop));
+        physics::convex_collider convex = {};
+        convex.mesh = sliver.ref();
+        convex.convexRadius = 0.0f;
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::convex_collider>(prop, convex));
+        testing::log_capture logs = {};
+        fixture.run_steps(30);
+        // Refused once, then parked.
+        REQUIRE(warnings_with(logs, "convex hull") == 1);
+        CHECK_FALSE(fixture.physics.has_body(prop));
+        CHECK(fixture.physics.stats().bodiesWithoutShape == 1);
+
+        fixture.physics.on_asset_reloaded(sliver.id);
+        fixture.run_steps(30);
+        CHECK(warnings_with(logs, "convex hull") == 2);
+        fixture.physics.on_asset_reloaded(core::uuid(9, 9));
+        fixture.run_steps(5);
+        CHECK(warnings_with(logs, "convex hull") == 2);
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
+    TEST_CASE("regression - code sweep F061 a live body whose new hull Jolt refuses is tried again at a reload") {
+        // The body keeps the hull it has, and the asset to wait for is the one its collider names now.
+        core::jobs::job_system jobs = {};
+        const loaded_mesh box(box_mesh(math::vec3(0.5f)));
+        const loaded_mesh sliver(sliver_mesh(), core::uuid(0x5EEDu, 0x8u));
+        physics::physics_settings settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture fixture(jobs, settings);
+        const ecs::entity prop = fixture.create_at(math::vec3(0.0f, 5.0f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(prop));
+        physics::convex_collider convex = {};
+        convex.mesh = box.ref();
+        convex.convexRadius = 0.0f;
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::convex_collider>(prop, convex));
+        testing::log_capture logs = {};
+        fixture.run_step();
+        REQUIRE(fixture.physics.has_body(prop));
+        const math::vec3 inside = math::vec3(0.0f, 5.0f, 0.0f);
+        std::array<ecs::entity, 2> out = {};
+        REQUIRE(fixture.physics.overlap_sphere(inside, 0.05f, out) == 1);
+
+        physics::convex_collider *edited = fixture.world.get<physics::convex_collider>(prop);
+        REQUIRE(edited != nullptr);
+        edited->mesh = sliver.ref();
+        fixture.run_steps(30);
+        // Refused once, not every step, and the body keeps the box.
+        REQUIRE(warnings_with(logs, "convex hull") == 1);
+        CHECK(fixture.physics.has_body(prop));
+        CHECK(fixture.physics.overlap_sphere(inside, 0.05f, out) == 1);
+        CHECK(fixture.physics.stats().bodiesWithoutShape == 0);
+
+        // The asset its collider names reloaded: one more attempt.
+        fixture.physics.on_asset_reloaded(sliver.id);
+        fixture.run_steps(30);
+        CHECK(warnings_with(logs, "convex hull") == 2);
+        // The asset the hull it still has came from is no longer its business.
+        fixture.physics.on_asset_reloaded(box.id);
+        fixture.run_steps(5);
+        CHECK(warnings_with(logs, "convex hull") == 2);
+        CHECK(fixture.physics.has_body(prop));
         CONJURE_CHECK_OK(fixture.physics.validate());
     }
 

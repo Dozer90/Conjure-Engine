@@ -87,8 +87,10 @@ namespace conjure::physics {
         // refresh it, because the character's ground state still describes the place it was teleported from.
         // A rotation alone written into local_transform does neither.
         math::vec3 carriedVelocity = math::vec3(0.0f);
-        core::uuid convexAsset = {};                 // asset the convex collider was built from (reload tracking)
-        core::uuid meshAsset = {};                   // asset the mesh collider was built from
+        // Reload tracking: the assets the shape was built from, or after a build Jolt refused, which keeps the
+        // shape, the assets the colliders name now.
+        core::uuid convexAsset = {};
+        core::uuid meshAsset = {};
         JPH::Ref<JPH::CharacterVirtual> character = {};   // CHARACTER rows only
 
         [[nodiscard]] bool is_free() const noexcept {

@@ -1034,6 +1034,11 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
                 // The same for the scale (code sweep F061): the push compares it every time it looks at the
                 // row, and a build that fails at this scale would be run and logged again each time.
                 row->lastScale = pose.scale;
+                // And for the assets: the ones the colliders name now are the ones whose reload can make
+                // the build succeed, as for a parked entity (park()). The row would otherwise go on naming
+                // the assets of the shape it keeps, and the reload of the right one would pass it by.
+                row->convexAsset = input.convex != nullptr ? input.convex->mesh.id() : core::uuid();
+                row->meshAsset = input.mesh != nullptr ? input.mesh->mesh.id() : core::uuid();
             }
             if (!built.hasCollider) {
                 const u32 index = static_cast<u32>(row - records.data());
