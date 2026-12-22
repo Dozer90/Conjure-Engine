@@ -889,15 +889,20 @@ default), else unpaced. `sleepWhenUnfocused` on an unfocused window forces 30 Hz
 With `forcedFrameDeltaSeconds > 0` the effective target is zero, whatever `targetHz` says: a test or a batch run
 that fixes its frame time wants its frames back to back. `pacing.paceForcedDelta` is the one exception, for a host
 that fixes the frame time and still waits on the outside world. With it, a run with a forced delta is paced: to
-`pacing.targetHz` when non-zero, else to `1 / forcedFrameDeltaSeconds` rounded to a whole rate, at which simulated
-time keeps step with real time (exactly for the headless 1/60; the fixed step is not used here: at a fixed rate of 50
-and a forced delta of 1/60, pacing to 50 would play at five sixths of real time). Every frame still simulates the
-forced delta, so any other rate changes the speed of the game and not only its frame rate: `--target-hz 30` beside a
-forced 1/60 plays at half speed, and so would the unfocused rule. Only the editor sets the flag, for a headless session
-that serves the AI protocol over TCP or standard input and output (`04_editor.md` 3.11): without it that session ran
-its frames back to back while it waited for a request, which used a whole core, a game played in it ran as fast as
-the machine allowed, and `--target-hz` did nothing. `--exec`, `--export`, a headless session without a transport and
-every test leave it off and run at full speed (amended 2026-12-22, code sweep F726).
+`pacing.targetHz` when non-zero, else to `1 / forcedFrameDeltaSeconds` rounded to a whole rate (exact for the
+headless 1/60; the fixed step is not used here: at a fixed rate of 50 and a forced delta of 1/60, pacing to 50 would
+play at five sixths of real time). At that rate simulated time is at most real time: it does not run ahead (but for
+the rounding: a delta of 0.011 s paces at 91 frames a second and runs 0.1 % fast), and it falls behind whenever a
+frame comes late, because a frame's deadline is its own start plus one period, so a late frame is not made up, while
+every frame still simulates the forced delta. A window measures its frame time and keeps up; this
+run does not. For the same reason any other rate changes the speed of the game and not only its frame rate:
+`--target-hz 30` beside a forced 1/60 plays at half speed, and so would the unfocused rule. Only the editor sets the
+flag, for a headless session that serves the AI protocol over TCP or standard input and output (`04_editor.md` 3.11):
+without it that session ran its frames back to back while it waited for a request, which used a whole core, a game
+played in it ran as fast as the machine allowed, and `--target-hz` did nothing. `--exec`, `--export`, a headless
+session without a transport and the in-process tests, which start no server, leave it off and run at full speed; two
+cases set it themselves, on a manual clock (amended 2026-12-22, code sweep F726; amended 2026-12-23 after its
+review).
 
 Implementation: hybrid sleep
 (`core::clock::sleep_until(deadline - 2 ms)` then spin), accurate to 0.1 ms, never sleeps when behind. With vsync
@@ -1002,11 +1007,16 @@ tool is left: a tool that has exited while a process it started keeps its output
 closes or the tool's timeout passes (dotnet runs with MSBuild's node reuse off for that reason; a cmake generator that
 leaves a server behind is not covered). `run()` is `begin()` and a loop over `advance(BLOCK)`, so both routes write
 the same export. The run holds copies of the project and the engine configuration, so an edit between two calls does
-not reach it. `export_run::cancel()`, or destroying the run, ends it with `CANCELLED` (core), kills a tool that is
-running together with every process it started, and leaves the folder as a failed export does. Step 4 fails with
-`EXPORT_FAILED` naming `export_modules` when the modules that ship are no longer the ones step 2 cooked for, which
-only a host that advances over several frames can cause: inside `run()` no module request is applied (amended
-2026-12-22, code sweep F490).
+not reach it. Only one run may be active for an output directory, and the caller sees to it: nothing in the engine
+refuses a second one. `export_run::cancel()`, or destroying the run, ends it with `CANCELLED` (core) and kills a tool
+that is running. The call returns once the tool and whatever holds its output are gone; the other processes the tool
+started are told to end and are not waited for, so step 3's staging directory can still be in use, and then it stays,
+with a warning. The folder is left as a failed export leaves it: what the finished steps wrote stays, and what step 2
+removed of an earlier export does not come back. `begin()` records the modules that ship, and steps 2 and 4 fail with
+`EXPORT_FAILED` naming `cook_assets` or `export_modules`, and the modules that came or went, when they are no longer
+the same: step 2 asks before it clears an earlier export, step 4 before it copies the modules. Only a host that
+advances over several frames can cause that, because inside `run()` no module request is applied (amended 2026-12-22,
+code sweep F490; amended 2026-12-23, #360).
 
 1. If the project has a native game module (`<project>/module.json` with a `binary`), build it in Distribution
    through `core::process` (CMake preset named in `project.json` `extensions.build`), else skip.

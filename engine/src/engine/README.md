@@ -256,10 +256,12 @@ inside a piece (the `dotnet --version` that step 3 asks first still does): `star
 `tool_run`, and `state::advance` looks at it first (`poll_tool`, which returns nothing while the tool runs and the
 caller asked with `export_wait::POLL`), then runs pieces (`state::phase`) until one starts a tool or a step ends. The
 piece that started a tool is visited again when the tool has ended and goes by what `advance` recorded
-(`report.nativeModuleBuilt`, `nextCommand`), so it starts nothing twice. `state::fail` destroys the tool, which kills
-it and what it started, before step 3's staging directory goes. Step 2 records which modules ship
-(`shipped_module_names`) and step 4 fails when they changed in between, which only a host that advances over several
-frames can cause.
+(`report.nativeModuleBuilt`, `nextCommand`), so it starts nothing twice. `state::fail` destroys the tool before
+step 3's staging directory goes: that kills the tool, tells what it started to end, and waits for the tool and
+whatever holds its output, so a process that is still ending can keep the directory, which then stays with a warning.
+`begin` records which modules ship (`shipped_module_names`), and steps 2 and 4 fail when they are no longer the same
+(`state::check_modules`, which names the modules that came or went), which only a host that advances over several
+frames can cause. Step 2 asks before it clears an earlier export.
 
 `export_pipeline::run` refuses (`BAD_ARGUMENTS`) the project directory itself and any folder inside the assets
 root as output, ships only `index.json` and the `.dxil` / `.spv` blobs of `shaders/` (subfolders included, `.d`

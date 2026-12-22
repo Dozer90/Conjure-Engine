@@ -312,11 +312,15 @@ namespace conjure::engine {
 
             /// <summary>
             /// Ends the export now: the result is CANCELLED (core) naming the step that was next or under way. A
-            /// tool that is running is killed with every process it started, and the call returns once they are
-            /// gone. What the finished steps wrote stays, as after a failed export. The next export into the folder
-            /// removes it only when the folder already held a finished export (step 2 goes by its project.json);
-            /// in a folder that never did, those files stay, and the next export's report warns that they ship
-            /// with it. Nothing when finished.
+            /// tool that is running is killed, and the call returns once the tool and whatever holds its output
+            /// are gone. The other processes it started are told to end and are not waited for, so step 3's
+            /// staging directory can still be in use when the call removes it: it then stays, with a warning.
+            ///
+            /// What the finished steps wrote stays, as after a failed export, and what step 2 removed of an
+            /// earlier export in the folder does not come back: cancelling does not restore the game that was
+            /// there. The next export into the folder removes what stayed only when the folder already held a
+            /// finished export (step 2 goes by its project.json); in a folder that never did, those files stay,
+            /// and the next export's report warns that they ship with it. Nothing when finished.
             /// </summary>
             void cancel();
 
@@ -442,9 +446,16 @@ namespace conjure::engine {
             /// before step 1 (the same errors in the same order, and nothing written on a refusal), creates the
             /// output directory, tells 'progress' the first step's name and returns the run, which has done no
             /// step's work yet. 'settings' and 'progress' are copied. run() is begin() followed by
-            /// export_run::advance() until the run has finished. A step may fail with one error run() cannot meet:
-            /// EXPORT_FAILED naming export_modules when the set of modules that ship is no longer the one the cook
-            /// saw (a module was loaded or unloaded between two calls).
+            /// export_run::advance() until the run has finished.
+            ///
+            /// Only one run may be active for an output directory, and the caller sees to it: nothing here refuses
+            /// a second one, and two runs that write the same folder mix their files.
+            ///
+            /// The modules that ship are the ones loaded now. A step may therefore fail with one error run()
+            /// cannot meet: EXPORT_FAILED naming cook_assets or export_modules, and the modules that came or
+            /// went, when the modules that ship are no longer the same at the start of step 2 or of step 4 (a
+            /// module that was unloaded and loaded again in between changes nothing). Step 2 asks before it
+            /// clears an earlier export, step 4 before it copies the modules.
             /// </summary>
             [[nodiscard]] core::result<std::unique_ptr<export_run>> begin(
               const export_settings &settings,

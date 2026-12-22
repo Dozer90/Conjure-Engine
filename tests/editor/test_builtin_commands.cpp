@@ -4,6 +4,7 @@
 
 #include "editor_test_support.h"
 
+#include "conjure/core/clock.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/core/result.h"
@@ -19,7 +20,9 @@
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/editor_options.h"
 #include "conjure/editor/event_broadcaster.h"
+#include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/engine/application.h"
+#include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/frame_stats.h"
 
@@ -34,8 +37,10 @@
     #include "conjure/scripting/script_runtime.h"
 #endif
 
+#include <algorithm>
 #include <array>
 #include <chrono>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -397,6 +402,75 @@ TEST_SUITE("editor/builtin_commands") {
         CHECK(latest.managedHeapBytes == 0);
         CHECK(latest.managedCollections == 0);
         CHECK(latest.managedFullCollections == 0);
+    }
+
+    TEST_CASE("regression - code sweep F726 profiler.frame_stats leaves the frame pacer's sleep out of its CPU times") {
+        // Before the fix cpuMs, averageCpuMs and history were whole frames, the pacer's sleep included: in a paced
+        // headless session a game that used a third of a millisecond read as 16.7 ms, whatever it did.
+        testing::log_capture log = {};
+        // An engine paced as a headless session that serves the protocol is, on a manual clock. Nothing advances
+        // that clock inside a frame, so the pacer sleeps it on by a whole period after every frame.
+        core::manual_clock clock(100.0);
+        engine::application_desc desc = {};
+        desc.config = engine::engine_config::headless_defaults();
+        desc.config.scripting.enabled = false;
+        desc.config.pacing.paceForcedDelta = true;
+        f64 sleepMilliseconds = 1000.0 / 60.0;
+        SUBCASE("at 60 frames a second the sleep is longer than the frame, and no CPU time is left of it") {}
+        SUBCASE("at a rate whose sleep is shorter than a frame, the values are each frame's own") {
+            // A period of a microsecond: the values below are then above 0 and differ from frame to frame, so a
+            // wrong divisor or a history in the wrong order shows.
+            desc.config.pacing.targetHz = 1'000'000;
+            sleepMilliseconds = 0.001;
+        }
+        desc.clockOverride = &clock;
+        engine::application application(std::move(desc));
+        CONJURE_REQUIRE_OK(application.initialise());
+        // Declared after the application so it is destroyed first, and CHECKs only from here on, so the engine
+        // always shuts down before the context goes (as test_commands_view.cpp does it).
+        editor_context context(application, nullptr, editor_display_mode::HEADLESS);
+        constexpr usize FRAMES = 4;
+        for (usize frame = 0; frame < FRAMES; ++frame) {
+            CONJURE_CHECK_OK(application.step_frame());
+        }
+        const engine::frame_stats &stats = application.stats();
+        CHECK(stats.sample_count() == FRAMES);
+        // A frame's CPU time is its whole time less the sleep, and never below 0. The frame is timed on the real
+        // clock and the sleep on the manual one, so the expected values come from the samples themselves and no
+        // check depends on how fast this machine is.
+        const auto cpuOf = [](const engine::frame_sample &sample) {
+            return static_cast<f64>(std::max(sample.frameMilliseconds - sample.pacerSleepMilliseconds, 0.0f));
+        };
+        const engine::frame_sample &latest = stats.latest();
+        // Within a thousandth of the sleep itself (no scale: the short sleep is far below 1).
+        CHECK(latest.pacerSleepMilliseconds == doctest::Approx(sleepMilliseconds).epsilon(0.001).scale(0.0));
+        CHECK(latest.frameMilliseconds > 0.0f);
+
+        protocol_request request = {};
+        request.id = make_id(1);
+        request.command = "profiler.frame_stats";
+        request.args = core::json::object({{"frames", FRAMES}});
+        const std::optional<protocol_response> reply = context.dispatcher().dispatch(request);
+        CHECK(reply.has_value());
+        if (reply.has_value() && stats.sample_count() == FRAMES) {
+            CHECK(reply->ok);
+            const core::json::value root = reply->result.root();
+            CHECK(root["pacerSleepMs"].as_f64() == doctest::Approx(static_cast<f64>(latest.pacerSleepMilliseconds)));
+            CHECK(root["cpuMs"].as_f64() == doctest::Approx(cpuOf(latest)));
+            f64 total = 0.0;
+            for (usize age = 0; age < FRAMES; ++age) {
+                total += cpuOf(stats.sample_at(age));
+            }
+            CHECK(root["averageCpuMs"].as_f64() == doctest::Approx(total / static_cast<f64>(FRAMES)));
+            // The history is oldest first.
+            const core::json::value history = root["history"];
+            CHECK(history.size() == FRAMES);
+            for (usize index = 0; index < std::min<usize>(history.size(), FRAMES); ++index) {
+                CAPTURE(index);
+                CHECK(history[index].as_f64() == doctest::Approx(cpuOf(stats.sample_at(FRAMES - 1 - index))));
+            }
+        }
+        application.shutdown();
     }
 
     TEST_CASE("profiler.frame_stats - the managed figures read 0 without scripting") {

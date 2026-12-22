@@ -119,8 +119,9 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    that would be refused. Both ask `editor_context::is_open_scene`, which compares files rather than spellings
    (`names_asset`: a scene opened as `Scenes/Main` on a volume that ignores case is the asset registered as
    `scenes/main`). Deleting the project's startup scene emits `warning {code: "STARTUP_SCENE_DELETED"}`, and a
-   `project.set_settings` that changes the startup scene to a path the editor's assets do not hold is saved and
-   emits `warning {code: "STARTUP_SCENE_UNKNOWN"}` (`warn_about_unknown_startup_scene`, code sweep F651). Each of
+   `project.set_settings` that changes the startup scene to a path the editor's assets do not hold, or to an asset
+   that was imported as something else than a scene, is saved and emits `warning {code: "STARTUP_SCENE_UNKNOWN"}`
+   (`warn_about_unknown_startup_scene`, code sweep F651). Each of
    the two also logs its message at WARN: an event reaches protocol clients only, and the Console is what shows it
    to someone who works in the window.
    Every command that replaces or closes the open scene (`scene.new`, `scene.open`, `scene.close`,

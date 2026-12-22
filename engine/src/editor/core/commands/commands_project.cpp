@@ -14,6 +14,7 @@
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
+#include "conjure/scene/scene_serializer.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/render_settings.h"
@@ -23,6 +24,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -514,11 +516,31 @@ namespace conjure::editor::support {
         }
 
         /// <summary>
+        /// The name of the type the asset was imported as when that is known and is not the scene type; empty for a
+        /// scene and for an asset whose type is not known yet (never imported, or of a type no module registered).
+        /// </summary>
+        [[nodiscard]] std::string type_name_unless_scene(editor_context &context, const assets::asset_id &id) {
+            const assets::asset_database *database = context.asset_database();
+            if (database == nullptr) {
+                return {};
+            }
+            const std::optional<assets::asset_record> record = database->find(id);
+            if (!record.has_value()) {
+                return {};
+            }
+            const assets::asset_type_desc *type = database->types().find(record->type);
+            if (type == nullptr || type->name == scene::SCENE_ASSET_TYPE_NAME) {
+                return {};
+            }
+            return type->name;
+        }
+
+        /// <summary>
         /// Emits warning STARTUP_SCENE_UNKNOWN when the project's startup scene is another asset than 'previous'
-        /// and names none the editor knows. The change is kept, because the scene may be about to be created, but
-        /// never silently: unless the scene exists by then, the next start of the project has no scene to load.
-        /// The same words are logged at WARN, so the Console shows them to whoever typed the path into the Project
-        /// settings panel: the event alone reaches protocol clients only.
+        /// and names none the editor knows, or one it knows that is no scene. The change is kept, because the scene
+        /// may be about to be created, but never silently: unless a scene is there by then, the next start of the
+        /// project has no scene to load. The same words are logged at WARN, so the Console shows them to whoever
+        /// typed the path into the Project settings panel: the event alone reaches protocol clients only.
         /// </summary>
         void warn_about_unknown_startup_scene(editor_context &context, const std::filesystem::path &previous) {
             const std::filesystem::path &scene = context.project()->description().startupScene;
@@ -532,15 +554,27 @@ namespace conjure::editor::support {
                 return;
             }
             // The lookup application::load_startup_scene makes at the next start, asked of the assets the editor
-            // knows now.
-            if (context.assets()->find(assetPath).has_value()) {
-                return;
+            // knows now; an asset it finds must then load as a scene.
+            std::string message = {};
+            const std::optional<assets::asset_id> known = context.assets()->find(assetPath);
+            if (known.has_value()) {
+                const std::string typeName = type_name_unless_scene(context, *known);
+                if (typeName.empty()) {
+                    return;
+                }
+                message = std::format(
+                  "the startup scene '{}' is an asset of type '{}', not a scene: the game refuses to start with it "
+                  "and the editor opens an empty scene",
+                  assetPath,
+                  typeName
+                );
+            } else {
+                message = std::format(
+                  "the startup scene '{}' is no asset the editor knows: unless it exists at the next start, the game "
+                  "refuses to start and the editor opens an empty scene",
+                  assetPath
+                );
             }
-            const std::string message = std::format(
-              "the startup scene '{}' is no asset the editor knows: unless it exists at the next start, the game "
-              "refuses to start and the editor opens an empty scene",
-              assetPath
-            );
             CONJURE_LOG_WARN(LOG_EDITOR, "{}", message);
             context.events().emit(
               editor_event::WARNING,
@@ -1011,8 +1045,8 @@ namespace conjure::editor::support {
             "must describe the same settings without the legacy key, else INVALID_ARGS. Undo supplies the earlier "
             "file as text, restoring its exact bytes, only while that file still matched the editor's settings at the "
             "change; otherwise it writes the editor's earlier settings. Either way undo overwrites any hand edit made "
-            "to project.json after the change. A startup_scene changed to a path that is no known asset is saved and "
-            "emits warning {code: \"STARTUP_SCENE_UNKNOWN\"}.",
+            "to project.json after the change. A startup_scene changed to a path that is no known asset, or to an "
+            "asset that is no scene, is saved and emits warning {code: \"STARTUP_SCENE_UNKNOWN\"}.",
             R"({"type":"object","properties":{"settings":{"type":"object","additionalProperties":true},)"
             R"("replace":{"type":"boolean"},"text":{"type":"string"}},"required":["settings"]})",
             ANY_OBJECT_SCHEMA.data(),

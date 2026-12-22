@@ -3167,7 +3167,7 @@
         },
         {
             "name": "profiler.frame_stats",
-            "summary": "Frame timings: the latest CPU frame, the average over the last n frames, per-system ({name, phase, ms}) and per-phase milliseconds, the GPU time when the device reports it, fixed steps, renderer counters, the entity count and the managed heap figures (managed*: the latest frame's main-thread allocation, heap size and collections; 0 without a ready script host). simulationTime and fixedStepIndex are the engine's clocks (engine_time.time and fixedStepIndex) since the engine started, which project.open restarts; they are not the play session's clocks play.state reports.",
+            "summary": "Frame timings: the latest frame's CPU time (cpuMs), its average over the last n frames (averageCpuMs) and its history, all without the frame pacer's sleep (pacerSleepMs), per-system ({name, phase, ms}) and per-phase milliseconds, the GPU time when the device reports it, fixed steps, renderer counters, the entity count and the managed heap figures (managed*: the latest frame's main-thread allocation, heap size and collections; 0 without a ready script host). simulationTime and fixedStepIndex are the engine's clocks (engine_time.time and fixedStepIndex) since the engine started, which project.open restarts; they are not the play session's clocks play.state reports.",
             "flags": [
                 "read_only"
             ],
@@ -3185,7 +3185,23 @@
                 "type": "object",
                 "properties": {
                     "cpuMs": {
-                        "type": "number"
+                        "type": "number",
+                        "description": "the latest frame's time less the frame pacer's sleep, in milliseconds"
+                    },
+                    "averageCpuMs": {
+                        "type": "number",
+                        "description": "cpuMs averaged over the frames reported"
+                    },
+                    "history": {
+                        "type": "array",
+                        "items": {
+                            "type": "number"
+                        },
+                        "description": "cpuMs of each frame reported, oldest first"
+                    },
+                    "pacerSleepMs": {
+                        "type": "number",
+                        "description": "what the frame pacer slept at the end of the latest frame; 0 in an unpaced session"
                     },
                     "gpuMs": {
                         "type": [
@@ -3458,7 +3474,7 @@
         },
         {
             "name": "project.set_settings",
-            "summary": "Merges members into project.json (startup_scene, window, time, ...) as a JSON merge patch and saves it; replace puts the whole document in place of the file's. A null leaf removes the key; under rendering.defaults that means the engine default. With the renderer, a changed rendering.defaults never fails worse: INVALID_ARGS naming the slash path, nothing saved, when a merge adds a problem at a new path or leaves one in a leaf it sets, or when a replace (an undo) holds a problem the rendering.defaults the project was opened with did not; problems already in the file stay until fixed, their leaves at the engine default. The result applies live from the next frame; a build without the renderer saves rendering.defaults unchecked. The legacy rendering.anti_aliasing (msaa) is moved into rendering.defaults.anti_aliasing (msaa_sample_count), and is INVALID_ARGS when the resulting document also holds rendering.defaults.anti_aliasing. text (with replace) must describe the same settings without the legacy key, else INVALID_ARGS. Undo supplies the earlier file as text, restoring its exact bytes, only while that file still matched the editor's settings at the change; otherwise it writes the editor's earlier settings. Either way undo overwrites any hand edit made to project.json after the change. A startup_scene changed to a path that is no known asset is saved and emits warning {code: \"STARTUP_SCENE_UNKNOWN\"}.",
+            "summary": "Merges members into project.json (startup_scene, window, time, ...) as a JSON merge patch and saves it; replace puts the whole document in place of the file's. A null leaf removes the key; under rendering.defaults that means the engine default. With the renderer, a changed rendering.defaults never fails worse: INVALID_ARGS naming the slash path, nothing saved, when a merge adds a problem at a new path or leaves one in a leaf it sets, or when a replace (an undo) holds a problem the rendering.defaults the project was opened with did not; problems already in the file stay until fixed, their leaves at the engine default. The result applies live from the next frame; a build without the renderer saves rendering.defaults unchecked. The legacy rendering.anti_aliasing (msaa) is moved into rendering.defaults.anti_aliasing (msaa_sample_count), and is INVALID_ARGS when the resulting document also holds rendering.defaults.anti_aliasing. text (with replace) must describe the same settings without the legacy key, else INVALID_ARGS. Undo supplies the earlier file as text, restoring its exact bytes, only while that file still matched the editor's settings at the change; otherwise it writes the editor's earlier settings. Either way undo overwrites any hand edit made to project.json after the change. A startup_scene changed to a path that is no known asset, or to an asset that is no scene, is saved and emits warning {code: \"STARTUP_SCENE_UNKNOWN\"}.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -5238,5 +5254,5 @@
         "UI_CONTRACT_NAME_TAKEN",
         "INTERNAL"
     ],
-    "schemaHash": "ffac97528326bc05"
+    "schemaHash": "ce904986a4dad560"
 }

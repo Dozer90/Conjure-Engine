@@ -29,11 +29,20 @@ build/<preset>/bin/conjure_editor --project <dir> --trust-project --headless --a
 build/<preset>/bin/conjure_editor --project <dir> --trust-project --headless --exec cmds.json --out out.ndjson
 ```
 
-A headless session started with `--ai-port` or `--ai-stdio` runs 60 frames a second, as the window does, so it
-idles cheaply and a game played in it runs in real time. `editor.wait_frames` and play tests then take real time
-(600 frames are 10 seconds, and more frames than fit into `--timeout-seconds` answer `TIMEOUT`); the engine option
-`--target-hz <n>` changes the rate, and with it the speed of the game. `--exec` and `--export` run their frames
-back to back.
+A headless session that serves the protocol (on the default port, `--ai-port` or `--ai-stdio`) runs 60 frames a
+second, as the window does, so it idles cheaply. Plain `--headless` serves the default port and is paced too: a
+bounded `--frames` run needs `--ai-port 0` to go at full speed. `--exec` and `--export` run their frames back to back.
+In a paced session:
+
+- At the default rate game time is at most real time: a frame that comes late is not made up, so a heavy scene or a
+  busy machine plays slower than the clock. Wait for frames or for a state, not for seconds.
+- `editor.wait_frames` and play tests take real time (600 frames are 10 seconds). Fewer than 7,200 frames fit into
+  the default `--timeout-seconds` of 120, so leave a margin; a wait that does not fit answers `TIMEOUT`.
+- `editor.exec_file` is paced as well, and its reply times out as a whole: what ran before the timeout stays, the rest
+  never runs. Use `--exec` for long files.
+- A client that waits for each answer gets one request per frame, 60 a second. Send requests without waiting (256 are
+  taken per frame), or use `editor.batch`.
+- The engine option `--target-hz <n>` changes the rate, and with it the speed of the game.
 
 On Windows run `conjure_editor_cli.exe` for every line but the first: `conjure_editor.exe` is a GUI program, so
 PowerShell returns from it at once (before `--exec` or `--export` finishes, with no exit code) and shows nothing it
@@ -384,8 +393,10 @@ Notes on particular commands:
   needs a project (`PROJECT_NOT_OPEN` on the start screen).
 - `editor.theme.set` needs the windowed UI as well (`NOT_AVAILABLE` headless, after the name is checked); the
   other `editor.theme.*` commands work headless.
-- `profiler.frame_stats`: with a renderer, `renderer.viewsSkipped` / `lightsDropped` / `spritesDropped` count what
-  each frame left out; the log warns only when that starts, so poll these to follow it.
+- `profiler.frame_stats`: `cpuMs`, `averageCpuMs` and `history` are what the frames cost, without the frame pacer's
+  sleep (`pacerSleepMs` for the latest frame), so they mean the same in a paced session as in a batch run. With a
+  renderer, `renderer.viewsSkipped` / `lightsDropped` / `spritesDropped` count what each frame left out; the log
+  warns only when that starts, so poll these to follow it.
 - `render.resolved_settings {camera?}` (`read_only`) answers the rendering settings a view resolves from its
   layers (the engine defaults, the project's `rendering.defaults`, the scene's winning `render_settings` component
   per group and, for `"game"` or a camera entity, that camera's `post_process` groups) with `sources`, the layer
@@ -411,7 +422,8 @@ Events (`session.subscribe` chooses which a client gets):
 
 `warning` carries `{code, message}`; its codes are `UNRECORDED_PLAY_EDIT`, `PLAY_FILE_EDIT` with `cmd`,
 `STARTUP_SCENE_DELETED` with `path`, `STARTUP_SCENE_UNKNOWN` with `path` (a `project.set_settings` that names a
-startup scene which is no known asset: it is saved, and the game refuses to start until the scene exists),
+startup scene which is no known asset, or an asset that is no scene: it is saved, and the game refuses to start until
+a scene is there),
 `STARTUP_SCENE_FAILED`, and `PROJECT_OPEN_FAILED` with `project`. The two about a deleted or unknown startup scene
 are also logged at WARN, so a client that reads `log` events sees each twice.
 

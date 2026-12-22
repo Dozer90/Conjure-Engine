@@ -4759,6 +4759,10 @@ namespace {
     constexpr std::string_view STEPWISE_CONTENT_PLUGIN =
       R"({"schema": 1, "name": "extras", "version": "1.0.0", "kind": "plugin", "engine": "*", "content": ["content"]})";
 
+    // A second one, for the cases that load a plugin while an export runs.
+    constexpr std::string_view STEPWISE_LATER_PLUGIN =
+      R"({"schema": 1, "name": "later", "version": "1.0.0", "kind": "plugin", "engine": "*", "content": ["content"]})";
+
     /// <summary>
     /// The settings of an export that runs no tool: steps 2, 4 and 6 do the work, and step 5 too when 'distribution'
     /// names a folder to copy the runtime from.
@@ -5106,6 +5110,80 @@ TEST_SUITE("engine/export") {
         CHECK(message.find("the project's modules changed while the export ran") != std::string::npos);
         CHECK_FALSE(std::filesystem::exists(outputDir / "modules"));
         CHECK_FALSE(std::filesystem::exists(outputDir / "project.json"));
+    }
+
+    TEST_CASE("regression - #360 an export ships the modules it began with or stops, naming the module that changed") {
+        // Before the fix the modules that ship were listed when step 2 started. A module that went while a tool of
+        // step 1 ran was then missing from that list and from step 4's, and the export reported success for a game
+        // without it. A module loaded after the cook did stop the export, in words that named no module.
+        log_capture logs = {};
+        temp_directory directory("engine_export_module_set");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        project loaded = engine_test::write_project(directory.path() / "project", "plugged");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/modules/extras/module.json", STEPWISE_CONTENT_PLUGIN));
+        CONJURE_REQUIRE_OK(directory.write_text("project/modules/extras/content/readme.txt", "extras"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/modules/later/module.json", STEPWISE_LATER_PLUGIN));
+        CONJURE_REQUIRE_OK(directory.write_text("project/modules/later/content/readme.txt", "later"));
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        modules::module_manager *manager = app.context().modules;
+        REQUIRE(manager != nullptr);
+        const core::string_id extras("extras");
+        const core::string_id later("later");
+        REQUIRE(manager->registry().find(extras).is_valid());
+        REQUIRE(manager->registry().find(later).is_valid());
+        // The exports below begin with 'extras' alone.
+        CONJURE_REQUIRE_OK(manager->unload(manager->registry().find(later)));
+        export_pipeline pipeline(app.context());
+        // An earlier export of the same project is in the folder, finished.
+        const core::result<export_report> earlier = pipeline.run(stepwise_settings(outputDir));
+        CONJURE_REQUIRE_OK(earlier);
+        REQUIRE(earlier.value().modulesExported == 1);
+        REQUIRE(std::filesystem::is_regular_file(outputDir / "modules" / "extras" / "module.json"));
+
+        core::result<std::unique_ptr<export_run>> begun = pipeline.begin(stepwise_settings(outputDir));
+        CONJURE_REQUIRE_OK(begun);
+        export_run &run = *begun.value();
+        std::string_view failedStep = {};
+        std::string_view change = {};
+        bool earlierExportStays = false;
+        SUBCASE("a module that goes before the first advance stops the export before step 2 clears anything") {
+            CONJURE_REQUIRE_OK(manager->unload(manager->registry().find(extras)));
+            failedStep = "cook_assets";
+            change = "(no longer loaded: extras); load them again before you export";
+            earlierExportStays = true;
+        }
+        SUBCASE("a module loaded after the cook stops the export at step 4") {
+            run.advance(export_wait::POLL);
+            run.advance(export_wait::POLL);
+            REQUIRE(run.current_step() == "publish_managed");
+            CONJURE_REQUIRE_OK(manager->load(manager->registry().find(later)));
+            failedStep = "export_modules";
+            change = "(loaded since it began: later); export again";
+        }
+
+        for (usize call = 0; call < export_pipeline::STEP_NAMES.size() && !run.finished(); ++call) {
+            run.advance(export_wait::POLL);
+        }
+        REQUIRE(run.finished());
+        const core::result<export_report> result = run.take_result();
+        begun.value().reset();
+        app.shutdown();
+
+        CONJURE_CHECK_ERROR(result, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(result.has_value());
+        const std::string message = result.get_error().message();
+        CAPTURE(message);
+        CHECK(message.find(failedStep) != std::string::npos);
+        CHECK(message.find("the project's modules changed while the export ran") != std::string::npos);
+        CHECK(message.find(change) != std::string::npos);
+        if (earlierExportStays) {
+            // Step 2 asked before it cleared the folder: the earlier export is whole.
+            CHECK(std::filesystem::is_regular_file(outputDir / "modules" / "extras" / "module.json"));
+            CHECK(std::filesystem::is_regular_file(outputDir / "project.json"));
+            CHECK(std::filesystem::is_directory(outputDir / "cooked"));
+        }
     }
 
     TEST_CASE("export_pipeline - advance with POLL returns while the tool runs and finishes after it exits") {

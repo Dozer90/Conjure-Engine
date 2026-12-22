@@ -74,7 +74,8 @@ u32 frame_pacer::effective_target_hz() const noexcept {
     }
     u32 target = mPacing.targetHz;
     if (target == 0 && forcedDelta) {
-        // The delta each frame simulates, so simulated time keeps step with real time, to the nearest whole rate.
+        // The delta each frame simulates, so simulated time does not run ahead of real time, to the nearest whole
+        // rate (it falls behind when a frame comes late: end_frame makes up no late frame).
         // Not the fixed step: at a fixed rate of 50 and a forced delta of 1/60 that would play at five sixths of
         // real time.
         target = rate_of(mForcedDeltaSeconds);

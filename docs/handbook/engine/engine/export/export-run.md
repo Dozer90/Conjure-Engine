@@ -67,7 +67,7 @@ class CONJURE_API export_run
 
 <div class="function-declaration" id="function-cancel-1"><pre><code><span class="k">void</span> cancel();</code></pre></div>
 
-<p>Ends the export now: the result is <code>CANCELLED</code> (core) naming the step that was next or under way. A tool that is running is killed with every process it started, and the call returns once they are gone. What the finished steps wrote stays, as after a failed export. The next export into the folder removes it only when the folder already held a finished export (step 2 goes by its <code>project.json</code>); in a folder that never did, those files stay, and the next export&#x27;s report warns that they ship with it. Nothing when finished.</p>
+<p>Ends the export now: the result is <code>CANCELLED</code> (core) naming the step that was next or under way. A tool that is running is killed, and the call returns once the tool and whatever holds its output are gone. The other processes it started are told to end and are not waited for, so step 3&#x27;s staging directory can still be in use when the call removes it: it then stays, with a warning. What the finished steps wrote stays, as after a failed export, and what step 2 removed of an earlier export in the folder does not come back: cancelling does not restore the game that was there. The next export into the folder removes what stayed only when the folder already held a finished export (step 2 goes by its <code>project.json</code>); in a folder that never did, those files stay, and the next export&#x27;s report warns that they ship with it. Nothing when finished.</p>
 
 #### `current_step` {#function-current-step}
 

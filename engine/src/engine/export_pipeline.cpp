@@ -44,6 +44,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <span>
@@ -119,7 +120,8 @@ namespace {
 
     /// <summary>
     /// A tool a step started (start_tool) and has not seen the end of yet (poll_tool). Destroying it kills the tool
-    /// and every process the tool started.
+    /// and waits for it and for whatever holds its output; the other processes the tool started are told to end and
+    /// are not waited for.
     /// </summary>
     struct tool_run {
         core::process process = {};
@@ -1457,6 +1459,33 @@ namespace {
         std::sort(names.begin(), names.end());
         return names;
     }
+
+    /// <summary>
+    /// What ends an export whose modules changed while it ran: names the modules of 'began' that 'now' lacks and
+    /// the ones 'now' has on top, so whoever reads it knows which plugin to look at. Both lists are sorted
+    /// (shipped_module_names) and differ.
+    /// </summary>
+    [[nodiscard]] std::string describe_module_change(
+      const std::vector<std::string> &began,
+      const std::vector<std::string> &now
+    ) {
+        std::vector<std::string> gone = {};
+        std::vector<std::string> added = {};
+        std::set_difference(began.begin(), began.end(), now.begin(), now.end(), std::back_inserter(gone));
+        std::set_difference(now.begin(), now.end(), began.begin(), began.end(), std::back_inserter(added));
+        std::string changes = {};
+        if (!gone.empty()) {
+            changes = std::format("no longer loaded: {}", core::str::join(gone, ", "));
+        }
+        if (!added.empty()) {
+            const std::string_view separator = gone.empty() ? "" : "; ";
+            changes += std::format("{}loaded since it began: {}", separator, core::str::join(added, ", "));
+        }
+        // A second export ships what is loaded then, so "export again" alone would lead to a game without them.
+        const std::string_view advice =
+          gone.empty() ? "export again" : "load them again before you export, or the game ships without them";
+        return std::format("the project's modules changed while the export ran ({}); {}", changes, advice);
+    }
 }
 
 /*===========================================================================*/
@@ -1500,8 +1529,9 @@ struct export_run::state {
     bool defaultFontCooked = false;
     std::string defaultFontUser = {};
     std::vector<assets::cook_runtime_component> neededComponents = {};
-    // The modules that shipped when step 2 cooked (shipped_module_names): step 4 fails when they changed since.
-    std::vector<std::string> cookedWithModules = {};
+    // The modules that ship, as begin() found them (shipped_module_names): step 2 and step 4 fail when they are no
+    // longer these.
+    std::vector<std::string> shippingModules = {};
     // Step 3: where the managed code goes (empty when the step publishes none), what its dotnet commands import
     // from, and the commands, of which nextCommand is the first that has not ended.
     std::filesystem::path managed = {};
@@ -1543,6 +1573,15 @@ struct export_run::state {
     [[nodiscard]] core::result<void> write_project();       // step 6
 
     /// <summary>
+    /// EXPORT_FAILED naming 'step' and the modules that came or went when the modules that ship are no longer the
+    /// ones the export began with. run() takes its steps without a frame between them, so no module request is
+    /// applied while it works. A host that advances the run over its frames may have loaded or unloaded a module
+    /// meanwhile (a tool of step 1 can run for minutes), and a game must not ship without a module its content
+    /// counts on, or with one the export never checked.
+    /// </summary>
+    [[nodiscard]] core::result<void> check_modules(std::string_view step) const;
+
+    /// <summary>
     /// Looks at the running tool, if there is one, and returns when it has not ended and 'wait' is POLL. Otherwise
     /// runs pieces until one starts a tool, a step ends or the run ends. A tool or a piece that fails ends the run
     /// with its error. Nothing once the run has ended.
@@ -1550,8 +1589,8 @@ struct export_run::state {
     void advance(export_wait wait);
 
     /// <summary>
-    /// Ends the run with 'error': the running tool and what it started are killed, then step 3's staging directory
-    /// is removed, and no later piece runs.
+    /// Ends the run with 'error': the running tool is killed with what it started, then step 3's staging directory
+    /// is removed if nothing holds it any more, and no later piece runs.
     /// </summary>
     void fail(core::error error);
 };
@@ -1755,6 +1794,7 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
     initial->assetDatabase = mContext->assetDatabase;
     initial->jobs = mContext->jobs;
     initial->moduleManager = mContext->modules;
+    initial->shippingModules = shipped_module_names(mContext->modules);
     initial->output = output;
     initial->artifacts = std::move(artifacts);
     initial->prebuilt = std::move(prebuilt);
@@ -1870,9 +1910,18 @@ core::result<void> export_run::state::build_module() {
     return core::result<void>::success();
 }
 
+core::result<void> export_run::state::check_modules(std::string_view step) const {
+    const std::vector<std::string> now = shipped_module_names(moduleManager);
+    if (now != shippingModules) {
+        return export_error(step, describe_module_change(shippingModules, now));
+    }
+    return core::result<void>::success();
+}
+
 core::result<void> export_run::state::cook() {
-    // The modules this cook works for: step 4 ships the same ones or fails.
-    cookedWithModules = shipped_module_names(moduleManager);
+    // Asked before anything of an earlier export is cleared: the modules the cook works for are the ones the export
+    // began with, and step 4 asks again before it ships them.
+    CONJURE_TRY(check_modules(export_pipeline::STEP_NAMES[1]));
     // 2. Cook, into an output cleared of what an earlier export left there (code sweep F461), unless the export reads
     // from a folder in it: an export into the distribution directory or the editor's own folder keeps their runtime.
     {
@@ -2101,15 +2150,7 @@ core::result<void> export_run::state::end_managed() {
 core::result<void> export_run::state::export_modules() {
     // 4. Modules. The binaries it ships are runtime components step 6 lists.
     if (moduleManager != nullptr) {
-        // run() takes its steps without a frame between them, so no module request is applied while it works. A
-        // host that advances the run over its frames may have loaded or unloaded a module since the cook, and a
-        // game must not ship without a module its content counts on, or with one the cook never saw.
-        if (shipped_module_names(moduleManager) != cookedWithModules) {
-            return export_error(
-              export_pipeline::STEP_NAMES[3],
-              "the project's modules changed while the export ran; export again"
-            );
-        }
+        CONJURE_TRY(check_modules(export_pipeline::STEP_NAMES[3]));
         const core::result<void> exported =
           moduleManager->export_layout(output, modules::build_config::DISTRIBUTION);
         if (!exported.has_value()) {
@@ -2382,7 +2423,9 @@ void export_run::state::advance(export_wait wait) {
 
 void export_run::state::fail(core::error error) {
     endedBy = std::move(error);
-    // In this order: the tool's processes are gone before the directory they work in is removed.
+    // In this order: the tool is gone before the directory it works in is removed. Destroying the tool waits for it
+    // and for whatever holds its output; other processes it started are told to end and not waited for, so the
+    // directory may still be in use, and then it stays with a warning (managed_export_staging).
     tool.reset();
     staging.reset();
     current = phase::DONE;

@@ -685,6 +685,29 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(editor.warnings("STARTUP_SCENE_UNKNOWN").size() == 1);
         // One line in the Console for each of the three events, and none for the edits that raised no event.
         CHECK(unknown_startup_scene_lines(logs) == 3);
+
+        // An asset the editor knows that is no scene would be refused at the next start in the same way, so it is
+        // saved with the same warning, in words that say what it is instead. Here a prefab, which is the likely slip.
+        (void) editor.ok("history.undo");
+        const std::string crate = editor.create_entity("Crate");
+        const std::string prefab(
+          editor.ok("prefab.create", core::json::object({{"entity", crate}, {"path", "prefabs/crate"}}))
+            .root()["uuid"]
+            .as_string()
+        );
+        const core::json::document info = editor.ok("asset.info", core::json::object({{"asset", prefab}}));
+        const std::string prefabPath(info.root()["path"].as_string());
+        REQUIRE(info.root()["type"].as_string() == "conjure.scene.prefab");
+        REQUIRE(prefabPath.starts_with("assets://"));
+        editor.clear_events();
+        (void) editor.ok("project.set_settings", startup_scene_patch(prefabPath));
+        const std::vector<protocol_event> notAScene = editor.warnings("STARTUP_SCENE_UNKNOWN");
+        REQUIRE(notAScene.size() == 1);
+        CHECK(notAScene.front().data.root()["path"].as_string() == prefabPath);
+        const std::string said(notAScene.front().data.root()["message"].as_string());
+        CHECK(said.find("of type 'conjure.scene.prefab', not a scene") != std::string::npos);
+        CHECK(logs.contains(core::log_level::WARN, said));
+        CHECK(unknown_startup_scene_lines(logs) == 3);
     }
 
     TEST_CASE("regression - project.create serialises a name with quotes, backslashes and control characters") {

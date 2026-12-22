@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `ffac97528326bc05`
+- schemaHash: `ce904986a4dad560`
 - commands: 127
 
 ## `asset.create_folder`
@@ -1581,12 +1581,12 @@ Result:
 
 Flags: `read_only`
 
-Frame timings: the latest CPU frame, the average over the last n frames, per-system ({name, phase, ms}) and
-per-phase milliseconds, the GPU time when the device reports it, fixed steps, renderer counters, the entity count
-and the managed heap figures (managed\*: the latest frame's main-thread allocation, heap size and collections; 0
-without a ready script host). simulationTime and fixedStepIndex are the engine's clocks (engine_time.time and
-fixedStepIndex) since the engine started, which project.open restarts; they are not the play session's clocks
-play.state reports.
+Frame timings: the latest frame's CPU time (cpuMs), its average over the last n frames (averageCpuMs) and its
+history, all without the frame pacer's sleep (pacerSleepMs), per-system ({name, phase, ms}) and per-phase
+milliseconds, the GPU time when the device reports it, fixed steps, renderer counters, the entity count and the
+managed heap figures (managed\*: the latest frame's main-thread allocation, heap size and collections; 0 without a
+ready script host). simulationTime and fixedStepIndex are the engine's clocks (engine_time.time and fixedStepIndex)
+since the engine started, which project.open restarts; they are not the play session's clocks play.state reports.
 
 Arguments:
 
@@ -1598,7 +1598,10 @@ Result:
 
 Notes: other keys: `any`
 
-- `cpuMs`: `number`
+- `cpuMs`: `number`; the latest frame's time less the frame pacer's sleep, in milliseconds
+- `averageCpuMs`: `number`; cpuMs averaged over the frames reported
+- `history`: `array<number>`; cpuMs of each frame reported, oldest first
+- `pacerSleepMs`: `number`; what the frame pacer slept at the end of the latest frame; 0 in an unpaced session
 - `gpuMs`: `number | null`
 - `systems`: `array<any>`
 - `phases`: `array<any>`
@@ -1776,8 +1779,8 @@ rendering.defaults.anti_aliasing (msaa_sample_count), and is INVALID_ARGS when t
 rendering.defaults.anti_aliasing. text (with replace) must describe the same settings without the legacy key, else
 INVALID_ARGS. Undo supplies the earlier file as text, restoring its exact bytes, only while that file still matched
 the editor's settings at the change; otherwise it writes the editor's earlier settings. Either way undo overwrites
-any hand edit made to project.json after the change. A startup_scene changed to a path that is no known asset is
-saved and emits warning {code: "STARTUP_SCENE_UNKNOWN"}.
+any hand edit made to project.json after the change. A startup_scene changed to a path that is no known asset, or to
+an asset that is no scene, is saved and emits warning {code: "STARTUP_SCENE_UNKNOWN"}.
 
 Arguments:
 
