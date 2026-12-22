@@ -132,6 +132,8 @@ physics_world::state::state(const physics_settings &requested, core::jobs::job_s
     pendingExits.reserve(pairTableCapacity);
     pendingExitKeys.reserve(pairTableCapacity);
     destroyedBodies.reserve(initialRows);
+    hierarchyRows.reserve(initialRows);
+    characterRows.reserve(settings.maxCharacters);
 }
 
 physics_world::state::~state() {
@@ -886,6 +888,36 @@ core::result<void> physics_world::validate() const {
             if (!noted) {
                 return core::error(core::error_code::INVALID_STATE, "a contact pair references a free row");
             }
+        }
+    }
+    // The row lists (code sweep F417): unless they wait for a rebuild, they hold exactly the rows their
+    // passes act on, in row order.
+    if (!s.rowListsStale) {
+        usize hierarchy = 0;
+        usize characters = 0;
+        for (usize index = 0; index < s.records.size(); ++index) {
+            const body_record &row = s.records[index];
+            if (state::follows_hierarchy(row)) {
+                if (hierarchy >= s.hierarchyRows.size() || s.hierarchyRows[hierarchy] != index) {
+                    return core::error(
+                      core::error_code::INVALID_STATE,
+                      std::format("row {} follows a transform but is not in the hierarchy row list", index)
+                    );
+                }
+                ++hierarchy;
+            }
+            if (state::is_character_row(row)) {
+                if (characters >= s.characterRows.size() || s.characterRows[characters] != index) {
+                    return core::error(
+                      core::error_code::INVALID_STATE,
+                      std::format("row {} is a character but is not in the character row list", index)
+                    );
+                }
+                ++characters;
+            }
+        }
+        if (hierarchy != s.hierarchyRows.size() || characters != s.characterRows.size()) {
+            return core::error(core::error_code::INVALID_STATE, "a row list holds a row that does not belong in it");
         }
     }
     for (usize index = 0; index < s.records.size(); ++index) {

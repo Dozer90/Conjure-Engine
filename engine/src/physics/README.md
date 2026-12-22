@@ -196,6 +196,16 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   it; the exits reach the same collect as before. `destroy_all_bodies` empties the table first.
   `validate()` checks every row's count against the table, and that a pair without a row for one of its
   bodies belongs to a noted body.
+- **The rows the per-step passes walk (code sweep F417).** `push_hierarchy_rows`, `pull_parented_rows`,
+  `step_characters` and `pull_characters` act on few rows, so they do not look at all of them:
+  `hierarchyRows` lists the rows that follow a transform every push (one with a `scene::parent`, or a body
+  with `movesWithTransform`), `characterRows` the CHARACTER rows, both in row order, which is the order
+  the passes had before. A row that enters or leaves a list calls `listed_row_changed`, which only sets
+  `rowListsStale`; `refresh_row_lists` rebuilds both lists from the rows once, at the start of the next
+  pass. The sites are the parent observers, `create_body`, `create_character`, `apply_motion_type` and
+  `destroy_body`; a plain body never marks the lists. `validate()` compares the lists with the rows unless
+  they wait for a rebuild, and `tests/physics/test_component_sync.cpp` changes one kind of row at a time,
+  so a site that forgets the call fails there. Both lists are reserved with the rows (P15).
 - **The contact budget (code sweep F063).** `maxContactEventsPerStep` limits what one step reports and sizes
   the buffers of a step once: each slot's records, the merged records and the events. What is remembered
   across steps is sized by `maxBodyPairs` (`pairTableCapacity`, the one place that sets it): the pair table

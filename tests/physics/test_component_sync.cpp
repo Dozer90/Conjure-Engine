@@ -9,9 +9,11 @@
 #include "conjure/physics/queries.h"
 #include "conjure/scene/components.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <span>
 #include <vector>
 
 using namespace conjure;
@@ -736,5 +738,194 @@ TEST_SUITE("physics/component_sync") {
         body->motionType = physics::motion_type::STATIC;
         fixture.run_steps(10);
         CHECK(fixture.position_of(box).y == doctest::Approx(before).epsilon(1.0e-5));
+    }
+
+    TEST_CASE("regression - code sweep F417 parented, following and character rows are posed after rows are reused") {
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        settings.allowSleeping = false;
+        physics_fixture fixture(jobs, settings);
+        const ecs::entity anchor = fixture.create_at(math::vec3(0.0f));
+        const auto place_of = [](u32 index) {
+            return math::vec3(static_cast<f32>(index % 10) * 4.0f, static_cast<f32>(index / 10) * 4.0f, 0.0f);
+        };
+        const auto adopt = [&](ecs::entity child) {
+            scene::parent link = {};
+            link.value = anchor;
+            CONJURE_REQUIRE_OK(fixture.world.add<scene::parent>(child, link));
+        };
+        const auto follow_transform = [&](ecs::entity body, bool follows) {
+            physics::rigid_body *authored = fixture.world.get<physics::rigid_body>(body);
+            REQUIRE(authored != nullptr);
+            authored->motionType = follows ? physics::motion_type::KINEMATIC : physics::motion_type::DYNAMIC;
+            authored->flags = follows
+              ? authored->flags | physics::rigid_body_flags::KINEMATIC_MOVES_WITH_TRANSFORM
+              : authored->flags & ~physics::rigid_body_flags::KINEMATIC_MOVES_WITH_TRANSFORM;
+        };
+        const auto step_checked = [&](u32 steps) {
+            for (u32 step = 0; step < steps; ++step) {
+                fixture.run_step();
+                CONJURE_REQUIRE_OK(fixture.physics.validate());
+            }
+        };
+        const auto positions_of = [&](std::span<const ecs::entity> entities) {
+            std::vector<math::vec3> positions = {};
+            for (const ecs::entity entity : entities) {
+                positions.push_back(fixture.position_of(entity));
+            }
+            return positions;
+        };
+        // Moves the anchor and every plate, walks every character, and checks that each of these rows was
+        // re-posed while the loose bodies stayed where they were.
+        const auto check_rows_follow = [&](
+          std::span<const ecs::entity> children,
+          std::span<const ecs::entity> plates,
+          std::span<const ecs::entity> walkers,
+          std::span<const ecs::entity> loose
+        ) {
+            const std::vector<math::vec3> childrenBefore = positions_of(children);
+            const std::vector<math::vec3> platesBefore = positions_of(plates);
+            const std::vector<math::vec3> walkersBefore = positions_of(walkers);
+            const std::vector<math::vec3> looseBefore = positions_of(loose);
+            const math::vec3 shift = math::vec3(0.0f, 0.0f, 3.0f);
+            fixture.world.get<scene::local_transform>(anchor)->position += shift;
+            for (const ecs::entity plate : plates) {
+                fixture.world.get<scene::local_transform>(plate)->position += shift;
+            }
+            for (const ecs::entity walker : walkers) {
+                fixture.world.get<physics::character_controller>(walker)->velocity = math::vec3(0.0f, 0.0f, 2.0f);
+            }
+            step_checked(1);
+            for (usize index = 0; index < children.size(); ++index) {
+                CAPTURE(index);
+                const math::vec3 expected = childrenBefore[index] + shift;
+                CHECK(testing::approx_equal(fixture.position_of(children[index]), expected, 1.0e-3f));
+            }
+            for (usize index = 0; index < plates.size(); ++index) {
+                CAPTURE(index);
+                const math::vec3 expected = platesBefore[index] + shift;
+                CHECK(testing::approx_equal(fixture.position_of(plates[index]), expected, 1.0e-3f));
+            }
+            for (usize index = 0; index < loose.size(); ++index) {
+                CAPTURE(index);
+                CHECK(testing::approx_equal(fixture.position_of(loose[index]), looseBefore[index], 1.0e-4f));
+            }
+            step_checked(29);
+            for (usize index = 0; index < walkers.size(); ++index) {
+                CAPTURE(index);
+                // Half a second at 2 m/s; the pull wrote the pose into the transform.
+                CHECK(fixture.position_of(walkers[index]).z > walkersBefore[index].z + 0.5f);
+                CHECK(testing::approx_equal(
+                  fixture.transform_position(walkers[index]),
+                  fixture.position_of(walkers[index]),
+                  1.0e-4f
+                ));
+                fixture.world.get<physics::character_controller>(walkers[index])->velocity = math::vec3(0.0f);
+            }
+            // A child that drifts is written back into its transform by the pull's serial tail. It drifts back
+            // again, so it never reaches its neighbour over the rounds of this case.
+            if (!children.empty()) {
+                const f32 localBefore = fixture.transform_position(children[0]).x;
+                fixture.world.get<physics::rigid_body>(children[0])->linearVelocity = math::vec3(1.0f, 0.0f, 0.0f);
+                step_checked(30);
+                CHECK(fixture.transform_position(children[0]).x > localBefore + 0.25f);
+                fixture.world.get<physics::rigid_body>(children[0])->linearVelocity = math::vec3(-1.0f, 0.0f, 0.0f);
+                step_checked(30);
+                CHECK(fixture.transform_position(children[0]).x == doctest::Approx(localBefore).epsilon(0.01));
+                fixture.world.get<physics::rigid_body>(children[0])->linearVelocity = math::vec3(0.0f);
+                step_checked(1);
+            }
+        };
+
+        std::vector<ecs::entity> boxes = {};
+        for (u32 index = 0; index < 50; ++index) {
+            boxes.push_back(fixture.spawn_box(place_of(index)));
+        }
+        step_checked(2);
+        std::vector<ecs::entity> children = {};
+        std::vector<ecs::entity> plates = {};
+        std::vector<ecs::entity> walkers = {};
+        std::vector<ecs::entity> loose = {boxes[15], boxes[16], boxes[49]};
+        // Every change below is the only one of its step, so each has to bring the rows its passes walk up to
+        // date by itself.
+        const auto check = [&] {
+            step_checked(2);
+            check_rows_follow(children, plates, walkers, loose);
+        };
+        const auto move_between = [](std::vector<ecs::entity> &from, std::vector<ecs::entity> &to, ecs::entity entity) {
+            from.erase(std::find(from.begin(), from.end(), entity));
+            to.push_back(entity);
+        };
+
+        // Live rows gain a parent, are made to follow their transform, and characters appear.
+        for (u32 index = 0; index < 10; ++index) {
+            adopt(boxes[index]);
+            children.push_back(boxes[index]);
+        }
+        check();
+        for (u32 index = 10; index < 15; ++index) {
+            follow_transform(boxes[index], true);
+            plates.push_back(boxes[index]);
+        }
+        check();
+        walkers.push_back(fixture.spawn_character(math::vec3(0.0f, 40.0f, 0.0f)));
+        walkers.push_back(fixture.spawn_character(math::vec3(4.0f, 40.0f, 0.0f)));
+        check();
+
+        // A row of each kind is destroyed.
+        CONJURE_REQUIRE_OK(fixture.world.destroy_entity(boxes[0]));
+        children.erase(children.begin());
+        check();
+        CONJURE_REQUIRE_OK(fixture.world.destroy_entity(boxes[10]));
+        plates.erase(plates.begin());
+        check();
+        CONJURE_REQUIRE_OK(fixture.world.destroy_entity(walkers[0]));
+        walkers.erase(walkers.begin());
+        check();
+
+        // A row loses its parent, another stops following its transform.
+        CONJURE_REQUIRE_OK(fixture.world.remove<scene::parent>(boxes[1]));
+        move_between(children, loose, boxes[1]);
+        check();
+        follow_transform(boxes[11], false);
+        move_between(plates, loose, boxes[11]);
+        check();
+
+        // Plain rows go and come, so the freed indices are handed out again.
+        for (u32 index = 20; index < 30; ++index) {
+            CONJURE_REQUIRE_OK(fixture.world.destroy_entity(boxes[index]));
+        }
+        for (u32 index = 0; index < 6; ++index) {
+            loose.push_back(fixture.spawn_box(place_of(60 + index)));
+        }
+        check();
+
+        // Rows are created as a child, as a follower and as a character.
+        for (u32 index = 0; index < 5; ++index) {
+            children.push_back(fixture.spawn_box(place_of(70 + index)));
+            adopt(children.back());
+        }
+        check();
+        plates.push_back(fixture.spawn_following_plate(place_of(80)));
+        plates.push_back(fixture.spawn_following_plate(place_of(81)));
+        check();
+        walkers.push_back(fixture.spawn_character(math::vec3(8.0f, 40.0f, 0.0f)));
+        check();
+
+        // And back: the loose ones are adopted and made to follow again.
+        adopt(boxes[1]);
+        move_between(loose, children, boxes[1]);
+        check();
+        follow_transform(boxes[11], true);
+        move_between(loose, plates, boxes[11]);
+        check();
+
+        // A world that is detached and attached again finds every row again.
+        fixture.physics.detach();
+        CONJURE_REQUIRE_OK(fixture.physics.validate());
+        CONJURE_REQUIRE_OK(fixture.physics.attach(fixture.world));
+        step_checked(2);
+        check_rows_follow(children, plates, walkers, loose);
     }
 }

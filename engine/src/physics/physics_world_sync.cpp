@@ -419,8 +419,10 @@ void physics_world::state::push_changed_components(ecs::command_buffer &deferred
 }
 
 void physics_world::state::push_hierarchy_rows(f32 fixedDeltaTime) {
+    refresh_row_lists();
     JPH::BodyInterface &bodies = physicsSystem->GetBodyInterface();
-    for (body_record &row : records) {
+    for (const u32 rowIndex : hierarchyRows) {
+        body_record &row = records[rowIndex];
         if (row.is_free()) {
             continue;
         }
@@ -453,7 +455,7 @@ void physics_world::state::push_hierarchy_rows(f32 fixedDeltaTime) {
         }
         // The changed filter of push_changed_components only sees the row's own columns, so a parented
         // body or character is composed every push: an ancestor moved by gameplay or by its own body
-        // would otherwise never reach Jolt. Parented rows are rare, so the walk is cheap.
+        // would otherwise never reach Jolt. Only the rows of hierarchyRows are walked (code sweep F417).
         const math::transform pose = compose_world_pose(row.entity);
         // The pose is the pull's local = parentWorld^-1 * world recomposed, whose rounding grows with the
         // coordinates on either side of the round trip (|local| covers a far parent with a child near the
@@ -800,8 +802,10 @@ void physics_world::state::pull_chunk(ecs::chunk_view &chunk) {
 }
 
 void physics_world::state::pull_parented_rows() {
+    refresh_row_lists();
     const JPH::BodyLockInterfaceNoLock &joltBodies = physicsSystem->GetBodyLockInterfaceNoLock();
-    for (body_record &row : records) {
+    for (const u32 rowIndex : hierarchyRows) {
+        body_record &row = records[rowIndex];
         if (row.is_free() || row.kind != record_kind::BODY || !row.hasParent || row.motion == motion_type::STATIC
           || row.movesWithTransform) {
             continue;

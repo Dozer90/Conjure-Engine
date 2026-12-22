@@ -332,6 +332,14 @@ namespace conjure::physics {
         std::vector<JPH::BodyID> sleepBatch = {};
         shape_cache shapes = {};
         u32 characterCount = 0;
+        // The rows the per-step row passes act on (code sweep F417), in row order, so those passes do not
+        // look at every row: hierarchyRows holds the rows that follow a transform every push (one with a
+        // scene::parent, or a body with movesWithTransform), characterRows the CHARACTER rows. A row that
+        // enters or leaves a list only sets rowListsStale; refresh_row_lists then rebuilds both from the rows,
+        // once, before the next pass. A step in which no such row changed looks at the listed rows only.
+        std::vector<u32> hierarchyRows = {};
+        std::vector<u32> characterRows = {};
+        bool rowListsStale = false;
         // Rows with staticSensor set: static triggers, which Jolt counts among its active bodies and
         // active_body_count() does not (code sweep F408).
         u32 staticSensors = 0;
@@ -563,6 +571,31 @@ namespace conjure::physics {
         void follow_root_transform(body_record &row);
         void push_hierarchy_rows(f32 fixedDeltaTime);
         void apply_commands(f32 fixedDeltaTime);
+
+        /// <summary>
+        /// True when the row belongs in hierarchyRows / characterRows.
+        /// </summary>
+        [[nodiscard]] static bool follows_hierarchy(const body_record &row) noexcept {
+            return !row.is_free() && (row.hasParent || (row.kind == record_kind::BODY && row.movesWithTransform));
+        }
+        [[nodiscard]] static bool is_character_row(const body_record &row) noexcept {
+            return !row.is_free() && row.kind == record_kind::CHARACTER;
+        }
+
+        /// <summary>
+        /// Marks the row lists stale when 'row' is in one of them. Called while the row still has, or once it
+        /// has, the fields that put it there: before it is destroyed or loses them, after it is created or
+        /// gains them. A plain body never marks them.
+        /// </summary>
+        void listed_row_changed(const body_record &row) noexcept {
+            rowListsStale = rowListsStale || follows_hierarchy(row) || is_character_row(row);
+        }
+
+        /// <summary>
+        /// Rebuilds hierarchyRows and characterRows from the rows when they are stale. Allocates nothing: both
+        /// are reserved with the rows. Called at the start of each pass that walks one of them.
+        /// </summary>
+        void refresh_row_lists();
 
         /// <summary>
         /// Ends the moves of the last push's MOVE_KINEMATIC commands (L-hands-1). Jolt's MoveKinematic sets

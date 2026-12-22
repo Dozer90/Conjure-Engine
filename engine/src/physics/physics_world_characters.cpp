@@ -138,6 +138,7 @@ bool physics_world::state::create_character(
     row.lastPulled = pose;
     row.lastScale = pose.scale;
     row.character = character;
+    listed_row_changed(row);
     awake[inner.GetIndex()].store(1, std::memory_order_relaxed);
     ++characterCount;
     add_interpolated(target, deferred);
@@ -174,8 +175,10 @@ void physics_world::state::rebuild_character(body_record &row, const character_c
 }
 
 void physics_world::state::step_characters(f32 fixedDeltaTime) {
+    refresh_row_lists();
     const JPH::Vec3 joltGravity = jolt::to_jolt(gravity);
-    for (body_record &row : records) {
+    for (const u32 rowIndex : characterRows) {
+        body_record &row = records[rowIndex];
         if (row.is_free() || row.kind != record_kind::CHARACTER || row.character == nullptr) {
             continue;
         }
@@ -254,7 +257,9 @@ void physics_world::state::step_characters(f32 fixedDeltaTime) {
 }
 
 void physics_world::state::pull_characters() {
-    for (body_record &row : records) {
+    refresh_row_lists();
+    for (const u32 rowIndex : characterRows) {
+        body_record &row = records[rowIndex];
         if (row.is_free() || row.kind != record_kind::CHARACTER || row.character == nullptr) {
             continue;
         }

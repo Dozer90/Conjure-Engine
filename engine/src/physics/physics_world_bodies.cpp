@@ -173,6 +173,7 @@ void physics_world::state::on_component_added(ecs::entity target, ecs::component
     if (id == ids.parent) {
         if (row != nullptr) {
             row->hasParent = true;
+            listed_row_changed(*row);
         }
         return;
     }
@@ -222,6 +223,7 @@ void physics_world::state::on_component_removed(
     body_record *row = find_row(target);
     if (id == ids.parent) {
         if (row != nullptr) {
+            listed_row_changed(*row);
             row->hasParent = false;
         }
         return;
@@ -487,6 +489,7 @@ body_record &physics_world::state::claim_row(const JPH::BodyID &bodyId, ecs::ent
         records.resize(std::max<usize>(grown, static_cast<usize>(index) + 1));
         // One entry at most for each row between two flushes, so noting a destroyed body never allocates.
         destroyedBodies.reserve(records.size());
+        hierarchyRows.reserve(records.size());
     }
     body_record &row = records[index];
     CONJURE_ASSERT(row.is_free(), "physics_world: Jolt handed out the index of a live row");
@@ -694,6 +697,7 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
     if (staticSensor) {
         ++staticSensors;
     }
+    listed_row_changed(row);
 
     // A static trigger is added active (START_ASLEEP means nothing on a static body): only an active sensor
     // sees sleeping bodies.
@@ -765,6 +769,7 @@ void physics_world::state::destroy_body(u32 rowIndex, ecs::command_buffer *defer
     awake[rowIndex].store(0, std::memory_order_relaxed);
     // A pendingRebuild entry for this entity stays in the list: the row is the truth (dirty is reset
     // here), so apply_rebuilds skips it, or rebuilds the entity's next body only if that one is dirty.
+    listed_row_changed(row);
     row = body_record();
     --liveRows;
 
@@ -788,6 +793,9 @@ void physics_world::state::destroy_all_bodies() {
     liveRowByEntityIndex.clear();
     pendingCreate.clear();
     pendingRebuild.clear();
+    hierarchyRows.clear();
+    characterRows.clear();
+    rowListsStale = false;
     contactsUntracked = false;
     contactsPromoting = false;
     contactSweepDue = false;
@@ -902,8 +910,28 @@ void physics_world::state::apply_motion_type(body_record &row, const rigid_body 
     CONJURE_UNUSED(synced);
     bodies.SetObjectLayer(row.bodyId, jolt::object_layer(layer, row.motion));
     row.layer = layer;
+    listed_row_changed(row);
     row.movesWithTransform = row.motion == motion_type::KINEMATIC
       && has_flag(body.flags, rigid_body_flags::KINEMATIC_MOVES_WITH_TRANSFORM);
+    listed_row_changed(row);
+}
+
+void physics_world::state::refresh_row_lists() {
+    if (!rowListsStale) {
+        return;
+    }
+    rowListsStale = false;
+    hierarchyRows.clear();
+    characterRows.clear();
+    for (usize index = 0; index < records.size(); ++index) {
+        const body_record &row = records[index];
+        if (follows_hierarchy(row)) {
+            hierarchyRows.push_back(static_cast<u32>(index));
+        }
+        if (is_character_row(row)) {
+            characterRows.push_back(static_cast<u32>(index));
+        }
+    }
 }
 
 bool physics_world::state::sync_jolt_motion(body_record &row) {
