@@ -1746,6 +1746,35 @@ TEST_SUITE("physics/contact_events") {
         CHECK(zoneExits == 1);
     }
 
+    TEST_CASE("regression - code sweep F063 more touching pairs than maxBodyPairs are still reported") {
+        // Jolt keeps body pairs past maxBodyPairs (they share one store with the contact manifolds), so
+        // the table of reported pairs must not be the smaller for a low maxBodyPairs.
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = awake_settings();
+        settings.gravity = math::vec3(0.0f);
+        settings.maxBodyPairs = 8;
+        physics_fixture fixture(jobs, settings);
+        (void)fixture.spawn_ground();
+        std::array<ecs::entity, 24> boxes = {};
+        for (u32 index = 0; index < boxes.size(); ++index) {
+            boxes[index] = fixture.spawn_box(math::vec3(static_cast<f32>(index) * 2.0f - 23.0f, 0.5f, 0.0f));
+        }
+        testing::log_capture logs = {};
+        pair_ledger ledger = {};
+        for (u32 step = 0; step < 6; ++step) {
+            fixture.run_step();
+            ledger.read(fixture.physics.contact_events());
+        }
+        for (u32 index = 0; index < boxes.size(); ++index) {
+            CAPTURE(index);
+            CHECK(ledger.of(boxes[index]).enters == 1);
+        }
+        CHECK(ledger.open_count() == 24);
+        CHECK(fixture.physics.stats().droppedContactEvents == 0);
+        CHECK(fixture.physics.stats().updateErrors == 0);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
     TEST_CASE("regression - code sweep F063 a full slot keeps the records that rank first in any arrival order") {
         const auto kept = [](std::span<const u32> order) {
             physics::contact_collector collector = {};

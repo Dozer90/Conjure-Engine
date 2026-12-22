@@ -26,8 +26,10 @@ namespace conjure::physics {
         math::vec3 gravity = math::vec3(0.0f, -9.81f, 0.0f);
         u32 maxBodies = 65536;                  // JPH::PhysicsSystem::Init inMaxBodies; also sizes the record table
         u32 numBodyMutexes = 0;                 // 0 = Jolt default
-        // 4 .. 1 << 24; a step past it reports BodyPairCacheFull. Also the number of body pairs in contact
-        // whose ENTER and EXIT are tracked.
+        // 4 .. 1 << 24. Sizes Jolt's body pair cache, which shares its memory with the contact manifolds
+        // (maxContactConstraints): Jolt holds more pairs than this while that memory lasts and reports
+        // BodyPairCacheFull only when it is used up. The pairs in contact whose ENTER and EXIT are tracked
+        // number at most the larger of this and maxContactEventsPerStep.
         u32 maxBodyPairs = 65536;
         u32 maxContactConstraints = 16384;      // 4 .. 1 << 24; a step past it reports ContactConstraintsFull
         u32 collisionSteps = 1;                 // PhysicsSystem::Update inCollisionSteps

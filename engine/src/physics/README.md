@@ -219,11 +219,13 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   other half of F418 and is not changed here.
 - **The contact budget (code sweep F063).** `maxContactEventsPerStep` limits what one step reports and sizes
   the buffers of a step once: each slot's records, the merged records and the events. What is remembered
-  across steps is sized by `maxBodyPairs` (`pairTableCapacity`, the one place that sets it): the pair table
-  has an entry for every body pair Jolt can hold, and the exits of destroyed bodies have room for every
-  entry of the table, so no pair is kept out or loses its `EXIT` for lack of room. At the defaults (65536
-  pairs, 16384 events) the table takes 2.5 MiB, the exits of destroyed bodies 3.5 MiB and the sweep's key
-  list 0.5 MiB. A step that makes more records than the budget keeps the ones that rank first
+  across steps, the pair table, has as many entries as the larger of `maxBodyPairs` and
+  `maxContactEventsPerStep` (`pairTableCapacity`, the one place that sets it), and the exits of destroyed
+  bodies have room for every entry of the table. Neither setting bounds the pairs Jolt tracks: its body
+  pairs share one store with its contact manifolds (`ManifoldCache::Init`), so it holds pairs past
+  `maxBodyPairs` without an error. At the defaults (65536 pairs, 16384 events) the table takes 2.5 MiB, the
+  exits of destroyed bodies 3.5 MiB and the sweep's key list 0.5 MiB. A step that makes more records than
+  the budget keeps the ones that rank first
   (`ranks_before`): a full slot keeps its smallest in a heap and `contact_collector::merge_into` takes the
   smallest of all slots, so the choice does not depend on which thread reported what or on the worker
   count. ADDED and REMOVED records rank before PERSISTED ones, whose order is a hash of the body pair and a
@@ -251,9 +253,10 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   Limits. Jolt links a contact that only continuous collision detection found to no body pair, so
   `WereBodiesInContact` is false for it: with one collision step a live record of the update answers
   first, with more a fast body's pair can get an `EXIT` and a new `ENTER` on a repair step. A pair that
-  entered and left within one step reports both events or neither. The pair table can only fill up when
-  Jolt's body pair cache is nearly full and pairs that ended still wait for room for their `EXIT`; further
-  pairs are then reported once a contact has ended. A new contact's `ENTER` is served before the `EXIT`
+  entered and left within one step reports both events or neither. The pair table fills up when more pairs
+  touch at once than it has entries, pairs that ended and still wait for room for their `EXIT` included;
+  further pairs are then reported once a contact has ended, and a WARN names the setting to raise. A new
+  contact's `ENTER` is served before the `EXIT`
   that the sweep owes an older pair, so under a lasting overload exits wait until the rate of new contacts
   falls below the budget. When Jolt's own caches overflow (`maxBodyPairs`, `maxContactConstraints`) Jolt
   reports no contact for the pairs it could not store, and neither does this.

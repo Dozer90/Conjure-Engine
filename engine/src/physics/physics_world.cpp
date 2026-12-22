@@ -113,10 +113,12 @@ physics_world::state::state(const physics_settings &requested, core::jobs::job_s
     activateBatch.reserve(initialRows);
     sleepBatch.reserve(initialRows);
     shapes.reserve(256);
-    // One entry for every body pair Jolt can hold, so no pair in contact is kept out of the table for lack
-    // of room in it (code sweep F063): maxContactEventsPerStep limits what one step reports, not what is
-    // remembered.
-    pairTableCapacity = settings.maxBodyPairs;
+    // The pairs whose ENTER was reported and whose EXIT is still owed (code sweep F063): the larger of the two
+    // settings a project sizes its contacts by. maxContactEventsPerStep limits what one step reports, not
+    // what is remembered. Neither is a bound on what Jolt tracks: its body pairs share one store with its
+    // contact manifolds, so it holds pairs past maxBodyPairs without an error. A pair the table has no room
+    // for waits, with a WARN.
+    pairTableCapacity = std::max(settings.maxBodyPairs, settings.maxContactEventsPerStep);
     activePairs.reserve(pairTableCapacity);
     events.reserve(settings.maxContactEventsPerStep);
     stayEventIndices.reserve(settings.maxContactEventsPerStep);

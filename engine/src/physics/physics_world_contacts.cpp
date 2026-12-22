@@ -437,7 +437,7 @@ void physics_world::state::collect_events() {
                         CONJURE_LOG_WARN(
                           LOG_PHYSICS,
                           "contact pair table full ({}), a contact is reported late; raise "
-                          "physics_settings::maxBodyPairs",
+                          "physics_settings::maxBodyPairs past that number",
                           pairTableCapacity
                         );
                     }
