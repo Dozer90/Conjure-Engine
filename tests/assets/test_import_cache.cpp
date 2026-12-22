@@ -961,6 +961,107 @@ TEST_SUITE("assets/import_cache") {
         CHECK(fixture.database->stale_ids().empty());
     }
 
+    TEST_CASE("regression - A9-5 a first cached file that cannot be written leaves the source stale without a scan") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        const rewritten_robot robot = import_then_rewrite_robot(fixture);
+
+        // The very first write fails, so not one cached file is replaced: only the record can say that the
+        // cache still holds the older version. Hot reload imports a saved file like this, with no scan.
+        SUBCASE("the write is refused") {
+            fixture.probe.fail_call(operation::WRITE_FILE, ".cab.tmp", 1);
+        }
+        SUBCASE("the disk fills up during the write") {
+            fixture.probe.fail_write_halfway(".cab.tmp", 1);
+        }
+        core::result<import_report> report =
+          fixture.database->import(std::vector<asset_id>{robot.robot}, fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().sourcesFailed == 1);
+        CHECK(blob_bytes(fixture, robot.robot) == robot.robotBlob);
+        CHECK(blob_bytes(fixture, robot.body) == robot.bodyBlob);
+        CHECK(blob_bytes(fixture, robot.head) == robot.headBlob);
+        CHECK(temporaries_in_cache(fixture) == 0);
+        CHECK(fixture.database->stale_ids() == std::vector<asset_id>{robot.robot});
+
+        fixture.probe.clear_failures();
+        report = fixture.database->import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().sourcesImported == 1);
+        check_robot_is_whole_at(fixture, robot, "v2");
+        CHECK(fixture.database->stale_ids().empty());
+    }
+
+    TEST_CASE("regression - A9-5 a settings change that could not be written to the cache stays stale without a scan") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        fixture.write_source("a.ta", "lower");
+        fixture.scan_and_import();
+        const asset_id id = fixture.id_of("a.ta");
+
+        // Only the settings change, in the .meta on disk (a text editor, a version control update), and the
+        // source is imported at once. The source's bytes are the ones the cached file was made from.
+        asset_meta meta = fixture.database->read_meta(id).value();
+        meta.settings = core::json::object({{"upper", true}});
+        CONJURE_REQUIRE_OK(write_asset_meta(*fixture.fileSystem, "assets/a.ta.meta", meta));
+        fixture.probe.fail_call(operation::WRITE_FILE, ".cab.tmp", 1);
+        core::result<import_report> report = fixture.database->import(std::vector<asset_id>{id}, fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().sourcesFailed == 1);
+        CHECK(text_of(fixture.cache().read(id).value().payload) == "lower");
+        CHECK(fixture.database->stale_ids() == std::vector<asset_id>{id});
+
+        fixture.probe.clear_failures();
+        report = fixture.database->import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().sourcesImported == 1);
+        CHECK(text_of(fixture.cache().read(id).value().payload) == "LOWER");
+        CHECK(fixture.database->stale_ids().empty());
+    }
+
+    TEST_CASE("regression - A9-5 a first rename that fails replaces nothing and leaves the meta as it was") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        const rewritten_robot robot = import_then_rewrite_robot(fixture);
+        // The new version has one more sub-asset, whose uuid only this import knows.
+        fixture.write_source("robot.ta", "sub Body\nsub Head\nsub Arm\nv2");
+        const std::string metaBefore = fixture.fileSystem->read_text_file("assets/robot.ta.meta").value();
+
+        // Every file is staged, and the first one cannot be put in place.
+        fixture.probe.fail_call(operation::RENAME, ".cab", 1);
+        core::result<import_report> report =
+          fixture.database->import(std::vector<asset_id>{robot.robot}, fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().sourcesFailed == 1);
+        REQUIRE(report.value().failures.size() == 1);
+        CHECK(report.value().failures[0].message.find("nothing was replaced") != std::string::npos);
+        CHECK(blob_bytes(fixture, robot.robot) == robot.robotBlob);
+        CHECK(blob_bytes(fixture, robot.body) == robot.bodyBlob);
+        CHECK(blob_bytes(fixture, robot.head) == robot.headBlob);
+        CHECK(temporaries_in_cache(fixture) == 0);
+        CHECK(fixture.database->stale_ids() == std::vector<asset_id>{robot.robot});
+
+        // No cached file exists under the new sub-asset's uuid, so the meta has no reason to keep it.
+        CHECK(fixture.fileSystem->read_text_file("assets/robot.ta.meta").value() == metaBefore);
+        CHECK_FALSE(fixture.database->find_by_path("assets://robot.ta#Arm").has_value());
+
+        fixture.probe.clear_failures();
+        report = fixture.database->import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().sourcesImported == 1);
+        check_robot_is_whole_at(fixture, robot, "v2");
+        const std::optional<asset_id> arm = fixture.database->find_by_path("assets://robot.ta#Arm");
+        REQUIRE(arm.has_value());
+        CHECK(text_of(fixture.cache().read(*arm).value().payload) == "Arm:v2");
+        CHECK(fixture.database->stale_ids().empty());
+    }
+
     TEST_CASE("regression - A9-5 the import after a failed one replaces every file") {
         using operation = probe_file_system::operation;
         pipeline_fixture fixture(PROBED_DATABASE);

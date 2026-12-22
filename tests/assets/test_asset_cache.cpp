@@ -236,4 +236,28 @@ TEST_SUITE("assets/asset_cache") {
         CHECK_FALSE(fileSystem.exists(cache.blob_path(id) + ".tmp"));
         CHECK(text_of(cache.read(id).value().payload) == "v2");
     }
+
+    TEST_CASE("regression - A9-5 a staged write that stops halfway leaves no temporary and keeps the cached blob") {
+        core::vfs::memory_file_system fileSystem = {};
+        probe_file_system probe(fileSystem);
+        const asset_cache cache(probe, "cache", "test");
+        const asset_id id = test_id(1);
+        CONJURE_REQUIRE_OK(cache.write(make_test_blob(id, "v1")));
+
+        // The disk fills up in the middle of the staged file: a part of it is on disk when the write fails.
+        probe.fail_write_halfway(".cab.tmp", 1);
+        CONJURE_CHECK_ERROR(cache.write_staged(make_test_blob(id, "v2")), assets_error::IO_ERROR);
+        CHECK_FALSE(fileSystem.exists(cache.blob_path(id) + ".tmp"));
+        CHECK(text_of(cache.read(id).value().payload) == "v1");
+
+        // Nothing is staged, so a commit has nothing to put in place.
+        CONJURE_CHECK_ERROR(cache.commit_staged(id), assets_error::IO_ERROR);
+        CHECK(text_of(cache.read(id).value().payload) == "v1");
+
+        // write() is the same first step.
+        probe.fail_write_halfway(".cab.tmp", 1);
+        CONJURE_CHECK_ERROR(cache.write(make_test_blob(id, "v3")), assets_error::IO_ERROR);
+        CHECK_FALSE(fileSystem.exists(cache.blob_path(id) + ".tmp"));
+        CHECK(text_of(cache.read(id).value().payload) == "v1");
+    }
 }

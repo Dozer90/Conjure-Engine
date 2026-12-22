@@ -285,6 +285,13 @@ void probe_file_system::fail_call(operation kind, std::string_view pathPart, usi
     mFailures.at(static_cast<usize>(kind)) = failure_rule{.pathPart = std::string(pathPart), .remaining = nth};
 }
 
+void probe_file_system::fail_write_halfway(std::string_view pathPart, usize nth) {
+    REQUIRE_MESSAGE(nth > 0, "fail_write_halfway counts the matching calls from 1");
+    const std::lock_guard lock(mMutex);
+    mFailures.at(static_cast<usize>(operation::WRITE_FILE)) =
+      failure_rule{.pathPart = std::string(pathPart), .remaining = nth, .leavesHalf = true};
+}
+
 void probe_file_system::clear_failures() {
     const std::lock_guard lock(mMutex);
     mFailures = {};
@@ -300,7 +307,14 @@ core::result<std::string> probe_file_system::read_text_file(std::string_view pat
 }
 
 core::result<void> probe_file_system::write_file(std::string_view path, std::span<const std::byte> data) {
-    CONJURE_TRY(admit(operation::WRITE_FILE, path));
+    bool leavesHalf = false;
+    core::result<void> admitted = admit(operation::WRITE_FILE, path, &leavesHalf);
+    if (!admitted.has_value()) {
+        if (leavesHalf) {
+            CONJURE_REQUIRE_OK(mInner->write_file(path, data.first(data.size() / 2)));
+        }
+        return admitted;
+    }
     return mInner->write_file(path, data);
 }
 
@@ -358,7 +372,7 @@ bool probe_file_system::is_read_only() const noexcept {
     return mInner->is_read_only();
 }
 
-core::result<void> probe_file_system::admit(operation kind, std::string_view path) {
+core::result<void> probe_file_system::admit(operation kind, std::string_view path, bool *leavesHalf) {
     const std::lock_guard lock(mMutex);
     mCalls.push_back(call{.kind = kind, .path = std::string(path)});
 
@@ -370,6 +384,10 @@ core::result<void> probe_file_system::admit(operation kind, std::string_view pat
     if (rule.remaining > 0) {
         return core::status::success();
     }
+    if (leavesHalf != nullptr) {
+        *leavesHalf = rule.leavesHalf;
+    }
+    rule.leavesHalf = false;
     return core::error(core::error_code::IO_FAILURE, std::format("the probe file system refused '{}'", path));
 }
 

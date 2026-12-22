@@ -84,6 +84,35 @@ namespace {
                 return mInner.import(context);
             }
     };
+
+    /// <summary>
+    /// test_importer under another id, with its version and its default settings. The cached files of the two
+    /// cannot be told apart, so only the record knows that a source was switched from one to the other.
+    /// </summary>
+    class twin_importer final : public asset_importer {
+        public:
+            static constexpr std::string_view ID = "conjure.test.twin";
+
+        private:
+            test_importer mInner = {};
+
+        public:
+            [[nodiscard]] std::string_view id() const noexcept override {
+                return ID;
+            }
+            [[nodiscard]] u32 version() const noexcept override {
+                return mInner.version();
+            }
+            [[nodiscard]] std::span<const std::string_view> extensions() const noexcept override {
+                return {};
+            }
+            [[nodiscard]] core::json::document default_settings() const override {
+                return mInner.default_settings();
+            }
+            [[nodiscard]] core::result<import_output> import(import_context &context) const override {
+                return mInner.import(context);
+            }
+    };
 }
 
 TEST_SUITE("assets/asset_database") {
@@ -1383,6 +1412,39 @@ TEST_SUITE("assets/asset_database") {
         CHECK(snapshot_writes() == 4);
     }
 
+    TEST_CASE("regression - A9-5 an importer switch whose import could not be written to the cache stays stale") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        CONJURE_REQUIRE_OK(fixture.importers.register_importer(std::make_unique<twin_importer>()));
+        fixture.write_source("a.ta", "text");
+        fixture.scan_and_import();
+        const asset_id id = fixture.id_of("a.ta");
+        const std::vector<std::byte> blobBefore = fixture.fileSystem->read_file(fixture.cache().blob_path(id)).value();
+
+        // "Import as" another importer with the same version and settings: nothing in the cached file tells the
+        // two apart, so the record alone knows that an import is owed.
+        CONJURE_REQUIRE_OK(fixture.database->set_importer(id, twin_importer::ID));
+        REQUIRE(fixture.database->stale_ids() == std::vector<asset_id>{id});
+
+        // The importer runs and the cache cannot take its result. The import is still owed.
+        fixture.probe.fail_call(operation::WRITE_FILE, ".cab.tmp", 1);
+        core::result<import_report> report = fixture.database->import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().sourcesFailed == 1);
+        CHECK(fixture.fileSystem->read_file(fixture.cache().blob_path(id)).value() == blobBefore);
+        CHECK(fixture.database->stale_ids() == std::vector<asset_id>{id});
+
+        fixture.probe.clear_failures();
+        report = fixture.database->import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().sourcesImported == 1);
+        CHECK(fixture.database->stale_ids().empty());
+        CHECK(fixture.database->find(id)->importerId == twin_importer::ID);
+        CHECK(fixture.database->find(id)->status == asset_record_status::OK);
+    }
+
     TEST_CASE("regression - A9-4 a source that loses a sub-asset record at a scan is imported again and told why") {
         pipeline_fixture fixture = {};
         conjure::testing::log_capture logs = {};
@@ -1734,6 +1796,20 @@ TEST_SUITE("assets/asset_database") {
         CONJURE_REQUIRE_OK(probe.write_file("a.cab", bytes_of("third")));
         CHECK(stored_text("a.cab") == "third");
         CHECK(probe.count(operation::WRITE_FILE, ".cab") == 3);
+
+        // A write that stops halfway fails the same way, but leaves the first half of its bytes: a disk that
+        // filled up. The write after it is whole again.
+        probe.fail_write_halfway("d.cab", 2);
+        CONJURE_REQUIRE_OK(probe.write_file("d.cab", bytes_of("whole")));
+        CONJURE_CHECK_ERROR(probe.write_file("d.cab", bytes_of("12345678")), core::error_code::IO_FAILURE);
+        CHECK(stored_text("d.cab") == "1234");
+        CONJURE_REQUIRE_OK(probe.write_file("d.cab", bytes_of("12345678")));
+        CHECK(stored_text("d.cab") == "12345678");
+        // It is the WRITE_FILE rule: a fail_call() for WRITE_FILE takes its place and leaves nothing.
+        probe.fail_write_halfway("e.cab", 1);
+        probe.fail_call(operation::WRITE_FILE, "e.cab", 1);
+        CONJURE_CHECK_ERROR(probe.write_file("e.cab", bytes_of("12345678")), core::error_code::IO_FAILURE);
+        CHECK_FALSE(inner.exists("e.cab"));
 
         // A rename is matched by its destination, and a rule that was cleared never fires.
         probe.fail_call(operation::RENAME, "c.cab", 1);

@@ -337,8 +337,9 @@ namespace conjure::assets::testing {
 
     /// <summary>
     /// A file system that forwards to another one, counts the calls a case asks about and can fail chosen
-    /// ones, so a case can state "this edit opened one cached file" or "the second write fails, as on a full
-    /// disk" through the engine's own file system interface. Safe from any thread: import jobs call it from
+    /// ones, so a case can state "this edit opened one cached file", "the second write is refused" or "the
+    /// disk fills up during the second write" through the engine's own file system interface. Safe from any
+    /// thread: import jobs call it from
     /// workers. The calls without an operation (stat, exists, enumerate, read_text_file, remove_all,
     /// create_directories) are forwarded only. A file it opens reports its reads back, so the probe must
     /// outlive every file it handed out.
@@ -367,7 +368,8 @@ namespace conjure::assets::testing {
 
             struct failure_rule {
                 std::string pathPart = {};
-                usize remaining = 0;   // matching calls until the one that fails; 0 when there is no rule
+                usize remaining = 0;       // matching calls until the one that fails; 0 when there is no rule
+                bool leavesHalf = false;   // WRITE_FILE only: the failing write stores half of its bytes first
             };
 
             struct file_read {
@@ -413,11 +415,19 @@ namespace conjure::assets::testing {
 
             /// <summary>
             /// The nth (1-based) later call of 'kind' whose path contains 'pathPart' fails with
-            /// core::error_code::IO_FAILURE, what a real backend answers for a full disk, and does not reach
-            /// the inner file system. One rule per kind: a second one replaces the first, and a rule that
-            /// has fired is gone.
+            /// core::error_code::IO_FAILURE and does not reach the inner file system: a call the backend
+            /// refuses outright, which leaves nothing behind. One rule per kind: a second one replaces the
+            /// first, and a rule that has fired is gone.
             /// </summary>
             void fail_call(operation kind, std::string_view pathPart, usize nth);
+
+            /// <summary>
+            /// The nth (1-based) later write_file whose path contains 'pathPart' stores the first half of its
+            /// bytes in the inner file system and then fails with core::error_code::IO_FAILURE: a disk that
+            /// fills up in the middle of a write, which leaves a part of the file. It is the WRITE_FILE rule, so
+            /// it replaces a fail_call() for WRITE_FILE and is replaced by one.
+            /// </summary>
+            void fail_write_halfway(std::string_view pathPart, usize nth);
 
             void clear_failures();
 
@@ -447,9 +457,10 @@ namespace conjure::assets::testing {
 
         private:
             /// <summary>
-            /// Records the call and answers with the error of the rule it sets off, if any.
+            /// Records the call and answers with the error of the rule it sets off, if any. 'leavesHalf' is
+            /// set when that rule is a fail_write_halfway() one.
             /// </summary>
-            [[nodiscard]] core::result<void> admit(operation kind, std::string_view path);
+            [[nodiscard]] core::result<void> admit(operation kind, std::string_view path, bool *leavesHalf = nullptr);
 
             void note_read(std::string_view path, usize bytes);
     };
