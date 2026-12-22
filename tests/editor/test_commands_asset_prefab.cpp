@@ -84,6 +84,34 @@ namespace {
         output << text;
     }
 
+    std::filesystem::path import_triangle_with_settings(editor_test::headless_editor &editor, std::string_view path) {
+        write_file(editor.project_directory() / "assets" / path, TRIANGLE_GLTF);
+        (void) editor.ok("asset.import", core::json::object({
+          {"source", path},
+          {"importer", physics::COLLISION_MESH_IMPORTER_ID},
+          {"options", core::json::object({{"weld_distance", 0.01}})},
+        }));
+        REQUIRE(editor.context().undo().size() == 0);
+        REQUIRE_FALSE(editor.context().scene_dirty());
+        auto meta = editor.project_directory() / "assets" / path;
+        meta += ".meta";
+        return meta;
+    }
+
+    void check_settings_round_trip(
+      editor_test::headless_editor &editor,
+      const std::filesystem::path &meta,
+      std::string_view before
+    ) {
+        const auto after = editor_test::read_text_file(meta);
+        REQUIRE(after != before);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(meta) == before);
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(meta) == after);
+        CHECK_FALSE(editor.context().scene_dirty());
+    }
+
     /// <summary>
     /// The names directly under the project root, to show that a refused command created nothing there.
     /// </summary>
@@ -425,9 +453,13 @@ TEST_SUITE("editor/commands_asset_prefab") {
           "asset.import",
           core::json::object({{"source", "re.png"}})
         ).root()["uuid"].as_string());
+        const usize entries = editor.context().undo().size();
+        REQUIRE_FALSE(editor.context().scene_dirty());
         const core::json::document result = editor.ok("asset.reimport", core::json::object({{"asset", uuid}}));
         CHECK(result.root()["uuid"].as_string() == uuid);
         CHECK(result.root()["status"].as_string() == "OK");
+        CHECK(editor.context().undo().size() == entries);
+        CHECK_FALSE(editor.context().scene_dirty());
     }
 
     TEST_CASE("regression - #340 reimport of an unchanged glTF retries a held mesh after cache repair") {
@@ -900,6 +932,53 @@ TEST_SUITE("editor/commands_asset_prefab") {
             CHECK(editor_test::read_text_file(meta) == original);
             CHECK(editor_test::read_text_file(file) == padded);
         }
+    }
+
+    TEST_CASE("regression - #341 in-place options record only real file changes") {
+        editor_test::headless_editor editor = {};
+        constexpr std::string_view PATH = "models/settings.gltf";
+        const auto meta = import_triangle_with_settings(editor, PATH);
+        const auto asset = core::json::object({{"asset", PATH}});
+        const auto before = editor_test::read_text_file(meta);
+        const undo_stack &history = editor.context().undo();
+        (void) editor.ok("asset.reimport", asset);
+        CHECK_FALSE(editor.context().scene_dirty());
+        CHECK(history.size() == 0);
+        CHECK(editor_test::read_text_file(meta) == before);
+
+        const auto args = core::json::object({
+          {"source", PATH},
+          {"options", core::json::object({{"weld_distance", 0.02}})},
+        });
+        (void) editor.ok("asset.import", args);
+        REQUIRE(history.size() == 1);
+        (void) editor.ok("asset.import", args);
+        CHECK(history.size() == 1);
+        const auto info = editor.ok("asset.info", asset);
+        CHECK(info.root()["settings"]["weld_distance"].as_f64() == doctest::Approx(0.02));
+        check_settings_round_trip(editor, meta, before);
+    }
+
+    TEST_CASE("regression - #341 a reimport switch in a Play batch becomes a file edit at stop") {
+        editor_test::headless_editor editor = {};
+        constexpr std::string_view PATH = "models/settings.gltf";
+        const auto meta = import_triangle_with_settings(editor, PATH);
+        const auto asset = core::json::object({{"asset", PATH}});
+        const auto before = editor_test::read_text_file(meta);
+        const undo_stack &history = editor.context().undo();
+        (void) editor.ok("play.start");
+        const auto change = core::json::object({
+          {"cmd", "asset.reimport"},
+          {"args", core::json::object({{"asset", PATH}, {"importer", "conjure.renderer.gltf"}})},
+        });
+        (void) editor.ok("editor.batch", core::json::object({{"commands", core::json::array({change})}}));
+        CHECK(history.size() == 0);
+        CHECK(editor.context().play().kept_file_edits() == 1);
+        CHECK(editor.ok("play.stop").root()["fileChanges"].as_u64() == 1);
+        REQUIRE(history.size() == 1);
+        CHECK(history.entries().back()->label == "File changes during play");
+        CHECK(editor.ok("asset.info", asset).root()["importer"].as_string() == "conjure.renderer.gltf");
+        check_settings_round_trip(editor, meta, before);
     }
 
     TEST_CASE("regression - A9-2 asset.import, undo and redo refresh and re-type a loaded glTF in place") {

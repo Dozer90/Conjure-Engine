@@ -193,9 +193,9 @@ TEST_SUITE("editor/builtin_commands") {
         register_builtin_commands(registry);
         // Every undoable command whose effect lives in the project's files and whose inverse and replay touch no
         // scene state. prefab.create is not one: its inverse unpacks an entity (it is editing-only instead).
-        const std::array<std::string_view, 14> onDisk = {
+        const std::array<std::string_view, 15> onDisk = {
             "asset.import", "asset.create_folder", "asset.delete", "asset.create_material", "asset.set",
-            "asset.restore", "prefab.apply", "project.set_settings", "script.create", "script.write",
+            "asset.restore", "asset.reimport", "prefab.apply", "project.set_settings", "script.create", "script.write",
             "script.delete", "ui.create", "ui.edit", "ui.generate",
         };
         for (const command_descriptor *descriptor : registry.descriptors()) {

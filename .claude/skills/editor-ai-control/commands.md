@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `2decddcc4b525bd8`
+- schemaHash: `9e6b1483eb7f56ce`
 - commands: 127
 
 ## `asset.create_folder`
@@ -90,9 +90,9 @@ source is an asset path or a file on disk; a relative one that is no asset is lo
 importer names the importer to use instead of the one chosen by extension (a .glb as
 "conjure.physics.collision_mesh_importer"); switching resets the settings to that importer's defaults. A copy onto a
 file that is already there is refused unless overwrite is true (result.replaced); a copy whose import fails leaves
-the destination as it was. Undo removes a copied file, or writes back the file it replaced. An in-place import
-records undo only when switching an existing importer. Its undo and redo restore only the .meta and import the
-current source. Refreshes the asset and changed sub-assets, retrying failed loads. Switching importers can change
+the destination as it was. Undo removes a copied file, or writes back the file it replaced. Changing an existing
+importer or its settings in place records undo only if the .meta changes. Undo and redo use the current source with
+the saved .meta. Refreshes the asset and changed sub-assets, retrying failed loads. Switching importers can change
 the slot's type.
 
 Arguments:
@@ -146,11 +146,12 @@ Result:
 
 ## `asset.reimport`
 
-Flags: `requires_project`
+Flags: `mutates`, `requires_project`, `on_disk`
 
 Cooks the asset again. Refreshes it and changed sub-assets, retrying failed loads. The importer argument switches to
 another registered importer first. This keeps the uuid, resets the settings to the new importer's defaults and can
-change the slot's type.
+change the slot's type. If the switch changes the .meta, undo and redo restore the saved metadata and cook the
+current source. An unchanged reimport records nothing.
 
 Arguments:
 

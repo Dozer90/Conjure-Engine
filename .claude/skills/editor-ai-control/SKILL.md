@@ -313,9 +313,9 @@ mode below), `read_only` (the command changes nothing, so an inspect-only sessio
 The commands that change the project's files (flag `on_disk`):
 
 <!-- BEGIN GENERATED on-disk (python tools/generate_agent_skills.py) -->
-`asset.create_folder`, `asset.create_material`, `asset.delete`, `asset.import`, `asset.restore`, `asset.set`,
-`prefab.apply`, `project.set_settings`, `script.create`, `script.delete`, `script.write`, `ui.create`, `ui.edit`,
-`ui.generate`
+`asset.create_folder`, `asset.create_material`, `asset.delete`, `asset.import`, `asset.reimport`, `asset.restore`,
+`asset.set`, `prefab.apply`, `project.set_settings`, `script.create`, `script.delete`, `script.write`, `ui.create`,
+`ui.edit`, `ui.generate`
 <!-- END GENERATED on-disk -->
 
 <!-- BEGIN GENERATED catalogue (python tools/generate_agent_skills.py) -->

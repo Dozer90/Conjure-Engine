@@ -631,17 +631,18 @@ namespace conjure::editor::support {
 
         /// <summary>
         /// An external tool may have edited the sidecar since the last scan. Match set_importer by consulting
-        /// those bytes. Keep the previous settings for recovery and, for asset.import, for history.
+        /// those bytes. Keep the previous settings for recovery and for undo.
         /// </summary>
         [[nodiscard]] core::result<void> import_existing(
           editor_context &context,
           assets::asset_database &database,
           const assets::asset_id &id,
           const core::json::value &args,
-          command_outcome *history
+          command_outcome &history
         ) {
             const std::string_view importer = string_or(args, "importer", "");
-            if (importer.empty()) {
+            const bool hasOptions = args["options"].is_object();
+            if (importer.empty() && !hasOptions) {
                 return cook_with_settings(context, database, id, args);
             }
 
@@ -659,7 +660,8 @@ namespace conjure::editor::support {
             if (!current.has_value() || current.value().id != id) {
                 return invalid_args(std::format("invalid metadata for '{}'", *assetPath));
             }
-            if (current.value().importerId == importer || current.value().importerId.empty()) {
+            const std::string &original = current.value().importerId;
+            if (original.empty() || (!hasOptions && original == importer)) {
                 return cook_with_settings(context, database, id, args);
             }
 
@@ -676,10 +678,8 @@ namespace conjure::editor::support {
             if (!imported.has_value()) {
                 return roll_back_metadata(context, database, id, metaPath, before.value(), imported.get_error());
             }
-            if (history != nullptr) {
-                history->inverse = restore_metadata(*assetPath, before.value());
-                history->replay = command_request{"asset.restore", restore_metadata(*assetPath, after.value()).args};
-            }
+            history.inverse = restore_metadata(*assetPath, before.value());
+            history.replay = command_request{"asset.restore", restore_metadata(*assetPath, after.value()).args};
             return core::result<void>::success();
         }
 
@@ -705,7 +705,7 @@ namespace conjure::editor::support {
             }
             const assets::asset_id id = *existing;
             if (history != nullptr) {
-                CONJURE_TRY(import_existing(context, database, id, args, history));
+                CONJURE_TRY(import_existing(context, database, id, args, *history));
             } else {
                 CONJURE_TRY(cook_with_settings(context, database, id, args));
             }
@@ -1005,9 +1005,11 @@ namespace conjure::editor::support {
             }
             // Before the importer is switched: a reimport that cannot read its source changes nothing.
             CONJURE_TRY(require_source_file(*database, id));
-            CONJURE_TRY(import_existing(context, *database, id, invocation.args, nullptr));
-            const std::optional<assets::asset_record> record = database->find(id);
             command_outcome outcome = {};
+            CONJURE_TRY(import_existing(context, *database, id, invocation.args, outcome));
+            const std::optional<assets::asset_record> record = database->find(id);
+            outcome.skipRecording = !outcome.inverse.has_value();
+            outcome.label = std::format("Reimport '{}'", reference);
             outcome.result = record.has_value() ? describe_record(*database, *record) : core::json::document::object();
             return outcome;
         }
@@ -1316,8 +1318,8 @@ namespace conjure::editor::support {
             "(a .glb as \"conjure.physics.collision_mesh_importer\"); switching resets the settings to that "
             "importer's defaults. A copy onto a file that is already there is refused unless overwrite is true "
             "(result.replaced); a copy whose import fails leaves the destination as it was. Undo removes a copied "
-            "file, or writes back the file it replaced. An in-place import records undo only when switching "
-            "an existing importer. Its undo and redo restore only the .meta and import the current source. "
+            "file, or writes back the file it replaced. Changing an existing importer or its settings in place "
+            "records undo only if the .meta changes. Undo and redo use the current source with the saved .meta. "
             "Refreshes the asset and changed sub-assets, retrying failed loads. Switching importers can change "
             "the slot's type.",
             R"({"type":"object","properties":{"source":{"type":"string"},"destination":{"type":"string"},)"
@@ -1384,11 +1386,12 @@ namespace conjure::editor::support {
             "asset.reimport",
             "Cooks the asset again. Refreshes it and changed sub-assets, retrying failed loads. The importer argument "
             "switches to another registered importer first. This keeps the uuid, resets the settings to the "
-            "new importer's defaults and can change the slot's type.",
+            "new importer's defaults and can change the slot's type. If the switch changes the .meta, undo and "
+            "redo restore the saved metadata and cook the current source. An unchanged reimport records nothing.",
             R"({"type":"object","properties":{"asset":{"type":"string"},"importer":{"type":"string"}},)"
             R"("required":["asset"]})",
             ANY_OBJECT_SCHEMA.data(),
-            command_flags::REQUIRES_PROJECT,
+            command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::ON_DISK,
             &asset_reimport
           )
         );
