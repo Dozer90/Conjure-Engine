@@ -130,9 +130,11 @@ namespace {
     }
 
     /// <summary>
-    /// The registry's own copy of a record's starting values, so nothing points into the module once it
-    /// has unloaded (code sweep F008). Empty for a record without them. INVALID_ARGUMENT when the record's
-    /// pointer and size disagree with each other or with the component's size.
+    /// The registry's own copy of a record's starting values, so they are not read from the module's memory
+    /// once it has unloaded (code sweep F008). The bytes are copied as they are: an address inside the module
+    /// among them would outlive it (component_type_desc.h). Empty for a record without them.
+    /// INVALID_ARGUMENT when the record's pointer and size disagree with each other or with the component's
+    /// size.
     /// </summary>
     core::result<std::vector<std::byte>> copy_starting_values(const component_type_desc &desc) {
         if ((desc.defaultValue == nullptr) != (desc.defaultValueSize == 0)) {
