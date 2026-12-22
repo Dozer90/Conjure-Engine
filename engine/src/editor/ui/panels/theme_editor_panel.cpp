@@ -447,7 +447,13 @@ namespace conjure::editor::ui {
             // values keep 3.16.3's 198 px, as the Profiler's and Project settings' do.
             const kit::kit_context &kit = kit::require_kit();
             const f32 room = kit::property_label_room(std::max(0.0f, kit::available_width()), kit.tokens());
-            kit::property_grid grid(GRID_KEY, {.pinColumn = false, .labelWidth = std::min(label_slot(kit), room)});
+            // The divider between labels and values drags (#327).
+            const kit::property_grid_props props = {
+              .pinColumn = false,
+              .labelWidth = std::min(label_slot(kit), room),
+              .resizable = true,
+            };
+            kit::property_grid grid(GRID_KEY, props);
             draw_values(context, grid);
         }
         // A field edited this frame shows on the whole editor from the next frame on.
@@ -1179,14 +1185,15 @@ namespace conjure::editor::ui {
             return;
         }
         // The colour roles and the chrome's members read as words, their file keys in their tooltips (3.16.12); a
-        // fill's group label sits after its chevron and gap.
+        // fill's group label sits after its chevron and gap. Each section has its own label slot (a drag of its
+        // divider changes its own), so each cuts its labels by its own.
         const kit::kit_context &kit = kit::require_kit();
-        const f32 slot = grid.label_width();
         const kit::token_set &tokens = kit.tokens();
-        const f32 groupSlot = slot - tokens.px(kit::metric::ICON_TINY) - tokens.px(kit::metric::GAP_ICON_TEXT);
+        const f32 chevron = tokens.px(kit::metric::ICON_TINY) + tokens.px(kit::metric::GAP_ICON_TEXT);
         {
             // A read-only entry's sections still open and close; their fields are disabled.
             kit::property_section section(grid, COLOURS_SECTION, {.title = "Colours"});
+            const f32 slot = section.label_width();
             if (section.open()) {
                 const kit::disabled_scope off(readOnly);
                 for (const theme_colour_role &role : theme_colour_roles()) {
@@ -1208,6 +1215,8 @@ namespace conjure::editor::ui {
         }
         {
             kit::property_section section(grid, CHROME_SECTION, {.title = "Chrome"});
+            const f32 slot = section.label_width();
+            const f32 groupSlot = slot - chevron;
             if (section.open()) {
                 const kit::disabled_scope off(readOnly);
                 const std::array<std::pair<std::string_view, theme_fill *>, 4> fills = {

@@ -35,11 +35,6 @@ namespace conjure::editor::kit {
             return (marks & flag) == flag;
         }
 
-        /// <summary>
-        /// ImGui's DRAG_MOUSE_THRESHOLD_FACTOR: a drag starts at half the mouse drag threshold (imgui_widgets.cpp).
-        /// </summary>
-        constexpr f32 DRAG_THRESHOLD_FACTOR = 0.5f;
-
         /*-------------------------------------------------------------------*/
         // The frame every field paints
 
@@ -801,7 +796,7 @@ namespace conjure::editor::kit {
                 const bool doubleClicked = clicked && context.IO.MouseClickedCount[ImGuiMouseButton_Left] == 2;
                 const bool navigated = context.NavActivateId == id;
                 const bool preferInput = navigated && (context.NavActivateFlags & ImGuiActivateFlags_PreferInput) != 0;
-                const f32 threshold = context.IO.MouseDragThreshold * DRAG_THRESHOLD_FACTOR;
+                const f32 threshold = context.IO.MouseDragThreshold * detail::DRAG_THRESHOLD_FACTOR;
                 const bool releasedInPlace = context.ActiveId == id && hovered && context.IO.MouseReleased[0] &&
                   !ImGui::IsMouseDragPastThreshold(ImGuiMouseButton_Left, threshold) && !session.dragging(id);
                 const bool byMouse = (clicked && context.IO.KeyCtrl) || doubleClicked || releasedInPlace;

@@ -7,6 +7,7 @@
 
 #include "kit/support/kit_test_support.h"
 #include "ui/draw_test_support.h"
+#include "ui/panel_test_support.h"
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/reflect/reflect.h"
@@ -34,12 +35,14 @@
 #include <imgui_internal.h>
 
 #include <array>
+#include <functional>
 #include <initializer_list>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 // persist_panel.h: the pins of the play session in a kit table, their unpins and Unpin all, the rows that select their
 // entity and go to their pin (editor UX round 2, item 16: the job of the toolbar's Persist pill, item 5), and the
@@ -70,15 +73,21 @@ using namespace conjure::editor::ui;
 
 namespace {
     /// <summary>
-    /// One kit frame of the panel in a window pinned at the origin, 946 x 400 (the bottom dock's left half).
+    /// One kit frame of the panel in a window pinned at the origin, 'width' x 400 (by default 946, the bottom dock's
+    /// left half).
     /// </summary>
-    void draw_panel(editor_test::headless_editor &editor, persist_panel &panel, imgui_frame_scope &scope) {
+    void draw_panel(
+      editor_test::headless_editor &editor,
+      persist_panel &panel,
+      imgui_frame_scope &scope,
+      f32 width = 946.0f
+    ) {
         panel.update(editor.context());
         scope.begin_frame();
         {
             const editor_test::kit_frame kitFrame(editor.context());
             ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
-            ImGui::SetNextWindowSize(ImVec2(946.0f, 400.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(width, 400.0f), ImGuiCond_Always);
             panel.draw(editor.context());
         }
         scope.end_frame();
@@ -488,6 +497,301 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         // Reading the values is not an edit.
         CHECK(editor.context().revision() == revision);
         (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("persist_panel - Entity, Value and Changed by drag by grips ruled at rest, the widths kept on reopen") {
+        // #327, the owner's failed Inspector check (form 17c): the pins' table resizes as the Assets table does, and
+        // a grip shows at rest.
+        editor_test::headless_editor editor = {};
+        const std::string thing = editor.create_entity("Thing");
+        (void) editor.ok("play.start");
+        pin(editor, args({{"entity", thing}, {"path", "transform.position"}}));
+        persist_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        const kit::token_set &tokens = uiKit.kit().tokens();
+        const std::function<void()> frame = [&] {
+            draw_panel(editor, panel, scope);
+        };
+        frame();
+        frame();
+        // The header's cells and its grips (TABLE_HEADER items keyed "resize").
+        const auto header = [](bool grips) {
+            std::vector<kit::record_item> found = {};
+            for (const kit::record_item &item : items_of(kit::widget_kind::TABLE_HEADER)) {
+                if ((record().key_of(item) == "resize") == grips) {
+                    found.push_back(item);
+                }
+            }
+            return found;
+        };
+        std::vector<kit::record_item> cells = header(false);
+        std::vector<kit::record_item> grips = header(true);
+        REQUIRE(cells.size() == 5);
+        REQUIRE(grips.size() == 3);
+        CHECK(cells[0].bounds.width() == doctest::Approx(150.0f));
+        CHECK(cells[3].bounds.width() == doctest::Approx(150.0f));
+        // After Entity and Value; before Changed by, which follows the FILL column, so its moving edge is its leading
+        // one (#327: the boundary dragged follows the pointer).
+        CHECK(grips[0].bounds.min.x == cells[0].bounds.max.x);
+        CHECK(grips[1].bounds.min.x == cells[1].bounds.max.x);
+        CHECK(grips[2].bounds.max.x == cells[3].bounds.min.x);
+        // At rest each grip's divider is one 1 px line2 line from the header's top down through the pins (the
+        // owner's round 4 look changed this test's header-only rule: "It must be one single line as it moves
+        // everything together"; his round 5 look changed its faint under the pointer back to line2: "Keep the line
+        // using the dark accent colour, I don't like the changing hovered or clicked.").
+        const auto runs = [&tokens](kit::colour_token token, const kit::rect &grip) {
+            return editor_test::drawn_runs("Persist/##panel_content", tokens.colour(token), grip.min.x, grip.max.x);
+        };
+        for (const kit::record_item &grip : grips) {
+            const std::vector<kit::rect> rule = runs(kit::colour_token::LINE2, grip.bounds);
+            REQUIRE(rule.size() == 1);
+            CHECK(rule.front().width() == 1.0f);
+            CHECK(rule.front().min.y == grip.bounds.min.y);
+            CHECK(rule.front().max.y > grip.bounds.max.y);
+        }
+        // Under the pointer: the resize arrows, and the line still line2.
+        const math::vec2 from = grips[0].bounds.centre();
+        scope.set_mouse(from, false);
+        frame();
+        frame();
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+        CHECK(runs(kit::colour_token::LINE2, grips[0].bounds).size() == 1);
+        CHECK(runs(kit::colour_token::FAINT, grips[0].bounds).empty());
+        // Entity dragged 40 px wider, then Changed by 20 px (its leading edge 20 px left); each grip stays under the
+        // pointer, and Changed by's trailing edge stays where it was.
+        editor_ui_test::drag_with_mouse(from, from + math::vec2(40.0f, 0.0f), frame);
+        CHECK(header(false)[0].bounds.width() == doctest::Approx(190.0f));
+        CHECK(header(true)[0].bounds.centre().x == doctest::Approx(from.x + 40.0f));
+        const math::vec2 changedBy = header(true)[2].bounds.centre();
+        const f32 changedByEnd = header(false)[3].bounds.max.x;
+        editor_ui_test::drag_with_mouse(changedBy, changedBy - math::vec2(20.0f, 0.0f), frame);
+        CHECK(header(false)[3].bounds.width() == doctest::Approx(170.0f));
+        CHECK(header(false)[3].bounds.max.x == doctest::Approx(changedByEnd));
+        CHECK(header(true)[2].bounds.centre().x == doctest::Approx(changedBy.x - 20.0f));
+        // Closed and opened again, the table keeps its widths.
+        panel.set_open(false);
+        frame();
+        panel.set_open(true);
+        frame();
+        frame();
+        cells = header(false);
+        CHECK(cells[0].bounds.width() == doctest::Approx(190.0f));
+        CHECK(cells[3].bounds.width() == doctest::Approx(170.0f));
+        // A double click on Entity's grip gives it its 150 back.
+        editor_ui_test::double_click(header(true)[0].bounds.centre(), frame);
+        CHECK(header(false)[0].bounds.width() == doctest::Approx(150.0f));
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("persist_panel - in a narrow panel a grip stops where Edit comes to its least, Unpin left in view") {
+        // #327, narrow panels: the pins' table needs about 556 px at 100 %, so at 620 its Edit column has some 40 px
+        // over its least. A drag widens a column by no more than that: Changed by's leading grip follows the pointer
+        // that far and stops, Entity's trailing grip too, and the Unpin column never leaves the view.
+        editor_test::headless_editor editor = {};
+        const std::string thing = editor.create_entity("Thing");
+        (void) editor.ok("play.start");
+        pin(editor, args({{"entity", thing}, {"path", "transform.position"}}));
+        persist_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        const std::function<void()> frame = [&] {
+            draw_panel(editor, panel, scope, 620.0f);
+        };
+        frame();
+        frame();
+        const auto header = [](bool grips) {
+            std::vector<kit::record_item> found = {};
+            for (const kit::record_item &item : items_of(kit::widget_kind::TABLE_HEADER)) {
+                if ((record().key_of(item) == "resize") == grips) {
+                    found.push_back(item);
+                }
+            }
+            return found;
+        };
+        const ImGuiWindow *content = editor_test::find_window_containing("Persist/##panel_content");
+        REQUIRE(content != nullptr);
+        const f32 right = content->InnerClipRect.Max.x;
+        std::vector<kit::record_item> cells = header(false);
+        REQUIRE(cells.size() == 5);
+        REQUIRE(header(true).size() == 3);
+        const kit::rect unpin = cells[4].bounds;
+        const kit::rect changedBy = cells[3].bounds;
+        const f32 room = cells[2].bounds.width() - kit::TABLE_MIN_COLUMN;
+        REQUIRE(room > 10.0f);
+        REQUIRE(room < 60.0f);
+        CHECK(unpin.max.x <= right);
+
+        // Changed by's leading grip dragged 80 px left: it follows the pointer by the room and stops; Edit keeps
+        // TABLE_MIN_COLUMN and Unpin stays where it was, in view.
+        const math::vec2 from = header(true)[2].bounds.centre();
+        editor_ui_test::drag_with_mouse(from, from - math::vec2(80.0f, 0.0f), frame);
+        cells = header(false);
+        CHECK(cells[3].bounds.width() == doctest::Approx(150.0f + room));
+        CHECK(cells[3].bounds.max.x == doctest::Approx(changedBy.max.x));
+        CHECK(cells[2].bounds.width() == doctest::Approx(kit::TABLE_MIN_COLUMN));
+        CHECK(cells[4].bounds == unpin);
+        CHECK(header(true)[2].bounds.centre().x == doctest::Approx(from.x - room));
+        // Dragged right 30 px, it follows: Changed by narrows and Edit takes the 30.
+        const math::vec2 stopped = header(true)[2].bounds.centre();
+        editor_ui_test::drag_with_mouse(stopped, stopped + math::vec2(30.0f, 0.0f), frame);
+        cells = header(false);
+        CHECK(cells[3].bounds.width() == doctest::Approx(120.0f + room));
+        CHECK(cells[2].bounds.width() == doctest::Approx(kit::TABLE_MIN_COLUMN + 30.0f));
+        CHECK(header(true)[2].bounds.centre().x == doctest::Approx(stopped.x + 30.0f));
+        // Entity's trailing grip dragged 200 px right, past the panel's edge: it takes Edit's 30 over its least and
+        // stops, its grip and Unpin in view, so the grip can be dragged back.
+        const math::vec2 entity = header(true)[0].bounds.centre();
+        editor_ui_test::drag_with_mouse(entity, entity + math::vec2(200.0f, 0.0f), frame);
+        cells = header(false);
+        CHECK(cells[0].bounds.width() == doctest::Approx(180.0f));
+        CHECK(cells[2].bounds.width() == doctest::Approx(kit::TABLE_MIN_COLUMN));
+        CHECK(cells[4].bounds == unpin);
+        const math::vec2 moved = header(true)[0].bounds.centre();
+        CHECK(moved.x == doctest::Approx(entity.x + 30.0f));
+        editor_ui_test::drag_with_mouse(moved, moved - math::vec2(50.0f, 0.0f), frame);
+        CHECK(header(false)[0].bounds.width() == doctest::Approx(130.0f));
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("persist_panel - narrowed after a drag, Edit keeps its least and every grip and Unpin stay in view") {
+        // #327, review S3: Entity widened to its most in a wide panel, then the panel narrowed (the dock made
+        // smaller). Edit keeps TABLE_MIN_COLUMN, Unpin and the grips stay in view, also after reopening, where Entity's
+        // grip drags again; the width dragged to comes back as the panel widens.
+        editor_test::headless_editor editor = {};
+        const std::string thing = editor.create_entity("Thing");
+        (void) editor.ok("play.start");
+        pin(editor, args({{"entity", thing}, {"path", "transform.position"}}));
+        persist_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        f32 width = 800.0f;
+        const std::function<void()> frame = [&] {
+            draw_panel(editor, panel, scope, width);
+        };
+        frame();
+        frame();
+        const auto header = [](bool grips) {
+            std::vector<kit::record_item> found = {};
+            for (const kit::record_item &item : items_of(kit::widget_kind::TABLE_HEADER)) {
+                if ((record().key_of(item) == "resize") == grips) {
+                    found.push_back(item);
+                }
+            }
+            return found;
+        };
+        REQUIRE(header(false).size() == 5);
+        const f32 room = header(false)[2].bounds.width() - kit::TABLE_MIN_COLUMN;
+        REQUIRE(room > 200.0f);
+        const math::vec2 from = header(true)[0].bounds.centre();
+        editor_ui_test::drag_with_mouse(from, from + math::vec2(room + 80.0f, 0.0f), frame);
+        REQUIRE(header(false)[0].bounds.width() == doctest::Approx(150.0f + room));
+
+        // At 620 the table has 180 px less: Entity gives it back, Edit keeps its least, Unpin and the grips in view.
+        const auto narrowed = [&] {
+            const ImGuiWindow *content = editor_test::find_window_containing("Persist/##panel_content");
+            REQUIRE(content != nullptr);
+            const f32 right = content->InnerClipRect.Max.x;
+            const std::vector<kit::record_item> cells = header(false);
+            REQUIRE(cells.size() == 5);
+            CHECK(cells[2].bounds.width() == doctest::Approx(kit::TABLE_MIN_COLUMN));
+            CHECK(cells[0].bounds.width() == doctest::Approx(150.0f + room - 180.0f));
+            CHECK(cells[4].bounds.max.x <= right);
+            const std::vector<kit::record_item> grips = header(true);
+            REQUIRE(grips.size() == 3);
+            for (const kit::record_item &grip : grips) {
+                CHECK(grip.bounds.max.x <= right);
+            }
+        };
+        width = 620.0f;
+        frame();
+        frame();
+        narrowed();
+        // Closed and opened again, the same.
+        panel.set_open(false);
+        frame();
+        panel.set_open(true);
+        frame();
+        frame();
+        narrowed();
+        // Widened again, the width dragged to is back.
+        width = 800.0f;
+        frame();
+        frame();
+        CHECK(header(false)[0].bounds.width() == doctest::Approx(150.0f + room));
+        // Narrowed again, Entity's grip drags 30 px left from where it is shown and follows the pointer.
+        width = 620.0f;
+        frame();
+        frame();
+        narrowed();
+        const math::vec2 shown = header(true)[0].bounds.centre();
+        editor_ui_test::drag_with_mouse(shown, shown - math::vec2(30.0f, 0.0f), frame);
+        CHECK(header(false)[0].bounds.width() == doctest::Approx(120.0f + room - 180.0f));
+        CHECK(header(false)[2].bounds.width() == doctest::Approx(kit::TABLE_MIN_COLUMN + 30.0f));
+        CHECK(header(true)[0].bounds.centre().x == doctest::Approx(shown.x - 30.0f));
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("persist_panel - the skipped pins' Entity and Value drag by grips ruled at rest, as the pins' table") {
+        // #327: every table with columns resizes; the last stop's skipped table sits under the pins' table.
+        editor_test::headless_editor editor = {};
+        const std::string lost = editor.create_entity("Lost");
+        (void) editor.ok("play.start");
+        pin(editor, args({{"entity", lost}, {"path", "transform.position"}}));
+        (void) editor.ok("entity.destroy", args({{"entity", lost}}));
+        (void) editor.ok("play.stop");
+        persist_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        const kit::token_set &tokens = uiKit.kit().tokens();
+        const std::function<void()> frame = [&] {
+            draw_panel(editor, panel, scope);
+        };
+        frame();
+        frame();
+        REQUIRE(panel.skips_drawn() == 1);
+        const auto header = [](bool grips) {
+            std::vector<kit::record_item> found = {};
+            for (const kit::record_item &item : items_of(kit::widget_kind::TABLE_HEADER)) {
+                if ((record().key_of(item) == "resize") == grips) {
+                    found.push_back(item);
+                }
+            }
+            return found;
+        };
+        std::vector<kit::record_item> cells = header(false);
+        const std::vector<kit::record_item> grips = header(true);
+        REQUIRE(cells.size() == 3);
+        REQUIRE(grips.size() == 2);
+        CHECK(grips[0].bounds.min.x == cells[0].bounds.max.x);
+        CHECK(grips[1].bounds.min.x == cells[1].bounds.max.x);
+        // One line per divider from the header's top down through the rows (the owner's round 4 look changed this
+        // test's header-only rule: "It must be one single line as it moves everything together").
+        for (const kit::record_item &grip : grips) {
+            const std::vector<kit::rect> rule = editor_test::drawn_runs(
+              "Persist/##panel_content",
+              tokens.colour(kit::colour_token::LINE2),
+              grip.bounds.min.x,
+              grip.bounds.max.x
+            );
+            REQUIRE(rule.size() == 1);
+            CHECK(rule.front().width() == 1.0f);
+            CHECK(rule.front().min.y == grip.bounds.min.y);
+            CHECK(rule.front().max.y > grip.bounds.max.y);
+        }
+        // Value dragged 30 px wider: the grip follows the pointer; closed and opened again, the width is kept.
+        const math::vec2 from = grips[1].bounds.centre();
+        editor_ui_test::drag_with_mouse(from, from + math::vec2(30.0f, 0.0f), frame);
+        CHECK(header(false)[1].bounds.width() == doctest::Approx(200.0f));
+        CHECK(header(true)[1].bounds.centre().x == doctest::Approx(from.x + 30.0f));
+        panel.set_open(false);
+        frame();
+        panel.set_open(true);
+        frame();
+        frame();
+        cells = header(false);
+        CHECK(cells[0].bounds.width() == doctest::Approx(150.0f));
+        CHECK(cells[1].bounds.width() == doctest::Approx(200.0f));
     }
 
     TEST_CASE("persist_panel - a value pin's edit reads its value before play, an arrow, then its value now") {

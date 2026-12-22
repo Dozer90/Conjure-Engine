@@ -5,6 +5,7 @@
 
 #include "kit/support/kit_test_support.h"
 #include "kit/text/bundled_font_support.h"
+#include "ui/draw_test_support.h"
 
 #include "editor/kit/typography.h"
 #include "editor/kit/view_frame.h"
@@ -2459,15 +2460,17 @@ TEST_SUITE("editor/kit/containers") {
               arrange_property_row(row, frame.kit().tokens()));
     }
 
-    TEST_CASE("property_grid - dragging the divider resizes every row, survives reopening and resets on double click") {
+    TEST_CASE("property_section - the divider shows at rest in line2, stays line2 hovered and dragged, kept, resets") {
         kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
         std::string_view panel = "inspector";
         f32 width = INSPECTOR;
         property_row_slots first = {};
         property_row_slots last = {};
+        rect header = {};
         const std::function<void()> body = [&] {
             property_grid grid(panel, {.width = width, .resizable = true});
             property_section section(grid, "transform", {.title = "Transform"});
+            header = section.header();
             {
                 const property_row row(section, "position", {.label = "Position"});
                 first = row.slots();
@@ -2476,29 +2479,62 @@ TEST_SUITE("editor/kit/containers") {
             REQUIRE(group.open());
             const property_row row(section, "scale", {.label = "Scale", .lines = 2});
             last = row.slots();
-            CHECK(first.label.width() == grid.label_width());
+            CHECK(first.label.width() == section.label_width());
             CHECK(first.values.min.x == last.values.min.x);
         };
         const auto draw = [&](const math::vec2 &at, bool held) {
             frame.set_mouse(at, held);
             return frame.frame(body);
         };
-        // Hover on a nested row's second line lights the first row too.
+        // The owner's ruling on form 17c: the divider shows at rest in quiet line2, so it can be found. His round 5
+        // look changed this test's line, which ran from the first row to the last, faint hovered and accent dragged:
+        // "Keep the line using the dark accent colour, I don't like the changing hovered or clicked. I think width
+        // should be per component, a single line running from the header bar to the bottom of it's panel". So one
+        // 1 px line2 line from just below the header to the section's bottom (the last row's, then the 10 px
+        // padding), line2 at rest, under the pointer and while dragged.
         const ImGuiWindow *rest = frame.frame(body);
         const rect gap{
           math::vec2(first.label.max.x, first.label.min.y),
           math::vec2(first.values.min.x, first.label.max.y),
         };
         const theme_colour line = colour_of(frame, colour_token::LINE2);
+        const theme_colour faint = colour_of(frame, colour_token::FAINT);
+        const theme_colour accent = colour_of(frame, colour_token::ACCENT);
+        const auto runs = [&gap](const ImGuiWindow *window, const theme_colour &colour) {
+            return editor_test::drawn_runs(kit_test::window_draw_list(window), colour, gap.min.x, gap.max.x);
+        };
+        const f32 bottom = last.values.max.y + 10.0f;
         CHECK(first.label.width() == 78.0f);
-        CHECK(vertices_in(kit_test::window_draw_list(rest), line, gap) == 0);
+        const std::vector<rect> restRuns = runs(rest, line);
+        REQUIRE(restRuns.size() == 1);
+        CHECK(restRuns.front().width() == 1.0f);
+        CHECK(restRuns.front().min.y == header.max.y);
+        CHECK(restRuns.front().max.y == bottom);
+        CHECK(runs(rest, accent).empty());
+        CHECK(runs(rest, faint).empty());
         const math::vec2 from(gap.centre().x, last.values.max.y - 5.0f);
         const ImGuiWindow *hover = draw(from, false);
         CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
-        CHECK(bounds_in(kit_test::window_draw_list(hover), line, gap).width() == 1.0f);
+        const std::vector<rect> hoverRuns = runs(hover, line);
+        REQUIRE(hoverRuns.size() == 1);
+        CHECK(hoverRuns.front().width() == 1.0f);
+        CHECK(hoverRuns.front().min.y == header.max.y);
+        CHECK(hoverRuns.front().max.y == bottom);
+        CHECK(runs(hover, faint).empty());
+        CHECK(runs(hover, accent).empty());
         (void) draw(from, true);
-        (void) draw(from - math::vec2(70.0f, 0.0f), true);
+        const ImGuiWindow *held = draw(from - math::vec2(70.0f, 0.0f), true);
         CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+        const rect heldGap{
+          math::vec2(first.label.max.x, first.label.min.y),
+          math::vec2(first.values.min.x, first.label.max.y),
+        };
+        const std::vector<rect> heldRuns =
+          editor_test::drawn_runs(kit_test::window_draw_list(held), line, heldGap.min.x, heldGap.max.x);
+        REQUIRE(heldRuns.size() == 1);
+        CHECK(heldRuns.front().width() == 1.0f);
+        CHECK(heldRuns.front().min.y == header.max.y);
+        CHECK(editor_test::drawn_runs(kit_test::window_draw_list(held), accent, heldGap.min.x, heldGap.max.x).empty());
         CHECK(first.label.width() == 48.0f);
         (void) draw(from + math::vec2(150.0f, 0.0f), true);
         CHECK(first.values.width() == 165.0f);
@@ -4702,5 +4738,919 @@ TEST_SUITE("editor/kit/containers") {
         CHECK(click_fresh("fresh_first", below + 11.0f) == 1);
         CHECK(click_fresh("fresh_third", below + 22.0f * 2.0f + 5.0f * 2.0f + 11.0f) == 0);
         frame.kit().set_metrics(nullptr);
+    }
+}
+
+// C1 round 5, the owner's divider look (#327). His words on the round 4 pictures: "Keep the line using the dark accent
+// colour, I don't like the changing hovered or clicked. I think width should be per component, a single line running
+// from the header bar to the bottom of it's panel, so you can then resize individual components rather than the whole
+// inspector. It must not cross headings like the mock-up shows." So in a resizable grid each open section (a component)
+// has its own label width and its own line: line2 at rest, under the pointer and while dragged, from just below its
+// header to its bottom, never in a header; a drag from any part of it moves that section's rows only. A full-width
+// note's box covers the line. Round 4's one line through every section, faint hovered and accent dragged, is gone.
+
+namespace {
+    constexpr std::array<f32, 2> DIVIDER_SCALES = {1.0f, 1.5f};
+
+    /// <summary>
+    /// A section as the last frame laid it out: its header, its bottom (the next section's line above, or its last
+    /// line and the bottom padding), its first row's slots, its label width and every row's values' left edge.
+    /// </summary>
+    struct divider_span {
+        rect header = {};
+        f32 bottom = 0.0f;
+        property_row_slots slots = {};
+        f32 labelWidth = 0.0f;
+        std::vector<f32> valuesLeft = {};
+    };
+
+    /// <summary>
+    /// The pixels of the line between sections at the kit's scale.
+    /// </summary>
+    [[nodiscard]] f32 rule_px() {
+        return require_kit().tokens().px(metric::LINE_WIDTH);
+    }
+
+    /// <summary>
+    /// A section's bottom padding (10 at 100 %) at the kit's scale.
+    /// </summary>
+    [[nodiscard]] f32 bottom_padding_px() {
+        return std::round(10.0f * require_kit().tokens().scale);
+    }
+
+    /// <summary>
+    /// The x of a section's divider line: the middle of its first row's label gap, whole pixels.
+    /// </summary>
+    [[nodiscard]] f32 line_x(const property_row_slots &slots) {
+        return std::floor((slots.label.max.x + slots.values.min.x) * 0.5f);
+    }
+
+    /// <summary>
+    /// An Inspector-like grid of three sections: Transform (a row, an open group and a two-line row), a collapsed
+    /// section, and Mover (a pinnable row with a number field, then a last row), with what the last frame laid out.
+    /// </summary>
+    struct divider_grid {
+        f32 width = INSPECTOR;
+        f64 speed = 4.0;
+        u32 pins = 0;
+        bool closedOpen = false;
+        f32 labelWidth = 0.0f;                  // the grid's default
+        rect first = {};
+        rect scaleRow = {};
+        rect speedRow = {};
+        rect last = {};
+        rect closedHeader = {};
+        property_row_slots speedSlots = {};
+        property_row_slots lastSlots = {};
+        divider_span transform = {};
+        divider_span mover = {};
+        std::vector<rect> labels = {};          // every row's label slot
+
+        void draw() {
+            transform.valuesLeft.clear();
+            mover.valuesLeft.clear();
+            labels.clear();
+            property_grid grid("inspector", {.width = width, .resizable = true});
+            labelWidth = grid.label_width();
+            const auto note = [this](divider_span &span, const property_row &row) {
+                span.valuesLeft.push_back(row.values().min.x);
+                labels.push_back(row.slots().label);
+                pins += row.pin_pressed() ? 1u : 0u;
+            };
+            {
+                property_section section(grid, "transform", {.title = "Transform"});
+                transform.header = section.header();
+                transform.labelWidth = section.label_width();
+                {
+                    const property_row row(section, "position", {.label = "Position"});
+                    first = row.bounds();
+                    transform.slots = row.slots();
+                    note(transform, row);
+                }
+                const property_group group(section, "extra", {.label = "Extra", .defaultOpen = true});
+                const property_row row(section, "scale", {.label = "Scale", .lines = 2});
+                scaleRow = row.bounds();
+                note(transform, row);
+            }
+            {
+                const property_section closed(grid, "closed", {.title = "Closed", .defaultOpen = false});
+                closedHeader = closed.header();
+                closedOpen = closed.open();
+            }
+            transform.bottom = closedHeader.min.y - rule_px();
+            property_section section(grid, "mover", {.title = "Mover"});
+            mover.header = section.header();
+            mover.labelWidth = section.label_width();
+            {
+                const property_row row(section, "speed", {.label = "Speed", .marks = {.pinnable = true}});
+                speedRow = row.bounds();
+                speedSlots = row.slots();
+                mover.slots = row.slots();
+                note(mover, row);
+                (void) number_field("value", speed);
+            }
+            const property_row row(section, "last", {.label = "Last"});
+            last = row.bounds();
+            lastSlots = row.slots();
+            note(mover, row);
+            mover.bottom = last.max.y + bottom_padding_px();
+        }
+    };
+
+    /// <summary>
+    /// The runs of 'token' a frame drew down the label gap of 'slots' that reach into (top, bottom).
+    /// </summary>
+    [[nodiscard]] std::vector<rect> gap_runs(
+      kit_test::kit_test_frame &frame,
+      const ImGuiWindow *window,
+      colour_token token,
+      const property_row_slots &slots,
+      f32 top = -FLT_MAX,
+      f32 bottom = FLT_MAX
+    ) {
+        std::vector<rect> runs = editor_test::drawn_runs(
+          kit_test::window_draw_list(window),
+          colour_of(frame, token),
+          slots.label.max.x,
+          slots.values.min.x
+        );
+        std::erase_if(runs, [top, bottom](const rect &run) {
+            return !(run.max.y > top && run.min.y < bottom);
+        });
+        return runs;
+    }
+
+    /// <summary>
+    /// How many runs of line2, faint or accent a frame drew down the label gap of 'slots' into 'area' (a run that
+    /// ends where the area starts is not in it).
+    /// </summary>
+    [[nodiscard]] usize lines_in(
+      kit_test::kit_test_frame &frame,
+      const ImGuiWindow *window,
+      const property_row_slots &slots,
+      const rect &area
+    ) {
+        usize count = 0;
+        for (const colour_token token : {colour_token::LINE2, colour_token::FAINT, colour_token::ACCENT}) {
+            count += gap_runs(frame, window, token, slots, area.min.y, area.max.y).size();
+        }
+        return count;
+    }
+
+    /// <summary>
+    /// Checks that a frame drew 'span' one line2 line from just below its header to its bottom, LINE_WIDTH wide, down
+    /// the middle of its label gap, and nothing in faint or accent there.
+    /// </summary>
+    void check_section_line(kit_test::kit_test_frame &frame, const ImGuiWindow *window, const divider_span &span) {
+        const std::vector<rect> runs =
+          gap_runs(frame, window, colour_token::LINE2, span.slots, span.header.min.y, span.bottom + 0.5f);
+        REQUIRE(runs.size() == 1);
+        const rect &run = runs.front();
+        CHECK(run.min.y == span.header.max.y);
+        CHECK(run.max.y == span.bottom);
+        CHECK(run.width() == rule_px());
+        CHECK(run.min.x == line_x(span.slots));
+        CHECK(gap_runs(frame, window, colour_token::FAINT, span.slots).empty());
+        CHECK(gap_runs(frame, window, colour_token::ACCENT, span.slots).empty());
+    }
+
+    /// <summary>
+    /// The pointer over 'from' for two frames, held there for a frame, moved by 'by' held for two, then let go there
+    /// for two: a drag.
+    /// </summary>
+    void drag_by(
+      kit_test::kit_test_frame &frame,
+      const math::vec2 &from,
+      const math::vec2 &by,
+      const std::function<void()> &body
+    ) {
+        frame.set_mouse(from, false);
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        frame.set_mouse(from, true);
+        (void) frame.frame(body);
+        frame.set_mouse(from + by, true);
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        frame.set_mouse(from + by, false);
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+    }
+
+    /// <summary>
+    /// A section's strip under the pointer, or nullptr when none was submitted.
+    /// </summary>
+    [[nodiscard]] const record_item *grip_strip(kit_test::kit_test_frame &frame) {
+        return frame.kit().record().find("#label_grip");
+    }
+}
+
+TEST_SUITE("editor/kit/containers") {
+    TEST_CASE("property_section - each open section has one line from below its header to its bottom, none in a "
+      "header or a collapsed section") {
+        for (const f32 scale : DIVIDER_SCALES) {
+            CAPTURE(scale);
+            kit_test::kit_test_frame frame(math::vec2(INSPECTOR * scale, 600.0f));
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            divider_grid grid;
+            grid.width = INSPECTOR * scale;
+            const auto body = [&grid] {
+                grid.draw();
+            };
+            frame.set_mouse(math::vec2(1.0f, 590.0f), false);
+            (void) frame.frame(body);
+            const ImGuiWindow *rest = frame.frame(body);
+            REQUIRE_FALSE(grid.closedOpen);
+            // At rest every section has the grid's default, so both lines lie at one x: exactly two line2 runs down
+            // that gap, Transform's and Mover's, and none in a header or the collapsed section.
+            CHECK(grid.transform.labelWidth == grid.labelWidth);
+            CHECK(grid.mover.labelWidth == grid.labelWidth);
+            CHECK(gap_runs(frame, rest, colour_token::LINE2, grid.transform.slots).size() == 2);
+            check_section_line(frame, rest, grid.transform);
+            check_section_line(frame, rest, grid.mover);
+            CHECK(grid.transform.bottom == grid.scaleRow.max.y + bottom_padding_px());
+            for (const rect &header : {grid.transform.header, grid.closedHeader, grid.mover.header}) {
+                CHECK(lines_in(frame, rest, grid.transform.slots, header) == 0);
+            }
+            // The line runs in every row's gap, never into a label or the values.
+            const f32 lineLeft = line_x(grid.transform.slots);
+            const f32 lineRight = lineLeft + rule_px();
+            for (const property_row_slots &slots : {grid.transform.slots, grid.speedSlots, grid.lastSlots}) {
+                CHECK(lineLeft >= slots.label.max.x);
+                CHECK(lineRight <= slots.values.min.x);
+            }
+            for (const rect &label : grid.labels) {
+                CHECK(label.max.x <= lineLeft);
+            }
+            for (const divider_span *span : {&grid.transform, &grid.mover}) {
+                for (const f32 left : span->valuesLeft) {
+                    CHECK(left >= lineRight);
+                }
+            }
+        }
+    }
+
+    TEST_CASE("property_section - the pointer anywhere along a section's line shows the resize pointer, the line stays "
+      "line2") {
+        for (const f32 scale : DIVIDER_SCALES) {
+            CAPTURE(scale);
+            kit_test::kit_test_frame frame(math::vec2(INSPECTOR * scale, 600.0f));
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            divider_grid grid;
+            grid.width = INSPECTOR * scale;
+            const auto body = [&grid] {
+                grid.draw();
+            };
+            frame.set_mouse(math::vec2(1.0f, 590.0f), false);
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            const f32 x = (grid.transform.slots.label.max.x + grid.transform.slots.values.min.x) * 0.5f;
+            struct place {
+                std::string_view name;
+                const divider_span *span;
+                f32 y;
+            };
+            const f32 transformTop = (grid.transform.header.max.y + grid.first.min.y) * 0.5f;
+            const f32 moverTop = (grid.mover.header.max.y + grid.speedRow.min.y) * 0.5f;
+            const std::array<place, 6> places = {
+                place{"first row", &grid.transform, grid.first.centre().y},
+                place{"Transform's top padding", &grid.transform, transformTop},
+                place{"Mover's top padding", &grid.mover, moverTop},
+                place{"gap between rows", &grid.mover, (grid.speedRow.max.y + grid.last.min.y) * 0.5f},
+                place{"last row", &grid.mover, grid.last.centre().y},
+                place{"Mover's bottom padding", &grid.mover, (grid.last.max.y + grid.mover.bottom) * 0.5f},
+            };
+            for (const place &at : places) {
+                CAPTURE(at.name);
+                frame.set_mouse(math::vec2(x, at.y), false);
+                (void) frame.frame(body);
+                const ImGuiWindow *hover = frame.frame(body);
+                CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+                check_section_line(frame, hover, grid.transform);
+                check_section_line(frame, hover, grid.mover);
+                // The strip under the pointer is that section's line, from below its header to its bottom: hovered,
+                // its line recorded line2.
+                const record_item *strip = grip_strip(frame);
+                REQUIRE(strip != nullptr);
+                CHECK(strip->has(item_state_flags::HOVERED));
+                CHECK(strip->line == colour_token::LINE2);
+                CHECK(strip->bounds == rect{
+                  math::vec2(at.span->slots.label.max.x, at.span->header.max.y),
+                  math::vec2(at.span->slots.values.min.x, at.span->bottom),
+                });
+            }
+            // On a header, open or collapsed, the gap's x is the header's: no resize pointer and no strip.
+            for (const rect &header : {grid.transform.header, grid.closedHeader, grid.mover.header}) {
+                CAPTURE(header.min.y);
+                frame.set_mouse(math::vec2(x, header.centre().y), false);
+                (void) frame.frame(body);
+                (void) frame.frame(body);
+                CHECK(ImGui::GetMouseCursor() != ImGuiMouseCursor_ResizeEW);
+                CHECK(grip_strip(frame) == nullptr);
+            }
+        }
+    }
+
+    TEST_CASE("property_section - a drag from any part of a section's line moves that section's rows only, line2 while "
+      "dragged") {
+        for (const f32 scale : DIVIDER_SCALES) {
+            CAPTURE(scale);
+            kit_test::kit_test_frame frame(math::vec2(INSPECTOR * scale, 600.0f));
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            divider_grid grid;
+            grid.width = INSPECTOR * scale;
+            const std::function<void()> body = [&grid] {
+                grid.draw();
+            };
+            frame.set_mouse(math::vec2(1.0f, 590.0f), false);
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            const f32 base = grid.labelWidth;
+            REQUIRE(base == frame.kit().tokens().px(metric::LABEL_WIDTH));
+            const f32 transformValues = grid.transform.valuesLeft.front();
+            const f32 moverValues = grid.mover.valuesLeft.front();
+            const f32 x = (grid.transform.slots.label.max.x + grid.transform.slots.values.min.x) * 0.5f;
+            const f32 by = 30.0f;
+            const f32 moverTop = (grid.mover.header.max.y + grid.speedRow.min.y) * 0.5f;
+            const std::array<std::pair<std::string_view, f32>, 3> places = {
+                std::pair{std::string_view("Mover's top padding"), moverTop},
+                std::pair{std::string_view("speed row"), grid.speedRow.centre().y},
+                std::pair{std::string_view("last row"), grid.last.centre().y},
+            };
+            for (const auto &[name, y] : places) {
+                CAPTURE(name);
+                const math::vec2 from(x, y);
+                frame.set_mouse(from, false);
+                (void) frame.frame(body);
+                (void) frame.frame(body);
+                frame.set_mouse(from, true);
+                (void) frame.frame(body);
+                frame.set_mouse(from + math::vec2(by, 0.0f), true);
+                (void) frame.frame(body);
+                const ImGuiWindow *held = frame.frame(body);
+                // Mover's rows take the new width; Transform's keep theirs.
+                CHECK(grid.mover.labelWidth == base + by);
+                CHECK(grid.transform.labelWidth == base);
+                for (const f32 left : grid.mover.valuesLeft) {
+                    CHECK(left == moverValues + by);
+                }
+                for (const f32 left : grid.transform.valuesLeft) {
+                    CHECK(left == transformValues);
+                }
+                // Held, the strip and both lines stay line2, each line in its own section's gap.
+                const record_item *strip = grip_strip(frame);
+                REQUIRE(strip != nullptr);
+                CHECK(strip->has(item_state_flags::HELD));
+                CHECK(strip->line == colour_token::LINE2);
+                CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+                check_section_line(frame, held, grid.mover);
+                check_section_line(frame, held, grid.transform);
+                frame.set_mouse(from + math::vec2(by, 0.0f), false);
+                (void) frame.frame(body);
+                (void) frame.frame(body);
+                CHECK(grid.mover.labelWidth == base + by);
+                // And back by the same drag, from the line where it is now.
+                drag_by(frame, from + math::vec2(by, 0.0f), math::vec2(-by, 0.0f), body);
+                CHECK(grid.mover.labelWidth == base);
+                CHECK(grid.transform.labelWidth == base);
+            }
+            // Then Transform's line, from its first row: Transform's rows move, Mover's keep theirs.
+            drag_by(frame, math::vec2(x, grid.first.centre().y), math::vec2(-20.0f, 0.0f), body);
+            CHECK(grid.transform.labelWidth == base - 20.0f);
+            CHECK(grid.mover.labelWidth == base);
+            for (const f32 left : grid.transform.valuesLeft) {
+                CHECK(left == transformValues - 20.0f);
+            }
+            for (const f32 left : grid.mover.valuesLeft) {
+                CHECK(left == moverValues);
+            }
+            // Round 4 dragged from a press on the collapsed header's part of its one line; no line enters a header
+            // now ("It must not cross headings"), so that press opens the section and drags nothing.
+            click(frame, math::vec2(x, grid.closedHeader.centre().y), body);
+            (void) frame.frame(body);
+            CHECK(grid.closedOpen);
+            CHECK(grid.transform.labelWidth == base - 20.0f);
+            CHECK(grid.mover.labelWidth == base);
+            CHECK(grid.pins == 0);
+        }
+    }
+
+    TEST_CASE("property_section - the strip is only the gap: a value field and an Alt+click pin keep theirs") {
+        for (const f32 scale : DIVIDER_SCALES) {
+            CAPTURE(scale);
+            kit_test::kit_test_frame frame(math::vec2(INSPECTOR * scale, 600.0f));
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            divider_grid grid;
+            grid.width = INSPECTOR * scale;
+            const auto body = [&grid] {
+                grid.draw();
+            };
+            frame.set_mouse(math::vec2(1.0f, 590.0f), false);
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            const f32 base = grid.mover.labelWidth;
+            const f32 y = grid.speedRow.centre().y;
+            // Just inside the values: the number field has the pointer; no strip is hovered.
+            frame.set_mouse(math::vec2(grid.speedSlots.values.min.x + 1.0f, y), false);
+            (void) frame.frame(body);
+            const ImGuiWindow *onField = frame.frame(body);
+            const std::vector<record_item> fields = [&frame] {
+                std::vector<record_item> found = {};
+                for (const record_item &item : frame.kit().record().items()) {
+                    if (item.kind == widget_kind::NUMBER_FIELD) {
+                        found.push_back(item);
+                    }
+                }
+                return found;
+            }();
+            REQUIRE(fields.size() == 1);
+            CHECK(fields.front().has(item_state_flags::HOVERED));
+            check_section_line(frame, onField, grid.transform);
+            check_section_line(frame, onField, grid.mover);
+            const auto strip_hovered = [&frame] {
+                const record_item *strip = grip_strip(frame);
+                return strip != nullptr && strip->has(item_state_flags::HOVERED);
+            };
+            CHECK_FALSE(strip_hovered());
+            // Just inside the label: no strip is hovered.
+            frame.set_mouse(math::vec2(grid.speedSlots.label.max.x - 1.0f, y), false);
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            CHECK_FALSE(strip_hovered());
+            // Alt + click in the speed row's gap pins the row, and drags nothing.
+            const math::vec2 gap((grid.speedSlots.label.max.x + grid.speedSlots.values.min.x) * 0.5f, y);
+            grid.pins = 0;
+            frame.set_mouse(gap, false);
+            kit_test::key(ImGuiMod_Alt, true);
+            kit_test::key(ImGuiKey_LeftAlt, true);
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            frame.set_mouse(gap, true);
+            (void) frame.frame(body);
+            frame.set_mouse(gap + math::vec2(20.0f, 0.0f), true);
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            const record_item *held = grip_strip(frame);
+            CHECK((held == nullptr || !held->has(item_state_flags::HELD)));
+            frame.set_mouse(gap + math::vec2(20.0f, 0.0f), false);
+            (void) frame.frame(body);
+            kit_test::key(ImGuiMod_Alt, false);
+            kit_test::key(ImGuiKey_LeftAlt, false);
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            CHECK(grid.pins == 1);
+            CHECK(grid.mover.labelWidth == base);
+        }
+    }
+
+    TEST_CASE("property_section - a wobble of 1 or 2 px on the divider moves nothing, 4 px drags (round 3 nit 1)") {
+        for (const f32 scale : DIVIDER_SCALES) {
+            CAPTURE(scale);
+            kit_test::kit_test_frame frame(math::vec2(INSPECTOR * scale, 600.0f));
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            divider_grid grid;
+            grid.width = INSPECTOR * scale;
+            const auto body = [&grid] {
+                grid.draw();
+            };
+            frame.set_mouse(math::vec2(1.0f, 590.0f), false);
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            const f32 base = grid.mover.labelWidth;
+            // ImGui's drag threshold, halved as the kit's drags take it: 3 px.
+            REQUIRE(ImGui::GetIO().MouseDragThreshold * 0.5f == 3.0f);
+            const f32 x = (grid.mover.slots.label.max.x + grid.mover.slots.values.min.x) * 0.5f;
+            const math::vec2 from(x, grid.last.centre().y);
+            for (const f32 wobble : {1.0f, 2.0f, -2.0f, 4.0f}) {
+                CAPTURE(wobble);
+                frame.set_mouse(from, false);
+                for (i32 index = 0; index < 20; ++index) {
+                    (void) frame.frame(body);
+                }
+                frame.set_mouse(from, true);
+                (void) frame.frame(body);
+                frame.set_mouse(from + math::vec2(wobble, 0.0f), true);
+                (void) frame.frame(body);
+                (void) frame.frame(body);
+                frame.set_mouse(from + math::vec2(wobble, 0.0f), false);
+                (void) frame.frame(body);
+                (void) frame.frame(body);
+                CHECK(grid.mover.labelWidth == (std::abs(wobble) < 3.0f ? base : base + wobble));
+                CHECK(grid.transform.labelWidth == grid.labelWidth);
+            }
+        }
+    }
+
+    TEST_CASE("property_section - narrowed after a drag, a press that slips 3 px up or down keeps the width dragged "
+      "to") {
+        // Management's check of the dividers commit: a drag starts on horizontal travel only, so a press on the line
+        // whose pointer slips down stores nothing, and the width dragged to (228) comes back as the panel widens.
+        for (const f32 scale : DIVIDER_SCALES) {
+            CAPTURE(scale);
+            kit_test::kit_test_frame frame(math::vec2(520.0f * scale, 600.0f));
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            divider_grid grid;
+            grid.width = 500.0f * scale;
+            const auto body = [&grid] {
+                grid.draw();
+            };
+            const auto on_line = [&grid] {
+                return math::vec2(
+                  (grid.mover.slots.label.max.x + grid.mover.slots.values.min.x) * 0.5f,
+                  grid.last.centre().y
+                );
+            };
+            frame.set_mouse(math::vec2(1.0f, 590.0f), false);
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            const f32 chosen = 228.0f * scale;
+            drag_by(frame, on_line(), math::vec2(chosen - grid.mover.labelWidth, 0.0f), body);
+            REQUIRE(grid.mover.labelWidth == doctest::Approx(chosen));
+            grid.width = 300.0f * scale;
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            const f32 narrowed = grid.mover.labelWidth;
+            REQUIRE(narrowed < chosen - 10.0f * scale);
+            for (const f32 slip : {3.0f, -3.0f}) {
+                CAPTURE(slip);
+                const math::vec2 from = on_line();
+                frame.set_mouse(from, false);
+                for (i32 index = 0; index < 20; ++index) {
+                    (void) frame.frame(body);
+                }
+                frame.set_mouse(from, true);
+                (void) frame.frame(body);
+                frame.set_mouse(from + math::vec2(0.0f, slip), true);
+                (void) frame.frame(body);
+                (void) frame.frame(body);
+                CHECK(grid.mover.labelWidth == narrowed);
+                frame.set_mouse(from + math::vec2(0.0f, slip), false);
+                (void) frame.frame(body);
+                (void) frame.frame(body);
+                CHECK(grid.mover.labelWidth == narrowed);
+            }
+            grid.width = 500.0f * scale;
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            CHECK(grid.mover.labelWidth == doctest::Approx(chosen));
+        }
+    }
+
+    TEST_CASE("property_section - scrolled between frames, the strip lies on its section's line piece and shows the "
+      "resize pointer") {
+        // Review round 5, S2: a section keeps its line's pieces as offsets from its header's bottom, so a strip made
+        // from the last frame's pieces lies on the line however far the panel's content scrolled since.
+        for (const f32 scale : DIVIDER_SCALES) {
+            CAPTURE(scale);
+            kit_test::kit_test_frame frame(math::vec2(INSPECTOR * scale, 600.0f));
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            divider_grid grid;
+            grid.width = INSPECTOR * scale;
+            f32 scrollTo = -1.0f;
+            const auto body = [&] {
+                // The panel's scrolling content, shorter than the grid.
+                if (scrollTo >= 0.0f) {
+                    ImGui::SetNextWindowScroll(ImVec2(0.0f, scrollTo));
+                    scrollTo = -1.0f;
+                }
+                ImGui::BeginChild("content", ImVec2(INSPECTOR * scale, 160.0f * scale));
+                grid.draw();
+                ImGui::EndChild();
+            };
+            frame.set_mouse(math::vec2(1.0f, 590.0f), false);
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            ImGuiWindow *content = nullptr;
+            for (ImGuiWindow *window : ImGui::GetCurrentContext()->Windows) {
+                if (std::string_view(window->Name).starts_with("Kit/content_")) {
+                    content = window;
+                }
+            }
+            REQUIRE(content != nullptr);
+            REQUIRE(content->ScrollMax.y > 60.0f * scale);
+            struct step {
+                std::string_view name;
+                f32 scroll;
+                const divider_span *span;
+                const rect *row;
+            };
+            const std::array<step, 3> steps = {
+                step{"Transform's two-line row, scrolled 40", 40.0f * scale, &grid.transform, &grid.scaleRow},
+                step{"Mover's last row, scrolled to the end", content->ScrollMax.y, &grid.mover, &grid.last},
+                step{"Transform's first row, scrolled back", 0.0f, &grid.transform, &grid.first},
+            };
+            for (const step &at : steps) {
+                CAPTURE(at.name);
+                // The pointer goes where the row will be once the scroll lands, in the same frame as the scroll.
+                const f32 shift = content->Scroll.y - at.scroll;
+                const math::vec2 point(
+                  (at.span->slots.label.max.x + at.span->slots.values.min.x) * 0.5f,
+                  at.row->centre().y + shift
+                );
+                scrollTo = at.scroll;
+                frame.set_mouse(point, false);
+                for (i32 index = 0; index < 2; ++index) {
+                    CAPTURE(index);
+                    (void) frame.frame(body);
+                    REQUIRE(content->Scroll.y == doctest::Approx(at.scroll));
+                    REQUIRE(at.row->contains(point));
+                    CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+                    const record_item *strip = grip_strip(frame);
+                    REQUIRE(strip != nullptr);
+                    CHECK(strip->has(item_state_flags::HOVERED));
+                    CHECK(strip->bounds == rect{
+                      math::vec2(at.span->slots.label.max.x, at.span->header.max.y),
+                      math::vec2(at.span->slots.values.min.x, at.span->bottom),
+                    });
+                    // The strip's top and bottom are those of the line drawn this frame, as far as the content
+                    // shows it (the runs are what its clip lets through).
+                    const f32 shownTop = std::max(strip->bounds.min.y, content->InnerClipRect.Min.y);
+                    const f32 shownBottom = std::min(strip->bounds.max.y, content->InnerClipRect.Max.y);
+                    const std::vector<rect> runs = gap_runs(
+                      frame,
+                      content,
+                      colour_token::LINE2,
+                      at.span->slots,
+                      at.span->header.min.y,
+                      at.span->bottom + 0.5f
+                    );
+                    REQUIRE(runs.size() == 1);
+                    CHECK(runs.front().min.y == shownTop);
+                    CHECK(runs.front().max.y == shownBottom);
+                    CHECK(runs.front().min.x >= strip->bounds.min.x);
+                    CHECK(runs.front().max.x <= strip->bounds.max.x);
+                }
+            }
+        }
+    }
+
+    TEST_CASE("property_section - a width is kept by its key: across a section added above, shared by a widthKey, "
+      "reset one at a time") {
+        for (const f32 scale : DIVIDER_SCALES) {
+            CAPTURE(scale);
+            kit_test::kit_test_frame frame(math::vec2(INSPECTOR * scale, 700.0f));
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            bool added = false;
+            // Transform, two scripts of one class (one widthKey) and another section, each with a row.
+            std::array<f32, 4> widths = {};
+            std::array<property_row_slots, 4> slots = {};
+            f32 base = 0.0f;
+            const std::function<void()> body = [&] {
+                property_grid grid("inspector", {.width = INSPECTOR * scale, .resizable = true});
+                base = grid.label_width();
+                if (added) {
+                    property_section section(grid, "added", {.title = "Added"});
+                    const property_row row(section, "a", {.label = "A"});
+                }
+                const std::array<std::pair<std::string_view, std::string_view>, 4> sections = {
+                    std::pair{std::string_view("transform"), std::string_view()},
+                    std::pair{std::string_view("script[0]"), std::string_view("script:Game.Mover")},
+                    std::pair{std::string_view("script[1]"), std::string_view("script:Game.Mover")},
+                    std::pair{std::string_view("other"), std::string_view()},
+                };
+                for (usize index = 0; index < sections.size(); ++index) {
+                    property_section section(
+                      grid,
+                      sections[index].first,
+                      {.title = "Section", .widthKey = sections[index].second}
+                    );
+                    widths[index] = section.label_width();
+                    const property_row row(section, "value", {.label = "Value"});
+                    slots[index] = row.slots();
+                }
+            };
+            const auto at = [&slots](usize index) {
+                return math::vec2(line_x(slots[index]), slots[index].label.centre().y);
+            };
+            frame.set_mouse(math::vec2(1.0f, 690.0f), false);
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            REQUIRE(widths == std::array<f32, 4>{base, base, base, base});
+            // Transform dragged 20 px wider: it alone.
+            drag_by(frame, at(0), math::vec2(20.0f, 0.0f), body);
+            CHECK(widths == std::array<f32, 4>{base + 20.0f, base, base, base});
+            // A section added above moves Transform down; it keeps its width (kept by its key, not its place).
+            added = true;
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            CHECK(widths == std::array<f32, 4>{base + 20.0f, base, base, base});
+            // The first script dragged 15 px narrower: both scripts of the class follow, the other section does not.
+            drag_by(frame, at(1), math::vec2(-15.0f, 0.0f), body);
+            CHECK(widths == std::array<f32, 4>{base + 20.0f, base - 15.0f, base - 15.0f, base});
+            CHECK(slots[1].values.min.x == slots[2].values.min.x);
+            // The second one dragged 5 px back: both again.
+            drag_by(frame, at(2), math::vec2(5.0f, 0.0f), body);
+            CHECK(widths == std::array<f32, 4>{base + 20.0f, base - 10.0f, base - 10.0f, base});
+            // A double click on Transform's line puts Transform alone back on the default.
+            click(frame, at(0), body);
+            click(frame, at(0), body);
+            (void) frame.frame(body);
+            CHECK(widths == std::array<f32, 4>{base, base - 10.0f, base - 10.0f, base});
+            // Without the section above, the widths stay.
+            added = false;
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            CHECK(widths == std::array<f32, 4>{base, base - 10.0f, base - 10.0f, base});
+        }
+    }
+
+    TEST_CASE("property_section - a note covers its section's line: the line stops at the note's box and goes on "
+      "below it") {
+        for (const f32 scale : DIVIDER_SCALES) {
+            CAPTURE(scale);
+            kit_test::kit_test_frame frame(math::vec2(INSPECTOR * scale, 900.0f));
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            // A code font's advance and height, so a note's line has its caption's height.
+            const fixed_text_metrics metrics;
+            frame.kit().set_metrics(&metrics);
+            constexpr std::string_view SPLIT_NOTE = "A note under a row";
+            constexpr std::string_view FIRST_NOTE = "A note before the rows";
+            constexpr std::string_view ONLY_NOTE = "A note alone";
+            constexpr std::string_view PLACED = "Placed across the body";
+            constexpr std::string_view NARROW = "N";
+            constexpr std::array<std::string_view, 5> KEYS = {"split", "first", "only", "placed", "narrow"};
+            // Five sections: a row, a note, a row; a note then a row; a note alone; a row, a full-width placed label,
+            // a row; a row, a narrow placed label left of the gap, a row.
+            std::array<divider_span, 5> spans = {};
+            std::array<rect, 5> boxes = {};
+            f32 lastRowBottom = 0.0f;
+            const std::function<void()> body = [&] {
+                property_grid grid("inspector", {.width = INSPECTOR * scale, .resizable = true});
+                const auto row = [&lastRowBottom](property_section &section, divider_span &span, std::string_view key) {
+                    const property_row each(section, key, {.label = "Row"});
+                    if (span.slots.label.empty()) {
+                        span.slots = each.slots();
+                    }
+                    lastRowBottom = each.bounds().max.y;
+                };
+                for (usize index = 0; index < spans.size(); ++index) {
+                    divider_span &span = spans[index];
+                    span.slots = {};
+                    property_section section(grid, KEYS[index], {.title = "Section"});
+                    span.header = section.header();
+                    if (index > 0) {
+                        spans[index - 1].bottom = span.header.min.y - rule_px();
+                    }
+                    if (index == 0) {
+                        row(section, span, "a");
+                        section.note(SPLIT_NOTE);
+                        row(section, span, "b");
+                    } else if (index == 1) {
+                        section.note(FIRST_NOTE);
+                        row(section, span, "a");
+                    } else if (index == 2) {
+                        section.note(ONLY_NOTE);
+                    } else {
+                        // A full-width box in the fourth, a narrow one left of the gap in the fifth.
+                        row(section, span, "a");
+                        const f32 across = index == 3 ? 0.0f : 10.0f * scale;
+                        boxes[index] = section.place(math::vec2(across, 22.0f * scale));
+                        label({index == 3 ? PLACED : NARROW, type_role::BODY, colour_token::BODY_TEXT}, boxes[index]);
+                        row(section, span, "b");
+                    }
+                }
+                spans.back().bottom = lastRowBottom + bottom_padding_px();
+            };
+            frame.set_mouse(math::vec2(1.0f, 890.0f), false);
+            (void) frame.frame(body);
+            const ImGuiWindow *rest = frame.frame(body);
+            const auto bounds_of = [&frame](std::string_view text) {
+                const record_item *item = with_text(frame, text);
+                REQUIRE(item != nullptr);
+                return item->bounds;
+            };
+            boxes[0] = bounds_of(SPLIT_NOTE);
+            boxes[1] = bounds_of(FIRST_NOTE);
+            boxes[2] = bounds_of(ONLY_NOTE);
+            // The note-only section has no row: its gap is the others' (every section at the default width).
+            spans[2].slots = spans[0].slots;
+            const auto runs_of = [&](usize index) {
+                return gap_runs(
+                  frame,
+                  rest,
+                  colour_token::LINE2,
+                  spans[index].slots,
+                  spans[index].header.min.y,
+                  spans[index].bottom + 0.5f
+                );
+            };
+            // A row, a note, a row: two pieces, split exactly at the note's box, nothing inside it.
+            std::vector<rect> runs = runs_of(0);
+            REQUIRE(runs.size() == 2);
+            CHECK(runs[0].min.y == spans[0].header.max.y);
+            CHECK(runs[0].max.y == boxes[0].min.y);
+            CHECK(runs[1].min.y == boxes[0].max.y);
+            CHECK(runs[1].max.y == spans[0].bottom);
+            CHECK(lines_in(frame, rest, spans[0].slots, boxes[0]) == 0);
+            // A note first: the line starts at the note's bottom, no stub above it.
+            runs = runs_of(1);
+            REQUIRE(runs.size() == 1);
+            CHECK(runs[0].min.y == boxes[1].max.y);
+            CHECK(runs[0].max.y == spans[1].bottom);
+            // A note alone: nothing to resize, no line.
+            CHECK(runs_of(2).empty());
+            // A full-width placed widget covers the line as a note does.
+            runs = runs_of(3);
+            REQUIRE(runs.size() == 2);
+            CHECK(runs[0].max.y == boxes[3].min.y);
+            CHECK(runs[1].min.y == boxes[3].max.y);
+            CHECK(lines_in(frame, rest, spans[3].slots, boxes[3]) == 0);
+            // A narrow one left of the gap does not.
+            REQUIRE(boxes[4].max.x < line_x(spans[4].slots));
+            runs = runs_of(4);
+            REQUIRE(runs.size() == 1);
+            CHECK(runs[0].min.y == spans[4].header.max.y);
+            CHECK(runs[0].max.y == spans[4].bottom);
+            // The pointer over the note at the gap's x is the note's: no resize pointer, no strip.
+            const f32 x = (spans[0].slots.label.max.x + spans[0].slots.values.min.x) * 0.5f;
+            frame.set_mouse(math::vec2(x, boxes[0].centre().y), false);
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            CHECK(ImGui::GetMouseCursor() != ImGuiMouseCursor_ResizeEW);
+            CHECK(grip_strip(frame) == nullptr);
+            // Below the note, the strip is the piece under the pointer.
+            frame.set_mouse(math::vec2(x, (boxes[0].max.y + spans[0].bottom) * 0.5f), false);
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+            const record_item *strip = grip_strip(frame);
+            REQUIRE(strip != nullptr);
+            CHECK(strip->bounds == rect{
+              math::vec2(spans[0].slots.label.max.x, boxes[0].max.y),
+              math::vec2(spans[0].slots.values.min.x, spans[0].bottom),
+            });
+            frame.kit().set_metrics(nullptr);
+        }
+    }
+
+    TEST_CASE("property_section - a section with no row or group draws no line and has no strip") {
+        for (const f32 scale : DIVIDER_SCALES) {
+            CAPTURE(scale);
+            kit_test::kit_test_frame frame(math::vec2(INSPECTOR * scale, 600.0f));
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            // A section of rows, an empty open one, one of a narrow placed label alone, and rows again.
+            constexpr std::array<std::string_view, 4> KEYS = {"rows", "empty", "narrow", "more"};
+            std::array<rect, 4> headers = {};
+            property_row_slots slots = {};
+            rect narrow = {};
+            const std::function<void()> body = [&] {
+                property_grid grid("inspector", {.width = INSPECTOR * scale, .resizable = true});
+                for (usize index = 0; index < headers.size(); ++index) {
+                    property_section section(grid, KEYS[index], {.title = "Section"});
+                    headers[index] = section.header();
+                    if (index == 0 || index == 3) {
+                        {
+                            const property_row row(section, "a", {.label = "Row"});
+                            slots = row.slots();
+                        }
+                        const property_row other(section, "b", {.label = "Row"});
+                    } else if (index == 2) {
+                        narrow = section.place(math::vec2(10.0f * scale, 22.0f * scale));
+                        label({"N", type_role::BODY, colour_token::BODY_TEXT}, narrow);
+                    }
+                }
+            };
+            frame.set_mouse(math::vec2(1.0f, 590.0f), false);
+            (void) frame.frame(body);
+            const ImGuiWindow *rest = frame.frame(body);
+            const rect between{math::vec2(0.0f, headers[1].max.y), math::vec2(INSPECTOR * scale, headers[3].min.y)};
+            CHECK(lines_in(frame, rest, slots, between) == 0);
+            CHECK(gap_runs(frame, rest, colour_token::LINE2, slots).size() == 2);
+            frame.set_mouse(math::vec2(line_x(slots), narrow.centre().y), false);
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            CHECK(ImGui::GetMouseCursor() != ImGuiMouseCursor_ResizeEW);
+            CHECK(grip_strip(frame) == nullptr);
+        }
+    }
+
+    TEST_CASE("property_section - at the least label (48 px) no line enters a header") {
+        for (const f32 scale : DIVIDER_SCALES) {
+            CAPTURE(scale);
+            kit_test::kit_test_frame frame(math::vec2(INSPECTOR * scale, 600.0f));
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            divider_grid grid;
+            grid.width = INSPECTOR * scale;
+            const std::function<void()> body = [&grid] {
+                grid.draw();
+            };
+            frame.set_mouse(math::vec2(1.0f, 590.0f), false);
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            const f32 least = std::round(48.0f * scale);
+            const math::vec2 left(-1000.0f, 0.0f);
+            drag_by(frame, math::vec2(line_x(grid.mover.slots), grid.last.centre().y), left, body);
+            drag_by(frame, math::vec2(line_x(grid.transform.slots), grid.first.centre().y), left, body);
+            frame.set_mouse(math::vec2(1.0f, 590.0f), false);
+            (void) frame.frame(body);
+            const ImGuiWindow *rest = frame.frame(body);
+            CHECK(grid.transform.labelWidth == least);
+            CHECK(grid.mover.labelWidth == least);
+            check_section_line(frame, rest, grid.transform);
+            check_section_line(frame, rest, grid.mover);
+            for (const rect &header : {grid.transform.header, grid.closedHeader, grid.mover.header}) {
+                CHECK(lines_in(frame, rest, grid.mover.slots, header) == 0);
+            }
+        }
     }
 }

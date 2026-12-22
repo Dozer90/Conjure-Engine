@@ -326,6 +326,32 @@ namespace conjure::editor::kit::detail {
     void pointer_cursor(const widget_scope &scope, bool clickable = true);
 
     /// <summary>
+    /// ImGui's DRAG_MOUSE_THRESHOLD_FACTOR: a drag starts at half the mouse drag threshold (imgui_widgets.cpp), as the
+    /// kit's number fields' scrub and its dividers' drags do.
+    /// </summary>
+    inline constexpr f32 DRAG_THRESHOLD_FACTOR = 0.5f;
+
+    /// <summary>
+    /// True once the left button's press has become a drag: the pointer's position is valid and it has gone at least
+    /// the drag threshold (ImGui's MouseDragThreshold times DRAG_THRESHOLD_FACTOR) across from where the button went
+    /// down, at any time while it was down or in the frame it comes up (ImGui keeps the distance only while the button
+    /// is down, so a quick drag that first moves in that frame counts too). Only horizontal travel counts: the
+    /// dividers it serves move across, so a press that slips up or down is still a click. A 1 or 2 px wobble of a
+    /// click is no drag. The column dividers of the property grid, the table and the log list start a drag on it.
+    /// Defined in widget.cpp.
+    /// </summary>
+    [[nodiscard]] bool drag_past_threshold();
+
+    /// <summary>
+    /// For a divider's strip submitted before the rows it lies over, which takes the left button only: unless it is
+    /// held, gives ImGui's hovered id back after its own hover test, so the row under it is hovered there too and
+    /// keeps its tooltip and its right-click menu. A left press still goes to the strip, the first item under the
+    /// pointer, and once the strip holds the mouse no row is hovered. Called right after the strip's scope opens.
+    /// Defined in widget.cpp.
+    /// </summary>
+    void share_hover(const widget_scope &scope);
+
+    /// <summary>
     /// Paints a button a click never acts on (the Inspector's covered entity pin, #331) and records its name as
     /// kit::draw does: never pressed, so never stepped, its rest fill under the pointer and held alike, as a covered
     /// pin_toggle's. The focus ring still shows. Defined in controls.cpp.

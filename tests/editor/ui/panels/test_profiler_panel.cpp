@@ -4,6 +4,7 @@
 
 #include "kit/support/kit_test_support.h"
 #include "ui/draw_test_support.h"
+#include "ui/panel_test_support.h"
 
 #include "conjure/ecs/system_phase.h"
 #include "conjure/ecs/world.h"
@@ -23,16 +24,20 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
 #include <array>
+#include <cfloat>
 #include <format>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 
 // profiler_panel.h: the engine's frame timings drawn with the widget kit (04b 3.16.11, phase 4): the frame-time
-// sparkline, Pause holding it, every number the stock panel showed as a row of its property grid, the Scripts section's
-// managed figures in an editor with a script runtime, and the enforcement sweep.
+// sparkline, Pause holding it, every number the stock panel showed as a row of its property grid (its label divider
+// dragged), the Scripts section's managed figures in an editor with a script runtime, and the enforcement sweep.
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -417,6 +422,102 @@ TEST_SUITE("editor/ui/panels/profiler_panel") {
         CHECK(rules_between(phases->bounds.min.y - 1.5f, phases->bounds.min.y + 0.5f) > 0);
         // A grid of the default keeps its first section's rule too.
         CHECK(kit::property_grid_props{}.firstRule);
+    }
+
+    TEST_CASE("profiler_panel - a section's divider shows at rest, drags its section's rows and is kept on reopen") {
+        // #327, the owner's failed Inspector check (form 17c): Project settings, Themes and Profiler resize as the
+        // Inspector does, and the divider shows at rest. His round 5 look made the width and the line per section:
+        // "I think width should be per component, a single line running from the header bar to the bottom of it's
+        // panel, so you can then resize individual components rather than the whole inspector."
+        editor_test::headless_editor editor = {};
+        editor.pump(2);
+        profiler_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        const kit::token_set &tokens = uiKit.kit().tokens();
+        const std::function<void()> frame = [&] {
+            draw(editor, panel, scope);
+        };
+        frames(editor, panel, scope, 2);
+        // Where the row's values begin: its value label's left edge.
+        const auto values_at = [](std::string_view key) {
+            const std::span<const kit::record_item> items = record().items();
+            for (usize index = 0; index + 1 < items.size(); ++index) {
+                if (items[index].kind == kit::widget_kind::PROPERTY_ROW && record().key_of(items[index]) == key) {
+                    REQUIRE(items[index + 1].kind == kit::widget_kind::LABEL);
+                    return std::make_pair(items[index].bounds, items[index + 1].bounds.min.x);
+                }
+            }
+            FAIL("no row " << key);
+            return std::make_pair(kit::rect{}, 0.0f);
+        };
+        const f32 gap = tokens.px(kit::metric::GAP_ROW);
+        const auto [row, start] = values_at("time");
+        const kit::rect divider{math::vec2(start - gap, row.min.y), math::vec2(start, row.max.y)};
+        // The Frame section's span, from its header's bottom to the next header.
+        kit::rect section = {};
+        f32 below = FLT_MAX;
+        for (const kit::record_item &each : record().items()) {
+            if (each.kind != kit::widget_kind::SECTION) {
+                continue;
+            }
+            if (record().key_of(each) == "frame") {
+                section = each.bounds;
+            } else if (section.height() > 0.0f && each.bounds.min.y > section.max.y) {
+                below = std::min(below, each.bounds.min.y);
+            }
+        }
+        REQUIRE(section.height() > 0.0f);
+        // One 1 px line2 line down the gap through the Frame section's rows, from its header's bottom (the owner's
+        // round 4 look changed this test's per-row rule to one line; his round 5 look made it the section's own, line2
+        // under the pointer too: "Keep the line using the dark accent colour, I don't like the changing hovered or
+        // clicked.").
+        const auto runs = [&tokens, &divider, &section, below](kit::colour_token token) {
+            std::vector<kit::rect> found = editor_test::drawn_runs(
+              "Profiler/##panel_content",
+              tokens.colour(token),
+              divider.min.x,
+              divider.max.x
+            );
+            std::erase_if(found, [&section, below](const kit::rect &run) {
+                return !(run.max.y > section.min.y && run.min.y < below);
+            });
+            return found;
+        };
+        const std::vector<kit::rect> rest = runs(kit::colour_token::LINE2);
+        REQUIRE(rest.size() == 1);
+        CHECK(rest.front().width() == 1.0f);
+        // The frame times' sparkline across the section above the rows covers the line (management's spec 6, as a
+        // full-width note's box): it starts below the sparkline, never in the header.
+        CHECK(rest.front().min.y > section.max.y);
+        CHECK(rest.front().min.y <= row.min.y);
+        CHECK(rest.front().max.y >= row.max.y);
+        CHECK(rest.front().max.y < below);
+        // Under the pointer: the resize arrows, and the line still line2.
+        const math::vec2 from(start - gap * 0.5f, row.centre().y);
+        scope.set_mouse(from, false);
+        frames(editor, panel, scope, 2);
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+        const std::vector<kit::rect> lit = runs(kit::colour_token::LINE2);
+        REQUIRE(lit.size() == 1);
+        CHECK(lit.front().min.y == rest.front().min.y);
+        CHECK(lit.front().max.y == rest.front().max.y);
+        CHECK(runs(kit::colour_token::FAINT).empty());
+        CHECK(runs(kit::colour_token::ACCENT).empty());
+        // Dragged 20 px left, the Frame section's values begin 20 px sooner; the World section's stay.
+        editor_ui_test::drag_with_mouse(from, from - math::vec2(20.0f, 0.0f), frame);
+        CHECK(values_at("time").second == start - 20.0f);
+        CHECK(values_at("entities").second == start);
+        // Closed and opened again, the panel keeps the split.
+        panel.set_open(false);
+        frames(editor, panel, scope, 1);
+        panel.set_open(true);
+        frames(editor, panel, scope, 2);
+        CHECK(values_at("time").second == start - 20.0f);
+        // A double click gives the widest label its slot back.
+        editor_ui_test::double_click(from - math::vec2(20.0f, 0.0f), frame);
+        CHECK(values_at("time").second == start);
     }
 
     TEST_CASE("profiler_panel - every system phase has a sentence-case label") {

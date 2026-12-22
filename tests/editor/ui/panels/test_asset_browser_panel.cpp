@@ -7,6 +7,7 @@
 
 #include "kit/support/kit_test_support.h"
 #include "ui/draw_test_support.h"
+#include "ui/panel_test_support.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/core/json/document.h"
@@ -27,6 +28,7 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -68,6 +70,23 @@ namespace {
         for (int frame = 0; frame < n; ++frame) {
             draw_frame(scope, panel, editor);
         }
+    }
+
+    /// <summary>
+    /// The text ImGui's clipboard hooks hold in this test's context (capture_clipboard installs them), so a case reads
+    /// what it copied and never the system's clipboard.
+    /// </summary>
+    std::string sClipboard = {};
+
+    void capture_clipboard() {
+        sClipboard.clear();
+        ImGuiPlatformIO &platform = ImGui::GetPlatformIO();
+        platform.Platform_SetClipboardTextFn = [](ImGuiContext *, const char *text) {
+            sClipboard = text != nullptr ? text : "";
+        };
+        platform.Platform_GetClipboardTextFn = [](ImGuiContext *) {
+            return sClipboard.c_str();
+        };
     }
 
     [[nodiscard]] const kit::frame_record &record() {
@@ -126,7 +145,24 @@ namespace {
     }
 
     /// <summary>
-    /// A right click on a row (down and up where it went down), which opens its context menu.
+    /// A right click at 'point' (down and up where it went down), which opens the context menu of the row there.
+    /// </summary>
+    void right_click_at(
+      editor_test::headless_editor &editor,
+      asset_browser_panel &panel,
+      imgui_frame_scope &scope,
+      const math::vec2 &point
+    ) {
+        scope.set_mouse(point, false);
+        draw_frame(scope, panel, editor);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw_frame(scope, panel, editor);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        frames(scope, panel, editor, 2);
+    }
+
+    /// <summary>
+    /// A right click on a row, on its Type cell, which opens its context menu.
     /// </summary>
     void right_click(
       editor_test::headless_editor &editor,
@@ -134,13 +170,7 @@ namespace {
       imgui_frame_scope &scope,
       usize row
     ) {
-        const math::vec2 point = row_point(row);
-        scope.set_mouse(point, false);
-        draw_frame(scope, panel, editor);
-        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
-        draw_frame(scope, panel, editor);
-        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
-        frames(scope, panel, editor, 2);
+        right_click_at(editor, panel, scope, row_point(row));
     }
 
     /// <summary>
@@ -281,7 +311,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             CHECK(record().text_of(row).find("conjure.") == std::string_view::npos);
             CHECK(record().text_of(row).ends_with("OK"));
         }
-        // The header: Path, Type and Status (the grips after Type and Status are header items keyed "resize").
+        // The header: Path, Type and Status (the grips before Type and Status are header items keyed "resize").
         std::vector<kit::record_item> headers = {};
         for (const kit::record_item &item : items_of(kit::widget_kind::TABLE_HEADER)) {
             if (record().key_of(item) != "resize") {
@@ -653,7 +683,8 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             }
             return cells;
         };
-        // Two grips: after Type and after Status (Path takes what they leave, so it has none).
+        // Two grips: before Type and before Status. Path takes what they leave, so it has none, and Type and Status
+        // keep their trailing edges: the boundary each grip drags is its column's leading edge (#327).
         std::vector<kit::record_item> grips = {};
         for (const kit::record_item &item : record().items()) {
             if (record().key_of(item) == "resize") {
@@ -665,18 +696,22 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         REQUIRE(headers.size() == 3);
         CHECK(headers[1].bounds.width() == doctest::Approx(180.0f));
         CHECK(headers[2].bounds.width() == doctest::Approx(110.0f));
-        // Type's grip dragged right 40 px: Type is 40 px wider, Path narrower.
+        CHECK(grips[0].bounds.max.x == headers[1].bounds.min.x);
+        CHECK(grips[1].bounds.max.x == headers[2].bounds.min.x);
+        // Type's grip dragged left 40 px: Type is 40 px wider, Path narrower, and the grip is still under the pointer.
         const math::vec2 from = grips[0].bounds.centre();
+        const f32 typeEnd = headers[1].bounds.max.x;
         scope.set_mouse(from, false);
         frames(scope, panel, editor, 2);
         scope.set_mouse(from, true);
         draw_frame(scope, panel, editor);
-        scope.set_mouse(from + math::vec2(40.0f, 0.0f), true);
+        scope.set_mouse(from - math::vec2(40.0f, 0.0f), true);
         frames(scope, panel, editor, 2);
-        scope.set_mouse(from + math::vec2(40.0f, 0.0f), false);
+        scope.set_mouse(from - math::vec2(40.0f, 0.0f), false);
         frames(scope, panel, editor, 2);
         headers = header_cells();
         CHECK(headers[1].bounds.width() == doctest::Approx(220.0f));
+        CHECK(headers[1].bounds.max.x == doctest::Approx(typeEnd));
         // A double click on the grip gives Type its 180 back.
         frames(scope, panel, editor, 30);
         std::vector<kit::record_item> moved = {};
@@ -686,6 +721,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             }
         }
         REQUIRE(moved.size() == 2);
+        CHECK(moved[0].bounds.centre().x == doctest::Approx(from.x - 40.0f));
         const math::vec2 back = moved[0].bounds.centre();
         scope.set_mouse(back, false);
         draw_frame(scope, panel, editor);
@@ -697,6 +733,110 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         }
         frames(scope, panel, editor, 2);
         CHECK(header_cells()[1].bounds.width() == doctest::Approx(180.0f));
+    }
+
+    TEST_CASE("asset_browser_panel - the column grips show a rule at rest, line2 under the pointer too, kept on "
+      "reopen") {
+        // #327, the owner's failed Inspector check (form 17c): a column's grip shows at rest.
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        const kit::token_set &tokens = uiKit.kit().tokens();
+        const std::function<void()> frame = [&] {
+            draw_frame(scope, panel, editor);
+        };
+        frames(scope, panel, editor, 2);
+        const auto header = [](bool grips) {
+            std::vector<kit::record_item> found = {};
+            for (const kit::record_item &item : items_of(kit::widget_kind::TABLE_HEADER)) {
+                if ((record().key_of(item) == "resize") == grips) {
+                    found.push_back(item);
+                }
+            }
+            return found;
+        };
+        const std::vector<kit::record_item> grips = header(true);
+        REQUIRE(grips.size() == 2);
+        // The owner's round 4 look changed this test's header-only rule to one line from the header's top down
+        // through the rows (the table's rows' window): "It must be one single line as it moves everything together".
+        // His round 5 look changed its faint under the pointer back to line2: "Keep the line using the dark accent
+        // colour, I don't like the changing hovered or clicked."
+        const theme_colour line2 = tokens.colour(kit::colour_token::LINE2);
+        const theme_colour faint = tokens.colour(kit::colour_token::FAINT);
+        const theme_colour accent = tokens.colour(kit::colour_token::ACCENT);
+        const auto runs = [](const theme_colour &colour, const kit::rect &grip) {
+            return editor_test::drawn_runs("Assets/##panel_content", colour, grip.min.x, grip.max.x);
+        };
+        for (const kit::record_item &grip : grips) {
+            const std::vector<kit::rect> rule = runs(line2, grip.bounds);
+            REQUIRE(rule.size() == 1);
+            CHECK(rule.front().width() == 1.0f);
+            CHECK(rule.front().min.y == grip.bounds.min.y);
+            CHECK(rule.front().max.y > grip.bounds.max.y);
+            CHECK(runs(accent, grip.bounds).empty());
+        }
+        // Under the pointer the line stays line2; the resize pointer shows it can be dragged.
+        const math::vec2 from = grips[1].bounds.centre();
+        scope.set_mouse(from, false);
+        frames(scope, panel, editor, 2);
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+        CHECK(runs(line2, grips[1].bounds).size() == 1);
+        CHECK(runs(faint, grips[1].bounds).empty());
+        // Status dragged 30 px wider by its leading edge (the grip follows the pointer, Type keeps its width), then
+        // the panel closed and opened again: the width is kept.
+        editor_ui_test::drag_with_mouse(from, from - math::vec2(30.0f, 0.0f), frame);
+        CHECK(header(false)[2].bounds.width() == doctest::Approx(140.0f));
+        CHECK(header(false)[1].bounds.width() == doctest::Approx(180.0f));
+        CHECK(header(true)[1].bounds.centre().x == doctest::Approx(from.x - 30.0f));
+        panel.set_open(false);
+        draw_frame(scope, panel, editor);
+        panel.set_open(true);
+        frames(scope, panel, editor, 2);
+        CHECK(header(false)[2].bounds.width() == doctest::Approx(140.0f));
+    }
+
+    TEST_CASE("asset_browser_panel - in the gap before Type or Status a row keeps its menu and its uuid tooltip") {
+        // Management's check of the dividers commit: the strip down the rows takes only the left button, so in a
+        // divider's gap a right click opens the row's menu and the pointer at rest shows the row's uuid, as anywhere
+        // else on the row, while the resize pointer still shows the line can be dragged.
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        capture_clipboard();
+        frames(scope, panel, editor, 2);
+        const usize scene = row_of(editor, "scenes/test.scene.json");
+        const std::string uuid = uuid_of(editor, TEST_SCENE);
+        std::vector<kit::record_item> grips = {};
+        for (const kit::record_item &item : items_of(kit::widget_kind::TABLE_HEADER)) {
+            if (record().key_of(item) == "resize") {
+                grips.push_back(item);
+            }
+        }
+        REQUIRE(grips.size() == 2);
+        for (usize grip = 0; grip < grips.size(); ++grip) {
+            CAPTURE(grip);
+            const std::vector<kit::record_item> rows = items_of(kit::widget_kind::TABLE_ROW);
+            REQUIRE(scene < rows.size());
+            const math::vec2 gap(grips[grip].bounds.centre().x, rows[scene].bounds.centre().y);
+            scope.set_mouse(gap, false);
+            frames(scope, panel, editor, 40);
+            CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+            CHECK(label_holds(uuid));
+            // The row's menu, whose Copy UUID copies that row's uuid.
+            sClipboard.clear();
+            right_click_at(editor, panel, scope, gap);
+            const kit::record_item *copy = record().find(asset_browser_panel::COPY_UUID_ITEM);
+            REQUIRE(copy != nullptr);
+            ImGui::ActivateItemByID(copy->id);
+            frames(scope, panel, editor, 2);
+            CHECK(sClipboard == uuid);
+            CHECK(menu_labels().empty());
+            frames(scope, panel, editor, 30);
+        }
     }
 
     TEST_CASE("asset_browser_panel - request_delete deletes an ordinary asset at once and undo restores it") {

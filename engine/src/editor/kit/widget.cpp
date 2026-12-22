@@ -10,6 +10,7 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <string>
 
@@ -443,6 +444,31 @@ namespace conjure::editor::kit {
             ImGui::SetMouseCursor(ImGuiMouseCursor_NotAllowed);
         } else if (clickable) {
             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        }
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Drags
+
+    bool detail::drag_past_threshold() {
+        const ImGuiIO &io = ImGui::GetIO();
+        if (!ImGui::IsMousePosValid()) {
+            return false;
+        }
+        // Across only: a press that slips up or down on a divider is still a click, and stores no width.
+        const f32 threshold = io.MouseDragThreshold * DRAG_THRESHOLD_FACTOR;
+        const f32 across = std::abs(io.MousePos.x - io.MouseClickedPos[ImGuiMouseButton_Left].x);
+        return io.MouseDragMaxDistanceAbs[ImGuiMouseButton_Left].x >= threshold || across >= threshold;
+    }
+
+    void detail::share_hover(const widget_scope &scope) {
+        // ImGui gives the hover to the first item under the pointer and keeps it from later ones that do not overlap
+        // it; with the id given back, the row submitted next takes it (its press does not: a left press makes the
+        // strip active in that frame, which keeps the hover from every other item).
+        const ImGuiContext &context = *ImGui::GetCurrentContext();
+        if (scope.id() != 0 && !scope.held() && context.HoveredId == scope.id()) {
+            ImGui::SetHoveredID(0);
         }
     }
 }

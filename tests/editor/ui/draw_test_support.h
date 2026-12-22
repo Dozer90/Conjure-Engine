@@ -3,6 +3,7 @@
 #include "conjure/core/types.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/layout.h"
 #include "conjure/editor/kit/paint.h"
 #include "conjure/editor/theme.h"
 
@@ -53,6 +54,44 @@ namespace editor_test {
     /// The vertices of a window's draw list in exactly this colour (0 without the window).
     /// </summary>
     [[nodiscard]] conjure::usize count_vertices(const ImGuiWindow *window, const conjure::editor::theme_colour &colour);
+
+    /// <summary>
+    /// The bounding rectangle of the vertices of a window's draw list in exactly this colour that lie inside 'area'
+    /// (edges included): where a rule or fill of that colour was drawn there. Empty (zero at the origin) when there are
+    /// none, or without the window.
+    /// </summary>
+    [[nodiscard]] conjure::editor::kit::rect drawn_in(
+      const ImGuiWindow *window,
+      const conjure::editor::theme_colour &colour,
+      const conjure::editor::kit::rect &area
+    );
+
+    /// <summary>
+    /// Where a draw list drew this colour down a column 'left' to 'right' across: the triangles all of whose vertices
+    /// are in exactly this colour and whose bounding box lies inside the column, each cut to its command's clip
+    /// rectangle, merged where their spans down touch or overlap. One rectangle per unbroken run, top to bottom (its
+    /// across the triangles' own); empty when there are none. A tall line drawn as one quad has no vertex inside any
+    /// row it crosses, so drawn_in() cannot see it there; a line drawn in pieces shows as several runs. A shape wider
+    /// than the column (a rule across the panel) is not counted.
+    /// </summary>
+    [[nodiscard]] std::vector<conjure::editor::kit::rect> drawn_runs(
+      const ImDrawList &drawList,
+      const conjure::editor::theme_colour &colour,
+      conjure::f32 left,
+      conjure::f32 right
+    );
+
+    /// <summary>
+    /// drawn_runs() over the draw lists of every window drawn in the last frame whose name contains 'part' (a panel's
+    /// content window and the child windows of its views, whose names start with the content's), merged into one list
+    /// of runs: where a line drawn partly in a panel's window and partly in a view's child window shows unbroken.
+    /// </summary>
+    [[nodiscard]] std::vector<conjure::editor::kit::rect> drawn_runs(
+      std::string_view part,
+      const conjure::editor::theme_colour &colour,
+      conjure::f32 left,
+      conjure::f32 right
+    );
 
     /// <summary>
     /// The text vertices of a window's draw list in exactly this colour: those that sample a glyph of the font atlas

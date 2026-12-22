@@ -67,6 +67,41 @@ namespace editor_ui_test {
         io.AddMousePosEvent(-1000.0f, -1000.0f);
     }
 
+    void drag_with_mouse(
+      const conjure::math::vec2 &from,
+      const conjure::math::vec2 &to,
+      const std::function<void()> &frame
+    ) {
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMousePosEvent(from.x, from.y);
+        for (int index = 0; index < DOUBLE_CLICK_PAUSE; ++index) {
+            frame();
+        }
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        frame();
+        io.AddMousePosEvent(to.x, to.y);
+        frame();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        frame();
+        frame();
+    }
+
+    void double_click(const conjure::math::vec2 &point, const std::function<void()> &frame) {
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMousePosEvent(point.x, point.y);
+        for (int index = 0; index < DOUBLE_CLICK_PAUSE; ++index) {
+            frame();
+        }
+        for (int press = 0; press < 2; ++press) {
+            io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+            frame();
+            io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+            frame();
+        }
+        frame();
+        frame();
+    }
+
     void set_tree_open(std::string_view window, ImGuiID id, bool open) {
         ImGuiWindow *found = ImGui::FindWindowByName(std::string(window).c_str());
         REQUIRE(found != nullptr);

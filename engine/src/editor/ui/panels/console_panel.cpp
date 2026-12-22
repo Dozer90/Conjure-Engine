@@ -88,12 +88,13 @@ namespace conjure::editor::ui {
             return;
         }
         // Each line with the time it was logged at, in the time column (12 cells); Auto-scroll keeps the list at its
-        // newest line while it is there.
+        // newest line while it is there. The time, level and category columns drag wider or narrower (#327).
         const kit::list_view_props props = {
           .rows = lines_listed(),
           .look = kit::list_look::LOG,
           .follow = mAutoScroll,
           .showTime = true,
+          .resizable = true,
         };
         kit::list_view lines(LINES_KEY, props);
         while (lines.step()) {

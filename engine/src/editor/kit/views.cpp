@@ -10,7 +10,9 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <limits>
 
 // The kit's data views (docs/design/04b_editor_widget_kit.md 3.16.5): their pure layout, the names of their
 // enumerations and the empty state. The views themselves are in tree_view.cpp, list_view.cpp and table_view.cpp.
@@ -58,6 +60,103 @@ namespace conjure::editor::kit {
             button.look = button_look::FRAMED;
             button.height = control_height::SMALL;
             return button;
+        }
+
+        /// <summary>
+        /// A row of columns before it is placed (arrange_columns, arrange_log_line): each column's slot (a dragged
+        /// column FIXED at its dragged width), its own width (what it has undragged; its slot's size where it is not
+        /// dragged) and, for a FILL column, its least.
+        /// </summary>
+        struct column_plan {
+            std::array<slot, MAX_ROW_SLOTS> slots = {};
+            std::array<f32, MAX_ROW_SLOTS> own = {};
+            std::array<f32, MAX_ROW_SLOTS> least = {};
+            usize count = 0;
+
+            void add(const slot &value, f32 ownWidth, f32 leastWidth = 0.0f) noexcept {
+                if (count >= MAX_ROW_SLOTS) {
+                    return;
+                }
+                slots[count] = value;
+                own[count] = ownWidth;
+                least[count] = leastWidth;
+                ++count;
+            }
+        };
+
+        /// <summary>
+        /// The slots of 'plan' in a row, GAP_LOG apart after PAD_CONTROL, to PAD_CONTROL before the end.
+        /// </summary>
+        [[nodiscard]] row_layout row_of(const column_plan &plan, const token_set &tokens) noexcept {
+            row_layout row(tokens.px(metric::GAP_LOG), tokens.px(metric::PAD_CONTROL), tokens.px(metric::PAD_CONTROL));
+            for (usize index = 0; index < plan.count; ++index) {
+                const slot &value = plan.slots[index];
+                switch (value.kind) {
+                    case slot_kind::FILL:
+                        (void) row.fill(value.weight, value.size);
+                        break;
+                    case slot_kind::FIT:
+                        (void) row.fit(value.size);
+                        break;
+                    case slot_kind::FIXED:
+                    default:
+                        (void) row.fixed(value.size);
+                        break;
+                }
+            }
+            return row;
+        }
+
+        /// <summary>
+        /// The row of 'plan' to be placed across 'width' (#327, a panel narrowed after a drag): where the columns
+        /// dragged wider than their own would leave a FILL column under its least, they give back what they were
+        /// widened by, each in proportion to it, until every FILL column has its own least (the row shares its free
+        /// width among them by weight) or every dragged column is back to its own width, never narrower. So the FILL
+        /// column keeps its least and the grips stay in view wherever the undragged columns fit; a row too narrow even
+        /// for those is laid out as if nothing were dragged wider. Only the layout gives the width back: the widths
+        /// the user dragged to are kept, and come back as the row widens again (as a property grid's label column).
+        /// An infinite 'width' places the plan as it is.
+        /// </summary>
+        [[nodiscard]] row_layout fitted_row(column_plan plan, f32 width, const token_set &tokens) noexcept {
+            const row_layout row = row_of(plan, tokens);
+            if (!std::isfinite(width)) {
+                return row;
+            }
+            f32 weights = 0.0f;
+            f32 widened = 0.0f;
+            for (usize index = 0; index < row.size(); ++index) {
+                const slot &placed = row.at(index);
+                if (placed.kind == slot_kind::FILL) {
+                    weights += placed.weight;
+                } else {
+                    widened += std::max(0.0f, placed.size - plan.own[index]);
+                }
+            }
+            if (!(weights > 0.0f) || !(widened > 0.0f)) {
+                return row;
+            }
+            // The free width the row needs for each FILL column to come to its least, from which the row's own falls
+            // short.
+            f32 needed = 0.0f;
+            for (usize index = 0; index < row.size(); ++index) {
+                const slot &placed = row.at(index);
+                if (placed.kind == slot_kind::FILL) {
+                    const f32 shortBy = std::max(0.0f, plan.least[index] - placed.size);
+                    needed = std::max(needed, shortBy * weights / placed.weight);
+                }
+            }
+            const f32 shortfall = needed - (std::max(0.0f, width) - row.minimum_extent());
+            if (!(shortfall > 0.0f)) {
+                return row;
+            }
+            const f32 share = std::min(shortfall, widened) / widened;
+            for (usize index = 0; index < row.size(); ++index) {
+                const slot &placed = row.at(index);
+                if (placed.kind != slot_kind::FILL) {
+                    plan.slots[index].size = placed.size - std::max(0.0f, placed.size - plan.own[index]) * share;
+                }
+            }
+            return row_of(plan, tokens);
         }
     }
 
@@ -232,24 +331,51 @@ namespace conjure::editor::kit {
 
     namespace {
         /// <summary>
-        /// A log line's row: the time column (with it), the level and category columns and the message filling the
-        /// rest, at least 'messageWidth' wide, GAP_LOG apart after PAD_CONTROL, to PAD_CONTROL before the end.
+        /// The width log column 'column' (time, level, category) was dragged to, in pixels at 100 %: 0 where 'widths'
+        /// gives none (or one that is not above 0 and finite).
+        /// </summary>
+        [[nodiscard]] f32 dragged_log_width(std::span<const f32> widths, usize column) noexcept {
+            const f32 width = column < widths.size() ? widths[column] : 0.0f;
+            return std::isfinite(width) && width > 0.0f ? std::max(width, TABLE_MIN_COLUMN) : 0.0f;
+        }
+
+        /// <summary>
+        /// A log line's row: the time column (with it), the level and category columns (each its dragged width when
+        /// 'widths' gives one) and the message filling the rest, at least 'messageWidth' wide, GAP_LOG apart after
+        /// PAD_CONTROL, to PAD_CONTROL before the end. Placed across 'width', dragged columns give back what keeps the
+        /// message TABLE_MIN_COLUMN (fitted_row).
         /// </summary>
         [[nodiscard]] row_layout log_line_layout(
           bool showTime,
           f32 messageWidth,
           const text_metrics &metrics,
-          const token_set &tokens
+          const token_set &tokens,
+          std::span<const f32> widths = {},
+          f32 width = std::numeric_limits<f32>::infinity()
         ) {
-            row_layout row(tokens.px(metric::GAP_LOG), tokens.px(metric::PAD_CONTROL), tokens.px(metric::PAD_CONTROL));
+            column_plan plan = {};
             if (showTime) {
-                (void) row.fit(log_time_width(metrics));
+                const f32 own = log_time_width(metrics);
+                const f32 dragged = dragged_log_width(widths, 0);
+                if (dragged > 0.0f) {
+                    plan.add(slot{slot_kind::FIXED, view_px(dragged, tokens), 1.0f}, own);
+                } else {
+                    plan.add(slot{slot_kind::FIT, own, 1.0f}, own);
+                }
             }
             const f32 cell = metrics.measure(type_role::LOG, "0").x;
-            (void) row.fixed(std::max(view_px(LOG_LEVEL_WIDTH, tokens), cells_width(cell, LOG_LEVEL_CELLS)));
-            (void) row.fixed(std::max(view_px(LOG_CATEGORY_WIDTH, tokens), cells_width(cell, LOG_CATEGORY_CELLS)));
-            (void) row.fill(1.0f, messageWidth);
-            return row;
+            const auto add_column = [widths, &tokens, &plan](usize column, f32 own) {
+                const f32 dragged = dragged_log_width(widths, column);
+                plan.add(slot{slot_kind::FIXED, dragged > 0.0f ? view_px(dragged, tokens) : own, 1.0f}, own);
+            };
+            add_column(1, std::max(view_px(LOG_LEVEL_WIDTH, tokens), cells_width(cell, LOG_LEVEL_CELLS)));
+            add_column(2, std::max(view_px(LOG_CATEGORY_WIDTH, tokens), cells_width(cell, LOG_CATEGORY_CELLS)));
+            plan.add(
+              slot{slot_kind::FILL, messageWidth, 1.0f},
+              messageWidth,
+              std::max(messageWidth, view_px(TABLE_MIN_COLUMN, tokens))
+            );
+            return fitted_row(plan, width, tokens);
         }
     }
 
@@ -257,9 +383,10 @@ namespace conjure::editor::kit {
       const rect &area,
       bool showTime,
       const text_metrics &metrics,
-      const token_set &tokens
+      const token_set &tokens,
+      std::span<const f32> widths
     ) {
-        const row_layout row = log_line_layout(showTime, 0.0f, metrics, tokens);
+        const row_layout row = log_line_layout(showTime, 0.0f, metrics, tokens, widths, area.width());
         const row_arrangement placed = row.arrange(area.min.x, area.width());
         const auto column = [&](usize index) {
             const slot_box box = placed.box(index);
@@ -312,28 +439,34 @@ namespace conjure::editor::kit {
       const token_set &tokens,
       std::span<const f32> widths
     ) {
-        row_layout row(tokens.px(metric::GAP_LOG), tokens.px(metric::PAD_CONTROL), tokens.px(metric::PAD_CONTROL));
+        column_plan plan = {};
         const usize count = std::min(columns.size(), MAX_ROW_SLOTS);
         for (usize index = 0; index < count; ++index) {
             const table_column &column = columns[index];
+            const f32 own = view_px(std::max(0.0f, column.track.size), tokens);
             const f32 dragged = index < widths.size() ? widths[index] : 0.0f;
             if (std::isfinite(dragged) && dragged > 0.0f && column.track.kind != slot_kind::FILL) {
-                (void) row.fixed(view_px(std::max(dragged, TABLE_MIN_COLUMN), tokens));
+                plan.add(slot{slot_kind::FIXED, view_px(std::max(dragged, TABLE_MIN_COLUMN), tokens), 1.0f}, own);
                 continue;
             }
             switch (column.track.kind) {
                 case slot_kind::FILL:
-                    (void) row.fill(column.track.weight, view_px(std::max(0.0f, column.track.size), tokens));
+                    plan.add(
+                      slot{slot_kind::FILL, own, column.track.weight},
+                      own,
+                      view_px(std::max(TABLE_MIN_COLUMN, column.track.size), tokens)
+                    );
                     break;
                 case slot_kind::FIT:
-                    (void) row.fit(view_px(std::max(0.0f, column.track.size), tokens));
+                    plan.add(slot{slot_kind::FIT, own, 1.0f}, own);
                     break;
                 case slot_kind::FIXED:
                 default:
-                    (void) row.fixed(view_px(std::max(0.0f, column.track.size), tokens));
+                    plan.add(slot{slot_kind::FIXED, own, 1.0f}, own);
                     break;
             }
         }
+        const row_layout row = fitted_row(plan, width, tokens);
         return row.arrange(origin, width);
     }
 

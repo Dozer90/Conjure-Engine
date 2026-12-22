@@ -115,6 +115,11 @@ class CONJURE_API list_view final
 
 <div class="function-declaration" id="function-finish-1"><pre><code><span class="k">void</span> finish();</code></pre></div>
 
+#### `resize_grips` {#function-resize-grips}
+
+<div class="function-declaration" id="function-resize-grips-1"><pre><code><span class="k">void</span> resize_grips(
+    <span class="k">const</span> <a href="../layout/kit-rect.html">rect</a> &amp;firstRow);</code></pre></div>
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->

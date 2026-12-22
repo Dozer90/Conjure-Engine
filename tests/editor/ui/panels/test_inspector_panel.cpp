@@ -35,7 +35,9 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
 #include <array>
+#include <cfloat>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
@@ -635,6 +637,184 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         draw(editor, panel, scope);
         CHECK(first_field() == before + 16.0f);
     }
+
+    // C1 round 5, the owner's words on the round 4 pictures: "I think width should be per component, a single line
+    // running from the header bar to the bottom of it's panel, so you can then resize individual components rather
+    // than the whole inspector." Each component's section keeps its own label width, by its type (a script's by its
+    // class), whichever entity shows it.
+
+    namespace {
+        /// <summary>
+        /// The first property row the last frame drew in the section 'section', or nullptr.
+        /// </summary>
+        [[nodiscard]] const kit::record_item *first_row_in(std::string_view section) {
+            bool inside = false;
+            for (const kit::record_item &item : record().items()) {
+                if (item.kind == kit::widget_kind::SECTION) {
+                    if (inside) {
+                        return nullptr;
+                    }
+                    inside = record().key_of(item) == section;
+                    continue;
+                }
+                if (inside && item.kind == kit::widget_kind::PROPERTY_ROW) {
+                    return &item;
+                }
+            }
+            return nullptr;
+        }
+
+        /// <summary>
+        /// Where the values of 'row' begin: the leftmost item recorded after it (up to the next row, group or section)
+        /// inside its bounds, its status marks left out.
+        /// </summary>
+        [[nodiscard]] f32 values_left(const kit::record_item *row) {
+            REQUIRE(row != nullptr);
+            const std::span<const kit::record_item> items = record().items();
+            const usize start = static_cast<usize>(row - items.data());
+            f32 left = FLT_MAX;
+            for (usize index = start + 1; index < items.size(); ++index) {
+                const kit::record_item &item = items[index];
+                if (item.kind == kit::widget_kind::PROPERTY_ROW || item.kind == kit::widget_kind::PROPERTY_GROUP ||
+                    item.kind == kit::widget_kind::SECTION) {
+                    break;
+                }
+                const bool mark = item.kind == kit::widget_kind::DOT || item.kind == kit::widget_kind::PIN_TOGGLE;
+                const bool within = item.bounds.min.x >= row->bounds.min.x &&
+                  item.bounds.max.x <= row->bounds.max.x + 0.5f &&
+                  item.bounds.min.y >= row->bounds.min.y - 0.5f && item.bounds.max.y <= row->bounds.max.y + 0.5f;
+                if (!mark && within) {
+                    left = std::min(left, item.bounds.min.x);
+                }
+            }
+            REQUIRE(left < FLT_MAX);
+            return left;
+        }
+
+        /// <summary>
+        /// A drag of the divider of 'row' (from the middle of its label gap, which ends GAP_ROW before its values) by
+        /// 'by'.
+        /// </summary>
+        void drag_divider(
+          editor_test::headless_editor &editor,
+          inspector_panel &panel,
+          imgui_frame_scope &scope,
+          const kit::record_item *row,
+          f32 by
+        ) {
+            const f32 gap = kit::require_kit().tokens().px(kit::metric::GAP_ROW);
+            const math::vec2 from(values_left(row) - gap * 0.5f, row->bounds.centre().y);
+            const math::vec2 to = from + math::vec2(by, 0.0f);
+            const auto mouse = [&](math::vec2 point, bool held) {
+                scope.set_mouse(point, held);
+                draw(editor, panel, scope);
+            };
+            mouse(from, false);
+            CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+            mouse(from, true);
+            mouse(to, true);
+            mouse(to, false);
+            mouse(math::vec2(1.0f, 1.0f), false);
+        }
+    }
+
+    TEST_CASE("inspector_panel - dragging Transform's divider moves Transform's rows only, not the Entity section's or "
+      "the Sprite's") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "sprite"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const f32 layer = values_left(row_in(ENTITY_SECTION, inspector_panel::LAYER_KEY));
+        const f32 position = values_left(row_in(TRANSFORM, "/position"));
+        const f32 sprite = values_left(first_row_in(SPRITE));
+        // At rest every section has the default: one x for all the values (the mock-up's alignment).
+        CHECK(layer == position);
+        CHECK(sprite == position);
+        drag_divider(editor, panel, scope, row_in(TRANSFORM, "/position"), 16.0f);
+        CHECK(values_left(row_in(TRANSFORM, "/position")) == position + 16.0f);
+        CHECK(values_left(row_in(TRANSFORM, "/scale")) == position + 16.0f);
+        CHECK(values_left(row_in(ENTITY_SECTION, inspector_panel::LAYER_KEY)) == layer);
+        CHECK(values_left(first_row_in(SPRITE)) == sprite);
+        // Then the Sprite's, the other way: Transform keeps its own.
+        drag_divider(editor, panel, scope, first_row_in(SPRITE), -12.0f);
+        CHECK(values_left(first_row_in(SPRITE)) == sprite - 12.0f);
+        CHECK(values_left(row_in(TRANSFORM, "/position")) == position + 16.0f);
+        CHECK(values_left(row_in(ENTITY_SECTION, inspector_panel::LAYER_KEY)) == layer);
+    }
+
+    TEST_CASE("inspector_panel - a component type keeps its width whichever entity is selected") {
+        editor_test::headless_editor editor = {};
+        const std::string first = editor.create_entity("First");
+        const std::string second = editor.create_entity("Second");
+        select(editor, first);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const f32 position = values_left(row_in(TRANSFORM, "/position"));
+        drag_divider(editor, panel, scope, row_in(TRANSFORM, "/position"), 20.0f);
+        REQUIRE(values_left(row_in(TRANSFORM, "/position")) == position + 20.0f);
+        // Another entity's Transform shows the width dragged, and so does the first one's again.
+        select(editor, second);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(values_left(row_in(TRANSFORM, "/position")) == position + 20.0f);
+        CHECK(values_left(row_in(ENTITY_SECTION, inspector_panel::LAYER_KEY)) == position);
+        select(editor, first);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(values_left(row_in(TRANSFORM, "/position")) == position + 20.0f);
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("inspector_panel - a script class keeps its width across entities and slots, another class its own") {
+        editor_test::headless_editor editor = {};
+        register_script_class(editor, "Game.Mover", {"speed"});
+        register_script_class(editor, "Game.Tuned", {"count"});
+        const std::string first = editor.create_entity("First");
+        const std::string second = editor.create_entity("Second");
+        const auto attach = [&editor](const std::string &guid, std::string_view name, std::string_view field) {
+            (void) editor.ok(
+              "script.attach",
+              core::json::object({
+                {"entity", guid},
+                {"className", std::string(name)},
+                {"fields", core::json::object({{std::string(field), 1}})},
+              })
+            );
+        };
+        attach(first, "Game.Mover", "speed");
+        // On the second entity Mover is the second script, after a Tuned.
+        attach(second, "Game.Tuned", "count");
+        attach(second, "Game.Mover", "speed");
+        select(editor, first);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        constexpr std::string_view SECOND_SCRIPT = "conjure.scripting.script_component[1]";
+        const f32 start = values_left(first_row_in(SCRIPT_SECTION));
+        drag_divider(editor, panel, scope, first_row_in(SCRIPT_SECTION), -14.0f);
+        REQUIRE(values_left(first_row_in(SCRIPT_SECTION)) == start - 14.0f);
+        CHECK(values_left(row_in(TRANSFORM, "/position")) == start);
+        select(editor, second);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        // Mover in the second slot shows its class's width; Tuned keeps the default.
+        CHECK(values_left(first_row_in(SECOND_SCRIPT)) == start - 14.0f);
+        CHECK(values_left(first_row_in(SCRIPT_SECTION)) == start);
+    }
+#endif
 
     /*-----------------------------------------------------------------------*/
     // The entity block

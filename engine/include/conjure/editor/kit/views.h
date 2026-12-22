@@ -11,6 +11,7 @@
 #include "conjure/core/math.h"
 #include "conjure/core/types.h"
 
+#include <array>
 #include <optional>
 #include <span>
 #include <string>
@@ -80,7 +81,8 @@ namespace conjure::editor::kit {
     inline constexpr f32 VIEW_ROW_PADDING = 8.0f;
 
     /// <summary>
-    /// The least width a table column keeps when the user narrows it, in pixels at 100 %.
+    /// The least width a table column keeps when the user narrows it, and the least a FILL column (or a log's message)
+    /// keeps when the user widens another, in pixels at 100 %.
     /// </summary>
     inline constexpr f32 TABLE_MIN_COLUMN = 24.0f;
 
@@ -775,6 +777,8 @@ namespace conjure::editor::kit {
         bool follow = false;                    // auto-scroll: while the view is at its bottom it stays there as rows
                                                 // are added; scrolled up, it stays where the user put it
         bool showTime = true;                   // LOG: the time column (false while the lines have no time)
+        bool resizable = false;                 // LOG: the gaps after the time, level and category columns drag
+                                                // their widths (list_view)
     };
 
     /// <summary>
@@ -808,13 +812,25 @@ namespace conjure::editor::kit {
     [[nodiscard]] CONJURE_API f32 log_time_width(const text_metrics &metrics);
 
     /// <summary>
-    /// Places a log line's columns in its rectangle. Pure.
+    /// How many log columns a resizable list_view lets the user drag: time, level and category (the message takes the
+    /// rest).
+    /// </summary>
+    inline constexpr usize LOG_RESIZABLE_COLUMNS = 3;
+
+    /// <summary>
+    /// Places a log line's columns in its rectangle. 'widths' (time, level, category, in pixels at 100 %: the tokens'
+    /// scale applies) replaces a column's own width where an entry is above 0 and finite, never under
+    /// TABLE_MIN_COLUMN; a missing or 0 entry keeps the column's own. Where the dragged widths would leave the message
+    /// under TABLE_MIN_COLUMN (a list narrowed after a drag), the columns dragged wider than their own are placed
+    /// narrower, each giving back in proportion to what it was widened by, down to its own width at most; 'widths'
+    /// itself is unchanged, so they come back as the rectangle widens again. Pure.
     /// </summary>
     [[nodiscard]] CONJURE_API log_line_columns arrange_log_line(
       const rect &area,
       bool showTime,
       const text_metrics &metrics,
-      const token_set &tokens
+      const token_set &tokens,
+      std::span<const f32> widths = {}
     );
 
     /// <summary>
@@ -860,8 +876,16 @@ namespace conjure::editor::kit {
     /// A virtualised list (3.16.5) of LOG lines or HISTORY entries, drawn as tree_view draws its rows (the clipper, the
     /// index loop). A log line is one line: a message too long for its column ends in an ellipsis, a message of several
     /// lines shows its first with an ellipsis after it, and either shows whole in a tooltip while the pointer rests on
-    /// it. A history entry is a row that presses (the caller undoes or redoes to it). With 'follow' the view keeps to
-    /// its bottom while it is there, a change of its height included. Cannot be copied or moved.
+    /// it. A resizable LOG list shows one unbroken 1 px line2 line down the gap after each of its time, level and
+    /// category columns through the lines shown (line2 under the pointer and while dragged too, the pointer the
+    /// horizontal resize arrows): dragging it from any line resizes the column (never under
+    /// TABLE_MIN_COLUMN, nor so wide the message goes under TABLE_MIN_COLUMN; the message takes what is left and a cut
+    /// text ends in an ellipsis; a list narrowed after a drag places the dragged columns narrower, as arrange_log_line
+    /// says, and a drag there starts from the widths shown, as a table's), a double click gives the column its own
+    /// width back. A click, or a wobble under the drag threshold, changes no width. The widths are kept for the session
+    /// in the view's window state, as a table's, and take effect from the next frame. A history entry is a row that
+    /// presses (the caller undoes or redoes to it). With 'follow' the view keeps to its bottom while it is there, a
+    /// change of its height included. Cannot be copied or moved.
     /// </summary>
     class CONJURE_API list_view final {
         private:
@@ -932,6 +956,7 @@ namespace conjure::editor::kit {
 
         private:
             void finish();
+            void resize_grips(const rect &firstRow);
     };
 
     /*-----------------------------------------------------------------------*/
@@ -941,7 +966,8 @@ namespace conjure::editor::kit {
     /// One column of a table: its header (CAPTION, faint), its track (FIXED or FIT pixels at 100 %, or FILL by weight
     /// with a least size at 100 %, as a column template's "150" and "1fr" give: row_layout::from_template), how its
     /// header and text cells align, and whether a click on its header sorts by it and a drag of its header's trailing
-    /// edge resizes it (FIXED and FIT columns: a FILL column takes what the others leave).
+    /// edge resizes it (FIXED and FIT columns: a FILL column takes what the others leave, so a column after the FILL
+    /// one is resized by its leading edge, the boundary that moves).
     /// </summary>
     struct table_column {
         std::string_view header = {};
@@ -978,7 +1004,11 @@ namespace conjure::editor::kit {
     /// <summary>
     /// Where a table's columns land across 'width' from 'origin': PAD_CONTROL at both ends and GAP_LOG (10) between
     /// columns, each column its track at the tokens' scale, or its width in 'widths' (pixels at 100 %, one per column)
-    /// where that is above 0: the width the user dragged it to. Pure.
+    /// where that is above 0: the width the user dragged it to. Where the dragged widths would leave a FILL column
+    /// under its least (TABLE_MIN_COLUMN, or its track's own where it is more; a table narrowed after a drag), the
+    /// columns dragged wider than their track are placed narrower, each giving back in proportion to what it was
+    /// widened by, down to its track at most, until every FILL column has its least; 'widths' itself is unchanged,
+    /// so they come back as the table widens again. Pure.
     /// </summary>
     [[nodiscard]] CONJURE_API row_arrangement arrange_columns(
       std::span<const table_column> columns,
@@ -1006,12 +1036,21 @@ namespace conjure::editor::kit {
     /// A virtualised table (3.16.5): a 24 px header row of kit-drawn cells over a scrolling window of 30 px rows, with
     /// a 1 px line rule under the header and under each row, the columns arranged by the pure arrange_columns(). A
     /// click on a sortable header sorts by its column (ascending, then descending; a chevron shows which); a drag of a
-    /// resizable column's trailing edge (the gap after it) resizes it, a double click there gives it back its track.
-    /// The order and the widths are kept for the session in the state of the window the table is drawn in, and take
-    /// effect from the next frame. Rows are drawn through table_row in the index loop. A double click on a selectable
-    /// table's row, or Enter on the row the keyboard is on, activates it (table_row::activated()); with dragSource a
-    /// row with a payload dragged out carries it as GRID_DRAG_PAYLOAD, the kit's tooltip showing its dragLabel at the
-    /// pointer and the row keeping its look at rest while it is carried. Cannot be copied or moved.
+    /// resizable column's trailing edge (the gap after it, or before it for a column after the FILL one, where one
+    /// unbroken 1 px line2 line runs from the header's top down through every row shown, selected ones included, line2
+    /// under the pointer and while dragged too) resizes it so the edge follows the pointer, from
+    /// the header or from any row's part of the gap (a click there selects no row), and a double click there gives it
+    /// back its track. A drag never narrows a column under TABLE_MIN_COLUMN, nor widens it past what leaves the FILL
+    /// column its least (TABLE_MIN_COLUMN, or its track's own where it is more), so the columns after it stay in view:
+    /// there the edge stops and the pointer runs on. A table narrowed after a drag places its dragged columns narrower
+    /// so the FILL column keeps its least (arrange_columns), keeping the widths dragged to for when it widens again: a
+    /// click on an edge there changes no width, and once a drag there moves, every dragged column keeps the width it is
+    /// shown at, so the edge follows the pointer from where it was. The order and the widths are kept for the session
+    /// in the state of the window the table is drawn in, and take effect from the next frame. Rows are drawn through
+    /// table_row in the index loop. A double click on a selectable table's row, or Enter on the row the keyboard is on,
+    /// activates it (table_row::activated()); with dragSource a row with a payload dragged out carries it as
+    /// GRID_DRAG_PAYLOAD, the kit's tooltip showing its dragLabel at the pointer and the row keeping its look at rest
+    /// while it is carried. Cannot be copied or moved.
     /// </summary>
     class CONJURE_API table_view final {
         private:
@@ -1023,6 +1062,20 @@ namespace conjure::editor::kit {
             u32 mId = 0;
             bool mSortChanged = false;
             bool mFinished = false;
+
+            /// <summary>
+            /// A resizable column's divider strip down the rows (in the rows' window, before any row): its id and what
+            /// the pointer does there this frame. The header's grip and it are one divider.
+            /// </summary>
+            struct rows_grip {
+                u32 id = 0;
+                bool hovered = false;
+                bool held = false;
+            };
+            std::array<rows_grip, MAX_ROW_SLOTS> mRowsGrips = {};
+            std::optional<painter> mRowsPaint = {}; // over the rows' window's draw list while it shows (the dividers')
+            rect mRowsClip = {};                    // the rows' visible area, in screen pixels
+            f32 mRowsBottom = 0.0f;                 // the last row's bottom, in screen pixels (the dividers' end)
 
             friend class table_row;
 
@@ -1085,7 +1138,9 @@ namespace conjure::editor::kit {
 
         private:
             void finish();
+            void rows_grips();
             void draw_header();
+            void paint_divider(f32 left, f32 width, bool headerVisible) const;
     };
 
     /// <summary>

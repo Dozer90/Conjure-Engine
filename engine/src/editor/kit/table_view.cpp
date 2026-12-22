@@ -14,6 +14,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
+#include <span>
 
 // The table view (views.h, docs/design/04b_editor_widget_kit.md 3.16.5): a header of kit-drawn cells that sort and
 // resize, over virtualised rows with line rules.
@@ -24,16 +26,20 @@ namespace conjure::editor::kit {
         constexpr std::string_view TABLE_VIEW_ROW_KEY = "row";
         constexpr std::string_view HEADER_KEY = "header";
         constexpr std::string_view RESIZE_KEY = "resize";
+        constexpr std::string_view ROWS_RESIZE_KEY = "resize.rows";
         constexpr std::string_view HINT_KEY = "hint";
         constexpr std::string_view TABLE_VIEW_CHEVRON_ICON = "chevron.down";
 
         // The table's state in the window it is drawn in, under the view's id: the order, whether the last frame's
-        // header changed it, and each column's dragged width (pixels at 100 %) and the width a drag started from.
+        // header changed it, each column's dragged width (pixels at 100 %), the width a drag started from and the
+        // most that drag can widen it to, and whether the pointer has moved since the grip held was pressed.
         constexpr std::string_view SORT_COLUMN_STATE = "sort.column";
         constexpr std::string_view SORT_DIRECTION_STATE = "sort.direction";
         constexpr std::string_view SORT_CHANGED_STATE = "sort.changed";
         constexpr std::string_view WIDTH_STATE = "width";
         constexpr std::string_view DRAG_STATE = "drag";
+        constexpr std::string_view DRAG_MOST_STATE = "drag.most";
+        constexpr std::string_view DRAG_MOVED_STATE = "drag.moved";
 
         // The column an order names before the header was ever clicked (no state yet).
         constexpr int NEVER_SORTED = -2;
@@ -44,6 +50,10 @@ namespace conjure::editor::kit {
 
         // A text is cut when it is wider than its room by more than this (painter::text_in's own tolerance).
         constexpr f32 CUT_TOLERANCE = 1.0f / 16.0f;
+
+        // A dragged column shown narrower than its dragged width by more than this was narrowed by the layout (a panel
+        // narrowed after the drag); less is the arithmetic of placing the row.
+        constexpr f32 NARROWED_TOLERANCE = 1.0f / 16.0f;
 
         [[nodiscard]] ImGuiID state_key(u32 view, std::string_view name) {
             return ImHashStr(name.data(), name.size(), view);
@@ -70,6 +80,70 @@ namespace conjure::editor::kit {
                 ImDrawVert &vertex = list->VtxBuffer[index];
                 vertex.pos = ImVec2(centreX * 2.0f - vertex.pos.x, centreY * 2.0f - vertex.pos.y);
             }
+        }
+
+        /// <summary>
+        /// As a drag of column 'pressed''s grip first moves: each other column dragged to a width (in 'state', under
+        /// table 'view') that 'placed' shows narrower, as in a table narrowed after the drag, takes the width shown as
+        /// its dragged width, so the row fits as it is shown and the pressed column alone changes as the pointer moves
+        /// (#327). Columns shown at their dragged width are left as they are.
+        /// </summary>
+        void keep_shown_widths(
+          ImGuiStorage &state,
+          u32 view,
+          std::span<const table_column> columns,
+          const row_arrangement &placed,
+          usize pressed,
+          const token_set &tokens
+        ) {
+            const f32 scale = std::max(tokens.scale, MIN_KIT_SCALE);
+            for (usize index = 0; index < columns.size() && index < placed.count; ++index) {
+                const ImGuiID key = state_key(view, WIDTH_STATE, index);
+                const f32 dragged = state.GetFloat(key, 0.0f);
+                if (index == pressed || columns[index].track.kind == slot_kind::FILL || !std::isfinite(dragged) ||
+                    !(dragged > 0.0f)) {
+                    continue;
+                }
+                const f32 shown = placed.box(index).extent;
+                if (shown < view_px(std::max(dragged, TABLE_MIN_COLUMN), tokens) - NARROWED_TOLERANCE) {
+                    state.SetFloat(key, shown / scale);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Where a column's resize grip lies across: from 'start' (NaN for a column without one), 'leading' when it is
+        /// the column's leading edge.
+        /// </summary>
+        struct grip_place {
+            f32 start = std::numeric_limits<f32>::quiet_NaN();
+            bool leading = false;
+        };
+
+        /// <summary>
+        /// Each column's resize grip, 'width' wide: the gap after a resizable column that is not FILL, or the gap
+        /// before it for a column after a FILL one, since a FILL column takes what the others leave, so such a column
+        /// keeps its trailing edge where it is and moves its leading edge when its width changes; its grip is that
+        /// leading edge, so the boundary dragged follows the pointer (#327).
+        /// </summary>
+        [[nodiscard]] std::array<grip_place, MAX_ROW_SLOTS> grip_places(
+          std::span<const table_column> columns,
+          const row_arrangement &placed,
+          f32 width
+        ) noexcept {
+            std::array<grip_place, MAX_ROW_SLOTS> places = {};
+            bool fillBefore = false;
+            for (usize index = 0; index < columns.size() && index < placed.count && index < places.size(); ++index) {
+                const table_column &column = columns[index];
+                const bool leading = fillBefore;
+                fillBefore = fillBefore || column.track.kind == slot_kind::FILL;
+                if (!column.resizable || column.track.kind == slot_kind::FILL) {
+                    continue;
+                }
+                const slot_box box = placed.box(index);
+                places[index] = grip_place{leading ? box.start - width : box.end(), leading};
+            }
+            return places;
         }
 
         /// <summary>
@@ -176,6 +250,7 @@ namespace conjure::editor::kit {
         const f32 left = window.WorkRect.Min.x;
         const f32 width = std::max(0.0f, window.WorkRect.Max.x - left);
         mColumns = arrange_columns(mProps.columns, left, width, tokens, dragged);
+        rows_grips();
     }
 
     table_view::~table_view() {
@@ -221,6 +296,53 @@ namespace conjure::editor::kit {
         }
     }
 
+    void table_view::rows_grips() {
+        // In the rows' window before any row, so a divider's strip takes the left button over the rows it runs down
+        // (ImGui gives the hover to the first item under it; the rows let others overlap them): a press in a row's
+        // part of the gap drags the column and selects no row. It takes nothing else: the row there is hovered too,
+        // for its tooltip and right-click menu (share_hover), and keeps its look. Its state joins the header grip's
+        // in draw_header, which paints the one line.
+        const token_set &tokens = mFrame->kit->tokens();
+        ImGuiWindow &window = *mFrame->window;
+        // The dividers are painted after the rows' window closes (draw_header), into its draw list.
+        mRowsPaint.emplace(*window.DrawList, *mFrame->kit);
+        mRowsClip = rect{
+          math::vec2(window.InnerClipRect.Min.x, window.InnerClipRect.Min.y),
+          math::vec2(window.InnerClipRect.Max.x, window.InnerClipRect.Max.y),
+        };
+        const f32 rowsTop = detail::next_row(*mFrame).min.y;
+        mRowsBottom = rowsTop + static_cast<f32>(mProps.rows) * mFrame->rowHeight;
+        const f32 top = std::max(rowsTop, window.InnerClipRect.Min.y);
+        const f32 bottom = std::min(mRowsBottom, window.InnerClipRect.Max.y);
+        if (!(bottom > top)) {
+            return;
+        }
+        const f32 gripWidth = std::max(tokens.px(metric::LINE_WIDTH), tokens.px(metric::GAP_LOG));
+        const std::array<grip_place, MAX_ROW_SLOTS> places = grip_places(mProps.columns, mColumns, gripWidth);
+        const layout_guard layout;
+        for (usize index = 0; index < mProps.columns.size() && index < mColumns.count; ++index) {
+            const grip_place &place = places[index];
+            if (!std::isfinite(place.start)) {
+                continue;
+            }
+            const rect strip{math::vec2(place.start, top), math::vec2(place.start + gripWidth, bottom)};
+            const id_scope scope(static_cast<u64>(index));
+            widget_options handle = {};
+            handle.kind = widget_kind::SEPARATOR;
+            handle.focusable = false;
+            widget_scope item(ROWS_RESIZE_KEY, strip, handle);
+            rows_grip &grip = mRowsGrips[index];
+            grip.id = item.id();
+            grip.hovered = item.hovered();
+            grip.held = item.held();
+            detail::share_hover(item);
+            if (grip.hovered || grip.held) {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+            }
+            item.describe(colour_token::CLEAR, colour_token::LINE2, colour_token::CLEAR, type_role::CAPTION);
+        }
+    }
+
     void table_view::draw_header() {
         // In the window the table is drawn in, at the row taken above the rows; the layout stays below the rows.
         const layout_guard layout;
@@ -239,6 +361,28 @@ namespace conjure::editor::kit {
         // The header's cells and grips are items of the window the table is drawn in, keyed under the table's own id
         // (its rows are scoped by their window), so two tables there never share an id.
         const id_scope table(static_cast<u64>(mId));
+        // A column after the FILL one is dragged by its leading edge (grip_places).
+        const f32 gripWidth = std::max(line, gap);
+        const std::array<grip_place, MAX_ROW_SLOTS> places = grip_places(mProps.columns, mColumns, gripWidth);
+        // What the FILL columns can give up before they come to their least (TABLE_MIN_COLUMN, or their track's own
+        // where it is more): the most a drag widens a column by, so the FILL column keeps its least and the columns
+        // after it stay in view, a leading grip stopping where it is once the FILL column is at its least (#327). A
+        // table without a FILL column has nothing to take from, and its drags no upper bound. The room is summed over
+        // the FILL columns, which is exact for one (no resizable table has two); with several, arrange_columns still
+        // keeps each its own least, so a column dragged past it shows no wider. A panel narrowed after a drag is
+        // arrange_columns' too: it places the dragged columns narrower, so a drag starts from the width shown, and
+        // as it moves the other dragged columns keep the widths shown (keep_shown_widths).
+        f32 fillRoom = 0.0f;
+        bool hasFill = false;
+        for (usize index = 0; index < mProps.columns.size() && index < mColumns.count; ++index) {
+            const slot &track = mProps.columns[index].track;
+            if (track.kind == slot_kind::FILL) {
+                const f32 least = view_px(std::max(TABLE_MIN_COLUMN, track.size), tokens);
+                fillRoom += std::max(0.0f, mColumns.box(index).extent - least);
+                hasFill = true;
+            }
+        }
+        const f32 room = hasFill ? fillRoom : std::numeric_limits<f32>::infinity();
         for (usize index = 0; index < mProps.columns.size() && index < mColumns.count; ++index) {
             const table_column &column = mProps.columns[index];
             const slot_box box = mColumns.box(index);
@@ -298,46 +442,103 @@ namespace conjure::editor::kit {
                 }
             }
 
-            // The grip: the gap after the column, which drags its width; a double click gives it back its track.
-            if (!column.resizable || column.track.kind == slot_kind::FILL) {
+            // The grip: the gap after the column (before it, for a column after the FILL one), which drags its
+            // width; a double click gives it back its track. It and the column's strip down the rows are one divider.
+            const grip_place &place = places[index];
+            if (!std::isfinite(place.start)) {
                 continue;
             }
+            const bool leadingGrip = place.leading;
             const rect grip{
-              math::vec2(box.end(), mHeader.min.y),
-              math::vec2(box.end() + std::max(line, gap), mHeader.max.y),
+              math::vec2(place.start, mHeader.min.y),
+              math::vec2(place.start + gripWidth, mHeader.max.y),
             };
             widget_options handle = {};
             handle.kind = widget_kind::TABLE_HEADER;
             handle.focusable = false;
             widget_scope item(RESIZE_KEY, grip, handle);
-            if (item.hovered() || item.held()) {
+            const rows_grip &rows = mRowsGrips[index];
+            const bool hovered = item.hovered() || rows.hovered;
+            const bool held = item.held() || rows.held;
+            if (hovered || held) {
                 ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
             }
+            const bool justPressed = context.ActiveIdIsJustActivated && context.ActiveId != 0 &&
+              (context.ActiveId == item.id() || context.ActiveId == rows.id);
             const f32 scale = std::max(tokens.scale, MIN_KIT_SCALE);
-            if (item.hovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                 state.SetFloat(state_key(mId, WIDTH_STATE, index), 0.0f);
                 state.SetFloat(state_key(mId, DRAG_STATE, index), DRAG_RESET);
-            } else if (item.held()) {
-                if (context.ActiveIdIsJustActivated && context.ActiveId == item.id()) {
+            } else if (held) {
+                // The bounds are taken as the drag starts, from the columns the press saw.
+                const f32 widest = (box.extent + room) / scale;
+                const ImGuiID movedKey = state_key(mId, DRAG_MOVED_STATE);
+                if (justPressed) {
                     state.SetFloat(state_key(mId, DRAG_STATE, index), box.extent / scale);
+                    state.SetFloat(state_key(mId, DRAG_MOST_STATE, index), widest);
+                    state.SetBool(movedKey, false);
                 }
                 const f32 start = state.GetFloat(state_key(mId, DRAG_STATE, index), box.extent / scale);
-                if (start >= 0.0f) {
-                    const f32 moved = (context.IO.MousePos.x - context.IO.MouseClickedPos[ImGuiMouseButton_Left].x) /
-                      scale;
-                    state.SetFloat(state_key(mId, WIDTH_STATE, index), std::max(TABLE_MIN_COLUMN, start + moved));
+                const f32 moved =
+                  (context.IO.MousePos.x - context.IO.MouseClickedPos[ImGuiMouseButton_Left].x) / scale;
+                // Nothing is written until the pointer moves past the drag threshold, so a click, and its wobble of a
+                // pixel or two, keeps the widths dragged to. As it first moves, the other dragged columns take the
+                // widths shown, so the grip follows the pointer from where the press saw it; past the threshold the
+                // width takes the whole movement, so the line catches up with the pointer. A pointer whose position
+                // is not known (outside every window, on some backends) writes nothing.
+                const bool known = ImGui::IsMousePosValid();
+                if (start >= 0.0f && known && !state.GetBool(movedKey, false) && detail::drag_past_threshold()) {
+                    state.SetBool(movedKey, true);
+                    keep_shown_widths(state, mId, mProps.columns, mColumns, index, tokens);
+                }
+                if (start >= 0.0f && known && state.GetBool(movedKey, false)) {
+                    const f32 most =
+                      std::max(TABLE_MIN_COLUMN, state.GetFloat(state_key(mId, DRAG_MOST_STATE, index), widest));
+                    const f32 resized = leadingGrip ? start - moved : start + moved;
+                    state.SetFloat(state_key(mId, WIDTH_STATE, index), std::clamp(resized, TABLE_MIN_COLUMN, most));
                 }
             }
-            const bool lit = item.hovered() || item.held();
-            const colour_token edge = lit ? colour_token::ACCENT : colour_token::CLEAR;
-            item.describe(colour_token::CLEAR, edge, colour_token::CLEAR, type_role::CAPTION);
-            if (lit && item.visible()) {
-                // A 1 px accent line down the middle of the gap, as a dock splitter lights under the pointer.
-                const f32 middle = std::floor(grip.centre().x);
-                const rect splitter{math::vec2(middle, grip.min.y), math::vec2(middle + line, grip.max.y)};
-                item.paint().fill(splitter, colour_token::ACCENT);
-            }
+            // One unbroken 1 px line down the middle of the gap from the header's top through every row shown, the
+            // selected ones included (the owner's look, round 4: "It must be one single line as it moves everything
+            // together"), in line2 at rest, so it can be found (his ruling on form 17c), under the pointer and while
+            // dragged (his round 5 look: "Keep the line using the dark accent colour, I don't like the changing
+            // hovered or clicked."); the resize pointer shows it can be dragged. The strip down the rows records
+            // line2 as it is submitted.
+            item.describe(colour_token::CLEAR, colour_token::LINE2, colour_token::CLEAR, type_role::CAPTION);
+            paint_divider(std::floor(grip.centre().x), line, item.visible());
         }
+    }
+
+    void table_view::paint_divider(f32 left, f32 width, bool headerVisible) const {
+        // line2 in every state, at rest, under the pointer and while dragged (draw_header).
+        constexpr colour_token DIVIDER_COLOUR = colour_token::LINE2;
+        const f32 right = left + width;
+        if (!mRowsPaint.has_value() || mRowsPaint->draw_list() == nullptr) {
+            // The rows' window shows nothing this frame: the header's piece only.
+            if (headerVisible) {
+                const rect piece{math::vec2(left, mHeader.min.y), math::vec2(right, mHeader.max.y)};
+                painter::window().fill(piece, DIVIDER_COLOUR);
+            }
+            return;
+        }
+        // One quad in the rows' window's draw list, which ImGui renders after the window the header is in, so it lies
+        // over the rows' fills (a selected row's accentSoft) and the rules, with no seam where the header meets the
+        // rows: clipped to the header and the rows' visible area together, inside what clips the header.
+        const ImGuiWindow *host = ImGui::GetCurrentWindowRead();
+        ImVec2 clipMin(std::min(mHeader.min.x, mRowsClip.min.x), std::min(mHeader.min.y, mRowsClip.min.y));
+        ImVec2 clipMax(std::max(mHeader.max.x, mRowsClip.max.x), std::max(mHeader.max.y, mRowsClip.max.y));
+        if (host != nullptr) {
+            clipMin = ImMax(clipMin, host->ClipRect.Min);
+            clipMax = ImMin(clipMax, host->ClipRect.Max);
+        }
+        if (!(clipMax.x > clipMin.x) || !(clipMax.y > clipMin.y)) {
+            return;
+        }
+        const f32 bottom = std::max(mHeader.max.y, std::min(mRowsBottom, mRowsClip.max.y));
+        ImDrawList &rows = *mRowsPaint->draw_list();
+        rows.PushClipRect(clipMin, clipMax, false);
+        mRowsPaint->fill(rect{math::vec2(left, mHeader.min.y), math::vec2(right, bottom)}, DIVIDER_COLOUR);
+        rows.PopClipRect();
     }
 
     /*===========================================================================*/
@@ -367,6 +568,11 @@ namespace conjure::editor::kit {
         widget_scope item(TABLE_VIEW_ROW_KEY, mBounds, options);
         mAfter = save_layout_state();
         mLook = item.look();
+        // In a divider's gap the row is hovered for its tooltip and menu, but keeps its look: a left press there
+        // drags the column (table_view::rows_grips).
+        if (std::ranges::any_of(table.mRowsGrips, [](const table_view::rows_grip &grip) { return grip.hovered; })) {
+            mLook = mLook & ~item_state_flags::HOVERED;
+        }
         mDisabled = item.disabled();
         mPressed = item.pressed();
         mRecordItem = item.record_index();

@@ -17,6 +17,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <limits>
 
 // The kit's containers (docs/design/04b_editor_widget_kit.md 3.16.5): the viewport bars, the toolbar and status strips,
 // and the panel shell with the dock chrome of 3.16.8 (path 1).
@@ -1742,9 +1743,20 @@ namespace conjure::editor::kit {
         constexpr std::string_view MARKS_KEY = "#marks";
         constexpr std::string_view GRIP_KEY = "#label_grip";
 
-        // The drag belongs to one row's grip. Its starting width and the chosen width belong to the whole grid.
+        // A section's chosen label width, under its width key's id (property_section_props::widthKey) in the grid's
+        // scope: never the section's own id, which keeps its open state. The drag belongs to the strip that started
+        // it; its starting width, like the chosen width, to the width key, so sections that share one drag together.
+        constexpr const char *LABEL_WIDTH_KEY = "#label_width";
         constexpr const char *DRAG_OWNER = "#drag_owner";
         constexpr const char *DRAG_START = "#drag_start";
+
+        // The pieces a section's divider line ran in, in the frame noted, under the section's id: how many, and each
+        // one's top and bottom as offsets from the header's bottom (so a scroll, or a section above that opens or
+        // closes, moves them with it). The next frame's strip lies over them.
+        constexpr const char *ROWS_FRAME = "#rows_frame";
+        constexpr const char *PIECE_COUNT = "#piece_count";
+        constexpr const char *PIECE_TOP = "#piece_top";
+        constexpr const char *PIECE_BOTTOM = "#piece_bottom";
 
         // A manual split allows shorter labels and three 40 px fields with their 15 px axis tags (3.16.12).
         constexpr f32 MIN_DRAG_LABEL = 48.0f;
@@ -1755,6 +1767,14 @@ namespace conjure::editor::kit {
         /// </summary>
         [[nodiscard]] f32 scaled_px(f32 base, const token_set &tokens) noexcept {
             return std::round(base * tokens.scale);
+        }
+
+        /// <summary>
+        /// The window's storage key of an edge ('name': PIECE_TOP or PIECE_BOTTOM) of a section's line piece 'index'.
+        /// </summary>
+        [[nodiscard]] u32 piece_key(const char *name, u32 sectionId, usize index) noexcept {
+            const u32 at = static_cast<u32>(index);
+            return ImHashStr(name, 0, ImHashData(&at, sizeof(at), sectionId));
         }
 
         /// <summary>
@@ -2275,46 +2295,19 @@ namespace conjure::editor::kit {
         mWidth = sized ? props.width : std::max(0.0f, available_width());
         push_key(key);
         if (props.resizable) {
-            mWidthKey = widget_id("#label_width");
-            mFirstGrip = mKit->mPropertyGrips.size();
+            // The bounds of a section's dragged width; a narrowed panel clamps what is shown, and keeps the choice
+            // for when the panel grows again.
             const token_set &tokens = mKit->tokens();
-            const f32 scale = std::max(tokens.scale, MIN_KIT_SCALE);
-            const f32 least = scaled_px(MIN_DRAG_LABEL, tokens);
-            const f32 most = std::max(tokens.px(metric::LABEL_WIDTH), label_room_px(mWidth, MIN_DRAG_VALUES, tokens));
-            ImGuiStorage &state = *ImGui::GetStateStorage();
-            const ImGuiContext &context = *ImGui::GetCurrentContext();
-            // Apply the drag before laying out even the first row, including movement on the release frame.
-            if (context.ActiveId != 0 && context.ActiveId ==
-                std::bit_cast<u32>(state.GetInt(ImHashStr(DRAG_OWNER, 0, mWidthKey)))) {
-                const f32 start = state.GetFloat(ImHashStr(DRAG_START, 0, mWidthKey));
-                const f32 delta = context.IO.MousePos.x - context.IO.MouseClickedPos[ImGuiMouseButton_Left].x;
-                const bool moved = delta != 0.0f || context.IO.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] > 0.0f;
-                if (moved && ImGui::IsMousePosValid()) {
-                    state.SetFloat(mWidthKey, std::clamp(start + delta, least, most) / scale);
-                }
-            }
-            // Temporarily narrowing the panel keeps the user's choice for when the panel grows again.
-            const f32 chosen = state.GetFloat(mWidthKey);
-            mLabelWidth = std::clamp(chosen > 0.0f ? scaled_px(chosen, tokens) : mLabelWidth, least, most);
+            mResizable = true;
+            mLeastLabel = scaled_px(MIN_DRAG_LABEL, tokens);
+            mMostLabel = std::max(tokens.px(metric::LABEL_WIDTH), label_room_px(mWidth, MIN_DRAG_VALUES, tokens));
+            mLabelWidth = std::clamp(mLabelWidth, mLeastLabel, mMostLabel);
         }
         // The sections and blocks stack exactly: the kit's own gaps, none of ImGui's.
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
     }
 
     property_grid::~property_grid() {
-        if (mWidthKey != 0) {
-            // A hover on any row lights the same divider on them all, leaving headers and notes alone.
-            if (mShowDivider) {
-                const painter paint = painter::window();
-                const f32 line = mKit->tokens().px(metric::LINE_WIDTH);
-                for (usize index = mFirstGrip; index < mKit->mPropertyGrips.size(); ++index) {
-                    const rect &grip = mKit->mPropertyGrips[index];
-                    const f32 x = std::floor(grip.centre().x);
-                    paint.fill(rect{math::vec2(x, grip.min.y), math::vec2(x + line, grip.max.y)}, colour_token::LINE2);
-                }
-            }
-            mKit->mPropertyGrips.resize(mFirstGrip);
-        }
         ImGui::PopStyleVar();
         ImGui::PopID();
         if (mReveal == nullptr || !mReveal->mPending || mMet) {
@@ -2328,48 +2321,6 @@ namespace conjure::editor::kit {
 
     f32 property_grid::label_width() const noexcept {
         return mLabelWidth;
-    }
-
-    void property_grid::resize_grip(std::string_view key, const property_row_slots &slots) {
-        if (mWidthKey == 0 || key.empty()) {
-            return;
-        }
-        const rect gap{
-          math::vec2(slots.label.max.x, slots.values.min.y),
-          math::vec2(slots.values.min.x, slots.values.max.y),
-        };
-        const ImVec2 top(gap.min.x, gap.min.y);
-        const ImVec2 bottom(gap.max.x, gap.max.y);
-        if (ImGui::IsRectVisible(top, bottom)) {
-            mKit->mPropertyGrips.push_back(gap);
-        }
-        const id_scope row(key);
-        const ImGuiContext &context = *ImGui::GetCurrentContext();
-        if (!ImGui::IsMouseHoveringRect(top, bottom) && context.ActiveId != widget_id(GRIP_KEY)) {
-            return;
-        }
-        const layout_guard layout;
-        widget_options options = {};
-        options.kind = widget_kind::SEPARATOR;
-        options.focusable = false;
-        widget_scope grip(GRIP_KEY, gap, options);
-        if (!grip.hovered() && !grip.held()) {
-            return;
-        }
-        mShowDivider = true;
-        grip.describe(colour_token::CLEAR, colour_token::LINE2, colour_token::CLEAR, type_role::BODY);
-        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
-        if (grip.held() && context.ActiveIdIsJustActivated) {
-            ImGuiStorage &state = *ImGui::GetStateStorage();
-            const u32 owner = ImHashStr(DRAG_OWNER, 0, mWidthKey);
-            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                state.SetFloat(mWidthKey, 0.0f);
-                state.SetInt(owner, 0);
-            } else {
-                state.SetFloat(ImHashStr(DRAG_START, 0, mWidthKey), mLabelWidth);
-                state.SetInt(owner, std::bit_cast<int>(grip.id()));
-            }
-        }
     }
 
     bool property_grid::reveal(std::string_view key, const rect &bounds) {
@@ -2453,6 +2404,11 @@ namespace conjure::editor::kit {
         mHeader = rect{math::vec2(left, top.y + rule), math::vec2(right, top.y + rule + tokens.px(metric::HEADER))};
         mBottom = mHeader.max.y;
         mId = widget_id(key);
+        mLabelWidth = grid.mLabelWidth;
+        if (grid.mResizable) {
+            // The width key's id in the grid's scope, which the grid pushed (the section's own id when it has none).
+            resolve_width(props.widthKey.empty() ? mId : widget_id(props.widthKey));
+        }
         property_reveal *reveal = grid.mReveal;
         mRevealHere = reveal != nullptr && reveal->wants_section(key);
         mOpen = stored_open(mId, props.defaultOpen);
@@ -2600,8 +2556,166 @@ namespace conjure::editor::kit {
         mBodyLeft = left + padding;
         mBodyRight = std::max(mBodyLeft, right - padding);
         mCursor = mHeader.max.y + scaled_px(SECTION_BODY_TOP, tokens);
+        if (mWidthKey != 0) {
+            // Every row and group lays out its slots across the same body, so the gap between label and values has
+            // one x for the whole section; an indent moves only a label's start.
+            const property_row_slots slots = row_slots(
+              rect{math::vec2(mBodyLeft, mHeader.max.y), math::vec2(mBodyRight, mHeader.max.y)},
+              tokens,
+              mLabelWidth
+            );
+            mDividerX = std::floor((slots.label.max.x + slots.values.min.x) * 0.5f);
+            mPieceTop = mHeader.max.y;
+            divider_strip();
+        }
         mPreviousHost = mKit->host();
         mKit->set_host(this);
+    }
+
+    void property_section::resolve_width(u32 widthScope) {
+        const token_set &tokens = mKit->tokens();
+        const f32 scale = std::max(tokens.scale, MIN_KIT_SCALE);
+        mWidthKey = ImHashStr(LABEL_WIDTH_KEY, 0, widthScope);
+        ImGuiStorage &state = *ImGui::GetStateStorage();
+        const ImGuiContext &context = *ImGui::GetCurrentContext();
+        // Apply the drag before laying out even the first row, including movement on the release frame. A click's
+        // wobble under the drag threshold moves nothing; past it the line catches up with the pointer. Sections that
+        // share the width key all apply the same start and movement.
+        if (context.ActiveId != 0 &&
+            context.ActiveId == std::bit_cast<u32>(state.GetInt(ImHashStr(DRAG_OWNER, 0, mWidthKey))) &&
+            detail::drag_past_threshold()) {
+            const f32 start = state.GetFloat(ImHashStr(DRAG_START, 0, mWidthKey));
+            const f32 delta = context.IO.MousePos.x - context.IO.MouseClickedPos[ImGuiMouseButton_Left].x;
+            state.SetFloat(mWidthKey, std::clamp(start + delta, mGrid->mLeastLabel, mGrid->mMostLabel) / scale);
+        }
+        // A width of 0 is the grid's; temporarily narrowing the panel keeps the user's choice for when it grows again.
+        const f32 chosen = state.GetFloat(mWidthKey);
+        if (chosen > 0.0f) {
+            mLabelWidth = std::clamp(scaled_px(chosen, tokens), mGrid->mLeastLabel, mGrid->mMostLabel);
+        }
+    }
+
+    void property_section::divider_strip() {
+        const token_set &tokens = mKit->tokens();
+        const property_row_slots slots = row_slots(
+          rect{math::vec2(mBodyLeft, mHeader.max.y), math::vec2(mBodyRight, mHeader.max.y)},
+          tokens,
+          mLabelWidth
+        );
+        const f32 gapLeft = slots.label.max.x;
+        const f32 gapRight = slots.values.min.x;
+        // The strip lies over the piece of the line under the pointer, submitted before any row so it takes the
+        // pointer over the gap (ImGui gives the hover to the first item under it): a row's or a group's part, or the
+        // padding and row gaps between. It spans the pieces the last frame drew, so it is a frame late only when
+        // this section's own body changes; the first frame of a section has none. The header is under no piece, so
+        // a press there toggles the section; a note's box is under none, so the pointer there is the note's.
+        ImGuiStorage &state = *ImGui::GetStateStorage();
+        if (state.GetInt(ImHashStr(ROWS_FRAME, 0, mId), -1) != ImGui::GetFrameCount() - 1 || !(gapRight > gapLeft)) {
+            return;
+        }
+        const ImGuiContext &context = *ImGui::GetCurrentContext();
+        const u32 id = widget_id(GRIP_KEY);
+        const bool dragged = context.ActiveId == id;
+        const usize count = static_cast<usize>(std::clamp(state.GetInt(ImHashStr(PIECE_COUNT, 0, mId), 0), 0,
+          static_cast<int>(MAX_DIVIDER_PIECES)));
+        // Submitted only under the pointer or while dragged, as a row's widgets need nothing of it at rest: over the
+        // piece under the pointer, or while dragged and the pointer is elsewhere, over the first piece.
+        f32 stripTop = 0.0f;
+        f32 stripBottom = 0.0f;
+        bool found = false;
+        for (usize index = 0; index < count && !found; ++index) {
+            const f32 top = mHeader.max.y + state.GetFloat(piece_key(PIECE_TOP, mId, index));
+            const f32 bottom = mHeader.max.y + state.GetFloat(piece_key(PIECE_BOTTOM, mId, index));
+            if (!(bottom > top)) {
+                continue;
+            }
+            if (ImGui::IsMouseHoveringRect(ImVec2(gapLeft, top), ImVec2(gapRight, bottom))) {
+                stripTop = top;
+                stripBottom = bottom;
+                found = true;
+            } else if (dragged && !(stripBottom > stripTop)) {
+                stripTop = top;
+                stripBottom = bottom;
+            }
+        }
+        if (!found && !(dragged && stripBottom > stripTop)) {
+            return;
+        }
+        const layout_guard layout;
+        widget_options options = {};
+        options.kind = widget_kind::SEPARATOR;
+        options.focusable = false;
+        // Alt + click in the gap pins the row there (claim_alt_click, after the strip): the strip lets that press go
+        // and only shows the pointer is over it.
+        if (context.IO.KeyAlt && context.IO.MouseClicked[ImGuiMouseButton_Left] && !dragged) {
+            options.interactive = false;
+        }
+        widget_scope grip(GRIP_KEY, rect{math::vec2(gapLeft, stripTop), math::vec2(gapRight, stripBottom)}, options);
+        // One dark colour always: the owner's round 5 look, "Keep the line using the dark accent colour, I don't
+        // like the changing hovered or clicked." The resize pointer shows it can be dragged.
+        grip.describe(colour_token::CLEAR, colour_token::LINE2, colour_token::CLEAR, type_role::BODY);
+        if (!grip.hovered() && !grip.held()) {
+            return;
+        }
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+        if (grip.held() && context.ActiveIdIsJustActivated) {
+            const u32 owner = ImHashStr(DRAG_OWNER, 0, mWidthKey);
+            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                state.SetFloat(mWidthKey, 0.0f);
+                state.SetInt(owner, 0);
+            } else {
+                state.SetFloat(ImHashStr(DRAG_START, 0, mWidthKey), mLabelWidth);
+                state.SetInt(owner, std::bit_cast<int>(grip.id()));
+            }
+        }
+    }
+
+    void property_section::note_row() noexcept {
+        mPieceHasRow = true;
+    }
+
+    void property_section::end_piece(f32 bottom) noexcept {
+        // A piece with no row or group in it has nothing to resize (a note at the section's top, or one at its end).
+        if (mPieceHasRow && !mPiecesFull && bottom > mPieceTop) {
+            if (mPieceCount < MAX_DIVIDER_PIECES) {
+                mPieceTops[mPieceCount] = mPieceTop;
+                mPieceBottoms[mPieceCount] = bottom;
+                ++mPieceCount;
+            } else {
+                // More pieces than kept: the rest of the section draws no line, rather than one across a note.
+                mPiecesFull = true;
+            }
+        }
+        mPieceHasRow = false;
+    }
+
+    void property_section::cover(const rect &area) noexcept {
+        if (mWidthKey == 0 || area.min.x > mDividerX || area.max.x <= mDividerX) {
+            return;
+        }
+        end_piece(area.min.y);
+        mPieceTop = area.max.y;
+    }
+
+    void property_section::paint_divider() {
+        // One line per piece down the gap from just below the header to the section's bottom, where it meets the
+        // next section's line above in a T: never in a header (the owner's round 5 look: "a single line running from
+        // the header bar to the bottom of it's panel ... It must not cross headings"). line2 always ("Keep the line
+        // using the dark accent colour, I don't like the changing hovered or clicked."). Painted last, over the rows'
+        // fills.
+        end_piece(mBottom);
+        const f32 line = mKit->tokens().px(metric::LINE_WIDTH);
+        const painter paint = painter::window();
+        ImGuiStorage &state = *ImGui::GetStateStorage();
+        for (usize index = 0; index < mPieceCount; ++index) {
+            const f32 top = mPieceTops[index];
+            const f32 bottom = mPieceBottoms[index];
+            paint.fill(rect{math::vec2(mDividerX, top), math::vec2(mDividerX + line, bottom)}, colour_token::LINE2);
+            state.SetFloat(piece_key(PIECE_TOP, mId, index), top - mHeader.max.y);
+            state.SetFloat(piece_key(PIECE_BOTTOM, mId, index), bottom - mHeader.max.y);
+        }
+        state.SetInt(ImHashStr(PIECE_COUNT, 0, mId), static_cast<int>(mPieceCount));
+        state.SetInt(ImHashStr(ROWS_FRAME, 0, mId), ImGui::GetFrameCount());
     }
 
     property_section::~property_section() {
@@ -2612,6 +2726,9 @@ namespace conjure::editor::kit {
             if (mLines > 0) {
                 const token_set &tokens = mKit->tokens();
                 mBottom = mCursor - tokens.px(metric::GAP_SECTION_ROW) + scaled_px(SECTION_BODY_BOTTOM, tokens);
+            }
+            if (mWidthKey != 0) {
+                paint_divider();
             }
         }
         if (mLateDot && mChangeDots == 0 && !mChange.empty()) {
@@ -2636,12 +2753,15 @@ namespace conjure::editor::kit {
         if (size.x > 0.0f && size.x < area.width()) {
             area.max.x = area.min.x + size.x;
         }
+        // A line across the gap (a full-width note, management's spec 6) covers the divider: its text is never
+        // crossed.
+        cover(area);
         return area;
     }
 
     void property_section::note(std::string_view text, colour_token colour) {
         const f32 height = mKit->metrics().measure(type_role::CAPTION, text).y;
-        label({text, type_role::CAPTION, colour}, take_line(height));
+        label({text, type_role::CAPTION, colour}, place(math::vec2(0.0f, height)));
     }
 
     f32 property_section::indent() const noexcept {
@@ -2677,7 +2797,7 @@ namespace conjure::editor::kit {
         u32 labelLines = 1;
         if (props.wrapLabel) {
             const rect bodyRow{math::vec2(section.mBodyLeft, 0.0f), math::vec2(section.mBodyRight, mLineHeight)};
-            const f32 slot = row_slots(bodyRow, tokens, grid.mLabelWidth).label.width();
+            const f32 slot = row_slots(bodyRow, tokens, section.mLabelWidth).label.width();
             labelLines = std::max(1u, wrapped_label_lines(props.label, slot - indent, kit.metrics()));
         }
         const u32 lines = std::max({1u, props.lines, labelLines});
@@ -2686,7 +2806,7 @@ namespace conjure::editor::kit {
         area.min.x = section.mBodyLeft;
         mBounds = area;
         const rect first{area.min, math::vec2(area.max.x, area.min.y + mLineHeight)};
-        mSlots = row_slots(first, tokens, grid.mLabelWidth);
+        mSlots = row_slots(first, tokens, section.mLabelWidth);
         mSlots.values.max.y = area.max.y;
         mSlots.label.min.x = std::min(mSlots.label.min.x + indent, mSlots.label.max.x);
         if (props.marks.persisted) {
@@ -2720,7 +2840,7 @@ namespace conjure::editor::kit {
         // persistSoft (Synthwave), unless a pinned label's persist reads there (row_label_ink).
         const bool lit = grid.lit(id);
 
-        grid.resize_grip(key, mSlots);
+        section.note_row();
         // The row's own item, under its values and status pin (they take the hover over it), for its tooltip and
         // record; a pinned row's label in persist (editor UX round 2, item 14b).
         {
@@ -2841,7 +2961,7 @@ namespace conjure::editor::kit {
         const f32 indent = section.indent();
         rect area = section.take_line(tokens.px(metric::ROW));
         area.min.x = section.mBodyLeft;
-        property_row_slots slots = row_slots(area, tokens, grid.mLabelWidth);
+        property_row_slots slots = row_slots(area, tokens, section.mLabelWidth);
         slots.label.min.x = std::min(slots.label.min.x + indent, slots.label.max.x);
 
         const u32 id = widget_id(key);
@@ -2869,7 +2989,7 @@ namespace conjure::editor::kit {
         const f32 after = std::min(slots.label.min.x + tiny + tokens.px(metric::GAP_ICON_TEXT), slots.label.max.x);
         const rect labelArea{math::vec2(after, area.min.y), slots.label.max};
 
-        grid.resize_grip(key, slots);
+        section.note_row();
         {
             widget_options options = detail::options_of(widget_kind::PROPERTY_GROUP);
             options.allowOverlap = true;

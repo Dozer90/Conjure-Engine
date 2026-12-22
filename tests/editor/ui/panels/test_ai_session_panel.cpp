@@ -4,6 +4,7 @@
 
 #include "kit/support/kit_test_support.h"
 #include "ui/draw_test_support.h"
+#include "ui/panel_test_support.h"
 
 #include "conjure/core/log.h"
 #include "conjure/editor/event_broadcaster.h"
@@ -22,6 +23,7 @@
 #include <imgui_internal.h>
 
 #include <array>
+#include <functional>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -610,6 +612,117 @@ TEST_SUITE("editor/ui/panels/ai_session_panel") {
         const std::vector<kit::record_item> rows = items_of(kit::widget_kind::LOG_ROW);
         REQUIRE_FALSE(rows.empty());
         CHECK(record().text_of(rows.back()).ends_with(panel.transcript().back().text));
+    }
+
+    TEST_CASE("ai_session_panel - the level and kind columns drag by edges ruled at rest, kept on reopen") {
+        // #327, the owner's failed Inspector check (form 17c): the transcript's columns resize as the console's do.
+        editor_test::headless_editor editor = {};
+        ai_session_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        const kit::token_set &tokens = uiKit.kit().tokens();
+        const std::function<void()> frame = [&] {
+            draw(editor, panel, scope);
+        };
+        panel.send(editor.context(), "session.ping");
+        editor.pump(2);
+        frames(editor, panel, scope, 3);
+        const auto grips = [] {
+            std::vector<kit::record_item> found = {};
+            for (const kit::record_item &item : items_of(kit::widget_kind::SEPARATOR)) {
+                if (record().key_of(item) == "resize") {
+                    found.push_back(item);
+                }
+            }
+            return found;
+        };
+        // No time column: the level's and the kind's edges.
+        std::vector<kit::record_item> edges = grips();
+        REQUIRE(edges.size() == 2);
+        const std::vector<kit::record_item> lines = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE(lines.size() >= 2);
+        const kit::record_item *list = record().find(ai_session_panel::TRANSCRIPT_KEY);
+        REQUIRE(list != nullptr);
+        const ImGuiWindow *transcript = nullptr;
+        for (ImGuiWindow *window : ImGui::GetCurrentContext()->Windows) {
+            if (window->ChildId == list->id && (window->Flags & ImGuiWindowFlags_ChildWindow) != 0) {
+                transcript = window;
+            }
+        }
+        REQUIRE(transcript != nullptr);
+        // At rest each shows a 1 px line2 rule down the lines.
+        const f32 down = lines.back().bounds.max.y - lines.front().bounds.min.y;
+        const theme_colour line2 = tokens.colour(kit::colour_token::LINE2);
+        for (const kit::record_item &edge : edges) {
+            const kit::rect rule = editor_test::drawn_in(transcript, line2, edge.bounds);
+            CHECK(rule.width() == 1.0f);
+            CHECK(rule.height() == doctest::Approx(down));
+        }
+        // Under the pointer: the resize arrows, and the rule still line2 (the owner's round 4 look made this test's
+        // accent under the pointer faint; his round 5 look keeps it line2: "Keep the line using the dark accent colour,
+        // I don't like the changing hovered or clicked.").
+        const math::vec2 from(edges[1].bounds.centre().x, lines.front().bounds.centre().y);
+        scope.set_mouse(from, false);
+        frames(editor, panel, scope, 2);
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+        const theme_colour faint = tokens.colour(kit::colour_token::FAINT);
+        CHECK(editor_test::drawn_in(transcript, line2, edges[1].bounds).width() == 1.0f);
+        CHECK(editor_test::drawn_in(transcript, faint, edges[1].bounds).empty());
+        // The kind's column dragged 40 px wider, kept when the panel closes and opens again.
+        const f32 kind = edges[1].bounds.min.x;
+        editor_ui_test::drag_with_mouse(from, from + math::vec2(40.0f, 0.0f), frame);
+        CHECK(grips()[1].bounds.min.x == kind + 40.0f);
+        panel.set_open(false);
+        frame();
+        panel.set_open(true);
+        frames(editor, panel, scope, 2);
+        CHECK(grips()[1].bounds.min.x == kind + 40.0f);
+        // A double click on the edge gives the column its own width back.
+        editor_ui_test::double_click(math::vec2(kind + 40.0f + 5.0f, from.y), frame);
+        CHECK(grips()[1].bounds.min.x == kind);
+    }
+
+    TEST_CASE("ai_session_panel - a right click in the gap after the level or the kind opens the line's menu") {
+        // Management's check of the dividers commit: the strip down the lines takes only the left button, so a right
+        // click in a divider's gap opens the line's menu, whose Copy line copies it, as anywhere else on the line.
+        editor_test::headless_editor editor = {};
+        ai_session_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        capture_clipboard();
+        panel.send(editor.context(), "session.ping");
+        editor.pump(2);
+        frames(editor, panel, scope, 3);
+        std::vector<kit::record_item> grips = {};
+        for (const kit::record_item &item : items_of(kit::widget_kind::SEPARATOR)) {
+            if (record().key_of(item) == "resize") {
+                grips.push_back(item);
+            }
+        }
+        REQUIRE(grips.size() == 2);
+        const std::vector<kit::record_item> lines = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE(lines.size() >= 2);
+        REQUIRE(lines.size() == panel.transcript().size());
+        for (usize grip = 0; grip < grips.size(); ++grip) {
+            CAPTURE(grip);
+            const math::vec2 gap(grips[grip].bounds.centre().x, lines.back().bounds.centre().y);
+            scope.set_mouse(gap, false);
+            frames(editor, panel, scope, 2);
+            CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+            ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+            draw(editor, panel, scope);
+            ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+            frames(editor, panel, scope, 2);
+            const kit::record_item *copy = record().find(ai_session_panel::COPY_LINE_ITEM);
+            REQUIRE(copy != nullptr);
+            sClipboard.clear();
+            ImGui::ActivateItemByID(copy->id);
+            frames(editor, panel, scope, 2);
+            CHECK(sClipboard == panel.transcript().back().text);
+            CHECK(record().find(ai_session_panel::COPY_LINE_ITEM) == nullptr);
+        }
     }
 
     TEST_CASE("ai_session_panel - zero canary vertices and zero stock items in every built-in theme at 100 and 150 % "

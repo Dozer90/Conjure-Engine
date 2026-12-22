@@ -1187,8 +1187,13 @@ namespace conjure::editor::kit {
                                             // long labels (Project settings) widens it to its widest
         bool firstRule = true;              // the first section draws its line2 above its header; false for a grid
                                             // right under a rule already (a tool row's): one rule, not two
-        bool resizable = false;             // drag the label gap to resize every row, double-click to reset. The
-                                            // window keeps the choice per grid (48 px minimum, see 3.16.12).
+        bool resizable = false;             // each open section of rows has its own label width and its own 1 px
+                                            // line2 line down its rows' label gap, from just below its header to its
+                                            // bottom (never in a header; a full-width note's box covers it), line2
+                                            // at rest, under the pointer and while dragged; dragging it from anywhere
+                                            // resizes that section's rows, a double click puts it back on the grid's
+                                            // width. The window keeps the choice per width key for the session
+                                            // (property_section_props::widthKey; 48 px minimum, 3.16.12)
     };
 
     /// <summary>
@@ -1250,10 +1255,10 @@ namespace conjure::editor::kit {
             property_reveal *mReveal = nullptr;
             f32 mLeft = 0.0f;
             f32 mWidth = 0.0f;
-            f32 mLabelWidth = 0.0f;         // the effective label width in screen pixels
-            u32 mWidthKey = 0;              // the window's storage key for the chosen width, 0 for a fixed grid
-            usize mFirstGrip = 0;           // the start of this grid's divider segments in the kit
-            bool mShowDivider = false;
+            f32 mLabelWidth = 0.0f;         // a section's label width until it is dragged, in screen pixels
+            f32 mLeastLabel = 0.0f;         // a dragged label width's bounds, in screen pixels (resizable)
+            f32 mMostLabel = 0.0f;
+            bool mResizable = false;
             bool mPinColumn = true;
             bool mMet = false;              // the reveal's target was met this frame
             bool mRuleNext = true;          // the next section draws its line above (property_grid_props::firstRule)
@@ -1301,8 +1306,8 @@ namespace conjure::editor::kit {
             }
 
             /// <summary>
-            /// The rows' label slot in pixels at the kit's scale, including any drag of the divider. A label wider
-            /// than this is cut with an ellipsis.
+            /// The rows' label slot in pixels at the kit's scale of a section not dragged (a section's own is its
+            /// label_width()). A label wider than this is cut with an ellipsis.
             /// </summary>
             [[nodiscard]] f32 label_width() const noexcept;
 
@@ -1322,7 +1327,6 @@ namespace conjure::editor::kit {
             [[nodiscard]] bool section_open(std::string_view key, bool defaultOpen = true) const;
 
         private:
-            void resize_grip(std::string_view key, const property_row_slots &slots);
             void scroll_to(const rect &bounds) const;
             void paint_highlight(const rect &bounds, u32 id) const;
 
@@ -1337,6 +1341,12 @@ namespace conjure::editor::kit {
     /// character boundary).
     /// </summary>
     inline constexpr usize MAX_CHANGE_LABEL = 127;
+
+    /// <summary>
+    /// The most pieces a section's divider line keeps between the notes that cover it; past them, the rest of the
+    /// section draws no line.
+    /// </summary>
+    inline constexpr usize MAX_DIVIDER_PIECES = 16;
 
     /// <summary>
     /// A property section's header: the title and icon, and what its trailing edge shows from the outside in, each only
@@ -1360,6 +1370,10 @@ namespace conjure::editor::kit {
         std::string_view pinLabel = {};         // the pin's accessible name and tooltip
         std::string_view changeLabel = {};      // the change dot's tooltip
         bool defaultOpen = true;                // the open state of a section never toggled
+        std::string_view widthKey = {};         // in a resizable grid, what keeps the section's label width (empty:
+                                                // its key): sections of one width key share one width, so an
+                                                // Inspector's component keeps its width by its type and a script by
+                                                // its class whichever entity shows it
     };
 
     /// <summary>
@@ -1367,10 +1381,14 @@ namespace conjure::editor::kit {
     /// GAP_HEADER: the chevron (ICON_TINY, chevron.down, a quarter turn while collapsed) at 10, the icon at 28, the
     /// title in HEADING strong at 50, the trailing marks at the trailing edge), then, while open, the body: padding 8
     /// at the top, PAD_CONTROL at the sides, 10 at the bottom, and its lines (rows, groups, notes, placed widgets)
-    /// GAP_SECTION_ROW apart. A click, Enter or Space on the header toggles it, Left closes it and Right opens it while
-    /// the keyboard is on it; its open state is kept per id in the window's state storage. The right button released
-    /// over the header asks for its context menu (menu_requested()). Recorded as a SECTION (the header, interactive)
-    /// keyed by 'key', its title as text. While it is open it is the kit's layout host. Cannot be copied or moved.
+    /// GAP_SECTION_ROW apart. In a resizable grid an open section of rows or groups draws its divider: one 1 px line2
+    /// line down its label gap from just below the header to its bottom, in pieces around the full-width notes and
+    /// placed widgets across it, which a drag moves for this section's rows alone (property_grid_props::resizable). A
+    /// click, Enter or Space on the header (anywhere on it, the gap's x too) toggles it, Left closes it and Right opens
+    /// it while the keyboard is on it; its open state is kept per id in the window's state storage. The right button
+    /// released over the header asks for its context menu (menu_requested()). Recorded as a SECTION (the header,
+    /// interactive) keyed by 'key', its title as text. While it is open it is the kit's layout host. Cannot be copied
+    /// or moved.
     /// </summary>
     class CONJURE_API property_section final : public layout_host {
         private:
@@ -1401,6 +1419,18 @@ namespace conjure::editor::kit {
             std::array<char, MAX_CHANGE_LABEL> mChangeLabel = {};
             usize mChangeLabelLength = 0;
             u32 mChangeDots = 0;
+            // The divider (a resizable grid's open section): the label width, the window's storage key that keeps it
+            // (0: not resizable), the line's left edge and its pieces' tops and bottoms this frame, from the piece's
+            // top while one is open; a piece with no row or group in it is dropped.
+            f32 mLabelWidth = 0.0f;
+            u32 mWidthKey = 0;
+            f32 mDividerX = 0.0f;
+            std::array<f32, MAX_DIVIDER_PIECES> mPieceTops = {};
+            std::array<f32, MAX_DIVIDER_PIECES> mPieceBottoms = {};
+            usize mPieceCount = 0;
+            f32 mPieceTop = 0.0f;
+            bool mPieceHasRow = false;
+            bool mPiecesFull = false;
 
             friend class property_group;
             friend class property_row;
@@ -1476,21 +1506,38 @@ namespace conjure::editor::kit {
             }
 
             /// <summary>
+            /// The rows' label slot in pixels at the kit's scale: in a resizable grid this section's own (its width
+            /// key's) as dragged, the grid's label_width() until it is; the grid's otherwise. A label wider than this
+            /// is cut with an ellipsis.
+            /// </summary>
+            [[nodiscard]] f32 label_width() const noexcept {
+                return mLabelWidth;
+            }
+
+            /// <summary>
             /// The next line of the body for a widget of 'size': at the body's left (past the indent of the groups
             /// around it), 'size.x' wide (0 or more than the body: the body's width), 'size.y' tall; the body advances
-            /// past it and GAP_SECTION_ROW.
+            /// past it and GAP_SECTION_ROW. A line across the divider's x covers the divider: its line stops at the
+            /// line's top and goes on below it, so it never crosses what is drawn there.
             /// </summary>
             [[nodiscard]] rect place(const math::vec2 &size) override;
 
             /// <summary>
             /// An inline note on a line of its own: CAPTION in 'colour' (faint: "(no editable data)"; error: a read
-            /// that failed), ellipsised at the body's width.
+            /// that failed), ellipsised at the body's width. Placed as place() places it, so its box covers the
+            /// divider.
             /// </summary>
             void note(std::string_view text, colour_token colour = colour_token::FAINT);
 
         private:
             [[nodiscard]] f32 indent() const noexcept;
             [[nodiscard]] rect take_line(f32 height);
+            void resolve_width(u32 widthScope);
+            void divider_strip();
+            void note_row() noexcept;
+            void cover(const rect &area) noexcept;
+            void end_piece(f32 bottom) noexcept;
+            void paint_divider();
     };
 
     /// <summary>

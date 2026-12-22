@@ -1546,6 +1546,11 @@ namespace conjure::editor::ui {
             props.marks.pin = state;
             props.pinLabel = pin_text(SCRIPT_PIN_TEXTS, state);
             props.changeLabel = CHANGED_TEXT;
+            // A script's label width is its class's, whichever entity or slot shows it (the owner's round 5 look: "I
+            // think width should be per component"); a script with no class shares its component type's.
+            const std::string widthKey =
+              className.empty() ? std::string(typeName) : std::format("script:{}", className);
+            props.widthKey = widthKey;
             kit::property_section section(grid, key, props);
             if (section.pin_pressed()) {
                 toggle_pin(context, guid, state, typeName, fieldsPath);

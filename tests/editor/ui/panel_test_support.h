@@ -18,8 +18,9 @@
 
 // Helpers of the panel tests that work a panel without a mouse: one frame of a panel in a window pinned at the
 // origin, the ImGui id of a widget computed from the ID scopes the panel pushes, a click through
-// ImGui::ActivateItemByID, the vertices a window drew in one colour, and the text a frame showed; and one that does
-// use the pointer, an Alt + left click at a point (the pin of a property row, editor UX round 2, item 14).
+// ImGui::ActivateItemByID, the vertices a window drew in one colour, and the text a frame showed; and those that do
+// use the pointer: an Alt + left click at a point (the pin of a property row, editor UX round 2, item 14), a drag with
+// the left button and a double click (a column's divider, #327).
 
 namespace editor_ui_test {
 
@@ -69,6 +70,29 @@ namespace editor_ui_test {
     /// next, then Alt up for two frames; 'frame' draws each frame. The pointer then leaves, so nothing stays hovered.
     /// </summary>
     void alt_click(const conjure::math::vec2 &point, const std::function<void()> &frame);
+
+    /// <summary>
+    /// A left-button drag from 'from' to 'to', in screen pixels, as a backend sends it: after DOUBLE_CLICK_PAUSE frames
+    /// at rest at 'from' (so the press is a click of its own), the button goes down for a frame, the pointer moves to
+    /// 'to' for a frame, and the button comes up there for two; 'frame' draws each frame. The pointer stays at 'to'.
+    /// </summary>
+    void drag_with_mouse(
+      const conjure::math::vec2 &from,
+      const conjure::math::vec2 &to,
+      const std::function<void()> &frame
+    );
+
+    /// <summary>
+    /// A double click at 'point': after DOUBLE_CLICK_PAUSE frames at rest there, the left button goes down and up
+    /// twice, a frame each, then two frames at rest; 'frame' draws each frame. The pointer stays at the point.
+    /// </summary>
+    void double_click(const conjure::math::vec2 &point, const std::function<void()> &frame);
+
+    /// <summary>
+    /// The frames at rest drag_with_mouse and double_click begin with: more than ImGui's double-click time (0.3 s) at
+    /// the scope's 1/60 s a frame, so an earlier click does not pair with their first press.
+    /// </summary>
+    inline constexpr int DOUBLE_CLICK_PAUSE = 20;
 
     /// <summary>
     /// Opens or closes a tree node of a window for the next frame (its stored state).

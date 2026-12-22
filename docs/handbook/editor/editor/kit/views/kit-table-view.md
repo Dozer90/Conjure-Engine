@@ -55,6 +55,10 @@ class CONJURE_API table_view final
 <tr><td>private</td><td><code class="signature">mHeader</code></td><td><code class="signature"><a href="../layout/kit-rect.html">rect</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mId</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mProps</code></td><td><code class="signature"><a href="kit-table-view-props.html">table_view_props</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mRowsBottom</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mRowsClip</code></td><td><code class="signature"><a href="../layout/kit-rect.html">rect</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mRowsGrips</code></td><td><code class="signature">std::<wbr>array&lt;<wbr>rows_<wbr>grip,<wbr> MAX_<wbr>ROW_<wbr>SLOTS&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mRowsPaint</code></td><td><code class="signature">std::optional&lt;<a href="../paint/kit-painter.html">painter</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSort</code></td><td><code class="signature"><a href="kit-table-sort.html">table_sort</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSortChanged</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 </tbody>
@@ -109,6 +113,17 @@ class CONJURE_API table_view final
 #### `finish` {#function-finish}
 
 <div class="function-declaration" id="function-finish-1"><pre><code><span class="k">void</span> finish();</code></pre></div>
+
+#### `paint_divider` {#function-paint-divider}
+
+<div class="function-declaration" id="function-paint-divider-1"><pre><code><span class="k">void</span> paint_divider(
+    <a href="../../../../engine/core/types.html#symbol-f32">f32</a> left,
+    <a href="../../../../engine/core/types.html#symbol-f32">f32</a> width,
+    <span class="k">bool</span> headerVisible) <span class="k">const</span>;</code></pre></div>
+
+#### `rows_grips` {#function-rows-grips}
+
+<div class="function-declaration" id="function-rows-grips-1"><pre><code><span class="k">void</span> rows_grips();</code></pre></div>
 
 <!-- doc-content:notes:start -->
 

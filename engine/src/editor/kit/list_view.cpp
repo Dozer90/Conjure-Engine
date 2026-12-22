@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 
 // The list view (views.h, docs/design/04b_editor_widget_kit.md 3.16.5): the console's log lines and the history's
@@ -22,9 +23,27 @@ namespace conjure::editor::kit {
 
     namespace {
         constexpr std::string_view ROW_KEY = "row";
+        constexpr std::string_view LOG_RESIZE_KEY = "resize";
+
+        // A resizable LOG list's state in its window: each column's dragged width (pixels at 100 %, 0 for its own), the
+        // width a drag started from, the most that drag can widen it to, and whether the pointer has moved (1) since
+        // the grip held was pressed.
+        constexpr std::string_view LOG_WIDTH_STATE = "log.width";
+        constexpr std::string_view LOG_DRAG_STATE = "log.drag";
+        constexpr std::string_view LOG_DRAG_MOST_STATE = "log.most";
+        constexpr std::string_view LOG_DRAG_MOVED_STATE = "log.moved";
+
+        // The start width a grip's drag takes after a double click gave the column its own width back: no drag until
+        // the button comes up, so the frames the second press stays down cannot write the first click's width again
+        // (as a table's grip).
+        constexpr f32 LOG_DRAG_RESET = -1.0f;
 
         // A text is cut when it is wider than its column by more than this (painter::text_in's own tolerance).
         constexpr f32 CUT_TOLERANCE = 1.0f / 16.0f;
+
+        // A dragged column shown narrower than its dragged width by more than this was narrowed by the layout (a panel
+        // narrowed after the drag); less is the arithmetic of placing the row.
+        constexpr f32 NARROWED_TOLERANCE = 1.0f / 16.0f;
 
         /// <summary>
         /// The longest start of 'text' of at most 'length' bytes that ends on a character boundary.
@@ -96,7 +115,17 @@ namespace conjure::editor::kit {
             if (mFrame->visible && mProps.look == list_look::LOG) {
                 // Every line has the same columns: arranged once a frame, moved down to each line.
                 const kit_context &kit = *mFrame->kit;
-                mColumns = arrange_log_line(detail::next_row(*mFrame), mProps.showTime, kit.metrics(), kit.tokens());
+                std::array<f32, LOG_RESIZABLE_COLUMNS> widths = {};
+                if (mProps.resizable) {
+                    for (usize column = 0; column < widths.size(); ++column) {
+                        widths[column] = detail::read_state(*mFrame, LOG_WIDTH_STATE, column, 0.0f);
+                    }
+                }
+                const rect firstRow = detail::next_row(*mFrame);
+                mColumns = arrange_log_line(firstRow, mProps.showTime, kit.metrics(), kit.tokens(), widths);
+                if (mProps.resizable) {
+                    resize_grips(firstRow);
+                }
             }
         }
         if (detail::step_rows(*mFrame)) {
@@ -239,6 +268,113 @@ namespace conjure::editor::kit {
         if (mProps.follow && mAtBottom) {
             ImGui::SetScrollHereY(1.0f);
             detail::note_follow_scroll(*mFrame->window);
+        }
+    }
+
+    void list_view::resize_grips(const rect &firstRow) {
+        // Before the first line, so a grip takes the left button over the lines it lies on (ImGui gives the hover to
+        // the first item under it); the line there is hovered too, for its tooltip and right-click menu
+        // (share_hover). Its rule runs through the lines shown, not the empty view below them.
+        const kit_context &kit = *mFrame->kit;
+        const token_set &tokens = kit.tokens();
+        const ImGuiWindow &window = *mFrame->window;
+        const f32 top = std::max(firstRow.min.y, window.InnerClipRect.Min.y);
+        const f32 bottom =
+          std::min(firstRow.min.y + static_cast<f32>(mProps.rows) * mFrame->rowHeight, window.InnerClipRect.Max.y);
+        if (bottom <= top) {
+            return;
+        }
+        const layout_guard layout;
+        const ImGuiContext &context = *ImGui::GetCurrentContext();
+        const f32 line = tokens.px(metric::LINE_WIDTH);
+        const f32 gap = tokens.px(metric::GAP_LOG);
+        const f32 scale = std::max(tokens.scale, MIN_KIT_SCALE);
+        // What the message can give up before it comes to TABLE_MIN_COLUMN: the most a drag widens a column by, so
+        // the message keeps its least and the grips stay inside the view, where they can be found again (#327). A
+        // list narrowed after a drag is arrange_log_line's: it places the dragged columns narrower, so a drag starts
+        // from the width shown.
+        const f32 room = std::max(0.0f, mColumns.message.width() - view_px(TABLE_MIN_COLUMN, tokens));
+        const std::array<const rect *, LOG_RESIZABLE_COLUMNS> columns = {
+            &mColumns.time,
+            &mColumns.level,
+            &mColumns.category,
+        };
+        const usize first = mProps.showTime ? 0 : 1;
+        // As a drag of column 'pressed' first moves: each other column dragged to a width the list shows narrower (a
+        // list narrowed after the drag) takes the width shown as its dragged width, so the line fits as it is shown
+        // and the pressed column alone changes as the pointer moves (#327). Columns shown at their dragged width are
+        // left as they are.
+        const auto keep_shown_widths = [&](usize pressed) {
+            for (usize other = first; other < columns.size(); ++other) {
+                const f32 dragged = detail::read_state(*mFrame, LOG_WIDTH_STATE, other, 0.0f);
+                if (other == pressed || !std::isfinite(dragged) || !(dragged > 0.0f)) {
+                    continue;
+                }
+                const f32 shown = columns[other]->width();
+                if (shown < view_px(std::max(dragged, TABLE_MIN_COLUMN), tokens) - NARROWED_TOLERANCE) {
+                    detail::write_state(*mFrame, LOG_WIDTH_STATE, other, shown / scale);
+                }
+            }
+        };
+        for (usize column = first; column < columns.size(); ++column) {
+            const rect &box = *columns[column];
+            const rect grip{math::vec2(box.max.x, top), math::vec2(box.max.x + std::max(line, gap), bottom)};
+            const id_scope scope(static_cast<u64>(column));
+            widget_options handle = {};
+            handle.kind = widget_kind::SEPARATOR;
+            handle.focusable = false;
+            widget_scope item(LOG_RESIZE_KEY, grip, handle);
+            detail::share_hover(item);
+            if (item.hovered() || item.held()) {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+            }
+            if (item.hovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                detail::write_state(*mFrame, LOG_WIDTH_STATE, column, 0.0f);
+                detail::write_state(*mFrame, LOG_DRAG_STATE, column, LOG_DRAG_RESET);
+            } else if (item.held()) {
+                // The bounds are taken as the drag starts, from the columns the press saw.
+                const f32 width = box.width() / scale;
+                const f32 widest = (box.width() + room) / scale;
+                if (context.ActiveIdIsJustActivated && context.ActiveId == item.id()) {
+                    detail::write_state(*mFrame, LOG_DRAG_STATE, column, width);
+                    detail::write_state(*mFrame, LOG_DRAG_MOST_STATE, column, widest);
+                    detail::write_state(*mFrame, LOG_DRAG_MOVED_STATE, i64{0});
+                }
+                const f32 start = detail::read_state(*mFrame, LOG_DRAG_STATE, column, width);
+                const f32 moved =
+                  (context.IO.MousePos.x - context.IO.MouseClickedPos[ImGuiMouseButton_Left].x) / scale;
+                // Nothing is written until the pointer moves past the drag threshold, so a click, and its wobble of
+                // a pixel or two, keeps the widths dragged to. As it first moves, the other dragged columns take the
+                // widths shown, so the grip follows the pointer from where the press saw it; past the threshold the
+                // width takes the whole movement, so the line catches up with the pointer. A pointer whose position
+                // is not known (outside every window, on some backends) writes nothing.
+                const bool known = ImGui::IsMousePosValid();
+                if (start >= 0.0f && known && detail::read_state(*mFrame, LOG_DRAG_MOVED_STATE, i64{0}) == 0 &&
+                    detail::drag_past_threshold()) {
+                    detail::write_state(*mFrame, LOG_DRAG_MOVED_STATE, i64{1});
+                    keep_shown_widths(column);
+                }
+                if (start >= 0.0f && known && detail::read_state(*mFrame, LOG_DRAG_MOVED_STATE, i64{0}) != 0) {
+                    const f32 most =
+                      std::max(TABLE_MIN_COLUMN, detail::read_state(*mFrame, LOG_DRAG_MOST_STATE, column, widest));
+                    detail::write_state(
+                      *mFrame,
+                      LOG_WIDTH_STATE,
+                      column,
+                      std::clamp(start + moved, TABLE_MIN_COLUMN, most)
+                    );
+                }
+            }
+            // One unbroken 1 px line down the middle of the gap through every line shown, line2 at rest, so it can be
+            // found, under the pointer and while dragged (the owner's round 5 look: "Keep the line using the dark
+            // accent colour, I don't like the changing hovered or clicked."), as a table's and a property section's
+            // dividers; the resize pointer shows it can be dragged.
+            item.describe(colour_token::CLEAR, colour_token::LINE2, colour_token::CLEAR, type_role::LOG);
+            if (item.visible()) {
+                const f32 middle = std::floor(grip.centre().x);
+                const rect edge{math::vec2(middle, grip.min.y), math::vec2(middle + line, grip.max.y)};
+                item.paint().fill(edge, colour_token::LINE2);
+            }
         }
     }
 

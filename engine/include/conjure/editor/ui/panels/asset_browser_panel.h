@@ -14,11 +14,11 @@
 #include <vector>
 
 // The asset browser (docs/design/04_editor.md 3.14; docs/design/04b_editor_widget_kit.md 3.16.11: a table now, tiles
-// once a thumbnail source exists), drawn with the widget kit: the database's primary assets in a kit::table_view
-// sorted by path (Path in the code font, Type, Status; Type and Status resizable by the grips after them, a double
-// click on one giving it its width back), under a tool strip with the filter, the file to import and Import; all
-// through asset.* and prefab.instantiate, and scenes opened through the workspace (scene.open behind its
-// unsaved-changes question).
+// once a thumbnail source exists), drawn with the widget kit: the database's primary assets in a kit::table_view sorted
+// by path (Path in the code font, Type, Status; Type and Status resizable by the grips before them (their leading
+// edges; Path takes what they leave), a double click on one giving it its width back), under a tool strip with the
+// filter, the file to import and Import; all through asset.* and prefab.instantiate, and scenes opened through the
+// workspace (scene.open behind its unsaved-changes question).
 //
 // - The filter narrows the rows to the paths that hold its text, as it is typed. The import field takes a file
 //   (absolute, or relative to assets://); Enter in it, or Import, sends asset.import and clears it. Import is disabled

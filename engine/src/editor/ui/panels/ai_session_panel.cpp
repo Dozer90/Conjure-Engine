@@ -143,12 +143,14 @@ namespace conjure::editor::ui {
             return;
         }
         // The console's look: the level, the kind in the category's column and the line; no time column (the lines
-        // carry none). The transcript follows its newest line while it is at the bottom.
+        // carry none), the level and kind columns resizable as the console's. The transcript follows its newest line
+        // while it is at the bottom.
         const kit::list_view_props props = {
           .rows = mTranscript.size(),
           .look = kit::list_look::LOG,
           .follow = true,
           .showTime = false,
+          .resizable = true,
         };
         kit::list_view lines(TRANSCRIPT_KEY, props);
         while (lines.step()) {

@@ -176,8 +176,6 @@ namespace conjure::editor::kit {
             std::vector<u32> mWarnedWindows = {};                   // ImGui ids of windows warned about the canary
             std::vector<std::unique_ptr<ImDrawListSplitter>> mSplitters{};      // draw layers, one per depth
             usize mSplitterDepth = 0;
-            std::vector<rect> mPropertyGrips = {};                  // visible row gaps, reused across frames
-            friend class property_grid;
             layout_host *mHost = nullptr;                           // the container placing measured widgets
             item_state_flags mPreviewLook = item_state_flags::NONE; // what a state_preview_scope shows
             u64 mFrame = 0;

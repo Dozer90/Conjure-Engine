@@ -58,7 +58,8 @@ namespace conjure::editor::ui {
         // Between a value before play and now (U+2192, which the code font bakes).
         constexpr std::string_view BEFORE_ARROW = " \xE2\x86\x92 ";
 
-        // The pins' table (3.16.3, the template 150 170 1fr 150 26) and the skipped pins' table of the last stop.
+        // The pins' table (3.16.3, the template 150 170 1fr 150 26; Entity, Value and Changed by drag wider or
+        // narrower, #327) and the skipped pins' table of the last stop (Entity and Value drag the same way).
         constexpr usize ENTITY_COLUMN = 0;
         constexpr usize TARGET_COLUMN = 1;
         constexpr usize EDIT_COLUMN = 2;
@@ -66,15 +67,15 @@ namespace conjure::editor::ui {
         constexpr usize CHANGED_BY_COLUMN = 3;
         constexpr usize UNPIN_COLUMN = 4;
         constexpr std::array<kit::table_column, 5> PIN_COLUMNS = {{
-            {.header = "Entity", .track = {kit::slot_kind::FIXED, 150.0f}},
-            {.header = "Value", .track = {kit::slot_kind::FIXED, 170.0f}},
+            {.header = "Entity", .track = {kit::slot_kind::FIXED, 150.0f}, .resizable = true},
+            {.header = "Value", .track = {kit::slot_kind::FIXED, 170.0f}, .resizable = true},
             {.header = "Edit, before to now", .track = {kit::slot_kind::FILL, 0.0f, 1.0f}},
-            {.header = "Changed by", .track = {kit::slot_kind::FIXED, 150.0f}},
+            {.header = "Changed by", .track = {kit::slot_kind::FIXED, 150.0f}, .resizable = true},
             {.header = "", .track = {kit::slot_kind::FIXED, 26.0f}},
         }};
         constexpr std::array<kit::table_column, 3> SKIPPED_COLUMNS = {{
-            {.header = "Entity", .track = {kit::slot_kind::FIXED, 150.0f}},
-            {.header = "Value", .track = {kit::slot_kind::FIXED, 170.0f}},
+            {.header = "Entity", .track = {kit::slot_kind::FIXED, 150.0f}, .resizable = true},
+            {.header = "Value", .track = {kit::slot_kind::FIXED, 170.0f}, .resizable = true},
             {.header = "Reason", .track = {kit::slot_kind::FILL, 0.0f, 1.0f}},
         }};
 

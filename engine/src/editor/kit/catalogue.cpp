@@ -492,12 +492,13 @@ namespace conjure::editor::kit {
             {"history_entry", HISTORY_ENTRY_PROPS, "A history entry (the history look)."},
         }};
 
-        constexpr std::array<prop_desc, 5> LIST_VIEW_PROPS = {{
+        constexpr std::array<prop_desc, 6> LIST_VIEW_PROPS = {{
             {"rows", INTEGER, "0", {}, BOUND, "How many rows it lists; only the visible ones are drawn."},
             {"look", ENUM, "log", LIST_LOOKS, FIXED, "Log lines or history entries."},
             {"size", VECTOR, "(0, 0)", {}, FIXED, "Its size; 0 takes what is left of the region."},
             {"follow", BOOL, "false", {}, BOUND, "Auto-scroll: at its bottom, it stays there as rows are added."},
             {"showTime", BOOL, "true", {}, FIXED, "The log look's time column."},
+            {"resizable", BOOL, "false", {}, FIXED, "Log look: drag a column's ruled edge; double-click resets."},
         }};
 
         constexpr std::array<event_desc, 1> LIST_VIEW_EVENTS = {{
@@ -509,7 +510,7 @@ namespace conjure::editor::kit {
             {"track", RECORD, "{}", {}, FIXED, "The column's width: fixed, fit or fill (a slot)."},
             {"align", ENUM, "left", TEXT_ALIGNS, FIXED, "The cells' alignment."},
             {"sortable", BOOL, "false", {}, FIXED, "A click on the header sorts by the column."},
-            {"resizable", BOOL, "false", {}, FIXED, "The header's edge drags the width."},
+            {"resizable", BOOL, "false", {}, FIXED, "The header's ruled edge drags the width."},
         }};
 
         constexpr std::array<item_desc, 1> TABLE_VIEW_ITEMS = {{
@@ -594,10 +595,10 @@ namespace conjure::editor::kit {
               "Pins exist (play): section headers show their pin; rows reserve no pin slot."},
             {"labelWidth", NUMBER, "0", {}, FIXED, "The label slot at 100 %; 0: 78 px, the inspector's."},
             {"firstRule", BOOL, "true", {}, FIXED, "The first section's rule above its header; false under a rule."},
-            {"resizable", BOOL, "false", {}, FIXED, "Drag to resize the label column. Double-click to reset."},
+            {"resizable", BOOL, "false", {}, FIXED, "A rule per section in its label gap: drag, double-click resets."},
         }};
 
-        constexpr std::array<prop_desc, 9> PROPERTY_SECTION_PROPS = {{
+        constexpr std::array<prop_desc, 10> PROPERTY_SECTION_PROPS = {{
             {"title", STRING, "", {}, BOUND, "The header's title."},
             {"icon", ICON, "", {}, FIXED, "An icon before the title."},
             {"tag", STRING, "", {}, BOUND, "A mono tag at the header's end."},
@@ -608,6 +609,7 @@ namespace conjure::editor::kit {
             {"pinLabel", STRING, "", {}, FIXED, "The pin's accessible name and tooltip."},
             {"changeLabel", STRING, "", {}, FIXED, "The change dot's tooltip."},
             {"defaultOpen", BOOL, "true", {}, FIXED, "The open state of a section never toggled."},
+            {"widthKey", STRING, "", {}, FIXED, "What keeps its label width in a resizable grid; empty: its key."},
         }};
 
         constexpr std::array<event_desc, 3> SECTION_EVENTS = {{

@@ -29,7 +29,8 @@ namespace conjure::editor::ui {
         constexpr f32 FILTER_WIDTH = 200.0f;
 
         // Path takes what Type and Status leave (3.16.5's column template, "1fr 180 110"); Type and Status widen by the
-        // grips after them for a long type name or importer id, as the stock table's columns did.
+        // grips before them (their leading edges) for a long type name or importer id, as the stock table's columns
+        // did, never past what leaves Path TABLE_MIN_COLUMN.
         constexpr std::array<kit::table_column, 3> COLUMNS = {{
             {.header = "Path", .track = {kit::slot_kind::FILL, 0.0f, 1.0f}},
             {.header = "Type", .track = {kit::slot_kind::FIXED, 180.0f}, .resizable = true},

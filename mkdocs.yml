@@ -2190,6 +2190,7 @@ nav:
                   - "kit::table_row_props": handbook/editor/editor/kit/views/kit-table-row-props.md
                   - "kit::table_sort": handbook/editor/editor/kit/views/kit-table-sort.md
                   - "kit::table_view": handbook/editor/editor/kit/views/kit-table-view.md
+                  - "kit::table_view::rows_grip": handbook/editor/editor/kit/views/kit-table-view-rows-grip.md
                   - "kit::table_view_props": handbook/editor/editor/kit/views/kit-table-view-props.md
                   - "kit::text_run": handbook/editor/editor/kit/views/kit-text-run.md
                   - "kit::tree_drop": handbook/editor/editor/kit/views/kit-tree-drop.md

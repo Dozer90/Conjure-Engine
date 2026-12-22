@@ -7,6 +7,7 @@
 #include "kit/support/kit_test_support.h"
 #include "kit/text/bundled_font_support.h"
 #include "ui/draw_test_support.h"
+#include "ui/panel_test_support.h"
 
 #include "editor/kit/typography.h"
 
@@ -37,8 +38,11 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
 #include <array>
+#include <cfloat>
 #include <filesystem>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -689,6 +693,145 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         // Narrower still, the slot keeps the kit's 78 px.
         frames_at(editor, panel, scope, 150.0f, 2);
         CHECK(label_slot("/time/max_fixed_steps_per_frame") == tokens.px(kit::metric::LABEL_WIDTH));
+    }
+
+    TEST_CASE("project_settings_panel - a section's divider shows at rest and drags its own rows, its clamp keeps the "
+      "widest label") {
+        // #327, the owner's failed Inspector check (form 17c): Project settings resizes as the Inspector does, and the
+        // divider shows at rest. The panel asks for the widest label's slot; the drag's clamp (values at least 165 px)
+        // must not cut it. His round 5 look made the width and the line per section, as the Inspector's components:
+        // "I think width should be per component, a single line running from the header bar to the bottom of it's
+        // panel, so you can then resize individual components rather than the whole inspector."
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        const kit::token_set &tokens = uiKit.kit().tokens();
+        const kit::text_metrics &metrics = uiKit.kit().metrics();
+        const std::function<void()> frame = [&] {
+            frames_at(editor, panel, scope, 700.0f, 1);
+        };
+        constexpr std::string_view LONG_ROW = "/time/max_fixed_steps_per_frame";
+        constexpr std::string_view SHORT_ROW = "/window/width";
+        // Where a row's values begin: its field's left edge.
+        const auto values_at = [](std::string_view pointer) -> f32 {
+            const kit::record_item *field = field_in(pointer);
+            REQUIRE(field != nullptr);
+            return field->bounds.min.x;
+        };
+        frames_at(editor, panel, scope, 700.0f, 2);
+        const f32 start = values_at(SHORT_ROW);
+        CHECK(values_at(LONG_ROW) == start);
+        const kit::rect row = record().items()[row_index(SHORT_ROW)].bounds;
+        const f32 gap = tokens.px(kit::metric::GAP_ROW);
+        const f32 status = tokens.px(kit::metric::ICON_STATUS);
+        // The slot the panel asked for holds the widest label whole.
+        const f32 longest = metrics.measure(kit::type_role::BODY, "Max fixed steps per frame").x;
+        CHECK(start - gap - (row.min.x + status + gap) >= longest);
+        const kit::rect divider{math::vec2(start - gap, row.min.y), math::vec2(start, row.max.y)};
+        // The Window section's span: from its header's bottom to the next section's header.
+        const kit::rect window = record().items()[section_index("window")].bounds;
+        const auto next_header = [&window]() {
+            for (const kit::record_item &item : record().items()) {
+                if (item.kind == kit::widget_kind::SECTION && item.bounds.min.y > window.max.y) {
+                    return item.bounds.min.y;
+                }
+            }
+            return FLT_MAX;
+        };
+        const f32 below = next_header();
+        // One 1 px line2 line down the gap in the Window section (the owner's round 4 look changed this test's per-row
+        // rule to one line; his round 5 look made it the section's own, from its header's bottom, line2 under the
+        // pointer too: "Keep the line using the dark accent colour, I don't like the changing hovered or clicked.").
+        const auto runs = [&tokens, &divider, &window, below](kit::colour_token token) {
+            std::vector<kit::rect> found = editor_test::drawn_runs(
+              "Project settings/##panel_content",
+              tokens.colour(token),
+              divider.min.x,
+              divider.max.x
+            );
+            std::erase_if(found, [&window, below](const kit::rect &run) {
+                return !(run.max.y > window.min.y && run.min.y < below);
+            });
+            return found;
+        };
+        const std::vector<kit::rect> rest = runs(kit::colour_token::LINE2);
+        REQUIRE(rest.size() == 1);
+        CHECK(rest.front().width() == 1.0f);
+        CHECK(rest.front().min.y == window.max.y);
+        CHECK(rest.front().max.y >= row.max.y);
+        CHECK(rest.front().max.y < below);
+        // Under the pointer: the resize arrows, and the line still line2.
+        const math::vec2 from(start - gap * 0.5f, row.centre().y);
+        scope.set_mouse(from, false);
+        frame();
+        frame();
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+        const std::vector<kit::rect> lit = runs(kit::colour_token::LINE2);
+        REQUIRE(lit.size() == 1);
+        CHECK(lit.front().min.y == rest.front().min.y);
+        CHECK(lit.front().max.y == rest.front().max.y);
+        CHECK(runs(kit::colour_token::FAINT).empty());
+        CHECK(runs(kit::colour_token::ACCENT).empty());
+        // Dragged far right, the Window section's labels widen until the values keep 165 px; Time's rows keep theirs.
+        editor_ui_test::drag_with_mouse(from, from + math::vec2(1000.0f, 0.0f), frame);
+        CHECK(values_at(SHORT_ROW) > start);
+        CHECK(values_at(LONG_ROW) == start);
+        CHECK(field_in(SHORT_ROW)->bounds.width() == doctest::Approx(165.0f).epsilon(0.01));
+        // Dragged far left, the labels keep 48 px.
+        const math::vec2 wide(values_at(SHORT_ROW) - gap * 0.5f, row.centre().y);
+        editor_ui_test::drag_with_mouse(wide, wide - math::vec2(1000.0f, 0.0f), frame);
+        CHECK(values_at(SHORT_ROW) - gap - (row.min.x + status + gap) == doctest::Approx(48.0f));
+        CHECK(values_at(LONG_ROW) == start);
+        // Closed and opened again, the panel keeps the split.
+        const f32 narrow = values_at(SHORT_ROW);
+        panel.set_open(false);
+        frame();
+        panel.set_open(true);
+        frame();
+        frame();
+        CHECK(values_at(SHORT_ROW) == narrow);
+        // A double click gives the widest label its slot back.
+        editor_ui_test::double_click(math::vec2(narrow - gap * 0.5f, row.centre().y), frame);
+        CHECK(values_at(SHORT_ROW) == start);
+        CHECK(values_at(LONG_ROW) == start);
+    }
+
+    TEST_CASE("project_settings_panel - a refused edit's note covers its section's line, which stops at the note") {
+        // C1 round 5 (management's spec 6, from the owner's "It must not cross headings like the mock-up shows"): a
+        // full-width note's own box covers the line, so its text is never crossed.
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        const kit::token_set &tokens = uiKit.kit().tokens();
+        frames(editor, panel, scope, 2);
+        const testing::log_capture logs;
+        REQUIRE_FALSE(panel.apply_setting(
+          editor.context(),
+          "window",
+          "height",
+          core::json::init_value(-5).to_document()
+        ));
+        frames(editor, panel, scope, 2);
+        const std::vector<kit::record_item> note = note_lines(row_index("/window/height"), kit::colour_token::ERR);
+        REQUIRE_FALSE(note.empty());
+        const kit::rect box{note.front().bounds.min, note.back().bounds.max};
+        const kit::record_item *field = field_in("/window/height");
+        REQUIRE(field != nullptr);
+        const f32 gap = tokens.px(kit::metric::GAP_ROW);
+        const std::vector<kit::rect> lines = editor_test::drawn_runs(
+          "Project settings/##panel_content",
+          tokens.colour(kit::colour_token::LINE2),
+          field->bounds.min.x - gap,
+          field->bounds.min.x
+        );
+        bool endsAtNote = false;
+        for (const kit::rect &line : lines) {
+            CHECK_FALSE((line.max.y > box.min.y && line.min.y < box.max.y));
+            endsAtNote = endsAtNote || line.max.y == box.min.y;
+        }
+        CHECK(endsAtNote);
     }
 
     TEST_CASE("regression - phase4b follow-1 at the 340 px dock a vector's components hold -9.81 whole") {

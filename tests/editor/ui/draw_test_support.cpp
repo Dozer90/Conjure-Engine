@@ -9,12 +9,38 @@
 
 #include <imgui_internal.h>
 
+#include <algorithm>
 #include <array>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 using namespace conjure;
+
+namespace {
+    /// <summary>
+    /// Pieces of a line merged where their spans down touch or overlap, top to bottom.
+    /// </summary>
+    [[nodiscard]] std::vector<editor::kit::rect> merged_runs(std::vector<editor::kit::rect> pieces) {
+        std::sort(pieces.begin(), pieces.end(), [](const editor::kit::rect &a, const editor::kit::rect &b) {
+            return a.min.y < b.min.y;
+        });
+        std::vector<editor::kit::rect> runs = {};
+        for (const editor::kit::rect &piece : pieces) {
+            if (!runs.empty() && piece.min.y <= runs.back().max.y) {
+                editor::kit::rect &run = runs.back();
+                run.min.x = std::min(run.min.x, piece.min.x);
+                run.max.x = std::max(run.max.x, piece.max.x);
+                run.max.y = std::max(run.max.y, piece.max.y);
+                continue;
+            }
+            runs.push_back(piece);
+        }
+        return runs;
+    }
+}
 
 namespace editor_test {
 
@@ -68,6 +94,95 @@ namespace editor_test {
             count += vertex.col == packed ? 1 : 0;
         }
         return count;
+    }
+
+    editor::kit::rect drawn_in(
+      const ImGuiWindow *window,
+      const editor::theme_colour &colour,
+      const editor::kit::rect &area
+    ) {
+        editor::kit::rect found = {};
+        if (window == nullptr || window->DrawList == nullptr) {
+            return found;
+        }
+        const ImU32 packed = packed_colour(colour);
+        bool any = false;
+        for (const ImDrawVert &vertex : window->DrawList->VtxBuffer) {
+            const math::vec2 at(vertex.pos.x, vertex.pos.y);
+            const bool inside = at.x >= area.min.x && at.x <= area.max.x && at.y >= area.min.y && at.y <= area.max.y;
+            if (vertex.col != packed || !inside) {
+                continue;
+            }
+            found.min = any ? math::vec2(std::min(found.min.x, at.x), std::min(found.min.y, at.y)) : at;
+            found.max = any ? math::vec2(std::max(found.max.x, at.x), std::max(found.max.y, at.y)) : at;
+            any = true;
+        }
+        return found;
+    }
+
+    std::vector<editor::kit::rect> drawn_runs(
+      const ImDrawList &drawList,
+      const editor::theme_colour &colour,
+      f32 left,
+      f32 right
+    ) {
+        const ImU32 packed = packed_colour(colour);
+        std::vector<editor::kit::rect> pieces = {};
+        for (const ImDrawCmd &command : drawList.CmdBuffer) {
+            if (command.UserCallback != nullptr) {
+                continue;
+            }
+            const ImVec4 &clip = command.ClipRect;
+            for (u32 index = 0; index + 2 < command.ElemCount; index += 3) {
+                std::array<ImVec2, 3> corners = {};
+                bool coloured = true;
+                for (u32 corner = 0; corner < 3; ++corner) {
+                    const int at = static_cast<int>(command.IdxOffset + index + corner);
+                    const int vertexAt = static_cast<int>(command.VtxOffset + drawList.IdxBuffer[at]);
+                    const ImDrawVert &vertex = drawList.VtxBuffer[vertexAt];
+                    coloured = coloured && vertex.col == packed;
+                    corners[corner] = vertex.pos;
+                }
+                if (!coloured) {
+                    continue;
+                }
+                const f32 minX = std::min({corners[0].x, corners[1].x, corners[2].x});
+                const f32 maxX = std::max({corners[0].x, corners[1].x, corners[2].x});
+                if (minX < left || maxX > right || !(maxX > minX)) {
+                    continue;
+                }
+                // What the clip rectangle lets through (a triangle outside it draws nothing).
+                const f32 top = std::max(std::min({corners[0].y, corners[1].y, corners[2].y}), clip.y);
+                const f32 bottom = std::min(std::max({corners[0].y, corners[1].y, corners[2].y}), clip.w);
+                if (!(bottom > top) || maxX <= clip.x || minX >= clip.z) {
+                    continue;
+                }
+                pieces.push_back(editor::kit::rect{math::vec2(minX, top), math::vec2(maxX, bottom)});
+            }
+        }
+        return merged_runs(std::move(pieces));
+    }
+
+    std::vector<editor::kit::rect> drawn_runs(
+      std::string_view part,
+      const editor::theme_colour &colour,
+      f32 left,
+      f32 right
+    ) {
+        std::vector<editor::kit::rect> pieces = {};
+        const ImGuiContext *context = ImGui::GetCurrentContext();
+        if (context == nullptr) {
+            return pieces;
+        }
+        for (const ImGuiWindow *window : context->Windows) {
+            if (!window->Active || window->DrawList == nullptr || std::string_view(window->Name).find(part) ==
+                std::string_view::npos) {
+                continue;
+            }
+            const std::vector<editor::kit::rect> found = drawn_runs(*window->DrawList, colour, left, right);
+            pieces.insert(pieces.end(), found.begin(), found.end());
+        }
+        return merged_runs(std::move(pieces));
     }
 
     usize count_text_vertices(const ImGuiWindow *window, const editor::theme_colour &colour) {

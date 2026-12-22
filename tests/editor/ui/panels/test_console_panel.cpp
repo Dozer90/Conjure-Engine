@@ -7,6 +7,7 @@
 
 #include "kit/support/kit_test_support.h"
 #include "ui/draw_test_support.h"
+#include "ui/panel_test_support.h"
 
 #include "conjure/core/log.h"
 #include "conjure/editor/console_buffer.h"
@@ -25,6 +26,7 @@
 
 #include <array>
 #include <chrono>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -304,6 +306,72 @@ TEST_SUITE("editor/ui/panels/console_panel") {
         CHECK(firstAt < logged.find("INFO"));
         CHECK(secondAt > logged.find("startup scene loaded"));
         CHECK(secondAt < logged.find("clip not imported yet"));
+    }
+
+    TEST_CASE("console_panel - the time, level and category columns drag by edges ruled at rest, kept on reopen") {
+        // #327, the owner's failed Inspector check (form 17c): the log's columns resize, and their edges show at rest.
+        editor_test::headless_editor editor = {};
+        console_buffer &console = editor.context().console();
+        console.clear();
+        console.push(core::log_level::WARN, "test", "a first line");
+        console.push(core::log_level::WARN, "scripting", "a second line");
+        console_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        const kit::token_set &tokens = uiKit.kit().tokens();
+        const std::function<void()> frame = [&] {
+            draw(editor, panel, scope);
+        };
+        frames(editor, panel, scope, 2);
+        // The grips: SEPARATOR items keyed "resize" in the lines' window, after the time, level and category.
+        const auto grips = [] {
+            std::vector<kit::record_item> found = {};
+            for (const kit::record_item &item : items_of(kit::widget_kind::SEPARATOR)) {
+                if (record().key_of(item) == "resize") {
+                    found.push_back(item);
+                }
+            }
+            return found;
+        };
+        std::vector<kit::record_item> edges = grips();
+        REQUIRE(edges.size() == 3);
+        const std::vector<kit::record_item> lines = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE(lines.size() >= 2);
+        // At rest each shows a 1 px line2 rule down the lines.
+        const f32 down = lines.back().bounds.max.y - lines.front().bounds.min.y;
+        const ImGuiWindow *list = lines_window();
+        for (const kit::record_item &edge : edges) {
+            const kit::rect rule = editor_test::drawn_in(list, tokens.colour(kit::colour_token::LINE2), edge.bounds);
+            CHECK(rule.width() == 1.0f);
+            CHECK(rule.height() == doctest::Approx(down));
+        }
+        // Under the pointer: the resize arrows, and the rule still line2 (the owner's round 4 look made this test's
+        // accent under the pointer faint; his round 5 look keeps it line2: "Keep the line using the dark accent colour,
+        // I don't like the changing hovered or clicked.").
+        const math::vec2 from(edges[2].bounds.centre().x, lines.front().bounds.centre().y);
+        scope.set_mouse(from, false);
+        frames(editor, panel, scope, 2);
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+        const ImGuiWindow *hovered = lines_window();
+        CHECK(editor_test::drawn_in(hovered, tokens.colour(kit::colour_token::LINE2), edges[2].bounds).width() == 1.0f);
+        CHECK(editor_test::drawn_in(hovered, tokens.colour(kit::colour_token::FAINT), edges[2].bounds).empty());
+        // The category dragged 40 px wider: its edge moves, the level's stays.
+        const f32 level = edges[1].bounds.min.x;
+        const f32 category = edges[2].bounds.min.x;
+        editor_ui_test::drag_with_mouse(from, from + math::vec2(40.0f, 0.0f), frame);
+        edges = grips();
+        REQUIRE(edges.size() == 3);
+        CHECK(edges[1].bounds.min.x == level);
+        CHECK(edges[2].bounds.min.x == category + 40.0f);
+        // Closed and opened again, the list keeps the width.
+        panel.set_open(false);
+        frame();
+        panel.set_open(true);
+        frames(editor, panel, scope, 2);
+        CHECK(grips()[2].bounds.min.x == category + 40.0f);
+        // A double click on the edge gives the category its own width back.
+        editor_ui_test::double_click(math::vec2(category + 40.0f + 5.0f, from.y), frame);
+        CHECK(grips()[2].bounds.min.x == category);
     }
 
     TEST_CASE("console_panel - its tab's badge counts the warnings and errors since the last clear, in the play tone") {

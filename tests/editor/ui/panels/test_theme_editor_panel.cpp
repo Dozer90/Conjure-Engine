@@ -29,8 +29,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cfloat>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -2027,6 +2029,175 @@ TEST_SUITE("editor/ui/panels/theme_editor_panel") {
         const kit::record_item *narrow = item_after(theme_editor_panel::NAME_KEY, kit::widget_kind::TEXT_FIELD);
         REQUIRE(narrow != nullptr);
         CHECK(narrow->bounds.width() >= kit::PROPERTY_VALUES_WIDTH - 0.5f);
+    }
+
+    TEST_CASE("theme_editor_panel - a section's divider shows at rest, drags its section's rows and is kept on "
+      "reopen") {
+        // #327, the owner's failed Inspector check (form 17c): Project settings, Themes and Profiler resize as the
+        // Inspector does, and the divider shows at rest. His round 5 look made the width and the line per section:
+        // "I think width should be per component, a single line running from the header bar to the bottom of it's
+        // panel, so you can then resize individual components rather than the whole inspector."
+        editor_test::headless_editor editor = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        theme_editor_panel panel = {};
+        panel.set_open(true);
+        const std::function<void()> frame = [&] {
+            draw_sized(editor, panel, scope, ImVec2(600.0f, 3800.0f));
+        };
+        for (int index = 0; index < 3; ++index) {
+            frame();
+        }
+        const kit::token_set &tokens = uiKit.kit().tokens();
+        // Where the Name row's values and the text colour row's values begin.
+        const auto name_at = []() -> f32 {
+            const kit::record_item *field = item_after(theme_editor_panel::NAME_KEY, kit::widget_kind::TEXT_FIELD);
+            REQUIRE(field != nullptr);
+            return field->bounds.min.x;
+        };
+        const auto text_at = []() -> f32 {
+            const kit::record_item *swatch = item_after("text", kit::widget_kind::COLOUR_SWATCH);
+            REQUIRE(swatch != nullptr);
+            return swatch->bounds.min.x;
+        };
+        kit::rect row = {};
+        for (const kit::record_item &each : record().items()) {
+            if (each.kind == kit::widget_kind::PROPERTY_ROW && record().key_of(each) == theme_editor_panel::NAME_KEY) {
+                row = each.bounds;
+            }
+        }
+        REQUIRE(row.height() > 0.0f);
+        const f32 start = name_at();
+        const f32 colour = text_at();
+        const f32 gap = tokens.px(kit::metric::GAP_ROW);
+        const kit::rect divider{math::vec2(start - gap, row.min.y), math::vec2(start, row.max.y)};
+        // The Theme section's span, from its header's bottom to the next header.
+        kit::rect theme = {};
+        f32 below = FLT_MAX;
+        for (const kit::record_item &each : record().items()) {
+            if (each.kind != kit::widget_kind::SECTION) {
+                continue;
+            }
+            if (record().key_of(each) == "theme") {
+                theme = each.bounds;
+            } else if (theme.height() > 0.0f && each.bounds.min.y > theme.max.y) {
+                below = std::min(below, each.bounds.min.y);
+            }
+        }
+        REQUIRE(theme.height() > 0.0f);
+        // One 1 px line2 line down the gap through the Theme section's rows (the owner's round 4 look changed this
+        // test's per-row rule to one line; his round 5 look made it the section's own, line2 under the pointer too:
+        // "Keep the line using the dark accent colour, I don't like the changing hovered or clicked.").
+        const auto runs = [&tokens, &divider, &theme, below](kit::colour_token token) {
+            std::vector<kit::rect> found = editor_test::drawn_runs(
+              "Themes/##panel_content",
+              tokens.colour(token),
+              divider.min.x,
+              divider.max.x
+            );
+            std::erase_if(found, [&theme, below](const kit::rect &run) {
+                return !(run.max.y > theme.min.y && run.min.y < below);
+            });
+            return found;
+        };
+        const std::vector<kit::rect> rest = runs(kit::colour_token::LINE2);
+        REQUIRE_FALSE(rest.empty());
+        CHECK(rest.front().width() == 1.0f);
+        CHECK(rest.back().max.y < below);
+        bool throughRow = false;
+        for (const kit::rect &run : rest) {
+            CHECK(run.min.y >= theme.max.y);
+            throughRow = throughRow || (run.min.y <= row.min.y && run.max.y >= row.max.y);
+        }
+        CHECK(throughRow);
+        // Under the pointer: the resize arrows, and the line still line2.
+        const math::vec2 from(start - gap * 0.5f, row.centre().y);
+        scope.set_mouse(from, false);
+        frame();
+        frame();
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+        const std::vector<kit::rect> lit = runs(kit::colour_token::LINE2);
+        REQUIRE(lit.size() == rest.size());
+        CHECK(lit.front().min.y == rest.front().min.y);
+        CHECK(lit.back().max.y == rest.back().max.y);
+        CHECK(runs(kit::colour_token::FAINT).empty());
+        CHECK(runs(kit::colour_token::ACCENT).empty());
+        // Dragged 20 px left, the Theme section's values begin 20 px sooner; the Colours section's stay.
+        editor_ui_test::drag_with_mouse(from, from - math::vec2(20.0f, 0.0f), frame);
+        CHECK(name_at() == start - 20.0f);
+        CHECK(text_at() == colour);
+        // Closed and opened again, the panel keeps the split.
+        panel.set_open(false);
+        frame();
+        panel.set_open(true);
+        frame();
+        frame();
+        CHECK(name_at() == start - 20.0f);
+        // A double click gives the widest label its slot back.
+        editor_ui_test::double_click(from - math::vec2(20.0f, 0.0f), frame);
+        CHECK(name_at() == start);
+    }
+
+    TEST_CASE("theme_editor_panel - a dragged Chrome section cuts its own labels: their tooltips lead with the words, "
+      "the Colours section's do not") {
+        // C1 round 5: each section keeps its own label width (the owner: "so you can then resize individual
+        // components rather than the whole inspector"), so a file row's tooltip follows its own section's slot.
+        editor_test::headless_editor editor = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        testing::temp_directory directory = {};
+        uiKit.load_fonts(directory.path() / "fonts");
+        theme_editor_panel panel = {};
+        panel.set_open(true);
+        const ImVec2 size(600.0f, 3800.0f);
+        const std::function<void()> frame = [&] {
+            draw_sized(editor, panel, scope, size);
+        };
+        const auto settle = [&](int count) {
+            for (int index = 0; index < count; ++index) {
+                frame();
+            }
+        };
+        panel.select(editor.context(), "Aurora");
+        settle(3);
+        const kit::token_set &tokens = uiKit.kit().tokens();
+        const auto row_of = [](std::string_view key) {
+            for (const kit::record_item &each : record().items()) {
+                const bool row = each.kind == kit::widget_kind::PROPERTY_ROW ||
+                  each.kind == kit::widget_kind::PROPERTY_GROUP;
+                if (row && record().key_of(each) == key) {
+                    return each.bounds;
+                }
+            }
+            FAIL("no row " << key);
+            return kit::rect{};
+        };
+        const auto tooltip_shows = [](std::string_view text) {
+            for (const kit::record_item &each : record().items()) {
+                if (each.kind == kit::widget_kind::LABEL && record().text_of(each) == text) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        const auto rest_on = [&](std::string_view key) {
+            const kit::rect bounds = row_of(key);
+            scope.set_mouse(math::vec2(bounds.min.x + 40.0f, bounds.centre().y), false);
+            settle(40);
+        };
+        // The Chrome section's status text row's divider dragged to the least.
+        const kit::record_item *swatch = item_after("status_text", kit::widget_kind::COLOUR_SWATCH);
+        REQUIRE(swatch != nullptr);
+        const f32 gap = tokens.px(kit::metric::GAP_ROW);
+        const math::vec2 from(swatch->bounds.min.x - gap * 0.5f, row_of("status_text").centre().y);
+        editor_ui_test::drag_with_mouse(from, from - math::vec2(1000.0f, 0.0f), frame);
+        settle(2);
+        rest_on("viewportBackdrop");
+        CHECK(tooltip_shows("Viewport backdrop: chrome.viewportBackdrop in the theme file"));
+        rest_on("accentSoft");
+        CHECK(tooltip_shows("colours.accentSoft in the theme file"));
+        scope.set_mouse(math::vec2(-100.0f, -100.0f), false);
+        settle(2);
     }
 
     TEST_CASE("regression - phase5 images G H a fill's rows in words, one state line, sentences in BODY") {

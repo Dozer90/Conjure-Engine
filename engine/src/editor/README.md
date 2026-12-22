@@ -380,8 +380,12 @@ The shell after editor UX round 2 (2026-12-09):
   prefab markers read only, since component.set refuses them, and never offered by Add component); the Entity section
   sits above the components and edits Layer as a row; property rows lead with a status column; Alt+click pins a whole
   property or one vector component; outside Advanced an asset slot shows the asset's name at rest and its guid while
-  edited (in Advanced, the guid). Hover between a name and its value to show the divider. Drag to resize every row in
-  the Inspector or double-click to restore the default widths.
+  edited (in Advanced, the guid). Each component has its own quiet 1 px line2 line between names and values, from
+  just below its header to the bottom of its section (never in a header, stopped by a full-width note), the same
+  colour under the pointer and while dragged; dragging it resizes that component's rows alone, kept by the component's
+  type (a script's by its class) for the session whichever entity is selected; double-click puts it back on the
+  default. Project settings, Themes and Profiler resize per section the same way, the Assets and Persist tables by the
+  ruled grips in their headers, and the Console and AI session columns by the rules between them, all in line2.
 - Hierarchy: play rows show a pin and a changed dot in fixed columns at the right; the dot hides once every change of
   the entity is pinned (`persist_covers`, the per-member places of `play_edit_log`).
 - Persist panel (`persist_panel`): replaces the pill. A pin that adds an entry (`play_controller::pins_added`) brings

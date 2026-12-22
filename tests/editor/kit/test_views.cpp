@@ -6,6 +6,7 @@
 
 #include "kit/support/kit_test_support.h"
 #include "kit/text/bundled_font_support.h"
+#include "ui/draw_test_support.h"
 
 #include "editor/kit/typography.h"
 #include "editor/kit/view_frame.h"
@@ -28,6 +29,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cfloat>
 #include <cmath>
 #include <filesystem>
 #include <functional>
@@ -53,6 +55,9 @@ namespace {
 
     // A display wide enough for the mockup's Persist table (946 px, the bottom dock's left half).
     constexpr math::vec2 TABLE_DISPLAY = math::vec2(1000.0f, 600.0f);
+
+    // A display wide enough for that table at 150 % (1419 px).
+    constexpr math::vec2 WIDE_DISPLAY = math::vec2(1500.0f, 600.0f);
 
     // Every row name a synthetic tree uses: views of any size draw the same texts, so their frames compare exactly.
     constexpr std::array<std::string_view, 4> NAMES = {"Cell", "Board", "Camera", "GameState"};
@@ -216,6 +221,103 @@ namespace {
             }
         }
         return found;
+    }
+
+    /// <summary>
+    /// The column grips of a resizable log list (SEPARATOR items keyed "resize"), in submission order.
+    /// </summary>
+    [[nodiscard]] std::vector<record_item> log_grips(kit_test::kit_test_frame &frame) {
+        std::vector<record_item> found = {};
+        for (const record_item &item : frame.kit().record().items()) {
+            if (item.kind == widget_kind::SEPARATOR && frame.kit().record().key_of(item) == "resize") {
+                found.push_back(item);
+            }
+        }
+        return found;
+    }
+
+    /// <summary>
+    /// A drag from 'from' by 'by' with the left button: the pointer rests, presses, moves and lets go.
+    /// </summary>
+    void drag_by(
+      kit_test::kit_test_frame &frame,
+      const math::vec2 &from,
+      const math::vec2 &by,
+      const std::function<void()> &body
+    ) {
+        frame.set_mouse(from, false);
+        frames(frame, body, 2);
+        frame.set_mouse(from, true);
+        frames(frame, body);
+        frame.set_mouse(from + by, true);
+        frames(frame, body, 2);
+        frame.set_mouse(from + by, false);
+        frames(frame, body, 2);
+    }
+
+    /// <summary>
+    /// The left button pressed at 'at' and held there: the pointer rests, presses and stays for two frames.
+    /// </summary>
+    void hold_at(kit_test::kit_test_frame &frame, const math::vec2 &at, const std::function<void()> &body) {
+        frame.set_mouse(at, false);
+        frames(frame, body, 2);
+        frame.set_mouse(at, true);
+        frames(frame, body, 2);
+    }
+
+    /// <summary>
+    /// The held pointer moved to 'at', for two frames.
+    /// </summary>
+    void move_held(kit_test::kit_test_frame &frame, const math::vec2 &at, const std::function<void()> &body) {
+        frame.set_mouse(at, true);
+        frames(frame, body, 2);
+    }
+
+    /// <summary>
+    /// The left button let go at 'at', for two frames.
+    /// </summary>
+    void let_go(kit_test::kit_test_frame &frame, const math::vec2 &at, const std::function<void()> &body) {
+        frame.set_mouse(at, false);
+        frames(frame, body, 2);
+    }
+
+    /// <summary>
+    /// The cells of a table's header (TABLE_HEADER items not keyed "resize"), in order: for table_fixture, Entity,
+    /// Value, Edit (FILL), Changed by and the action column.
+    /// </summary>
+    [[nodiscard]] std::vector<rect> header_cells(kit_test::kit_test_frame &frame) {
+        std::vector<rect> found = {};
+        for (const record_item &item : frame.kit().record().items()) {
+            if (item.kind == widget_kind::TABLE_HEADER && frame.kit().record().key_of(item) != "resize") {
+                found.push_back(item.bounds);
+            }
+        }
+        REQUIRE(found.size() == 5);
+        return found;
+    }
+
+    /// <summary>
+    /// The middle of each grip in 'grips' across, in order.
+    /// </summary>
+    [[nodiscard]] std::vector<f32> centres_of(const std::vector<record_item> &grips) {
+        std::vector<f32> centres = {};
+        for (const record_item &grip : grips) {
+            centres.push_back(grip.bounds.centre().x);
+        }
+        return centres;
+    }
+
+    /// <summary>
+    /// That each grip's middle in 'now' lies within 'tolerance' of the one 'expected' gives.
+    /// </summary>
+    void check_grips(const std::vector<f32> &now, const std::vector<f32> &expected, f32 tolerance) {
+        REQUIRE(now.size() == expected.size());
+        for (usize index = 0; index < now.size(); ++index) {
+            CAPTURE(index);
+            CAPTURE(now[index]);
+            CAPTURE(expected[index]);
+            CHECK(std::abs(now[index] - expected[index]) <= tolerance);
+        }
     }
 
     /// <summary>
@@ -561,6 +663,32 @@ namespace {
             }
         }
     };
+
+    /// <summary>
+    /// A resizable log list of two lines, 'width' wide, for the narrowed-log cases below.
+    /// </summary>
+    [[nodiscard]] list_fixture resizable_log(f32 width) {
+        list_fixture list;
+        list.props.look = list_look::LOG;
+        list.props.size = math::vec2(width, 200.0f);
+        list.props.resizable = true;
+        list.lines = {
+            log_line{"12:02:41.118", "engine", "startup scene 'grid_sweeper.scene.json'", core::log_level::INFO},
+            log_line{"12:03:14.508", "audio", "clip 'audio/flag.ogg' not imported yet", core::log_level::WARN},
+        };
+        return list;
+    }
+
+    /// <summary>
+    /// The width a log list's message has: what is left of its first line from the category's grip to the padding.
+    /// </summary>
+    [[nodiscard]] f32 log_message_width(kit_test::kit_test_frame &frame) {
+        const std::vector<record_item> rows = items_of(frame, widget_kind::LOG_ROW);
+        REQUIRE_FALSE(rows.empty());
+        const std::vector<record_item> grips = log_grips(frame);
+        REQUIRE(grips.size() == 3);
+        return rows[0].bounds.max.x - frame.kit().tokens().px(metric::PAD_CONTROL) - grips[2].bounds.max.x;
+    }
 }
 
 TEST_SUITE("editor/kit/views") {
@@ -881,6 +1009,58 @@ TEST_SUITE("editor/kit/views") {
 
         // No columns: nothing placed.
         CHECK(arrange_columns({}, 0.0f, 500.0f, tokens).count == 0);
+    }
+
+    TEST_CASE("arrange_columns - narrowed after a drag, the dragged columns give back what keeps FILL its least") {
+        // #327, a panel narrowed after a drag (review S3): the widths dragged to are kept, but where they would leave a
+        // FILL column under its least the dragged columns are placed narrower, each giving back in proportion to what
+        // it was widened by, and never narrower than their own track.
+        const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
+        const table_fixture fixture;
+        // Entity dragged to 400 (250 over its 150) and Changed by to 300 (150 over its 150): 956 px of columns, gaps
+        // and padding, 9.7 more than 946.3 has. Edit needs 24 more, so they give back 33.7, Entity 250/400 of it.
+        const std::array<f32, 5> widths = {400.0f, 0.0f, 0.0f, 300.0f, 0.0f};
+        const row_arrangement placed = arrange_columns(fixture.columns, 0.0f, 946.3f, tokens, widths);
+        const f32 back = 946.3f - 956.0f - TABLE_MIN_COLUMN;
+        CHECK(placed.box(2).extent == doctest::Approx(TABLE_MIN_COLUMN));
+        CHECK(placed.box(0).extent == doctest::Approx(400.0f + back * 250.0f / 400.0f));
+        CHECK(placed.box(3).extent == doctest::Approx(300.0f + back * 150.0f / 400.0f));
+        CHECK(placed.box(1).extent == doctest::Approx(170.0f));
+        CHECK(placed.box(4).end() == doctest::Approx(946.3f - 10.0f));
+        CHECK(placed.overflow == 0.0f);
+        // Wide enough for them, the dragged widths are placed whole: they were kept.
+        const row_arrangement wide = arrange_columns(fixture.columns, 0.0f, 1200.0f, tokens, widths);
+        CHECK(wide.box(0).extent == doctest::Approx(400.0f));
+        CHECK(wide.box(3).extent == doctest::Approx(300.0f));
+        CHECK(wide.box(2).extent == doctest::Approx(1200.0f - 956.0f));
+        // Too narrow even for the undragged columns, the table is placed as if nothing were dragged wider; a column
+        // dragged narrower than its track keeps its width.
+        const row_arrangement own = arrange_columns(fixture.columns, 0.0f, 400.0f, tokens);
+        const row_arrangement squeezed = arrange_columns(fixture.columns, 0.0f, 400.0f, tokens, widths);
+        REQUIRE(squeezed.count == own.count);
+        for (usize index = 0; index < own.count; ++index) {
+            CHECK(squeezed.box(index).start == doctest::Approx(own.box(index).start));
+            CHECK(squeezed.box(index).extent == doctest::Approx(own.box(index).extent));
+        }
+        CHECK(squeezed.overflow == doctest::Approx(own.overflow));
+        const std::array<f32, 5> narrower = {400.0f, 0.0f, 0.0f, 100.0f, 0.0f};
+        const row_arrangement mixed = arrange_columns(fixture.columns, 0.0f, 400.0f, tokens, narrower);
+        CHECK(mixed.box(0).extent == doctest::Approx(150.0f));
+        CHECK(mixed.box(3).extent == doctest::Approx(100.0f));
+
+        // Two FILL columns sharing the free width by weight (1 and 3; least 24 and 40): each keeps its own least, so
+        // the dragged column gives back what the lighter one needs, more than the two leasts' sum would ask.
+        const std::array<table_column, 3> two = {
+            table_column{.header = "Name", .track = {slot_kind::FIXED, 100.0f}, .resizable = true},
+            table_column{.header = "Note", .track = {slot_kind::FILL, 0.0f, 1.0f}},
+            table_column{.header = "Path", .track = {slot_kind::FILL, 40.0f, 3.0f}},
+        };
+        const std::array<f32, 1> name = {400.0f};
+        const row_arrangement shared = arrange_columns(two, 0.0f, 300.0f, tokens, name);
+        CHECK(shared.box(1).extent == doctest::Approx(TABLE_MIN_COLUMN));
+        CHECK(shared.box(2).extent >= 40.0f);
+        CHECK(shared.box(2).end() == doctest::Approx(290.0f));
+        CHECK(shared.box(0).extent == doctest::Approx(300.0f - 20.0f - 20.0f - 4.0f * TABLE_MIN_COLUMN - 40.0f));
     }
 
     TEST_CASE("measure and arrange_empty_state - icon, line and action centred, one under the other") {
@@ -2347,6 +2527,934 @@ TEST_SUITE("editor/kit/views") {
         click(frame, back, body);
         frames(frame, body, 2);
         CHECK(items_of(frame, widget_kind::TABLE_HEADER)[0].bounds.width() == doctest::Approx(150.0f));
+    }
+
+    TEST_CASE("table_view - a column after the FILL one drags by its leading edge, which follows the pointer") {
+        // #327: the FILL column takes what the others leave, so a column after it keeps its trailing edge; its grip is
+        // the boundary that moves (before it), and a drag moves that boundary with the pointer.
+        kit_test::kit_test_frame frame(TABLE_DISPLAY);
+        table_fixture table;
+        table.props.size = math::vec2(946.0f, 300.0f);
+        const std::function<void()> body = [&] {
+            table.draw();
+        };
+        const auto changed_by = [&] {
+            const record_item *cell = item_with(frame, widget_kind::TABLE_HEADER, "Changed by");
+            REQUIRE(cell != nullptr);
+            return cell->bounds;
+        };
+        frames(frame, body, 2);
+        std::vector<record_item> grips = all_grips(frame);
+        REQUIRE(grips.size() == 2);
+        const rect before = changed_by();
+        CHECK(before.width() == doctest::Approx(150.0f));
+        // The grip is the gap before Changed by (after the FILL column), not the gap after it.
+        CHECK(grips[1].bounds.max.x == before.min.x);
+        CHECK(grips[1].bounds.width() == doctest::Approx(10.0f));
+        // Dragged 40 px left: the boundary and the grip follow the pointer, Changed by is 40 px wider, its trailing
+        // edge stays.
+        const math::vec2 from = grips[1].bounds.centre();
+        drag_by(frame, from, math::vec2(-40.0f, 0.0f), body);
+        rect after = changed_by();
+        CHECK(after.width() == doctest::Approx(190.0f));
+        CHECK(after.min.x == doctest::Approx(before.min.x - 40.0f));
+        CHECK(after.max.x == doctest::Approx(before.max.x));
+        grips = all_grips(frame);
+        CHECK(grips[1].bounds.centre().x == doctest::Approx(from.x - 40.0f));
+        // Dragged 60 px right from there: 60 px narrower, the grip still under the pointer.
+        wait(frame, body);
+        const math::vec2 moved = grips[1].bounds.centre();
+        drag_by(frame, moved, math::vec2(60.0f, 0.0f), body);
+        after = changed_by();
+        CHECK(after.width() == doctest::Approx(130.0f));
+        CHECK(after.max.x == doctest::Approx(before.max.x));
+        CHECK(all_grips(frame)[1].bounds.centre().x == doctest::Approx(moved.x + 60.0f));
+        // Never narrower than TABLE_MIN_COLUMN; a double click gives the column its track again.
+        wait(frame, body);
+        drag_by(frame, all_grips(frame)[1].bounds.centre(), math::vec2(400.0f, 0.0f), body);
+        CHECK(changed_by().width() == doctest::Approx(TABLE_MIN_COLUMN));
+        CHECK(changed_by().max.x == doctest::Approx(before.max.x));
+        wait(frame, body);
+        const math::vec2 back = all_grips(frame)[1].bounds.centre();
+        click(frame, back, body);
+        click(frame, back, body);
+        frames(frame, body, 2);
+        CHECK(changed_by() == before);
+    }
+
+    TEST_CASE("table_view - a drag stops where the FILL column comes to TABLE_MIN_COLUMN, the last column in view") {
+        // #327, narrow panels: a drag widens a column only by what the FILL column has over its least, so the columns
+        // after it stay in view; there the grip stops and the pointer runs on, and a leading grip no longer widens its
+        // column against the pointer.
+        kit_test::kit_test_frame frame(TABLE_DISPLAY);
+        table_fixture table;
+        table.props.size = math::vec2(600.0f, 300.0f);
+        const std::function<void()> body = [&] {
+            table.draw();
+        };
+        // The header's cells (not its grips), in order: Entity, Value, Edit (FILL), Changed by and the action column.
+        const auto cells = [&] {
+            std::vector<rect> found = {};
+            for (const record_item &item : items_of(frame, widget_kind::TABLE_HEADER)) {
+                if (frame.kit().record().key_of(item) != "resize") {
+                    found.push_back(item.bounds);
+                }
+            }
+            REQUIRE(found.size() == 5);
+            return found;
+        };
+        frames(frame, body, 2);
+        const std::vector<rect> rest = cells();
+        const f32 room = rest[2].width() - TABLE_MIN_COLUMN;
+        REQUIRE(room > 10.0f);
+        REQUIRE(room < 40.0f);
+        // At rest the action column ends inside the table, one PAD_CONTROL from its edge.
+        const f32 end = 600.0f - frame.kit().tokens().px(metric::PAD_CONTROL);
+        CHECK(rest[4].max.x == doctest::Approx(end));
+        REQUIRE(all_grips(frame).size() == 2);
+
+        // Changed by's leading grip dragged 40 px left, past the FILL column's room: it follows the pointer only as
+        // far as the room, then stops; the FILL column keeps TABLE_MIN_COLUMN and the action column stays in place.
+        const math::vec2 from = all_grips(frame)[1].bounds.centre();
+        drag_by(frame, from, math::vec2(-40.0f, 0.0f), body);
+        std::vector<rect> now = cells();
+        CHECK(now[3].width() == doctest::Approx(150.0f + room));
+        CHECK(now[2].width() == doctest::Approx(TABLE_MIN_COLUMN));
+        CHECK(now[4] == rest[4]);
+        CHECK(all_grips(frame)[1].bounds.centre().x == doctest::Approx(from.x - room));
+        // With the FILL column at its least, a further drag left leaves the grip and the column where they are.
+        wait(frame, body);
+        const math::vec2 stopped = all_grips(frame)[1].bounds.centre();
+        drag_by(frame, stopped, math::vec2(-30.0f, 0.0f), body);
+        now = cells();
+        CHECK(now[3].width() == doctest::Approx(150.0f + room));
+        CHECK(now[3].max.x == doctest::Approx(rest[3].max.x));
+        CHECK(now[4] == rest[4]);
+        CHECK(all_grips(frame)[1].bounds.centre().x == doctest::Approx(stopped.x));
+        // Dragged 30 px right from there, the grip follows: the column narrows and the FILL column takes it.
+        wait(frame, body);
+        drag_by(frame, stopped, math::vec2(30.0f, 0.0f), body);
+        now = cells();
+        CHECK(now[3].width() == doctest::Approx(120.0f + room));
+        CHECK(now[2].width() == doctest::Approx(TABLE_MIN_COLUMN + 30.0f));
+        CHECK(all_grips(frame)[1].bounds.centre().x == doctest::Approx(stopped.x + 30.0f));
+
+        // Entity's trailing grip dragged 100 px right: it takes the FILL column's 30 over its least and stops there,
+        // the columns after it in view.
+        wait(frame, body);
+        const math::vec2 entity = all_grips(frame)[0].bounds.centre();
+        drag_by(frame, entity, math::vec2(100.0f, 0.0f), body);
+        now = cells();
+        CHECK(now[0].width() == doctest::Approx(180.0f));
+        CHECK(now[2].width() == doctest::Approx(TABLE_MIN_COLUMN));
+        CHECK(now[4] == rest[4]);
+        CHECK(all_grips(frame)[0].bounds.centre().x == doctest::Approx(entity.x + 30.0f));
+        // Narrowing is not bounded by the room: back 60 px, the grip follows.
+        wait(frame, body);
+        const math::vec2 back = all_grips(frame)[0].bounds.centre();
+        drag_by(frame, back, math::vec2(-60.0f, 0.0f), body);
+        CHECK(cells()[0].width() == doctest::Approx(120.0f));
+        CHECK(all_grips(frame)[0].bounds.centre().x == doctest::Approx(back.x - 60.0f));
+    }
+
+    TEST_CASE("table_view - narrowed after a drag, the FILL column keeps its least, the grips in view and dragging") {
+        // #327, review S3: a column widened to its most in a wide table, then the table narrowed (a dock made
+        // smaller). The FILL column keeps TABLE_MIN_COLUMN and every grip stays in the view, where it is dragged
+        // again; the width dragged to comes back as the table widens.
+        kit_test::kit_test_frame frame(TABLE_DISPLAY);
+        table_fixture table;
+        table.props.size = math::vec2(800.0f, 300.0f);
+        const std::function<void()> body = [&] {
+            table.draw();
+        };
+        const auto cells = [&] {
+            std::vector<rect> found = {};
+            for (const record_item &item : items_of(frame, widget_kind::TABLE_HEADER)) {
+                if (frame.kit().record().key_of(item) != "resize") {
+                    found.push_back(item.bounds);
+                }
+            }
+            REQUIRE(found.size() == 5);
+            return found;
+        };
+        const f32 pad = frame.kit().tokens().px(metric::PAD_CONTROL);
+        frames(frame, body, 2);
+        const f32 room = cells()[2].width() - TABLE_MIN_COLUMN;
+        REQUIRE(room > 200.0f);
+        // Entity's grip dragged right past the room: Entity takes all of it.
+        drag_by(frame, all_grips(frame)[0].bounds.centre(), math::vec2(room + 50.0f, 0.0f), body);
+        REQUIRE(cells()[0].width() == doctest::Approx(150.0f + room));
+        REQUIRE(cells()[2].width() == doctest::Approx(TABLE_MIN_COLUMN));
+
+        // Narrowed to 600: the table needs 200 more than it has, which Entity gives back; Edit keeps its least, the
+        // action column ends at the table's padding and both grips lie inside the table.
+        const auto narrowed = [&](f32 entity) {
+            const std::vector<rect> now = cells();
+            CHECK(now[2].width() == doctest::Approx(TABLE_MIN_COLUMN));
+            CHECK(now[0].width() == doctest::Approx(entity));
+            CHECK(now[4].max.x == doctest::Approx(600.0f - pad));
+            const std::vector<record_item> grips = all_grips(frame);
+            REQUIRE(grips.size() == 2);
+            for (const record_item &grip : grips) {
+                CHECK(grip.bounds.min.x >= 0.0f);
+                CHECK(grip.bounds.max.x <= 600.0f);
+            }
+        };
+        table.props.size = math::vec2(600.0f, 300.0f);
+        wait(frame, body);
+        narrowed(150.0f + room - 200.0f);
+        // Widened again, the width dragged to is back.
+        table.props.size = math::vec2(800.0f, 300.0f);
+        frames(frame, body, 2);
+        CHECK(cells()[0].width() == doctest::Approx(150.0f + room));
+        CHECK(cells()[2].width() == doctest::Approx(TABLE_MIN_COLUMN));
+        // Narrowed again, Entity's grip drags from where it is shown: 30 px left, it follows the pointer and Edit
+        // takes the 30.
+        table.props.size = math::vec2(600.0f, 300.0f);
+        frames(frame, body, 2);
+        narrowed(150.0f + room - 200.0f);
+        const math::vec2 from = all_grips(frame)[0].bounds.centre();
+        drag_by(frame, from, math::vec2(-30.0f, 0.0f), body);
+        CHECK(cells()[0].width() == doctest::Approx(120.0f + room - 200.0f));
+        CHECK(cells()[2].width() == doctest::Approx(TABLE_MIN_COLUMN + 30.0f));
+        CHECK(all_grips(frame)[0].bounds.centre().x == doctest::Approx(from.x - 30.0f));
+    }
+
+    TEST_CASE("table_view - narrowed after two drags, a press moves no grip and a drag follows the pointer") {
+        // #327, review C1R2-1 and C1R2-3: Entity and Value dragged wider, then the table narrowed, so both give width
+        // back to keep Edit at its least. A press on any grip moves none of them; a drag of either moves its grip
+        // with the pointer while held, the grips before it staying where they are, at 100 and 150 %.
+        for (const f32 scale : SCALES) {
+            CAPTURE(scale);
+            kit_test::kit_test_frame frame(WIDE_DISPLAY);
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            table_fixture table;
+            table.columns[1].resizable = true;
+            table.props.size = math::vec2(946.0f * scale, 300.0f);
+            const std::function<void()> body = [&] {
+                table.draw();
+            };
+            const f32 least = view_px(TABLE_MIN_COLUMN, frame.kit().tokens());
+            frames(frame, body, 2);
+            REQUIRE(all_grips(frame).size() == 3);
+            drag_by(frame, all_grips(frame)[0].bounds.centre(), math::vec2(100.0f * scale, 0.0f), body);
+            wait(frame, body);
+            drag_by(frame, all_grips(frame)[1].bounds.centre(), math::vec2(100.0f * scale, 0.0f), body);
+            wait(frame, body);
+            REQUIRE(header_cells(frame)[0].width() == doctest::Approx(250.0f * scale));
+            REQUIRE(header_cells(frame)[1].width() == doctest::Approx(270.0f * scale));
+
+            // Narrowed: both dragged columns give back part of what they were widened by.
+            table.props.size = math::vec2(650.0f * scale, 300.0f);
+            frames(frame, body, 2);
+            const std::vector<rect> narrow = header_cells(frame);
+            REQUIRE(narrow[2].width() == doctest::Approx(least));
+            REQUIRE(narrow[0].width() < 240.0f * scale);
+            REQUIRE(narrow[0].width() > 160.0f * scale);
+            REQUIRE(narrow[1].width() < 260.0f * scale);
+            REQUIRE(narrow[1].width() > 180.0f * scale);
+            const std::vector<f32> rest = centres_of(all_grips(frame));
+            const f32 y = all_grips(frame)[0].bounds.centre().y;
+
+            // A press on each grip, held and let go without moving: no grip moves.
+            for (usize index = 0; index < rest.size(); ++index) {
+                CAPTURE(index);
+                const math::vec2 at(rest[index], y);
+                hold_at(frame, at, body);
+                check_grips(centres_of(all_grips(frame)), rest, 0.5f);
+                let_go(frame, at, body);
+                check_grips(centres_of(all_grips(frame)), rest, 0.5f);
+                wait(frame, body);
+            }
+
+            // Value's grip dragged left: it follows the pointer while held, Entity's and Changed by's stay, and Edit
+            // takes what Value gives.
+            const math::vec2 value(rest[1], y);
+            hold_at(frame, value, body);
+            move_held(frame, value - math::vec2(30.0f * scale, 0.0f), body);
+            check_grips(centres_of(all_grips(frame)), {rest[0], rest[1] - 30.0f * scale, rest[2]}, 1.0f);
+            move_held(frame, value - math::vec2(50.0f * scale, 0.0f), body);
+            check_grips(centres_of(all_grips(frame)), {rest[0], rest[1] - 50.0f * scale, rest[2]}, 1.0f);
+            let_go(frame, value - math::vec2(50.0f * scale, 0.0f), body);
+            check_grips(centres_of(all_grips(frame)), {rest[0], rest[1] - 50.0f * scale, rest[2]}, 1.0f);
+            CHECK(std::abs(header_cells(frame)[2].width() - (least + 50.0f * scale)) <= 1.0f);
+
+            // Entity's grip dragged left: it follows, Value's grip moves with it (Value keeps its width).
+            wait(frame, body);
+            drag_by(frame, math::vec2(rest[0], y), math::vec2(-20.0f * scale, 0.0f), body);
+            check_grips(
+              centres_of(all_grips(frame)),
+              {rest[0] - 20.0f * scale, rest[1] - 70.0f * scale, rest[2]},
+              1.0f
+            );
+        }
+    }
+
+    TEST_CASE("table_view - narrowed after one drag, a grip between an undragged column and FILL follows the pointer") {
+        // #327, review C1R2-1: only Entity dragged wider, then the table narrowed, so Entity gives width back. Value's
+        // grip, between Value and Edit (FILL), follows the pointer; Entity's boundary stays where it is.
+        for (const f32 scale : SCALES) {
+            CAPTURE(scale);
+            kit_test::kit_test_frame frame(WIDE_DISPLAY);
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            table_fixture table;
+            table.columns[1].resizable = true;
+            table.props.size = math::vec2(946.0f * scale, 300.0f);
+            const std::function<void()> body = [&] {
+                table.draw();
+            };
+            const f32 least = view_px(TABLE_MIN_COLUMN, frame.kit().tokens());
+            frames(frame, body, 2);
+            REQUIRE(all_grips(frame).size() == 3);
+            drag_by(frame, all_grips(frame)[0].bounds.centre(), math::vec2(200.0f * scale, 0.0f), body);
+            wait(frame, body);
+            REQUIRE(header_cells(frame)[0].width() == doctest::Approx(350.0f * scale));
+            table.props.size = math::vec2(650.0f * scale, 300.0f);
+            frames(frame, body, 2);
+            REQUIRE(header_cells(frame)[2].width() == doctest::Approx(least));
+            REQUIRE(header_cells(frame)[0].width() < 340.0f * scale);
+            REQUIRE(header_cells(frame)[1].width() == doctest::Approx(170.0f * scale));
+            const std::vector<f32> rest = centres_of(all_grips(frame));
+            const f32 y = all_grips(frame)[0].bounds.centre().y;
+
+            const math::vec2 value(rest[1], y);
+            hold_at(frame, value, body);
+            check_grips(centres_of(all_grips(frame)), rest, 0.5f);
+            move_held(frame, value - math::vec2(30.0f * scale, 0.0f), body);
+            check_grips(centres_of(all_grips(frame)), {rest[0], rest[1] - 30.0f * scale, rest[2]}, 1.0f);
+            move_held(frame, value - math::vec2(60.0f * scale, 0.0f), body);
+            check_grips(centres_of(all_grips(frame)), {rest[0], rest[1] - 60.0f * scale, rest[2]}, 1.0f);
+            let_go(frame, value - math::vec2(60.0f * scale, 0.0f), body);
+            check_grips(centres_of(all_grips(frame)), {rest[0], rest[1] - 60.0f * scale, rest[2]}, 1.0f);
+            CHECK(std::abs(header_cells(frame)[1].width() - 110.0f * scale) <= 1.0f);
+            CHECK(std::abs(header_cells(frame)[2].width() - (least + 60.0f * scale)) <= 1.0f);
+        }
+    }
+
+    TEST_CASE("table_view - narrowed after a drag, a click on a grip keeps the width dragged to for a wider table") {
+        // #327, review C1R2-2: a click without movement writes nothing, so the width the user dragged to comes back
+        // as the table widens again.
+        for (const f32 scale : SCALES) {
+            CAPTURE(scale);
+            kit_test::kit_test_frame frame(WIDE_DISPLAY);
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            table_fixture table;
+            table.columns[1].resizable = true;
+            table.props.size = math::vec2(946.0f * scale, 300.0f);
+            const std::function<void()> body = [&] {
+                table.draw();
+            };
+            frames(frame, body, 2);
+            REQUIRE(all_grips(frame).size() == 3);
+            drag_by(frame, all_grips(frame)[0].bounds.centre(), math::vec2(200.0f * scale, 0.0f), body);
+            wait(frame, body);
+            REQUIRE(header_cells(frame)[0].width() == doctest::Approx(350.0f * scale));
+            table.props.size = math::vec2(650.0f * scale, 300.0f);
+            frames(frame, body, 2);
+            REQUIRE(header_cells(frame)[0].width() < 340.0f * scale);
+            const std::vector<f32> rest = centres_of(all_grips(frame));
+            click(frame, math::vec2(rest[0], all_grips(frame)[0].bounds.centre().y), body);
+            frames(frame, body, 2);
+            check_grips(centres_of(all_grips(frame)), rest, 0.5f);
+            wait(frame, body);
+            table.props.size = math::vec2(946.0f * scale, 300.0f);
+            frames(frame, body, 2);
+            CHECK(header_cells(frame)[0].width() == doctest::Approx(350.0f * scale));
+        }
+    }
+
+    TEST_CASE("table_view - narrowed after two drags, a double click on a grip gives that column its track back") {
+        // #327, review C1R2-1: the double click still resets in a narrowed table, the other dragged column keeping
+        // the width it was dragged to for when the table widens.
+        for (const f32 scale : SCALES) {
+            CAPTURE(scale);
+            kit_test::kit_test_frame frame(WIDE_DISPLAY);
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            table_fixture table;
+            table.columns[1].resizable = true;
+            table.props.size = math::vec2(946.0f * scale, 300.0f);
+            const std::function<void()> body = [&] {
+                table.draw();
+            };
+            const f32 least = view_px(TABLE_MIN_COLUMN, frame.kit().tokens());
+            frames(frame, body, 2);
+            REQUIRE(all_grips(frame).size() == 3);
+            drag_by(frame, all_grips(frame)[0].bounds.centre(), math::vec2(100.0f * scale, 0.0f), body);
+            wait(frame, body);
+            drag_by(frame, all_grips(frame)[1].bounds.centre(), math::vec2(100.0f * scale, 0.0f), body);
+            wait(frame, body);
+            table.props.size = math::vec2(650.0f * scale, 300.0f);
+            frames(frame, body, 2);
+            REQUIRE(header_cells(frame)[0].width() < 240.0f * scale);
+            const math::vec2 entity = all_grips(frame)[0].bounds.centre();
+            click(frame, entity, body);
+            click(frame, entity, body);
+            frames(frame, body, 2);
+            CHECK(header_cells(frame)[0].width() == doctest::Approx(150.0f * scale));
+            CHECK(header_cells(frame)[2].width() == doctest::Approx(least));
+            wait(frame, body);
+            table.props.size = math::vec2(946.0f * scale, 300.0f);
+            frames(frame, body, 2);
+            CHECK(header_cells(frame)[0].width() == doctest::Approx(150.0f * scale));
+            CHECK(header_cells(frame)[1].width() == doctest::Approx(270.0f * scale));
+        }
+    }
+
+    TEST_CASE("table_view - at 150 %, a drag stops where the FILL column comes to its scaled least") {
+        // #327, review C1R2-3: the drag limit at 150 %, where the FILL column's least is TABLE_MIN_COLUMN scaled.
+        constexpr f32 scale = 1.5f;
+        kit_test::kit_test_frame frame(WIDE_DISPLAY);
+        frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+        table_fixture table;
+        table.props.size = math::vec2(600.0f * scale, 300.0f);
+        const std::function<void()> body = [&] {
+            table.draw();
+        };
+        const f32 least = view_px(TABLE_MIN_COLUMN, frame.kit().tokens());
+        REQUIRE(least == doctest::Approx(36.0f));
+        frames(frame, body, 2);
+        const std::vector<rect> rest = header_cells(frame);
+        const f32 room = rest[2].width() - least;
+        REQUIRE(room > 10.0f);
+        REQUIRE(all_grips(frame).size() == 2);
+        // Changed by's leading grip dragged past the room: it stops there, Edit keeps its least.
+        const math::vec2 from = all_grips(frame)[1].bounds.centre();
+        drag_by(frame, from, math::vec2(-(room + 40.0f), 0.0f), body);
+        std::vector<rect> now = header_cells(frame);
+        CHECK(std::abs(now[3].width() - (150.0f * scale + room)) <= 1.0f);
+        CHECK(std::abs(now[2].width() - least) <= 1.0f);
+        CHECK(now[4] == rest[4]);
+        CHECK(std::abs(all_grips(frame)[1].bounds.centre().x - (from.x - room)) <= 1.0f);
+        // Back 30 px right, then Entity's grip dragged 100 px right: Entity takes the 30 and stops.
+        wait(frame, body);
+        drag_by(frame, all_grips(frame)[1].bounds.centre(), math::vec2(30.0f, 0.0f), body);
+        wait(frame, body);
+        const math::vec2 entity = all_grips(frame)[0].bounds.centre();
+        drag_by(frame, entity, math::vec2(100.0f, 0.0f), body);
+        now = header_cells(frame);
+        CHECK(std::abs(now[0].width() - (150.0f * scale + 30.0f)) <= 1.0f);
+        CHECK(std::abs(now[2].width() - least) <= 1.0f);
+        CHECK(now[4] == rest[4]);
+    }
+
+    TEST_CASE("table_view - a resizable column's divider is one line2 line at rest, hovered and dragged") {
+        kit_test::kit_test_frame frame(TABLE_DISPLAY);
+        table_fixture table;
+        table.props.size = math::vec2(946.0f, 300.0f);
+        const std::function<void()> body = [&] {
+            table.draw();
+        };
+        frames(frame, body, 2);
+        const ImGuiWindow *kitWindow = ImGui::FindWindowByName("Kit");
+        REQUIRE(kitWindow != nullptr);
+        const theme_colour line2 = colour_of(frame, colour_token::LINE2);
+        const theme_colour faint = colour_of(frame, colour_token::FAINT);
+        const theme_colour accent = colour_of(frame, colour_token::ACCENT);
+        // The owner's ruling on form 17c: at rest a 1 px line2 rule down the middle of each grip, so it can be found.
+        // His round 4 look changed this test's header-only rule to one line from the header's top through every row,
+        // drawn in the rows' window over their fills ("It must be one single line as it moves everything together").
+        // His round 5 look changed its faint under the pointer and accent while dragged to line2 throughout: "Keep the
+        // line using the dark accent colour, I don't like the changing hovered or clicked."
+        const ImDrawList &rows = *view_window(frame, "pins")->DrawList;
+        const f32 bottom = items_of(frame, widget_kind::TABLE_ROW).back().bounds.max.y;
+        const auto runs = [&rows](const theme_colour &colour, const rect &grip) {
+            return editor_test::drawn_runs(rows, colour, grip.min.x, grip.max.x);
+        };
+        std::vector<record_item> grips = all_grips(frame);
+        REQUIRE(grips.size() == 2);
+        for (const record_item &grip : grips) {
+            CHECK(grip.line == colour_token::LINE2);
+            const std::vector<rect> rule = runs(line2, grip.bounds);
+            REQUIRE(rule.size() == 1);
+            CHECK(rule.front().width() == 1.0f);
+            CHECK(rule.front().min.y == grip.bounds.min.y);
+            CHECK(rule.front().max.y == bottom);
+            CHECK(runs(accent, grip.bounds).empty());
+            CHECK(editor_test::drawn_runs(*kitWindow->DrawList, line2, grip.bounds.min.x, grip.bounds.max.x).empty());
+        }
+        // Under the pointer and while dragged the line stays line2; the resize pointer shows it can be dragged.
+        const math::vec2 from = grips[0].bounds.centre();
+        frame.set_mouse(from, false);
+        frames(frame, body, 2);
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+        grips = all_grips(frame);
+        CHECK(grips[0].has(item_state_flags::HOVERED));
+        CHECK(grips[0].line == colour_token::LINE2);
+        CHECK(grips[1].line == colour_token::LINE2);
+        std::vector<rect> lit = runs(line2, grips[0].bounds);
+        REQUIRE(lit.size() == 1);
+        CHECK(lit.front().width() == 1.0f);
+        CHECK(lit.front().max.y == bottom);
+        CHECK(runs(faint, grips[0].bounds).empty());
+        CHECK(runs(accent, grips[0].bounds).empty());
+        frame.set_mouse(from, true);
+        frames(frame, body);
+        frame.set_mouse(from + math::vec2(20.0f, 0.0f), true);
+        frames(frame, body, 2);
+        grips = all_grips(frame);
+        CHECK(grips[0].has(item_state_flags::HELD));
+        CHECK(grips[0].line == colour_token::LINE2);
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+        lit = editor_test::drawn_runs(*view_window(frame, "pins")->DrawList, line2, grips[0].bounds.min.x,
+          grips[0].bounds.max.x);
+        REQUIRE(lit.size() == 1);
+        CHECK(lit.front().width() == 1.0f);
+        CHECK(editor_test::drawn_runs(*view_window(frame, "pins")->DrawList, accent, grips[0].bounds.min.x,
+          grips[0].bounds.max.x).empty());
+        frame.set_mouse(from + math::vec2(20.0f, 0.0f), false);
+        frames(frame, body, 2);
+    }
+
+    TEST_CASE("list_view - a resizable log list's column edges show a rule and drag the time, level and category") {
+        kit_test::kit_test_frame frame;
+        // A code font's advance, so the time column has its 12 cells (82.8 px).
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        list_fixture list;
+        list.props.look = list_look::LOG;
+        list.props.size = math::vec2(653.0f, 200.0f);
+        list.props.resizable = true;
+        list.lines = {
+            log_line{"12:02:41.118", "engine", "startup scene 'grid_sweeper.scene.json'", core::log_level::INFO},
+            log_line{"12:03:14.508", "audio", "clip 'audio/flag.ogg' not imported yet", core::log_level::WARN},
+            log_line{"12:03:15.000", "editor", "persist failed", core::log_level::ERR},
+            log_line{"12:03:16.000", "jobs", "worker 3 idle", core::log_level::DEBUG},
+        };
+        const std::function<void()> body = [&] {
+            list.draw();
+        };
+        frames(frame, body, 2);
+        const std::vector<record_item> rows = items_of(frame, widget_kind::LOG_ROW);
+        REQUIRE(rows.size() == 4);
+        const token_set &tokens = frame.kit().tokens();
+        const log_line_columns own = arrange_log_line(rows[0].bounds, true, frame.kit().metrics(), tokens);
+        const f32 gap = tokens.px(metric::GAP_LOG);
+        // A grip in the gap after the time, level and category, down the lines shown (not the empty view below them).
+        std::vector<record_item> grips = log_grips(frame);
+        REQUIRE(grips.size() == 3);
+        CHECK(grips[0].bounds == rect{math::vec2(own.time.max.x, 0.0f), math::vec2(own.time.max.x + gap, 76.0f)});
+        CHECK(grips[1].bounds.min.x == own.level.max.x);
+        CHECK(grips[2].bounds.min.x == own.category.max.x);
+        // The owner's ruling on form 17c: at rest each shows a 1 px line2 rule through the lines, so it can be found.
+        const theme_colour line2 = colour_of(frame, colour_token::LINE2);
+        for (const record_item &grip : grips) {
+            CHECK(grip.line == colour_token::LINE2);
+            const std::optional<rect> rule = bounds_in(*view_window(frame, "log")->DrawList, line2, grip.bounds);
+            REQUIRE(rule.has_value());
+            CHECK(rule->width() == 1.0f);
+            CHECK(rule->height() == 76.0f);
+        }
+        // Under the pointer: the resize arrows and the rule still line2, the row's tooltip held off (the owner's
+        // round 4 look made this test's accent faint, his round 5 look line2: "Keep the line using the dark accent
+        // colour, I don't like the changing hovered or clicked.").
+        const math::vec2 from = grips[1].bounds.centre();
+        frame.set_mouse(from, false);
+        frames(frame, body, 2);
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+        CHECK(log_grips(frame)[1].has(item_state_flags::HOVERED));
+        CHECK(log_grips(frame)[1].line == colour_token::LINE2);
+        const std::optional<rect> lit = bounds_in(*view_window(frame, "log")->DrawList, line2, grips[1].bounds);
+        REQUIRE(lit.has_value());
+        CHECK(lit->width() == 1.0f);
+        CHECK_FALSE(bounds_in(*view_window(frame, "log")->DrawList, colour_of(frame, colour_token::FAINT),
+          grips[1].bounds).has_value());
+        // Dragging the level's edge 30 px right widens the level; the category keeps its width after it.
+        drag_by(frame, from, math::vec2(30.0f, 0.0f), body);
+        grips = log_grips(frame);
+        CHECK(grips[0].bounds.min.x == own.time.max.x);
+        CHECK(grips[1].bounds.min.x == own.level.max.x + 30.0f);
+        CHECK(grips[2].bounds.min.x == own.category.max.x + 30.0f);
+        // Never narrower than TABLE_MIN_COLUMN.
+        wait(frame, body);
+        drag_by(frame, grips[1].bounds.centre(), math::vec2(-200.0f, 0.0f), body);
+        grips = log_grips(frame);
+        CHECK(grips[1].bounds.min.x == own.level.min.x + TABLE_MIN_COLUMN);
+        // The time column drags too (to whole pixels: its own width is a fraction, 12 cells of the code font).
+        wait(frame, body);
+        drag_by(frame, grips[0].bounds.centre(), math::vec2(-20.0f, 0.0f), body);
+        grips = log_grips(frame);
+        const f32 shift = grips[0].bounds.min.x - own.time.max.x;
+        CHECK(std::abs(shift + 20.0f) <= 0.5f);
+        // A double click on a grip gives its column its own width back.
+        wait(frame, body);
+        const math::vec2 level = grips[1].bounds.centre();
+        click(frame, level, body);
+        click(frame, level, body);
+        frames(frame, body, 2);
+        grips = log_grips(frame);
+        CHECK(grips[1].bounds.min.x == own.level.max.x + shift);
+        CHECK(grips[0].bounds.min.x == own.time.max.x + shift);
+        // Without the time column: the level's and category's grips only.
+        list.props.showTime = false;
+        frames(frame, body, 2);
+        CHECK(log_grips(frame).size() == 2);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("list_view - a log column's drag stops where the message comes to TABLE_MIN_COLUMN, its grip in view") {
+        // #327, narrow panels: a drag widens the time, level or category only by what the message has over
+        // TABLE_MIN_COLUMN, so the message keeps its least and the grips stay inside the view, where they are found.
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        list_fixture list;
+        list.props.look = list_look::LOG;
+        list.props.size = math::vec2(400.0f, 200.0f);
+        list.props.resizable = true;
+        list.lines = {
+            log_line{"12:02:41.118", "engine", "startup scene 'grid_sweeper.scene.json'", core::log_level::INFO},
+            log_line{"12:03:14.508", "audio", "clip 'audio/flag.ogg' not imported yet", core::log_level::WARN},
+        };
+        const std::function<void()> body = [&] {
+            list.draw();
+        };
+        frames(frame, body, 2);
+        const std::vector<record_item> rows = items_of(frame, widget_kind::LOG_ROW);
+        REQUIRE(rows.size() == 2);
+        const token_set &tokens = frame.kit().tokens();
+        const log_line_columns own = arrange_log_line(rows[0].bounds, true, frame.kit().metrics(), tokens);
+        const f32 room = own.message.width() - TABLE_MIN_COLUMN;
+        REQUIRE(room > 0.0f);
+        const f32 end = rows[0].bounds.max.x - tokens.px(metric::PAD_CONTROL);
+        // The message after the category's grip: what is left of the row from the grip to the padding.
+        const auto message = [&] {
+            return end - log_grips(frame)[2].bounds.max.x;
+        };
+        CHECK(message() == doctest::Approx(own.message.width()));
+
+        // The category's edge dragged 60 px past the message's room: it follows the pointer only by the room, then
+        // stops; the message keeps TABLE_MIN_COLUMN (to the whole pixel the width is kept in).
+        std::vector<record_item> grips = log_grips(frame);
+        REQUIRE(grips.size() == 3);
+        const math::vec2 from = grips[2].bounds.centre();
+        drag_by(frame, from, math::vec2(room + 60.0f, 0.0f), body);
+        grips = log_grips(frame);
+        CHECK(std::abs(grips[2].bounds.min.x - (own.category.max.x + room)) <= 0.5f);
+        CHECK(std::abs(message() - TABLE_MIN_COLUMN) <= 0.5f);
+        CHECK(grips[2].bounds.max.x <= end);
+        // With the message at its least, the time's edge dragged right stays (but for the whole pixel its fractional
+        // width is kept to): no column widens past the message's least.
+        wait(frame, body);
+        const math::vec2 time = grips[0].bounds.centre();
+        drag_by(frame, time, math::vec2(50.0f, 0.0f), body);
+        grips = log_grips(frame);
+        CHECK(std::abs(grips[0].bounds.centre().x - time.x) <= 1.0f);
+        CHECK(message() >= TABLE_MIN_COLUMN - 1.0f);
+        // Narrowing is not bounded by the room: the category's edge back 40 px follows the pointer.
+        wait(frame, body);
+        const math::vec2 back = grips[2].bounds.centre();
+        drag_by(frame, back, math::vec2(-40.0f, 0.0f), body);
+        CHECK(log_grips(frame)[2].bounds.centre().x == doctest::Approx(back.x - 40.0f));
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("list_view - narrowed after a drag, the message keeps TABLE_MIN_COLUMN and the grips stay in view") {
+        // #327, review S3: the category widened to its most in a wide log, then the log narrowed (the Console's dock
+        // made smaller). The message keeps its least, the category's grip stays in the view, where it is dragged
+        // again, and the width dragged to comes back as the log widens.
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        list_fixture list;
+        list.props.look = list_look::LOG;
+        list.props.size = math::vec2(400.0f, 200.0f);
+        list.props.resizable = true;
+        list.lines = {
+            log_line{"12:02:41.118", "engine", "startup scene 'grid_sweeper.scene.json'", core::log_level::INFO},
+            log_line{"12:03:14.508", "audio", "clip 'audio/flag.ogg' not imported yet", core::log_level::WARN},
+        };
+        const std::function<void()> body = [&] {
+            list.draw();
+        };
+        frames(frame, body, 2);
+        const token_set &tokens = frame.kit().tokens();
+        const auto first_row = [&] {
+            const std::vector<record_item> rows = items_of(frame, widget_kind::LOG_ROW);
+            REQUIRE(rows.size() == 2);
+            return rows[0].bounds;
+        };
+        const log_line_columns wide = arrange_log_line(first_row(), true, frame.kit().metrics(), tokens);
+        const f32 room = wide.message.width() - TABLE_MIN_COLUMN;
+        REQUIRE(room > 60.0f);
+        // The message after the category's grip: what is left of the row from the grip to the padding.
+        const auto message = [&] {
+            return first_row().max.x - tokens.px(metric::PAD_CONTROL) - log_grips(frame)[2].bounds.max.x;
+        };
+        drag_by(frame, log_grips(frame)[2].bounds.centre(), math::vec2(room + 60.0f, 0.0f), body);
+        REQUIRE(std::abs(message() - TABLE_MIN_COLUMN) <= 0.5f);
+        const f32 dragged = log_grips(frame)[2].bounds.min.x;
+
+        // Narrowed by 50: the category gives the 50 back, the message keeps its least, every grip in the row.
+        const auto narrowed = [&] {
+            CHECK(std::abs(message() - TABLE_MIN_COLUMN) <= 0.5f);
+            CHECK(std::abs(log_grips(frame)[2].bounds.min.x - (dragged - 50.0f)) <= 0.5f);
+            for (const record_item &grip : log_grips(frame)) {
+                CHECK(grip.bounds.max.x <= first_row().max.x);
+            }
+        };
+        list.props.size = math::vec2(350.0f, 200.0f);
+        wait(frame, body);
+        narrowed();
+        // Widened again, the width dragged to is back.
+        list.props.size = math::vec2(400.0f, 200.0f);
+        frames(frame, body, 2);
+        CHECK(std::abs(log_grips(frame)[2].bounds.min.x - dragged) <= 0.5f);
+        // Narrowed again, the category's grip drags from where it is shown: 20 px left, it follows the pointer.
+        list.props.size = math::vec2(350.0f, 200.0f);
+        frames(frame, body, 2);
+        narrowed();
+        const math::vec2 from = log_grips(frame)[2].bounds.centre();
+        drag_by(frame, from, math::vec2(-20.0f, 0.0f), body);
+        CHECK(std::abs(log_grips(frame)[2].bounds.centre().x - (from.x - 20.0f)) <= 0.5f);
+        CHECK(std::abs(message() - (TABLE_MIN_COLUMN + 20.0f)) <= 0.5f);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("list_view - narrowed after two drags, a press moves no grip and a drag follows the pointer") {
+        // #327, review C1R2-1 and C1R2-3: the level and category dragged wider, then the log narrowed, so both give
+        // width back to keep the message at its least. A press on any grip moves none of them; a drag of the
+        // category's or the level's moves its grip with the pointer while held, the grips before it staying, at 100
+        // and 150 %.
+        for (const f32 scale : SCALES) {
+            CAPTURE(scale);
+            const fixed_text_metrics metrics;
+            kit_test::kit_test_frame frame(WIDE_DISPLAY);
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            frame.kit().set_metrics(&metrics);
+            list_fixture list = resizable_log(653.0f * scale);
+            const std::function<void()> body = [&] {
+                list.draw();
+            };
+            const f32 least = view_px(TABLE_MIN_COLUMN, frame.kit().tokens());
+            frames(frame, body, 2);
+            REQUIRE(log_grips(frame).size() == 3);
+            drag_by(frame, log_grips(frame)[1].bounds.centre(), math::vec2(100.0f * scale, 0.0f), body);
+            wait(frame, body);
+            drag_by(frame, log_grips(frame)[2].bounds.centre(), math::vec2(100.0f * scale, 0.0f), body);
+            wait(frame, body);
+            const std::vector<f32> wide = centres_of(log_grips(frame));
+
+            // Narrowed by 300 px: the level and category each give back part of what they were widened by.
+            list.props.size = math::vec2(353.0f * scale, 200.0f);
+            frames(frame, body, 2);
+            REQUIRE(std::abs(log_message_width(frame) - least) <= 0.5f);
+            const std::vector<f32> rest = centres_of(log_grips(frame));
+            REQUIRE(rest[1] < wide[1] - 10.0f * scale);
+            REQUIRE(rest[2] - rest[1] < wide[2] - wide[1] - 10.0f * scale);
+            const f32 y = log_grips(frame)[0].bounds.centre().y;
+
+            // A press on each grip, held and let go without moving: no grip moves.
+            for (usize index = 0; index < rest.size(); ++index) {
+                CAPTURE(index);
+                const math::vec2 at(rest[index], y);
+                hold_at(frame, at, body);
+                check_grips(centres_of(log_grips(frame)), rest, 0.5f);
+                let_go(frame, at, body);
+                check_grips(centres_of(log_grips(frame)), rest, 0.5f);
+                wait(frame, body);
+            }
+
+            // The category's grip dragged left: it follows the pointer while held, the time's and level's stay, and
+            // the message takes what the category gives.
+            const math::vec2 category(rest[2], y);
+            hold_at(frame, category, body);
+            move_held(frame, category - math::vec2(20.0f * scale, 0.0f), body);
+            check_grips(centres_of(log_grips(frame)), {rest[0], rest[1], rest[2] - 20.0f * scale}, 1.0f);
+            move_held(frame, category - math::vec2(40.0f * scale, 0.0f), body);
+            check_grips(centres_of(log_grips(frame)), {rest[0], rest[1], rest[2] - 40.0f * scale}, 1.0f);
+            let_go(frame, category - math::vec2(40.0f * scale, 0.0f), body);
+            check_grips(centres_of(log_grips(frame)), {rest[0], rest[1], rest[2] - 40.0f * scale}, 1.0f);
+            CHECK(std::abs(log_message_width(frame) - (least + 40.0f * scale)) <= 1.0f);
+
+            // The level's grip dragged left: it follows, the category's grip moves with it.
+            wait(frame, body);
+            drag_by(frame, math::vec2(rest[1], y), math::vec2(-20.0f * scale, 0.0f), body);
+            check_grips(
+              centres_of(log_grips(frame)),
+              {rest[0], rest[1] - 20.0f * scale, rest[2] - 60.0f * scale},
+              1.0f
+            );
+            frame.kit().set_metrics(nullptr);
+        }
+    }
+
+    TEST_CASE("list_view - narrowed after one drag, the next grip follows the pointer, the dragged one stays") {
+        // #327, review C1R2-1: only the level dragged wider, then the log narrowed, so the level gives width back.
+        // The category's grip, between the category and the message, follows the pointer; the level's stays.
+        for (const f32 scale : SCALES) {
+            CAPTURE(scale);
+            const fixed_text_metrics metrics;
+            kit_test::kit_test_frame frame(WIDE_DISPLAY);
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            frame.kit().set_metrics(&metrics);
+            list_fixture list = resizable_log(653.0f * scale);
+            const std::function<void()> body = [&] {
+                list.draw();
+            };
+            const f32 least = view_px(TABLE_MIN_COLUMN, frame.kit().tokens());
+            frames(frame, body, 2);
+            REQUIRE(log_grips(frame).size() == 3);
+            drag_by(frame, log_grips(frame)[1].bounds.centre(), math::vec2(200.0f * scale, 0.0f), body);
+            wait(frame, body);
+            const std::vector<f32> wide = centres_of(log_grips(frame));
+            list.props.size = math::vec2(353.0f * scale, 200.0f);
+            frames(frame, body, 2);
+            REQUIRE(std::abs(log_message_width(frame) - least) <= 0.5f);
+            const std::vector<f32> rest = centres_of(log_grips(frame));
+            REQUIRE(rest[1] < wide[1] - 10.0f * scale);
+            const f32 y = log_grips(frame)[0].bounds.centre().y;
+
+            const math::vec2 category(rest[2], y);
+            hold_at(frame, category, body);
+            check_grips(centres_of(log_grips(frame)), rest, 0.5f);
+            move_held(frame, category - math::vec2(15.0f * scale, 0.0f), body);
+            check_grips(centres_of(log_grips(frame)), {rest[0], rest[1], rest[2] - 15.0f * scale}, 1.0f);
+            move_held(frame, category - math::vec2(30.0f * scale, 0.0f), body);
+            check_grips(centres_of(log_grips(frame)), {rest[0], rest[1], rest[2] - 30.0f * scale}, 1.0f);
+            let_go(frame, category - math::vec2(30.0f * scale, 0.0f), body);
+            check_grips(centres_of(log_grips(frame)), {rest[0], rest[1], rest[2] - 30.0f * scale}, 1.0f);
+            CHECK(std::abs(log_message_width(frame) - (least + 30.0f * scale)) <= 1.0f);
+            frame.kit().set_metrics(nullptr);
+        }
+    }
+
+    TEST_CASE("list_view - narrowed after a drag, a click on a grip keeps the width dragged to for a wider log") {
+        // #327, review C1R2-2: a click without movement writes nothing, so the width the user dragged to comes back
+        // as the log widens again.
+        for (const f32 scale : SCALES) {
+            CAPTURE(scale);
+            const fixed_text_metrics metrics;
+            kit_test::kit_test_frame frame(WIDE_DISPLAY);
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            frame.kit().set_metrics(&metrics);
+            list_fixture list = resizable_log(653.0f * scale);
+            const std::function<void()> body = [&] {
+                list.draw();
+            };
+            frames(frame, body, 2);
+            REQUIRE(log_grips(frame).size() == 3);
+            drag_by(frame, log_grips(frame)[1].bounds.centre(), math::vec2(200.0f * scale, 0.0f), body);
+            wait(frame, body);
+            const std::vector<f32> wide = centres_of(log_grips(frame));
+            list.props.size = math::vec2(353.0f * scale, 200.0f);
+            frames(frame, body, 2);
+            const std::vector<f32> rest = centres_of(log_grips(frame));
+            REQUIRE(rest[1] < wide[1] - 10.0f * scale);
+            click(frame, math::vec2(rest[1], log_grips(frame)[1].bounds.centre().y), body);
+            frames(frame, body, 2);
+            check_grips(centres_of(log_grips(frame)), rest, 0.5f);
+            wait(frame, body);
+            list.props.size = math::vec2(653.0f * scale, 200.0f);
+            frames(frame, body, 2);
+            check_grips(centres_of(log_grips(frame)), wide, 0.5f);
+            frame.kit().set_metrics(nullptr);
+        }
+    }
+
+    TEST_CASE("list_view - narrowed after two drags, a double click on a grip gives that column its own width back") {
+        // #327, review C1R2-1: the double click still resets in a narrowed log, the other dragged column keeping the
+        // width it was dragged to for when the log widens.
+        for (const f32 scale : SCALES) {
+            CAPTURE(scale);
+            const fixed_text_metrics metrics;
+            kit_test::kit_test_frame frame(WIDE_DISPLAY);
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            frame.kit().set_metrics(&metrics);
+            list_fixture list = resizable_log(653.0f * scale);
+            const std::function<void()> body = [&] {
+                list.draw();
+            };
+            frames(frame, body, 2);
+            REQUIRE(log_grips(frame).size() == 3);
+            const std::vector<record_item> rows = items_of(frame, widget_kind::LOG_ROW);
+            REQUIRE_FALSE(rows.empty());
+            const log_line_columns own = arrange_log_line(rows[0].bounds, true, metrics, frame.kit().tokens());
+            drag_by(frame, log_grips(frame)[1].bounds.centre(), math::vec2(100.0f * scale, 0.0f), body);
+            wait(frame, body);
+            drag_by(frame, log_grips(frame)[2].bounds.centre(), math::vec2(100.0f * scale, 0.0f), body);
+            wait(frame, body);
+            std::vector<record_item> grips = log_grips(frame);
+            const f32 category = grips[2].bounds.min.x - grips[1].bounds.max.x;
+            list.props.size = math::vec2(353.0f * scale, 200.0f);
+            frames(frame, body, 2);
+            REQUIRE(log_grips(frame)[1].bounds.min.x < own.level.max.x + 90.0f * scale);
+            const math::vec2 level = log_grips(frame)[1].bounds.centre();
+            click(frame, level, body);
+            click(frame, level, body);
+            frames(frame, body, 2);
+            CHECK(std::abs(log_grips(frame)[1].bounds.min.x - own.level.max.x) <= 0.5f);
+            wait(frame, body);
+            list.props.size = math::vec2(653.0f * scale, 200.0f);
+            frames(frame, body, 2);
+            grips = log_grips(frame);
+            CHECK(std::abs(grips[1].bounds.min.x - own.level.max.x) <= 0.5f);
+            CHECK(std::abs(grips[2].bounds.min.x - grips[1].bounds.max.x - category) <= 0.5f);
+            frame.kit().set_metrics(nullptr);
+        }
+    }
+
+    TEST_CASE("list_view - at 150 %, a log column's drag stops where the message comes to its scaled least") {
+        // #327, review C1R2-3: the drag limit at 150 %, where the message's least is TABLE_MIN_COLUMN scaled.
+        constexpr f32 scale = 1.5f;
+        const fixed_text_metrics metrics;
+        kit_test::kit_test_frame frame(WIDE_DISPLAY);
+        frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+        frame.kit().set_metrics(&metrics);
+        list_fixture list = resizable_log(400.0f * scale);
+        const std::function<void()> body = [&] {
+            list.draw();
+        };
+        const f32 least = view_px(TABLE_MIN_COLUMN, frame.kit().tokens());
+        REQUIRE(least == doctest::Approx(36.0f));
+        frames(frame, body, 2);
+        const f32 room = log_message_width(frame) - least;
+        REQUIRE(room > 10.0f);
+        const math::vec2 from = log_grips(frame)[2].bounds.centre();
+        drag_by(frame, from, math::vec2(room + 60.0f, 0.0f), body);
+        CHECK(std::abs(log_grips(frame)[2].bounds.centre().x - (from.x + room)) <= 1.0f);
+        CHECK(std::abs(log_message_width(frame) - least) <= 1.0f);
+        // Narrowing is not bounded by the room: back 40 px, the grip follows.
+        wait(frame, body);
+        const math::vec2 back = log_grips(frame)[2].bounds.centre();
+        drag_by(frame, back, math::vec2(-40.0f, 0.0f), body);
+        CHECK(std::abs(log_grips(frame)[2].bounds.centre().x - (back.x - 40.0f)) <= 1.0f);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("list_view - a log list that is not resizable has no grips and no rules between its columns") {
+        kit_test::kit_test_frame frame;
+        list_fixture list;
+        list.props.look = list_look::LOG;
+        list.props.size = math::vec2(653.0f, 200.0f);
+        list.lines = {log_line{"12:02:41.118", "engine", "startup", core::log_level::INFO}};
+        const std::function<void()> body = [&] {
+            list.draw();
+        };
+        frames(frame, body, 2);
+        CHECK(log_grips(frame).empty());
+        const std::vector<record_item> rows = items_of(frame, widget_kind::LOG_ROW);
+        REQUIRE(rows.size() == 1);
+        const kit_context &context = frame.kit();
+        const log_line_columns own = arrange_log_line(rows[0].bounds, true, context.metrics(), context.tokens());
+        const rect gap{math::vec2(own.time.max.x, 0.0f), math::vec2(own.level.min.x, rows[0].bounds.max.y)};
+        CHECK(vertices_in(*view_window(frame, "log")->DrawList, colour_of(frame, colour_token::LINE2), gap) == 0);
+    }
+
+    TEST_CASE("arrange_log_line - dragged widths replace the time, level and category, never under the least") {
+        const fixed_text_metrics metrics;
+        const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
+        const rect area = rect::at(math::vec2(0.0f, 0.0f), math::vec2(653.0f, 19.0f));
+        const log_line_columns own = arrange_log_line(area, true, metrics, tokens);
+        const std::array<f32, LOG_RESIZABLE_COLUMNS> widths = {100.0f, 0.0f, 3.0f};
+        const log_line_columns dragged = arrange_log_line(area, true, metrics, tokens, widths);
+        CHECK(dragged.time.width() == 100.0f);
+        CHECK(dragged.level.width() == own.level.width());
+        CHECK(dragged.category.width() == TABLE_MIN_COLUMN);
+        CHECK(dragged.message.max.x == own.message.max.x);
+        // Without the time column its width is not read.
+        CHECK(arrange_log_line(area, false, metrics, tokens, widths).level.width() == own.level.width());
+        const std::array<f32, 1> nan = {std::numeric_limits<f32>::quiet_NaN()};
+        CHECK(arrange_log_line(area, true, metrics, tokens, nan) == own);
     }
 
     TEST_CASE("table_row - a selectable row presses, a widget in its cell takes its own click, the layout goes on") {
@@ -4386,5 +5494,509 @@ TEST_SUITE("editor/kit/views") {
         CHECK(window->Scroll.y == 0.0f);
         CHECK(detail::overlay_scrollbar_opacity(*window) == 1.0f);
         CHECK(grab_vertices_in(*window, detail::overlay_scrollbar_frame(*window)) > 0);
+    }
+}
+
+// C1 round 4, the owner's divider look (#327). His words on the C1-D pictures: "Those dividers appear broken as though
+// moving one does not affect the whole. It must be one single line as it moves **everything** together." So a table's
+// divider is one unbroken line from the header's top through every row, selected ones included, and a log's through
+// every line shown, and a drag from any row moves the column. His round 5 words changed the colours these tests
+// expected (faint under the pointer, accent while dragged): "Keep the line using the dark accent colour, I don't like
+// the changing hovered or clicked." So the line is line2 at rest, under the pointer and while dragged; the resize
+// pointer shows it can be dragged.
+
+namespace {
+    constexpr std::array<f32, 2> DIVIDER_SCALES = {1.0f, 1.5f};
+
+    /// <summary>
+    /// The dividers' strips down a table's rows (SEPARATOR items keyed "resize.rows"), in submission order.
+    /// </summary>
+    [[nodiscard]] std::vector<record_item> rows_strips(kit_test::kit_test_frame &frame) {
+        std::vector<record_item> found = {};
+        for (const record_item &item : frame.kit().record().items()) {
+            if (item.kind == widget_kind::SEPARATOR && frame.kit().record().key_of(item) == "resize.rows") {
+                found.push_back(item);
+            }
+        }
+        return found;
+    }
+
+    /// <summary>
+    /// The runs of 'token' a draw list holds down a grip's gap.
+    /// </summary>
+    [[nodiscard]] std::vector<rect> runs_in_gap(
+      kit_test::kit_test_frame &frame,
+      const ImDrawList &list,
+      colour_token token,
+      const rect &grip
+    ) {
+        return editor_test::drawn_runs(list, colour_of(frame, token), grip.min.x, grip.max.x);
+    }
+
+    /// <summary>
+    /// The Persist pins table at 'scale', 946 px wide at 100 %, selectable, its row 1 selected.
+    /// </summary>
+    [[nodiscard]] table_fixture divider_table(f32 scale) {
+        table_fixture table;
+        table.props.size = math::vec2(946.0f * scale, 300.0f);
+        table.props.selectable = true;
+        table.selected = 1;
+        return table;
+    }
+
+    /// <summary>
+    /// Checks that a table's rows' window drew each of its two dividers as one unbroken run of 'token', from the
+    /// header's top to the last row's bottom, LINE_WIDTH wide, and none of the other states' colours there.
+    /// </summary>
+    void check_table_lines(kit_test::kit_test_frame &frame, colour_token token, usize lit = 2) {
+        const ImDrawList &rows = *view_window(frame, "pins")->DrawList;
+        const std::vector<record_item> grips = all_grips(frame);
+        const std::vector<record_item> tableRows = items_of(frame, widget_kind::TABLE_ROW);
+        REQUIRE(grips.size() == 2);
+        REQUIRE(tableRows.size() == 4);
+        for (usize index = 0; index < grips.size(); ++index) {
+            CAPTURE(index);
+            const colour_token expected = index == lit || lit >= grips.size() ? token : colour_token::LINE2;
+            const std::vector<rect> runs = runs_in_gap(frame, rows, expected, grips[index].bounds);
+            REQUIRE(runs.size() == 1);
+            CHECK(runs.front().min.y == grips[index].bounds.min.y);
+            CHECK(runs.front().max.y == tableRows.back().bounds.max.y);
+            CHECK(runs.front().width() == frame.kit().tokens().px(metric::LINE_WIDTH));
+            for (const colour_token other : {colour_token::LINE2, colour_token::FAINT, colour_token::ACCENT}) {
+                if (other != expected) {
+                    CHECK(runs_in_gap(frame, rows, other, grips[index].bounds).empty());
+                }
+            }
+        }
+    }
+}
+
+TEST_SUITE("editor/kit/views") {
+    TEST_CASE("table_view - each divider is one unbroken line from the header's top through every row") {
+        for (const f32 scale : DIVIDER_SCALES) {
+            CAPTURE(scale);
+            kit_test::kit_test_frame frame(WIDE_DISPLAY);
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            table_fixture table = divider_table(scale);
+            const std::function<void()> body = [&] {
+                table.draw();
+            };
+            frames(frame, body, 2);
+            // At rest: one line2 line per divider down the rows' window, over the selected row's accentSoft fill
+            // (drawn after it), and no second piece in the header's window.
+            check_table_lines(frame, colour_token::LINE2);
+            const ImDrawList &rows = *view_window(frame, "pins")->DrawList;
+            const ImU32 selected = packed(colour_of(frame, colour_token::ACCENT_SOFT));
+            const ImU32 line2 = packed(colour_of(frame, colour_token::LINE2));
+            const std::vector<record_item> grips = all_grips(frame);
+            int lastFill = -1;
+            int firstLine = rows.VtxBuffer.Size;
+            for (int index = 0; index < rows.VtxBuffer.Size; ++index) {
+                const ImDrawVert &vertex = rows.VtxBuffer[index];
+                if (vertex.col == selected) {
+                    lastFill = index;
+                }
+                const bool inGap = vertex.pos.x >= grips[0].bounds.min.x && vertex.pos.x <= grips[0].bounds.max.x;
+                if (vertex.col == line2 && inGap) {
+                    firstLine = std::min(firstLine, index);
+                }
+            }
+            REQUIRE(lastFill >= 0);
+            CHECK(firstLine > lastFill);
+            const ImGuiWindow *kitWindow = ImGui::FindWindowByName("Kit");
+            REQUIRE(kitWindow != nullptr);
+            for (const record_item &grip : grips) {
+                CHECK(runs_in_gap(frame, *kitWindow->DrawList, colour_token::LINE2, grip.bounds).empty());
+            }
+        }
+    }
+
+    TEST_CASE("table_view - the pointer over the header's or any row's part of a divider shows the resize pointer, "
+      "the line stays line2") {
+        for (const f32 scale : DIVIDER_SCALES) {
+            CAPTURE(scale);
+            kit_test::kit_test_frame frame(WIDE_DISPLAY);
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            table_fixture table = divider_table(scale);
+            const std::function<void()> body = [&] {
+                table.draw();
+            };
+            frames(frame, body, 2);
+            const std::vector<record_item> grips = all_grips(frame);
+            const std::vector<record_item> rows = items_of(frame, widget_kind::TABLE_ROW);
+            REQUIRE(rows.size() == 4);
+            for (usize grip = 0; grip < grips.size(); ++grip) {
+                const std::array<std::optional<usize>, 3> under = {std::nullopt, usize{1}, usize{3}};
+                usize place = 0;
+                const f32 x = grips[grip].bounds.centre().x;
+                const std::array<std::pair<std::string_view, f32>, 3> places = {
+                    std::pair{std::string_view("header"), grips[grip].bounds.centre().y},
+                    std::pair{std::string_view("selected row"), rows[1].bounds.centre().y},
+                    std::pair{std::string_view("last row"), rows[3].bounds.centre().y},
+                };
+                for (const auto &[name, y] : places) {
+                    CAPTURE(grip);
+                    CAPTURE(name);
+                    frame.set_mouse(math::vec2(x, y), false);
+                    frames(frame, body, 2);
+                    CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+                    check_table_lines(frame, colour_token::LINE2);
+                    CHECK(all_grips(frame)[grip].line == colour_token::LINE2);
+                    const std::vector<record_item> strips = rows_strips(frame);
+                    REQUIRE(strips.size() == 2);
+                    CHECK(strips[grip].line == colour_token::LINE2);
+                    CHECK(strips[1 - grip].line == colour_token::LINE2);
+                    // Hovered all the same: the header's grip or the strip down the rows, whichever is under it.
+                    CHECK((all_grips(frame)[grip].has(item_state_flags::HOVERED) ||
+                      strips[grip].has(item_state_flags::HOVERED)));
+                    // The rows keep their own look. The strip takes only the left button: the row under the pointer
+                    // is hovered for its tooltip and right-click menu (management's check of the dividers commit),
+                    // no other row is, and none takes its hovered fill.
+                    const std::vector<record_item> now = items_of(frame, widget_kind::TABLE_ROW);
+                    REQUIRE(now.size() == rows.size());
+                    for (usize row = 0; row < now.size(); ++row) {
+                        CAPTURE(row);
+                        CHECK(now[row].has(item_state_flags::HOVERED) == (under[place] == row));
+                        CHECK(now[row].fill == rows[row].fill);
+                    }
+                    ++place;
+                }
+            }
+        }
+    }
+
+    TEST_CASE("table_view - a drag from any row's part of a divider moves the column, the line stays line2") {
+        for (const f32 scale : DIVIDER_SCALES) {
+            CAPTURE(scale);
+            kit_test::kit_test_frame frame(WIDE_DISPLAY);
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            table_fixture table = divider_table(scale);
+            const std::function<void()> body = [&] {
+                table.draw();
+            };
+            frames(frame, body, 2);
+            const std::vector<rect> rest = header_cells(frame);
+            const std::vector<record_item> rows = items_of(frame, widget_kind::TABLE_ROW);
+            REQUIRE(rows.size() == 4);
+            // Entity's trailing edge from row 3, then Changed by's leading edge from the selected row 1.
+            const math::vec2 entity(all_grips(frame)[0].bounds.centre().x, rows[3].bounds.centre().y);
+            hold_at(frame, entity, body);
+            move_held(frame, entity + math::vec2(30.0f, 0.0f), body);
+            check_table_lines(frame, colour_token::LINE2);
+            CHECK(rows_strips(frame)[0].has(item_state_flags::HELD));
+            CHECK(all_grips(frame)[0].line == colour_token::LINE2);
+            CHECK(rows_strips(frame)[0].line == colour_token::LINE2);
+            let_go(frame, entity + math::vec2(30.0f, 0.0f), body);
+            std::vector<rect> now = header_cells(frame);
+            CHECK(now[0].width() == doctest::Approx(rest[0].width() + 30.0f));
+            CHECK(now[1].width() == doctest::Approx(rest[1].width()));
+            wait(frame, body);
+            const math::vec2 changedBy(all_grips(frame)[1].bounds.centre().x, rows[1].bounds.centre().y);
+            hold_at(frame, changedBy, body);
+            move_held(frame, changedBy - math::vec2(20.0f, 0.0f), body);
+            check_table_lines(frame, colour_token::LINE2);
+            let_go(frame, changedBy - math::vec2(20.0f, 0.0f), body);
+            now = header_cells(frame);
+            CHECK(now[3].width() == doctest::Approx(rest[3].width() + 20.0f));
+            // The presses in the gaps selected no row and activated none.
+            CHECK_FALSE(table.pressed.has_value());
+            CHECK(table.activates.empty());
+        }
+    }
+
+    TEST_CASE("table_view - a divider's strip is only the gap: a row's click selects, its button presses") {
+        for (const f32 scale : DIVIDER_SCALES) {
+            CAPTURE(scale);
+            kit_test::kit_test_frame frame(WIDE_DISPLAY);
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            table_fixture table = divider_table(scale);
+            const std::function<void()> body = [&] {
+                table.draw();
+            };
+            frames(frame, body, 2);
+            const std::vector<rect> cells = header_cells(frame);
+            const std::vector<record_item> strips = rows_strips(frame);
+            const std::vector<record_item> rows = items_of(frame, widget_kind::TABLE_ROW);
+            REQUIRE(strips.size() == 2);
+            REQUIRE(rows.size() == 4);
+            // Each strip lies in the gap between two columns' boxes, clear of every cell's text and controls.
+            CHECK(strips[0].bounds.min.x >= cells[0].max.x);
+            CHECK(strips[0].bounds.max.x <= cells[1].min.x);
+            CHECK(strips[1].bounds.min.x >= cells[2].max.x);
+            CHECK(strips[1].bounds.max.x <= cells[3].min.x);
+            // A click in the gap of row 2 selects nothing; a click in its Value cell, just past the gap, presses it.
+            const f32 y = rows[2].bounds.centre().y;
+            click(frame, math::vec2(strips[0].bounds.centre().x, y), body);
+            CHECK_FALSE(table.pressed.has_value());
+            wait(frame, body);
+            click(frame, math::vec2(cells[1].min.x + 1.0f, y), body);
+            REQUIRE(table.pressed.has_value());
+            CHECK(*table.pressed == 2);
+            // The row's unpin button beside the last column still presses.
+            wait(frame, body);
+            click(frame, math::vec2(cells[4].min.x + 10.0f, y), body);
+            REQUIRE(table.unpinned.has_value());
+            CHECK(*table.unpinned == 2);
+        }
+    }
+
+    TEST_CASE("table_view - a wobble of 1 or 2 px on a grip stores nothing, 4 px drags (review round 3, nit 1)") {
+        for (const f32 scale : DIVIDER_SCALES) {
+            CAPTURE(scale);
+            kit_test::kit_test_frame frame(WIDE_DISPLAY);
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            table_fixture table = divider_table(scale);
+            const std::function<void()> body = [&] {
+                table.draw();
+            };
+            frames(frame, body, 2);
+            REQUIRE(ImGui::GetIO().MouseDragThreshold * 0.5f == 3.0f);
+            const f32 rest = header_cells(frame)[0].width();
+            for (const f32 wobble : {1.0f, 2.0f, -2.0f, 4.0f}) {
+                CAPTURE(wobble);
+                const math::vec2 from = all_grips(frame)[0].bounds.centre();
+                wait(frame, body);
+                hold_at(frame, from, body);
+                move_held(frame, from + math::vec2(wobble, 0.0f), body);
+                let_go(frame, from + math::vec2(wobble, 0.0f), body);
+                const f32 expected = std::abs(wobble) < 3.0f ? rest : rest + wobble;
+                CHECK(header_cells(frame)[0].width() == doctest::Approx(expected));
+            }
+        }
+    }
+
+    TEST_CASE("table_view - a held grip whose pointer position is unknown writes no width (round 3, nit 2)") {
+        for (const f32 scale : DIVIDER_SCALES) {
+            CAPTURE(scale);
+            kit_test::kit_test_frame frame(WIDE_DISPLAY);
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            table_fixture table = divider_table(scale);
+            const std::function<void()> body = [&] {
+                table.draw();
+            };
+            frames(frame, body, 2);
+            const std::vector<rect> rest = header_cells(frame);
+            const math::vec2 from = all_grips(frame)[0].bounds.centre();
+            hold_at(frame, from, body);
+            move_held(frame, math::vec2(-FLT_MAX, -FLT_MAX), body);
+            const std::vector<rect> lost = header_cells(frame);
+            CHECK(lost[0].width() == doctest::Approx(rest[0].width()));
+            CHECK(lost[1].width() == doctest::Approx(rest[1].width()));
+            let_go(frame, from, body);
+            CHECK(header_cells(frame)[0].width() == doctest::Approx(rest[0].width()));
+        }
+    }
+
+    TEST_CASE("list_view - a resizable log's divider shows the resize pointer from any line, the line stays line2") {
+        for (const f32 scale : DIVIDER_SCALES) {
+            CAPTURE(scale);
+            kit_test::kit_test_frame frame(WIDE_DISPLAY);
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            list_fixture list = resizable_log(653.0f * scale);
+            list.lines.push_back(log_line{"12:03:15.000", "editor", "persist failed", core::log_level::ERR});
+            list.lines.push_back(log_line{"12:03:16.000", "jobs", "worker 3 idle", core::log_level::DEBUG});
+            const std::function<void()> body = [&] {
+                list.draw();
+            };
+            frames(frame, body, 2);
+            const std::vector<record_item> lines = items_of(frame, widget_kind::LOG_ROW);
+            REQUIRE(lines.size() == 4);
+            const std::vector<record_item> grips = log_grips(frame);
+            REQUIRE(grips.size() == 3);
+            const f32 width = frame.kit().tokens().px(metric::LINE_WIDTH);
+            const auto check_line = [&](usize index, colour_token token) {
+                CAPTURE(index);
+                const ImDrawList &drawn = *view_window(frame, "log")->DrawList;
+                const std::vector<record_item> now = log_grips(frame);
+                REQUIRE(now.size() == 3);
+                const rect &grip = now[index].bounds;
+                const std::vector<rect> runs = runs_in_gap(frame, drawn, token, grip);
+                REQUIRE(runs.size() == 1);
+                CHECK(runs.front().min.y == lines.front().bounds.min.y);
+                CHECK(runs.front().max.y == lines.back().bounds.max.y);
+                CHECK(runs.front().width() == width);
+                for (const colour_token other : {colour_token::LINE2, colour_token::FAINT, colour_token::ACCENT}) {
+                    if (other != token) {
+                        CHECK(runs_in_gap(frame, drawn, other, grip).empty());
+                    }
+                }
+            };
+            for (usize index = 0; index < grips.size(); ++index) {
+                check_line(index, colour_token::LINE2);
+            }
+            // The pointer over the level's divider at the first, a middle and the last line: all of it line2.
+            const f32 x = grips[1].bounds.centre().x;
+            for (const usize line : {usize{0}, usize{2}, usize{3}}) {
+                CAPTURE(line);
+                frame.set_mouse(math::vec2(x, lines[line].bounds.centre().y), false);
+                frames(frame, body, 2);
+                CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+                check_line(1, colour_token::LINE2);
+                check_line(0, colour_token::LINE2);
+                CHECK(log_grips(frame)[1].has(item_state_flags::HOVERED));
+                CHECK(log_grips(frame)[1].line == colour_token::LINE2);
+            }
+            // Pressed on the last line and dragged: line2 along all of it, and the column moves.
+            const math::vec2 from(x, lines[3].bounds.centre().y);
+            hold_at(frame, from, body);
+            move_held(frame, from + math::vec2(30.0f, 0.0f), body);
+            check_line(1, colour_token::LINE2);
+            CHECK(log_grips(frame)[1].has(item_state_flags::HELD));
+            CHECK(log_grips(frame)[1].line == colour_token::LINE2);
+            let_go(frame, from + math::vec2(30.0f, 0.0f), body);
+            CHECK(log_grips(frame)[1].bounds.min.x == doctest::Approx(grips[1].bounds.min.x + 30.0f));
+        }
+    }
+
+    TEST_CASE("list_view - a log grip's wobble of 1 or 2 px stores nothing, an unknown pointer writes nothing") {
+        for (const f32 scale : DIVIDER_SCALES) {
+            CAPTURE(scale);
+            kit_test::kit_test_frame frame(WIDE_DISPLAY);
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            list_fixture list = resizable_log(653.0f * scale);
+            const std::function<void()> body = [&] {
+                list.draw();
+            };
+            frames(frame, body, 2);
+            REQUIRE(ImGui::GetIO().MouseDragThreshold * 0.5f == 3.0f);
+            const f32 rest = log_grips(frame)[1].bounds.min.x;
+            // Review round 3, nit 1: the wobble of a click is no drag.
+            for (const f32 wobble : {1.0f, 2.0f, -2.0f, 4.0f}) {
+                CAPTURE(wobble);
+                const math::vec2 from = log_grips(frame)[1].bounds.centre();
+                wait(frame, body);
+                hold_at(frame, from, body);
+                move_held(frame, from + math::vec2(wobble, 0.0f), body);
+                let_go(frame, from + math::vec2(wobble, 0.0f), body);
+                CHECK(log_grips(frame)[1].bounds.min.x ==
+                      doctest::Approx(std::abs(wobble) < 3.0f ? rest : rest + wobble));
+            }
+            // Review round 3, nit 2: a held grip whose pointer position is lost writes nothing.
+            const f32 moved = log_grips(frame)[1].bounds.min.x;
+            const math::vec2 from = log_grips(frame)[1].bounds.centre();
+            wait(frame, body);
+            hold_at(frame, from, body);
+            move_held(frame, math::vec2(-FLT_MAX, -FLT_MAX), body);
+            CHECK(log_grips(frame)[1].bounds.min.x == doctest::Approx(moved));
+            let_go(frame, from, body);
+            CHECK(log_grips(frame)[1].bounds.min.x == doctest::Approx(moved));
+        }
+    }
+
+    TEST_CASE("table_view - narrowed after a drag, a press that slips 3 px up or down keeps the width dragged to") {
+        // Management's check of the dividers commit: a drag starts on horizontal travel only, so a press on a grip
+        // whose pointer slips down stores nothing, and the width dragged to comes back as the table widens again.
+        for (const f32 scale : SCALES) {
+            CAPTURE(scale);
+            kit_test::kit_test_frame frame(WIDE_DISPLAY);
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            table_fixture table;
+            table.columns[1].resizable = true;
+            table.props.size = math::vec2(946.0f * scale, 300.0f);
+            const std::function<void()> body = [&] {
+                table.draw();
+            };
+            frames(frame, body, 2);
+            REQUIRE(all_grips(frame).size() == 3);
+            drag_by(frame, all_grips(frame)[0].bounds.centre(), math::vec2(200.0f * scale, 0.0f), body);
+            wait(frame, body);
+            REQUIRE(header_cells(frame)[0].width() == doctest::Approx(350.0f * scale));
+            table.props.size = math::vec2(650.0f * scale, 300.0f);
+            frames(frame, body, 2);
+            REQUIRE(header_cells(frame)[0].width() < 340.0f * scale);
+            const std::vector<f32> rest = centres_of(all_grips(frame));
+            for (const f32 slip : {3.0f, -3.0f}) {
+                CAPTURE(slip);
+                const math::vec2 from(rest[0], all_grips(frame)[0].bounds.centre().y);
+                hold_at(frame, from, body);
+                move_held(frame, from + math::vec2(0.0f, slip), body);
+                let_go(frame, from + math::vec2(0.0f, slip), body);
+                check_grips(centres_of(all_grips(frame)), rest, 0.5f);
+                wait(frame, body);
+            }
+            table.props.size = math::vec2(946.0f * scale, 300.0f);
+            frames(frame, body, 2);
+            CHECK(header_cells(frame)[0].width() == doctest::Approx(350.0f * scale));
+        }
+    }
+
+    TEST_CASE("list_view - narrowed after a drag, a press that slips 3 px up or down keeps the width dragged to") {
+        // Management's check of the dividers commit: as a table's, a log grip's drag starts on horizontal travel only.
+        for (const f32 scale : SCALES) {
+            CAPTURE(scale);
+            const fixed_text_metrics metrics;
+            kit_test::kit_test_frame frame(WIDE_DISPLAY);
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            frame.kit().set_metrics(&metrics);
+            list_fixture list = resizable_log(653.0f * scale);
+            const std::function<void()> body = [&] {
+                list.draw();
+            };
+            frames(frame, body, 2);
+            REQUIRE(log_grips(frame).size() == 3);
+            drag_by(frame, log_grips(frame)[1].bounds.centre(), math::vec2(200.0f * scale, 0.0f), body);
+            wait(frame, body);
+            const std::vector<f32> wide = centres_of(log_grips(frame));
+            list.props.size = math::vec2(353.0f * scale, 200.0f);
+            frames(frame, body, 2);
+            const std::vector<f32> rest = centres_of(log_grips(frame));
+            REQUIRE(rest[1] < wide[1] - 10.0f * scale);
+            for (const f32 slip : {3.0f, -3.0f}) {
+                CAPTURE(slip);
+                const math::vec2 from(rest[1], log_grips(frame)[1].bounds.centre().y);
+                hold_at(frame, from, body);
+                move_held(frame, from + math::vec2(0.0f, slip), body);
+                let_go(frame, from + math::vec2(0.0f, slip), body);
+                check_grips(centres_of(log_grips(frame)), rest, 0.5f);
+                wait(frame, body);
+            }
+            list.props.size = math::vec2(653.0f * scale, 200.0f);
+            frames(frame, body, 2);
+            check_grips(centres_of(log_grips(frame)), wide, 0.5f);
+            frame.kit().set_metrics(nullptr);
+        }
+    }
+
+    TEST_CASE("list_view - in a divider's gap a log line keeps its tooltip, the resize pointer shows and a press "
+      "drags") {
+        // Management's check of the dividers commit: the strip takes only the left button, so the line under the
+        // pointer is hovered there too and shows its cut message whole, as anywhere else on the line.
+        const fixed_text_metrics metrics;
+        kit_test::kit_test_frame frame(WIDE_DISPLAY);
+        frame.kit().apply_theme(kit_test::builtin("Midnight"), 1.0f);
+        frame.kit().set_metrics(&metrics);
+        list_fixture list = resizable_log(400.0f);
+        const std::string message = "client 'grid-sweeper-agent' sent play.persist GameState script.mines and more";
+        list.lines.front().message = message;
+        const std::function<void()> body = [&] {
+            list.draw();
+        };
+        frames(frame, body, 2);
+        const std::vector<record_item> lines = items_of(frame, widget_kind::LOG_ROW);
+        REQUIRE(lines.size() == 2);
+        const std::vector<record_item> grips = log_grips(frame);
+        REQUIRE(grips.size() == 3);
+        const auto shown = [&] {
+            for (const record_item &item : frame.kit().record().items()) {
+                if (item.kind == widget_kind::LABEL && frame.kit().record().text_of(item) == message) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        // The category's grip, just before the message: the tooltip after ImGui's delay, under the resize pointer.
+        const math::vec2 gap(grips[2].bounds.centre().x, lines[0].bounds.centre().y);
+        frame.set_mouse(gap, false);
+        frames(frame, body, 40);
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+        CHECK(items_of(frame, widget_kind::LOG_ROW)[0].has(item_state_flags::HOVERED));
+        CHECK(shown());
+        // A left press there still drags the column.
+        const f32 rest = grips[2].bounds.min.x;
+        hold_at(frame, gap, body);
+        move_held(frame, gap + math::vec2(20.0f, 0.0f), body);
+        let_go(frame, gap + math::vec2(20.0f, 0.0f), body);
+        CHECK(log_grips(frame)[2].bounds.min.x == doctest::Approx(rest + 20.0f));
+        frame.kit().set_metrics(nullptr);
     }
 }
