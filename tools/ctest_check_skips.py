@@ -5,22 +5,20 @@ A test that cannot run on a machine exits with 77 (SKIP_RETURN_CODE), which CTes
 instead of a failure. On a developer machine that is the right outcome; on a CI runner that was set up
 for the test (the .NET SDK is installed, the window tests are tagged) a skip hides a broken set-up. This
 tool reads the JUnit reports `ctest --output-junit` wrote (one per ctest run of the job: the preset run and
-the label run) and the test labels from `ctest --show-only=json-v1`, and fails when a skipped test carries
-neither an allowed label nor an allowed name tag:
+the label run). Only exit 77 with the precondition of an allowed name tag or label is expected. The test
+prints the precondition in system-out. Labels come from cmake_labels or, for reports without that property,
+`ctest --show-only=json-v1` (pass --config on a multi-configuration tree).
 
     python tools/ctest_check_skips.py --build-dir build/<preset> --junit build/<preset>/junit.xml \\
         --junit build/<preset>/junit_labels.xml --allow-tag window --allow-tag downloaded --allow-tag audio_device
 
     CONJURE_TEST_ALLOWED_SKIPS=golden          # labels whose skips are expected (comma separated); CI
-                                               # sets `golden` on pull requests and nothing nightly
+                                               # sets `golden` for software adapter skips on pull requests
 
-Name tags are the bracketed words of a case name (`[window]`, `[downloaded]`, `[gpu]`, `[audio_device]`): a
-window test skips wherever no display exists, a downloaded-asset test wherever tools/download_test_assets.py
-has nothing to fetch, a `[gpu]` test wherever no software adapter exists (the cases need D3D12 WARP, which is
-Windows only, so CI allows the tag on its Linux legs and not on Windows), an `[audio_device]` test wherever no
-playback endpoint exists (a runner that runs as a service, as CI's Linux runner does and its Windows runner may, is
-not guaranteed one). A
-`[dotnet]` skip is never allowed on CI, which installs the SDK.
+The bracketed tags name the preconditions. A `[window]` test needs a real display and a `[downloaded]` test
+needs the optional test assets. A `[gpu]` case needs a software adapter (D3D12 WARP or software Vulkan).
+CI permits the tag on Linux and requires those cases to run on Windows. An `[audio_device]` test needs a
+playback endpoint, which a service account may lack. CI installs the SDK and never allows a `[dotnet]` skip.
 
 A test carrying CTest's DISABLED property (status="disabled" in the report, no <skipped> marker) is always
 unexpected, whatever its labels and tags: no test is skipped or disabled (AGENTS.md 6).
@@ -53,14 +51,24 @@ EXIT_USAGE = 2
 ALLOWED_LABELS_VARIABLE = "CONJURE_TEST_ALLOWED_SKIPS"
 NAME_TAG = re.compile(r"\[([A-Za-z0-9_]+)\]")
 DISABLED_REASON = "disabled (CTest DISABLED property)"
+# require_precondition in tests/support/src/test_environment.cpp writes one line, then exits immediately.
+PRECONDITION = re.compile(r"^skipped: precondition ([A-Z0-9_]+) not met(?: \([^\r\n]*\))?\r?$", re.MULTILINE)
+TAG_PRECONDITIONS = {
+    "window": {"REAL_WINDOW"},
+    "downloaded": {"DOWNLOADED_ASSETS"},
+    "audio_device": {"AUDIO_DEVICE"},
+    "gpu": {"SOFTWARE_GPU_ADAPTER", "SOFTWARE_VULKAN_ADAPTER"},
+}
+LABEL_PRECONDITIONS = {**TAG_PRECONDITIONS, "golden": {"SOFTWARE_GPU_ADAPTER"}}
 
 
 class skipped_test:
-    def __init__(self, name: str, labels: list[str], reason: str, disabled: bool = False) -> None:
+    def __init__(self, name: str, labels: list[str], reason: str, disabled: bool, precondition: str | None) -> None:
         self.name = name
         self.labels = labels
         self.reason = reason
         self.disabled = disabled
+        self.precondition = precondition
 
     def tags(self) -> set[str]:
         return {match.group(1).lower() for match in NAME_TAG.finditer(self.name)}
@@ -70,22 +78,36 @@ class skipped_test:
 # Parsing
 #------------------------------------------------------------------------------
 
-def parse_junit(text: str) -> list[tuple[str, str, bool]]:
-    """(name, reason, disabled) of every skipped or disabled test case of a CTest JUnit report. CTest writes a
-    test with the DISABLED property as status="disabled" without a <skipped> child."""
-    root = element_tree.fromstring(text)
-    skipped: list[tuple[str, str, bool]] = []
+def collect_skips(junit_text: str, labels_text: str) -> list[skipped_test]:
+    """Read every skip, including disabled tests and set-up failures without a skipped element."""
+    root = element_tree.fromstring(junit_text)
+    labels_by_name = parse_labels(labels_text)
+    skipped: list[skipped_test] = []
     for testcase in root.iter("testcase"):
         marker = testcase.find("skipped")
-        disabled = testcase.get("status") == "disabled"
-        if marker is None and not disabled:
+        status = testcase.get("status")
+        if marker is None and status not in ("disabled", "notrun"):
             continue
         name = testcase.get("name", "")
-        if marker is None:
+        listed = testcase.find("properties/property[@name='cmake_labels']")
+        labels = (labels_by_name.get(name, []) if listed is None
+                  else [label for label in listed.get("value", "").split(";") if label])
+        output = testcase.findtext("system-out", "")
+        precondition = None
+        if status == "disabled":
             reason = DISABLED_REASON
+        elif marker is None:
+            reason = output.strip().split("\n", 1)[0] or "not run without a skip marker"
         else:
             reason = marker.get("message", "") or (marker.text or "").strip()
-        skipped.append((name, reason, disabled))
+            if reason == "SKIP_RETURN_CODE=77":
+                matches = PRECONDITION.findall(output)
+                if len(matches) == 1:
+                    precondition = matches[0]
+                    reason = f"precondition {precondition} not met"
+                else:
+                    reason += " without a unique precondition in system-out"
+        skipped.append(skipped_test(name, labels, reason, status == "disabled", precondition))
     return skipped
 
 
@@ -101,14 +123,6 @@ def parse_labels(text: str) -> dict[str, list[str]]:
                 labels = list(value) if isinstance(value, list) else [str(value)]
         labels_by_name[test.get("name", "")] = labels
     return labels_by_name
-
-
-def collect_skips(junit_text: str, labels_text: str) -> list[skipped_test]:
-    labels_by_name = parse_labels(labels_text)
-    return [
-        skipped_test(name, labels_by_name.get(name, []), reason, disabled)
-        for name, reason, disabled in parse_junit(junit_text)
-    ]
 
 
 def collect_skips_of_reports(junit_texts: list[str], labels_text: str) -> list[skipped_test]:
@@ -128,13 +142,13 @@ def unexpected_skips(skips: list[skipped_test], allowed_labels: set[str], allowe
     lowered_tags = {tag.lower() for tag in allowed_tags if tag}
     unexpected: list[skipped_test] = []
     for skip in skips:
-        # No test is disabled (AGENTS.md 6): neither a label nor a tag allows it.
-        if skip.disabled:
+        if skip.precondition is None:
             unexpected.append(skip)
             continue
-        if any(label.lower() in lowered_labels for label in skip.labels):
+        labels = {label.lower() for label in skip.labels} & lowered_labels
+        if any(skip.precondition in LABEL_PRECONDITIONS.get(label, ()) for label in labels):
             continue
-        if skip.tags() & lowered_tags:
+        if any(skip.precondition in TAG_PRECONDITIONS.get(tag, ()) for tag in skip.tags() & lowered_tags):
             continue
         unexpected.append(skip)
     return unexpected
@@ -149,8 +163,10 @@ def allowed_labels_from_environment(environment: dict[str, str]) -> set[str]:
 # Running
 #------------------------------------------------------------------------------
 
-def show_only_json(build_dir: pathlib.Path) -> str | None:
+def show_only_json(build_dir: pathlib.Path, config: str | None = None) -> str | None:
     command = ["ctest", "--test-dir", str(build_dir), "--show-only=json-v1"]
+    if config:
+        command.extend(["-C", config])
     completed = subprocess.run(command, capture_output=True, text=True, errors="replace")
     if completed.returncode != 0:
         print(f"ctest_check_skips: {' '.join(command)} failed ({completed.returncode}): {completed.stderr.strip()}",
@@ -160,7 +176,8 @@ def show_only_json(build_dir: pathlib.Path) -> str | None:
 
 
 def run_check(
-    build_dir: pathlib.Path, junits: list[pathlib.Path], allowed_labels: set[str], allowed_tags: set[str]
+    build_dir: pathlib.Path, junits: list[pathlib.Path], allowed_labels: set[str], allowed_tags: set[str],
+    config: str | None = None,
 ) -> int:
     for junit in junits:
         if not junit.is_file():
@@ -170,7 +187,7 @@ def run_check(
     if not build_dir.is_dir():
         print(f"ctest_check_skips: {build_dir} is not a directory", file=sys.stderr)
         return EXIT_USAGE
-    labels_text = show_only_json(build_dir)
+    labels_text = show_only_json(build_dir, config)
     if labels_text is None:
         return EXIT_USAGE
     try:
@@ -192,9 +209,9 @@ def run_check(
         print(f"  {skip.name} [{labels}]: {skip.reason or 'skipped'}")
     if unexpected:
         print(
-            "ctest_check_skips: a skipped test on CI means the runner lacks something it was set up to have "
-            f"(docs/design/08_testing.md D12); fix the set-up or allow the label through {ALLOWED_LABELS_VARIABLE}. "
-            "A disabled test is never allowed: remove its DISABLED property.",
+            "ctest_check_skips: only exit 77 with the precondition of an allowed tag or label is expected "
+            "(docs/design/08_testing.md D12). Check the set-up and the test's system-out. "
+            "A disabled test is never allowed.",
             file=sys.stderr,
         )
         return EXIT_UNEXPECTED_SKIPS
@@ -208,22 +225,30 @@ def run_check(
 SELF_TEST_JUNIT = """<?xml version="1.0" encoding="UTF-8"?>
 <testsuite name="all" tests="8" failures="0" disabled="1" skipped="6" hostname="ci" time="1.0">
   <testcase name="platform.backend_conformance - title round trips&lt;glfw [window]&gt;" classname="all" time="0.0">
-    <skipped message="precondition REAL_WINDOW not met"/>
+    <skipped message="SKIP_RETURN_CODE=77"/>
+    <system-out>[doctest] run with "--help" for options
+skipped: precondition REAL_WINDOW not met (test_window.cpp:24)
+</system-out>
   </testcase>
   <testcase name="audio.decoder - [downloaded] ogg decodes" classname="all" time="0.0">
-    <skipped message="precondition DOWNLOADED_ASSETS not met"/>
+    <skipped message="SKIP_RETURN_CODE=77"/>
+    <system-out>skipped: precondition DOWNLOADED_ASSETS not met (test_audio.cpp:10)</system-out>
   </testcase>
   <testcase name="scripting.host - starts [dotnet]" classname="all" time="0.0">
-    <skipped/>
+    <skipped message="SKIP_RETURN_CODE=77"/>
+    <system-out>skipped: precondition DOTNET_RUNTIME not met (test_host.cpp:8)</system-out>
   </testcase>
   <testcase name="golden.pbr_spheres - matches the reference" classname="all" time="0.0">
-    <skipped message="golden images disabled"/>
+    <skipped message="SKIP_RETURN_CODE=77"/>
+    <system-out>skipped: precondition SOFTWARE_GPU_ADAPTER not met (test_golden.cpp:4)</system-out>
   </testcase>
   <testcase name="rhi.device - creates on the software adapter [gpu]" classname="all" time="0.0">
-    <skipped message="precondition SOFTWARE_GPU_ADAPTER not met"/>
+    <skipped message="SKIP_RETURN_CODE=77"/>
+    <system-out>skipped: precondition SOFTWARE_GPU_ADAPTER not met (test_device.cpp:6)</system-out>
   </testcase>
   <testcase name="audio.miniaudio_backend - opens the default device [audio_device]" classname="all" time="0.0">
-    <skipped message="precondition AUDIO_DEVICE not met"/>
+    <skipped message="SKIP_RETURN_CODE=77"/>
+    <system-out>skipped: precondition AUDIO_DEVICE not met (test_backend.cpp:28)</system-out>
   </testcase>
   <testcase name="core_math.vec3 - kept off [window]" classname="all" time="0" status="disabled"/>
   <testcase name="core_math.vec3 - adds" classname="all" time="0.0" status="run"/>
@@ -234,7 +259,8 @@ SELF_TEST_JUNIT = """<?xml version="1.0" encoding="UTF-8"?>
 SELF_TEST_JUNIT_LABEL_RUN = """<?xml version="1.0" encoding="UTF-8"?>
 <testsuite name="all" tests="2" failures="0" disabled="0" skipped="1" hostname="ci" time="1.0">
   <testcase name="editor.editor_process - runs a command file [process]" classname="all" time="0.0">
-    <skipped message="precondition EDITOR_EXECUTABLE not met"/>
+    <skipped message="SKIP_RETURN_CODE=77"/>
+    <system-out>skipped: precondition LOOPBACK_TCP not met (test_process.cpp:7)</system-out>
   </testcase>
   <testcase name="runtime.distribution_symbols" classname="all" time="0.0"/>
 </testsuite>
@@ -267,6 +293,9 @@ SELF_TEST_LABELS = json.dumps({
 SELF_TEST_CTEST_FILE = """add_test(probe.one "cmake" "-E" "true")
 set_tests_properties(probe.one PROPERTIES LABELS "unit;probe" TIMEOUT 10)
 add_test(probe.two "cmake" "-E" "true")
+if(CTEST_CONFIGURATION_TYPE STREQUAL "Development")
+    set_tests_properties(probe.one PROPERTIES LABELS "golden")
+endif()
 """
 
 # The pull-request tag policies of .github/workflows/ci.yml per leg: the Linux legs have no D3D12 WARP adapter, so
@@ -496,6 +525,40 @@ def self_test_workflow_policies(expect) -> None:
                "; ".join(finding.describe() for finding in findings))
 
 
+def self_test_skip_reasons(expect) -> None:
+    """Exercise real CTest skip markers and the separate diagnostic printed by require_precondition."""
+    marker = '<skipped message="SKIP_RETURN_CODE=77"/>'
+    window = 'skipped: precondition REAL_WINDOW not met (test_window.cpp:2)'
+    gpu = 'skipped: precondition SOFTWARE_GPU_ADAPTER not met (test_device.cpp:4)'
+    dotnet = 'skipped: precondition DOTNET_RUNTIME not met (test_host.cpp:3)'
+
+    def report(name: str, output: str, skipped: str = marker, labels: str = "") -> str:
+        return (f'<testsuite><testcase name="{name}" status="notrun">{skipped}'
+                f'<properties><property name="cmake_labels" value="{labels}"/></properties>'
+                f'<system-out>{output}</system-out></testcase></testsuite>')
+
+    def unexpected(text: str) -> list[skipped_test]:
+        return unexpected_skips(collect_skips(text, SELF_TEST_LABELS), {"golden"}, PR_TAGS_POSIX)
+
+    expect("a [window] case that skipped for DOTNET_RUNTIME is unexpected",
+           len(unexpected(report("case [window]", dotnet))) == 1)
+    expect("a [gpu] skip may name a software Vulkan adapter",
+           not unexpected(report("case [gpu]", gpu.replace("GPU", "VULKAN"))))
+    expect("an allowed label cannot excuse the wrong precondition",
+           len(unexpected(report("case", dotnet, labels="unit;golden"))) == 1)
+    expect("the report's cmake_labels take precedence over the listing",
+           not unexpected(report("case", gpu, labels="unit;golden"))
+           and len(unexpected(report("golden.pbr_spheres - matches the reference", gpu, labels="unit"))) == 1)
+    for output in ("", "prefix " + window, window + "\n" + dotnet):
+        expect("missing, quoted or conflicting reasons are unexpected",
+               len(unexpected(report("case [window]", output))) == 1, output)
+    for failure in ("Unable to find executable", "Required file not found", "Failed test dependencies"):
+        expect(f"{failure} is unexpected despite an allowed tag or label",
+               len(unexpected(report("case [window]", window, f'<skipped message="{failure}"/>', "golden"))) == 1)
+    expect("a notrun without a skip marker is unexpected",
+           len(unexpected(report("case [window]", "Unable to find executable", ""))) == 1)
+
+
 def self_test_ctest_schema(expect) -> None:
     """Runs `ctest --show-only=json-v1` on a generated test file and checks the schema parse_labels expects."""
     if shutil.which("ctest") is None:
@@ -513,6 +576,17 @@ def self_test_ctest_schema(expect) -> None:
         expect("parse_labels reads LABELS from the real schema",
                sorted(labels.get("probe.one", [])) == ["probe", "unit"], str(labels))
         expect("a test without labels is listed with none", labels.get("probe.two") == [], str(labels))
+        report = build_dir / "junit.xml"
+        report.write_text(
+            '<testsuite><testcase name="probe.one" status="notrun"><skipped message="SKIP_RETURN_CODE=77"/>'
+            '<system-out>skipped: precondition SOFTWARE_GPU_ADAPTER not met (probe.cpp:1)</system-out>'
+            '</testcase></testsuite>', encoding="utf-8")
+        try:
+            result = main(["--build-dir", directory, "--junit", str(report), "--config", "Development",
+                           "--allow-label", "golden"])
+        except SystemExit as failure:
+            result = failure.code
+        expect("--config selects the label list for the configuration that ran", result == EXIT_CLEAN)
 
 
 def run_self_test() -> int:
@@ -598,6 +672,7 @@ def run_self_test() -> int:
     expect("the environment variable is split on commas", labels == {"golden", "slow"}, str(labels))
     expect("an absent variable allows nothing", allowed_labels_from_environment({}) == set())
 
+    self_test_skip_reasons(expect)
     self_test_ctest_schema(expect)
     self_test_workflow_policies(expect)
 
@@ -612,6 +687,7 @@ def run_self_test() -> int:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--build-dir", default=None, help="the configured build directory ctest ran in")
+    parser.add_argument("--config", help="the configuration passed to ctest -C on a multi-configuration tree")
     parser.add_argument("--junit", action="append", default=[], metavar="FILE",
                         help="a report ctest --output-junit wrote (repeatable: one per ctest run of the job)")
     parser.add_argument("--allow-label", action="append", default=[], metavar="LABEL",
@@ -629,7 +705,7 @@ def main(argv: list[str]) -> int:
         return EXIT_USAGE
     allowed_labels = allowed_labels_from_environment(dict(os.environ)) | set(args.allow_label)
     junits = [pathlib.Path(junit) for junit in args.junit]
-    return run_check(pathlib.Path(args.build_dir), junits, allowed_labels, set(args.allow_tag))
+    return run_check(pathlib.Path(args.build_dir), junits, allowed_labels, set(args.allow_tag), args.config)
 
 
 if __name__ == "__main__":

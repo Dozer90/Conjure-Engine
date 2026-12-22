@@ -177,6 +177,11 @@ if(Python3_Interpreter_FOUND)
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
     )
     set_tests_properties(ci.runner_hook PROPERTIES LABELS "tools" TIMEOUT 120)
+    add_test(NAME tools.ctest_check_skips
+        COMMAND Python3::Interpreter -I "${PROJECT_SOURCE_DIR}/tools/ctest_check_skips.py" --self-test
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
+    set_tests_properties(tools.ctest_check_skips PROPERTIES LABELS "tools" TIMEOUT 120)
     add_test(NAME test_assets.downloader_tool
         COMMAND Python3::Interpreter -I "${PROJECT_SOURCE_DIR}/tools/tests/test_download_test_assets.py"
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
