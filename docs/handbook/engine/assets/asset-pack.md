@@ -26,7 +26,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`pack_reader`](asset-pack/pack-reader.md) | Reads a pack: the header, TOC, dependency and string tables are loaded and validated at <code>open()</code>; payloads are read positionally on demand from any thread. |
+| [`pack_reader`](asset-pack/pack-reader.md) | Reads a pack: the header, TOC, dependency and string tables are loaded and validated at <code>open()</code>; payloads are read positionally on demand from any thread. Opening a pack file keeps the tables in memory and none of the payloads, whatever the size of the pack. |
 | [`pack_writer`](asset-pack/pack-writer.md) | Collects blobs and writes a pack. Not thread-safe; used by the cooker on the main thread. |
 
 <!-- doc-content:notes:start -->

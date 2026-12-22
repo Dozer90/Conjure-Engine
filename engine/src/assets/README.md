@@ -162,6 +162,14 @@ same as before (the uuid-sorted tables, payloads 16-byte aligned, a repeated pay
 order). Writing the pack to disk without holding it in memory needs a streaming write in `core::vfs`, which does not
 exist yet.
 
+What opening a pack costs (code sweep F315, F733). `pack_reader::open()` still reads every byte once, because the
+content hash covers everything after the header, but it keeps only the tables: they are read whole, and the payloads
+pass through the hash `pack_reader::HASH_CHUNK_SIZE` (256 KiB) at a time. A game therefore starts with its tables in
+memory and not with a second copy of its whole pack. `open_bytes()` hashes the buffer where it lies. `find_by_name()`
+is a binary search over an index of the named entries built at open, ordered by name and then by TOC position, so
+several entries with one name still answer with the first in uuid order; the index holds TOC positions, not views of
+the string table, so a moved reader stays valid.
+
 Records without a usable uuid (corrupt, duplicate or unwritable meta) carry a transient uuid that is
 never persisted, so they are browsable (`records()`, `find_by_path`) and loads of them fail with
 `META_INVALID` / `DUPLICATE_UUID`. A meta that gives a sub-asset a uuid another asset already has (a copied

@@ -137,7 +137,8 @@ namespace conjure::assets {
 
     /// <summary>
     /// Reads a pack: the header, TOC, dependency and string tables are loaded and validated at
-    /// open(); payloads are read positionally on demand from any thread.
+    /// open(); payloads are read positionally on demand from any thread. Opening a pack file keeps the
+    /// tables in memory and none of the payloads, whatever the size of the pack.
     /// </summary>
     class CONJURE_API pack_reader {
         private:
@@ -147,8 +148,16 @@ namespace conjure::assets {
             std::vector<pack_toc_entry> mToc = {};
             std::vector<asset_id> mDependencies = {};
             std::string mStrings = {};
+            std::vector<u32> mNameOrder = {};   // the TOC indices of the named entries, by name, then by index
             u64 mFileSize = 0;
             bool mOpen = false;
+
+        public:
+            /// <summary>
+            /// The most open() reads of the payloads at a time while it checks the content hash. The tables
+            /// are read whole, because they stay in memory; nothing else of the file does.
+            /// </summary>
+            static constexpr usize HASH_CHUNK_SIZE = usize{256} * 1024;
 
         public:
             pack_reader();
@@ -163,12 +172,14 @@ namespace conjure::assets {
             /// <summary>
             /// Opens and validates a pack: magic, format version, table bounds, TOC order and the
             /// content hash of everything after the header. PACK_CORRUPT on any failure, NOT_FOUND
-            /// (assets) when the file is missing.
+            /// (assets) when the file is missing. Every byte is read once; the payloads only pass through
+            /// the hash, HASH_CHUNK_SIZE at a time.
             /// </summary>
             [[nodiscard]] core::result<void> open(core::vfs::file_system &fileSystem, std::string_view packPath);
 
             /// <summary>
-            /// Parses an in-memory pack the same way; payloads are then served from the buffer.
+            /// Parses an in-memory pack the same way; payloads are then served from the buffer, which is
+            /// hashed where it lies.
             /// </summary>
             [[nodiscard]] core::result<void> open_bytes(std::vector<std::byte> bytes);
 
@@ -202,7 +213,8 @@ namespace conjure::assets {
             [[nodiscard]] std::string_view name_of(const pack_toc_entry &entry) const noexcept;
 
             /// <summary>
-            /// The entry whose recorded asset path equals 'assetPath', or nullptr.
+            /// The entry whose recorded asset path equals 'assetPath', or nullptr; the first in uuid order
+            /// when several entries carry it. A binary search over an index built at open().
             /// </summary>
             [[nodiscard]] const pack_toc_entry *find_by_name(std::string_view assetPath) const noexcept;
 

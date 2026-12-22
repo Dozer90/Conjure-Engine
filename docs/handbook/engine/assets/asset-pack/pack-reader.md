@@ -49,11 +49,13 @@ class CONJURE_API pack_reader
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">HASH_<wbr>CHUNK_<wbr>SIZE</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><a href="../../core/types.html#symbol-usize">usize</a>{<span class="mi">256</span>} * <span class="mi">1024</span></code></td><td>The most <code>open()</code> reads of the payloads at a time while it checks the content hash. The tables are read whole, because they stay in memory; nothing else of the file does.</td></tr>
 <tr><td>private</td><td><code class="signature">mBuffer</code></td><td><code class="signature">std::vector&lt;std::byte&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Dependencies</code></td><td><code class="signature">std::vector&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFile</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../../core/vfs/file-system/vfs-file.html">core::<wbr>vfs::<wbr>file</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFileSize</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mHeader</code></td><td><code class="signature"><a href="pack-header.html">pack_header</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mNameOrder</code></td><td><code class="signature">std::vector&lt;<a href="../../core/types.html#symbol-u32">u32</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOpen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStrings</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mToc</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="pack-toc-entry.html">pack_<wbr>toc_<wbr>entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -87,7 +89,7 @@ class CONJURE_API pack_reader
 <div class="function-declaration" id="function-find-by-name-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="pack-toc-entry.html">pack_toc_entry</a> *find_by_name(
     std::string_view assetPath) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The entry whose recorded asset path equals <code>assetPath</code>, or <code>nullptr</code>.</p>
+<p>The entry whose recorded asset path equals <code>assetPath</code>, or <code>nullptr</code>; the first in uuid order when several entries carry it. A binary search over an index built at <code><a href="#function-open-1">open</a>()</code>.</p>
 
 #### `header` {#function-header}
 
@@ -110,14 +112,14 @@ class CONJURE_API pack_reader
     <a href="../../core/vfs/file-system/vfs-file-system.html">core::vfs::file_system</a> &amp;fileSystem,
     std::string_view packPath);</code></pre></div>
 
-<p>Opens and validates a pack: magic, format version, table bounds, TOC order and the content hash of everything after the header. <code>PACK_CORRUPT</code> on any failure, <code>NOT_FOUND</code> (assets) when the file is missing.</p>
+<p>Opens and validates a pack: magic, format version, table bounds, TOC order and the content hash of everything after the header. <code>PACK_CORRUPT</code> on any failure, <code>NOT_FOUND</code> (assets) when the file is missing. Every <code><a href="../../core/types.html#symbol-byte">byte</a></code> is read once; the payloads only pass through the hash, <code>HASH_CHUNK_SIZE</code> at a time.</p>
 
 #### `open_bytes` {#function-open-bytes}
 
 <div class="function-declaration" id="function-open-bytes-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; open_bytes(
     std::vector&lt;std::byte&gt; bytes);</code></pre></div>
 
-<p>Parses an in-memory pack the same way; payloads are then served from the buffer.</p>
+<p>Parses an in-memory pack the same way; payloads are then served from the buffer, which is hashed where it lies.</p>
 
 #### `read` {#function-read}
 

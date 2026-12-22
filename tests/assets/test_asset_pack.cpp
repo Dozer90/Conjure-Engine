@@ -117,6 +117,20 @@ namespace {
         }
         return writer;
     }
+
+    /// <summary>
+    /// 'count' different payloads of 'payloadBytes' each: a pack whose payloads are far larger than its tables.
+    /// </summary>
+    pack_writer make_large_writer(u32 count, usize payloadBytes) {
+        pack_writer writer = {};
+        for (u32 index = 1; index <= count; ++index) {
+            const std::string content = std::to_string(1000 + index) + std::string(payloadBytes - 4, 'p');
+            CONJURE_REQUIRE_OK(
+              writer.add(make_test_blob(test_id(index), content), "assets://big" + std::to_string(index) + ".ta")
+            );
+        }
+        return writer;
+    }
 }
 
 TEST_SUITE("assets/asset_pack") {
@@ -275,13 +289,7 @@ TEST_SUITE("assets/asset_pack") {
         // 64 different payloads of 16 KiB: about one MiB of content beside a few KiB of tables.
         constexpr u32 COUNT = 64;
         constexpr usize PAYLOAD_BYTES = 16 * 1024;
-        pack_writer writer = {};
-        for (u32 index = 1; index <= COUNT; ++index) {
-            const std::string content = std::to_string(1000 + index) + std::string(PAYLOAD_BYTES - 4, 'p');
-            CONJURE_REQUIRE_OK(
-              writer.add(make_test_blob(test_id(index), content), "assets://big" + std::to_string(index) + ".ta")
-            );
-        }
+        const pack_writer writer = make_large_writer(COUNT, PAYLOAD_BYTES);
 
         pack_stats stats = {};
         const conjure::testing::allocation_scope scope = {};
@@ -412,6 +420,121 @@ TEST_SUITE("assets/asset_pack") {
         resign(resigned);
         CHECK(resigned == good);
         CONJURE_CHECK_OK(pack_reader().open_bytes(resigned));
+    }
+
+    TEST_CASE("regression - code sweep F315 opening a pack keeps its tables in memory and none of its payloads") {
+        // 30 payloads of 30 KiB: a pack of about three and a half chunks, with tables of a few KiB.
+        constexpr u32 COUNT = 30;
+        constexpr usize PAYLOAD_BYTES = 30 * 1024;
+        core::vfs::memory_file_system fileSystem = {};
+        probe_file_system probe(fileSystem);
+        const pack_writer writer = make_large_writer(COUNT, PAYLOAD_BYTES);
+        core::result<pack_stats> stats = writer.write(fileSystem, "out/content.cpak");
+        CONJURE_REQUIRE_OK(stats);
+        const u64 packBytes = stats.value().packBytes;
+        REQUIRE(packBytes > 3 * pack_reader::HASH_CHUNK_SIZE);
+
+        // From a file: every byte is still read once for the content hash, but never more than a chunk at a
+        // time, so an exported game does not hold its whole pack in memory while it starts.
+        {
+            pack_reader reader = {};
+            CONJURE_REQUIRE_OK(reader.open(probe, "out/content.cpak"));
+            CHECK(probe.largest_read("content.cpak") <= pack_reader::HASH_CHUNK_SIZE);
+            CHECK(probe.bytes_read("content.cpak") == packBytes);
+            CHECK(reader.content_hash() == stats.value().contentHash);
+            const pack_toc_entry *last = reader.find(test_id(COUNT));
+            REQUIRE(last != nullptr);
+            core::result<cooked_blob> blob = reader.read(*last);
+            CONJURE_REQUIRE_OK(blob);
+            CHECK(blob.value().payload.size() == PAYLOAD_BYTES);
+        }
+
+        // From memory: the buffer is hashed where it lies, and only the tables are copied out of it.
+        core::result<std::vector<std::byte>> bytes = fileSystem.read_file("out/content.cpak");
+        CONJURE_REQUIRE_OK(bytes);
+        pack_reader fromMemory = {};
+        const conjure::testing::allocation_scope scope = {};
+        core::result<void> opened = fromMemory.open_bytes(std::move(bytes).value());
+        const u64 requested = scope.allocated_bytes();
+        CONJURE_REQUIRE_OK(opened);
+        CAPTURE(packBytes);
+        CHECK(requested < packBytes / 8);
+        CHECK(fromMemory.find(test_id(1)) != nullptr);
+    }
+
+    TEST_CASE("pack_reader - a damaged byte in any piece of a large pack file is found at open") {
+        constexpr u32 COUNT = 30;
+        constexpr usize PAYLOAD_BYTES = 30 * 1024;
+        core::vfs::memory_file_system fileSystem = {};
+        pack_stats stats = {};
+        const std::vector<std::byte> good = make_large_writer(COUNT, PAYLOAD_BYTES).build(stats);
+        pack_reader probeReader = {};
+        CONJURE_REQUIRE_OK(probeReader.open_bytes(good));
+        const usize payloadsStart = static_cast<usize>(probeReader.header().blobsOffset);
+        REQUIRE(good.size() > payloadsStart + 3 * pack_reader::HASH_CHUNK_SIZE);
+
+        // One byte in the tables, the first and last byte of the first piece, the first byte of the second
+        // piece, one in the middle, and the last byte of the file (in a piece shorter than a chunk).
+        const std::array<usize, 6> damaged = {
+          pack_header::SIZE + 5,
+          payloadsStart,
+          payloadsStart + pack_reader::HASH_CHUNK_SIZE - 1,
+          payloadsStart + pack_reader::HASH_CHUNK_SIZE,
+          payloadsStart + 2 * pack_reader::HASH_CHUNK_SIZE + 12345,
+          good.size() - 1,
+        };
+        for (const usize offset : damaged) {
+            CAPTURE(offset);
+            std::vector<std::byte> bytes = good;
+            bytes[offset] ^= std::byte{0x01};
+            CONJURE_REQUIRE_OK(fileSystem.write_file("out/damaged.cpak", bytes));
+            pack_reader fromFile = {};
+            CONJURE_CHECK_ERROR(fromFile.open(fileSystem, "out/damaged.cpak"), assets_error::PACK_CORRUPT);
+            CHECK_FALSE(fromFile.is_open());
+            pack_reader fromMemory = {};
+            CONJURE_CHECK_ERROR(fromMemory.open_bytes(std::move(bytes)), assets_error::PACK_CORRUPT);
+        }
+
+        // The undamaged file opens, and a file that ends inside a piece is refused.
+        CONJURE_REQUIRE_OK(fileSystem.write_file("out/good.cpak", good));
+        pack_reader whole = {};
+        CONJURE_REQUIRE_OK(whole.open(fileSystem, "out/good.cpak"));
+        const std::span<const std::byte> shortened = std::span<const std::byte>(good).first(good.size() - 1000);
+        CONJURE_REQUIRE_OK(fileSystem.write_file("out/short.cpak", shortened));
+        pack_reader truncated = {};
+        CONJURE_CHECK_ERROR(truncated.open(fileSystem, "out/short.cpak"), assets_error::PACK_CORRUPT);
+    }
+
+    TEST_CASE("pack_reader - find_by_name answers as a search of the entries in uuid order does") {
+        pack_writer writer = make_layout_writer();
+        // A name that two entries carry: one after its first holder in uuid order, one before it.
+        CONJURE_REQUIRE_OK(writer.add(make_test_blob(test_id(500), "late"), layout_name(7)));
+        CONJURE_REQUIRE_OK(writer.add(make_test_blob(test_id(0), "early"), layout_name(50)));
+        pack_stats stats = {};
+        pack_reader opened = {};
+        CONJURE_REQUIRE_OK(opened.open_bytes(writer.build(stats)));
+        // The lookup must not hang on where the reader object lies: a moved reader answers the same.
+        const pack_reader reader = std::move(opened);
+
+        for (u32 index = 1; index <= LAYOUT_ENTRIES; ++index) {
+            CAPTURE(index);
+            const std::string name = layout_name(index);
+            if (name.empty() || index == 50) {
+                continue;
+            }
+            const pack_toc_entry *entry = reader.find_by_name(name);
+            REQUIRE(entry != nullptr);
+            CHECK(entry->id == test_id(index));
+            CHECK(reader.find_by_name(name + "x") == nullptr);
+            CHECK(reader.find_by_name(name.substr(0, name.size() - 1)) == nullptr);
+        }
+        REQUIRE(reader.find_by_name(layout_name(7)) != nullptr);
+        CHECK(reader.find_by_name(layout_name(7))->id == test_id(7));     // not the later entry 500
+        REQUIRE(reader.find_by_name(layout_name(50)) != nullptr);
+        CHECK(reader.find_by_name(layout_name(50))->id == test_id(0));    // the first in uuid order
+        CHECK(reader.find_by_name("") == nullptr);                        // entries without a name have none
+        CHECK(reader.find_by_name("assets://nope.ta") == nullptr);
+        CHECK(pack_reader().find_by_name(layout_name(7)) == nullptr);     // a reader that is not open
     }
 
     TEST_CASE("pack_reader - an empty pack opens and finds nothing") {

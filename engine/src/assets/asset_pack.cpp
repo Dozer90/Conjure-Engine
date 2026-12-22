@@ -435,12 +435,16 @@ std::string_view pack_reader::name_of(const pack_toc_entry &entry) const noexcep
 }
 
 const pack_toc_entry *pack_reader::find_by_name(std::string_view assetPath) const noexcept {
-    for (const pack_toc_entry &entry : mToc) {
-        if (entry.nameLength != 0 && name_of(entry) == assetPath) {
-            return &entry;
-        }
+    const auto found = std::lower_bound(mNameOrder.begin(), mNameOrder.end(), assetPath, [this](
+      u32 index,
+      std::string_view name
+    ) {
+        return name_of(mToc[index]) < name;
+    });
+    if (found == mNameOrder.end() || name_of(mToc[*found]) != assetPath) {
+        return nullptr;
     }
-    return nullptr;
+    return &mToc[*found];
 }
 
 /*===========================================================================*/
@@ -473,6 +477,7 @@ core::result<void> pack_reader::parse_tables() {
     mToc.clear();
     mDependencies.clear();
     mStrings.clear();
+    mNameOrder.clear();
     mHeader = pack_header();
 
     if (mFileSize < pack_header::SIZE) {
@@ -526,19 +531,44 @@ core::result<void> pack_reader::parse_tables() {
         return corrupt("pack table offsets are inconsistent");
     }
 
-    // The content hash covers everything after the header, so the whole file is read once here;
-    // payload reads afterwards are positional.
-    std::vector<std::byte> body(static_cast<usize>(mFileSize - pack_header::SIZE));
-    core::result<void> bodyRead = read_range(pack_header::SIZE, body);
-    if (!bodyRead.has_value()) {
-        return bodyRead;
+    // The content hash covers everything after the header, so every byte is read once here. Only the tables
+    // stay: a pack in memory is hashed where it lies, and a pack file's payloads pass through the hash a
+    // chunk at a time, so opening a pack never holds its content a second time (code sweep F315). Payload
+    // reads afterwards are positional. The offsets were checked above, so the tables end inside the file.
+    const usize tableBytes = static_cast<usize>(mHeader.blobsOffset - pack_header::SIZE);
+    std::vector<std::byte> tableStorage = {};
+    std::span<const std::byte> tableSpan = {};
+    u64 actualHash = 0;
+    if (mFile == nullptr) {
+        const std::span<const std::byte> body = std::span<const std::byte>(mBuffer).subspan(pack_header::SIZE);
+        tableSpan = body.first(tableBytes);
+        actualHash = hash_bytes(body);
+    } else {
+        tableStorage.resize(tableBytes);
+        core::result<void> tablesRead = read_range(pack_header::SIZE, tableStorage);
+        if (!tablesRead.has_value()) {
+            return tablesRead;
+        }
+        tableSpan = tableStorage;
+        actualHash = hash_bytes(tableSpan);
+        const u64 payloadBytes = mFileSize - mHeader.blobsOffset;
+        std::vector<std::byte> chunk(static_cast<usize>(std::min<u64>(payloadBytes, HASH_CHUNK_SIZE)));
+        for (u64 offset = mHeader.blobsOffset; offset < mFileSize;) {
+            const usize count = static_cast<usize>(std::min<u64>(mFileSize - offset, chunk.size()));
+            const std::span<std::byte> piece(chunk.data(), count);
+            core::result<void> pieceRead = read_range(offset, piece);
+            if (!pieceRead.has_value()) {
+                return pieceRead;
+            }
+            actualHash = detail::fnv1a64_bytes(piece, actualHash);
+            offset += count;
+        }
     }
-    const u64 actualHash = hash_bytes(body);
     if (actualHash != mHeader.contentHash) {
         return corrupt(std::format("pack content hashes to {:#x}, expected {:#x}", actualHash, mHeader.contentHash));
     }
 
-    detail::byte_reader tables(body);
+    detail::byte_reader tables(tableSpan);
     mToc.reserve(mHeader.entryCount);
     for (u32 index = 0; index < mHeader.entryCount; ++index) {
         pack_toc_entry entry = {};
@@ -584,5 +614,19 @@ core::result<void> pack_reader::parse_tables() {
             return corrupt(std::format("entry {} has an invalid name range", entry.id));
         }
     }
+
+    // Lookup by name (code sweep F733): the entries that have a name, ordered by it. Entries that share a name
+    // keep their TOC order, so the first of them is the one a search of the TOC in uuid order would find.
+    // Indices, not views of mStrings: a reader can be moved.
+    mNameOrder.reserve(mToc.size());
+    for (u32 index = 0; index < mToc.size(); ++index) {
+        if (mToc[index].nameLength != 0) {
+            mNameOrder.push_back(index);
+        }
+    }
+    std::sort(mNameOrder.begin(), mNameOrder.end(), [this](u32 a, u32 b) {
+        const int order = name_of(mToc[a]).compare(name_of(mToc[b]));
+        return order != 0 ? order < 0 : a < b;
+    });
     return core::status::success();
 }
