@@ -6,7 +6,6 @@
 #include "conjure/core/log.h"
 #include "conjure/core/reflect/json_conversion.h"
 
-#include <bit>
 #include <cmath>
 #include <format>
 #include <string_view>
@@ -91,10 +90,10 @@ core::result<void> physics_settings::validate() const {
     if (tempAllocatorBytes < MIN_TEMP_ALLOCATOR_BYTES) {
         return setting_error("tempAllocatorBytes", "must be at least 1 MiB");
     }
-    // The rule comes from a pool that paged by maxJobs. Today's pool takes any size (jolt_job_system.h), and
-    // a value above Jolt's limit is lowered when the world is built, not rejected here.
-    if (maxJobs < MIN_JOBS || !std::has_single_bit(maxJobs)) {
-        return setting_error("maxJobs", "must be a power of two of at least 64");
+    // Any size from MIN_JOBS on: the job pool is blocks of slots (jolt_job_system.h). A value above Jolt's
+    // limit is lowered when the world is built, not rejected here.
+    if (maxJobs < MIN_JOBS) {
+        return setting_error("maxJobs", "must be at least 64");
     }
     if (maxBarriers == 0) {
         return setting_error("maxBarriers", "must be at least 1");

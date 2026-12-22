@@ -41,7 +41,7 @@ namespace conjure::physics {
         // and with a WARN (physics_stats::tempAllocatorOverflows); how much a step needs grows with
         // maxContactConstraints and with the bodies that are awake.
         usize tempAllocatorBytes = 32 * MIB;
-        // The Jolt jobs that can be alive at once: a power of two of at least 64. Jolt's own limit is 2048,
+        // The Jolt jobs that can be alive at once: any number from 64 on. Jolt's own limit is 2048,
         // and above it the world uses 2048, with a WARN. The world starts its pool larger than this when
         // collisionSteps and the worker count build more jobs in one update (about eight for each thread and
         // step). A step that still needs more doubles the pool, slower and with a WARN
@@ -74,8 +74,8 @@ namespace conjure::physics {
 
         /// <summary>
         /// Rejects maxBodies == 0 or above 1 &lt;&lt; 23, a maxBodyPairs or maxContactConstraints below 4
-        /// or above 1 &lt;&lt; 24, collisionSteps == 0, tempAllocatorBytes below 1 MiB, a maxJobs below 64
-        /// or not a power of two, maxBarriers == 0, maxContactEventsPerStep == 0, maxQueuedCommands == 0,
+        /// or above 1 &lt;&lt; 24, collisionSteps == 0, tempAllocatorBytes below 1 MiB, a maxJobs below 64,
+        /// maxBarriers == 0, maxContactEventsPerStep == 0, maxQueuedCommands == 0,
         /// maxCharacters == 0, numVelocitySteps == 0, numPositionSteps == 0, a negative
         /// timeBeforeSleepSeconds, pointVelocitySleepThreshold, speculativeContactDistance or
         /// penetrationSlop, a non-finite gravity or one longer than MAX_GRAVITY_MAGNITUDE, and whatever

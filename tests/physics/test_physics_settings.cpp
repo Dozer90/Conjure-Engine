@@ -108,12 +108,15 @@ TEST_SUITE("physics/physics_settings") {
         settings = {};
         settings.maxJobs = 63;
         check_rejected(settings, "maxJobs");
-        // At least 64 and a power of two: 100 is not one.
+        // Any number from 64 on. The job pool takes every size, so no power of two is asked for (F418).
+        settings = {};
+        settings.maxJobs = 64;
+        CONJURE_CHECK_OK(settings.validate());
         settings = {};
         settings.maxJobs = 100;
-        check_rejected(settings, "maxJobs");
+        CONJURE_CHECK_OK(settings.validate());
         settings = {};
-        settings.maxJobs = 128;
+        settings.maxJobs = 1500;
         CONJURE_CHECK_OK(settings.validate());
         settings = {};
         settings.maxBarriers = 0;

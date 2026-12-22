@@ -547,8 +547,8 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   simulates against the front face of a triangle (counter-clockwise seen from the side the body
   approaches). `on_asset_reloaded` marks every body using the asset for a rebuild.
 - **Settings.** `physics_settings::from_json` reads the snake_case keys of `project.json` `physics`;
-  invalid settings are logged and replaced by validated defaults at construction. `maxJobs` must be a
-  power of two of at least 64; the world lowers a `maxJobs` above 2,048 and a `collisionSteps` above 53, each
+  invalid settings are logged and replaced by validated defaults at construction. `maxJobs` must be
+  at least 64; the world lowers a `maxJobs` above 2,048 and a `collisionSteps` above 53, each
   with a WARN (see "Jobs and the settings"); `maxBodyPairs` and `maxContactConstraints` must be between 4 and 1 << 24 (Jolt's caches assert
   below four entries) and `maxCharacters` at least 1. Jolt's Development
   configuration gets `JPH_DEBUG_RENDERER` and `JPH_ENABLE_ASSERTS` PUBLIC on the Jolt target from
@@ -575,8 +575,8 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   filter, under which a child of a moved parent would never be re-posed.
 - Queries are refused during the push and the pull as well as during the step (see "Queries"); 3.8
   only names the step.
-- `physics_settings::validate` also rejects a non-power-of-two `maxJobs`, a `maxBodyPairs` or
-  `maxContactConstraints` outside 4 .. 1 << 24 and a zero `maxCharacters` (2.1 lists none of them).
+- `physics_settings::validate` also rejects a `maxBodyPairs` or `maxContactConstraints` outside
+  4 .. 1 << 24 and a zero `maxCharacters` (2.1 lists none of them).
 - The only `new` outside Jolt's factory is `jolt::make_jolt_ref` (`jolt_include.h`) for the
   `CharacterVirtual`, a Jolt ref-counted object without a factory; its `JPH_OVERRIDE_NEW_DELETE` keeps
   the allocation on the tracked allocator. `jolt_job_system::CreateJob` uses placement `new` to build a job

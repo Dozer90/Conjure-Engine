@@ -488,6 +488,29 @@ TEST_SUITE("physics/jolt_job_system") {
         CHECK(fixture.physics.stats().jobPoolGrowths == 0);
     }
 
+    TEST_CASE("regression - F418 a maxJobs that is no power of two builds a world with that pool [parallel]") {
+        core::jobs::job_system jobs = {};
+        CONJURE_REQUIRE_OK(jobs.start({.workerCount = 8}));
+        {
+            testing::log_capture logs = {};
+            physics::physics_settings settings = test_settings();
+            settings.maxJobs = 1500;
+            CONJURE_CHECK_OK(settings.validate());
+            // A world given settings that do not validate logs an ERR and uses the defaults instead.
+            physics_fixture fixture(jobs, settings);
+            CHECK(fixture.physics.settings().maxJobs == 1500);
+            CHECK(logs.count(core::log_level::ERR) == 0);
+
+            static_cast<void>(fixture.spawn_ground());
+            const ecs::entity box = fixture.spawn_box(math::vec3(0.0f, 2.0f, 0.0f));
+            fixture.run_steps(120);
+            CHECK(std::abs(fixture.position_of(box).y - 0.5f) < 0.02f);
+            CHECK(logs.count(core::log_level::WARN) == 0);
+            CHECK(fixture.physics.stats().jobPoolGrowths == 0);
+        }
+        jobs.stop();
+    }
+
     TEST_CASE("jolt_job_system - built_jobs counts one update's jobs, concurrency_for keeps them in the limit") {
         using bridge = physics::jolt_job_system;
         // One step: eleven single jobs, six kinds of up to C jobs and two kinds of up to max(1, C - 2). The
