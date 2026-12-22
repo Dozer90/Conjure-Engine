@@ -536,8 +536,11 @@ namespace conjure::physics {
         /// <summary>
         /// Takes the entity out of pendingCreate until what the build read changes (code sweep F061). Called
         /// by create_body, whose caller (the flush) then leaves the entity out of the list it carries over.
+        /// Queues the removal of the entity's interpolated_transform (#349): scene propagation draws an
+        /// entity that carries one from it alone, and without a body nothing writes it again. create_body
+        /// adds it back with the body.
         /// </summary>
-        void park(ecs::entity target, const shape_build_input &input);
+        void park(ecs::entity target, const shape_build_input &input, ecs::command_buffer &deferred);
 
         /// <summary>
         /// Puts a parked entity back in pendingCreate when its colliders or its motion type are no longer the
@@ -641,6 +644,14 @@ namespace conjure::physics {
         /// </summary>
         [[nodiscard]] bool sync_jolt_motion(body_record &row);
         void add_interpolated(ecs::entity target, ecs::command_buffer &deferred);
+
+        /// <summary>
+        /// Queues the removal of the entity's interpolated_transform, and nothing when it has none, so it may
+        /// be asked at every push. An entity that goes on waiting for a body or a character (an asset that is
+        /// not loaded, a limit) may not carry the component (#349), for the reason given at park():
+        /// create_body and create_character call this where they return without one, whatever motion type
+        /// was asked for, and add the component back with the body.
+        /// </summary>
         void remove_interpolated(ecs::entity target, ecs::command_buffer &deferred);
 
         /// <summary>

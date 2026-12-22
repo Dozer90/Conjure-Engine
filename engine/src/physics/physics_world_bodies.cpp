@@ -223,6 +223,10 @@ void physics_world::state::on_component_added(ecs::entity target, ecs::component
         return;
     }
     if (id == ids.rigidBody) {
+        // Given now and not with the body: the push that makes a kinematic body that follows its transform
+        // also writes that body's first poses, and a component queued by the same push would not be there
+        // for them. The push takes it away again from an entity it finds no body for (#349: park, and
+        // create_body and create_character where they return without one).
         const rigid_body *body = read<rigid_body>(target);
         if (body != nullptr && body->motionType != motion_type::STATIC) {
             add_interpolated(target, deferred);
@@ -268,7 +272,8 @@ void physics_world::state::on_component_removed(
     }
     if (id == ids.character && bodyRemains) {
         // The character goes; the remaining rigid_body / colliders become an ordinary body at the next
-        // push. interpolated_transform stays unless that body is static.
+        // push. interpolated_transform stays for that body unless it is static; create_body takes it away
+        // when the push makes no body.
         destroy_body(static_cast<u32>(row - records.data()), nullptr, true);
         mark_pending_create(target);
         const rigid_body *body = read<rigid_body>(target);
@@ -327,7 +332,7 @@ void physics_world::state::withdraw_pending(ecs::entity target) {
     }
 }
 
-void physics_world::state::park(ecs::entity target, const shape_build_input &input) {
+void physics_world::state::park(ecs::entity target, const shape_build_input &input, ecs::command_buffer &deferred) {
     parked_body record = {};
     record.colliderSignature = collider_signature(input);
     record.motion = input.motion;
@@ -339,6 +344,10 @@ void physics_world::state::park(ecs::entity target, const shape_build_input &inp
     }
     parked.insert_or_assign(target, record);
     rowOfEntity.insert_or_assign(target, PARKED_ROW);
+    // Queued without looking for the component, unlike remove_interpolated(): the add that gives it can still
+    // wait in this buffer (a body created and replaced in one push), and the flush lets a later removal
+    // cancel it. A removal of a component the entity does not carry does nothing.
+    deferred.remove_raw(target, ids.interpolatedTransform);
 }
 
 void physics_world::state::retry_parked(ecs::entity target, const shape_build_input &colliders, motion_type motion) {
@@ -390,7 +399,8 @@ void physics_world::state::remove_interpolated(ecs::entity target, ecs::command_
 void physics_world::state::queue_interpolated_removals(ecs::command_buffer &deferred) {
     // The entities physics gave the component (R47): live characters and non-static bodies, and every
     // pending entity with a rigid_body or character_controller (create_body would take it off a static
-    // one anyway). A live static body keeps one its owner added.
+    // one anyway). A parked entity lost it when it was parked (#349), and may not carry one either. A live
+    // static body keeps one its owner added.
     for (const body_record &row : records) {
         if (row.is_free() || !world->is_alive(row.entity)) {
             continue;
@@ -602,20 +612,23 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
             return false;
         }
         // A rigid_body waiting for its first collider: the collider's ADDED observer brings it back.
-        park(target, input);
+        park(target, input, deferred);
         return false;
     }
     if (built.pendingAsset) {
         // A collider references an asset that is not loaded yet: nothing was built or logged, the entity
         // stays in the list and the next flush looks again.
         ++stats.bodiesWithoutShape;
+        // Whatever motion type it asks for: a rigid_body that arrived DYNAMIC brought the component, and
+        // a switch to STATIC before the first push did not take it back.
+        remove_interpolated(target, deferred);
         return false;
     }
     if (built.shape == nullptr) {
         // No collider made a shape, and build_shape said why. Building again would end the same way and
         // log the same warnings every push (code sweep F061), so the entity is parked until its colliders,
         // its motion type or an asset they name change.
-        park(target, input);
+        park(target, input, deferred);
         return false;
     }
 
@@ -688,6 +701,7 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
               target
             );
         }
+        remove_interpolated(target, deferred);
         return false;
     }
 
@@ -725,7 +739,8 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
     }
     // A static body never carries interpolated_transform (3.3 step 6), also when the component was queued
     // while the entity was pending as a dynamic body (the default rigid_body, later switched to STATIC or
-    // removed so that the colliders make an implicit static body).
+    // removed so that the colliders make an implicit static body). A moving body gets it back here when the
+    // entity lost it while it had no body (#349).
     if (motion == motion_type::STATIC) {
         remove_interpolated(target, deferred);
     } else {
@@ -1286,7 +1301,7 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
                 if (built.pendingAsset) {
                     mark_pending_create(target);
                 } else {
-                    park(target, input);
+                    park(target, input, deferred);
                 }
                 continue;
             }

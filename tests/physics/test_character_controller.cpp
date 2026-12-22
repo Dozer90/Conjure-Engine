@@ -1,6 +1,7 @@
 #include "conjure/testing/approx.h"
 #include "conjure/testing/doctest.h"
 #include "conjure/testing/log_capture.h"
+#include "drawn_poses.h"
 #include "physics_test_fixture.h"
 
 #include "conjure/core/json/document.h"
@@ -743,6 +744,34 @@ TEST_SUITE("physics/character_controller") {
         CHECK(fixture.physics.stats().characters == 1);
         CHECK_FALSE(fixture.physics.has_body(second));
         CHECK(logs.contains(core::log_level::ERR, "BODY_LIMIT_REACHED"));
+    }
+
+    TEST_CASE("regression - #349 a character that waits for the character limit is drawn where it is moved to") {
+        // The character_controller brought interpolated_transform at once, and a character the limit keeps
+        // waiting has no body to write it: it was drawn where it stood when the component arrived.
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = test_settings();
+        settings.maxCharacters = 1;
+        physics_fixture fixture(jobs, settings);
+        drawn_poses drawn(fixture);
+        const ecs::entity first = fixture.spawn_character(math::vec3(0.0f, 0.0f, 0.0f));
+        const ecs::entity second = drawn.create_at(math::vec3(3.0f, 0.0f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::character_controller>(second));
+        testing::log_capture logs = {};
+        logs.allow_errors();
+        fixture.run_steps(2);
+        REQUIRE_FALSE(fixture.physics.has_body(second));
+        CHECK_FALSE(fixture.world.has<scene::interpolated_transform>(second));
+        drawn.move_to(second, math::vec3(6.0f, 0.0f, 0.0f));
+        CHECK(drawn.draw(second).x == doctest::Approx(6.0f));
+
+        // Room is made: the character starts where the entity is, and is drawn there.
+        CONJURE_REQUIRE_OK(fixture.world.remove<physics::character_controller>(first));
+        fixture.run_step();
+        REQUIRE(fixture.physics.has_body(second));
+        CHECK(fixture.world.has<scene::interpolated_transform>(second));
+        CHECK(drawn.draw(second).x == doctest::Approx(6.0f));
+        CONJURE_CHECK_OK(fixture.physics.validate());
     }
 
     TEST_CASE("regression - code sweep F421 a runtime scale change reaches the character's interpolated pose") {

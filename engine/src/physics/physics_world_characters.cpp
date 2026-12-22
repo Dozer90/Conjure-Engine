@@ -100,6 +100,9 @@ bool physics_world::state::create_character(
               target
             );
         }
+        // A character that waits has nothing to write the interpolated_transform its component brought, and
+        // would be drawn where it stood then (#349). It comes back with the character, below.
+        remove_interpolated(target, deferred);
         return false;
     }
     const u8 layer = resolve_layer(target, controller.layer);
@@ -125,6 +128,7 @@ bool physics_world::state::create_character(
               target
             );
         }
+        remove_interpolated(target, deferred);
         return false;
     }
     character->SetLinearVelocity(jolt::to_jolt(controller.velocity));

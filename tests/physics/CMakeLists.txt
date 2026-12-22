@@ -15,6 +15,7 @@ endif()
 conjure_add_test_module(physics
     SOURCES
         determinism_scenario.h
+        drawn_poses.h
         physics_test_fixture.h
         test_character_controller.cpp
         test_colliders.cpp

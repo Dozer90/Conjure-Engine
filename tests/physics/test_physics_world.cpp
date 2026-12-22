@@ -292,30 +292,42 @@ TEST_SUITE("physics/physics_world") {
         const ecs::entity ground = fixture.spawn_ground();
         const ecs::entity box = fixture.spawn_box(math::vec3(0.0f, 0.5f, 0.0f));
         const ecs::entity character = fixture.spawn_character(math::vec3(4.0f, 0.0f, 0.0f));
-        // A dynamic body without a collider stays pending, yet already carries the component.
+        // A rigid_body without a collider has no body, and so no component (#349).
         const ecs::entity shapeless = fixture.create_at(math::vec3(9.0f, 1.0f, 0.0f));
         CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(shapeless));
-        // Got the component as a pending dynamic body, then switched to STATIC while still pending.
+        // Got the component with its dynamic body, then switched to STATIC with no push before the detach.
         const ecs::entity switched = fixture.create_at(math::vec3(12.0f, 1.0f, 0.0f));
         CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(switched));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(switched));
         const ecs::entity wall = fixture.spawn_box(math::vec3(-5.0f, 1.0f, 0.0f), physics::motion_type::STATIC);
         fixture.run_step();
         // Added by the user to a static body: physics never added it, so it never removes it.
         CONJURE_REQUIRE_OK(fixture.world.add<scene::interpolated_transform>(wall));
         REQUIRE(fixture.world.has<scene::interpolated_transform>(box));
         REQUIRE(fixture.world.has<scene::interpolated_transform>(character));
-        REQUIRE(fixture.world.has<scene::interpolated_transform>(shapeless));
+        REQUIRE_FALSE(fixture.world.has<scene::interpolated_transform>(shapeless));
         REQUIRE(fixture.world.has<scene::interpolated_transform>(switched));
         REQUIRE_FALSE(fixture.world.has<scene::interpolated_transform>(ground));
         physics::rigid_body *switchedBody = fixture.world.get<physics::rigid_body>(switched);
         REQUIRE(switchedBody != nullptr);
         switchedBody->motionType = physics::motion_type::STATIC;
+        // Arrived since the last push: they carry the component and have no body yet, as every such entity does
+        // in the editor while editing.
+        const ecs::entity newcomer = fixture.create_at(math::vec3(15.0f, 1.0f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(newcomer));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(newcomer));
+        const ecs::entity walker = fixture.create_at(math::vec3(18.0f, 0.0f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::character_controller>(walker));
+        REQUIRE(fixture.world.has<scene::interpolated_transform>(newcomer));
+        REQUIRE(fixture.world.has<scene::interpolated_transform>(walker));
 
         fixture.physics.detach();
         CHECK_FALSE(fixture.world.has<scene::interpolated_transform>(box));
         CHECK_FALSE(fixture.world.has<scene::interpolated_transform>(character));
         CHECK_FALSE(fixture.world.has<scene::interpolated_transform>(shapeless));
         CHECK_FALSE(fixture.world.has<scene::interpolated_transform>(switched));
+        CHECK_FALSE(fixture.world.has<scene::interpolated_transform>(newcomer));
+        CHECK_FALSE(fixture.world.has<scene::interpolated_transform>(walker));
         CHECK_FALSE(fixture.world.has<scene::interpolated_transform>(ground));
         CHECK(fixture.world.has<scene::interpolated_transform>(wall));
         CONJURE_CHECK_OK(fixture.world.validate());

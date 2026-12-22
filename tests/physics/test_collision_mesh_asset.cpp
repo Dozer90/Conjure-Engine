@@ -1,6 +1,7 @@
 #include "conjure/testing/assert_capture.h"
 #include "conjure/testing/doctest.h"
 #include "conjure/testing/log_capture.h"
+#include "drawn_poses.h"
 #include "physics_test_fixture.h"
 
 #include "conjure/assets/asset_importer.h"
@@ -1326,6 +1327,74 @@ TEST_SUITE("physics/collision_mesh_asset") {
         fixture.run_steps(3);
         CHECK_FALSE(fixture.physics.has_body(prop));
         CHECK(fixture.physics.stats().bodiesWithoutShape == 1);
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
+    TEST_CASE("regression - #349 an entity that waits for a collider asset is drawn where it is moved to") {
+        // An entity whose collider names an asset that is not loaded stays in the list of pending bodies. It
+        // used to carry the interpolated_transform its rigid_body brought, filled where the entity was then, and
+        // what is drawn comes from that component alone: it was drawn there while it waited, and until the
+        // first pull of the body it got at last.
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        const loaded_mesh hull(box_mesh(math::vec3(0.5f)));
+        physics_fixture fixture(jobs, settings);
+        drawn_poses drawn(fixture);
+        const ecs::entity prop = drawn.create_at(math::vec3(0.0f, 2.0f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(prop));
+        physics::convex_collider convex = {};
+        convex.mesh = assets::asset_ref<physics::collision_mesh_asset>(core::uuid(3, 4));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::convex_collider>(prop, convex));
+        fixture.run_steps(2);
+        REQUIRE_FALSE(fixture.physics.has_body(prop));
+        REQUIRE(fixture.physics.stats().bodiesWithoutShape == 1);
+        CHECK_FALSE(fixture.world.has<scene::interpolated_transform>(prop));
+        drawn.move_to(prop, math::vec3(6.0f, 2.0f, 0.0f));
+        CHECK(drawn.draw(prop).x == doctest::Approx(6.0f));
+        fixture.run_steps(2);
+        CHECK(drawn.draw(prop).x == doctest::Approx(6.0f));
+
+        // The asset arrives. The body is made where the entity is and is drawn there from the push that
+        // makes it, before its first pull too: nothing interpolates from where the entity once was.
+        physics::convex_collider *waiting = fixture.world.get<physics::convex_collider>(prop);
+        REQUIRE(waiting != nullptr);
+        waiting->mesh = hull.ref();
+        fixture.physics.push_transforms(STEP);
+        REQUIRE(fixture.physics.has_body(prop));
+        const ecs::world &seen = fixture.world;
+        const scene::interpolated_transform *poses = seen.get<scene::interpolated_transform>(prop);
+        REQUIRE(poses != nullptr);
+        CHECK(poses->previous.position.x == doctest::Approx(6.0f));
+        CHECK(poses->current.position.x == doctest::Approx(6.0f));
+        CHECK(drawn.draw(prop, 0.0f).x == doctest::Approx(6.0f));
+        CHECK(drawn.draw(prop, 1.0f).x == doctest::Approx(6.0f));
+        fixture.physics.step(STEP);
+        fixture.physics.pull_transforms();
+        fixture.physics.collect_contact_events();
+        CHECK(drawn.draw(prop, 0.5f).x == doctest::Approx(6.0f));
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
+    TEST_CASE("regression - #349 an entity turned STATIC while it waits for an asset is drawn where it is") {
+        // The rigid_body arrived DYNAMIC and brought interpolated_transform, and the switch to STATIC came
+        // before the first push. The push that found no asset left the component there, as its owner's.
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        drawn_poses drawn(fixture);
+        const ecs::entity prop = drawn.create_at(math::vec3(0.0f, 2.0f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(prop));
+        physics::rigid_body *body = fixture.world.get<physics::rigid_body>(prop);
+        REQUIRE(body != nullptr);
+        body->motionType = physics::motion_type::STATIC;
+        physics::convex_collider convex = {};
+        convex.mesh = assets::asset_ref<physics::collision_mesh_asset>(core::uuid(3, 4));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::convex_collider>(prop, convex));
+        fixture.run_steps(2);
+        REQUIRE_FALSE(fixture.physics.has_body(prop));
+        CHECK_FALSE(fixture.world.has<scene::interpolated_transform>(prop));
+        drawn.move_to(prop, math::vec3(6.0f, 2.0f, 0.0f));
+        CHECK(drawn.draw(prop).x == doctest::Approx(6.0f));
         CONJURE_CHECK_OK(fixture.physics.validate());
     }
 

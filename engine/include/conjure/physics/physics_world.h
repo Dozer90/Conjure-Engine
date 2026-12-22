@@ -123,8 +123,10 @@ namespace conjure::physics {
             /// <summary>
             /// Clears the previous step's events (R6), creates pending bodies, applies rebuilds, pushes
             /// changed components and transforms into Jolt and applies the queued commands (3.4).
-            /// 'deferred' receives the interpolated_transform add/remove of bodies whose motion type
-            /// changed; nullptr uses an internal buffer flushed when the world is unlocked.
+            /// 'deferred' receives the interpolated_transform add/remove of bodies that are created, that go
+            /// or whose motion type changed; nullptr uses an internal buffer flushed when the world is
+            /// unlocked. An entity whose rigid_body finds no body here (no usable collider, an asset that is
+            /// not loaded, the body limit) loses its interpolated_transform, and gets it back with the body.
             /// It ends by waking the DYNAMIC bodies that rest on, or inside, a solid body it changed: one
             /// that was teleported, reshaped (a collider or the scale), made a trigger or solid again, put
             /// on another layer or removed, and a KINEMATIC body that starts to move. Without that they would

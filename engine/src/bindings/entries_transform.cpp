@@ -1,6 +1,10 @@
 #include "bindings/entry_support.h"
 
 #include "conjure/core/math/transform.h"
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    #include "conjure/physics/character_controller.h"
+    #include "conjure/physics/components.h"
+#endif
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
 
@@ -33,6 +37,20 @@ namespace {
         }
         *out = marshal::from_transform(*world);
         return 0;
+    }
+
+    /// <summary>
+    /// Whether physics is to drive the entity: it has a rigid_body or a character_controller. Never without
+    /// the physics module, whose components do not exist then.
+    /// </summary>
+    [[nodiscard]] bool has_physics_component(const ecs::world &world, ecs::entity entity) noexcept {
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+        return world.has<physics::rigid_body>(entity) || world.has<physics::character_controller>(entity);
+#else
+        static_cast<void>(world);
+        static_cast<void>(entity);
+        return false;
+#endif
     }
 
     [[nodiscard]] int32_t reparent(
@@ -200,11 +218,22 @@ int32_t conjure::bindings::entries::transform_get_interpolated(uint64_t entity, 
         return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "out");
     }
     int32_t status = 0;
-    const scene::interpolated_transform *interpolated =
-      component_for_read<scene::interpolated_transform>(ID, entity, "interpolated_transform", status);
-    if (interpolated == nullptr) {
+    const ecs::entity target = resolve_alive(ID, entity, status);
+    if (target.is_null()) {
         return status;
     }
-    *out = marshal::from_transform(interpolated->current);
-    return 0;
+    const ecs::world &world = *active_world();
+    const scene::interpolated_transform *interpolated = world.get<scene::interpolated_transform>(target);
+    if (interpolated != nullptr) {
+        *out = marshal::from_transform(interpolated->current);
+        return 0;
+    }
+    // An entity with a rigid_body or a character_controller carries the component only while it has a body
+    // that moves: not while its collider asset loads, before it has a collider, past a body limit, or while
+    // it is static. It is drawn at its world transform then, so a script that follows it reads that pose
+    // and not an error in every frame (#349).
+    if (has_physics_component(world, target)) {
+        return write_world(ID, entity, out);
+    }
+    return fail_entry(ID, bindings_error::COMPONENT_MISSING, "interpolated_transform");
 }

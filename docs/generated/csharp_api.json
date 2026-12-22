@@ -17876,7 +17876,7 @@
             " Interpolated { get; }"
           ],
           "doc": {
-            "summary": "The pose physics interpolated for this frame (InterpolatedTransform); throws\nConjureNativeException(ComponentMissing) for an entity physics does not drive."
+            "summary": "The pose physics interpolated for this frame (InterpolatedTransform). An entity with a RigidBodyData or a\nCharacterControllerData that physics does not move gives its World transform, which is where it is drawn:\none whose body is not made yet (its collider is still loading or missing) and one whose body is static.\nThrows ConjureNativeException(ComponentMissing) for an entity with neither component."
           }
         },
         {

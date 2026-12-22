@@ -11,6 +11,10 @@
 #include "conjure/bindings/native_api_entries.h"
 #include "conjure/core/math/math.h"
 #include "conjure/ecs/view.h"
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    #include "conjure/physics/character_controller.h"
+    #include "conjure/physics/components.h"
+#endif
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
 
@@ -301,6 +305,56 @@ TEST_SUITE("bindings/transform_bindings") {
         CHECK(value.position.y == 7.0f);
         CHECK(api.transform_get_interpolated(player.to_u64(), nullptr) == to_status(bindings_error::INVALID_ARGUMENT));
     }
+
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("regression - #349 transform interpolated of an entity without a body yet is its world transform") {
+        // An entity whose rigid_body or character_controller has no body carries no interpolated_transform: its
+        // collider asset is still loading, it has no collider yet, a limit was reached, or its body is static.
+        // The entry failed for it, so a script that reads Transform.Interpolated in every frame threw in every
+        // frame. It is drawn at its world transform, and that is what the entry returns.
+        bare_fixture fixture = {};
+        conjure_native_api &api = fixture.api();
+        const ecs::entity parent = fixture.create("parent");
+        const ecs::entity waiting = fixture.create("waiting");
+        const conjure_transform parentLocal = at(10.0f, 0.0f, 0.0f);
+        const conjure_transform waitingLocal = at(1.0f, 2.0f, 0.0f);
+        REQUIRE(api.transform_set_local(parent.to_u64(), &parentLocal) == 0);
+        REQUIRE(api.transform_set_local(waiting.to_u64(), &waitingLocal) == 0);
+        REQUIRE(api.transform_set_parent_ex(waiting.to_u64(), parent.to_u64(), 0, -1) == 0);   // the local stays
+        SUBCASE("a rigid_body") {
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(waiting));
+        }
+        SUBCASE("a STATIC rigid_body") {
+            // A static body never moves, so physics gives it no interpolated_transform at any time.
+            physics::rigid_body frozen = {};
+            frozen.motionType = physics::motion_type::STATIC;
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(waiting, frozen));
+        }
+        SUBCASE("a character_controller") {
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::character_controller>(waiting));
+        }
+        REQUIRE_FALSE(fixture.world.has<scene::interpolated_transform>(waiting));
+
+        conjure_transform value = {};
+        REQUIRE(api.transform_get_interpolated(waiting.to_u64(), &value) == 0);
+        CONJURE_CHECK_APPROX(value.position.x, 11.0f);
+        CONJURE_CHECK_APPROX(value.position.y, 2.0f);
+        conjure_transform world = {};
+        REQUIRE(api.transform_get_world(waiting.to_u64(), &world) == 0);
+        CHECK(std::memcmp(&value, &world, sizeof(value)) == 0);
+
+        // Once physics drives the entity, the pose is the component's.
+        scene::interpolated_transform interpolated = {};
+        interpolated.current.position = math::vec3(0.0f, 7.0f, 0.0f);
+        CONJURE_REQUIRE_OK(fixture.world.add<scene::interpolated_transform>(waiting, interpolated));
+        CHECK(api.transform_get_interpolated(waiting.to_u64(), &value) == 0);
+        CHECK(value.position.y == 7.0f);
+
+        // An entity physics has nothing to do with is the error it was.
+        CHECK(api.transform_get_interpolated(parent.to_u64(), &value) == to_status(bindings_error::COMPONENT_MISSING));
+        CHECK(last_error_message() == "transform_get_interpolated: interpolated_transform");
+    }
+#endif
 
     TEST_CASE("transform - a dead entity reports ENTITY_NOT_ALIVE and logs once per frame") {
         log_capture logs = {};

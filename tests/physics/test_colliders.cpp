@@ -1,11 +1,15 @@
 #include "conjure/testing/doctest.h"
 #include "conjure/testing/log_capture.h"
+#include "drawn_poses.h"
 #include "physics_test_fixture.h"
 
 #include "conjure/core/math/math_utils.h"
 #include "conjure/core/math/ray.h"
+#include "conjure/ecs/scheduler.h"
+#include "conjure/ecs/system_phase.h"
 #include "conjure/physics/components.h"
 #include "conjure/physics/queries.h"
+#include "conjure/physics/register.h"
 #include "conjure/scene/components.h"
 
 #include <array>
@@ -286,6 +290,166 @@ TEST_SUITE("physics/colliders") {
         CHECK(fixture.physics.stats().bodiesWithoutShape == 2);
     }
 
+    TEST_CASE("regression - #349 an entity that cannot have a body carries no interpolated_transform") {
+        // Scene propagation draws an entity that carries the component from it alone, and only a body's pull
+        // writes it. A parked entity kept the one its rigid_body brought, with the pose of that moment: it was
+        // drawn there wherever it was moved to.
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        const ecs::entity prop = fixture.create_at(math::vec3(0.0f, 2.0f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(prop));
+        bool meshOnly = false;
+        SUBCASE("a rigid_body without a collider") {}
+        SUBCASE("a collider that makes no shape") {
+            physics::mesh_collider mesh = {};
+            mesh.mesh = assets::asset_ref<physics::collision_mesh_asset>(core::uuid(1, 2));
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::mesh_collider>(prop, mesh));
+            meshOnly = true;
+        }
+        fixture.run_step();
+        REQUIRE_FALSE(fixture.physics.has_body(prop));
+        REQUIRE(fixture.physics.stats().bodiesWithoutShape == 1);
+        CHECK_FALSE(fixture.world.has<scene::interpolated_transform>(prop));
+
+        // Moved while it has no body, then given one: the component comes back with the pose of that moment.
+        scene::local_transform *local = fixture.world.get<scene::local_transform>(prop);
+        REQUIRE(local != nullptr);
+        local->position = math::vec3(6.0f, 2.0f, 0.0f);
+        fixture.run_step();
+        CHECK_FALSE(fixture.world.has<scene::interpolated_transform>(prop));
+        if (meshOnly) {
+            CONJURE_REQUIRE_OK(fixture.world.remove<physics::mesh_collider>(prop));
+        }
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(prop));
+        fixture.physics.push_transforms(STEP);
+        REQUIRE(fixture.physics.has_body(prop));
+        const ecs::world &seen = fixture.world;
+        const scene::interpolated_transform *drawn = seen.get<scene::interpolated_transform>(prop);
+        REQUIRE(drawn != nullptr);
+        CHECK(drawn->current.position.x == doctest::Approx(6.0f));
+        CHECK(drawn->previous.position.x == doctest::Approx(6.0f));
+        fixture.physics.step(STEP);
+        fixture.physics.pull_transforms();
+        fixture.physics.collect_contact_events();
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
+    TEST_CASE("regression - #349 an entity whose rigid_body has no body is drawn where it is moved to") {
+        // What is drawn is render_world_transform, and on an entity that carries interpolated_transform the
+        // scene fills it from that component alone. The rigid_body used to bring the component at once, filled
+        // with the pose of that moment, and only the pull of a body writes it again.
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        drawn_poses drawn(fixture);
+        testing::log_capture logs = {};
+        const ecs::entity prop = drawn.create_at(math::vec3(0.0f, 2.0f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(prop));
+        SUBCASE("a rigid_body without a collider") {}
+        SUBCASE("a collider that makes no shape for its motion type") {
+            physics::mesh_collider mesh = {};
+            mesh.mesh = assets::asset_ref<physics::collision_mesh_asset>(core::uuid(1, 2));
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::mesh_collider>(prop, mesh));
+        }
+        fixture.run_step();
+        REQUIRE_FALSE(fixture.physics.has_body(prop));
+        CHECK(drawn.draw(prop).x == doctest::Approx(0.0f));
+        drawn.move_to(prop, math::vec3(6.0f, 2.0f, 0.0f));
+        CHECK(drawn.draw(prop).x == doctest::Approx(6.0f));
+
+        // The steps that find no body for it change nothing about that.
+        fixture.run_steps(2);
+        REQUIRE_FALSE(fixture.physics.has_body(prop));
+        CHECK(drawn.draw(prop).x == doctest::Approx(6.0f));
+        drawn.move_to(prop, math::vec3(9.0f, 2.0f, 0.0f));
+        CHECK(drawn.draw(prop).x == doctest::Approx(9.0f));
+        CHECK_FALSE(fixture.world.has<scene::interpolated_transform>(prop));
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
+    TEST_CASE("colliders - a body that loses its collider while alive is drawn where it is moved to") {
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture fixture(jobs, settings);
+        drawn_poses drawn(fixture);
+        const ecs::entity prop = drawn.create_at(math::vec3(0.0f, 2.0f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(prop));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(prop));
+        fixture.run_steps(3);
+        REQUIRE(fixture.physics.has_body(prop));
+        REQUIRE(fixture.world.has<scene::interpolated_transform>(prop));
+
+        CONJURE_REQUIRE_OK(fixture.world.remove<physics::box_collider>(prop));
+        fixture.run_step();
+        REQUIRE_FALSE(fixture.physics.has_body(prop));
+        CHECK_FALSE(fixture.world.has<scene::interpolated_transform>(prop));
+        drawn.move_to(prop, math::vec3(6.0f, 2.0f, 0.0f));
+        CHECK(drawn.draw(prop).x == doctest::Approx(6.0f));
+
+        // The collider comes back: the body starts where the entity is, and so does what is drawn.
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(prop));
+        fixture.physics.push_transforms(STEP);
+        REQUIRE(fixture.physics.has_body(prop));
+        CHECK(drawn.draw(prop).x == doctest::Approx(6.0f));
+        fixture.physics.step(STEP);
+        fixture.physics.pull_transforms();
+        fixture.physics.collect_contact_events();
+        CHECK(drawn.draw(prop).x == doctest::Approx(6.0f));
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
+    TEST_CASE("colliders - the first step of a new body moves what is drawn") {
+        // The pull visits only entities that carry interpolated_transform: the component has to be there
+        // before a body's first pull, or the first step would not reach its transform or what is drawn (#349
+        // changed when an entity carries it).
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        drawn_poses drawn(fixture);
+        const ecs::entity box = drawn.create_at(math::vec3(0.0f, 10.0f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(box));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(box));
+        CHECK(drawn.draw(box).y == doctest::Approx(10.0f));
+
+        SUBCASE("push, step and pull called directly") {
+            fixture.physics.push_transforms(STEP);
+            REQUIRE(fixture.physics.has_body(box));
+            // Before the step: drawn where it was made, at any point of the frame.
+            CHECK(drawn.draw(box, 0.0f).y == doctest::Approx(10.0f));
+            CHECK(drawn.draw(box, 1.0f).y == doctest::Approx(10.0f));
+            fixture.physics.step(STEP);
+            fixture.physics.pull_transforms();
+            fixture.physics.collect_contact_events();
+        }
+        SUBCASE("the registered systems") {
+            ecs::scheduler_desc desc = {};
+            desc.parallelSystems = false;
+            ecs::scheduler scheduler(fixture.world, nullptr, desc);
+            CONJURE_REQUIRE_OK(physics::register_systems(scheduler, fixture.physics));
+            CONJURE_REQUIRE_OK(scheduler.finalise());
+            ecs::frame_info frame = {};
+            frame.deltaTime = STEP;
+            frame.fixedDeltaTime = STEP;
+            frame.inFixedStep = true;
+            scheduler.run_phase(ecs::system_phase::PHYSICS_STEP, frame);
+            scheduler.run_phase(ecs::system_phase::FIXED_END, frame);
+            REQUIRE(fixture.physics.has_body(box));
+        }
+        // Where Jolt has the body after its first step. The first pull wrote the transform, and both poses of
+        // the component: no frame shows the body anywhere else.
+        const f32 afterOne = fixture.position_of(box).y;
+        REQUIRE(afterOne < 10.0f - 0.5f * free_fall_drop(1));
+        CHECK(fixture.transform_position(box).y == doctest::Approx(afterOne));
+        CHECK(drawn.draw(box, 0.0f).y == doctest::Approx(afterOne));
+        CHECK(drawn.draw(box, 1.0f).y == doctest::Approx(afterOne));
+
+        // From the second step on it is drawn between the two poses.
+        fixture.run_step();
+        const f32 afterTwo = fixture.transform_position(box).y;
+        REQUIRE(afterTwo < afterOne);
+        CHECK(drawn.draw(box, 0.5f).y == doctest::Approx((afterOne + afterTwo) * 0.5f));
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
     TEST_CASE("regression - code sweep F061 an unbuildable body is forgotten with its entity or its components") {
         core::jobs::job_system jobs = {};
         physics_fixture fixture(jobs);
@@ -297,17 +461,25 @@ TEST_SUITE("physics/colliders") {
         testing::log_capture logs = {};
         fixture.run_steps(3);
         REQUIRE(fixture.physics.stats().bodiesWithoutShape == 1);
-        REQUIRE(fixture.world.has<scene::interpolated_transform>(prop));
+        REQUIRE_FALSE(fixture.world.has<scene::interpolated_transform>(prop));
 
         SUBCASE("the entity is destroyed") {
             CONJURE_REQUIRE_OK(fixture.world.destroy_entity(prop));
             fixture.run_step();
         }
         SUBCASE("its body components are removed") {
+            // The parked entity has no interpolated_transform to lose (#349). That half of the subject is shown
+            // on an entity that has one: a live body whose collider and rigid_body go the same way.
+            const ecs::entity live = fixture.spawn_box(math::vec3(6.0f, 2.0f, 0.0f));
+            fixture.run_step();
+            REQUIRE(fixture.physics.has_body(live));
+            REQUIRE(fixture.world.has<scene::interpolated_transform>(live));
             CONJURE_REQUIRE_OK(fixture.world.remove<physics::mesh_collider>(prop));
             CONJURE_REQUIRE_OK(fixture.world.remove<physics::rigid_body>(prop));
+            CONJURE_REQUIRE_OK(fixture.world.remove<physics::box_collider>(live));
+            CONJURE_REQUIRE_OK(fixture.world.remove<physics::rigid_body>(live));
             fixture.run_step();
-            CHECK_FALSE(fixture.world.has<scene::interpolated_transform>(prop));
+            CHECK_FALSE(fixture.world.has<scene::interpolated_transform>(live));
         }
         SUBCASE("a command for it is accepted and then dropped, as for any entity without a body yet") {
             CONJURE_CHECK_OK(fixture.physics.add_impulse(prop, math::vec3(0.0f, 1.0f, 0.0f)));

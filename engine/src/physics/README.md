@@ -77,9 +77,25 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   `character_controller` warns `CONFLICTING_BODY_COMPONENTS` and the character wins, also when the
   `character_controller` arrives after the body exists. `interpolated_transform` is added to dynamic and
   kinematic bodies and characters through the deferred command buffer (R47), seeded with the entity's
-  composed world pose so it never renders at the origin before the first pull; `create_body` removes it
-  from a body that turns out STATIC (one queued while the entity was pending as the default DYNAMIC
-  `rigid_body`), and `detach` removes every one physics added. Shapes are gathered from all colliders of
+  composed world pose so it never renders at the origin before the first pull. Past its first push an
+  entity carries it only while it has a body or a character (#349): scene propagation draws an entity
+  that carries the component from it alone and only a body's pull writes it, so an entity that had a
+  `rigid_body` and no body was drawn where it stood when the `rigid_body` arrived, wherever it was moved
+  to. `create_body` therefore takes the component away where the push makes no moving body: from a body
+  that turns out STATIC, from an entity that goes on waiting for an asset or for room under the body
+  limit, whatever motion type it asks for (`remove_interpolated` queues nothing once the component is
+  gone, so waiting costs the pushes nothing), and, through `park`, from one whose components make no
+  shape. `create_character` does the same for a character that waits for room under `maxCharacters` or
+  the body limit. Each adds the component back, seeded with the pose of that moment, when the entity gets
+  its body. The `rigid_body`
+  still brings the component at once, before the first push: a body that follows its transform
+  (`KINEMATIC_MOVES_WITH_TRANSFORM`) has its poses written by the push and not by the pull, and a
+  component that came with the commands of the push that makes the body would miss that body's first
+  move. Two things follow. An entity that is moved between the arrival of its `rigid_body` and its first
+  push is drawn at the earlier place until that push. And a body that follows its transform and got its
+  body late (after being parked or waiting) writes its first poses one push later, so its first move is
+  not interpolated. A `rigid_body` that is left when a character goes keeps the component for the body
+  the next push makes. `detach` removes every one physics added. Shapes are gathered from all colliders of
   the entity (offset, rotation, world scale), shared through `shape_cache` by value, and wrapped in a
   `StaticCompoundShape` when there is more than one. A convex or mesh collider whose asset is not loaded
   makes `build_shape` return `pendingAsset` before it builds or logs anything: a new body stays pending
