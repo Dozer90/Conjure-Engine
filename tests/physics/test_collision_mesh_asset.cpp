@@ -788,6 +788,87 @@ TEST_SUITE("physics/collision_mesh_asset") {
         CONJURE_CHECK_OK(fixture.physics.validate());
     }
 
+    TEST_CASE("regression - code sweep F061 a body that could not be built is tried again when its asset reloads") {
+        core::jobs::job_system jobs = {};
+        const loaded_mesh loaded(box_mesh(math::vec3(0.5f)));
+        physics_fixture fixture(jobs);
+        const ecs::entity prop = fixture.create_at(math::vec3(0.0f, 2.0f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(prop));
+        physics::mesh_collider mesh = {};
+        mesh.mesh = loaded.ref();
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::mesh_collider>(prop, mesh));
+        testing::log_capture logs = {};
+        fixture.run_steps(30);
+        CHECK(warnings_with(logs, "UNSUPPORTED_SHAPE_FOR_MOTION") == 1);
+        CHECK_FALSE(fixture.physics.has_body(prop));
+
+        // The asset its collider names reloaded: one more attempt, with the same end.
+        fixture.physics.on_asset_reloaded(loaded.id);
+        fixture.run_steps(30);
+        CHECK(warnings_with(logs, "UNSUPPORTED_SHAPE_FOR_MOTION") == 2);
+        // Another asset's reload is not its business.
+        fixture.physics.on_asset_reloaded(core::uuid(9, 9));
+        fixture.run_steps(5);
+        CHECK(warnings_with(logs, "UNSUPPORTED_SHAPE_FOR_MOTION") == 2);
+        CHECK(fixture.physics.stats().bodiesWithoutShape == 1);
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
+    TEST_CASE("regression - code sweep F061 a body that could not be built gets one when what stopped it changes") {
+        core::jobs::job_system jobs = {};
+        const loaded_mesh loaded(box_mesh(math::vec3(0.5f)));
+        physics::physics_settings settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture fixture(jobs, settings);
+        const ecs::entity prop = fixture.create_at(math::vec3(0.0f, 2.0f, 0.0f));
+        physics::mesh_collider mesh = {};
+        mesh.mesh = loaded.ref();
+        testing::log_capture logs = {};
+
+        SUBCASE("a dynamic body of a mesh alone is made static") {
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(prop));
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::mesh_collider>(prop, mesh));
+            fixture.run_steps(3);
+            REQUIRE_FALSE(fixture.physics.has_body(prop));
+            REQUIRE(fixture.physics.stats().bodiesWithoutShape == 1);
+            physics::rigid_body *body = fixture.world.get<physics::rigid_body>(prop);
+            REQUIRE(body != nullptr);
+            body->motionType = physics::motion_type::STATIC;
+        }
+        SUBCASE("a dynamic body of a mesh alone loses its rigid_body") {
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(prop));
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::mesh_collider>(prop, mesh));
+            fixture.run_steps(3);
+            REQUIRE_FALSE(fixture.physics.has_body(prop));
+            REQUIRE(fixture.physics.stats().bodiesWithoutShape == 1);
+            CONJURE_REQUIRE_OK(fixture.world.remove<physics::rigid_body>(prop));
+        }
+        SUBCASE("a convex collider is given its mesh") {
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(prop));
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::convex_collider>(prop));
+            fixture.run_steps(3);
+            REQUIRE_FALSE(fixture.physics.has_body(prop));
+            REQUIRE(fixture.physics.stats().bodiesWithoutShape == 1);
+            physics::convex_collider *convex = fixture.world.get<physics::convex_collider>(prop);
+            REQUIRE(convex != nullptr);
+            convex->mesh = loaded.ref();
+        }
+        SUBCASE("a rigid_body alone is given a collider") {
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(prop));
+            fixture.run_steps(3);
+            REQUIRE_FALSE(fixture.physics.has_body(prop));
+            REQUIRE(fixture.physics.stats().bodiesWithoutShape == 1);
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(prop));
+        }
+        fixture.run_step();
+        CHECK(fixture.physics.has_body(prop));
+        CHECK(fixture.physics.stats().bodiesWithoutShape == 0);
+        // The top face of the half-metre box each of them makes.
+        std::array<ecs::entity, 2> out = {};
+        CHECK(fixture.physics.overlap_sphere(math::vec3(0.0f, 2.5f, 0.0f), 0.1f, out) == 1);
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
     TEST_CASE("collision_mesh_asset - a collider on an unloaded asset keeps the body pending") {
         core::jobs::job_system jobs = {};
         physics_fixture fixture(jobs);

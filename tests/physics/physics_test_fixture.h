@@ -12,6 +12,7 @@
 #include "conjure/testing/doctest.h"
 
 #include "conjure/testing/allocation_scope.h"
+#include "conjure/testing/log_capture.h"
 #include "conjure/testing/test_environment.h"
 
 #include "conjure/core/jobs/job_system.h"
@@ -37,6 +38,8 @@
 #include <algorithm>
 #include <memory>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace physics_test {
@@ -105,6 +108,22 @@ namespace physics_test {
             body(jobs);
             jobs.stop();
         }
+    }
+
+    /// <summary>
+    /// How many of the captured WARN messages contain the text.
+    /// </summary>
+    [[nodiscard]] inline conjure::u32 warnings_with(
+      const conjure::testing::log_capture &logs,
+      std::string_view text
+    ) {
+        conjure::u32 count = 0;
+        for (const std::string &message : logs.messages(conjure::core::log_level::WARN)) {
+            if (message.find(text) != std::string::npos) {
+                ++count;
+            }
+        }
+        return count;
     }
 
     /// <summary>

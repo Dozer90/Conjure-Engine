@@ -237,6 +237,122 @@ TEST_SUITE("physics/colliders") {
         CHECK(fixture.physics.stats().bodiesWithoutShape == 1);
     }
 
+    TEST_CASE(
+      "regression - code sweep F061 an unbuildable mesh-only dynamic body warns once and is not rebuilt every step"
+    ) {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        const ecs::entity prop = fixture.create_at(math::vec3(0.0f, 2.0f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(prop));
+        physics::mesh_collider mesh = {};
+        mesh.mesh = assets::asset_ref<physics::collision_mesh_asset>(core::uuid(1, 2));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::mesh_collider>(prop, mesh));
+        testing::log_capture logs = {};
+        fixture.run_steps(60);
+        CHECK(warnings_with(logs, "UNSUPPORTED_SHAPE_FOR_MOTION") == 1);
+        CHECK_FALSE(fixture.physics.has_body(prop));
+        CHECK(fixture.physics.stats().bodiesWithoutShape == 1);
+        CONJURE_CHECK_OK(fixture.physics.validate());
+
+        // Components that are written with the values they had change nothing: no new attempt.
+        REQUIRE(fixture.world.get<physics::mesh_collider>(prop) != nullptr);
+        REQUIRE(fixture.world.get<physics::rigid_body>(prop) != nullptr);
+        fixture.run_steps(2);
+        CHECK(warnings_with(logs, "UNSUPPORTED_SHAPE_FOR_MOTION") == 1);
+
+        // A collider that can be built gives the entity its body at the next push.
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::sphere_collider>(prop));
+        fixture.run_step();
+        CHECK(fixture.physics.has_body(prop));
+        CHECK(fixture.physics.stats().bodiesWithoutShape == 0);
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
+    TEST_CASE("regression - code sweep F061 a body that cannot be built costs the push nothing") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        (void)fixture.spawn_box(math::vec3(0.0f, 5.0f, 0.0f));
+        const ecs::entity prop = fixture.create_at(math::vec3(4.0f, 2.0f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(prop));
+        physics::mesh_collider mesh = {};
+        mesh.mesh = assets::asset_ref<physics::collision_mesh_asset>(core::uuid(1, 2));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::mesh_collider>(prop, mesh));
+        const ecs::entity shapeless = fixture.create_at(math::vec3(8.0f, 2.0f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(shapeless));
+        // The capture holds every message, so a warning repeated by the push would allocate for it.
+        testing::log_capture logs = {};
+        fixture.run_steps(3);
+        CONJURE_CHECK_NO_ALLOCATIONS(fixture.physics.push_transforms(STEP));
+        CHECK(fixture.physics.stats().bodiesWithoutShape == 2);
+    }
+
+    TEST_CASE("regression - code sweep F061 an unbuildable body is forgotten with its entity or its components") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        const ecs::entity prop = fixture.create_at(math::vec3(0.0f, 2.0f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(prop));
+        physics::mesh_collider mesh = {};
+        mesh.mesh = assets::asset_ref<physics::collision_mesh_asset>(core::uuid(1, 2));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::mesh_collider>(prop, mesh));
+        testing::log_capture logs = {};
+        fixture.run_steps(3);
+        REQUIRE(fixture.physics.stats().bodiesWithoutShape == 1);
+        REQUIRE(fixture.world.has<scene::interpolated_transform>(prop));
+
+        SUBCASE("the entity is destroyed") {
+            CONJURE_REQUIRE_OK(fixture.world.destroy_entity(prop));
+            fixture.run_step();
+        }
+        SUBCASE("its body components are removed") {
+            CONJURE_REQUIRE_OK(fixture.world.remove<physics::mesh_collider>(prop));
+            CONJURE_REQUIRE_OK(fixture.world.remove<physics::rigid_body>(prop));
+            fixture.run_step();
+            CHECK_FALSE(fixture.world.has<scene::interpolated_transform>(prop));
+        }
+        SUBCASE("a command for it is accepted and then dropped, as for any entity without a body yet") {
+            CONJURE_CHECK_OK(fixture.physics.add_impulse(prop, math::vec3(0.0f, 1.0f, 0.0f)));
+            fixture.run_steps(2);
+            CHECK(fixture.physics.stats().droppedCommands == 1);
+            CONJURE_REQUIRE_OK(fixture.world.destroy_entity(prop));
+            fixture.run_step();
+        }
+        CHECK(fixture.physics.stats().bodiesWithoutShape == 0);
+        CHECK(fixture.physics.body_count() == 0);
+        CHECK(warnings_with(logs, "UNSUPPORTED_SHAPE_FOR_MOTION") == 1);
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
+    TEST_CASE(
+      "regression - code sweep F061 a live body whose colliders can no longer be built is not rebuilt every step"
+    ) {
+        // The body falls, so the pull writes its transform every step and the push looks at it every step.
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        const ecs::entity prop = fixture.create_at(math::vec3(0.0f, 500.0f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(prop));
+        physics::mesh_collider mesh = {};
+        mesh.mesh = assets::asset_ref<physics::collision_mesh_asset>(core::uuid(1, 2));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::mesh_collider>(prop, mesh));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::sphere_collider>(prop));
+        testing::log_capture logs = {};
+        fixture.run_step();
+        REQUIRE(fixture.physics.has_body(prop));
+        // The sphere goes: the mesh that is left cannot be built, and the body keeps the shape it has.
+        CONJURE_REQUIRE_OK(fixture.world.remove<physics::sphere_collider>(prop));
+        fixture.run_steps(2);
+        REQUIRE(fixture.physics.has_body(prop));
+        logs.clear();
+
+        scene::local_transform *local = fixture.world.get<scene::local_transform>(prop);
+        REQUIRE(local != nullptr);
+        local->scale = math::vec3(2.0f);
+        fixture.run_steps(30);
+        // One attempt for the new scale.
+        CHECK(warnings_with(logs, "UNSUPPORTED_SHAPE_FOR_MOTION") == 1);
+        CHECK(fixture.physics.has_body(prop));
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
     TEST_CASE("colliders - removing a collider rebuilds the shape") {
         core::jobs::job_system jobs = {};
         physics::physics_settings settings = test_settings();

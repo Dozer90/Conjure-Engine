@@ -242,6 +242,10 @@ void physics_world::state::on_component_removed(
         if (!bodyRemains && is_pending(target)) {
             withdraw_pending(target);
             remove_interpolated(target, deferred);
+        } else if (bodyRemains && parked.contains(target)) {
+            // What is left may make a body (a rigid_body that goes leaves a mesh_collider static): the next
+            // flush tries again.
+            mark_pending_create(target);
         }
         return;
     }
@@ -280,6 +284,11 @@ void physics_world::state::mark_pending_create(ecs::entity target) {
         if (found->second == WITHDRAWN_ROW) {
             // The pendingCreate entry is still there: it becomes live again.
             found->second = PENDING_ROW;
+        } else if (found->second == PARKED_ROW) {
+            // A parked entity has no pendingCreate entry.
+            found->second = PENDING_ROW;
+            parked.erase(target);
+            pendingCreate.push_back(target);
         }
         return;
     }
@@ -289,9 +298,42 @@ void physics_world::state::mark_pending_create(ecs::entity target) {
 
 void physics_world::state::withdraw_pending(ecs::entity target) {
     const auto found = rowOfEntity.find(target);
-    if (found != rowOfEntity.end() && found->second == PENDING_ROW) {
-        found->second = WITHDRAWN_ROW;
+    if (found == rowOfEntity.end()) {
+        return;
     }
+    if (found->second == PENDING_ROW) {
+        found->second = WITHDRAWN_ROW;
+    } else if (found->second == PARKED_ROW) {
+        // No pendingCreate entry for a flush to drop: the entity is forgotten here.
+        rowOfEntity.erase(found);
+        parked.erase(target);
+    }
+}
+
+void physics_world::state::park(ecs::entity target, const shape_build_input &input) {
+    parked_body record = {};
+    record.colliderSignature = collider_signature(input);
+    record.motion = input.motion;
+    if (input.convex != nullptr) {
+        record.convexAsset = input.convex->mesh.id();
+    }
+    if (input.mesh != nullptr) {
+        record.meshAsset = input.mesh->mesh.id();
+    }
+    parked.insert_or_assign(target, record);
+    rowOfEntity.insert_or_assign(target, PARKED_ROW);
+}
+
+void physics_world::state::retry_parked(ecs::entity target, const shape_build_input &colliders, motion_type motion) {
+    const auto found = parked.find(target);
+    if (found == parked.end()) {
+        return;
+    }
+    if (found->second.motion == motion && found->second.colliderSignature == collider_signature(colliders)) {
+        // The chunk was stamped for another row, or the same values were written again.
+        return;
+    }
+    mark_pending_create(target);
 }
 
 void physics_world::state::mark_rebuild(ecs::entity target, record_dirty_flags flags) {
@@ -348,6 +390,11 @@ void physics_world::state::queue_interpolated_removals(ecs::command_buffer &defe
             remove_interpolated(target, deferred);
         }
     }
+    for (const auto &entry : parked) {
+        if (world->is_alive(entry.first) && world->has_raw(entry.first, ids.rigidBody)) {
+            remove_interpolated(entry.first, deferred);
+        }
+    }
 }
 
 
@@ -381,8 +428,11 @@ void physics_world::state::flush_pending_creates(ecs::command_buffer &deferred) 
         if (create_body(target, deferred)) {
             continue;
         }
-        // Still pending: either waiting for colliders / assets or refused by the body limit.
-        if (is_pending(target)) {
+        // Still in the list: waiting for an asset or refused by a limit. create_body parked the entity whose
+        // components cannot make a body (it is tried again when they change) and dropped the one that no
+        // longer asks for one.
+        const auto left = rowOfEntity.find(target);
+        if (left != rowOfEntity.end() && left->second == PENDING_ROW) {
             pendingScratch.push_back(target);
         }
     }
@@ -531,13 +581,21 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
             rowOfEntity.erase(target);
             return false;
         }
+        // A rigid_body waiting for its first collider: the collider's ADDED observer brings it back.
+        park(target, input);
+        return false;
+    }
+    if (built.pendingAsset) {
+        // A collider references an asset that is not loaded yet: nothing was built or logged, the entity
+        // stays in the list and the next flush looks again.
         ++stats.bodiesWithoutShape;
         return false;
     }
     if (built.shape == nullptr) {
-        // Every collider failed, or one references an asset that is not loaded yet (pendingAsset): the
-        // entity stays pending and the next flush tries again.
-        ++stats.bodiesWithoutShape;
+        // No collider made a shape, and build_shape said why. Building again would end the same way and
+        // log the same warnings every push (code sweep F061), so the entity is parked until its colliders,
+        // its motion type or an asset they name change.
+        park(target, input);
         return false;
     }
 
@@ -718,6 +776,7 @@ void physics_world::state::destroy_all_bodies() {
     }
     records.clear();
     rowOfEntity.clear();
+    parked.clear();
     liveRowByEntityIndex.clear();
     pendingCreate.clear();
     pendingRebuild.clear();
@@ -925,6 +984,11 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
             // Whatever the build made of them, these colliders have been read: a build that failed keeps the
             // body's shape and is not tried again until a collider changes.
             row->colliderSignature = collider_signature(input);
+            if (built.shape == nullptr && !built.pendingAsset) {
+                // The same for the scale (code sweep F061): the push compares it every time it looks at the
+                // row, and a build that fails at this scale would be run and logged again each time.
+                row->lastScale = pose.scale;
+            }
             if (!built.hasCollider) {
                 const u32 index = static_cast<u32>(row - records.data());
                 destroy_body(index, &deferred, true);

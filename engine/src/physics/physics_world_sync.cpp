@@ -215,8 +215,13 @@ void physics_world::state::push_collider_changes(u64 since) {
             const bool surfaceEdited = chunk.column_version(ids.material) > since;
             // A body with a rigid_body and a character follow their transform in push_changed_components.
             const bool followsHere = !chunk.has(ids.rigidBody) && !chunk.has(ids.character);
-            if (!shapeEdited && !surfaceEdited && !followsHere) {
-                // Only local_transform was stamped, which the pull does to every awake body's chunk.
+            // A parked entity has no row: it is tried again when its colliders or its motion type are no
+            // longer the ones it was parked with (code sweep F061).
+            const bool retriesHere = !parked.empty()
+              && (shapeEdited || chunk.column_version(ids.rigidBody) > since);
+            if (!shapeEdited && !surfaceEdited && !followsHere && !retriesHere) {
+                // Only local_transform or rigid_body was stamped, which the pull does to every awake body's
+                // chunk.
                 return;
             }
             const std::span<const ecs::entity> entities = chunk.entities();
@@ -226,24 +231,33 @@ void physics_world::state::push_collider_changes(u64 since) {
             const std::span<const convex_collider> convexes = chunk.get_optional<const convex_collider>();
             const std::span<const mesh_collider> meshes = chunk.get_optional<const mesh_collider>();
             const std::span<const physics_material> materials = chunk.get_optional<const physics_material>();
+            const std::span<const rigid_body> bodies = chunk.get_optional<const rigid_body>();
+            const auto collidersOf = [&](u32 index) {
+                shape_build_input colliders = {};
+                colliders.box = boxes.empty() ? nullptr : &boxes[index];
+                colliders.sphere = spheres.empty() ? nullptr : &spheres[index];
+                colliders.capsule = capsules.empty() ? nullptr : &capsules[index];
+                colliders.convex = convexes.empty() ? nullptr : &convexes[index];
+                colliders.mesh = meshes.empty() ? nullptr : &meshes[index];
+                return colliders;
+            };
             const u32 count = chunk.count();
             for (u32 index = 0; index < count; ++index) {
                 body_record *row = find_row(entities[index]);
-                if (row == nullptr || row->kind != record_kind::BODY) {
-                    // Pending entities are built from their components when they are created; a character
-                    // takes nothing from colliders or a physics_material.
+                if (row == nullptr) {
+                    // An entity waiting in pendingCreate is built from its components by the flush.
+                    if (retriesHere) {
+                        const motion_type motion = bodies.empty() ? motion_type::STATIC : bodies[index].motionType;
+                        retry_parked(entities[index], collidersOf(index), motion);
+                    }
                     continue;
                 }
-                if (shapeEdited) {
-                    shape_build_input colliders = {};
-                    colliders.box = boxes.empty() ? nullptr : &boxes[index];
-                    colliders.sphere = spheres.empty() ? nullptr : &spheres[index];
-                    colliders.capsule = capsules.empty() ? nullptr : &capsules[index];
-                    colliders.convex = convexes.empty() ? nullptr : &convexes[index];
-                    colliders.mesh = meshes.empty() ? nullptr : &meshes[index];
-                    if (collider_signature(colliders) != row->colliderSignature) {
-                        mark_rebuild(row->entity, record_dirty_flags::SHAPE);
-                    }
+                if (row->kind != record_kind::BODY) {
+                    // A character takes nothing from colliders or a physics_material.
+                    continue;
+                }
+                if (shapeEdited && collider_signature(collidersOf(index)) != row->colliderSignature) {
+                    mark_rebuild(row->entity, record_dirty_flags::SHAPE);
                 }
                 if (surfaceEdited) {
                     const physics_material surface = materials.empty() ? physics_material() : materials[index];

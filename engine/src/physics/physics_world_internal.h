@@ -232,10 +232,20 @@ namespace conjure::physics {
         static constexpr u32 WITHDRAWN_ROW = 0xFFFFFFFEu;
 
         /// <summary>
-        /// True for the two markers above (an entry that has no row).
+        /// Marker in rowOfEntity for an entity whose components ask for a body that cannot be built from them
+        /// as they are (code sweep F061): a rigid_body without a collider, or colliders none of which makes a
+        /// shape (a mesh_collider on a DYNAMIC body, a convex or mesh collider without an asset, a shape Jolt
+        /// refused). It is not in pendingCreate, so a push does nothing for it; 'parked' holds what it failed
+        /// with, and what changes that puts it back in the list (mark_pending_create). An entity that waits
+        /// for an asset to load or for room under a limit stays PENDING_ROW and is tried every push.
+        /// </summary>
+        static constexpr u32 PARKED_ROW = 0xFFFFFFFDu;
+
+        /// <summary>
+        /// True for the three markers above (an entry that has no row).
         /// </summary>
         [[nodiscard]] static constexpr bool is_marker(u32 rowIndex) noexcept {
-            return rowIndex >= WITHDRAWN_ROW;
+            return rowIndex >= PARKED_ROW;
         }
 
         /// <summary>
@@ -298,7 +308,7 @@ namespace conjure::physics {
         // makes the five disjoint and visits a chunk once however many colliders its entities carry.
         std::array<std::optional<ecs::query>, COLLIDER_KIND_COUNT> colliderChangeQueries = {};
 
-        // Records. rowOfEntity holds every entity the world knows (live rows and the two pending markers);
+        // Records. rowOfEntity holds every entity the world knows (live rows and the three markers);
         // liveRowByEntityIndex is the pull's fast path to the same live rows: indexed by entity index,
         // generation-checked against the row's entity, grown in ROW_BLOCK entity-index steps by claim_row
         // (see the file comment) and cleared, never shrunk, by destroy_all_bodies.
@@ -307,6 +317,9 @@ namespace conjure::physics {
         std::vector<u32> liveRowByEntityIndex = {};
         std::vector<ecs::entity> pendingCreate = {};
         std::vector<ecs::entity> pendingScratch = {};
+        // The PARKED_ROW entities and what each failed with. Nothing walks it in a push: an entry leaves when
+        // its entity's components, a collider or motion type edit or an asset reload change what it holds.
+        core::flat_hash_map<ecs::entity, parked_body> parked = {};
         std::vector<ecs::entity> pendingRebuild = {};   // rows with dirty != NONE (the row is the truth)
         u32 liveRows = 0;                                // rows holding a body or character
         std::vector<body_command> commands = {};
@@ -383,6 +396,11 @@ namespace conjure::physics {
 
         [[nodiscard]] const body_record *find_row(ecs::entity target) const noexcept;
         [[nodiscard]] body_record *find_row(ecs::entity target) noexcept;
+
+        /// <summary>
+        /// True when the entity has no body yet although its components ask for one: it waits in
+        /// pendingCreate or is parked.
+        /// </summary>
         [[nodiscard]] bool is_pending(ecs::entity target) const noexcept;
         [[nodiscard]] body_record *row_of_body(u32 bodyIdValue) noexcept;
         [[nodiscard]] const body_record *row_of_body(u32 bodyIdValue) const noexcept;
@@ -424,8 +442,30 @@ namespace conjure::physics {
         void on_component_added(ecs::entity target, ecs::component_id id, ecs::command_buffer &deferred);
         void on_component_removed(ecs::entity target, ecs::component_id id, ecs::command_buffer &deferred);
         void on_entity_destroyed(ecs::entity target, ecs::command_buffer &deferred);
+
+        /// <summary>
+        /// Puts the entity in pendingCreate: the next flush builds its body from its components. An entity
+        /// that was withdrawn or parked is taken back; one that already waits or has a row is left as it is.
+        /// </summary>
         void mark_pending_create(ecs::entity target);
+
+        /// <summary>
+        /// The entity's components no longer ask for a body: a waiting entry is dropped by the next flush, a
+        /// parked one at once.
+        /// </summary>
         void withdraw_pending(ecs::entity target);
+
+        /// <summary>
+        /// Takes the entity out of pendingCreate until what the build read changes (code sweep F061). Called
+        /// by create_body, whose caller (the flush) then leaves the entity out of the list it carries over.
+        /// </summary>
+        void park(ecs::entity target, const shape_build_input &input);
+
+        /// <summary>
+        /// Puts a parked entity back in pendingCreate when its colliders or its motion type are no longer the
+        /// ones it was parked with. Does nothing for an entity that is not parked.
+        /// </summary>
+        void retry_parked(ecs::entity target, const shape_build_input &colliders, motion_type motion);
         void mark_rebuild(ecs::entity target, record_dirty_flags flags);
         void flush_pending_creates(ecs::command_buffer &deferred);
         void apply_rebuilds(ecs::command_buffer &deferred);

@@ -63,7 +63,7 @@ namespace conjure::physics {
         record_dirty_flags dirty = record_dirty_flags::NONE;
         rigid_body mirror = {};                      // last pushed / pulled component value (field diffing)
         math::transform lastPulled = {};             // world pose written by the last pull (teleport detection)
-        math::vec3 lastScale = math::vec3(1.0f);     // world scale the shape was built with
+        math::vec3 lastScale = math::vec3(1.0f);     // world scale the last shape build read
         u64 shapeKey = 0;                            // shape_cache key of the leaf (0 = per-entity compound)
         // BODY rows (code sweep F058): what the push compares when a collider or physics_material column of
         // the row's chunk was stamped. colliderSignature is collider_signature() of the colliders the last
@@ -91,5 +91,18 @@ namespace conjure::physics {
         [[nodiscard]] bool is_free() const noexcept {
             return bodyId.IsInvalid();
         }
+    };
+
+    /// <summary>
+    /// What an entity without a body was parked with (code sweep F061): its components ask for a body that
+    /// cannot be built from them as they are, so nothing is tried again until one of these changes. The
+    /// colliders by their signature, the motion type (a mesh_collider is refused on a DYNAMIC body) and the
+    /// assets its convex and mesh colliders name, which a reload may have changed.
+    /// </summary>
+    struct parked_body {
+        u64 colliderSignature = 0;
+        motion_type motion = motion_type::STATIC;
+        core::uuid convexAsset = {};
+        core::uuid meshAsset = {};
     };
 }

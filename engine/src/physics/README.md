@@ -72,7 +72,7 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   `dirty` flags are the truth; `body_count()` is a counter kept by `claim_row` / `destroy_body`.
   Colliders without a `rigid_body` make an implicit static body whose rebuilds compare against a
   STATIC description (adding a collider to a resting floor is a `SetShape`, not a new body);
-  `rigid_body` without colliders stays pending (`stats().bodiesWithoutShape`); `rigid_body` +
+  `rigid_body` without colliders has no body (`stats().bodiesWithoutShape`); `rigid_body` +
   `character_controller` warns `CONFLICTING_BODY_COMPONENTS` and the character wins, also when the
   `character_controller` arrives after the body exists. `interpolated_transform` is added to dynamic and
   kinematic bodies and characters through the deferred command buffer (R47), seeded with the entity's
@@ -83,6 +83,23 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   `StaticCompoundShape` when there is more than one. A convex or mesh collider whose asset is not loaded
   makes `build_shape` return `pendingAsset` before it builds or logs anything: a new body stays pending
   and an existing one keeps its shape while its SHAPE rebuild is re-queued every push.
+- **Parked entities (code sweep F061).** An entity without a body is in one of two states. It waits in
+  `pendingCreate` (`PENDING_ROW`) when the next push may be able to build it: it is new, it waits for an
+  asset to load, or a limit refused it; the flush tries it every push. It is parked (`PARKED_ROW`, with a
+  `parked_body` in `state::parked` and no entry in `pendingCreate`) when its components cannot make a body
+  as they are: a `rigid_body` without a collider, or colliders none of which makes a shape (a `mesh_collider`
+  on a DYNAMIC body, a convex or mesh collider without an asset, a shape Jolt refused). `build_shape` has
+  logged why, once, and a push does nothing for a parked entity: the same build would fail the same way and
+  log the same warnings every fixed step. What it failed with is what brings it back
+  (`mark_pending_create`): a body component added or removed (the observers), a collider field or the
+  motion type written with a new value (`push_collider_changes` compares a stamped chunk's parked rows
+  with their `parked_body`: the collider signature of F058 and the motion type), or the reload of an asset
+  its colliders name (`on_asset_reloaded`). These are the events that rebuild the shape of a live body.
+  Scale is not among them: it never decides whether a shape can be built. `stats().bodiesWithoutShape`
+  counts the waiting and the parked entities, `validate()` checks that every parked marker has its record,
+  and a command for a parked entity is accepted and dropped like one for a waiting entity. A live body is
+  never parked: a rebuild that fails keeps the shape the body has, and records the colliders and the scale
+  it read so that it is not run again until one of them changes.
 - **Change detection.** `push_transforms` visits the chunks whose `rigid_body`, `character_controller` or
   `local_transform` column was stamped since the previous push (persistent `ecs::query` objects with a
   `changed` filter), diffs each row against the mirror kept in its record (velocities, motion type,

@@ -169,7 +169,7 @@ body_record *physics_world::state::find_row(ecs::entity target) noexcept {
 
 bool physics_world::state::is_pending(ecs::entity target) const noexcept {
     const auto found = rowOfEntity.find(target);
-    return found != rowOfEntity.end() && found->second == PENDING_ROW;
+    return found != rowOfEntity.end() && (found->second == PENDING_ROW || found->second == PARKED_ROW);
 }
 
 body_record *physics_world::state::row_of_body(u32 bodyIdValue) noexcept {
@@ -390,6 +390,8 @@ core::result<void> physics_world::attach(ecs::world &target) {
         }
         colliderDesc.changed.set(ids.material);
         colliderDesc.changed.set(ids.localTransform);
+        // For the parked entities alone: a new motion type may let their colliders make a body (F061).
+        colliderDesc.changed.set(ids.rigidBody);
         mState->colliderChangeQueries[kind].emplace(target, colliderDesc);
     }
     mState->install_observers();
@@ -638,6 +640,18 @@ void physics_world::on_asset_reloaded(assets::asset_id id) {
             mState->mark_rebuild(row.entity, record_dirty_flags::SHAPE);
         }
     }
+    // A parked entity whose colliders name the asset gets one more attempt (code sweep F061).
+    // mark_pending_create takes entries out of 'parked', so the entities are gathered first.
+    mState->pendingScratch.clear();
+    for (const auto &entry : mState->parked) {
+        if (entry.second.convexAsset == id || entry.second.meshAsset == id) {
+            mState->pendingScratch.push_back(entry.first);
+        }
+    }
+    for (const ecs::entity target : mState->pendingScratch) {
+        mState->mark_pending_create(target);
+    }
+    mState->pendingScratch.clear();
 }
 
 void physics_world::collect_shapes() {
@@ -654,6 +668,8 @@ const physics_layer_table &physics_world::layers() const noexcept {
 
 physics_stats physics_world::stats() const noexcept {
     physics_stats snapshot = mState->stats;
+    // The flush counts the entities it tried and left waiting; the parked ones are not in its list.
+    snapshot.bodiesWithoutShape += static_cast<u32>(mState->parked.size());
     snapshot.bodies = body_count();
     snapshot.activeBodies = active_body_count();
     snapshot.characters = mState->characterCount;
@@ -771,7 +787,17 @@ core::result<void> physics_world::validate() const {
             }
         }
     }
+    u32 parkedMarkers = 0;
     for (const auto &entry : s.rowOfEntity) {
+        if (entry.second == state::PARKED_ROW) {
+            ++parkedMarkers;
+            if (!s.parked.contains(entry.first)) {
+                return core::error(
+                  core::error_code::INVALID_STATE,
+                  std::format("entity {} is marked as parked without a record of why", entry.first)
+                );
+            }
+        }
         if (state::is_marker(entry.second)) {
             continue;
         }
@@ -781,6 +807,12 @@ core::result<void> physics_world::validate() const {
               std::format("entity {} maps to a free row", entry.first)
             );
         }
+    }
+    if (parkedMarkers != s.parked.size()) {
+        return core::error(
+          core::error_code::INVALID_STATE,
+          std::format("{} entities are marked as parked, {} have a record of why", parkedMarkers, s.parked.size())
+        );
     }
     u32 indexedRows = 0;
     for (usize entityIndex = 0; entityIndex < s.liveRowByEntityIndex.size(); ++entityIndex) {
