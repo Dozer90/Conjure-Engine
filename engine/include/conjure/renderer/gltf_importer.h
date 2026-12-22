@@ -34,9 +34,10 @@ namespace conjure::renderer {
     /// Bumped whenever the importer's output changes for some input: a cached import made by another
     /// version is stale. 2: a light without a range gets one from its intensity. 3: generateTangents
     /// = false builds tangents from the normal alone, and with it a primitive keeps its TANGENT when
-    /// other primitives of its mesh have none (sweep-2026-11-12 F391).
+    /// other primitives of its mesh have none (sweep-2026-11-12 F391). Version 4 reuses matching
+    /// materials for later primitives and reports the first substitution on each mesh (F051).
     /// </summary>
-    inline constexpr u32 GLTF_IMPORTER_VERSION = 3;
+    inline constexpr u32 GLTF_IMPORTER_VERSION = 4;
     inline constexpr std::array<std::string_view, 2> GLTF_EXTENSIONS = {".gltf", ".glb"};
 
     /// <summary>
@@ -60,10 +61,11 @@ namespace conjure::renderer {
     /// all primitives are generated, and if only some of its primitives have a TANGENT, none of those
     /// is kept under either value. With false, a mesh gets one import warning when a lit material
     /// with a normal texture is drawn by a primitive whose tangents were built from the normal: the
-    /// materials the file gives the mesh are looked at (a primitive after the first
-    /// MAX_MATERIAL_SLOTS draws with the material of the last slot), a material assigned to the mesh
-    /// after the import is not. With true nothing is reported, also not for a mesh without
-    /// TEXCOORD_0, whose generated tangents come from the normal alone too.
+    /// warning follows the resolved slots at import time. With true there is no tangent warning,
+    /// even for a mesh without TEXCOORD_0, whose generated tangents come from the normal alone too.
+    /// The first MAX_MATERIAL_SLOTS primitives retain their own slots. A later primitive reuses a
+    /// slot with the same source material, preferring the last slot and then the first match. If
+    /// there is no match it draws with the last slot and the first such part on each mesh warns.
     /// 'scale' multiplies the translation and the scale of the root nodes. 'importCameras' and
     /// 'importLights' put glTF cameras and KHR_lights_punctual lights on the model's nodes.
     /// </summary>

@@ -88,10 +88,15 @@ build the missing tangents from, and the file's tangents would sit on normals th
 tangent array is cleared and `from_geometry` builds all of it. No vertex flag, material flag or shader
 branch marks a normal-only tangent; with the option off the importer warns instead, once per mesh, naming
 the lit materials with a normal texture that a primitive with normal-only tangents draws with
-(`normal_tangent_warning`; a primitive past `MAX_MATERIAL_SLOTS` draws with the material of the primitive
-that owns the last slot). The warning follows the option, so a primitive without `TEXCOORD_0` imported with
-the option on gets the same tangents unreported. An output change of the importer bumps
-`GLTF_IMPORTER_VERSION` (3 since this one).
+(`normal_tangent_warning`). With the option on, a primitive without `TEXCOORD_0` gets the same tangents
+without that warning.
+
+In glTF importer version 4 the first eight parts keep their original slots, including repeated materials.
+For a later part the importer keeps slot eight if the material matches, then looks for the first matching
+slot, comparing the source material references. A part with no material can match an empty slot.
+If no slot matches, the part draws with slot eight. The first such part per mesh gets an import warning.
+Tangent diagnostics use the resolved slot. Reimport preserves the sub-asset paths and node layout. An
+override on a matched slot applies to the extra parts that now share it.
 
 The glTF importer refuses non-finite material factors, light and camera values and node transforms
 (`PARSE_FAILURE` naming the field). Before it unpacks an accessor, it caps a mesh at the mesh asset's 2^28

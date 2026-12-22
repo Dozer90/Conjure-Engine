@@ -358,10 +358,111 @@ TEST_SUITE("renderer/gltf_importer") {
         CHECK(result.warnings.empty());
     }
 
+    TEST_CASE("regression - F051 later primitives reuse the authored material without moving the first eight slots") {
+        gltf_test_builder builder = {};
+        // Equal names and properties still leave three distinct materials that a user can edit separately.
+        std::array<u32, 3> materials = {};
+        for (u32 &material : materials) {
+            material = builder.add_material(material_input{});
+        }
+        const u32 mesh = add_placed_mesh(builder, turned_uv_quad("stairs", materials[0]));
+        constexpr std::array<u32, 12> EXPECTED_SLOTS = {0, 1, 2, 3, 4, 5, 6, 7, 2, 0, 7, 2};
+        for (usize part = 1; part < EXPECTED_SLOTS.size(); ++part) {
+            builder.add_primitive(mesh, turned_uv_quad("step", materials[part % materials.size()]));
+        }
+        const gltf_import_result result = import_or_fail(gltf_importer(), bytes_of(builder.build_embedded()));
+        REQUIRE(result.meshes.size() == 1);
+        REQUIRE(result.model.nodes().size() == 1);
+        const auto parts = result.meshes[0].submeshes();
+        const auto &slots = result.model.nodes()[0].materials;
+        REQUIRE(parts.size() == EXPECTED_SLOTS.size());
+        for (usize part = 0; part < parts.size(); ++part) {
+            CAPTURE(part);
+            const u32 slot = parts[part].materialSlot;
+            CHECK(slot == EXPECTED_SLOTS[part]);
+            REQUIRE(slot < slots.size());
+            CHECK(slots[slot] == materials[part % materials.size()]);
+        }
+        CHECK(result.warnings.empty());
+    }
+
+    TEST_CASE("regression - F051 a later bare primitive uses the first bare slot when the last one is painted") {
+        gltf_test_builder builder = {};
+        const u32 paint = builder.add_material(material_input{});
+        const u32 mesh = add_placed_mesh(builder, turned_uv_quad("frame", paint));
+        for (u32 part = 1; part < MAX_MATERIAL_SLOTS; ++part) {
+            const bool bare = part == 1 || part == 3;
+            builder.add_primitive(mesh, bare ? turned_uv_quad("bare") : turned_uv_quad("rail", paint));
+        }
+        builder.add_primitive(mesh, turned_uv_quad("extra"));
+        const gltf_import_result result = import_or_fail(gltf_importer(), bytes_of(builder.build_embedded()));
+        REQUIRE(result.meshes.size() == 1);
+        REQUIRE(result.model.nodes().size() == 1);
+        REQUIRE(result.meshes[0].submeshes().size() == MAX_MATERIAL_SLOTS + 1);
+        CHECK(result.meshes[0].submeshes().back().materialSlot == 1);
+        CHECK(result.model.nodes()[0].materials[1] == INVALID_INDEX);
+        CHECK(result.model.nodes()[0].materials.back() == paint);
+        CHECK(result.warnings.empty());
+    }
+
+    TEST_CASE("regression - F051 an unmatched ninth material falls back to slot eight with one warning per mesh") {
+        gltf_test_builder builder = {};
+        std::array<u32, MAX_MATERIAL_SLOTS + 1> materials = {};
+        for (usize index = 0; index < materials.size(); ++index) {
+            material_input finish = {};
+            finish.name = "finish_" + std::to_string(index);
+            materials[index] = builder.add_material(finish);
+        }
+        const u32 mesh = add_placed_mesh(builder, turned_uv_quad("facade", materials[0]));
+        for (usize part = 1; part < materials.size(); ++part) {
+            builder.add_primitive(mesh, turned_uv_quad("panel", materials[part]));
+        }
+        builder.add_primitive(mesh, turned_uv_quad("trim", materials.back()));
+        const gltf_import_result result = import_or_fail(gltf_importer(), bytes_of(builder.build_embedded()));
+        REQUIRE(result.meshes.size() == 1);
+        REQUIRE(result.model.nodes().size() == 1);
+        const auto parts = result.meshes[0].submeshes();
+        REQUIRE(parts.size() == MAX_MATERIAL_SLOTS + 2);
+        CHECK(parts[MAX_MATERIAL_SLOTS].materialSlot == MAX_MATERIAL_SLOTS - 1);
+        CHECK(parts.back().materialSlot == MAX_MATERIAL_SLOTS - 1);
+        CHECK(result.model.nodes()[0].materials.back() == materials[MAX_MATERIAL_SLOTS - 1]);
+        CHECK(result.warnings.size() == 1);
+        CHECK(import_warning_count(result, "facade") == 1);
+        CHECK(import_warning_count(result, "part 9") == 1);
+        CHECK(import_warning_count(result, "Materials [7]") == 1);
+        CHECK(import_warning_count(result, "finish_7") == 1);
+        CHECK(import_warning_count(result, "finish_8") == 1);
+        CHECK(import_warning_count(result, "split") + import_warning_count(result, "reorder") > 0);
+    }
+
+    TEST_CASE("regression - F051 the tangent warning follows a later primitive back to its matching material") {
+        gltf_test_builder builder = {};
+        const u32 bricks = add_normal_mapped_material(builder, "bricks");
+        mesh_input first = turned_uv_quad("tower", bricks);
+        first.tangents.assign(4, QUAD_FILE_TANGENT);
+        const u32 mesh = add_placed_mesh(builder, first);
+        mesh_input bare = turned_uv_quad("window");
+        bare.tangents.assign(4, QUAD_FILE_TANGENT);
+        for (u32 part = 1; part < MAX_MATERIAL_SLOTS; ++part) {
+            builder.add_primitive(mesh, bare);
+        }
+        builder.add_primitive(mesh, turned_uv_quad("wall", bricks));
+        const gltf_import_result result = import_or_fail(
+          gltf_importer(),
+          bytes_of(builder.build_embedded()),
+          without_generated_tangents()
+        );
+        REQUIRE(result.meshes.size() == 1);
+        REQUIRE(result.meshes[0].submeshes().size() == MAX_MATERIAL_SLOTS + 1);
+        CHECK(result.meshes[0].submeshes().back().materialSlot == 0);
+        CHECK(result.warnings.size() == 1);
+        CHECK(import_warning_count(result, "the normal texture of material 'bricks' will not shade") == 1);
+    }
+
     TEST_CASE("regression - code sweep F391 generateTangents false builds tangents from the normal alone") {
         // The option was read from the settings and written back to them, but the importer generated the
         // tangents from the UVs whatever it said and only appended a warning to every import.
-        CHECK(GLTF_IMPORTER_VERSION == 3);   // imported meshes change, so cached imports are stale
+        CHECK(GLTF_IMPORTER_VERSION == 4);   // imported meshes change, so cached imports are stale
         gltf_test_builder builder = {};
         add_placed_mesh(builder, turned_uv_quad("plate"));
         const std::vector<std::byte> bytes = bytes_of(builder.build_embedded());
@@ -466,7 +567,7 @@ TEST_SUITE("renderer/gltf_importer") {
             CHECK(import_warning_count(plain, "mesh 'house'") == 1);
             CHECK(import_warning_count(plain, "the normal texture of materials 'bricks', 'tiles' will not") == 1);
         }
-        SUBCASE("a primitive past the last material slot draws with that slot's material and is not named") {
+        SUBCASE("an unmatched primitive warns about its slot but not about the unused normal map") {
             const u32 bricks = add_normal_mapped_material(builder, "bricks");
             const u32 strip = add_placed_mesh(builder, turned_uv_quad("strip"));
             for (u32 primitive = 1; primitive < MAX_MATERIAL_SLOTS; ++primitive) {
@@ -483,7 +584,10 @@ TEST_SUITE("renderer/gltf_importer") {
             CHECK(plain.meshes[0].submeshes()[MAX_MATERIAL_SLOTS].materialSlot == MAX_MATERIAL_SLOTS - 1);
             REQUIRE(plain.model.nodes().size() == 1);
             CHECK(plain.model.nodes()[0].materials[MAX_MATERIAL_SLOTS - 1] == INVALID_INDEX);
-            CHECK(plain.warnings.empty());
+            REQUIRE(plain.warnings.size() == 1);
+            CHECK(import_warning_count(plain, "part 9 uses 'bricks'") == 1);
+            CHECK(import_warning_count(plain, "the default material from Materials [7]") == 1);
+            CHECK(import_warning_count(plain, "normal texture") == 0);
         }
         SUBCASE("a mesh without TEXCOORD_0 has the same tangents under either value, the warning follows the option") {
             const u32 bricks = add_normal_mapped_material(builder, "bricks");
@@ -582,9 +686,10 @@ TEST_SUITE("renderer/gltf_importer") {
             REQUIRE(plain.meshes[0].submeshes().size() == MAX_MATERIAL_SLOTS + 1);
             CHECK(tangents_are(plain.meshes[0], 0, 4 * MAX_MATERIAL_SLOTS, QUAD_FILE_TANGENT));
             CHECK(tangents_are(plain.meshes[0], 4 * MAX_MATERIAL_SLOTS, 4, QUAD_NORMAL_TANGENT));
-            REQUIRE(plain.warnings.size() == 1);
+            REQUIRE(plain.warnings.size() == 2);
+            CHECK(import_warning_count(plain, "part 9 uses 'tiles'") == 1);
             CHECK(import_warning_count(plain, "the normal texture of material 'bricks' will not shade") == 1);
-            CHECK(import_warning_count(plain, "tiles") == 0);
+            CHECK(import_warning_count(plain, "tiles") == 1);
         }
         SUBCASE("a mesh whose normals are generated keeps none of the file's tangents") {
             // The roof has no NORMAL, so the normals of the whole mesh are generated per face, and the

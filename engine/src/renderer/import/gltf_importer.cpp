@@ -446,6 +446,61 @@ namespace {
         u32 count = 0;
     };
 
+    // The first slots can each have a different scene override, even when they share a source material.
+    // Preserve the old last-slot choice when it matches. Otherwise reuse the first matching slot.
+    [[nodiscard]] u32 material_slot(const cgltf_mesh &mesh, cgltf_size part) noexcept {
+        if (part < MAX_MATERIAL_SLOTS) {
+            return static_cast<u32>(part);
+        }
+        constexpr u32 LAST_SLOT = MAX_MATERIAL_SLOTS - 1;
+        const cgltf_material *material = mesh.primitives[part].material;
+        if (mesh.primitives[LAST_SLOT].material == material) {
+            return LAST_SLOT;
+        }
+        for (u32 slot = 0; slot < LAST_SLOT; ++slot) {
+            if (mesh.primitives[slot].material == material) {
+                return slot;
+            }
+        }
+        return LAST_SLOT;
+    }
+
+    // Report only the first material substitution per mesh. The part numbers match the order in the file.
+    [[nodiscard]] std::string material_slot_warning(
+      const cgltf_data &data,
+      const cgltf_mesh &mesh,
+      const mesh_asset &asset
+    ) {
+        for (cgltf_size part = MAX_MATERIAL_SLOTS; part < mesh.primitives_count; ++part) {
+            const u32 slot = asset.submeshes()[part].materialSlot;
+            const cgltf_material *source = mesh.primitives[part].material;
+            const cgltf_material *drawn = mesh.primitives[slot].material;
+            if (source == drawn) {
+                continue;
+            }
+            const auto describe = [&data](const cgltf_material *material) {
+                if (material == nullptr) {
+                    return std::string("the default material");
+                }
+                return std::format(
+                  "'{}' (material {})", material_asset_name(data, *material), index_of(data, material)
+                );
+            };
+            return std::format(
+              "Mesh '{}' part {} uses {}, which does not appear in its first {} parts. It draws with {} from "
+              "Materials [{}]. Reorder the parts so each material appears in the first {}, or split the mesh.",
+              asset.name(),
+              part + 1,
+              describe(source),
+              MAX_MATERIAL_SLOTS,
+              describe(drawn),
+              slot,
+              MAX_MATERIAL_SLOTS
+            );
+        }
+        return {};
+    }
+
     [[nodiscard]] core::result<imported_mesh> import_mesh(
       const cgltf_mesh &mesh,
       std::string name,
@@ -635,9 +690,7 @@ namespace {
             }
             geometry.indices.insert(geometry.indices.end(), triangles.begin(), triangles.end());
             geometry.submeshIndexCounts.push_back(static_cast<u32>(triangles.size()));
-            geometry.submeshMaterialSlots.push_back(
-              static_cast<u32>(std::min<cgltf_size>(primitiveIndex, MAX_MATERIAL_SLOTS - 1))
-            );
+            geometry.submeshMaterialSlots.push_back(material_slot(mesh, primitiveIndex));
         }
         if (!allNormals) {
             geometry.normals.clear();
@@ -706,9 +759,8 @@ namespace {
                 anyFileTangents = true;
                 continue;
             }
-            // A submesh beyond the last material slot draws with that slot's material (import_mesh,
-            // convert_node): the material of the primitive that owns the slot, not its own.
-            const cgltf_size slotOwner = std::min<cgltf_size>(primitiveIndex, MAX_MATERIAL_SLOTS - 1);
+            // Diagnose the material the imported submesh will actually draw, including a fallback.
+            const u32 slotOwner = imported.asset.submeshes()[primitiveIndex].materialSlot;
             const cgltf_material *material = mesh.primitives[slotOwner].material;
             // The unlit path of the forward shader never samples the normal texture.
             if (material == nullptr || material->unlit || material->normal_texture.texture == nullptr) {
@@ -1335,14 +1387,17 @@ core::result<gltf_import_result> gltf_importer::import_bytes(
         imported_mesh imported = {};
         CONJURE_TRY_ASSIGN(imported, import_mesh(mesh, meshName, missingTangents));
         meshIndexByGltfMesh[index] = static_cast<u32>(result.meshes.size());
-        result.meshes.push_back(std::move(imported.asset));
-        if (options.generateTangents) {
-            continue;
-        }
-        std::string warning = normal_tangent_warning(data, mesh, meshName, imported);
+        std::string warning = material_slot_warning(data, mesh, imported.asset);
         if (!warning.empty()) {
             result.warnings.push_back(std::move(warning));
         }
+        if (!options.generateTangents) {
+            warning = normal_tangent_warning(data, mesh, meshName, imported);
+            if (!warning.empty()) {
+                result.warnings.push_back(std::move(warning));
+            }
+        }
+        result.meshes.push_back(std::move(imported.asset));
     }
 
     // Node tree: the default scene, the first scene, or every parentless node.
