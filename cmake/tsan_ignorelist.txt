@@ -1,0 +1,24 @@
+# Functions a ThreadSanitizer build leaves uninstrumented. cmake/ConjureSanitizers.cmake passes this file to Clang
+# as -fsanitize-ignorelist. The accesses a listed function makes itself are not recorded; the functions it calls,
+# and the locks it takes, still are.
+#
+# An entry is allowed only for one function of a third-party library whose own accesses are a known, harmless
+# race, with the reason and the evidence beside it. Name the mangled function, never a file or a module, and
+# never anything of the engine's: fix that instead. Reports that cannot be narrowed to a function are in
+# tests/tsan_suppressions.txt.
+
+[thread]
+
+# Jolt Physics v5.3.0, Jolt/Core/Mutex.h (#304): JPH::Mutex::try_lock(). With JPH_ENABLE_ASSERTS a Mutex
+# remembers the thread that holds it, for its own asserts. try_lock() reads that id in an assert before it takes
+# the lock (line 126), and the id is written only while the lock is held (lines 129, 141 and 148, in try_lock(),
+# lock() and unlock()), so the read is unsynchronised. It is harmless: the reader does not hold the lock, so it
+# reads another thread's id or none, and the assert (the id is not the reader's own) holds whichever it reads.
+# Upstream does not see it, because its ThreadSanitizer build has asserts off.
+# Evidence: with every target instrumented, the read at line 126 against the write at 129 or 148 was the only
+# report of the physics label (3 or 4 cases a run), and with this entry the label runs clean.
+# What it costs: the read at line 126 and the write at line 129, nothing else. lock() and unlock(), the standard
+# mutex underneath and every caller stay instrumented, so the engine destroying an object whose Jolt mutex is
+# still in use is still reported. A runtime suppression for the same function would hide that.
+# SharedMutex::try_lock() has the same code (line 170). It is not listed: no run has reported it yet.
+fun:_ZN3JPH5Mutex8try_lockEv

@@ -1,0 +1,37 @@
+# ThreadSanitizer suppressions for the linux-clang-tsan test preset (docs/design/08_testing.md 7.3).
+#
+# An entry is allowed only for a race whose two accesses are both inside one third-party library, with the
+# reason, the evidence and what the entry costs beside it. Nothing of the engine's own may be listed here: fix
+# it instead.
+#
+# How an entry matches: "race:" is compared with the function, the file and the module of every frame of the
+# two stacks that made the accesses (not of the stacks that created the threads or allocated the memory). So an
+# entry hides every race that has such a frame on either side, the engine's own included. Prefer
+# cmake/tsan_ignorelist.txt where one function can be named: Jolt's lock tracking (#304) is there, because a
+# runtime entry for it also hid the engine deleting an object whose Jolt mutex was in use.
+
+# Mesa's software Vulkan driver, lavapipe (libvulkan_lvp.so), and the LLVM it compiles shaders with (#336).
+# Seen with Mesa 26.0. Every report has both accesses on threads the driver creates for itself, its queue
+# thread and its llvmpipe-N rasterisers:
+#  - The per-scene fence. The queue thread reads the fence's count without its mutex (lp_fence_signalled) and
+#    frees the fence while the last rasteriser is still between its count++ and its unlock (lp_fence_signal).
+#    The fence is the driver's own object and not a Vulkan one, so no call the engine makes can order the two
+#    threads. It reports in about a third of the runs of a case that renders shadows, on the unchanged engine,
+#    and in none when the driver is told to rasterise on the calling thread (LP_NUM_THREADS=0).
+#  - Shader compilation. One rasteriser frees or reads LLVM memory that another one allocated. About one run in
+#    twenty of the same case.
+# What the entries cost. The driver is a stripped system library, so they can only name the two modules, and a
+# module entry hides every race with a frame of that module on either side. These faults of the engine's would
+# go unreported under the software driver:
+#  - the engine writes memory that a driver thread is reading, such as a mapped buffer a frame in flight uses,
+#  - two engine threads call into the driver at once where Vulkan leaves the synchronisation to the caller,
+#  - a callback of the engine's that the driver runs on one of its threads races with another engine thread,
+#  - under the LLVM entry, also a race on the bytes of the tests' own allocator
+#    (tests/support/src/tracked_global_new.cpp), which sits under every allocation LLVM makes.
+# The validation layer does not report the first of these, and a hardware driver has no ThreadSanitizer run.
+# Not suppressed, so that it is seen: the fence race can also be reported as "destroy of a locked mutex" or
+# "unlock of an unlocked mutex", when the queue thread frees the fence inside the rasteriser's critical
+# section. Those kinds match "mutex:" entries only, and there is none here, because no run has shown one. A red
+# nightly with one of them and both stacks in libvulkan_lvp.so is this race (#336), not a new one.
+race:libvulkan_lvp.so
+race:libLLVM.so

@@ -49,4 +49,11 @@ if(CONJURE_ENABLE_TSAN)
     endif()
     add_compile_options(-fsanitize=thread -fno-omit-frame-pointer)
     add_link_options(-fsanitize=thread)
+
+    # Functions left uninstrumented, each with its reason in the list itself. The option is Clang's and GCC refuses
+    # it, so a GCC build has no such list and reports what the list covers (Jolt's lock tracking, #304). Clang names
+    # the list among the dependencies of every object it compiles, so a change to it rebuilds them all.
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        add_compile_options("-fsanitize-ignorelist=${CMAKE_CURRENT_LIST_DIR}/tsan_ignorelist.txt")
+    endif()
 endif()
