@@ -70,10 +70,11 @@ rasteriser (`engine_services::holdsFreetype` sets `glyph_pool_desc::installedRas
 none (a cooked game that lists no component, or a run whose own load failed) never calls into a library that another
 application's stop unloads, and its DYNAMIC text draws nothing.
 
-The asset database is built over the project file system with the `assets_root` directory as its `assets`
-mount when that root lies inside the project; an absolute or parent-relative root is built over the dedicated
-native file system `start_core()` mounts as `assets://` (so the vfs and the database agree), and the import
-cache (`.conjure/cache`) then lives under that root.
+The asset database is built over the project file system with the `assets_root` directory as its `assets` mount when
+that root lies inside the project; an absolute or parent-relative root is built over the dedicated native file system
+`start_core()` mounts as `assets://` (so the vfs and the database agree), and the import cache (`.conjure/cache`) then
+lives under that root. The database never takes the cache's files for sources (`asset_database::is_cache_path`): the
+scan and hot reload skip them, so the cache inside such a root is not scanned as assets.
 
 `--scene` / `startupSceneOverride` is relative to the assets root unless it is already scheme-qualified
 (`assets://scenes/x.scene.json`), which is used as given.

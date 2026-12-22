@@ -119,16 +119,18 @@ and the database writes the blob.
 ## The cache
 
 `asset_cache` (`conjure/assets/asset_cache.h`) stores one blob per asset under
-`<cacheRoot>/<platform>/blobs/<xx>/<uuid>.cab` (`xx` = the first two hex characters of the uuid). Every write
-goes to a `.tmp` sibling and is renamed into place; every read validates the whole blob. The database owns the
-cache (`database.cache()`); tools read it directly.
+`<cacheRoot>/<platform>/blobs/<xx>/<uuid>.cab` (`xx` = the first two hex characters of the uuid). Every write goes to a
+`.tmp` sibling and is renamed into place (a staged blob waits under that same name, so `remove_temporaries()` clears
+what a crash left of either, and one process at a time imports into a cache); every read validates the whole blob. The
+database owns the cache (`database.cache()`); tools read it directly.
 
 | Signature (short) | Purpose |
 |---|---|
 | `asset_cache(fs, cacheRoot, platform)` / `root()` / `platform()` / `blob_path(id)` | layout |
 | `bool contains(id)` | a file exists (not validated) |
 | `result<cooked_blob_header> read_header(id)` / `result<cooked_blob> read(id)` | `CACHE_MISS` when absent, `CACHE_CORRUPT` on any validation failure, including a header that names another uuid |
-| `result<void> write(blob)` | atomic |
+| `result<void> write(blob)` | atomic: stages, commits, and discards on a failed commit; it replaces a blob staged under the same id |
+| `result<void> write_staged(blob)` / `result<void> commit_staged(id)` / `void discard_staged(id)` | write a blob beside the cached one, put it in place later, or drop it: an import stages every file of a source before it replaces any. A failed `write_staged` leaves nothing; a failed `commit_staged` leaves the staged file for another commit or a discard, and the cached blob as it was |
 | `static bool is_valid(header, cache_expectation)` | the staleness rule: `type`, `typeVersion`, `importerVersion`, `sourceHash`, `settingsHash` and the current format version must all match |
 | `result<void> remove(id)` / `result<u32> remove_temporaries()` / `result<void> clear()` | maintenance (`clear()` empties this platform only) |
 
@@ -325,10 +327,10 @@ needs `manifest.json`; it is a JSON array of `{uuid, type, name, size, hash, dep
 | Signature (short) | Purpose |
 |---|---|
 | `pack_writer::add(blob, assetPath)` | re-verifies the payload hash; `ALREADY_EXISTS` for a repeated uuid |
-| `vector<byte> build(pack_stats &)` / `result<pack_stats> write(fs, packPath)` | serialise (sort, dedup); write atomically |
+| `vector<byte> build(pack_stats &)` / `result<pack_stats> write(fs, packPath)` | serialise (sort, dedup through a hash, the layout from sizes, then one write into a buffer of the final size); write atomically |
 | `string build_manifest()` / `result<void> write_manifest(fs, path)` | the manifest |
-| `pack_reader::open(fs, packPath)` / `open_bytes(bytes)` / `is_open()` | validates magic, version, zero header flags and padding (the content hash does not cover the header), table bounds, TOC order and the content hash; `PACK_CORRUPT` on any failure |
-| `const pack_toc_entry *find(id)` / `find_by_name(assetPath)` | binary search over the TOC; by recorded path |
+| `pack_reader::open(fs, packPath)` / `open_bytes(bytes)` / `is_open()` | validates magic, version, zero header flags and padding (the content hash does not cover the header), table bounds, TOC order, names that fit the string table and the content hash; `PACK_CORRUPT` on any failure |
+| `const pack_toc_entry *find(id)` / `find_by_name(assetPath)` | binary search over the TOC; by recorded path, a binary search over a name index built at open (the first entry in uuid order when several share a name) |
 | `result<cooked_blob> read(entry)` | positional read of one payload, hash checked |
 | `toc()` / `dependencies_of(entry)` / `name_of(entry)` / `content_hash()` / `header()` | inspection |
 
@@ -343,6 +345,18 @@ type's `version` was bumped therefore opens, and only its entries of that type f
 `TYPE_VERSION_MISMATCH` when it is loaded, and every other entry loads as usual (C++ guide:
 [Referencing and loading](referencing-and-loading.md#fallbacks-errors-and-queries)). Cook the pack again after
 bumping a version; the cache counts the old blobs as stale, so the cook re-imports them.
+
+### What a pack costs
+
+An export holds the blobs it adds and one copy of the pack: `pack_writer::build()` decides the whole layout from sizes
+and writes the pack once, into a buffer of its final size. Adding blobs and finding repeated payloads go through hashes,
+so a cook of many assets grows with their number and not with its square. The pack is built in memory before it is
+written: writing it piece by piece needs a streaming write in the virtual file system, which does not exist yet.
+
+A game that opens its pack reads every byte once, because the content hash covers all of it, but keeps only the tables:
+`pack_reader::open()` reads them whole and passes the payloads through the hash `pack_reader::HASH_CHUNK_SIZE` (256 KiB)
+at a time, and `open_bytes()` hashes the buffer where it lies and copies only the tables. A start therefore needs the
+tables in memory, not a second copy of the pack. Payloads are read later, one at a time, as `read()` asks for them.
 
 ## Extension records for plugin modules
 
@@ -396,7 +410,7 @@ system](../../../extensions/module-system.md).
 | Signature (short) | Purpose |
 |---|---|
 | `cooked_blob_header`, `cooked_blob`, `make_cooked_blob`, `write_cooked_blob`, `parse_cooked_blob[_header]`, `hash_bytes` | the cooked format |
-| `asset_cache(fs, cacheRoot, platform)`: `read`, `read_header`, `write`, `contains`, `is_valid`, `remove`, `remove_temporaries`, `clear` | blob storage per platform |
+| `asset_cache(fs, cacheRoot, platform)`: `read`, `read_header`, `write`, `write_staged`, `commit_staged`, `discard_staged`, `contains`, `is_valid`, `remove`, `remove_temporaries`, `clear` | blob storage per platform |
 | `asset_source`: `contains`, `type_of`, `find_by_path`, `read`; `memory_asset_source`, `cache_asset_source`, `pack_asset_source`, `composite_asset_source` | blob providers |
 | `asset_cooker(database, cache, fs, jobs)`: `result<cook_report> cook(const cook_settings &)`, `last_report()` | export |
 | `using cook_extend_roots = function<result<vector<asset_id>>(span<const asset_id> closure)>` | `cook_settings::extendRoots`: more roots from a stable closure |

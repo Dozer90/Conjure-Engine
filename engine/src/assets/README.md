@@ -120,16 +120,17 @@ first (`asset_cache::write_staged`) and replaces them only when all are on disk 
 first, the primary last), so a write that fails leaves every previous file in place ("nothing was replaced") and
 no temporary behind. A staged file has one name whichever process writes it, so one process at a time imports
 into a cache: an editor and a cook, or two editors, on the cache of one project can replace each other's staged
-files. A failed import whose importer finished gives the record the hashes of what was imported,
-so a source whose bytes or settings had changed stays stale and the next import replaces the whole set (a source
-that had not changed is as it was: `IMPORT_FAILED`, and not stale until something changes). Only a rename that
-fails after an earlier one succeeded leaves newer sub-assets beside the older primary: the failure says how many
-of the files were replaced, and the uuids of sub-assets that were new in that run are written to the meta so the
-next import reuses them (A9-5). The cooker alternates
-`dependency_closure` and `import` until no member of the closure is left to import (each source at
-most once per cook), because a source's dependencies are only known once it has been imported; only
-members of the final closure can fail the cook. With `includeAll`, `NO_IMPORTER` and `MISSING_SOURCE` records
-that `roots` and `alwaysInclude` do not name are not roots: each one outside the final closure becomes a
+files. A failed import whose importer finished gives the record the hashes of what was imported, so a source whose bytes
+or settings had changed stays stale and the next import replaces the whole set (a source that had not changed is as it
+was: `IMPORT_FAILED`). When the importer itself failed, the record keeps its hashes: a change a scan had seen stays
+stale, and a change hot reload passed straight to the import waits for the next scan. A source imported before whose
+re-import failed is marked for an import by the next scan once no uuid of its meta is contested (below). Only a rename
+that fails after an earlier one succeeded leaves newer sub-assets beside the older primary: the failure says how many of
+the files were replaced, and the uuids of sub-assets that were new in that run are written to the meta so the next
+import reuses them (A9-5). The cooker alternates `dependency_closure` and `import` until no member of the closure is
+left to import (each source at most once per cook), because a source's dependencies are only known once it has been
+imported; only members of the final closure can fail the cook. With `includeAll`, `NO_IMPORTER` and `MISSING_SOURCE`
+records that `roots` and `alwaysInclude` do not name are not roots: each one outside the final closure becomes a
 `cook_report::warnings` entry, so a stray or deleted file does not block an export.
 
 Mounts (`asset_mount`) address a root directory as `<name>://`. A mount added over another file system reads its
@@ -189,25 +190,26 @@ the string table, so a moved reader stays valid.
 Records without a usable uuid (corrupt, duplicate or unwritable meta) carry a transient uuid that is
 never persisted, so they are browsable (`records()`, `find_by_path`) and loads of them fail with
 `META_INVALID` / `DUPLICATE_UUID`. A sub-asset uuid belongs to one asset. When the meta of another source
-names it (a copied `.meta` whose top uuid alone was changed), that source keeps its primary record but gets no
-record under the uuid, at scan and at `add_file()` (WARN naming the owner), and its import is refused when its
-importer produces that sub-asset, before any cached file is staged: the record becomes `IMPORT_FAILED` and the
-error (`DUPLICATE_UUID`) names the sub-asset the uuid belongs to and says which meta to change. So the owner's
-record and cached file are never written by the other source, and deleting that source removes nothing of the
-owner. An entry the importer does not produce is harmless and refuses nothing (a meta is append-only and keeps
-the uuids of sub-assets its importer dropped). Who the owner is, in this order: a read-only mount's meta; the
-asset that had the uuid's record before the scan, while its source is there (also at a new path, moved with its
-meta) and its meta still lists the uuid, so a copy does not take it from `robot.ta` by being read first. A meta
-that is there but cannot be read (the markers of a merge conflict) gives nothing away, and neither does a top
-uuid edited by hand, which the scan refuses; the record of a sub-asset whose source is missing counts for
-nobody, and the source that produces it takes the record over (a restored `.meta`); with no record, the meta the
-last scan or import found keeping the uuid for a sub-asset its source does not produce now; and only then the
-first source in claim order (a fresh clone, a lost snapshot, or two sources of one import): read-only mounts,
-then the mount, then the shorter path, then the path that sorts first. A copy nearly always has the longer name
-(`robot - Copy.ta`, `robot (1).ta`), so the original usually keeps its uuids on a machine that has no snapshot.
-Where it does not, the original is the source refused there, and as it was never imported on that machine it
-cannot be loaded until the copy's meta is repaired. The table of records stays in path order whoever is asked
-first.
+names it (a copied `.meta` whose top uuid alone was changed), that source keeps its primary record but gets no record
+under the uuid, at scan and at `add_file()` (WARN naming the owner), and its import is refused when its importer
+produces that sub-asset, before any cached file is staged: the record becomes `IMPORT_FAILED` and the error
+(`DUPLICATE_UUID`) names the sub-asset the uuid belongs to and says which meta to change. So the owner's record and
+cached file are never written by the other source, and deleting that source removes nothing of the owner. An entry the
+importer does not produce is harmless and refuses nothing (a meta is append-only and keeps the uuids of sub-assets its
+importer dropped). Who the owner is, in this order: a read-only mount's meta, even over the asset that had the uuid; the
+asset that had the uuid's record before the scan, while its source is there (also at a new path, moved with its meta)
+and its meta still lists the uuid, so a copy does not take it from `robot.ta` by being read first. A top uuid edited by
+hand gives nothing away, since the scan refuses it, and the record of a sub-asset whose source is missing counts for
+nobody: the source that produces it takes the record over (a restored `.meta`). A meta that is there but cannot be read
+(the markers of a merge conflict) claims nothing, but no asset with another top uuid takes a sub-asset uuid it has a
+record for; a copy whose meta repeats its top uuid takes that uuid, and those sub-asset uuids with it, until the meta
+can be read again. Next in the order, at an import, `add_file()` or `write_meta()` but not at a scan: with no record,
+the meta the last scan or import found keeping the uuid for a sub-asset its source does not produce now; and only then
+the first source in claim order (a fresh clone, a lost snapshot, or two sources of one import): read-only mounts, then
+the mount mounted first, then the shorter path, then the path that sorts first. A copy nearly always has the longer name
+(`robot - Copy.ta`, `robot (1).ta`), so the original usually keeps its uuids on a machine that has no snapshot. Where it
+does not, the original is the source refused there, and as it was never imported on that machine it cannot be loaded
+until the copy's meta is repaired. The table of records stays in path order whoever is asked first.
 
 A scan asks for an import that the cached files alone would not in three cases. A source that had the record
 and loses it at the scan, and a source that comes back from `MISSING_SOURCE` and finds its uuid taken, are
@@ -251,11 +253,12 @@ sweep F301). Damage to the cached file of an asset the edit did not touch is the
 or by the load that needs the file, not by the next unrelated edit. An `import()` with nothing to import
 returns before it writes the import log or the snapshot, so the log keeps the last real run.
 
-Every edit also asks for the snapshot, which holds every record. A caller that makes many edits in one go brackets
-them with `hold_snapshot()` and `release_snapshot()`: the writes are collected and the last release writes once, and
-only when an edit asked. `hot_reload_controller::update()` holds one for its whole frame, so a branch switch or an
-art tool that saves fifty files costs one snapshot write, not fifty-one. `save_snapshot()` itself always writes. A
-process that dies with a hold open has a snapshot one frame older, which the next start's scan reconciles.
+Every edit also asks for the snapshot, which holds every record. A caller that makes many edits in one go brackets them
+with `hold_snapshot()` and `release_snapshot()`: the writes are collected and the last release writes once, and only
+when an edit asked. `hot_reload_controller::update()` holds one for its whole frame, so a branch switch that adds or
+removes fifty files costs one snapshot write, not fifty-one (a changed file is only noted for the frame's one import).
+`save_snapshot()` itself always writes. A process that dies with a hold open has a snapshot one frame older, which the
+next start's scan reconciles.
 
 ## Threading
 

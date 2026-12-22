@@ -103,12 +103,14 @@ during `scan()`); then `add_mount()` the roots (`"assets"`, `"engine"`), `open()
 | `core::vfs::file_system &vfs()` | the database's own file system: the cache, the snapshot and every mount added without one |
 | `result<void> open(cacheRoot, platform)` / `bool is_open()` / `const asset_cache *cache()` | opens the blob cache and the snapshot |
 | `result<scan_report> scan()` | walk every mount, create missing `.meta` files, hash changed sources, compute the stale set |
-| `vector<asset_id> stale_ids()` / `result<import_report> import_stale(jobs)` / `result<import_report> import(ids, jobs)` | cook sources into the cache, one job per source |
+| `vector<asset_id> stale_ids()` / `bool is_stale(id)` / `result<import_report> import_stale(jobs)` / `result<import_report> import(ids, jobs)` | cook sources into the cache, one job per source |
 | `result<asset_id> add_file(assetPath)` / `result<asset_id> create_asset(assetPath, importerId, bytes)` | register a new source (and write it); `create_asset` removes the source again when its `.meta` cannot be written |
 | `result<void> move_asset(id, newAssetPath)` / `result<void> delete_asset(id)` | rename keeps every uuid; delete removes source, `.meta`, blobs and records |
 | `result<asset_meta> read_meta(id)` / `result<void> write_meta(id, meta)` | the sidecar; a changed uuid is refused; a new importer or new settings make the asset stale |
 | `result<void> set_importer(id, importerId)` | "import as": the `.meta` names another registered importer and takes its default settings, the uuid is kept and the asset is stale; `NO_IMPORTER` for an unknown id. For an importer that reads a format without claiming its extension (a `.glb` as `conjure.physics.collision_mesh_importer`). A loaded asset keeps its slot, its handles and its pin; the reload after the import re-types it in place (C++ guide: [Changing an asset's type](referencing-and-loading.md#changing-an-assets-type)) |
 | `result<void> save_snapshot()` | persists `db.bin` (a cache; `scan()` saves it too) |
+| `void hold_snapshot()` / `result<void> release_snapshot()` | many edits, one snapshot write ([Many edits in one go](#many-edits-in-one-go)) |
+| `bool is_cache_path(filePath)` | whether a path of the database's own file system lies in the cache, which is never a source ([Mounts](#mounts)) |
 | `vector<asset_record> records()` / `usize record_count()` / `optional<asset_record> find(id)` | browse |
 | `bool contains(id)` / `optional<asset_type_id> type_of(id)` / `optional<asset_record_status> status_of(id)` | allocation-free lookups |
 | `optional<asset_id> find_by_path(assetPath)` / `find_by_file_path(filePath)` / `optional<string> asset_path_of(id)` / `file_path_of(id)` | path conversions; `find_by_file_path` takes a path of the database's own file system and searches only its mounts, and `file_path_of` returns the path inside the record's mount's file system |
@@ -119,6 +121,23 @@ during `scan()`); then `add_mount()` the roots (`"assets"`, `"engine"`), `open()
 `"assets:///abs"`, `"assets://C:/abs"`) with `INVALID_ARGUMENT`, before touching any file. `create_asset` and
 `move_asset` refuse the same way a path one of whose names is not portable (`"assets://rock."`,
 `"assets://what?.png"`; `core::vfs::path_utils::is_portable_name`, see [Files](../../core/guides/files.md)).
+
+An import stages every cached file of a source before it replaces any: only when all of them are on disk are they put in
+place, sub-assets first and the primary last. A write that fails, a full disk for one, keeps the previous version of
+every part, and the failure ends in "nothing was replaced". The one window left is a rename that fails after an earlier
+one succeeded; that failure reads "2 of 3 cached files were replaced, then: <the error>. Reimport the asset to finish",
+and importing it again replaces the rest. Which failed imports are tried again depends on what failed. When the importer
+finished and only its cached files could not be written, the record takes the hashes of what was imported, so a changed
+source stays stale and the next import tries it again. When the importer itself failed, the record keeps the hashes it
+had: a change a scan had already seen stays stale, while a change hot reload passed straight to the import waits for the
+next scan. A source imported before whose re-import failed is tried again after a change, or at the next scan once no
+uuid of its meta is contested; a start runs a scan.
+
+Whether a source needs an import is kept on its record. `scan()`, a start (a loaded snapshot) and the first edit after
+the registered importers or asset types changed look at every source's cached files; any other edit looks only at the
+source it touched. So a cached file that is missing or whose header is damaged is found by the next scan or start, and a
+damaged payload by the load that reads it; neither is found by an edit of another asset. An `import()` with nothing to
+import changes nothing: `import_log.txt` keeps the last real run.
 
 Lookups take a shared lock and are safe from any thread; every mutating call is main-thread only.
 
@@ -131,23 +150,50 @@ An `asset_record` carries `id`, `parentId` (the primary of a sub-asset), `type` 
 | `OK` | loadable |
 | `MISSING_SOURCE` | the file is gone; a loaded payload stays loaded, new loads fail `NOT_FOUND` |
 | `META_INVALID` | the sidecar does not parse (never overwritten, fix it by hand) or could not be created (read-only file or folder; the next `scan()` tries again) |
-| `DUPLICATE_UUID` | another source (first in sorted path order) owns the uuid; this one is excluded |
-| `IMPORT_FAILED` | the last import failed; the previous blob is kept and `import_log.txt` has the message |
+| `DUPLICATE_UUID` | another source owns the asset's uuid, first in claim order ([A copied `.meta`](#a-copied-meta)); this one is excluded |
+| `IMPORT_FAILED` | the last import failed; the previous cached files are kept (unless the message says that some were replaced) and `import_log.txt` has the message |
 | `NO_IMPORTER` | no importer for the extension |
 | `CYCLIC_DEPENDENCY` | part of a dependency cycle; every member is flagged |
 
 Asset paths are `"mount://relative/path#sub/path"`; `split_asset_path()` and `make_asset_path()` convert.
 
 > [!WARNING]
-> Copying a source together with its `.meta` creates a duplicate uuid. The database keeps the first file in
-> sorted path order and flags the other `DUPLICATE_UUID`; it never rewrites a `.meta` to fix this. Delete the
-> copied `.meta` so the copy gets a fresh identity.
+> Copying a source together with its `.meta` repeats the asset's uuid, and the database never rewrites a `.meta` to fix
+> it. The source first in claim order keeps the uuid (a read-only mount, then the earlier mount, then the shorter path,
+> then the path that sorts first, so the original keeps it over `robot - Copy.ta`) and the other is flagged
+> `DUPLICATE_UUID`. Delete the copied `.meta` so the copy gets a fresh identity. A copy whose top uuid alone was changed
+> still repeats its sub-assets' uuids: see [A copied `.meta`](#a-copied-meta).
 
 The `.meta` is the identity. A uuid edited by hand in an existing `.meta` is refused by `scan()` (ERROR; the
 record keeps its uuid), but two changes at a known path are not edits: a source re-created there without its
 `.meta` gets a fresh uuid and starts over (the previous asset becomes `MISSING_SOURCE`, references to it break,
 and a WARN names both uuids), and a source moved there together with its `.meta` from a place it has left keeps
 its own uuid. Restore a `.meta` lost through version control before the next scan to keep its asset.
+
+### A copied `.meta`
+
+A sub-asset uuid belongs to one asset too. When a copied `.meta` keeps the original's sub-asset entries (its top uuid
+was changed by hand), a read-only mount's meta always keeps the uuid; otherwise the asset that had a sub-asset's record
+keeps it, whatever the path order, while its source is there and its meta still lists the uuid; an owner moved with its
+meta while the editor was closed is found at its new path. When nobody is known to have had it (a fresh clone, a lost
+snapshot, or two new sources of one import), the earlier mount keeps it, then the shorter path, then the path that sorts
+first. A meta that is there but cannot be read (the markers of a merge conflict) claims nothing, but no asset with
+another top uuid takes a sub-asset uuid it has a record for; a copy whose meta repeats its top uuid takes that uuid, and
+those sub-asset uuids with it, until the meta can be read again. The record of a sub-asset whose source is missing
+counts for nobody (the source that produces it takes it over, as after a restored `.meta`), and the same entry twice in
+one meta counts once.
+
+The copy gets no record under the uuid (a WARN names the owner), so deleting the copy removes nothing of the original's.
+Its import is refused once its importer has produced that sub-asset, before any cached file is staged: the record
+becomes `IMPORT_FAILED` and the error, `DUPLICATE_UUID`, names the sub-asset the uuid belongs to, says that one of the
+two metas is a copy of the other, and names the meta to change if this asset is the copy. An entry the importer does not
+produce refuses nothing: a meta keeps the uuids of sub-assets its importer dropped. An import, `add_file()` and
+`write_meta()` keep such a uuid for that meta while it can be read; a scan goes by the claim order for it.
+
+To repair it, remove the repeated entries from the copy's `.meta` and leave the original's as it is, since references to
+its sub-assets use those uuids. Then reimport the copy, which gives each sub-asset a uuid of its own, and after it the
+original if that was the source refused. Deleting the copy works too: the next scan marks a source whose last import
+failed as stale once no uuid of its meta is contested, and `import_stale()` imports it.
 
 ### Mounts
 
@@ -157,6 +203,13 @@ An `asset_mount` (`name`, `rootPath`, `fileSystem`, `readOnly`) addresses a dire
 database. The mount's sources, `.meta` files and side files are read through that file system, while the cache and
 `db.bin` stay in the database's own. Both forms refuse a repeated name with `ALREADY_EXISTS` and an empty or malformed
 one (such as one holding `://`) with `INVALID_ARGUMENT`.
+
+The cache is never a source. An assets folder outside the project is mounted as the whole file system with the cache
+(`.conjure/cache`) inside it, so `scan()` and hot reload skip the files at or below the cache root, and `add_file`,
+`create_asset` and `move_asset` refuse such a path with `INVALID_ARGUMENT` (`is_cache_path`). A mount whose own root is
+the cache root or lies below it has no sources, so `assets_root` must not point into the cache. The path is compared
+exactly, letter case included: a cache folder spelled another way is taken for sources. One process at a time imports
+into a cache: an editor and a cook, or two editors, on one project's cache can replace each other's staged files.
 
 ```cpp
 #include "conjure/assets/asset_database.h"
@@ -453,6 +506,14 @@ the two root paths are the same.
 polling one later. `scan_now()` runs one pass synchronously for tests and tools. A pass that keeps failing (a
 watched root was deleted) logs one WARN, again only when the failure changes, and one INFO when passes succeed
 again.
+
+### Many edits in one go
+
+Every edit asks for the database snapshot (`db.bin`), which holds every record. A caller that makes many edits at once
+brackets them with `hold_snapshot()` and `release_snapshot()`: the edits only note that the snapshot is due, and the
+last release writes it once, when one of them asked. Holds nest, and a write that fails at the release is that release's
+error. `hot_reload_controller::update()` holds one for its frame, so a branch switch that changes fifty files writes the
+snapshot once. `save_snapshot()` always writes.
 <!-- doc-content:body:end -->
 
 ## Functions
