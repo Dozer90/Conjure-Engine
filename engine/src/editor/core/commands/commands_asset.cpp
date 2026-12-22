@@ -34,8 +34,7 @@
 #include <vector>
 
 // asset.* (docs/design/04_editor.md 4.4, R35): the editor-side asset database. Imports are synchronous on
-// the main thread; every destructive command captures the source and its .meta so asset.restore can undo it
-// with the same uuid.
+// the main thread. Commands snapshot the bytes they change for asset.restore, keeping the same uuid.
 
 namespace conjure::editor::support {
 
@@ -108,6 +107,22 @@ namespace conjure::editor::support {
                 }
             }
             return list;
+        }
+
+        /// <summary>
+        /// An importer switch restores only the sidecar. The source can change independently between steps.
+        /// </summary>
+        [[nodiscard]] command_inverse restore_metadata(std::string_view path, std::span<const std::byte> meta) {
+            return {"asset.restore", core::json::object({{"path", path}, {"metaBase64", base64_encode(meta)}})};
+        }
+
+        /// <summary>
+        /// Parse without normalising the original bytes kept for undo.
+        /// </summary>
+        [[nodiscard]] core::result<assets::asset_meta> parse_metadata(std::span<const std::byte> bytes) {
+            const std::string_view text = bytes.empty() ? std::string_view{} :
+              std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+            return assets::parse_asset_meta(text);
         }
 
         /// <summary>
@@ -558,15 +573,126 @@ namespace conjure::editor::support {
         // Handlers
 
         /// <summary>
-        /// The import of asset.import once its file is in place: registers the file when it is new, makes args.importer
-        /// the asset's importer, merges args.options into its settings, cooks it and requests a reload.
-        /// Returns the asset's record.
+        /// Puts back only the settings and recooks the current source. Preserve the original command error even
+        /// when recovery also fails, with a note explaining what could not be recovered.
+        /// </summary>
+        [[nodiscard]] core::error roll_back_metadata(
+          editor_context &context,
+          assets::asset_database &database,
+          const assets::asset_id &id,
+          std::string_view metaPath,
+          std::span<const std::byte> previous,
+          const core::error &failure
+        ) {
+            const auto restored = database.vfs().write_file_atomic(metaPath, previous);
+            if (!restored.has_value()) {
+                return with_note(
+                  failure,
+                  std::format("cannot restore '{}': {}", metaPath, restored.get_error().message())
+                );
+            }
+            const auto recooked = import_now(context, database, id);
+            if (!recooked.has_value()) {
+                return with_note(
+                  failure,
+                  std::format("restored metadata but could not recook: {}", recooked.get_error().message())
+                );
+            }
+            refresh_imported_asset(context, id);
+            return failure;
+        }
+
+        /// <summary>
+        /// Both import commands choose the importer before cooking. Only asset.import accepts new settings.
+        /// </summary>
+        [[nodiscard]] core::result<void> cook_with_settings(
+          editor_context &context,
+          assets::asset_database &database,
+          const assets::asset_id &id,
+          const core::json::value &args
+        ) {
+            CONJURE_TRY(apply_importer_argument(database, id, args));
+            const core::json::value options = args["options"];
+            if (options.is_object()) {
+                auto meta = database.read_meta(id);
+                if (!meta.has_value()) {
+                    return wrap(meta.get_error());
+                }
+                meta.value().settings.merge_patch(options);
+                const auto written = database.write_meta(id, meta.value());
+                if (!written.has_value()) {
+                    return wrap(written.get_error());
+                }
+            }
+            CONJURE_TRY(import_now(context, database, id));
+            refresh_imported_asset(context, id);
+            return core::result<void>::success();
+        }
+
+        /// <summary>
+        /// An external tool may have edited the sidecar since the last scan. Match set_importer by consulting
+        /// those bytes. Keep the previous settings for recovery and, for asset.import, for history.
+        /// </summary>
+        [[nodiscard]] core::result<void> import_existing(
+          editor_context &context,
+          assets::asset_database &database,
+          const assets::asset_id &id,
+          const core::json::value &args,
+          command_outcome *history
+        ) {
+            const std::string_view importer = string_or(args, "importer", "");
+            if (importer.empty()) {
+                return cook_with_settings(context, database, id, args);
+            }
+
+            const auto filePath = database.file_path_of(id);
+            const auto assetPath = database.asset_path_of(id);
+            if (!filePath.has_value() || !assetPath.has_value()) {
+                return core::make_error(protocol_error_code::ASSET_NOT_FOUND, "the asset has no source file");
+            }
+            const std::string metaPath = assets::meta_path_of(*filePath);
+            const auto before = database.vfs().read_file(metaPath);
+            if (!before.has_value()) {
+                return read_failure(metaPath, before.get_error());
+            }
+            const auto current = parse_metadata(before.value());
+            if (!current.has_value() || current.value().id != id) {
+                return invalid_args(std::format("invalid metadata for '{}'", *assetPath));
+            }
+            if (current.value().importerId == importer || current.value().importerId.empty()) {
+                return cook_with_settings(context, database, id, args);
+            }
+
+            const auto imported = cook_with_settings(context, database, id, args);
+            const auto after = database.vfs().read_file(metaPath);
+            if (!after.has_value()) {
+                const auto failure = imported.has_value() ? read_failure(metaPath, after.get_error()) :
+                  core::error(imported.get_error());
+                return roll_back_metadata(context, database, id, metaPath, before.value(), failure);
+            }
+            if (before.value() == after.value()) {
+                return imported;
+            }
+            if (!imported.has_value()) {
+                return roll_back_metadata(context, database, id, metaPath, before.value(), imported.get_error());
+            }
+            if (history != nullptr) {
+                history->inverse = restore_metadata(*assetPath, before.value());
+                history->replay = command_request{"asset.restore", restore_metadata(*assetPath, after.value()).args};
+            }
+            return core::result<void>::success();
+        }
+
+        /// <summary>
+        /// Registers a new file if necessary. Copies have their own whole-file backup and first registrations
+        /// have no previous importer to restore. Only an in-place edit of an existing file needs metadata history.
         /// </summary>
         core::result<assets::asset_record> import_in_place(
           editor_context &context,
           assets::asset_database &database,
           const std::string &assetPath,
-          const core::json::value &args
+          const core::json::value &args,
+          command_outcome *history = nullptr
         ) {
             std::optional<assets::asset_id> existing = database.find_by_path(assetPath);
             if (!existing.has_value()) {
@@ -575,24 +701,14 @@ namespace conjure::editor::support {
                     return wrap(added.get_error());
                 }
                 existing = added.value();
+                history = nullptr;
             }
             const assets::asset_id id = *existing;
-            // The importer first: switching resets the settings to the new importer's defaults, and the options
-            // are settings of the importer that will run.
-            CONJURE_TRY(apply_importer_argument(database, id, args));
-            const core::json::value options = args["options"];
-            if (options.is_object()) {
-                core::result<assets::asset_meta> meta = database.read_meta(id);
-                if (meta.has_value()) {
-                    meta.value().settings.merge_patch(options);
-                    const core::result<void> written = database.write_meta(id, meta.value());
-                    if (!written.has_value()) {
-                        return wrap(written.get_error());
-                    }
-                }
+            if (history != nullptr) {
+                CONJURE_TRY(import_existing(context, database, id, args, history));
+            } else {
+                CONJURE_TRY(cook_with_settings(context, database, id, args));
             }
-            CONJURE_TRY(import_now(context, database, id));
-            refresh_imported_asset(context, id);
             std::optional<assets::asset_record> record = database.find(id);
             if (!record.has_value()) {
                 return internal("the imported asset vanished from the database");
@@ -674,6 +790,7 @@ namespace conjure::editor::support {
             }
             source_backup backup = {};
             assets::asset_record record = {};
+            command_outcome outcome = {};
             if (copiedIn) {
                 // A file outside the assets root: copy it in. A relative source that is no asset names a file
                 // under the project root, never one in the editor's working directory (decision D24, code sweep
@@ -684,15 +801,19 @@ namespace conjure::editor::support {
                 CONJURE_TRY(require_writable(context, assetPath));
                 CONJURE_TRY_ASSIGN(record, copy_in_and_import(invocation, *database, source, assetPath, backup));
             } else {
-                CONJURE_TRY_ASSIGN(record, import_in_place(context, *database, assetPath, invocation.args));
+                CONJURE_TRY_ASSIGN(record, import_in_place(context, *database, assetPath, invocation.args, &outcome));
             }
             const assets::asset_id id = record.id;
-            core::result<command_inverse> restore = restore_inverse_for(*database, id);
-            if (!restore.has_value()) {
-                if (copiedIn) {
+            if (copiedIn) {
+                core::result<command_inverse> restore = restore_inverse_for(*database, id);
+                if (!restore.has_value()) {
                     return roll_back_source(context, *database, backup, restore.get_error());
                 }
-                return core::error(restore.get_error());
+                outcome.inverse = backup.content.has_value() ? restore_request_of(backup, assetPath) :
+                  command_inverse{"asset.delete", core::json::object({{"asset", id.to_string()}})};
+                outcome.replay = command_request{restore.value().name, std::move(restore.value().args)};
+            } else if (!outcome.inverse.has_value()) {
+                outcome.skipRecording = true;
             }
             core::json::document result = describe_record(*database, record);
             result.set("subAssets", sub_assets_of(*database, id));
@@ -701,25 +822,10 @@ namespace conjure::editor::support {
               core::json::object({{"uuid", id.to_string()}, {"path", assetPath}})
             );
             const bool replaced = copiedIn && backup.content.has_value();
-            command_outcome outcome = {};
             outcome.label = std::format("Import '{}'", assetPath);
             outcome.result = std::move(result);
             outcome.result.set("copied", copiedIn);
             outcome.result.set("replaced", replaced);
-            if (!copiedIn) {
-                // Registering or re-cooking a file that already lived under assets:// destroyed nothing, so
-                // there is nothing to undo: deleting the user's file on undo would be destructive.
-                outcome.skipRecording = true;
-                return outcome;
-            }
-            // The undo of a copy that replaced a file writes that file back with its .meta (so it keeps its uuid);
-            // otherwise it deletes the copy.
-            outcome.inverse = replaced ? restore_request_of(backup, assetPath) :
-              command_inverse{"asset.delete", core::json::object({{"asset", id.to_string()}})};
-            command_request replay = {};
-            replay.name = restore.value().name;
-            replay.args = std::move(restore.value().args);
-            outcome.replay = std::move(replay);
             return outcome;
         }
 
@@ -899,9 +1005,7 @@ namespace conjure::editor::support {
             }
             // Before the importer is switched: a reimport that cannot read its source changes nothing.
             CONJURE_TRY(require_source_file(*database, id));
-            CONJURE_TRY(apply_importer_argument(*database, id, invocation.args));
-            CONJURE_TRY(import_now(context, *database, id));
-            refresh_imported_asset(context, id);
+            CONJURE_TRY(import_existing(context, *database, id, invocation.args, nullptr));
             const std::optional<assets::asset_record> record = database->find(id);
             command_outcome outcome = {};
             outcome.result = record.has_value() ? describe_record(*database, *record) : core::json::document::object();
@@ -1084,20 +1188,76 @@ namespace conjure::editor::support {
             return outcome;
         }
 
+        /// <summary>
+        /// Recooks the current source with the supplied metadata. Neither success nor rollback writes the source.
+        /// </summary>
+        [[nodiscard]] core::result<command_outcome> restore_import_settings(
+          editor_context &context,
+          assets::asset_database &database,
+          const std::string &assetPath,
+          const std::string &filePath,
+          std::span<const std::byte> meta
+        ) {
+            const auto id = database.find_by_path(assetPath);
+            if (!id.has_value()) {
+                return path_not_found(std::format("no registered source at '{}'", assetPath));
+            }
+            if (database.find_by_file_path(filePath) != id) {
+                return invalid_args("asset.restore requires the primary asset's path for a metadata restore");
+            }
+            CONJURE_TRY(require_source_file(database, *id));
+            const auto parsed = parse_metadata(meta);
+            if (!parsed.has_value() || parsed.value().id != *id) {
+                return invalid_args("args.metaBase64: expected valid metadata with the source's uuid");
+            }
+            const std::string metaPath = assets::meta_path_of(filePath);
+            core::vfs::file_system &files = database.vfs();
+            const auto previous = files.read_file(metaPath);
+            if (!previous.has_value()) {
+                return read_failure(metaPath, previous.get_error());
+            }
+            // The watcher may have seen the deletion but not the return. Import skips a missing record.
+            const auto present = database.mark_source_present(*id);
+            if (!present.has_value()) {
+                return wrap(present.get_error());
+            }
+            const auto written = files.write_file_atomic(metaPath, meta);
+            if (!written.has_value()) {
+                return io_error(std::format("cannot write '{}': {}", metaPath, written.get_error().message()));
+            }
+            const auto imported = import_now(context, database, *id);
+            if (!imported.has_value()) {
+                return roll_back_metadata(context, database, *id, metaPath, previous.value(), imported.get_error());
+            }
+            refresh_imported_asset(context, *id);
+            command_outcome outcome = {};
+            outcome.label = std::format("Restore metadata for '{}'", assetPath);
+            outcome.result = core::json::object({{"uuid", id->to_string()}, {"path", assetPath}});
+            outcome.inverse = restore_metadata(assetPath, previous.value());
+            context.events().emit(editor_event::ASSET_IMPORTED, outcome.result);
+            return outcome;
+        }
+
         core::result<command_outcome> asset_restore(command_invocation &invocation) {
             editor_context &context = invocation.context;
             CONJURE_TRY_ASSIGN(assets::asset_database *database, require_database(context));
             CONJURE_TRY_ASSIGN(const std::string_view pathText, require_string(invocation.args, "path"));
-            CONJURE_TRY_ASSIGN(const std::string_view contentText, require_string(invocation.args, "contentBase64"));
             CONJURE_TRY_ASSIGN(const std::string assetPath, checked_asset_path(pathText));
             CONJURE_TRY(require_writable(context, assetPath));
             CONJURE_TRY_ASSIGN(const std::string filePath, file_path_for(*database, assetPath));
-            CONJURE_TRY_ASSIGN(const std::vector<std::byte> content, base64_decode(contentText));
             // Both payloads are decoded before anything is written, so a malformed .meta changes no file.
             std::optional<std::vector<std::byte>> meta = std::nullopt;
             if (invocation.args.contains("metaBase64")) {
                 CONJURE_TRY_ASSIGN(meta, base64_decode(string_or(invocation.args, "metaBase64", "")));
             }
+            if (!invocation.args.contains("contentBase64")) {
+                if (!meta.has_value()) {
+                    return invalid_args("asset.restore requires contentBase64 or metaBase64");
+                }
+                return restore_import_settings(context, *database, assetPath, filePath, *meta);
+            }
+            CONJURE_TRY_ASSIGN(const std::string_view contentText, require_string(invocation.args, "contentBase64"));
+            CONJURE_TRY_ASSIGN(const std::vector<std::byte> content, base64_decode(contentText));
             // What the asset and its .meta hold now: should the .meta be refused once the asset was replaced, or the
             // import fail after both were written over a file that was there, they get these bytes back (D4, code
             // sweep F090; failed_restore).
@@ -1156,7 +1316,8 @@ namespace conjure::editor::support {
             "(a .glb as \"conjure.physics.collision_mesh_importer\"); switching resets the settings to that "
             "importer's defaults. A copy onto a file that is already there is refused unless overwrite is true "
             "(result.replaced); a copy whose import fails leaves the destination as it was. Undo removes a copied "
-            "file, or writes back the file it replaced. Importing a file already inside the project records nothing. "
+            "file, or writes back the file it replaced. An in-place import records undo only when switching "
+            "an existing importer. Its undo and redo restore only the .meta and import the current source. "
             "Refreshes the asset and changed sub-assets, retrying failed loads. Switching importers can change "
             "the slot's type.",
             R"({"type":"object","properties":{"source":{"type":"string"},"destination":{"type":"string"},)"
@@ -1268,13 +1429,14 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "asset.restore",
-            "Writes a source (and its .meta) back from base64 and imports it, replacing what is there; the inverse "
-            "of asset.delete. An import that fails over a file that was there puts the files back as they were; "
-            "onto nothing it leaves them, marked failed, to import again once the cause is fixed. Undo writes back "
-            "a file it replaced, or deletes the asset. Refreshes it and changed sub-assets, retrying failed loads. "
+            "Requires contentBase64 or metaBase64 or both. Metadata alone restores only the .meta of a registered "
+            "asset with the same uuid and imports the current source. A missing source leaves history retryable. "
+            "With content, replaces the source and optionally its .meta. A failed import restores previous files "
+            "or keeps a new file marked failed for another attempt. Undo restores the replaced bytes or deletes "
+            "a new asset. Refreshes it and changed sub-assets, retrying failed loads. "
             "Restoring a different importer can change the slot's type.",
             R"({"type":"object","properties":{"path":{"type":"string"},"contentBase64":{"type":"string"},)"
-            R"("metaBase64":{"type":"string"}},"required":["path","contentBase64"]})",
+            R"("metaBase64":{"type":"string"}},"required":["path"]})",
             R"({"type":"object","properties":{"uuid":{"type":"string"},"path":{"type":"string"},)"
             R"("revision":{"type":"integer"}}})",
             command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::ON_DISK,

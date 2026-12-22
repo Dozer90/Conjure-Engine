@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `33ff451ffa31fc3d`
+- schemaHash: `2decddcc4b525bd8`
 - commands: 127
 
 ## `asset.create_folder`
@@ -90,9 +90,10 @@ source is an asset path or a file on disk; a relative one that is no asset is lo
 importer names the importer to use instead of the one chosen by extension (a .glb as
 "conjure.physics.collision_mesh_importer"); switching resets the settings to that importer's defaults. A copy onto a
 file that is already there is refused unless overwrite is true (result.replaced); a copy whose import fails leaves
-the destination as it was. Undo removes a copied file, or writes back the file it replaced. Importing a file already
-inside the project records nothing. Refreshes the asset and changed sub-assets, retrying failed loads. Switching
-importers can change the slot's type.
+the destination as it was. Undo removes a copied file, or writes back the file it replaced. An in-place import
+records undo only when switching an existing importer. Its undo and redo restore only the .meta and import the
+current source. Refreshes the asset and changed sub-assets, retrying failed loads. Switching importers can change
+the slot's type.
 
 Arguments:
 
@@ -166,18 +167,18 @@ Result:
 
 Flags: `mutates`, `requires_project`, `on_disk`
 
-Writes a source (and its .meta) back from base64 and imports it, replacing what is there; the inverse of
-asset.delete. An import that fails over a file that was there puts the files back as they were; onto nothing it
-leaves them, marked failed, to import again once the cause is fixed. Undo writes back a file it replaced, or deletes
-the asset. Refreshes it and changed sub-assets, retrying failed loads. Restoring a different importer can change the
-slot's type.
+Requires contentBase64 or metaBase64 or both. Metadata alone restores only the .meta of a registered asset with the
+same uuid and imports the current source. A missing source leaves history retryable. With content, replaces the
+source and optionally its .meta. A failed import restores previous files or keeps a new file marked failed for
+another attempt. Undo restores the replaced bytes or deletes a new asset. Refreshes it and changed sub-assets,
+retrying failed loads. Restoring a different importer can change the slot's type.
 
 Arguments:
 
 | Argument | Type | Required | Notes |
 |---|---|---|---|
 | `path` | `string` | yes | |
-| `contentBase64` | `string` | yes | |
+| `contentBase64` | `string` | no | |
 | `metaBase64` | `string` | no | |
 
 Result:

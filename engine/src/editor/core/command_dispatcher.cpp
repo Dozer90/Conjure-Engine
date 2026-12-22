@@ -17,6 +17,22 @@ namespace conjure::editor {
         constexpr usize MAX_ECHOED_NAME_BYTES = 128;
 
         /// <summary>
+        /// A metadata restore checks for its source before writing. If it was the first command in the step,
+        /// history can leave the step available for retry. A partially applied step is never safe to repeat.
+        /// </summary>
+        [[nodiscard]] protocol_error_code history_error(
+          const protocol_request &request,
+          const protocol_response &response,
+          bool first
+        ) {
+            if (first && response.errorCode == protocol_error_code::PATH_NOT_FOUND &&
+              request.command == "asset.restore" && !request.args.root().contains("contentBase64")) {
+                return response.errorCode;
+            }
+            return protocol_error_code::INTERNAL;
+        }
+
+        /// <summary>
         /// Appends the guid a value names when it is a guid string.
         /// </summary>
         void append_guid(const core::json::value &value, std::vector<core::uuid> &out) {
@@ -424,7 +440,7 @@ namespace conjure::editor {
             const std::optional<protocol_response> response = dispatch_internal(request);
             if (response.has_value() && !response->ok) {
                 outcome = core::make_error(
-                  protocol_error_code::INTERNAL,
+                  history_error(request, *response, index == inverses.size()),
                   std::format("undo of '{}' failed: {}", inverse.name, response->errorMessage)
                 );
                 break;
@@ -448,7 +464,7 @@ namespace conjure::editor {
             const std::optional<protocol_response> response = dispatch_internal(request);
             if (response.has_value() && !response->ok) {
                 outcome = core::make_error(
-                  protocol_error_code::INTERNAL,
+                  history_error(request, *response, &replay == replays.data()),
                   std::format("redo of '{}' failed: {}", replay.name, response->errorMessage)
                 );
                 break;

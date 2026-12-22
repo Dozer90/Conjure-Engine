@@ -44,6 +44,15 @@ namespace conjure::editor::support {
                   ? context.dispatcher().dispatch_inverses(entry->undo, invocation.clientId)
                   : context.dispatcher().dispatch_replays(entry->redo, invocation.clientId);
                 if (!done.has_value()) {
+                    if (done.get_error().is(protocol_error_code::PATH_NOT_FOUND)) {
+                        // Nothing in this step ran. Put the cursor back so the user can bring the source back.
+                        if (undo) {
+                            (void) stack.pop_for_redo();
+                        } else {
+                            (void) stack.pop_for_undo();
+                        }
+                        return core::error(done.get_error());
+                    }
                     stack.discard_at_cursor(undo);
                     CONJURE_LOG_ERROR(LOG_EDITOR, "history.{}: {}", undo ? "undo" : "redo", done.get_error().message());
                     // The commands applied before the failure changed the scene and announced nothing.

@@ -87,8 +87,8 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    the virtual file system; engine `PROJECT_NOT_FOUND` classifies as `PATH_NOT_FOUND`). `ASSET_NOT_FOUND` is an
    asset reference that names no asset (code sweep F656, 04_editor.md D20).
 3. The handler returns a `command_outcome`: result, inverse (mandatory for `MUTATES` without `NO_UNDO`;
-   `skipRecording` for a run that changed nothing undoable, such as `asset.import` of a file already inside
-   the project), an optional normalised replay and a label. The dispatcher records undo, bumps the revision,
+   `skipRecording` for a run that changed nothing undoable, such as an in-place import with the same importer),
+   an optional normalised replay and a label. The dispatcher records undo, bumps the revision,
    appends `revision` to the result and emits `scene.changed` and `command.executed`. The inverses and replays
    that `history.undo` / `redo` dispatch neither bump nor emit: the history command does both once per step
    (labelled `Undo X` / `Redo X`, or `... (failed)` after a step that broke off half-way). A mutating handler
@@ -116,6 +116,10 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    sends it too, because its callers settled the scene first.
    `asset.import` refuses a destination that exists unless `overwrite: true` (D10); the replace keeps the uuid,
    and its undo, like that of an `asset.restore` over an existing file, writes the old bytes and `.meta` back.
+   Switching an existing importer in place records only the before and after `.meta` bytes. A metadata-only
+   `asset.restore` cooks the current source without writing it. If a history step starts with this restore and
+   the source is missing, it returns `PATH_NOT_FOUND` and the step can be retried. Registering a file or
+   keeping the same importer in place records no undo entry.
    After a successful cook, `asset.import`, `asset.restore` and `asset.reimport` refresh the primary asset and
    changed sub-assets. They retry failed loads, including children whose cooked bytes are unchanged. Switching
    importers can change the type in the same slot, so references expecting the old type then read null.

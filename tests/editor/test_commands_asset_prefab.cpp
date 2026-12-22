@@ -603,6 +603,305 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(nodes.front().name == "second");
     }
 
+    TEST_CASE("regression - #341 switching an existing importer in place restores exact metadata on undo and redo") {
+        editor_test::headless_editor editor = {};
+        assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        constexpr std::string_view PATH = "models/switch.gltf";
+        const auto file = editor.project_directory() / "assets" / PATH;
+        const auto meta = editor.project_directory() / "assets/models/switch.gltf.meta";
+        write_file(file, TRIANGLE_GLTF);
+        const auto imported = editor.ok("asset.import", core::json::object({{"source", PATH}}));
+        const auto id = core::uuid::parse(imported.root()["uuid"].as_string());
+        REQUIRE(id.has_value());
+        const auto held = manager.load(*id);
+        manager.flush();
+        const auto model = held.ref<renderer::model_asset>();
+        REQUIRE(model.get() != nullptr);
+        const usize entries = editor.context().undo().size();
+        const auto importAs = [&](std::string_view importer) {
+            (void) editor.ok("asset.import", core::json::object({{"source", PATH}, {"importer", importer}}));
+            manager.flush();
+        };
+        importAs(imported.root()["importer"].as_string());
+        CHECK(editor.context().undo().size() == entries);
+
+        // Keep legal extra whitespace so reserialising the old settings cannot pass a byte comparison.
+        const std::string before = editor_test::read_text_file(meta) + "  \n";
+        write_file(meta, before);
+        importAs(physics::COLLISION_MESH_IMPORTER_ID);
+        const std::string after = editor_test::read_text_file(meta);
+        REQUIRE(after != before);
+        const auto collision = held.ref<physics::collision_mesh_asset>();
+        const auto checkCollision = [&]() {
+            CHECK(manager.find_slot(*id) == held.slot());
+            CHECK(held.type() == assets::asset_type_traits<physics::collision_mesh_asset>::id());
+            CHECK(model.get() == nullptr);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(collision.get()).triangle_count() == 1);
+            CHECK(editor_test::read_text_file(meta) == after);
+        };
+        checkCollision();
+        REQUIRE(editor.context().undo().size() == entries + 1);
+        const std::string reexported = std::string(TRIANGLE_GLTF) + "\n";
+        write_file(file, reexported);
+        (void) editor.ok("history.undo");
+        manager.flush();
+        CHECK(manager.find_slot(*id) == held.slot());
+        CHECK(held.type() == assets::asset_type_traits<renderer::model_asset>::id());
+        CHECK(collision.get() == nullptr);
+        const auto nodes = CONJURE_REQUIRE_NOT_NULL(model.get()).nodes();
+        REQUIRE_FALSE(nodes.empty());
+        CHECK(nodes.front().name == "triangle");
+        CHECK(editor_test::read_text_file(meta) == before);
+        (void) editor.ok("history.redo");
+        manager.flush();
+        checkCollision();
+        CHECK(editor_test::read_text_file(file) == reexported);
+    }
+
+    TEST_CASE("regression - #341 importer history recooks the current source and survives a missing file") {
+        editor_test::headless_editor editor = {};
+        assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        constexpr std::string_view PATH = "models/current.gltf";
+        const auto file = editor.project_directory() / "assets" / PATH;
+        const auto meta = editor.project_directory() / "assets/models/current.gltf.meta";
+        write_file(file, TRIANGLE_GLTF);
+        const auto imported = editor.ok("asset.import", core::json::object({{"source", PATH}}));
+        const auto id = core::uuid::parse(imported.root()["uuid"].as_string());
+        REQUIRE(id.has_value());
+        const auto held = manager.load(*id);
+        manager.flush();
+        const auto model = held.ref<renderer::model_asset>();
+        REQUIRE(model.get() != nullptr);
+        (void) editor.ok(
+          "asset.import",
+          core::json::object({{"source", PATH}, {"importer", physics::COLLISION_MESH_IMPORTER_ID}})
+        );
+        manager.flush();
+        const auto collision = held.ref<physics::collision_mesh_asset>();
+        CHECK(CONJURE_REQUIRE_NOT_NULL(collision.get()).bounds().min.x == doctest::Approx(0.0f));
+        const std::string switched = editor_test::read_text_file(meta);
+        const undo_stack &history = editor.context().undo();
+        REQUIRE(history.cursor() == 1);
+        const undo_entry &entry = *history.entries().front();
+        REQUIRE(entry.undo.size() == 1);
+        REQUIRE(entry.redo.size() == 1);
+        CHECK_FALSE(entry.undo.front().args.root().contains("contentBase64"));
+        CHECK_FALSE(entry.redo.front().args.root().contains("contentBase64"));
+
+        const auto checkMissing = [&](bool undo) {
+            std::error_code error = {};
+            REQUIRE(std::filesystem::remove(file, error));
+            // The watcher saw the deletion. A user can put the file back and retry before the next scan.
+            auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+            CONJURE_REQUIRE_OK(database.mark_source_missing(*id));
+            const u64 revision = editor.context().revision();
+            const std::string before = editor_test::read_text_file(meta);
+            const auto reply = editor.send(undo ? "history.undo" : "history.redo");
+            CHECK_FALSE(reply.ok);
+            CHECK(reply.errorCode == protocol_error_code::PATH_NOT_FOUND);
+            CHECK(reply.errorMessage.find(PATH) != std::string::npos);
+            CHECK_FALSE(std::filesystem::exists(file, error));
+            CHECK(editor_test::read_text_file(meta) == before);
+            CHECK(editor.context().revision() == revision);
+            CHECK(history.cursor() == (undo ? 1u : 0u));
+            CHECK(history.can_undo() == undo);
+            CHECK(history.can_redo() != undo);
+        };
+        SUBCASE("source edited in place") {
+            CHECK(editor_test::read_text_file(file) == TRIANGLE_GLTF);
+        }
+        SUBCASE("missing before undo") {
+            checkMissing(true);
+        }
+
+        std::string edited(TRIANGLE_GLTF);
+        constexpr std::string_view NAME = "triangle";
+        edited.replace(edited.find(NAME), NAME.size(), "edited");
+        write_file(file, edited);
+        const auto undone = editor.ok("history.undo");
+        REQUIRE(undone.root()["applied"].as_u64() == 1);
+        manager.flush();
+        CHECK(editor_test::read_text_file(file) == edited);
+        CHECK(collision.get() == nullptr);
+        const auto nodes = CONJURE_REQUIRE_NOT_NULL(model.get()).nodes();
+        REQUIRE_FALSE(nodes.empty());
+        CHECK(nodes.front().name == "edited");
+
+        SUBCASE("missing before redo") {
+            checkMissing(false);
+        }
+        constexpr std::string_view MESH = R"("mesh": 0)";
+        edited.replace(edited.find(MESH), MESH.size(), R"("mesh": 0, "translation": [4, 0, 0])");
+        write_file(file, edited);
+        const auto redone = editor.ok("history.redo");
+        REQUIRE(redone.root()["applied"].as_u64() == 1);
+        manager.flush();
+        CHECK(editor_test::read_text_file(file) == edited);
+        CHECK(editor_test::read_text_file(meta) == switched);
+        CHECK(manager.find_slot(*id) == held.slot());
+        CHECK(model.get() == nullptr);
+        const auto &bounds = CONJURE_REQUIRE_NOT_NULL(collision.get()).bounds();
+        CHECK(bounds.min.x == doctest::Approx(4.0f));
+        CHECK(bounds.max.x == doctest::Approx(5.0f));
+    }
+
+    TEST_CASE("regression - #341 asset.restore accepts metadata alone and requires at least one payload") {
+        editor_test::headless_editor editor = {};
+        constexpr std::string_view PATH = "models/restore.gltf";
+        const auto file = editor.project_directory() / "assets" / PATH;
+        const auto meta = editor.project_directory() / "assets/models/restore.gltf.meta";
+        write_file(file, TRIANGLE_GLTF);
+        (void) editor.ok("asset.import", core::json::object({{"source", PATH}}));
+        const std::string original = editor_test::read_text_file(meta);
+        const auto restore = [&](const std::string &bytes) {
+            const std::string encoded = support::base64_encode(std::as_bytes(std::span(bytes)));
+            return core::json::object({{"path", PATH}, {"metaBase64", encoded}});
+        };
+        CHECK(editor.fail("asset.restore", core::json::object({{"path", PATH}})) == protocol_error_code::INVALID_ARGS);
+        CHECK(editor.fail("asset.restore", restore("not JSON")) == protocol_error_code::INVALID_ARGS);
+        auto other = assets::parse_asset_meta(original);
+        CONJURE_REQUIRE_OK(other);
+        REQUIRE_FALSE(other.value().subAssets.empty());
+        const auto child = other.value().subAssets.front().id;
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto childPath = database.asset_path_of(child);
+        REQUIRE(childPath.has_value());
+        other.value().id = child;
+        auto childArgs = restore(assets::serialize_asset_meta(other.value()));
+        childArgs.set("path", *childPath);
+        CHECK(editor.fail("asset.restore", std::move(childArgs)) == protocol_error_code::INVALID_ARGS);
+        CHECK(editor_test::read_text_file(meta) == original);
+        other.value().id = core::uuid::generate();
+        CHECK(editor.fail("asset.restore", restore(assets::serialize_asset_meta(other.value()))) ==
+          protocol_error_code::INVALID_ARGS);
+        CHECK(editor_test::read_text_file(meta) == original);
+        const std::string changed = original + " \n";
+        (void) editor.ok("asset.restore", restore(changed));
+        CHECK(editor_test::read_text_file(meta) == changed);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(meta) == original);
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(meta) == changed);
+        CHECK(editor_test::read_text_file(file) == TRIANGLE_GLTF);
+
+        // A valid sidecar can still select an importer that is unavailable. Only the sidecar needs rollback.
+        auto unavailable = assets::parse_asset_meta(changed);
+        CONJURE_REQUIRE_OK(unavailable);
+        unavailable.value().importerId = "unavailable.importer";
+        editor.log().allow_errors();
+        const auto refused = editor.send("asset.restore", restore(assets::serialize_asset_meta(unavailable.value())));
+        CHECK_FALSE(refused.ok);
+        CHECK(editor_test::read_text_file(meta) == changed);
+        CHECK(editor_test::read_text_file(file) == TRIANGLE_GLTF);
+        CHECK(editor.context().undo().size() == 1);
+    }
+
+    TEST_CASE("regression - #341 a failed importer switch restores the original settings and model") {
+        editor_test::headless_editor editor = {};
+        assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        constexpr std::string_view PATH = "models/failed_switch.gltf";
+        const auto file = editor.project_directory() / "assets" / PATH;
+        const auto meta = editor.project_directory() / "assets/models/failed_switch.gltf.meta";
+        write_file(file, TRIANGLE_GLTF);
+        const auto imported = editor.ok(
+          "asset.import",
+          core::json::object({{"source", PATH}, {"options", core::json::object({{"scale", 2.5}})}})
+        );
+        const auto id = core::uuid::parse(imported.root()["uuid"].as_string());
+        REQUIRE(id.has_value());
+        const auto held = manager.load(*id);
+        manager.flush();
+        const auto model = held.ref<renderer::model_asset>();
+        REQUIRE(model.get() != nullptr);
+        const std::string before = editor_test::read_text_file(meta) + "  \n";
+        write_file(meta, before);
+        // Recooking the source with its original importer must replace the old, still loaded model.
+        std::string edited(TRIANGLE_GLTF);
+        constexpr std::string_view NAME = "triangle";
+        edited.replace(edited.find(NAME), NAME.size(), "updated");
+        write_file(file, edited);
+
+        editor.log().allow_errors();
+        const auto failSwitch = [&](std::string_view command, bool batch) {
+            const std::string_view key = command == "asset.import" ? "source" : "asset";
+            auto args = core::json::object({{key, PATH}, {"importer", "conjure.renderer.texture"}});
+            if (!batch) {
+                return editor.send(command, std::move(args));
+            }
+            const auto child = core::json::object({{"cmd", command}, {"args", args}});
+            return editor.send("editor.batch", core::json::object({{"commands", core::json::array({child})}}));
+        };
+        protocol_response reply = {};
+        SUBCASE("asset.import") {
+            reply = failSwitch("asset.import", false);
+        }
+        SUBCASE("asset.reimport") {
+            reply = failSwitch("asset.reimport", false);
+        }
+        SUBCASE("asset.import in an atomic batch") {
+            reply = failSwitch("asset.import", true);
+            CHECK(reply.errorDetails.root()["failedIndex"].as_i64(-1) == 0);
+        }
+        SUBCASE("asset.reimport in an atomic batch") {
+            reply = failSwitch("asset.reimport", true);
+            CHECK(reply.errorDetails.root()["failedIndex"].as_i64(-1) == 0);
+        }
+        REQUIRE_FALSE(reply.ok);
+        CHECK(reply.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(reply.errorMessage.find("stb_image:") != std::string::npos);
+        CHECK(editor.context().undo().size() == 0);
+        CHECK(editor_test::read_text_file(file) == edited);
+        CHECK(editor_test::read_text_file(meta) == before);
+        const auto info = editor.ok("asset.info", core::json::object({{"asset", id->to_string()}}));
+        CHECK(info.root()["status"].as_string() == "OK");
+        CHECK(info.root()["importer"].as_string() == "conjure.renderer.gltf");
+        CHECK(info.root()["settings"]["scale"].as_f64() == doctest::Approx(2.5));
+        manager.flush();
+        CHECK(manager.find_slot(*id) == held.slot());
+        const auto nodes = CONJURE_REQUIRE_NOT_NULL(model.get()).nodes();
+        REQUIRE_FALSE(nodes.empty());
+        CHECK(nodes.front().name == "updated");
+        CHECK(nodes.front().localTransform.scale.x == doctest::Approx(2.5f));
+    }
+
+    TEST_CASE("regression - #341 importer history follows the sidecar on disk and is independent of source size") {
+        editor_test::headless_editor editor = {};
+        constexpr std::string_view PATH = "models/outside.gltf";
+        const auto file = editor.project_directory() / "assets" / PATH;
+        const auto meta = editor.project_directory() / "assets/models/outside.gltf.meta";
+        write_file(file, TRIANGLE_GLTF);
+        const auto options = core::json::object({{"scale", 4.0}});
+        const auto imported = editor.ok("asset.import", core::json::object({{"source", PATH}, {"options", options}}));
+        const std::string original = editor_test::read_text_file(meta);
+        const auto importAs = [&](std::string_view importer) {
+            (void) editor.ok("asset.import", core::json::object({{"source", PATH}, {"importer", importer}}));
+        };
+        importAs(physics::COLLISION_MESH_IMPORTER_ID);
+        const undo_stack &history = editor.context().undo();
+        REQUIRE(history.size() == 1);
+        const usize bytes = history.entries().back()->byteSize;
+        const std::string switched = editor_test::read_text_file(meta);
+        REQUIRE(switched != original);
+        // An external tool restored the settings before the watcher ran. The database still says collision.
+        write_file(meta, original);
+        SUBCASE("already the requested importer on disk") {
+            importAs(imported.root()["importer"].as_string());
+            CHECK(history.size() == 1);
+            CHECK(editor_test::read_text_file(meta) == original);
+        }
+        SUBCASE("a second switch over a larger source") {
+            const std::string padded = std::string(TRIANGLE_GLTF) + std::string(65536, ' ');
+            write_file(file, padded);
+            importAs(physics::COLLISION_MESH_IMPORTER_ID);
+            REQUIRE(history.size() == 2);
+            CHECK(history.entries().back()->byteSize == bytes);
+            CHECK(editor_test::read_text_file(meta) == switched);
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::read_text_file(meta) == original);
+            CHECK(editor_test::read_text_file(file) == padded);
+        }
+    }
+
     TEST_CASE("regression - A9-2 asset.import, undo and redo refresh and re-type a loaded glTF in place") {
         editor_test::headless_editor editor = {};
         assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
