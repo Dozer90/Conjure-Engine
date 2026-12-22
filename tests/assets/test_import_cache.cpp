@@ -27,6 +27,54 @@ namespace {
         return bytes.value();
     }
 
+    /// <summary>
+    /// How many files under the cache root still carry a temporary's name.
+    /// </summary>
+    usize temporaries_in_cache(const pipeline_fixture &fixture) {
+        usize count = 0;
+        CONJURE_REQUIRE_OK(fixture.fileSystem->enumerate(
+          fixture.cache().root(),
+          core::vfs::enumerate_flags::RECURSIVE | core::vfs::enumerate_flags::FILES,
+          [&count](std::string_view path, const core::vfs::file_stat &) {
+              count += path.find(".tmp") != std::string_view::npos ? 1u : 0u;
+          }
+        ));
+        return count;
+    }
+
+    /// <summary>
+    /// Where the A9-5 cases start: robot.ta with two sub-assets, imported as "v1", then rewritten on disk as "v2".
+    /// The blobs are the cached files of "v1".
+    /// </summary>
+    struct rewritten_robot {
+        asset_id robot = {};
+        asset_id body = {};
+        asset_id head = {};
+        std::vector<std::byte> robotBlob = {};
+        std::vector<std::byte> bodyBlob = {};
+        std::vector<std::byte> headBlob = {};
+    };
+
+    rewritten_robot import_then_rewrite_robot(pipeline_fixture &fixture) {
+        fixture.write_source("robot.ta", "sub Body\nsub Head\nv1");
+        fixture.scan_and_import();
+        rewritten_robot result = {};
+        result.robot = fixture.id_of("robot.ta");
+        result.body = fixture.database->find_by_path("assets://robot.ta#Body").value();
+        result.head = fixture.database->find_by_path("assets://robot.ta#Head").value();
+        result.robotBlob = blob_bytes(fixture, result.robot);
+        result.bodyBlob = blob_bytes(fixture, result.body);
+        result.headBlob = blob_bytes(fixture, result.head);
+        fixture.write_source("robot.ta", "sub Body\nsub Head\nv2");
+        return result;
+    }
+
+    void check_robot_is_whole_at(const pipeline_fixture &fixture, const rewritten_robot &robot, std::string_view text) {
+        CHECK(text_of(fixture.cache().read(robot.robot).value().payload) == text);
+        CHECK(text_of(fixture.cache().read(robot.body).value().payload) == "Body:" + std::string(text));
+        CHECK(text_of(fixture.cache().read(robot.head).value().payload) == "Head:" + std::string(text));
+    }
+
     constexpr std::array<std::string_view, 1> RACE_EXTENSIONS = {".race"};
 
     /// <summary>
@@ -520,5 +568,121 @@ TEST_SUITE("assets/import_cache") {
         CHECK_FALSE(fixture.cache().contains(test_id(80)));
         REQUIRE(report.value().failures.size() == 1);
         CHECK(report.value().failures[0].message.find(named) != std::string::npos);
+    }
+
+    TEST_CASE("regression - A9-5 an import whose second cached file cannot be written keeps every previous file") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        const rewritten_robot robot = import_then_rewrite_robot(fixture);
+
+        // The disk fills up while the second of the source's three cached files is written.
+        fixture.probe.fail_call(operation::WRITE_FILE, ".cab.tmp", 2);
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        core::result<import_report> report = fixture.database->import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().sourcesFailed == 1);
+        CHECK(blob_bytes(fixture, robot.robot) == robot.robotBlob);
+        CHECK(blob_bytes(fixture, robot.body) == robot.bodyBlob);
+        CHECK(blob_bytes(fixture, robot.head) == robot.headBlob);
+        CHECK(temporaries_in_cache(fixture) == 0);
+        CHECK(fixture.database->find(robot.robot)->status == asset_record_status::IMPORT_FAILED);
+        CHECK(fixture.database->stale_ids() == std::vector<asset_id>{robot.robot});
+        REQUIRE(report.value().failures.size() == 1);
+        CHECK(report.value().failures[0].message.find("nothing was replaced") != std::string::npos);
+    }
+
+    TEST_CASE("regression - A9-5 a source whose cached files could not be written stays stale without a scan") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        const rewritten_robot robot = import_then_rewrite_robot(fixture);
+
+        // What hot reload does with a saved file: it imports it at once, with no scan in between.
+        fixture.probe.fail_call(operation::WRITE_FILE, ".cab.tmp", 2);
+        core::result<import_report> report =
+          fixture.database->import(std::vector<asset_id>{robot.robot}, fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().sourcesFailed == 1);
+        CHECK(fixture.database->stale_ids() == std::vector<asset_id>{robot.robot});
+
+        fixture.probe.clear_failures();
+        report = fixture.database->import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().sourcesImported == 1);
+        check_robot_is_whole_at(fixture, robot, "v2");
+        CHECK(fixture.database->stale_ids().empty());
+    }
+
+    TEST_CASE("regression - A9-5 the import after a failed one replaces every file") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        const rewritten_robot robot = import_then_rewrite_robot(fixture);
+        fixture.probe.fail_call(operation::WRITE_FILE, ".cab.tmp", 2);
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        core::result<import_report> report = fixture.database->import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        REQUIRE(report.value().sourcesFailed == 1);
+
+        fixture.probe.clear_failures();
+        report = fixture.database->import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().sourcesImported == 1);
+        check_robot_is_whole_at(fixture, robot, "v2");
+        CHECK(fixture.database->find(robot.robot)->status == asset_record_status::OK);
+        CHECK(fixture.database->stale_ids().empty());
+        CHECK(temporaries_in_cache(fixture) == 0);
+    }
+
+    TEST_CASE("regression - A9-5 a replace that stops halfway reports how far it got and keeps new sub-asset ids") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        fixture.write_source("robot.ta", "sub Body\nv1");
+        fixture.scan_and_import();
+        const asset_id robot = fixture.id_of("robot.ta");
+        const asset_id body = fixture.database->find_by_path("assets://robot.ta#Body").value();
+        const std::vector<std::byte> robotBlob = blob_bytes(fixture, robot);
+
+        // The new version has a sub-asset the meta does not know yet. All three cached files are written, and the
+        // second of the three replacements fails (their order: Body, Tail, then the primary).
+        fixture.write_source("robot.ta", "sub Body\nsub Tail\nv2");
+        fixture.probe.fail_call(operation::RENAME, ".cab", 2);
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        core::result<import_report> report = fixture.database->import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().sourcesFailed == 1);
+        CHECK(blob_bytes(fixture, robot) == robotBlob);
+        CHECK(text_of(fixture.cache().read(body).value().payload) == "Body:v2");
+        CHECK(temporaries_in_cache(fixture) == 0);
+        CHECK(fixture.database->find(robot)->status == asset_record_status::IMPORT_FAILED);
+        CHECK(fixture.database->stale_ids() == std::vector<asset_id>{robot});
+        REQUIRE(report.value().failures.size() == 1);
+        CHECK(report.value().failures[0].message.find("1 of 3") != std::string::npos);
+
+        // Tail's cached file was not put in place, but the uuid this run gave it is in the meta, so the next import
+        // writes the same file instead of giving Tail another uuid.
+        const asset_meta meta = read_asset_meta(*fixture.fileSystem, "assets/robot.ta.meta").value();
+        const sub_asset_entry *tail = meta.find_sub_asset("Tail");
+        REQUIRE(tail != nullptr);
+        const asset_id tailId = tail->id;
+        CHECK_FALSE(fixture.database->find(tailId).has_value());
+        CHECK_FALSE(fixture.cache().contains(tailId));
+
+        fixture.probe.clear_failures();
+        report = fixture.database->import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().sourcesImported == 1);
+        CHECK(fixture.database->find_by_path("assets://robot.ta#Tail") == tailId);
+        CHECK(text_of(fixture.cache().read(robot).value().payload) == "v2");
+        CHECK(text_of(fixture.cache().read(body).value().payload) == "Body:v2");
+        REQUIRE(fixture.cache().contains(tailId));
+        CHECK(text_of(fixture.cache().read(tailId).value().payload) == "Tail:v2");
+        CHECK(fixture.database->stale_ids().empty());
     }
 }

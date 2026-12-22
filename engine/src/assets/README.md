@@ -115,7 +115,14 @@ Cache validity is content based: `sourceHash` (source bytes plus side files, sor
 `settingsHash` (canonical JSON), importer version, type version and blob format version are all
 written into the blob header and compared at scan; mtime + size only decides whether to re-hash
 (a source with side files is always re-hashed, since their changes are invisible in its own stat).
-Every cache, meta, pack and snapshot write is `tmp + rename`. The cooker alternates
+Every cache, meta, pack and snapshot write is `tmp + rename`. An import stages every cached file of a source
+first (`asset_cache::write_staged`) and replaces them only when all are on disk (`commit_staged`, sub-assets
+first, the primary last), so a write that fails leaves every previous file in place ("nothing was replaced") and
+no temporary behind. A failed import whose importer finished gives the record the hashes of what was imported,
+so the source stays stale and the next import replaces the whole set. Only a rename that fails after an earlier
+one succeeded leaves newer sub-assets beside the older primary: the failure says how many of the files were
+replaced, and the uuids of sub-assets that were new in that run are written to the meta so the next import
+reuses them (A9-5). The cooker alternates
 `dependency_closure` and `import` until no member of the closure is left to import (each source at
 most once per cook), because a source's dependencies are only known once it has been imported; only
 members of the final closure can fail the cook. With `includeAll`, `NO_IMPORTER` and `MISSING_SOURCE` records

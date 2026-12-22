@@ -214,8 +214,9 @@ struct asset_database::source_job {
     std::vector<std::string> sideFiles = {};
     std::vector<std::string> warnings = {};
     std::optional<core::error> failure = std::nullopt;
-    u64 sourceHash = 0;
+    u64 sourceHash = 0;                // 0 until the importer has finished
     u32 importerVersion = 0;
+    bool partlyCommitted = false;      // some cached files were replaced before the failure
 };
 
 /*===========================================================================*/
@@ -1008,6 +1009,12 @@ core::result<import_report> asset_database::import(std::span<const asset_id> ids
         // write could make disagree with the blob.
         job.sourceHash = hash_source_bytes(bytes.value(), job.sideFiles);
         const u64 settingsHash = canonical_settings_hash(job.meta.settings.root());
+
+        // Stage, then replace: every output is written beside its cached file first, and only when all of them
+        // are on disk are they put in place. A write that fails (a full disk) then leaves every cached file of
+        // the source as it was, not parts of two versions that do not belong together.
+        std::vector<asset_id> staged = {};
+        staged.reserve(output.value().assets.size());
         for (imported_asset &asset : output.value().assets) {
             source_job::produced item = {};
             item.id = asset.subPath.empty() ? job.id : job.subAssets->id_for(asset.subPath);
@@ -1032,12 +1039,51 @@ core::result<import_report> asset_database::import(std::span<const asset_id> ids
             const cooked_blob blob = make_cooked_blob(header, item.dependencies, std::move(asset.payload));
             item.payloadHash = blob.header.payloadHash;
 
-            core::result<void> written = mCache->write(blob);
+            core::result<void> written = mCache->write_staged(blob);
             if (!written.has_value()) {
-                job.failure = written.get_error();
+                mCache->discard_staged(item.id);
+                for (const asset_id &id : staged) {
+                    mCache->discard_staged(id);
+                }
+                job.failure = core::make_error(
+                  assets_error::IO_ERROR,
+                  std::format("{}; nothing was replaced", written.get_error().message())
+                );
                 return;
             }
+            // Two outputs under one uuid share a staged file; the later one wins, as it always did.
+            if (std::find(staged.begin(), staged.end(), item.id) == staged.end()) {
+                staged.push_back(item.id);
+            }
             job.outputs.push_back(std::move(item));
+        }
+
+        // The primary goes last: it is the file a load starts from, and while it is the old one the source
+        // still reads as stale. A rename needs no new space, so a failure here takes a failing disk or another
+        // program holding a file; what was replaced by then stays, and the next import finishes the set.
+        std::erase(staged, job.id);
+        staged.push_back(job.id);
+        for (usize position = 0; position < staged.size(); ++position) {
+            core::result<void> committed = mCache->commit_staged(staged[position]);
+            if (committed.has_value()) {
+                continue;
+            }
+            for (usize rest = position; rest < staged.size(); ++rest) {
+                mCache->discard_staged(staged[rest]);
+            }
+            job.partlyCommitted = position > 0;
+            job.failure = core::make_error(
+              assets_error::IO_ERROR,
+              position == 0
+                ? std::format("{}; nothing was replaced", committed.get_error().message())
+                : std::format(
+                    "{} of {} cached files were replaced before '{}'; import it again to finish",
+                    position,
+                    staged.size(),
+                    committed.get_error().message()
+                  )
+            );
+            return;
         }
     };
     if (sourceJobs.size() > 1) {
@@ -1076,6 +1122,19 @@ core::result<import_report> asset_database::import(std::span<const asset_id> ids
 core::result<void> asset_database::apply_import_results(std::vector<source_job> &sourceJobs, import_report &report) {
     const std::unique_lock lock(mMutex);
     core::flat_hash_set<asset_id> droppedSubAssets = {};
+
+    // The uuids an import gave to sub-assets its meta did not list yet go into the meta (it is append-only).
+    const auto write_new_sub_assets = [this](source_job &job) {
+        job.meta.subAssets = job.subAssets->entries();
+        core::result<void> written = write_asset_meta(
+          file_system_of(job.mountIndex),
+          meta_path_of(job.filePath),
+          job.meta
+        );
+        if (!written.has_value()) {
+            CONJURE_LOG_WARN(LOG_ASSETS, "{}", written.get_error().message());
+        }
+    };
     for (source_job &job : sourceJobs) {
         if (job.entryIndex >= mEntries.size() || mEntries[job.entryIndex].record.id != job.id) {
             ++report.sourcesSkipped;
@@ -1103,13 +1162,26 @@ core::result<void> asset_database::apply_import_results(std::vector<source_job> 
                 primary.record.importerId = job.meta.importerId;
                 primary.record.importerVersion = noImporter ? job.meta.importerVersion : job.importerVersion;
             }
-            if (job.importer != nullptr) {
+
+            // The importer finished and it is the cache that could not take the result. The cached files are
+            // (mostly) the previous import's, and without a scan the record still carries that import's hashes,
+            // so the two would agree and the source would look up to date while holding the old version. The
+            // record takes the hashes of what was imported, and the stale check keeps asking for an import.
+            const bool cacheRefused = job.sourceHash != 0;
+            if (cacheRefused) {
+                primary.record.sourceHash = job.sourceHash;
+                primary.record.settingsHash = canonical_settings_hash(job.meta.settings.root());
+            } else if (job.importer != nullptr) {
                 primary.importerSwitched = false;   // the switch was tried; IMPORT_FAILED waits for a change
             }
             for (const usize child : children) {
                 mEntries[child].record.status = status;
                 mEntries[child].record.importerId = primary.record.importerId;
                 mEntries[child].record.importerVersion = primary.record.importerVersion;
+                if (cacheRefused) {
+                    mEntries[child].record.sourceHash = primary.record.sourceHash;
+                    mEntries[child].record.settingsHash = primary.record.settingsHash;
+                }
             }
 
             // Side files asked for by the failed import join the known ones (never replace them: a
@@ -1128,6 +1200,13 @@ core::result<void> asset_database::apply_import_results(std::vector<source_job> 
             }
             report.failures.push_back(import_failure{job.id, job.assetPath, job.failure->to_string()});
             ++report.sourcesFailed;
+
+            // A sub-asset that is new in this run may have its cached file in place under a uuid only this run
+            // knows. Keeping the uuid lets the next import write the same file again, instead of leaving an
+            // orphan behind and giving the sub-asset another uuid. Its record comes with that import.
+            if (job.partlyCommitted && job.subAssets->changed() && !mMounts[job.mountIndex].readOnly) {
+                write_new_sub_assets(job);
+            }
             continue;
         }
 
@@ -1220,15 +1299,7 @@ core::result<void> asset_database::apply_import_results(std::vector<source_job> 
               mMounts[job.mountIndex].name
             );
         } else if (job.subAssets->changed()) {
-            job.meta.subAssets = job.subAssets->entries();
-            core::result<void> written = write_asset_meta(
-              file_system_of(job.mountIndex),
-              meta_path_of(job.filePath),
-              job.meta
-            );
-            if (!written.has_value()) {
-                CONJURE_LOG_WARN(LOG_ASSETS, "{}", written.get_error().message());
-            }
+            write_new_sub_assets(job);
         }
     }
 
