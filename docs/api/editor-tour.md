@@ -73,11 +73,12 @@ dropdowns that look like fields, tabs, the header rows of sections and groups, t
 menus, and the colour picker's square and strips, where you pick a colour by pointing. It also stays on a read-only
 checkbox or swatch, on a pin that a wider pin already covers, and on a disabled field.
 
-Several panels show their contents in columns: names beside values in the Inspector, Project settings, the Profiler
-and Themes, and the columns of the Assets and Persist tables, the Console and the AI session. A thin line runs down
-between two columns wherever you can change their widths. Drag it to resize them, and double-click it to give a
-column its starting width back. The line looks the same when you point at it or drag it: the left-right arrows of
-the pointer are the only sign that it moves. Your widths stay when you close and reopen a panel.
+Several panels show their contents in columns: names beside values in the Inspector, Project settings, the Profiler and
+Themes, and the columns of the Assets and Persist tables, the Console and the AI session. A thin line runs down between
+two columns wherever you can change their widths. Drag it to resize them, and double-click it to give a column its
+starting width back. The line looks the same when you point at it or drag it: the left-right arrows of the pointer are
+the only sign that it moves. The widths you drag are remembered for you: they are the same in every project, and they
+are still there after you restart the editor.
 
 ### Hierarchy
 

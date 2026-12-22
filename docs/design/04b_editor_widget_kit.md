@@ -64,7 +64,7 @@ forward-declared where a signature needs one):
 | Header | Content |
 |---|---|
 | `kit.h` | umbrella header for modules |
-| `kit_context.h` | `kit_context` (tokens, fonts, icons, frame record, canary audit), `current()`, `set_current()`, `stock_style` |
+| `kit_context.h` | `kit_context` (tokens, fonts, icons, frame record, canary audit), `current()`, `set_current()`, `stock_style`, `width_store` (amended 2026-12-23, #352) |
 | `tokens.h` | `colour_token`, `metric`, `type_role`, `tone`, `token_set`, `make_token_set()`, token names |
 | `icons.h` | `icon_registry`, `parse_icon_svg()`, `icon_problem`, the built-in icon names |
 | `paint.h` | `rect`, `painter`, `text_metrics`, `measure_text()` |
@@ -1624,8 +1624,10 @@ date below, and since then the approved editor, not the mockup, is the reference
   so a type or class keeps its width whichever entity or slot shows it, and sections of one width key drag together.
   Undragged sections share the grid's default (the Inspector's 78 px; the other three the panel's widest label,
   capped by `property_label_room`), so at rest every line and value sits at one x, as in the mock-up. The width lives
-  in the panel window's state storage for as long as the editor runs: it survives other selections, closing and
-  reopening the panel, Play and Stop and scene changes, and is not written to the layout (#352 is open to keep it).
+  in the panel window's state storage: it survives other selections, closing and reopening the panel, Play and Stop
+  and scene changes. A grid given `property_grid_props::persistScope` also keeps each dragged width beyond the
+  session, as `<scope>:<width key>` in the kit's width store (below); the four grids have one (`inspector`,
+  `project_settings`, `themes`, `profiler`) (amended 2026-12-23, #352).
   At 100 % the label can shrink to 48 px and the values keep 165 px, for three 15 px axis tags and three 40 px
   fields, giving labels a range of 48 to 132 px in a 340 px panel. Below 286 px the widest label is the default
   78 px. A panel narrowed after a drag squeezes the dragged width and gives it back when it grows.
@@ -1638,6 +1640,19 @@ date below, and since then the approved editor, not the mockup, is the reference
   there the line stops and the pointer runs on. A narrowed panel squeezes the dragged columns and gives the widths
   back when it grows. The build-errors dialog's log list stays fixed: the dialog sizes itself from its lines' natural
   widths, which dragged widths would fight.
+  A table given `table_view_props::persistScope` keeps a column's dragged width as `<scope>/<header>`, so a renamed
+  header loses its width, and a column whose header is blank or repeated, or that is not resizable, is not kept. A log
+  list given `list_view_props::persistScope` keeps `<scope>/time`, `<scope>/level` and `<scope>/category`, one key per
+  resizable column. The Assets table (`table:assets`), the two Persist tables (`table:persist`,
+  `table:persist_skipped`) and the Console and AI Session logs (`log:console`, `log:ai_session`) have one (amended
+  2026-12-23, #352).
+  **The width store (amended 2026-12-23, #352).** `kit::width_store` is two hooks that the owner of the kit sets with
+  `kit_context::set_widths`. `find(key)` is asked once per key and window, the first frame the width is needed, and
+  its answer seeds the window's state; `remember(key, width)` hears once when a drag that moved a width is released,
+  and `remember(key, nullopt)` when a double click resets the column, never during a drag. The kit knows no file: the
+  editor's store keeps the widths in the user settings' `columnWidths`, in pixels at 100 % ([04_editor.md
+  3.15](04_editor.md#315-themes)). An editor run without a person (headless, `--exec`, `--export`) sets no store, so
+  there, as for an empty scope and in every kit test that sets none, widths last the session.
   Everywhere, a click stores nothing: nothing is stored until the pointer moves 3 px sideways (half ImGui's drag
   threshold, shared with a number field's scrub), so a press that slips up or down stays a click; a drag in a narrowed
   panel starts from the widths shown, and a press whose pointer position is unknown writes nothing. Differences from the

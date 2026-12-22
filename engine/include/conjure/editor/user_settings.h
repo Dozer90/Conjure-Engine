@@ -13,8 +13,8 @@
 #include <vector>
 
 // Per-user editor preferences (docs/design/04_editor.md D12, 3.14, 3.15, 04b_editor_widget_kit.md 3.16.2): the active
-// theme, the recent projects, the UI scale and the code ligatures switch, kept in <user config>/editor_settings.json,
-// never in a project. The file is UTF-8 JSON:
+// theme, the recent projects, the UI scale, the code ligatures switch and the dragged column widths, kept in
+// <user config>/editor_settings.json, never in a project. The file is UTF-8 JSON:
 //
 //   {"schema_version": 1, "activeTheme": "Midnight", "uiScale": 100, "codeLigatures": true,
 //    "recentProjects": [{"root": "C:/Users/Jo/Games/Grid Sweeper", "name": "Grid Sweeper"}],

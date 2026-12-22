@@ -365,13 +365,15 @@ full control.
 
 The person's own preferences live outside every project, in `<user config>/editor_settings.json`
 (`conjure/editor/user_settings.h`): `editor_user_settings { activeTheme = "Midnight", recentProjects, uiScale = 100,
-codeLigatures = true }`.
+codeLigatures = true, columnWidths }`.
 
 - `recentProjects` is most recent first, at most `MAX_RECENT_PROJECTS` (10), each a `recent_project { root, name }`
   with an absolute, lexically normal root.
 - `uiScale` is a percentage from `MIN_UI_SCALE` (50) to `MAX_UI_SCALE` (300) that scales the editor's text and sizes.
 - `codeLigatures` switches the code font's ligatures ([Fonts and code ligatures](fonts.md#code-ligatures)).
 - `activeTheme` is the theme the user chose ([Themes](themes.md)).
+- `columnWidths` holds the column widths the person dragged, in pixels at 100 % scale, by the key of a panel's section
+  or column ([User settings](../../applications.md#user-settings)).
 
 The user configuration folder is `--user-config` when it is given, made absolute and lexically normal, otherwise
 the platform's (`%APPDATA%/Conjure` on Windows, `$XDG_CONFIG_HOME/conjure` or `~/.config/conjure` on Linux,

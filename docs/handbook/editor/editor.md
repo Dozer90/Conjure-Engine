@@ -322,14 +322,14 @@ project from an untrusted one). There is no restricted mode because `modules_sub
 ### User configuration
 
 Per-user preferences live in `<user config>/editor_settings.json`, never in a project: the active theme, the recent
-projects, the UI scale and the code ligatures switch (`conjure/editor/user_settings.h`). `editor_application`
-resolves the folder (`--user-config`, else `platform::user_config_directory()`) and loads the settings once, when it
-creates the context; every change is an atomic read-modify-write of the file, because several editors may share it.
-The UI reaches core through `editor_ui_host`: the UI layer registers itself with `editor_context::set_ui_host` while
-attached, `rebind` forgets it, and `editor.layout.reset` answers `NOT_AVAILABLE` without a host (and
-`PROJECT_NOT_OPEN` without a project, since the start screen has no layout). The folder and the settings survive
-`rebind`. [User settings](applications.md#user-settings) has the details, and
-[Startup order](applications.md#startup-order) gives where the settings are loaded and the start-screen fall-back.
+projects, the UI scale, the code ligatures switch and the dragged column widths (`conjure/editor/user_settings.h`).
+`editor_application` resolves the folder (`--user-config`, else `platform::user_config_directory()`) and loads the
+settings once, when it creates the context; every change is an atomic read-modify-write of the file, because several
+editors may share it. The UI reaches core through `editor_ui_host`: the UI layer registers itself with
+`editor_context::set_ui_host` while attached, `rebind` forgets it, and `editor.layout.reset` answers `NOT_AVAILABLE`
+without a host (and `PROJECT_NOT_OPEN` without a project, since the start screen has no layout). The folder and the
+settings survive `rebind`. [User settings](applications.md#user-settings) has the details, and [Startup
+order](applications.md#startup-order) gives where the settings are loaded and the start-screen fall-back.
 
 ### Play-mode persist
 
