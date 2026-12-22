@@ -46,7 +46,7 @@ lock, so a hook may look types up.
 
 | Member | Called | What `asset_manager` installs |
 |---|---|---|
-| `isInUse` | by `unregister_type` before anything changes, and by `asset_type_registry::is_in_use` | true while a slot of the type is `LOADED` or in flight; retired payloads do not count |
+| `isInUse` | by `unregister_type` before anything changes, and by `asset_type_registry::is_in_use` | true while a slot of the type is `LOADED` or in flight, or a running job could be decoding the type (the type it was scheduled with, a type waiting for it to end, or an untyped job's type); retired payloads do not count |
 | `onRegistered` | after `register_type` has added the description | creates the fallback of a `PINNED_FALLBACK` type |
 | `onUnregistering` | by `unregister_type` once `isInUse` has said no, with the description still registered | `release_retired(type)`: frees the type's retired payloads at once instead of after `RETIRE_FRAMES`, while the module whose code destroys them is still loaded |
 | `onUnregistered` | after the description has been removed and destroyed | drops the type's fallback |

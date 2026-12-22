@@ -48,7 +48,7 @@ class loot_system {
         }
 
         void update(const loot_table_component &component) {
-            const binary_asset *table = component.table.get();         // one atomic load, any thread
+            const binary_asset *table = component.table.get();         // lock-free, any thread
             if (table == nullptr) {
                 return;                                                // still loading, or failed
             }
@@ -112,7 +112,7 @@ type; `handle.ref<T>()` and `handle.get<T>()` give typed access and log an ERROR
 | `asset_ref()` / `explicit asset_ref(const asset_id &)` | unbound: carries the uuid, `get()` is `nullptr` |
 | `asset_ref(const asset_id &, const asset_slot *)` | bound (what `bind<T>()` returns) |
 | `const asset_id &id()` / `bool is_bound()` / `const asset_slot *slot()` | identity |
-| `T *get()` | the payload while LOADED, else `nullptr`; one acquire load |
+| `T *get()` | the published payload while it is a `T` (also while a same-type reload runs), else `nullptr`; lock-free: it reads the object, checks the slot's type and reads the object again |
 | `asset_state state()` | `UNLOADED` when unbound |
 | `u32 version()` | changes on every publish and unload; 0 when unbound |
 | `operator==` | by uuid, bound or not |
@@ -174,12 +174,14 @@ void tick(asset_manager &manager, u64 frameIndex) {
 | `asset_loader_lookup find_loader_and_version(asset_type_id)` | the loader and the type's version from one lookup | any |
 | `std::span<const asset_type_desc *const> types()` | every registered type, in registration order | main |
 
-A first load asked for before any source knew its uuid (a pack or a cache entry added later) has no type until its
-blob header names one, and the header is read by the job that runs the loader. While that job runs, `is_in_use()`
-asks the sources for the type again. When one knows it, only that type is in use. When none can tell (the blob was
-removed meanwhile), the load counts as a use of every type, because the loader it runs may be the one being removed,
-so `unregister_type()` refuses for every type until the job has drained. From then on only the asset's real type is
-in use.
+A first load asked for before any source knew its uuid (a pack or a cache entry added later) has no type until its blob
+header names one, and the header is read by the job that runs the loader. While that job runs, `is_in_use()` asks the
+sources for the type again. When one knows it, that type is in use, and so is the type the job has already started
+decoding, until the job has drained, in case the source changed during the read. When none can tell (the blob was
+removed meanwhile), the load counts as a use of every type, because the loader it runs may be the one being removed, so
+`unregister_type()` refuses for every type until the job has drained. From then on only the asset's real type is in use.
+Any running job also keeps in use the type it was scheduled with, and a type waiting for that job to end, whatever type
+the slot shows meanwhile.
 
 `asset_loader_lookup` is `{ const asset_loader *loader; u32 version; }`, with `loader` null and `version` 0 for a
 type that is not registered. A load needs both: the loader decodes the blob, and the version says which blobs it
@@ -208,11 +210,12 @@ UNLOADED --load()--> QUEUED --dispatch--> LOADING --completion--> FINALISING --f
 
 | From | Call | To |
 |---|---|---|
-| `UNLOADED` | `load(id, priority)` | `QUEUED`; the handle is returned at once |
+| `UNLOADED` | `load(id, priority)` | `QUEUED`, under the type the source names now (see [Changing an asset's type](#changing-an-assets-type) for the one exception); the handle is returned at once |
 | `QUEUED` | `load(id, HIGH)` again | stays queued, moves up to the higher priority |
 | `LOADED`, `FAILED` | `load(id)` | nothing changes; you still get a handle |
-| `FAILED` | `retry_failed(id)` | `QUEUED` |
+| `FAILED` | `retry_failed(id)` | `QUEUED`, under the type the source names now (see [Changing an asset's type](#changing-an-assets-type) for the one exception) |
 | `LOADED` | `reload(id)` | `RELOADING`; the old payload stays published until the new one is ready |
+| any state | `reload(id)` after the importer changed the type | a published payload is withdrawn (event `UNLOADED`); `QUEUED` under the new type once a running job ends, or still `UNLOADED` if it was; a provisional bind keeps its type ([Changing an asset's type](#changing-an-assets-type)) |
 | `RELOADING` | failure | back to `LOADED` with the old payload; event `RELOAD_FAILED` |
 | `LOADED`, zero handles, not pinned | `collect()` | `UNLOADED`; event `UNLOADED` |
 | `QUEUED`, or `FINALISING` waiting for its dependencies, with no handle | `cancel_load(id)` | `UNLOADED` at once; no event |
@@ -222,6 +225,32 @@ UNLOADED --load()--> QUEUED --dispatch--> LOADING --completion--> FINALISING --f
 lists is terminal, and dependencies are loaded for you: loading a model loads its materials and textures, in
 that order, and the model's slot holds handles to them until it is unloaded. A failed dependency does not fail
 the dependent; the dependent reads the type's fallback through its ref and a WARN is logged once.
+
+### Changing an asset's type
+
+Importing an asset again with another importer ("import as", such as a glTF imported as collision geometry
+instead of a model) keeps its uuid, and the manager keeps its slot: the handles that own it and a pin survive, while
+the type behind the uuid changes.
+
+- Reads are typed. `asset_ref<T>::get()` returns `nullptr` while the slot holds something other than a `T`, so a
+  reference that expects the old type reads `nullptr` (`get_or_fallback()` gives the fallback of `T`) and works
+  again if the asset is switched back. `handle.ref<T>()` and `handle.get<T>()` of the old type log a type mismatch
+  once. Bind a reference of the new type to read the asset.
+- A published payload is withdrawn before the type changes: event `UNLOADED` with the old type, and a new
+  `version()`. It is retired like a replaced payload, so a pointer from `get()` stays valid until the end of the next
+  frame. A slot with nothing published changes type with no event and keeps its `version()`.
+- A slot that was loaded, queued or loading loads again under the new type without a new request and ends `LOADED`
+  (event `LOADED`, not `RELOADED`) or `FAILED`. A load in flight is dropped once its job ends. A slot nobody had
+  loaded only takes the new type: `load()` it as the new type.
+- The manager reads the type from the source on `reload()` in every state, on `retry_failed()` and on `load()` or
+  `load_blocking()` of an `UNLOADED` slot. The hot reload controller asks for every changed asset, and the editor's
+  import, reimport and restore commands reload the asset and its changed sub-assets.
+- One exception: a `bind<T>()` made before any source knew the uuid fixes `T` until the first blob loads or a source
+  names `T`. A blob of another type fails with `TYPE_MISMATCH`, and `load()`, `reload()` and `retry_failed()` do not
+  re-type the slot.
+
+A re-import that keeps the type is an ordinary reload: a loaded asset gets `RELOADING`, its old payload stays
+published until the new one is ready, and a failure keeps it.
 
 ### Loading several assets
 
@@ -284,7 +313,7 @@ call does not use it up.
 | Signature (short) | Purpose |
 |---|---|
 | `T *fallback<T>()` | the type's placeholder (a 1x1 white texture, the magenta material, a silent clip), created once and pinned; `nullptr` while the type is unregistered or if it has none |
-| `T *get_or_fallback(const asset_ref<T> &)` | `ref.get()` while loaded, else the fallback |
+| `T *get_or_fallback(const asset_ref<T> &)` | `ref.get()`, or the fallback of `T` while nothing of that type is published |
 | `const core::error *last_error(id)` | why a slot is FAILED (or why its last reload failed, until `collect()` unloads it); valid until the slot changes state |
 | `asset_state state_of(id)` | `UNLOADED` for unknown uuids |
 | `std::vector<asset_id> failed_ids(asset_error_code)` | every FAILED slot with that code; main thread |
@@ -335,11 +364,11 @@ class asset_watch {
 
 | `asset_event_kind` | When |
 |---|---|
-| `LOADED` | first publish of a payload |
+| `LOADED` | first publish of a payload, also the first after a change of type |
 | `RELOADED` | a reload published a new payload; `event.version` is the new version |
 | `RELOAD_FAILED` | a reload failed; the old payload is still published; `event.error` set |
 | `FAILED` | a load ended FAILED; `event.error` set |
-| `UNLOADED` | `collect()` dropped the payload (fires on the following `update()`) |
+| `UNLOADED` | `collect()` dropped the payload, or a change of type withdrew it (`event.type` is the old type); fires on the following `update()` |
 
 ### Unloading and shutdown
 
@@ -407,10 +436,11 @@ point.
 `asset_slot` (`conjure/assets/asset_slot.h`) is what both reference types point at: one per uuid, created on
 first `bind` or `load`, never freed before the manager shuts down, so the pointer stays valid for the manager's
 lifetime. It is read-only outside the module: `object` (the published payload or `nullptr`), `version`,
-`state`, `strongRefs`, `type`, `id` and `index`, all atomics apart from `id` and `index`. `bind_slot(id)` is the
-untyped bind the scene bind pass uses; `make_handle(id)` binds and returns a handle without loading. A slot bound
-before its asset exists learns its type later: an untyped bind (`bind_slot`, `make_handle`), `load` or `pin` of a
-uuid that no source can type asks the sources again on each call, until one can.
+`state`, `strongRefs`, `type`, `id` and `index`, all atomics apart from `id` and `index`. `type` can change, but
+only while `object` is `nullptr`; read the two together only on the main thread, and use `asset_ref<T>::get()`
+elsewhere. `bind_slot(id)` is the untyped bind the scene bind pass uses; `make_handle(id)` binds and returns a handle
+without loading. A slot bound before its asset exists learns its type later: an untyped bind (`bind_slot`,
+`make_handle`), `load` or `pin` of a uuid that no source can type asks the sources again on each call, until one can.
 
 ## Ids, states and flags
 

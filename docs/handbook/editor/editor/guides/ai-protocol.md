@@ -590,6 +590,21 @@ writes that file back. Onto nothing, an import that fails leaves the written fil
 failed, to import again once the cause is fixed, so an undone `asset.delete` never loses the asset. A restore onto
 nothing is undone by deleting the asset.
 
+After a successful cook, `asset.import`, `asset.reimport` and `asset.restore` ask for a reload of the asset and of each
+sub-asset whose cooked data changed, also when the asset's type stays the same. The command answers first: whatever has
+the asset loaded changes to the new version a few frames later (`editor.wait_frames`; `asset.info` answers `state`), and
+a same-type reload that fails keeps the old version. Instances of a prefab already in the scene keep their values:
+`prefab.revert` rebuilds one from the new prefab. The undo and redo of an `asset.import` that replaced a file, of
+`asset.set` and of `prefab.apply` refresh what is loaded the same way; `asset.reimport` and an import of a file already
+in the project record nothing for undo.
+
+An `importer` that gives the asset another type, such as a `.glb` imported as `conjure.physics.collision_mesh_importer`
+instead of a model, keeps the uuid: a component field that expects the old type reads nothing from it, a script's
+`AssetRef<T>` of the old type reports a type mismatch, and anything that had the asset loaded, or asked for it, loads it
+again as the new type. To take back a switch made by `asset.reimport` or by an import of a file already in the project,
+import the asset again with its first importer; its settings start again from that importer's defaults. A switch made by
+an `overwrite: true` copy is undone with the copy.
+
 `asset.set {asset, path, value}` sets one member of a JSON asset (`.cmat`, `.scene.json`, `.prefab.json`), imports
 the asset again and answers `{uuid, path, previous}`. The path is written as component paths are: dotted names, and
 `[i]` for an array element (`textures.albedo`, `baseColourFactor[1]`, `settings.gravity[1]`).

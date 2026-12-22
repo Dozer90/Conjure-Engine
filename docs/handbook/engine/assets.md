@@ -106,18 +106,24 @@ constructs the database, watcher, cooker or importers.
 | Structure | Where | Contents |
 |---|---|---|
 | `asset_slot` (public, 1 per uuid) | `core::stable_vector` in `detail::asset_slot_table` | atomics `object`, `version`, `state`, `strongRefs`, `type`; plain `id`, `index` |
-| `detail::slot_data` (main thread only) | a parallel `stable_vector`, indexed by `slot.index` | `payload`, `cpuOutput`, `dependencyIds`, `dependencyHandles`, `pendingDependencyHandles`, `lastError`, `job`, `priority`, `sequence`, `payloadBytes`, `generation`, flags (`queued`, `jobOutstanding`, `awaitingFinalise`, `pinned`, `isReload`, `dependencyFailureWarned`, `notFoundLogged`) |
+| `detail::slot_data` (main thread only, except `decodingType`, which an initially untyped worker writes) | a parallel `stable_vector`, indexed by `slot.index` | `payload`, `cpuOutput`, `dependencyIds`, `dependencyHandles`, `pendingDependencyHandles`, `lastError`, `job`, `jobType` (the type captured when the job was scheduled), `decodingType` (atomic: the type the worker announces from its blob header), `pendingType` (installed when the running job drains), `provisional` (a typed bind made before any source knew the uuid), `priority`, `sequence`, `payloadBytes`, `generation`, flags (`queued`, `jobOutstanding`, `awaitingFinalise`, `pinned`, `isReload`, `dependencyFailureWarned`, `notFoundLogged`) |
 | `asset_ref<T>` | by value in components | `asset_id` first (16 bytes), `const asset_slot *` second; `static_assert`ed to 24 bytes and trivially copyable |
 | `asset_handle` | by value in systems | `asset_slot *`; copy and move adjust `strongRefs` with atomics |
 
 Slots are created on first `bind` / `load` (never for the null uuid), live in `stable_vector`s and are never
-freed before the manager is destroyed, so refs and handles need no generation counter and `get()` is one
-acquire load of `slot.object`. The field order of `asset_ref` is a contract: `core::reflect` serialises
-an `ASSET_REF` field as its leading uuid and zeroes the rest on read, and the ECS serialiser records the same
-offsets for the scene bind pass (`asset_manager::bind_slot`).
+freed before the manager is destroyed, so refs and handles need no generation counter. A re-import can change a
+slot's type in place ([5.3](#53-re-typing-in-place)), so `get()` reads `slot.object`, returns `nullptr` if
+`slot.type` is neither `INVALID` nor `T`'s, and reads `slot.object` again, retrying with the newer pointer if the two
+differ. The manager stores a type before it publishes an object of it and withdraws the object before it changes the
+type, so a reader that sees the newer type also sees the withdrawal; retirement keeps an address from being reused
+during the read. Only the main thread may read the raw `object` and `type` together. The field order of `asset_ref` is a
+contract: `core::reflect` serialises an `ASSET_REF` field as its leading uuid and zeroes the rest on read, and the ECS
+serialiser records the same offsets for the scene bind pass (`asset_manager::bind_slot`).
 
 A slot's `type` is taken from the sources while it is still `INVALID` (`state::find_or_create`), so a slot bound
-before its asset is imported or created learns its type later. The price: an untyped bind (`bind_slot`,
+before its asset is imported or created learns its type later. A `bind<T>` there records `T` provisionally: the
+asset's first blob must agree, or the load fails with `TYPE_MISMATCH` (also one that started before the bind), and a
+re-import never re-types a provisional slot. The price: an untyped bind (`bind_slot`,
 `make_handle`), `load` or `pin` of a uuid that no source can type asks the sources again on each call, until one
 can (`bind<T>` records `T` instead). The 2026-11-12 sweep kept this (won't fix): only uuids no source knows
 pay, and caching the miss would need a change signal on the public `asset_source` interface.
@@ -143,12 +149,14 @@ main thread only as well. The manager's hooks run outside the lock, so they may 
 `unregister_type` refuses with `INVALID_STATE` while the `isInUse` hook reports a loaded or in-flight asset of the type;
 `is_in_use(id)` asks the same hook, so the engine's assets module consumer can refuse a module unload (`IN_USE`) before
 it unregisters anything. Loads start only on the main thread, so none can start between that check and the removal.
-The manager's `type_in_use` looks only at `LOADED` and in-flight slots. A first load queued before any source knew
-its uuid keeps the slot's type `INVALID` until `accept_stage` stores the type the blob header names, after the job
-ran the loader;
-for such a slot whose job is outstanding (`slot_data::jobOutstanding`) it asks the sources again
-(`source_type_of`), and when none can tell the type the slot counts as a use of every type, since its loader may be
-the one going. A queued untyped slot does not count: its job looks the loader up when it runs. Next
+The manager's `type_in_use` counts `LOADED` and in-flight slots of the type and, for every slot whose job is
+outstanding (`slot_data::jobOutstanding`), the type the job was scheduled with (`jobType`) and a type waiting for the
+job to drain (`pendingType`), since the slot's own type can change after dispatch. A first load queued before any
+source knew its uuid is scheduled untyped and learns its type from the blob header. Its worker announces that type in
+`decodingType` before it asks the sources again, so for such a job `type_in_use` counts the announced decoder, the
+type the sources give now and, when none can tell the type, every type, since its loader may be the one going; a
+change in the source cannot release the decoder the worker is using. A queued untyped slot does not count: its job
+looks the loader up when it runs. Next
 the `onUnregistering` hook runs while the description is still registered; the manager installs it as
 `release_retired(type)`, which frees that type's retired payloads at once (see [Publish, retire and
 collect](#publish-retire-and-collect)). Then the description is taken out under the lock and destroyed after the lock is
@@ -258,26 +266,34 @@ calls it.
 ### 5.1 States
 
 `UNLOADED -> QUEUED -> LOADING -> FINALISING -> LOADED | FAILED`; `LOADED -> RELOADING -> LOADED` (or back to
-`LOADED` with the old payload on failure). `LOADED` and `FAILED` are terminal (`is_terminal`); `RELOADING` is
-not, which gives hot reload its dependencies-first order for free.
+`LOADED` with the old payload on failure) for a reload of the same type. `LOADED` and `FAILED` are terminal
+(`is_terminal`); `RELOADING` is not, which gives hot reload its dependencies-first order for free. A change of type
+leaves this path: the slot withdraws its payload and starts a requested load again from `QUEUED`
+([5.3](#53-re-typing-in-place)).
 
 ### 5.2 `update()`
 
 1. **Dispatch**: while `jobsInFlight < maxJobsInFlight`, pop the highest-priority queue (three FIFO queues,
    `slot_data::sequence` breaks ties; `load()` on a queued slot with a higher priority moves it), set
-   `LOADING`, bump `slot_data::generation`, schedule a job. The job takes the source lock (shared) for the
-   `asset_source::read`, then runs `detail::load_cpu_stage` (type check against the slot's type when it is
-   not `INVALID`, `find_loader_and_version`, `TYPE_VERSION_MISMATCH` when the blob was cooked with another
-   version of the type, `load_cpu`) and pushes a `load_completion {slotIndex, generation, header,
-   dependencies, output}` to the `completion_queue`.
+   `LOADING`, bump `slot_data::generation`, record the slot's type in `jobType`, schedule a job. The job takes the
+   source lock (shared) for the `asset_source::read`; an untyped job then stores the blob header's type in
+   `decodingType` and asks the sources for the type again. It runs `detail::load_cpu_stage` (type check against
+   `jobType`, or for an untyped job against the type the sources now give, when it is not `INVALID`,
+   `find_loader_and_version`, `TYPE_VERSION_MISMATCH` when the blob was cooked with another version of the type,
+   `load_cpu`) and pushes a `load_completion {slotIndex, generation, header, dependencies, output}` to the
+   `completion_queue`.
 2. **Drain completions**: one mutex-guarded vector swapped out once. Every scheduled job produces exactly one
    completion and `drain_completions()` alone decrements `jobsInFlight`, whatever became of the slot; a
    completion whose `generation` no longer matches (the slot was reset by `shutdown()` or taken over by
-   `load_blocking`) is dropped. On success the CPU output and header dependencies are stored, a handle is
-   acquired for each dependency (`load(dep, same priority)` into `pendingDependencyHandles`), the load-time
-   cycle check runs (iterative DFS that follows only slots whose stage has completed, so their dependency
-   list is the one from the new blob, never slots still queued or in flight) and the slot becomes
-   `FINALISING` with `awaitingFinalise`.
+   `load_blocking`) is dropped. A slot with a `pendingType` takes it now and is queued again, the job's output dropped.
+   An untyped job whose slot has learned a type meanwhile keeps a decode of that type and is queued again under it
+   otherwise. A header that disagrees with the type of a slot that is not provisional but matches the current source
+   record re-types the slot and queues it; any other disagreement fails `TYPE_MISMATCH`, including a provisional bind's
+   first blob and the output of an untyped job whose slot was bound to another type meanwhile, which never reaches that
+   type's loader. On success the CPU output and header dependencies are stored, a handle is acquired for each dependency
+   (`load(dep, same priority)` into `pendingDependencyHandles`), the load-time cycle check runs (iterative DFS that
+   follows only slots whose stage has completed, so their dependency list is the one from the new blob, never slots
+   still queued or in flight) and the slot becomes `FINALISING` with `awaitingFinalise`.
 3. **Finalise** under `finaliseBudget`, at least one slot per call, `HIGH` first and FIFO within a level: a
    slot whose dependencies are all terminal gets `loader.finalise(finalise_context {id, dependencies,
    frameIndex, isReload}, cpuOutput)`; success publishes (6), failure fails the slot (or, on a reload, keeps
@@ -291,10 +307,41 @@ not, which gives hot reload its dependencies-first order for free.
 `QUEUED` slot, waits up to `blockingTimeout` for a job that already owns the slot (`TIMEOUT`) and logs one WARN
 per frame when called inside a frame. A `TIMEOUT` on a dependency puts every dependent it took out of the
 `finalising` list on the way down back into it, so the async pipeline finalises them once the dependency lands.
-A FAILED dependency never fails its dependent: the dependent finalises, reads the fallback through its ref and
-one WARN is logged per slot. `fail()` also lists the slot in `failedSlots` (once, `slot_data::inFailedList`);
-`failed_ids()` drops the slots that left `FAILED` and answers from that list, so the hot reload controller's
-per-frame query does not walk every slot.
+When the inline load of a dependency closes a cycle that fails the stage it was reached from, that stage, a member of
+the cycle, returns the error at once and visits no further dependency: a first load fails `CYCLIC_DEPENDENCY` and a
+sibling dependency it had not reached yet stays `QUEUED` and loads through the async pipeline (if the sibling also
+depends on the failed parent, it reads the parent's fallback, like any dependent of a failed asset); a reload keeps its
+old payload, stays `LOADED` with the cycle as its last error and is not finalised again. An asset that only depends on a
+member of the cycle goes on to its other dependencies and finalises with that member's fallback. A header conflict that
+the current record confirms re-types a slot that is not provisional and retries the stage inline once. A FAILED
+dependency never fails its dependent: the dependent finalises, reads the fallback through its ref and one WARN is logged
+per slot. `fail()` also lists the slot in `failedSlots` (once, `slot_data::inFailedList`); `failed_ids()` drops the
+slots that left `FAILED` and answers from that list, so the hot reload controller's per-frame query does not walk every
+slot.
+
+### 5.3 Re-typing in place
+
+A uuid keeps its slot, its handles and its pin when its importer changes ("import as" a collision mesh instead of a
+model), so the type behind the slot can change. `reload` reads the type from the source record in every state;
+`retry_failed` does so for a `FAILED` slot; `load` and `load_blocking` do so for an `UNLOADED` slot; the watcher
+re-types a changed `UNLOADED` slot without loading it (`refresh_record_type`). A dependency that a finished stage
+acquires is loaded without that refresh (`load(dependency, priority, false)`), so if its recorded type changed, its own
+blob header re-types it when its stage is accepted. A provisional slot keeps its type until its first blob is accepted
+or a source names the same type. A same-type answer changes nothing, and only a `LOADED` slot then reloads. A new type
+goes through `retype`:
+
+- `write_slot`, the only writer of the public `object` / `type` pair, withdraws the object and, if a payload was
+  published, retires it with its own type (so its own deleter destroys it, after `RETIRE_FRAMES` or at once when that
+  type is unregistered), queues `UNLOADED` with the old type and bumps `version`; only then does it store the new
+  type. Re-typing a slot with nothing published fires no event and leaves `version` alone.
+- The whole stage goes: CPU output, dependency ids and handles, the error and the slot's entry in the `finalising`
+  list (`leave_finalise_list`). A queued slot keeps its place; any other requested load goes back to `QUEUED` with
+  its priority and a fresh sequence, and later reports `LOADED` (not `RELOADED`) or `FAILED`. An `UNLOADED` slot
+  only takes the type; a script can then request it.
+- A running job keeps its handle and its type until its completion drains (`pendingType` holds the new one), so
+  `load_blocking` and `shutdown()` wait for it as for any job and the old loader stays registered. The drain drops its
+  output, installs `pendingType` and queues the slot once, or leaves it `UNLOADED` after a cancellation or shutdown. A
+  same-type reload in flight is superseded the same way.
 
 ### Publish, retire and collect
 
@@ -337,19 +384,19 @@ relies on no loader being inside its registry read scope, which the engine's reg
 guarantees. A job that has left that scope but has not yet pushed its completion escapes the drain, so its output
 can still hold the closing binary's values when it lands (a known gap).
 
-`collect()` loops until no change: every `LOADED` slot with `strongRefs == 0` and not `pinned` gets
-`object = nullptr`, `version++`, `UNLOADED`, its payload retired, its dependency handles released (which can
-make the dependencies collectable in the next iteration) and the error of an earlier failed reload cleared.
-`UNLOADED` events fire on the following `update()`. Fallbacks are created lazily from
+`publish` and `collect()` write the slot through `write_slot` too, which also retires a payload withdrawn by a type
+change ([5.3](#53-re-typing-in-place)). `collect()` loops until no change: every `LOADED` slot with
+`strongRefs == 0` and not `pinned` gets `object = nullptr`, `version++`, `UNLOADED`, its payload retired, its dependency
+handles released (which can make the dependencies collectable in the next iteration) and the error of an earlier failed
+reload cleared. `UNLOADED` events fire on the following `update()`. Fallbacks are created lazily from
 `loader.create_fallback()` (or at registration with `PINNED_FALLBACK` through
-`asset_type_registry_hooks::onRegistered`), live outside the slot table and die with the type; a request made
-while the type has no loader records nothing, so the fallback is created once the type is registered.
-`asset_load_batch` counts a `RELOADING` member as settled (its old payload stays published), unlike
-`is_terminal()`, which dependency gating keeps using. The type-mismatch log (`detail::report_type_mismatch`) is
-process-wide because an `asset_ref` has no manager; `~asset_manager` clears it (`forget_type_mismatches`).
-`shutdown()` refuses new work (`SHUTTING_DOWN`), waits for jobs in flight, discards their completions and
-returns queued slots to `UNLOADED`; the destructor asserts that no external handle is alive (debug) and logs
-and continues in Distribution.
+`asset_type_registry_hooks::onRegistered`), live outside the slot table and die with the type; a request made while the
+type has no loader records nothing, so the fallback is created once the type is registered. `asset_load_batch` counts a
+`RELOADING` member as settled (its old payload stays published), unlike `is_terminal()`, which dependency gating keeps
+using. The type-mismatch log (`detail::report_type_mismatch`) is process-wide because an `asset_ref` has no manager;
+`~asset_manager` clears it (`forget_type_mismatches`). `shutdown()` refuses new work (`SHUTTING_DOWN`), waits for jobs
+in flight, discards their completions and returns queued slots to `UNLOADED`; the destructor asserts that no external
+handle is alive (debug) and logs and continues in Distribution.
 
 ### Hot reload and the watcher job
 
@@ -376,10 +423,12 @@ the same path calls `mark_source_present`), add the slots
 for a change), `database.import(dirty)` synchronously, then `collect_dependents(changed)` (plus those failed
 slots whose record is `OK` after the import) and, in that depth order, `manager.reload(id)` for every `LOADED`
 slot that changed or whose type has `RELOAD_WITH_DEPENDENCIES`. A changed asset whose slot is still in flight
-is deferred (`hot_reload_report::deferred`) and reloaded by a later `update()` once it is `LOADED`.
-The controller maps watcher paths only onto the mounts on the database's own file system, the one the watcher
-watches, as `find_by_file_path` does, so a change under a project folder never re-imports a mount over another file
-system whose root path it shares.
+and whose record replaces its known type with another switches at once (`refresh_record_type`; it counts in `reloaded`
+and leaves `deferred`); one whose type is the same, is already pending, or was unknown until now is deferred
+(`hot_reload_report::deferred`) and reloaded by a later `update()` once it is `LOADED`. A changed `UNLOADED` slot takes
+its record's type without loading. The controller maps watcher paths only onto the mounts on the database's own file
+system, the one the watcher watches, as `find_by_file_path` does, so a change under a project folder never re-imports a
+mount over another file system whose root path it shares.
 
 ### Cooker and pack determinism
 
@@ -424,10 +473,11 @@ cases that shape the code:
 | unknown uuid | `FAILED(NOT_FOUND)`, one ERROR per uuid (`notFoundLogged`) |
 | blob missing in the editor | `FAILED(CACHE_MISS)`; the controller re-imports and reloads on its next update |
 | blob or pack corrupt | cache: stale, re-imported, WARN; pack: `open()` fails `PACK_CORRUPT`, the runtime refuses to start |
-| `bind<T>` vs recorded type, or blob type vs slot type | unbound ref + ERROR once per `(uuid, type)`; or `FAILED(TYPE_MISMATCH)` |
+| `bind<T>` vs recorded type, or blob type vs slot type | unbound ref + ERROR once per `(uuid, type)`; or `FAILED(TYPE_MISMATCH)`, also for a provisional bind's first blob and for an untyped job's output after its slot was bound to another type; a header the current record confirms re-types the slot instead |
+| importer changed, so the uuid has another type | slot, handles and pin kept; old payload withdrawn and retired with its type, event `UNLOADED` with the old type; a requested load starts again under the new type; an `asset_ref` of the old type reads `nullptr` |
 | loader failure | `FAILED(LOAD_FAILED` / `FINALISE_FAILED)`, WARN, event `FAILED`; `get_or_fallback` serves the fallback |
 | failed dependency | dependent still finalises; WARN once |
-| cycle | every member `CYCLIC_DEPENDENCY` at import (Tarjan) and again at load (DFS) |
+| cycle | every member `CYCLIC_DEPENDENCY` at import (Tarjan) and again at load (DFS); under `load_blocking` each member of the cycle stops at once and a reload keeps its payload, while an asset that only depends on a member finalises with its fallback |
 | reload failure | old payload stays, `LOADED`, `RELOAD_FAILED` |
 | meta cannot be written | record `META_INVALID` (or `NO_IMPORTER` when only the importer could not be recorded), WARN, scan continues; `create_asset` removes its source |
 | asset path leaving its mount | `INVALID_ARGUMENT` from `add_file` / `create_asset` / `move_asset`, nothing touched |
@@ -467,7 +517,7 @@ One rule: every mutating call on `asset_manager`, `asset_database`, `hot_reload_
 
 | Shared state | Guard |
 |---|---|
-| slot table | stable addresses; creation main thread only; reads lock-free through the atomics in `asset_slot` |
+| slot table | stable addresses; creation main thread only; reads lock-free through the atomics in `asset_slot`; a typed read goes through `asset_ref<T>::get()`, and only the main thread reads `object` and `type` together |
 | completion vector | one `std::mutex`, swapped once per `update()` |
 | source list | `std::shared_mutex` held shared for the whole `asset_source::read`, exclusive by `swap_source` / `add_source`, so a source is never destroyed under a running read (a job that has not started resolves the new source) |
 | database | `std::shared_mutex`; lookups anywhere, mutations main thread; the stale check reads blob headers outside the lock |
@@ -479,10 +529,10 @@ One rule: every mutating call on `asset_manager`, `asset_database`, `hot_reload_
 Safe from any thread: `asset_ref` copy / `get()` / `state()` / `version()`, `asset_handle` copy / move /
 destroy, `asset_type_registry::find*` and `size()` at any time (also while the main thread registers or removes a
 type; a `find()` pointer stays valid until its own type is unregistered), `importer_registry::find*` between
-registrations, `asset_source::read`, `asset_database` lookups, `asset_cache` reads and writes. Jobs run the blob
-read plus `load_cpu_stage`, importer `import()`, source hashing and the watcher stat pass (a `LOW` job, so a
-main-thread wait for a frame's stage never runs it). No `std::thread` is created
-here; everything goes through `core::jobs::job_system` (0 workers = inline, which most tests use).
+registrations, `asset_source::contains`, `type_of` and `read`, `asset_database` lookups, `asset_cache` reads and writes.
+Jobs run the blob read plus `load_cpu_stage`, importer `import()`, source hashing and the watcher stat pass (a `LOW`
+job, so a main-thread wait for a frame's stage never runs it). No `std::thread` is created here; everything goes through
+`core::jobs::job_system` (0 workers = inline, which most tests use).
 <!-- doc-content:threading:end -->
 
 ## Extension Points
@@ -492,7 +542,7 @@ here; everything goes through `core::jobs::job_system` (0 workers = inline, whic
 |---|---|
 | New asset type | `CONJURE_DECLARE_ASSET_TYPE` + a `typed_asset_loader` + `register_type(make_asset_type_desc<T>(...))`; see C++ guide: [Database, importers and hot reload](assets/guides/database-and-import.md) |
 | New source format | an `asset_importer`; declare dependencies through `find_asset_by_path` / `sub_asset_id`, side files through `read_side_file` |
-| New blob provider | derive `asset_source` (`contains`, `type_of`, `find_by_path`, `read`; `read` must be thread-safe) and pass it to `swap_source` / `add_source` |
+| New blob provider | derive `asset_source` (`contains`, `type_of`, `find_by_path`, `read`; `contains`, `type_of` and `read` must be thread-safe, and each `type_of` answer linearizable with record updates so a worker can recheck its decoder) and pass it to `swap_source` / `add_source` |
 | Native file watching | derive `file_watcher` (`add_root`, `snapshot`, `poll`); the controller only needs debounced changes |
 | Plugin modules | `importer_extension_desc` / `asset_type_extension_desc` records instantiated by the engine's assets consumer through `register_*_extension` |
 | Loaders that hold component values | override `asset_loader::release_component_values` (default `false`) so a module's component values leave the payloads before its binary closes; see C++ guide: [Database, importers and hot reload](assets/guides/database-and-import.md#loaders-that-hold-component-values) |
@@ -520,7 +570,7 @@ and `test_export_roundtrip` cover the cross-cutting topics. Everything is headle
 | File | Proves |
 |---|---|
 | `test_asset_ref`, `test_asset_handle_lifetime`, `test_asset_slot` | 24-byte layout and the reflect contract, strong count exactness, unbound behaviour, the destructor assert |
-| `test_asset_manager`, `test_asset_manager_load` | bind rules, priorities, budget (`finaliseBudget = 0` finalises exactly one per update), dependency order, failed dependency, cycles (both paths), batches (complete while a member reloads), collect, retirement after exactly `RETIRE_FRAMES`, events (unsubscribe during delivery), `flush`, `shutdown`, 1,000 blobs through 4 workers; regressions on reversed-dependency reloads, a `load_blocking` dependency timeout, failed-reload statistics, `failed_ids`, late fallbacks and mismatch logging re-armed by a new manager, an unregistered type's retired payloads freed at once while another type's wait `RETIRE_FRAMES`, types registered and unregistered while 400 loads run on 4 workers, a first load queued before its source knew the uuid keeping its type (or, with no source to tell, every type) in use while its job runs; `release_component_values` through a holding loader (a first load and a reload waiting for finalise restarted, a loaded asset reloaded or kept by reason, retired and fallback payloads reached) |
+| `test_asset_manager`, `test_asset_manager_load` | bind rules, priorities, budget (`finaliseBudget = 0` finalises exactly one per update), dependency order, failed dependency, cycles (both paths), batches (complete while a member reloads), collect, retirement after exactly `RETIRE_FRAMES`, events (unsubscribe during delivery), `flush`, `shutdown`, 1,000 blobs through 4 workers; regressions on reversed-dependency reloads, a `load_blocking` dependency timeout, failed-reload statistics, `failed_ids`, late fallbacks and mismatch logging re-armed by a new manager, an unregistered type's retired payloads freed at once while another type's wait `RETIRE_FRAMES`, types registered and unregistered while 400 loads run on 4 workers, a first load queued before its source knew the uuid keeping its type (or, with no source to tell, every type) in use while its job runs; re-typing in place (a held slot switched and its old payload retired with its type, the finalise list left and rejoined once in order, a change between queue and read, a provisional bind against an untyped worker, a re-type during a reload while one reader of each type checks payloads across 65,536 switches, a pending type kept registered until its job drains, an untyped job's decoder protected across a source change, both `load_blocking` cycle cases, unloaded and failed slots refreshing their type, a repeated watcher change deferred while the new type is pending, `reload` learning an untyped asset after its first lookup missed); `release_component_values` through a holding loader (a first load and a reload waiting for finalise restarted, a loaded asset reloaded or kept by reason, retired and fallback payloads reached) |
 | `test_asset_type_registry` | registration rules (an export inspector on an `EXCLUDE_FROM_PACK` type refused), stable description pointers, the refused removal, the hook order (`onUnregistering` with the description present, `onUnregistered` after it is gone, neither on a refusal), `is_in_use`, `find_loader_and_version`, hooks that look types up while the registry changes, lookups on workers while the main thread registers and removes types |
 | `test_asset_database`, `test_import_cache` | scan, duplicate policy, moves, `MISSING_SOURCE`, refused uuid change (and the re-created and moved-here exceptions, with the WARN for a lost meta), CSR graphs, a 200-member Tarjan component, side files, snapshot round trip and a forged record count, parallel import of 1,000 sources equal to serial byte for byte, staleness on each input, dropped sub-assets, a source rewritten mid-import, unwritable metas, paths leaving the mount; a read-only mount on its own file system (read through it and never written, refused edits, a missing or unusable meta as an ERROR, its uuid kept against a project copy, sub-assets its meta lacks) |
 | `test_asset_cache`, `test_cooked_blob` | path layout, `is_valid` per field, truncation, flipped bytes, mislabelled uuid, the wrap-around regressions, the owning parse overload |

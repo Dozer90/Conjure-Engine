@@ -284,8 +284,9 @@ source file + <file>.meta (uuid, importer, settings, sub-asset uuids)         [e
    | dependencies auto-loaded; FINALISING waits until every dependency is terminal
    | loader.finalise on main (CPU payload for renderer types) -> publish (atomic pointer swap, version++)
    v
-asset_slot (never freed) <- asset_ref<T>::get() one atomic load, valid until end of next frame
-   | asset_manager events LOADED / RELOADED / UNLOADED
+asset_slot (never freed) <- asset_ref<T>::get() lock-free: object, type, object again; null unless T is published;
+   |                          valid until end of next frame
+   | asset_manager events LOADED / RELOADED / UNLOADED (a type change of a loaded asset: UNLOADED, old type)
    v renderer_subsystem: renderer::upload_*(id, payload) (copies bytes) / release_*     (R10)
    v audio clips: CPU-only loader; the published `audio_clip` payload is self-contained and voices share its
      `pcm_buffer` through shared_ptr - no `audio_engine` takes part in finalise          (R43)
@@ -304,6 +305,21 @@ Residency is owned by handles: `scene_manager` holds the scene's `asset_load_bat
 previews; `collect()` runs at scene unload. Hot reload: polling watcher (job) -> `hot_reload_controller::update`
 (main, frame step 5) -> re-import dirty -> reload dependents in depth order; dependents observe
 `asset_ref::version()` (mesh instances compare material versions during extraction).
+
+A uuid keeps its slot, handles and pin when its importer changes, so the asset behind it can change type in place
+(amended 2026-12-22, #83). The manager reads the type from the source on `reload`, `retry_failed` and on `load` /
+`load_blocking` of an `UNLOADED` slot; the watcher re-types a changed `UNLOADED` slot without loading it. A new type
+withdraws a published payload first (event `UNLOADED` with the old type; the payload is retired with its own type for
+`RETIRE_FRAMES`) and, once a running job has drained, starts a requested load afresh in the same slot (`QUEUED`, then
+`LOADED` or `FAILED`); an `UNLOADED` slot only takes the new type. A same-type reload keeps the old payload published
+until the new one finalises. `asset_ref<T>::get()` reads the object, checks the slot's type against `T` and reads the
+object again, retrying if it changed, so a reader racing a change of importer gets its own type's payload (retired, not
+freed, until the end of the next frame) or `nullptr`, never the other type's payload. The slot's `type` is written only
+while no object is published. An untyped job announces the decoder it is using (`slot_data::decodingType`) before it
+re-checks the source, and `type_in_use` protects that decoder, the job's scheduled type and a pending type until the
+completion drains, so no loader is unregistered under a worker. The editor's `asset.import`, `asset.reimport` and
+`asset.restore` (and `asset.set` and `prefab.apply`) reload the primary asset and every changed sub-asset after a cook,
+so a loaded asset refreshes even when its type stays the same.
 
 ---
 

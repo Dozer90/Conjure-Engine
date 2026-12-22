@@ -228,7 +228,7 @@ Right-click a row for its menu:
 
 | Item | What it does |
 |---|---|
-| **Reimport** | imports the asset again from its source file |
+| **Reimport** | imports the asset again from its source file. What uses it picks up the new version once that has loaded; prefab copies already placed in a scene stay as they are (**Revert** on one rebuilds it from the prefab) |
 | **Open scene** | opens it (scenes only) |
 | **Instantiate** | adds an instance of the prefab to the scene (prefabs only) |
 | **Copy UUID** | copies the asset's UUID, to paste into an asset slot in the Inspector |

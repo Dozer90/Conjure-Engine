@@ -33,6 +33,16 @@ AssetRef.LoadBlocking() of <uuid> inside frame <n> is a hitch; prefer AssetRef.L
 Do what it says: call [`Load`](#function-load) early, such as in `OnStart`, and use the asset once
 [`IsLoaded`](#property-isloaded) is `true` on a later frame. Keep `LoadBlocking` for the moments when a pause does not
 matter, such as a loading screen.
+
+When an asset that is loaded is imported again in the editor, its references pick up the new version by themselves: once
+it has loaded, [`Version`](#property-version) goes up and the reference keeps working. If it cannot be loaded, the old
+version stays. Copies already made from a prefab do not change; the next
+[`Prefab.Instantiate`](Prefab.md#function-instantiate) uses the new one.
+
+Importing an asset as another kind of asset, such as a model imported again as a collision mesh, keeps its UUID but
+changes what it is. An `AssetRef<T>` of the old kind then throws a `ConjureNativeException` (`AssetTypeMismatch`) from
+`State`, `IsLoaded`, `Version`, `Load` and `LoadBlocking`; use an `AssetRef<T>` of the new kind instead. If your
+scripts held the asset with `Load`, it loads again as the new kind without another call.
 <!-- doc-content:notes:end -->
 
 ## Constructors

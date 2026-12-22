@@ -107,7 +107,7 @@ during `scan()`); then `add_mount()` the roots (`"assets"`, `"engine"`), `open()
 | `result<asset_id> add_file(assetPath)` / `result<asset_id> create_asset(assetPath, importerId, bytes)` | register a new source (and write it); `create_asset` removes the source again when its `.meta` cannot be written |
 | `result<void> move_asset(id, newAssetPath)` / `result<void> delete_asset(id)` | rename keeps every uuid; delete removes source, `.meta`, blobs and records |
 | `result<asset_meta> read_meta(id)` / `result<void> write_meta(id, meta)` | the sidecar; a changed uuid is refused; a new importer or new settings make the asset stale |
-| `result<void> set_importer(id, importerId)` | "import as": the `.meta` names another registered importer and takes its default settings, the uuid is kept and the asset is stale; `NO_IMPORTER` for an unknown id. For an importer that reads a format without claiming its extension (a `.glb` as `conjure.physics.collision_mesh_importer`) |
+| `result<void> set_importer(id, importerId)` | "import as": the `.meta` names another registered importer and takes its default settings, the uuid is kept and the asset is stale; `NO_IMPORTER` for an unknown id. For an importer that reads a format without claiming its extension (a `.glb` as `conjure.physics.collision_mesh_importer`). A loaded asset keeps its slot, its handles and its pin; the reload after the import re-types it in place (C++ guide: [Changing an asset's type](referencing-and-loading.md#changing-an-assets-type)) |
 | `result<void> save_snapshot()` | persists `db.bin` (a cache; `scan()` saves it too) |
 | `vector<asset_record> records()` / `usize record_count()` / `optional<asset_record> find(id)` | browse |
 | `bool contains(id)` / `optional<asset_type_id> type_of(id)` / `optional<asset_record_status> status_of(id)` | allocation-free lookups |
@@ -437,7 +437,8 @@ once. `last_report()` says what happened (`changesSeen`, `sourcesReimported`, `r
 > A reload swaps the pointer and bumps `version()`; unflagged dependents keep their payload and only see the new
 > version. A failed re-import keeps the previous blob (record `IMPORT_FAILED`); a failed reload keeps the old
 > payload and fires `RELOAD_FAILED`. An asset that changes while its slot is still loading is reloaded by a later
-> `update()`, once it is `LOADED`.
+> `update()`, once it is `LOADED`, unless its importer changed its type: then the load in flight is dropped and the
+> slot loads again under the new type. A changed asset that nothing has loaded only takes its new type.
 
 The controller sees only the mounts on the database's own file system, the one the watcher watches, as
 `find_by_file_path` does. A change to a file of a mount over another file system, such as the engine's content, is

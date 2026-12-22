@@ -55,12 +55,12 @@ A type&#x27;s export inspector: reads the cooked blob of a member (the payload a
 
 <!-- doc-content:notes:start -->
 `unregister_type` runs in a fixed order. It refuses with `INVALID_STATE` while the `isInUse` hook reports a loaded or
-in-flight asset of the type, the same answer `is_in_use(id)` gives the engine's assets module consumer, which refuses a
-module unload with `IN_USE` before it unregisters anything. Then `onUnregistering` runs with the description still
-registered: the manager frees the type's retired payloads there, the one exception to `RETIRE_FRAMES`, because their
-deleter is code of the module that registered the type and that module may close its binary right after the call. Only
-then is the description removed under the lock and destroyed outside it, and `onUnregistered` runs. The sequence is
-described in [Type identity](../assets.md#22-type-identity) and the hooks in
+in-flight asset of the type, or a running load that could be decoding it, the same answer `is_in_use(id)` gives the
+engine's assets module consumer, which refuses a module unload with `IN_USE` before it unregisters anything. Then
+`onUnregistering` runs with the description still registered: the manager frees the type's retired payloads there, the
+one exception to `RETIRE_FRAMES`, because their deleter is code of the module that registered the type and that module
+may close its binary right after the call. Only then is the description removed under the lock and destroyed outside it,
+and `onUnregistered` runs. The sequence is described in [Type identity](../assets.md#22-type-identity) and the hooks in
 [`asset_type_registry_hooks`](asset-type-registry/asset-type-registry-hooks.md).
 <!-- doc-content:notes:end -->
 

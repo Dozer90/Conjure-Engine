@@ -121,7 +121,8 @@ The `engine.audio_sync` system runs once per frame, also while the game is pause
    fade and a new one starts from the beginning); `STOP`, `PAUSE` and `RESUME`
    call `stop()`, `pause()` and `resume()`. Then `playbackRequest` is reset and `isPlaying = is_playing(voice)`.
    An edited component (`changed<audio_source>`) is pushed to its voice with `apply_source()`. A voice that
-   ended or was stolen clears `handle`; a reloaded clip (`clip.version()` changed) is stopped and replayed.
+   ended or was stolen clears `handle`; a voice playing a clip that reloads finishes on the old samples, and the next
+   `PLAY` uses the new ones.
 3. **Positions.** One `set_positions()` call with every spatial voice's world position and velocity, then
    `update(deltaTime)`.
 
