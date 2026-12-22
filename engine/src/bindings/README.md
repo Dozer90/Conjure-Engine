@@ -118,6 +118,11 @@ Pose writes validate all fields before changing a transform, queuing a physics o
 prefab. `storable_pose` requires finite positions and scales and uses `scene::storable_rotation` for the
 quaternion. A rejected value is included in the error. Raycast origins must be finite. Shape queries still
 require a unit quaternion within the same squared-length tolerance.
+The component add and set hooks check `local_transform` before forwarding its bytes, including reserved
+entities. They count a refusal directly because it bypasses the original counting thunk. A failed core
+write cannot reuse a previous pose error. Spawning checks every supplied pose before binding assets,
+reserving ids or creating entities. Normalised data uses a packed copy in the per-part staging buffers.
+Direct writes to a component span bypass these checks.
 
 Array entries follow the count protocol of 2.1 (`capacity == 0` is a count query, the full count comes back).
 The physics queries (`raycast_all`, `overlap_sphere`, `overlap_box`) fill a scratch the physics world writes

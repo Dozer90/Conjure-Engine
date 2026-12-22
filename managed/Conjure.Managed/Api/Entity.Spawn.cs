@@ -50,6 +50,8 @@ public readonly partial struct Entity
     /// ArgumentException for a component span whose length is neither 1 nor entities.Length or a request native
     /// refuses (a refused or repeated component type, a parent without SpawnOptions.SceneEntities, unknown
     /// options), EntityNotAliveException for a dead parent and InvalidOperationException for an unregistered T1.
+    /// A LocalTransform with a non-finite component or a rotation of length at most 1e-6 throws
+    /// ArgumentException before any entity is created. Rotations outside the unit tolerance are normalised.
     /// </summary>
     public static unsafe int Spawn<T1>(
         Span<Entity> entities,
@@ -73,6 +75,7 @@ public readonly partial struct Entity
 
     /// <summary>
     /// Spawn&lt;T1&gt; with two components, added in argument order.
+    /// An invalid LocalTransform throws ArgumentException before any entity is created.
     /// </summary>
     public static unsafe int Spawn<T1, T2>(
         Span<Entity> entities,
@@ -101,6 +104,7 @@ public readonly partial struct Entity
 
     /// <summary>
     /// Spawn&lt;T1&gt; with three components, added in argument order.
+    /// An invalid LocalTransform throws ArgumentException before any entity is created.
     /// </summary>
     public static unsafe int Spawn<T1, T2, T3>(
         Span<Entity> entities,
@@ -134,6 +138,7 @@ public readonly partial struct Entity
 
     /// <summary>
     /// Spawn&lt;T1&gt; with four components, added in argument order.
+    /// An invalid LocalTransform throws ArgumentException before any entity is created.
     /// </summary>
     public static unsafe int Spawn<T1, T2, T3, T4>(
         Span<Entity> entities,

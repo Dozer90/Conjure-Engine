@@ -224,12 +224,14 @@ public readonly partial struct Entity : IEquatable<Entity>
     /// Adds the component with 'value' (its AssetRef fields bound first). Throws EntityNotAliveException for a
     /// dead entity and InvalidOperationException when the entity already has it (or, with it absent, when the
     /// world refuses the structural change). Inside a ComponentQuery scope the add is deferred to the scope end
-    /// and cannot fail at the call, also on an entity Create reserved in that scope, which is then created with
+    /// even on an entity Create reserved in that scope, which is then created with
     /// the component: at the flush the add writes its whole value over a component the entity holds by then (a
     /// second add of T in the scope included), the fields the engine keeps for itself (AudioSourceData's
     /// PlaybackRequest, IsPlaying and Handle) too, where SetComponent keeps their live values; one the flush cannot
     /// apply (the entity died meanwhile) is skipped with a DEBUG count; after a Destroy recorded in the scope the add
     /// is dropped with the entity, without a count.
+    /// An invalid LocalTransform throws InvalidOperationException at the call, even inside a scope.
+    /// Use finite values and a rotation longer than 1e-6. Rotations outside the unit tolerance are normalised.
     /// </summary>
     public unsafe void AddComponent<T>(in T value) where T : unmanaged
     {
@@ -246,11 +248,13 @@ public readonly partial struct Entity : IEquatable<Entity>
     /// <summary>
     /// Overwrites the component with 'value' (its AssetRef fields bound first). Throws EntityNotAliveException
     /// for a dead entity and InvalidOperationException when the entity lacks it. On an entity Create reserved in
-    /// the current ComponentQuery scope it never throws: the write is recorded and applied in call order when the
+    /// the current ComponentQuery scope a valid write is recorded and applied in call order when the
     /// scope closes, after the AddComponent calls before it, and skipped with a DEBUG count when no AddComponent of
     /// T is left on the entity at the scope end (none was made, or a later RemoveComponent took it). On a live
     /// entity, fields the engine keeps for itself (AudioSourceData's PlaybackRequest, IsPlaying and Handle) keep
     /// their live values.
+    /// An invalid LocalTransform throws InvalidOperationException at the call, even inside a scope.
+    /// Use finite values and a rotation longer than 1e-6. Rotations outside the unit tolerance are normalised.
     /// </summary>
     public unsafe void SetComponent<T>(in T value) where T : unmanaged
     {
@@ -290,11 +294,26 @@ public readonly partial struct Entity : IEquatable<Entity>
     internal Exception ComponentFailure<T>(NativeFunction function) where T : unmanaged
     {
         string prefix = FailurePrefix(function);
-        if (!IsAlive)
+        // A script can declare another mirror with the same native id as LocalTransform.
+        bool poseWrite = (function is NativeFunction.ComponentAdd or NativeFunction.ComponentSet) &&
+            ComponentType<T>.RequireId() == ComponentType<Components.LocalTransform>.Id;
+        bool reserved = poseWrite && ReservedWrites.IsReserved(this);
+        if (!IsAlive && !reserved)
         {
             return new EntityNotAliveException(prefix + " is not alive");
         }
         string name = typeof(T).Name;
+        if (poseWrite)
+        {
+            // Most core entries leave the previous error in place, even when they fail.
+            string detail = NativeCheck.ReadLastError(out int status);
+            string entry = NativeFunctionNames.Of(function) + ": ";
+            if (status == -(int)BindingStatus.InvalidArgument && detail.StartsWith(entry, StringComparison.Ordinal))
+            {
+                string hint = reserved ? ". The entity will exist when the query closes. Supply a valid pose." : "";
+                return new InvalidOperationException(prefix + " rejected " + name + ": " + detail[entry.Length..] + hint);
+            }
+        }
         bool held = HasComponent<T>();
         if (function == NativeFunction.ComponentAdd)
         {

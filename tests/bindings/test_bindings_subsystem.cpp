@@ -104,6 +104,66 @@ namespace {
 
 TEST_SUITE("bindings/bindings_subsystem") {
 
+    TEST_CASE("regression - code sweep F591 generic writes reject invalid poses before changing the entity") {
+        bare_fixture fixture = {};
+        conjure_native_api &api = fixture.api();
+        const u32 type = fixture.active().ids().localTransform.value;
+        scene::local_transform value = {};
+        value.position.x = 42.0f;
+        value.rotation = math::quat(0.0f, 0.0f, 0.0f, 0.0f);
+        const auto check = [&](bool add, u64 id) {
+            if (add) {
+                CHECK(api.component_add(id, type, &value) == 0);
+                CHECK(last_error_message().starts_with("component_add: rotation (0, 0, 0, 0)"));
+            } else {
+                CHECK(api.component_set(id, type, &value) == 0);
+                CHECK(last_error_message().starts_with("component_set: rotation (0, 0, 0, 0)"));
+            }
+            CHECK(last_error_code() == bindings_error::INVALID_ARGUMENT);
+        };
+        SUBCASE("live entities") {
+            const u64 bare = api.entity_create(nullptr, 0);
+            REQUIRE(bare != 0);
+            check(true, bare);
+            CHECK(api.component_has(bare, type) == 0);
+            const ecs::entity existing = fixture.create("existing");
+            check(false, existing.to_u64());
+            const auto &local = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<scene::local_transform>(existing));
+            CHECK(local == scene::local_transform{});
+        }
+        SUBCASE("deferred writes to a reserved entity") {
+            u64 reserved = 0;
+            fixture.inside_scope([&](const conjure_query_scope &) {
+                reserved = api.entity_create(nullptr, 0);
+                REQUIRE(reserved != 0);
+                check(true, reserved);
+                check(false, reserved);
+            });
+            CHECK(api.entity_is_alive(reserved) == 1);
+            CHECK(api.component_has(reserved, type) == 0);
+        }
+    }
+
+    TEST_CASE("regression - code sweep F591 generic add and set normalise a copy of the pose") {
+        bare_fixture fixture = {};
+        conjure_native_api &api = fixture.api();
+        const u32 type = fixture.active().ids().localTransform.value;
+        const u64 entity = api.entity_create(nullptr, 0);
+        REQUIRE(entity != 0);
+        scene::local_transform value = {};
+        value.rotation = math::quat(0.0f, 0.0f, 2.0f, 0.0f);
+        REQUIRE(api.component_add(entity, type, &value) == 1);
+        scene::local_transform read = {};
+        REQUIRE(api.component_get(entity, type, &read) == 1);
+        CHECK(read.rotation.y == 1.0f);
+        CHECK(value.rotation.y == 2.0f);
+        value.rotation = math::quat(-3.0f, 0.0f, 0.0f, 0.0f);
+        REQUIRE(api.component_set(entity, type, &value) == 1);
+        REQUIRE(api.component_get(entity, type, &read) == 1);
+        CHECK(read.rotation.w == -1.0f);
+        CHECK(value.rotation.w == -3.0f);
+    }
+
     TEST_CASE("bindings_subsystem - startup fills the table before scripting's post_startup") {
         log_capture logs = {};
         std::unique_ptr<engine::application> app = make_app(headless_config());

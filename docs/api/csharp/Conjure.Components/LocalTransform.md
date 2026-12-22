@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>An entity's transform relative to its parent: position, rotation (x, y, z, w) and scale.</p>
+<p>An entity's transform relative to its parent: position, rotation (x, y, z, w) and scale. Start with <code><a href="LocalTransform.html#property-identity">LocalTransform.Identity</a></code>. The default struct has a zero rotation. AddComponent, SetComponent and Spawn require finite fields and a rotation longer than 1e-6. Direct writes through a <code><a href="../Conjure.Dod/ComponentQuery.html">ComponentQuery</a></code> span bypass these checks.</p>
 
 ## Syntax
 

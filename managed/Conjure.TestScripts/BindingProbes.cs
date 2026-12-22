@@ -973,6 +973,62 @@ public sealed class BindingIdleScript : ScriptBehaviour
 }
 
 /// <summary>
+/// A user-defined mirror of the same component as LocalTransform.
+/// </summary>
+[NativeComponent("conjure.scene.local_transform")]
+[StructLayout(LayoutKind.Sequential)]
+public struct PoseMirror
+{
+    public Vector3 Position;
+    public Quaternion Rotation;
+    public Vector3 Scale;
+}
+
+/// <summary>
+/// Captures exceptions at the script boundary, including a reserved id and two consecutive set failures.
+/// </summary>
+public sealed class PoseFailureProbe : ScriptBehaviour
+{
+    public string Write = "";
+    public string Missing = "";
+    public string Reserved = "";
+    public string Mirror = "";
+    public string Local = "";
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        if (Write.Length != 0)
+        {
+            return;
+        }
+        Transform transform = Entity.Transform;
+        Local = Capture(() => transform.Local = default);
+        Entity bare = Conjure.Entity.Create();
+        Write = Capture(() => Entity.SetComponent(default(LocalTransform)));
+        Missing = Capture(() => bare.SetComponent(LocalTransform.Identity));
+        using (ComponentQuery query = ComponentQuery.Begin<LocalTransform>())
+        {
+            Entity reserved = Conjure.Entity.Create();
+            Reserved = Capture(() => reserved.AddComponent(default(LocalTransform)));
+            Mirror = Capture(() => reserved.AddComponent(default(PoseMirror)));
+        }
+    }
+
+    private static string Capture(Action action)
+    {
+        try
+        {
+            action();
+            return "no exception";
+        }
+        catch (Exception exception)
+        {
+            return exception.GetType().Name + " " + exception.Message;
+        }
+    }
+}
+
+/// <summary>
 /// Drives every failure of the Entity component and script calls (code sweep F631): a dead entity throws
 /// EntityNotAliveException, a present or missing component InvalidOperationException, RemoveComponent and
 /// Destroy answer false, and a query scope defers an add instead of failing it (the flush then applies it like

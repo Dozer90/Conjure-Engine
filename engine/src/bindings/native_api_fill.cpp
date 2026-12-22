@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <bitset>
+#include <cstring>
 #include <format>
 #include <optional>
 #include <string>
@@ -94,11 +95,54 @@ namespace {
     }
 
     /// <summary>
+    /// The scripting module has no dependency on scene. Check transform bytes here, including writes
+    /// to ids reserved in a query scope, before the core entry can apply or queue them.
+    /// </summary>
+    [[nodiscard]] std::optional<int32_t> write_transform_component(
+      native_function_id id,
+      uint64_t entity,
+      uint32_t typeId,
+      const void *data
+    ) noexcept {
+        if (data == nullptr || !core::jobs::is_main_thread()) {
+            return std::nullopt;
+        }
+        const scene::scene *active = detail::active_scene();
+        if (active == nullptr || !active->ids().localTransform.is_valid()
+          || typeId != active->ids().localTransform.value) {
+            return std::nullopt;
+        }
+        conjure_transform storage = {};
+        std::memcpy(&storage, data, sizeof(storage));
+        int32_t status = 0;
+        const auto pose = detail::storable_pose(id, storage, status);
+        if (!pose.has_value()) {
+#if !CONJURE_DISTRIBUTION
+            // The interposer is outside the counting thunk and cannot forward a refused call.
+            ++detail::counter_storage()[static_cast<usize>(id)];
+#endif
+            return 0;
+        }
+        const auto target = id == native_function_id::component_add ? sComponentAddTarget : sComponentSetTarget;
+        const int32_t written = target != nullptr ? target(entity, typeId, &*pose) : 0;
+        // A missing or duplicate component returns zero without recording a native error. An earlier
+        // refusal of this same entry must not be presented as the reason for the current failure.
+        if (written == 0 && last_error_message().starts_with(function_name(id))) {
+            clear_last_error();
+        }
+        return written;
+    }
+
+    /// <summary>
     /// Installed over component_add by wrap_with_counters. A Parent add is marked as reported before it is
     /// forwarded (an unlocked world fires the scene's ADDED observer inside the call; a locked one at the flush), so
     /// the scene repairs it without its own C++-worded WARN and the script gets report_parent_write instead.
     /// </summary>
     int32_t component_add_interposer(uint64_t entity, uint32_t typeId, const void *data) {
+        const auto pose = write_transform_component(native_function_id::component_add, entity, typeId, data);
+        if (pose.has_value()) {
+            return *pose;
+        }
         scene::scene *active = parent_write_scene(typeId);
         if (active != nullptr) {
             const ecs::entity target = marshal::to_entity(entity);
@@ -136,6 +180,10 @@ namespace {
     /// mark; the script still gets report_parent_write.
     /// </summary>
     int32_t component_set_interposer(uint64_t entity, uint32_t typeId, const void *data) {
+        const auto pose = write_transform_component(native_function_id::component_set, entity, typeId, data);
+        if (pose.has_value()) {
+            return *pose;
+        }
         const int32_t written = sComponentSetTarget != nullptr ? sComponentSetTarget(entity, typeId, data) : 0;
         if (written > 0 && parent_write_scene(typeId) != nullptr) {
             report_parent_write(entity);
@@ -505,10 +553,26 @@ int32_t conjure::bindings::detail::fail_entry(
     return status;
 }
 
+int32_t conjure::bindings::detail::refuse_component(
+  native_function_id id,
+  int32_t index,
+  std::string_view reason
+) noexcept {
+    if (index < 0) {
+        return fail_entry(id, bindings_error::INVALID_ARGUMENT, reason);
+    }
+    std::array<char, 160> text = {};
+    const auto written =
+      std::format_to_n(text.data(), static_cast<isize>(text.size()), "components[{}]: {}", index, reason);
+    const usize length = std::min(static_cast<usize>(written.size), text.size());
+    return fail_entry(id, bindings_error::INVALID_ARGUMENT, std::string_view(text.data(), length));
+}
+
 int32_t conjure::bindings::detail::refuse_vector(
   native_function_id id,
   std::string_view field,
-  const conjure_vec3 &value
+  const conjure_vec3 &value,
+  int32_t componentIndex
 ) noexcept {
     std::array<char, 128> text = {};
     const auto written = std::format_to_n(
@@ -521,20 +585,21 @@ int32_t conjure::bindings::detail::refuse_vector(
       value.z
     );
     const usize length = std::min(static_cast<usize>(written.size), text.size());
-    return fail_entry(id, bindings_error::INVALID_ARGUMENT, std::string_view(text.data(), length));
+    return refuse_component(id, componentIndex, std::string_view(text.data(), length));
 }
 
 std::optional<conjure_transform> conjure::bindings::detail::storable_pose(
   native_function_id id,
   const conjure_transform &value,
-  int32_t &status
+  int32_t &status,
+  int32_t componentIndex
 ) noexcept {
     if (!finite_vec3(value.position)) {
-        status = refuse_vector(id, "position", value.position);
+        status = refuse_vector(id, "position", value.position, componentIndex);
         return std::nullopt;
     }
     if (!finite_vec3(value.scale)) {
-        status = refuse_vector(id, "scale", value.scale);
+        status = refuse_vector(id, "scale", value.scale, componentIndex);
         return std::nullopt;
     }
     const conjure_quat_xyzw &q = value.rotation;
@@ -551,7 +616,7 @@ std::optional<conjure_transform> conjure::bindings::detail::storable_pose(
           q.w
         );
         const usize length = std::min(static_cast<usize>(written.size), text.size());
-        status = fail_entry(id, bindings_error::INVALID_ARGUMENT, std::string_view(text.data(), length));
+        status = refuse_component(id, componentIndex, std::string_view(text.data(), length));
         return std::nullopt;
     }
     conjure_transform pose = value;

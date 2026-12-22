@@ -14,11 +14,9 @@
 #include "conjure/scripting/script_component.h"
 #include "conjure/scripting/script_runtime.h"
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstring>
-#include <format>
 #include <initializer_list>
 #include <span>
 #include <string_view>
@@ -103,8 +101,8 @@ namespace {
     };
 
     /// <summary>
-    /// The staging buffers of the components with asset references, one per part index (main thread only, like
-    /// every entry; the capacity is kept across calls).
+    /// Temporary copies for asset bindings and normalised poses. Main-thread only, one buffer per part.
+    /// Capacity is kept across calls.
     /// </summary>
     [[nodiscard]] std::array<std::vector<std::byte>, SPAWN_COMPONENT_CAPACITY> &staging() noexcept {
         static std::array<std::vector<std::byte>, SPAWN_COMPONENT_CAPACITY> sBuffers = {};
@@ -122,14 +120,46 @@ namespace {
     }
 
     /// <summary>
-    /// Records INVALID_ARGUMENT naming the component index: "components[<index>]: <reason>".
+    /// Every local transform is checked before assets are bound or ids are reserved. Only a rotation
+    /// outside tolerance needs a copy. A broadcast stays a broadcast even when it is normalised.
     /// </summary>
-    [[nodiscard]] int32_t refuse_component(native_function_id id, int32_t index, std::string_view reason) noexcept {
-        std::array<char, 160> text = {};
-        const std::format_to_n_result<char *> written =
-          std::format_to_n(text.data(), static_cast<isize>(text.size()), "components[{}]: {}", index, reason);
-        const usize length = std::min(static_cast<usize>(written.size), text.size());
-        return fail_entry(id, bindings_error::INVALID_ARGUMENT, std::string_view(text.data(), length));
+    [[nodiscard]] bool stage_spawn_poses(native_function_id id, spawn_plan &plan, int32_t &status) {
+        if (!plan.has_local_transform()) {
+            return true;
+        }
+        spawn_part &part = plan.parts[plan.localTransformIndex];
+        if (part.data == nullptr) {
+            return true;
+        }
+        const u32 count = part.stride == 0 ? 1u : plan.count;
+        std::vector<std::byte> &buffer = staging()[plan.localTransformIndex];
+        bool staged = false;
+        for (u32 index = 0; index < count; ++index) {
+            // Caller strides need not preserve float alignment.
+            conjure_transform value = {};
+            std::memcpy(&value, value_of(part, index).data(), sizeof(value));
+            const auto pose = storable_pose(id, value, status, static_cast<int32_t>(plan.localTransformIndex));
+            if (!pose.has_value()) {
+                return false;
+            }
+            if (!staged) {
+                if (std::memcmp(&pose->rotation, &value.rotation, sizeof(value.rotation)) == 0) {
+                    continue;
+                }
+                buffer.resize(static_cast<usize>(count) * part.size);
+                for (u32 earlier = 0; earlier < index; ++earlier) {
+                    std::byte *to = buffer.data() + static_cast<usize>(earlier) * part.size;
+                    std::memcpy(to, value_of(part, earlier).data(), part.size);
+                }
+                staged = true;
+            }
+            std::memcpy(buffer.data() + static_cast<usize>(index) * part.size, &*pose, sizeof(*pose));
+        }
+        if (staged) {
+            part.data = buffer.data();
+            part.stride = part.stride == 0 ? 0u : part.size;
+        }
+        return true;
     }
 
     /// <summary>
@@ -255,7 +285,7 @@ namespace {
                 }
             }
         }
-        return true;
+        return stage_spawn_poses(id, plan, status);
     }
 
     /// <summary>

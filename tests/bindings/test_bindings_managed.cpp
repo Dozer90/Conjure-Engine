@@ -1359,6 +1359,31 @@ TEST_SUITE("bindings/bindings_managed") {
     }
 
     TEST_CASE(
+      "regression - code sweep F591 managed pose errors identify the call and a reserved entity [dotnet]" *
+      doctest::timeout(120)
+    ) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_fixture fixture = {};
+        const auto probe = fixture.attach(fixture.create("probe"), "Conjure.TestScripts.PoseFailureProbe");
+        const std::string local = fixture.field_string(probe, "Local");
+        CHECK(local.starts_with("ArgumentException transform_set_local: rotation (0, 0, 0, 0)"));
+        const std::string write = fixture.field_string(probe, "Write");
+        CHECK(write.starts_with("InvalidOperationException component_set: entity "));
+        CHECK(write.ends_with("rotation (0, 0, 0, 0) is not a rotation"));
+        const std::string missing = fixture.field_string(probe, "Missing");
+        CHECK(missing.starts_with("InvalidOperationException component_set: entity "));
+        CHECK(missing.ends_with(" has no LocalTransform"));
+        const std::string reserved = fixture.field_string(probe, "Reserved");
+        CHECK(reserved.starts_with("InvalidOperationException component_add: entity "));
+        CHECK(reserved.find("rotation (0, 0, 0, 0)") != std::string::npos);
+        CHECK(reserved.find("query closes") != std::string::npos);
+        const std::string mirror = fixture.field_string(probe, "Mirror");
+        CHECK(mirror.starts_with("InvalidOperationException component_add: entity "));
+        CHECK(mirror.find("rotation (0, 0, 0, 0)") != std::string::npos);
+        CHECK(mirror.find("query closes") != std::string::npos);
+    }
+
+    TEST_CASE(
       "regression - sweep-2026-11-12 F631: Entity component and script calls report failure by exception [dotnet]" *
       doctest::timeout(120)
     ) {

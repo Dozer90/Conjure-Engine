@@ -684,6 +684,75 @@ TEST_SUITE("bindings/entity_spawn") {
         CHECK(world.get<const textured>(ecs::entity::from_u64(more[2]))->texture.is_bound());
     }
 
+    TEST_CASE("regression - code sweep F591 a bad transform refuses the whole spawn before binding any assets") {
+        spawn_fixture fixture = {};
+        conjure_native_api &api = fixture.base.api();
+        textured skin = {};
+        skin.texture = assets::asset_ref<assets::binary_asset>(test_uuid(60));
+        const u32 slots = fixture.base.assets.stats().slots;
+        const u32 count = fixture.base.world.entity_count();
+        std::array<scene::local_transform, 2> values = {};
+        values[1].rotation = math::quat(0.0f, 0.0f, 0.0f, 0.0f);
+        std::array<part, 2> parts = {
+            part{fixture.type_of<textured>(), 0, &skin},
+            part{fixture.ids().localTransform.value, static_cast<u32>(sizeof(values[0])), values.data()},
+        };
+        std::array<uint64_t, 2> created = {};
+        const auto attempt = [&]() {
+            CHECK(spawn(api, parts, created) == to_status(bindings_error::INVALID_ARGUMENT));
+            CHECK(last_error_message().starts_with("entity_spawn: components[1]: rotation (0, 0, 0, 0)"));
+        };
+        SUBCASE("broadcast") {
+            parts[1].data = &values[1];
+            parts[1].stride = 0;
+            attempt();
+        }
+        SUBCASE("second element") {
+            attempt();
+        }
+        SUBCASE("second element in a query scope") {
+            fixture.base.inside_scope([&](const conjure_query_scope &) { attempt(); });
+        }
+        CHECK(fixture.base.world.entity_count() == count);
+        CHECK(fixture.base.assets.stats().slots == slots);
+        CHECK(created == std::array<uint64_t, 2>{});
+    }
+
+    TEST_CASE("regression - code sweep F591 spawn normalises strided or shared poses without changing caller data") {
+        spawn_fixture fixture = {};
+        conjure_native_api &api = fixture.base.api();
+        std::array<interleaved, 2> rows = {};
+        rows[0].transform.rotation = math::quat(2.0f, 0.0f, 0.0f, 0.0f);
+        rows[1].transform.rotation = math::quat(0.0f, 3.0f, 0.0f, 0.0f);
+        rows[1].transform.position.y = 7.0f;
+        std::array<part, 1> parts = {
+            part{fixture.ids().localTransform.value, static_cast<u32>(sizeof(interleaved)), &rows[0].transform},
+        };
+        std::array<uint64_t, 2> created = {};
+        SUBCASE("strided scene entities") {
+            REQUIRE(spawn(api, parts, created, conjure_spawn_flags::SCENE_ENTITIES) == 2);
+        }
+        SUBCASE("deferred broadcast") {
+            parts[0].stride = 0;
+            fixture.base.inside_scope([&](const conjure_query_scope &) {
+                REQUIRE(spawn(api, parts, created) == 2);
+            });
+        }
+        const auto read = [&](usize index) {
+            const ecs::entity entity = ecs::entity::from_u64(created[index]);
+            return CONJURE_REQUIRE_NOT_NULL(fixture.base.world.get<const scene::local_transform>(entity));
+        };
+        CHECK(read(0).rotation.w == 1.0f);
+        if (parts[0].stride == 0) {
+            CHECK(read(1) == read(0));
+        } else {
+            CHECK(read(1).rotation.x == 1.0f);
+            CHECK(read(1).position.y == 7.0f);
+        }
+        CHECK(rows[0].transform.rotation.w == 2.0f);
+        CHECK(rows[1].transform.rotation.x == 3.0f);
+    }
+
     TEST_CASE("entity_spawn - malformed requests are refused before anything is created or bound") {
         log_capture logs = {};
         spawn_fixture fixture = {};

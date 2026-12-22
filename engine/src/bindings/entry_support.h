@@ -50,12 +50,18 @@ namespace conjure::bindings::detail {
     }
 
     /// <summary>
+    /// Records invalid input, prefixing a spawn component's index when one is supplied.
+    /// </summary>
+    [[nodiscard]] int32_t refuse_component(native_function_id id, int32_t index, std::string_view reason) noexcept;
+
+    /// <summary>
     /// Refuses a non-finite input, naming the vector and its components in the script's exception.
     /// </summary>
     [[nodiscard]] int32_t refuse_vector(
       native_function_id id,
       std::string_view field,
-      const conjure_vec3 &value
+      const conjure_vec3 &value,
+      int32_t componentIndex = -1
     ) noexcept;
 
     /// <summary>
@@ -64,7 +70,8 @@ namespace conjure::bindings::detail {
     [[nodiscard]] std::optional<conjure_transform> storable_pose(
       native_function_id id,
       const conjure_transform &value,
-      int32_t &status
+      int32_t &status,
+      int32_t componentIndex = -1
     ) noexcept;
 
     /// <summary>
