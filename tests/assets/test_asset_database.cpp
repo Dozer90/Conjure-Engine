@@ -1221,6 +1221,31 @@ TEST_SUITE("assets/asset_database") {
         CHECK(file_contents(content) == before);
     }
 
+    TEST_CASE("asset_database - of two sources with one uuid and no known owner the shorter path keeps it") {
+        // A fresh clone that holds a model and a copy of it, made with the meta and left unchanged. No snapshot
+        // says which is the original. A copy nearly always has the longer name, so the shorter path keeps the
+        // uuid, although "robot - Copy.ta" sorts first.
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        for (const std::string_view name : {"robot - Copy.ta", "robot.ta"}) {
+            asset_meta meta = {};
+            meta.id = test_id(70);
+            meta.importerId = std::string(test_importer::ID);
+            meta.importerVersion = 1;
+            fixture.write_source(name, std::string(name));
+            CONJURE_REQUIRE_OK(write_asset_meta(*fixture.fileSystem, "assets/" + std::string(name) + ".meta", meta));
+        }
+        core::result<scan_report> report = fixture.database->scan();
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().duplicateUuids == 1);
+        CHECK(fixture.id_of("robot.ta") == test_id(70));
+        const std::optional<asset_id> copy = fixture.database->find_by_path("assets://robot - Copy.ta");
+        REQUIRE(copy.has_value());
+        CHECK(fixture.database->status_of(*copy) == std::optional(asset_record_status::DUPLICATE_UUID));
+        CHECK(logs.contains(core::log_level::WARN, "assets://robot - Copy.ta declares uuid"));
+        CHECK(logs.contains(core::log_level::WARN, "already owned by assets://robot.ta; excluded"));
+    }
+
     TEST_CASE("asset_database - a read-only mount's uuid stays its own when a writable mount repeats it") {
         pipeline_fixture fixture = {};
         conjure::testing::log_capture logs = {};
@@ -1578,10 +1603,18 @@ TEST_SUITE("assets/asset_database") {
         REQUIRE(fixture.database->stale_ids().empty());
 
         // A module brings a newer version of the type and nothing scans: the next edit of one asset still finds
-        // every cached file of that type out of date, the edited asset's and the others'.
+        // every cached file of that type out of date, the edited asset's and the others'. All three test types
+        // are registered again in the order they had, so that the version is the only thing that changed (the
+        // order of the types is part of what the database compares).
         asset_type_registry &types = fixture.manager->types();
         CONJURE_REQUIRE_OK(types.unregister_type(asset_type_traits<test_asset>::id()));
+        CONJURE_REQUIRE_OK(types.unregister_type(asset_type_traits<other_asset>::id()));
+        CONJURE_REQUIRE_OK(types.unregister_type(asset_type_traits<counted_asset>::id()));
         CONJURE_REQUIRE_OK(types.register_type(make_asset_type_desc<test_asset>(std::make_unique<test_loader>(), 2)));
+        CONJURE_REQUIRE_OK(types.register_type(make_asset_type_desc<other_asset>(std::make_unique<other_loader>(), 1)));
+        CONJURE_REQUIRE_OK(
+          types.register_type(make_asset_type_desc<counted_asset>(std::make_unique<counted_loader>(), 1))
+        );
         const asset_meta unchanged = fixture.database->read_meta(first).value();
         CONJURE_REQUIRE_OK(fixture.database->write_meta(first, unchanged));
         CHECK(fixture.database->stale_ids() == std::vector<asset_id>{first, second});

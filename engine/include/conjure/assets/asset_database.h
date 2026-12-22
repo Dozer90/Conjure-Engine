@@ -157,7 +157,7 @@ namespace conjure::assets {
                 std::vector<asset_id> dependencies = {};   // sorted, unique
                 std::vector<std::string> sideFiles = {};   // asset paths, primaries only
                 bool importerSwitched = false;             // meta names another importer; stale until imported
-                bool lostSubAsset = false;                 // a scan gave one of its records away; stale until imported
+                bool lostSubAsset = false;                 // a scan found it owed an import; stale until imported
                 bool stale = false;                        // the source needs an import; primaries only
                 u32 firstEdge = 0;                         // CSR into mForwardEdges
                 u32 edgeCount = 0;
@@ -167,11 +167,10 @@ namespace conjure::assets {
 
             /// <summary>
             /// A sub-asset uuid that a meta holds for a sub-asset its source does not produce now, so no record
-            /// says whose it is: the primary whose meta the scan read first, and the sub path there.
+            /// says whose it is: the primary whose meta the scan read first. Its meta says under which sub path.
             /// </summary>
             struct sub_asset_claim {
                 asset_id source = {};
-                std::string subPath = {};
             };
 
             /// <summary>

@@ -18,7 +18,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`asset_database::entry`](asset-database/asset-database-entry.md) |  |
-| [`asset_database::sub_asset_claim`](asset-database/asset-database-sub-asset-claim.md) | A sub-asset uuid that a meta holds for a sub-asset its source does not produce now, so no record says whose it is: the primary whose meta the scan read first, and the sub path there. |
+| [`asset_database::sub_asset_claim`](asset-database/asset-database-sub-asset-claim.md) | A sub-asset uuid that a meta holds for a sub-asset its source does not produce now, so no record says whose it is: the primary whose meta the scan read first. Its meta says under which sub path. |
 | [`asset_database::sub_asset_owner`](asset-database/asset-database-sub-asset-owner.md) | The sub-asset that a uuid belongs to, when a meta of another asset names that uuid. |
 | [`asset_mount`](asset-database/asset-mount.md) | A root directory of sources, addressed as &quot;&lt;name&gt;://&lt;relative path&gt;&quot;. Its sources, metas and side files are read through its own file system; the cache and the snapshot stay in the database&#x27;s. The database never writes into a read-only mount: its metas are committed, and a missing or invalid one is an error naming the file. |
 | [`asset_path_parts`](asset-database/asset-path-parts.md) | The pieces of &quot;mount://relative/path#sub/path&quot;. |

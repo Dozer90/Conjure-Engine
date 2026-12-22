@@ -191,17 +191,34 @@ record and cached file are never written by the other source, and deleting that 
 owner. An entry the importer does not produce is harmless and refuses nothing (a meta is append-only and keeps
 the uuids of sub-assets its importer dropped). Who the owner is, in this order: a read-only mount's meta; the
 asset that had the uuid's record before the scan, while its source is there (also at a new path, moved with its
-meta) and its meta still lists the uuid, so a copy named `robot - Copy.ta` does not take it from `robot.ta` by
-sorting first; the record of a sub-asset whose source is missing counts for nobody, and the source that
-produces it takes the record over (a restored `.meta`); with no record, the meta the last scan or import found
-keeping the uuid for a sub-asset its source does not produce now; and only then the first source in scan order
-(a fresh clone, or two sources of one import: read-only mounts, then mount and path). A source that had the
-record and loses it at a scan, or that comes back from `MISSING_SOURCE` and finds its uuid taken, is stale once
-more, so its next import says who has the uuid instead of the sub-asset vanishing without a word. A uuid
-repeated inside one meta (twice, or the asset's own) is refused before the importer runs. Uuids are never
-rewritten for the user: removing the entry from the copy's meta lets the copy's next import give its sub-asset a
-uuid of its own (A9-4). The same copy made without changing the top uuid is a repeated primary uuid, which still
-goes by sorted path alone. A uuid edited in an existing `.meta` is refused at scan (ERROR,
+meta) and its meta still lists the uuid, so a copy does not take it from `robot.ta` by being read first. A meta
+that is there but cannot be read (the markers of a merge conflict) gives nothing away, and neither does a top
+uuid edited by hand, which the scan refuses; the record of a sub-asset whose source is missing counts for
+nobody, and the source that produces it takes the record over (a restored `.meta`); with no record, the meta the
+last scan or import found keeping the uuid for a sub-asset its source does not produce now; and only then the
+first source in claim order (a fresh clone, a lost snapshot, or two sources of one import): read-only mounts,
+then the mount, then the shorter path, then the path that sorts first. A copy nearly always has the longer name
+(`robot - Copy.ta`, `robot (1).ta`), so the original usually keeps its uuids on a machine that has no snapshot.
+Where it does not, the original is the source refused there, and as it was never imported on that machine it
+cannot be loaded until the copy's meta is repaired. The table of records stays in path order whoever is asked
+first.
+
+A scan asks for an import that the cached files alone would not in three cases. A source that had the record
+and loses it at the scan, and a source that comes back from `MISSING_SOURCE` and finds its uuid taken, are
+imported once, so the refusal says who has the uuid instead of the sub-asset vanishing without a word. A source
+imported before, whose last import failed, is tried again once no uuid of its meta is contested: that is how
+the original gets its sub-asset back after the copy was deleted or its meta repaired. The mark is not saved, so
+a scan that leaves one does not write the snapshot (the import that follows does), and a start that ends before
+its import still tells the source at the next one. Nothing else is noticed: an entry removed from the
+original's meta by mistake and put back after a start leaves the original without that sub-asset, with no
+message, until it is imported again. A uuid that one meta gives to two different sub-assets, or to a sub-asset
+and the asset itself, is refused before the importer runs when an import is asked for. The scan only warns, so
+a model that was imported stays usable. The same entry twice (one sub path, one uuid: a merge that kept both
+sides) counts once. Uuids are never rewritten for the user. After the entry is removed from the copy's meta,
+the copy has to be imported again (Reimport) to give its sub-asset a uuid of its own, and after it the original
+if that was the one refused (A9-4). The same copy made without changing the top uuid is a repeated primary
+uuid: the first source in the same claim order keeps it, whoever had it before. A uuid edited in an existing
+`.meta` is refused at scan (ERROR,
 in-memory uuid kept), except for a meta the scan itself created and for the uuid of a known asset
 that left its old place (moved here). Removed sources become `MISSING_SOURCE` (at scan, or at once
 through the hot reload controller); loaded payloads stay loaded and fresh loads fail `NOT_FOUND`
