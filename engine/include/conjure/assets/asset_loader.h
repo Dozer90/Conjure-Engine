@@ -77,6 +77,8 @@ namespace conjure::assets {
 
             /// <summary>
             /// Main thread. Turns the intermediate into the published payload.
+            /// Do not call the asset manager's reload(), cancel_load() or load_blocking() here.
+            /// They can change the list of stages that the manager is currently finalising.
             /// </summary>
             [[nodiscard]] virtual core::result<asset_payload> finalise(
               const finalise_context &context,

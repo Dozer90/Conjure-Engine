@@ -75,6 +75,17 @@ finalises at least one before enforcing `finaliseBudget`. Completed stages enter
 by priority and then request order. Waiting entries keep their order and reuse that storage
 across frames while their dependencies load.
 
+A game maker can edit a loaded document or reimport a mesh again while its previous load is still running.
+For a known type, `reload` leaves unread work queued and restarts a stage waiting to finalise, dropping its obsolete
+dependencies. Requests during one outstanding job coalesce into one more read. If its dependencies form a cycle,
+the manager restarts the outdated stages and checks again before reporting a cycle. Only the current dependency
+graph can fail a cycle. A blocking walk can still contain a stage that has already restarted or failed, so a second
+visit only unwinds that walk. A real cycle fails each participating attempt once. When an attempt
+publishes or fails, the manager queues a reload if a payload remains or a retry otherwise. An event for that attempt
+can arrive with its slot already `RELOADING` or `QUEUED`. Blocking loads finish the requested refresh inline, leaving
+unrelated work to the async pipeline. Cancellation discards the request along with its stage. A replacement type
+already reads the latest blob. The watcher still keeps its own deferred report and queue.
+
 Re-import keeps the UUID and slot. Before switching type the manager withdraws the object, reports
 `UNLOADED` with the old type and drains stale work. Only the main thread may pair raw object and
 type reads. `asset_ref<T>::get()` checks the type between object reads, retries on pointer change

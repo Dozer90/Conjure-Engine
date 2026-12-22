@@ -209,7 +209,7 @@ class CONJURE_API asset_manager
 <div class="function-declaration" id="function-reload-1"><pre><code><span class="k">void</span> reload(
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id);</code></pre></div>
 
-<p>Reads the type from the source record in every state. A change withdraws the old payload and restarts a requested load in the same slot once any previous job drains. For the same type only <code>LOADED</code> reloads, keeping its payload until success.</p>
+<p>Reads the type from the source record in every state. A change withdraws the old payload and restarts a requested load in the same slot once any previous job drains. For the same known type a <code>LOADED</code> slot keeps its payload until a reload succeeds. Queued work reads the latest blob once. A stage waiting to finalise restarts. Requests during an outstanding job coalesce into one further read, including when that job fails. <code>UNLOADED</code> and <code>FAILED</code> stay put for the same type. Use <code><a href="#function-retry-failed-1">retry_failed</a>()</code> for a failed slot.</p>
 
 #### `retry_failed` {#function-retry-failed}
 

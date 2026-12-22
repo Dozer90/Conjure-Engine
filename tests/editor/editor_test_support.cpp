@@ -1,10 +1,12 @@
 #include "editor_test_support.h"
 
+#include "conjure/testing/spin.h"
 #include "conjure/testing/test_environment.h"
 
 #include "conjure/assets/asset_manager.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/image.h"
+#include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/process.h"
@@ -14,6 +16,7 @@
 #include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/headless_runner.h"
 #include "conjure/editor/project_trust.h"
+#include "conjure/engine/engine_context.h"
 #include "conjure/engine/project.h"
 #include "conjure/scene/scene_serializer.h"
 #include "editor/core/net/socket.h"
@@ -22,7 +25,6 @@
     #include "editor/core/scene_view.h"
 
     #include "conjure/editor/editor_camera.h"
-    #include "conjure/engine/engine_context.h"
     #include "conjure/renderer/render_settings.h"
 #endif
 
@@ -32,6 +34,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -350,6 +353,38 @@ namespace editor_test {
         }
         const core::json::document result = ok("entity.create", std::move(args));
         return std::string(result.root()["guid"].as_string());
+    }
+
+    void stage_asset_load(headless_editor &editor) {
+        core::jobs::job_system &jobs = CONJURE_REQUIRE_NOT_NULL(editor.context().engine_context().jobs);
+        assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        REQUIRE(jobs.worker_count() == 1);
+        jobs.wait_idle();
+
+        // update() dispatches and drains in one call. Park the only worker until the drain has finished,
+        // then let the load finish without another update. Release the worker even if the case fails.
+        struct release_worker {
+            core::jobs::job_system &jobs;
+            std::atomic<bool> &release;
+
+            ~release_worker() {
+                release.store(true);
+                jobs.wait_idle();
+            }
+        };
+        std::atomic<bool> parked = false;
+        std::atomic<bool> release = false;
+        std::atomic<bool> resumed = false;
+        {
+            const release_worker guard{jobs, release};
+            (void) jobs.schedule([&] {
+                parked.store(true);
+                resumed.store(testing::spin_until_polls([&] { return release.load(); }));
+            });
+            REQUIRE(testing::spin_until_polls([&] { return parked.load(); }));
+            manager.update();
+        }
+        REQUIRE(resumed.load());
     }
 
     /*===========================================================================*/

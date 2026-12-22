@@ -254,7 +254,12 @@ struct asset_manager::state {
         slot.state.store(newState, std::memory_order_release);
     }
 
-    void queue_event(asset_slot &slot, asset_event_kind kind, std::optional<core::error> error = std::nullopt) {
+    void finish_attempt(
+      asset_slot &slot,
+      slot_data &data,
+      asset_event_kind kind,
+      std::optional<core::error> error = std::nullopt
+    ) {
         pending_event event = {};
         event.kind = kind;
         event.id = slot.id;
@@ -262,6 +267,12 @@ struct asset_manager::state {
         event.version = slot.version.load(std::memory_order_acquire);
         event.error = std::move(error);
         events.push_back(std::move(event));
+        const asset_state terminal = kind == asset_event_kind::FAILED ? asset_state::FAILED : asset_state::LOADED;
+        if (data.refreshRequested) {
+            queue_refresh(slot, data, terminal);
+        } else {
+            set_state(slot, terminal);
+        }
     }
 
     void enqueue(asset_slot &slot, slot_data &data, asset_load_priority priority) {
@@ -287,6 +298,7 @@ struct asset_manager::state {
         data.pendingPayloadBytes = 0;
         data.lastError.reset();
         data.isReload = false;
+        data.refreshRequested = false;
         data.dependencyFailureWarned = false;
         if (data.jobOutstanding || inlineLoad) {
             data.pendingType = data.jobOutstanding ? type : asset_type_id::INVALID;
@@ -412,6 +424,7 @@ struct asset_manager::state {
                 // The worker's old type is still protected up to this drain. No stale output
                 // reaches the replacement loader, even if the source changed back in between.
                 write_slot(slot, std::exchange(data.pendingType, asset_type_id::INVALID));
+                data.refreshRequested = false;   // the replacement has yet to read its blob
                 if (!shutDown && !data.loadCancelled) {
                     set_state(slot, asset_state::QUEUED);
                     enqueue(slot, data, data.priority);
@@ -487,7 +500,24 @@ struct asset_manager::state {
         }
 
         std::vector<u32> cycle = {};
-        if (finds_cycle(slot.index, cycle)) {
+        while (finds_cycle(slot.index, cycle)) {
+            // A job may have read the old direction of a dependency before a refresh. Retire every
+            // obsolete stage on that cycle and check again for other cycles through this slot.
+            bool restarted = false;
+            for (const u32 member : cycle) {
+                asset_slot &memberSlot = slots.at(member);
+                slot_data &memberData = slots.data(memberSlot);
+                if (memberData.refreshRequested) {
+                    restart_stage(memberSlot, memberData);
+                    restarted = true;
+                }
+            }
+            if (data.queued) {
+                return;
+            }
+            if (restarted) {
+                continue;
+            }
             for (const u32 member : cycle) {
                 asset_slot &memberSlot = slots.at(member);
                 slot_data &memberData = slots.data(memberSlot);
@@ -669,16 +699,29 @@ struct asset_manager::state {
         publish(slot, data, std::move(finished).value());
     }
 
+    /// <summary>
+    /// Queue a reload of a resident payload or a retry of a failed first load. Do this before dependents
+    /// can see the slot as terminal and before collect() can unload the just-published payload.
+    /// </summary>
+    void queue_refresh(asset_slot &slot, slot_data &data, asset_state previous) {
+        data.refreshRequested = false;
+        data.isReload = previous == asset_state::LOADED;
+        if (!data.isReload) {
+            data.lastError.reset();
+        }
+        set_state(slot, data.isReload ? asset_state::RELOADING : asset_state::QUEUED);
+        enqueue(slot, data, data.priority);
+    }
+
     void publish(asset_slot &slot, slot_data &data, asset_payload &&payload) {
         const bool wasReload = data.isReload;
         write_slot(slot, slot.type.load(std::memory_order_acquire), std::move(payload));
-        set_state(slot, asset_state::LOADED);
         data.dependencyHandles = std::move(data.pendingDependencyHandles);
         data.pendingDependencyHandles.clear();
         data.payloadBytes = data.pendingPayloadBytes;
         data.lastError.reset();
         data.isReload = false;
-        queue_event(slot, wasReload ? asset_event_kind::RELOADED : asset_event_kind::LOADED);
+        finish_attempt(slot, data, wasReload ? asset_event_kind::RELOADED : asset_event_kind::LOADED);
     }
 
     void fail(asset_slot &slot, slot_data &data, core::error failure) {
@@ -696,12 +739,10 @@ struct asset_manager::state {
             // The old payload stays published, and so do its dependencies.
             data.isReload = false;
             restore_published_dependencies(data);
-            set_state(slot, asset_state::LOADED);
             CONJURE_LOG_WARN(LOG_ASSETS, "reload of asset {} failed: {}", slot.id, failure.to_string());
-            queue_event(slot, asset_event_kind::RELOAD_FAILED, std::move(failure));
+            finish_attempt(slot, data, asset_event_kind::RELOAD_FAILED, std::move(failure));
             return;
         }
-        set_state(slot, asset_state::FAILED);
         if (!data.inFailedList) {
             data.inFailedList = true;
             failedSlots.push_back(slot.index);
@@ -714,7 +755,7 @@ struct asset_manager::state {
         } else {
             CONJURE_LOG_WARN(LOG_ASSETS, "asset {} failed to load: {}", slot.id, failure.to_string());
         }
-        queue_event(slot, asset_event_kind::FAILED, std::move(failure));
+        finish_attempt(slot, data, asset_event_kind::FAILED, std::move(failure));
     }
 
     void discard_in_flight(asset_slot &slot, slot_data &data) {
@@ -723,6 +764,7 @@ struct asset_manager::state {
         leave_finalise_list(slot, data);
         data.queued = false;
         data.loadCancelled = false;
+        data.refreshRequested = false;
         if (!data.jobOutstanding) {
             data.job.reset();
         }
@@ -852,13 +894,21 @@ struct asset_manager::state {
         if (slot == nullptr || shutDown) {
             return;
         }
-        if (refresh_type(*slot) || slot->state.load(std::memory_order_acquire) != asset_state::LOADED) {
+        const asset_type_id previous = slot->type.load(std::memory_order_acquire);
+        if (refresh_type(*slot)) {
             return;
         }
         slot_data &data = slots.data(*slot);
-        data.isReload = true;
-        set_state(*slot, asset_state::RELOADING);
-        enqueue(*slot, data, data.priority);
+        const asset_state current = slot->state.load(std::memory_order_acquire);
+        if (current == asset_state::LOADED) {
+            queue_refresh(*slot, data, current);
+        } else if (data.awaitingFinalise) {
+            restart_stage(*slot, data);
+        } else if (data.jobOutstanding && previous != asset_type_id::INVALID &&
+          data.pendingType == asset_type_id::INVALID) {
+            // A queued stage or pending replacement will read the new bytes anyway.
+            data.refreshRequested = true;
+        }
     }
 
     void retry_failed(const asset_id &id) {
@@ -869,18 +919,16 @@ struct asset_manager::state {
         if (slot->state.load(std::memory_order_acquire) != asset_state::FAILED || refresh_type(*slot)) {
             return;
         }
-        slot_data &data = slots.data(*slot);
-        data.lastError.reset();
-        set_state(*slot, asset_state::QUEUED);
-        enqueue(*slot, data, data.priority);
+        queue_refresh(*slot, slots.data(*slot), asset_state::FAILED);
     }
 
     /// <summary>
-    /// A load_cpu output waiting for finalise was given up (release_component_values): it is destroyed now and
+    /// A refresh or component release invalidated a load_cpu output. Destroy the output now and
     /// the stage runs again from the blob. A first load goes back to QUEUED; a reload stays RELOADING with its
     /// published payload's dependency list back, as when it is abandoned.
     /// </summary>
     void restart_stage(asset_slot &slot, slot_data &data) {
+        data.refreshRequested = false;
         data.cpuOutput = make_null_payload();
         data.pendingDependencyHandles.clear();
         leave_finalise_list(slot, data);
@@ -1005,13 +1053,10 @@ struct asset_manager::state {
     }
 
     /// <summary>
-    /// State of one load_blocking call: the slots on the recursion stack and, while a cycle is
-    /// being unwound, the slot where it was detected (every frame between it and the detection
-    /// point is a member of the cycle).
+    /// Slots on the blocking walk and the deadline shared by dependencies and follow-up reads.
     /// </summary>
     struct blocking_context {
         core::flat_hash_set<u32> visiting = {};
-        std::optional<u32> cycleRoot = std::nullopt;
         std::chrono::steady_clock::time_point deadline = {};
     };
 
@@ -1034,24 +1079,43 @@ struct asset_manager::state {
         );
     }
 
-    [[nodiscard]] core::result<void> load_blocking_slot(asset_slot &slot, blocking_context &context) {
+    [[nodiscard]] core::result<void> load_blocking_slot(
+      asset_slot &slot,
+      blocking_context &context,
+      const slot_data *parent = nullptr
+    ) {
         slot_data &data = slots.data(slot);
         core::flat_hash_set<u32> &visiting = context.visiting;
-        const std::chrono::steady_clock::time_point deadline = context.deadline;
         if (!visiting.insert(slot.index).second) {
-            context.cycleRoot = slot.index;
-            fail(slot, data, cycle_error(slot));
+            // accept_stage checks the live dependencies. A slot on this walk can belong to a stage
+            // already restarted or failed, so unwind without failing the slot again.
             return cycle_error(slot);
         }
 
+        core::result<void> loaded = load_blocking_attempt(slot, data, context);
+        // A successful or failed attempt can have queued one coalesced refresh. Finish it before
+        // returning this handle or finalising a parent. Both attempts share the original deadline.
+        // A cycle can also have invalidated the parent. Unwind its obsolete dependency list before
+        // following any edge back to it. Its retry or the async pipeline takes the queued child.
+        if (data.queued && (parent == nullptr || parent->awaitingFinalise)) {
+            loaded = load_blocking_attempt(slot, data, context);
+        }
+        visiting.erase(slot.index);
+        return loaded;
+    }
+
+    [[nodiscard]] core::result<void> load_blocking_attempt(
+      asset_slot &slot,
+      slot_data &data,
+      blocking_context &context
+    ) {
         // Wait for a job that already owns this slot, then let the drained completion advance it.
         while (job_owns_slot(slot, data)) {
             if (data.job.is_complete()) {
                 drain_completions();
                 continue;
             }
-            if (std::chrono::steady_clock::now() >= deadline) {
-                visiting.erase(slot.index);
+            if (std::chrono::steady_clock::now() >= context.deadline) {
                 return core::make_error(
                   assets_error::TIMEOUT,
                   std::format("load_blocking of {} timed out", slot.id)
@@ -1062,11 +1126,9 @@ struct asset_manager::state {
 
         asset_state current = slot.state.load(std::memory_order_acquire);
         if (current == asset_state::LOADED) {
-            visiting.erase(slot.index);
             return core::status::success();
         }
         if (current == asset_state::FAILED) {
-            visiting.erase(slot.index);
             return data.lastError.value_or(core::make_error(assets_error::LOAD_FAILED, "asset is FAILED"));
         }
 
@@ -1081,12 +1143,10 @@ struct asset_manager::state {
             std::erase(finalising, slot.index);
             current = slot.state.load(std::memory_order_acquire);
             if (current == asset_state::FAILED) {
-                visiting.erase(slot.index);
                 return *data.lastError;
             }
-            if (current == asset_state::LOADED) {
-                // A failed reload keeps the old payload published.
-                visiting.erase(slot.index);
+            if (current == asset_state::LOADED || data.queued) {
+                // A failed reload keeps the old payload. A queued retry has no stage to finalise.
                 return data.lastError.has_value() ? core::result<void>(*data.lastError) : core::status::success();
             }
         }
@@ -1098,42 +1158,32 @@ struct asset_manager::state {
             if (dependency == nullptr) {
                 continue;
             }
-            core::result<void> dependencyLoaded = load_blocking_slot(*dependency, context);
+            core::result<void> dependencyLoaded = load_blocking_slot(*dependency, context, &data);
             // A newly decoded dependency can close a cycle and fail this stage too.
             // A failed reload restored the old payload and has no CPU output left to finalise.
+            if (data.queued) {
+                // Loading the dependency restarted this stage or queued it after failure. Its caller retries.
+                return cycle_error(slot);
+            }
             if (!data.awaitingFinalise && data.lastError.has_value()) {
-                visiting.erase(slot.index);
                 return *data.lastError;
             }
-            if (!dependencyLoaded.has_value() && dependencyLoaded.get_error().is(assets_error::TIMEOUT)) {
+            if (!dependencyLoaded.has_value() &&
+              (dependencyLoaded.get_error().is(assets_error::TIMEOUT) ||
+                (dependencyLoaded.get_error().is(assets_error::CYCLIC_DEPENDENCY) &&
+                  is_in_flight(dependency->state.load(std::memory_order_acquire))))) {
                 // Still FINALISING/RELOADING: the async pipeline finalises it once the dependency lands.
                 const bool listed = std::find(finalising.begin(), finalising.end(), slot.index) != finalising.end();
                 if (data.awaitingFinalise && !listed) {
                     insert_finaliser(slot.index);
                 }
-                visiting.erase(slot.index);
                 return dependencyLoaded;
-            }
-            const bool insideCycle = context.cycleRoot.has_value() && visiting.contains(*context.cycleRoot);
-            if (
-              !dependencyLoaded.has_value() && dependencyLoaded.get_error().is(
-                assets_error::CYCLIC_DEPENDENCY
-              ) && insideCycle
-            ) {
-                fail(slot, data, cycle_error(slot));
-                if (*context.cycleRoot == slot.index) {
-                    context.cycleRoot.reset();   // the whole cycle is unwound
-                }
-                visiting.erase(slot.index);
-                return cycle_error(slot);
             }
         }
         if (slot.state.load(std::memory_order_acquire) == asset_state::FAILED) {
-            visiting.erase(slot.index);
             return *data.lastError;
         }
         finalise_slot(slot, data);
-        visiting.erase(slot.index);
         if (slot.state.load(std::memory_order_acquire) == asset_state::FAILED) {
             return *data.lastError;
         }

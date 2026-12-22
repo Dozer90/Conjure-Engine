@@ -297,7 +297,10 @@ namespace conjure::assets {
             /// <summary>
             /// Reads the type from the source record in every state. A change withdraws the old payload
             /// and restarts a requested load in the same slot once any previous job drains.
-            /// For the same type only LOADED reloads, keeping its payload until success.
+            /// For the same known type a LOADED slot keeps its payload until a reload succeeds. Queued
+            /// work reads the latest blob once. A stage waiting to finalise restarts. Requests during an
+            /// outstanding job coalesce into one further read, including when that job fails.
+            /// UNLOADED and FAILED stay put for the same type. Use retry_failed() for a failed slot.
             /// </summary>
             void reload(const asset_id &id);
 

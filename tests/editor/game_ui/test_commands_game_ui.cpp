@@ -5,6 +5,7 @@
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_ref.h"
+#include "conjure/assets/asset_types.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/types.h"
 #include "conjure/editor/editor_context.h"
@@ -419,6 +420,53 @@ TEST_SUITE("editor/game_ui/commands") {
         checkLabel(false, 2);
         (void) editor.ok("history.redo");
         checkLabel(true, 3);
+    }
+
+    TEST_CASE("regression - #347 a second ui.edit during a reload reaches the loaded document [parallel]") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        options.engineArguments = {"--jobs", "1"};
+        editor_test::headless_editor editor(options);
+        constexpr std::string_view PATH = "assets://ui/hud.ui.json";
+        const core::json::document created =
+          editor.ok("ui.create", core::json::object({{"path", PATH}, {"kind", "SCREEN"}}));
+        assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        const auto id = manager.find(PATH);
+        REQUIRE(id.has_value());
+        const assets::asset_handle held = manager.load(*id);
+        manager.flush();
+        const u32 version = held.version();
+        const auto add = core::json::document::parse(
+          R"([{"op":"add_node","parent":"Root","node":{"type":"label","name":"ScoreLabel"}}])"
+        );
+        CONJURE_REQUIRE_OK(add);
+        const core::json::document first = editor.ok(
+          "ui.edit",
+          edit_args(PATH, created.root()["documentRevision"].as_string(), add.value())
+        );
+        editor_test::stage_asset_load(editor);
+        REQUIRE(held.state() == assets::asset_state::RELOADING);
+        CHECK(held.version() == version);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(held.get<conjure::ui::ui_document>()).text_nodes().empty());
+
+        const auto checkLabel = [&](std::string_view expected) {
+            manager.flush();
+            const auto nodes = CONJURE_REQUIRE_NOT_NULL(held.get<conjure::ui::ui_document>()).text_nodes();
+            REQUIRE(nodes.size() == 1);
+            CHECK(nodes.front().name == expected);
+        };
+        SUBCASE("one edit reloads exactly once") {
+            checkLabel("ScoreLabel");
+            CHECK(held.version() == version + 1);
+        }
+        SUBCASE("a rename after the first read wins without a watcher pass") {
+            const auto rename = core::json::document::parse(
+              R"([{"op":"set","node":"ScoreLabel","prop":"name","value":"TotalLabel"}])"
+            );
+            CONJURE_REQUIRE_OK(rename);
+            (void) editor.ok("ui.edit", edit_args(PATH, first.root()["documentRevision"].as_string(), rename.value()));
+            checkLabel("TotalLabel");
+        }
     }
 
     TEST_CASE("ui.edit - unbind, set_member, remove_member and a null route apply, and undo writes the old bytes") {

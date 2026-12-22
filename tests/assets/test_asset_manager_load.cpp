@@ -1029,6 +1029,520 @@ TEST_SUITE("assets/asset_manager_load") {
         CHECK(controls().liveCountedAssets.load() == 1);
     }
 
+    TEST_CASE("regression - #347 an unread queued load or reload reads the latest blob exactly once") {
+        load_fixture fixture = {};
+        asset_manager &manager = fixture.manager();
+        const asset_id id = test_id(1);
+        fixture.add(id, "queued");
+        const asset_handle held = manager.load(id);
+        SUBCASE("before the first load") {
+            REQUIRE(held.state() == asset_state::QUEUED);
+        }
+        SUBCASE("before a queued reload") {
+            manager.flush();
+            manager.reload(id);
+            REQUIRE(held.state() == asset_state::RELOADING);
+        }
+        const u32 before = controls().loadCpuCalls;
+        const auto version = held.version();
+        event_log events(manager);
+        fixture.add(id, "latest");
+        manager.reload(id);
+        manager.reload(id);
+        manager.flush();
+        CHECK(controls().loadCpuCalls == before + 1);
+        CHECK(held.version() == version + 1);
+        CHECK(events.count(asset_event_kind::LOADED) + events.count(asset_event_kind::RELOADED) == 1);
+        REQUIRE(held.state() == asset_state::LOADED);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(held.get<test_asset>()).content == "latest");
+    }
+
+    TEST_CASE("regression - #347 refreshes after the first read coalesce into one more read [parallel]") {
+        load_fixture fixture(1);
+        asset_manager &manager = fixture.manager();
+        const asset_id id = test_id(1);
+        fixture.add(id, "queued");
+        const asset_handle held = manager.load(id);
+        REQUIRE(held.state() == asset_state::QUEUED);
+        controls().blockLoadCpu = true;
+        manager.update();
+        REQUIRE(conjure::testing::spin_until_polls([] { return controls().loadCpuCalls == 1; }));
+        fixture.add(id, "second");
+        manager.reload(id);
+        manager.reload(id);
+        manager.reload(id);
+        controls().blockLoadCpu = false;
+        fixture.pipeline.jobs.wait_idle();
+        SUBCASE("flush") {
+            manager.flush();
+        }
+        SUBCASE("take over the outstanding work inline") {
+            CONJURE_REQUIRE_OK(manager.load_blocking(id));
+        }
+        REQUIRE(held.state() == asset_state::LOADED);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(held.get<test_asset>()).content == "second");
+        CHECK(held.version() == 2);
+        CHECK(controls().loadCpuCalls == 2);
+        CHECK(manager.stats().pending == 0);
+    }
+
+    TEST_CASE("regression - #347 a refresh survives failure of the earlier read [parallel]") {
+        load_fixture fixture(1);
+        asset_manager &manager = fixture.manager();
+        const asset_id id = test_id(1);
+        fixture.add(id, "first");
+        const asset_handle held = manager.load(id);
+        bool reloading = false;
+        SUBCASE("a first load fails") {
+            REQUIRE(held.state() == asset_state::QUEUED);
+        }
+        SUBCASE("a reload fails and keeps its original payload") {
+            manager.flush();
+            reloading = true;
+            manager.reload(id);
+        }
+
+        event_log events(manager);
+        const u32 before = controls().loadCpuCalls;
+        controls().failLoadCpu = true;
+        controls().blockLoadCpu = true;
+        manager.update();
+        REQUIRE(conjure::testing::spin_until_polls([before] { return controls().loadCpuCalls > before; }));
+        fixture.add(id, "second");
+        manager.reload(id);
+        manager.reload(id);
+        controls().blockLoadCpu = false;
+        fixture.pipeline.jobs.wait_idle();
+        controls().failLoadCpu = false;
+        manager.flush();
+
+        CHECK(controls().loadCpuCalls == before + 2);
+        CHECK(events.count(reloading ? asset_event_kind::RELOAD_FAILED : asset_event_kind::FAILED) == 1);
+        CHECK(events.count(reloading ? asset_event_kind::RELOADED : asset_event_kind::LOADED) == 1);
+        CHECK(manager.last_error(id) == nullptr);
+        REQUIRE(held.state() == asset_state::LOADED);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(held.get<test_asset>()).content == "second");
+    }
+
+    TEST_CASE("regression - #347 a refresh while waiting to finalise reaches blocking callers and dependents") {
+        load_fixture fixture = {};
+        asset_manager &manager = fixture.manager();
+        const asset_id id = test_id(1);
+        fixture.add(id, "first", {test_id(2)});
+        fixture.add(test_id(2), "dependency");
+        const asset_handle held = manager.load(id);
+        manager.update();
+        REQUIRE(held.state() == asset_state::FINALISING);
+        fixture.add(id, "second");
+        manager.reload(id);
+        SUBCASE("flush publishes the new payload") {
+            manager.flush();
+        }
+        SUBCASE("the blocking call finishes the new load inline") {
+            CONJURE_REQUIRE_OK(manager.load_blocking(id));
+        }
+        SUBCASE("a blocking parent waits for the new dependency") {
+            fixture.add(test_id(3), "parent", {id});
+            CONJURE_REQUIRE_OK(manager.load_blocking(test_id(3)));
+        }
+        REQUIRE(held.state() == asset_state::LOADED);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(held.get<test_asset>()).content == "second");
+        CHECK(held.version() == 1);
+        // The blocking walk no longer needs the original dependency. Its existing request still runs.
+        manager.flush();
+        CHECK(manager.stats().pending == 0);
+        CHECK(manager.state_of(test_id(2)) == asset_state::LOADED);
+        CHECK(manager.collect() > 0);
+        CHECK(manager.state_of(test_id(2)) == asset_state::UNLOADED);
+    }
+
+    TEST_CASE("regression - #347 a blocking refresh completes a retained dependency before returning") {
+        load_fixture fixture = {};
+        asset_manager &manager = fixture.manager();
+        const asset_id id = test_id(1);
+        const asset_id dependency = test_id(2);
+        fixture.add(id, "first", {dependency});
+        fixture.add(dependency, "dependency");
+        const asset_handle held = manager.load(id);
+        manager.update();
+        REQUIRE(held.state() == asset_state::FINALISING);
+        fixture.add(id, "second", {dependency});
+        manager.reload(id);
+        CONJURE_REQUIRE_OK(manager.load_blocking(id));
+        REQUIRE(held.state() == asset_state::LOADED);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(held.get<test_asset>()).content == "second");
+        CHECK(held.version() == 1);
+        CHECK(manager.state_of(dependency) == asset_state::LOADED);
+        CHECK(manager.stats().pending == 0);
+        CHECK(manager.collect() == 0);
+    }
+
+    TEST_CASE("regression - #347 collect waits for the last requested refresh even without a handle [parallel]") {
+        load_fixture fixture(1);
+        asset_manager &manager = fixture.manager();
+        const asset_id id = test_id(1);
+        fixture.add(id, "resident");
+        (void) manager.load(id);
+        manager.flush();
+        manager.reload(id);
+        controls().blockLoadCpu = true;
+        manager.update();
+        REQUIRE(conjure::testing::spin_until_polls([] { return controls().loadCpuCalls == 2; }));
+        manager.reload(id);
+        controls().blockLoadCpu = false;
+        fixture.pipeline.jobs.wait_idle();
+        manager.update();
+        CHECK(manager.collect() == 0);
+        CHECK(manager.state_of(id) == asset_state::RELOADING);
+        manager.flush();
+        CHECK(controls().loadCpuCalls == 3);
+        CHECK(manager.collect() == 1);
+    }
+
+    TEST_CASE("regression - #347 a blocking retry reports the last failure and does not keep retrying [parallel]") {
+        load_fixture fixture(1);
+        asset_manager &manager = fixture.manager();
+        const asset_id id = test_id(1);
+        fixture.add(id, "broken");
+        const asset_handle held = manager.load(id);
+        SUBCASE("CPU failure") {
+            controls().failLoadCpu = true;
+        }
+        SUBCASE("finalise failure") {
+            controls().failFinalise = true;
+        }
+        controls().blockLoadCpu = true;
+        manager.update();
+        REQUIRE(conjure::testing::spin_until_polls([] { return controls().loadCpuCalls == 1; }));
+        manager.reload(id);
+        controls().blockLoadCpu = false;
+        fixture.pipeline.jobs.wait_idle();
+        const auto loaded = manager.load_blocking(id);
+        REQUIRE_FALSE(loaded.has_value());
+        CHECK(held.state() == asset_state::FAILED);
+        CHECK(controls().loadCpuCalls == 2);
+        CHECK(manager.stats().pending == 0);
+        const auto expected = controls().failLoadCpu ? assets_error::LOAD_FAILED : assets_error::FINALISE_FAILED;
+        CHECK(loaded.get_error().is(expected));
+    }
+
+    TEST_CASE("regression - #347 reversing an edge before finalise never publishes the obsolete stage") {
+        load_fixture fixture = {};
+        asset_manager &manager = fixture.manager();
+        const asset_id parent = test_id(1);
+        const asset_id child = test_id(2);
+        fixture.add(parent, "resident");
+        const asset_handle held = manager.load(parent);
+        SUBCASE("a first load waits to finalise") {
+            REQUIRE(held.state() == asset_state::QUEUED);
+        }
+        SUBCASE("a reload waits to finalise") {
+            manager.flush();
+            manager.reload(parent);
+        }
+        const auto version = held.version();
+        event_log events(manager);
+        fixture.add(parent, "old", {child});
+        fixture.add(child, "child");
+        manager.update();
+        REQUIRE(held.state() == (version == 0 ? asset_state::FINALISING : asset_state::RELOADING));
+        REQUIRE(manager.state_of(child) == asset_state::QUEUED);
+
+        // Reverse the dependency before the child's first read. Neither on-disk graph has a cycle.
+        fixture.add(parent, "new");
+        fixture.add(child, "child", {parent});
+        manager.reload(parent);
+        manager.reload(child);
+        manager.flush();
+        CHECK(events.count(asset_event_kind::FAILED) == 0);
+        CHECK(events.count(asset_event_kind::RELOAD_FAILED) == 0);
+        CHECK(held.version() == version + 1);
+        REQUIRE(held.state() == asset_state::LOADED);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(held.get<test_asset>()).content == "new");
+        CHECK(manager.state_of(child) == asset_state::LOADED);
+        CHECK(manager.stats().pending == 0);
+        CHECK(manager.stats().failed == 0);
+    }
+
+    TEST_CASE("regression - #347 a blocking cycle cannot consume a queued parent refresh twice [parallel]") {
+        load_fixture fixture(1);
+        asset_manager &manager = fixture.manager();
+        event_log events(manager);
+        const asset_id parent = test_id(1);
+        const asset_id child = test_id(2);
+        const asset_id sibling = test_id(3);
+        // make_test_blob orders dependencies by id. The blocking walk must enter child first.
+        REQUIRE(child < sibling);
+        fixture.add(parent, "old", {child, sibling});
+        const asset_handle held = manager.load(parent);
+        controls().blockLoadCpu = true;
+        manager.update();
+        REQUIRE(conjure::testing::spin_until_polls([] { return controls().loadCpuCalls == 1; }));
+        fixture.add(parent, "new");
+        manager.reload(parent);
+        fixture.add(child, "child", {parent});
+        fixture.add(sibling, "sibling", {parent});
+        controls().blockLoadCpu = false;
+        fixture.pipeline.jobs.wait_idle();
+
+        // Dispatch the sibling before draining the parent's old result. That drain queues child.
+        controls().blockLoadCpu = true;
+        const asset_handle other = manager.load(sibling);
+        manager.update();
+        REQUIRE(conjure::testing::spin_until_polls([] { return controls().loadCpuCalls == 2; }));
+        REQUIRE(held.state() == asset_state::FINALISING);
+        REQUIRE(manager.state_of(child) == asset_state::QUEUED);
+        manager.update();
+        REQUIRE(manager.state_of(child) == asset_state::LOADING);
+        controls().blockLoadCpu = false;
+        // Only the one worker can take child until it enters load_cpu. A wait_idle any earlier could
+        // let the main thread steal that job and reverse the order of the two completions.
+        REQUIRE(conjure::testing::spin_until_polls([] { return controls().loadCpuCalls == 3; }));
+        fixture.pipeline.jobs.wait_idle();
+
+        // Waiting for child drains sibling first. Sibling's back edge retires the old parent stage.
+        // Child's back edge then reaches the same parent, still on the stack but already queued again.
+        CONJURE_CHECK_OK(manager.load_blocking(parent));
+        CHECK(held.state() == asset_state::LOADED);
+        manager.flush();
+        manager.update();   // deliver blocking events even when nothing was left to flush
+        CHECK(events.count(asset_event_kind::FAILED) == 0);
+        CHECK(manager.state_of(child) == asset_state::LOADED);
+        CHECK(other.state() == asset_state::LOADED);
+        CHECK(manager.stats().pending == 0);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(held.get<test_asset>()).content == "new");
+    }
+
+    TEST_CASE("regression - #347 a blocking child defers its retry until its obsolete parent unwinds [parallel]") {
+        load_fixture fixture(1);
+        asset_manager &manager = fixture.manager();
+        event_log events(manager);
+        const asset_id parent = test_id(1);
+        const asset_id child = test_id(2);
+        const asset_id leaf = test_id(3);
+        fixture.add(parent, "old parent", {child});
+        fixture.add(child, "old child", {leaf});
+        const asset_handle held = manager.load(parent);
+        controls().blockLoadCpu = true;
+        manager.update();
+        REQUIRE(conjure::testing::spin_until_polls([] { return controls().loadCpuCalls == 1; }));
+        fixture.add(parent, "new parent");
+        manager.reload(parent);
+        controls().blockLoadCpu = false;
+        fixture.pipeline.jobs.wait_idle();
+        manager.update();
+        REQUIRE(held.state() == asset_state::FINALISING);
+        REQUIRE(manager.state_of(child) == asset_state::QUEUED);
+
+        controls().blockLoadCpu = true;
+        manager.update();
+        REQUIRE(conjure::testing::spin_until_polls([] { return controls().loadCpuCalls == 2; }));
+        fixture.add(child, "new child", {parent});
+        manager.reload(child);
+        fixture.add(leaf, "leaf", {parent});
+        controls().blockLoadCpu = false;
+        fixture.pipeline.jobs.wait_idle();
+        manager.update();
+        const asset_handle refreshed = manager.load(child);
+        REQUIRE(refreshed.state() == asset_state::FINALISING);
+        REQUIRE(manager.state_of(leaf) == asset_state::QUEUED);
+
+        // Reading leaf inline closes leaf -> old parent -> old child -> leaf. Both obsolete stages
+        // now need retries. The new child refers to the parent that is still on the blocking stack.
+        CONJURE_CHECK_OK(manager.load_blocking(parent));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(held.get<test_asset>()).content == "new parent");
+        manager.flush();
+        manager.update();
+        CHECK(events.count(asset_event_kind::FAILED) == 0);
+        CHECK(manager.state_of(leaf) == asset_state::LOADED);
+        CHECK(manager.stats().pending == 0);
+        REQUIRE(refreshed.state() == asset_state::LOADED);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(refreshed.get<test_asset>()).content == "new child");
+    }
+
+    TEST_CASE("regression - #347 restarting a middle dependency keeps its blocking ancestor valid [parallel]") {
+        load_fixture fixture(1);
+        asset_manager &manager = fixture.manager();
+        const asset_id root = test_id(1);
+        const asset_id middle = test_id(2);
+        const asset_id leaf = test_id(3);
+        fixture.add(root, "root", {middle});
+        fixture.add(middle, "old middle", {leaf});
+        fixture.add(leaf, "old leaf");
+        bool resident = false;
+        SUBCASE("the leaf has not been read") {
+            REQUIRE(manager.state_of(leaf) == asset_state::UNLOADED);
+        }
+        SUBCASE("the leaf is already resident") {
+            CONJURE_REQUIRE_OK(manager.load_blocking(leaf));
+            resident = true;
+        }
+        event_log events(manager);
+        const u32 before = controls().loadCpuCalls;
+        const asset_handle held = manager.load(middle);
+        controls().blockLoadCpu = true;
+        manager.update();
+        REQUIRE(conjure::testing::spin_until_polls([before] { return controls().loadCpuCalls > before; }));
+
+        // The middle job has read its old dependency. Drop that edge before the leaf starts using the root.
+        fixture.add(middle, "new middle");
+        manager.reload(middle);
+        fixture.add(leaf, "new leaf", {root});
+        if (resident) {
+            manager.reload(leaf);
+        }
+        controls().blockLoadCpu = false;
+        fixture.pipeline.jobs.wait_idle();
+
+        CONJURE_CHECK_OK(manager.load_blocking(root));
+        CHECK(manager.state_of(root) == asset_state::LOADED);
+        CHECK(held.state() == asset_state::LOADED);
+        manager.flush();
+        manager.update();
+        CHECK(events.count(asset_event_kind::FAILED) == 0);
+        CHECK(events.count(asset_event_kind::RELOAD_FAILED) == 0);
+        CHECK(manager.stats().pending == 0);
+        CHECK(manager.state_of(leaf) == asset_state::LOADED);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(held.get<test_asset>()).content == "new middle");
+        const asset_handle latest = manager.load(leaf);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(latest.get<test_asset>()).content == "new leaf");
+    }
+
+    TEST_CASE("regression - #347 a cycle cannot fail the same resident parent twice [parallel]") {
+        load_fixture fixture(1);
+        asset_manager &manager = fixture.manager();
+        const asset_id parent = test_id(1);
+        const asset_id child = test_id(2);
+        const asset_id sibling = test_id(3);
+        REQUIRE(child < sibling);
+        fixture.add(parent, "resident");
+        const asset_handle held = manager.load(parent);
+        manager.flush();
+        REQUIRE(held.version() == 1);
+        event_log events(manager);
+        fixture.add(parent, "replacement", {child, sibling});
+        fixture.add(child, "child", {parent});
+        fixture.add(sibling, "sibling", {parent});
+
+        // The blocking walk visits child first, but drains sibling first. Its cycle fails the reload.
+        // Leave both completions undrained until the walk reaches child.
+        controls().blockLoadCpu = true;
+        const asset_handle other = manager.load(sibling);
+        manager.update();
+        REQUIRE(conjure::testing::spin_until_polls([] { return controls().loadCpuCalls == 2; }));
+        const asset_handle first = manager.load(child);
+        manager.update();
+        controls().blockLoadCpu = false;
+        REQUIRE(conjure::testing::spin_until_polls([] { return controls().loadCpuCalls == 3; }));
+        fixture.pipeline.jobs.wait_idle();
+        manager.reload(parent);
+        CONJURE_CHECK_ERROR(manager.load_blocking(parent), assets_error::CYCLIC_DEPENDENCY);
+        CHECK(held.state() == asset_state::LOADED);
+        manager.flush();
+        manager.update();
+        CHECK(events.count(asset_event_kind::RELOAD_FAILED) == 1);
+        CHECK(events.count(asset_event_kind::FAILED) == 1);
+        CHECK(other.state() == asset_state::FAILED);
+        CHECK(first.state() == asset_state::LOADED);
+        CHECK(held.state() == asset_state::LOADED);
+        CHECK(held.version() == 1);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(held.get<test_asset>()).content == "resident");
+        CHECK(manager.stats().pending == 0);
+    }
+
+    TEST_CASE("regression - #347 a refreshed member of a real cycle is read again before both fail [parallel]") {
+        load_fixture fixture(1);
+        asset_manager &manager = fixture.manager();
+        event_log events(manager);
+        const asset_id first = test_id(1);
+        const asset_id second = test_id(2);
+        fixture.add(first, "first", {second});
+        fixture.add(second, "second", {first});
+        const asset_handle held = manager.load(first);
+        controls().blockLoadCpu = true;
+        manager.update();
+        REQUIRE(conjure::testing::spin_until_polls([] { return controls().loadCpuCalls == 1; }));
+        manager.reload(first);
+        controls().blockLoadCpu = false;
+        fixture.pipeline.jobs.wait_idle();
+        SUBCASE("flush") {
+            manager.flush();
+        }
+        SUBCASE("blocking load") {
+            CONJURE_CHECK_ERROR(manager.load_blocking(first), assets_error::CYCLIC_DEPENDENCY);
+        }
+        CHECK(manager.stats().pending == 0);
+        manager.update();   // deliver events from the blocking call
+        CHECK(controls().loadCpuCalls == 3);
+        CHECK(held.state() == asset_state::FAILED);
+        CHECK(events.count(asset_event_kind::FAILED) == 2);
+        for (const asset_id &id : {first, second}) {
+            CHECK(manager.state_of(id) == asset_state::FAILED);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(manager.last_error(id)).is(assets_error::CYCLIC_DEPENDENCY));
+            const auto failures = std::count_if(events.events.begin(), events.events.end(), [&id](const auto &event) {
+                return event.kind == asset_event_kind::FAILED && event.id == id;
+            });
+            CHECK(failures == 1);
+        }
+        CHECK(manager.stats().pending == 0);
+    }
+
+    TEST_CASE("regression - #347 a waiting parent restarts before its queued child is read") {
+        load_fixture fixture = {};
+        asset_manager &manager = fixture.manager();
+        const asset_id parent = test_id(1);
+        const asset_id child = test_id(2);
+        fixture.add(parent, "old", {child});
+        fixture.add(child, "child", {parent});
+        const asset_handle held = manager.load(parent);
+        manager.update();
+        REQUIRE(held.state() == asset_state::FINALISING);
+        REQUIRE(manager.state_of(child) == asset_state::QUEUED);
+
+        // The old parent depends on the child. Its replacement breaks the cycle before the child is read.
+        fixture.add(parent, "new");
+        manager.reload(parent);
+        manager.reload(child);
+        CONJURE_REQUIRE_OK(manager.load_blocking(parent));
+        REQUIRE(held.state() == asset_state::LOADED);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(held.get<test_asset>()).content == "new");
+        manager.flush();
+        CHECK(manager.state_of(child) == asset_state::LOADED);
+        CHECK(manager.stats().pending == 0);
+        CHECK(manager.stats().failed == 0);
+    }
+
+    TEST_CASE("regression - #347 cancellation and retyping supersede a remembered refresh") {
+        load_fixture fixture = {};
+        asset_manager &manager = fixture.manager();
+        const asset_id id = test_id(1);
+        fixture.add(id, "first");
+        asset_handle held = manager.load(id);
+        manager.reload(id);
+        SUBCASE("a fresh request after cancellation reads once") {
+            held.reset();
+            REQUIRE(manager.cancel_load(id));
+            held = manager.load(id);
+            manager.flush();
+            CHECK(controls().loadCpuCalls == 1);
+        }
+        SUBCASE("the replacement type loads once") {
+            fixture.source->add(make_test_blob(id, "new", {}, asset_type_traits<other_asset>::id()));
+            manager.reload(id);
+            manager.flush();
+            CHECK(CONJURE_REQUIRE_NOT_NULL(held.get<other_asset>()).content == "new");
+        }
+        SUBCASE("shutdown drops both requests") {
+            manager.shutdown();
+            CHECK(held.state() == asset_state::UNLOADED);
+            CHECK(controls().loadCpuCalls == 0);
+            CHECK(manager.stats().pending == 0);
+            return;
+        }
+        CHECK(held.version() == 1);
+        CHECK(manager.stats().pending == 0);
+    }
+
     TEST_CASE("reload - keeps the old payload published until the new one finalises, and on failure") {
         load_fixture fixture = {};
         fixture.add(test_id(1), "v1");

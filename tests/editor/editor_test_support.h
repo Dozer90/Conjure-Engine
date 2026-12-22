@@ -216,6 +216,13 @@ namespace editor_test {
     };
 
     /// <summary>
+    /// For a headless editor with --jobs 1 and a queued asset load, run the worker stage without publishing
+    /// its result. The next edit can then replace the blob after the first load read it but before the next
+    /// asset manager update drains the completion. No editor frame runs.
+    /// </summary>
+    void stage_asset_load(headless_editor &editor);
+
+    /// <summary>
     /// How long step_until, pump_until and the waits built on them (parked_client::wait, loopback_session,
     /// receive_some, send_all) give work on other threads by default before they fail the wait: a minute, so a
     /// machine that runs builds and CI at once still finishes the work, and well inside each case's CTest timeout

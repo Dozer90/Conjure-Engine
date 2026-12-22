@@ -71,7 +71,7 @@ class CONJURE_API asset_loader
     <span class="k">const</span> <a href="finalise-context.html">finalise_context</a> &amp;context,
     <a href="../asset-payload.html#symbol-asset-payload">asset_payload</a> &amp;&amp;cpuOutput) <span class="k">const</span> = <span class="mi">0</span>;</code></pre></div>
 
-<p>Main thread. Turns the intermediate into the published payload.</p>
+<p>Main thread. Turns the intermediate into the published payload. Do not call the asset manager&#x27;s <code>reload()</code>, <code>cancel_load()</code> or <code>load_blocking()</code> here. They can change the list of stages that the manager is currently finalising.</p>
 
 #### `load_cpu` {#function-load-cpu}
 

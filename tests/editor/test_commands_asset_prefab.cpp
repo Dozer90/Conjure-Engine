@@ -531,6 +531,78 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(nodes.front().name == "repaired");
     }
 
+    TEST_CASE("regression - #347 a mesh shows the second restore during a reload [parallel]") {
+        editor_test::headless_editor_options options = {};
+        options.engineArguments = {"--jobs", "1"};
+        editor_test::headless_editor editor(options);
+        assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        const assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        constexpr std::string_view PATH = "models/quick.gltf";
+        write_file(editor.project_directory() / "assets" / PATH, TRIANGLE_GLTF);
+        (void) editor.ok("asset.import", core::json::object({{"source", PATH}}));
+        const auto mesh = database.find_by_path("assets://models/quick.gltf#mesh/0");
+        REQUIRE(mesh.has_value());
+        const auto held = manager.load(*mesh);
+        manager.flush();
+        REQUIRE(CONJURE_REQUIRE_NOT_NULL(held.get<renderer::mesh_asset>()).triangle_count() == 1);
+
+        // Each restore adds one primitive to the same mesh. Only the mesh is loaded, not the parent model.
+        constexpr std::string_view PRIMITIVE = R"({"attributes": {"POSITION": 1}, "indices": 0})";
+        constexpr usize FIRST = TRIANGLE_GLTF.find(PRIMITIVE);
+        static_assert(FIRST != std::string_view::npos);
+        std::string source(TRIANGLE_GLTF);
+        const auto addTriangle = [&] {
+            source.insert(FIRST, std::format("{}, ", PRIMITIVE));
+            const auto encoded = support::base64_encode(std::as_bytes(std::span(source)));
+            (void) editor.ok("asset.restore", core::json::object({{"path", PATH}, {"contentBase64", encoded}}));
+        };
+        addTriangle();
+        editor_test::stage_asset_load(editor);
+        REQUIRE(held.state() == assets::asset_state::RELOADING);
+        addTriangle();
+        manager.flush();
+        CHECK(held.state() == assets::asset_state::LOADED);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(held.get<renderer::mesh_asset>()).triangle_count() == 3);
+    }
+
+    TEST_CASE("regression - #347 a failed model shows the next reimport during a retry [parallel]") {
+        editor_test::headless_editor_options options = {};
+        options.engineArguments = {"--jobs", "1"};
+        editor_test::headless_editor editor(options);
+        assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        const assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        constexpr std::string_view PATH = "models/retry.gltf";
+        const auto file = editor.project_directory() / "assets" / PATH;
+        write_file(file, TRIANGLE_GLTF);
+        const auto imported = editor.ok("asset.import", core::json::object({{"source", PATH}}));
+        const auto id = core::uuid::parse(imported.root()["uuid"].as_string());
+        REQUIRE(id.has_value());
+        CONJURE_REQUIRE_OK(CONJURE_REQUIRE_NOT_NULL(database.cache()).remove(*id));
+        const auto held = manager.load(*id);
+        manager.flush();
+        REQUIRE(held.state() == assets::asset_state::FAILED);
+        REQUIRE(CONJURE_REQUIRE_NOT_NULL(manager.last_error(*id)).is(assets::assets_error::CACHE_MISS));
+
+        const auto reimport = [&](std::string_view name) {
+            constexpr std::string_view NAME = "triangle";
+            static_assert(TRIANGLE_GLTF.find(NAME) != std::string_view::npos);
+            std::string source(TRIANGLE_GLTF);
+            source.replace(source.find(NAME), NAME.size(), name);
+            write_file(file, source);
+            (void) editor.ok("asset.reimport", core::json::object({{"asset", PATH}}));
+        };
+        reimport("first");
+        editor_test::stage_asset_load(editor);
+        REQUIRE(held.state() == assets::asset_state::LOADING);
+        reimport("second");
+        manager.flush();
+        CHECK(held.state() == assets::asset_state::LOADED);
+        CHECK(manager.last_error(*id) == nullptr);
+        const auto nodes = CONJURE_REQUIRE_NOT_NULL(held.get<renderer::model_asset>()).nodes();
+        REQUIRE_FALSE(nodes.empty());
+        CHECK(nodes.front().name == "second");
+    }
+
     TEST_CASE("regression - A9-2 asset.import, undo and redo refresh and re-type a loaded glTF in place") {
         editor_test::headless_editor editor = {};
         assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
