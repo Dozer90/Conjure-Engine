@@ -1,4 +1,6 @@
-# Sanitizer support. Applied to every Conjure target through conjure::sanitizers.
+# Sanitizer support. AddressSanitizer and UndefinedBehaviorSanitizer are applied to every Conjure target through
+# conjure::sanitizers. ThreadSanitizer is applied to every target of the build, third-party ones included (see
+# below).
 #
 # CONJURE_ENABLE_ASAN / CONJURE_ENABLE_UBSAN are declared in the root CMakeLists.txt;
 # CONJURE_ENABLE_TSAN lives here (08_testing.md 3.8). ThreadSanitizer is exclusive with
@@ -30,7 +32,21 @@ if(CONJURE_ENABLE_UBSAN AND NOT MSVC)
     target_link_options(conjure_sanitizers INTERFACE -fsanitize=undefined)
 endif()
 
+# ThreadSanitizer decides which accesses are ordered from the synchronisation it watches, so it needs the whole
+# program built with it. A library built without it hides its atomics and semaphores, while its memcpy and pthread
+# calls are still intercepted and its header-inline functions can be linked from an instrumented object. TSan then
+# reports races between accesses the library does order: Jolt's job dependencies and barrier semaphore (#304) and
+# libjxl's group border hand-off (#305) were reported that way. The options are therefore set for the directory
+# tree and not on conjure::sanitizers, and this file has to be included before the first add_subdirectory(), or the
+# targets of that directory would be left out.
 if(CONJURE_ENABLE_TSAN)
-    target_compile_options(conjure_sanitizers INTERFACE -fsanitize=thread -fno-omit-frame-pointer)
-    target_link_options(conjure_sanitizers INTERFACE -fsanitize=thread)
+    get_property(conjureSanitizersLaterThan DIRECTORY PROPERTY SUBDIRECTORIES)
+    if(conjureSanitizersLaterThan)
+        message(FATAL_ERROR
+            "ConjureSanitizers: include this file before the first add_subdirectory(): ThreadSanitizer has to "
+            "instrument every target, and '${conjureSanitizersLaterThan}' was added without it"
+        )
+    endif()
+    add_compile_options(-fsanitize=thread -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=thread)
 endif()
