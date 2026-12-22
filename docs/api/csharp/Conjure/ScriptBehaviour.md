@@ -107,10 +107,14 @@ public abstract class ScriptBehaviour
 <div class="function-declaration" id="function-oncollisionenter-1"><pre><code><span class="k">protected</span> <span class="k">virtual</span> <span class="k">void</span> OnCollisionEnter(
     <span class="k">in</span> <a href="Collision.html">Collision</a> collision)</code></pre></div>
 
+<p>Runs when this entity's body starts touching a solid body, with the other entity, the contact point, the normal and the impulse of the hit. A fixed step with more contacts than the project's <code>max_contact_events_per_step</code> reports some of them a step or more late. A late enter has an impulse of 0, or only that of another part of the body that touched in the step that reports it, and a contact that ends before its late enter was reported calls neither this nor <code><a href="ScriptBehaviour.html#function-oncollisionexit">OnCollisionExit</a></code>.</p>
+
 #### `OnCollisionExit` {#function-oncollisionexit}
 
 <div class="function-declaration" id="function-oncollisionexit-1"><pre><code><span class="k">protected</span> <span class="k">virtual</span> <span class="k">void</span> OnCollisionExit(
     <span class="k">in</span> <a href="Collision.html">Collision</a> collision)</code></pre></div>
+
+<p>Runs when a contact <code><a href="ScriptBehaviour.html#function-oncollisionenter">OnCollisionEnter</a></code> reported ends, with the other entity; the point and normal are zero. It also runs when the pair's bodies fall asleep (and <code><a href="ScriptBehaviour.html#function-oncollisionenter">OnCollisionEnter</a></code> again when one wakes), when the other entity is destroyed (check Other.IsAlive before using it), and at the end of a contact whose collider was made a trigger while it touched. Under a short contact budget it can come late, and a pair that touches again before its late exit was reported counts as one contact, with no second <code><a href="ScriptBehaviour.html#function-oncollisionenter">OnCollisionEnter</a></code>.</p>
 
 #### `OnCollisionStay` {#function-oncollisionstay}
 
@@ -170,10 +174,14 @@ public abstract class ScriptBehaviour
 <div class="function-declaration" id="function-ontriggerenter-1"><pre><code><span class="k">protected</span> <span class="k">virtual</span> <span class="k">void</span> OnTriggerEnter(
     <a href="Entity.html">Entity</a> other)</code></pre></div>
 
+<p>Runs when this entity's body and another start to overlap and one of the two is a trigger, with the other entity. A contact that touched already when its collider was made a trigger calls no <code><a href="ScriptBehaviour.html#function-ontriggerenter">OnTriggerEnter</a></code>; it ends with <code><a href="ScriptBehaviour.html#function-oncollisionexit">OnCollisionExit</a></code>. Under a short contact budget it can come a step or more late.</p>
+
 #### `OnTriggerExit` {#function-ontriggerexit}
 
 <div class="function-declaration" id="function-ontriggerexit-1"><pre><code><span class="k">protected</span> <span class="k">virtual</span> <span class="k">void</span> OnTriggerExit(
     <a href="Entity.html">Entity</a> other)</code></pre></div>
+
+<p>Runs when an overlap <code><a href="ScriptBehaviour.html#function-ontriggerenter">OnTriggerEnter</a></code> reported ends, with the other entity, also when the other entity is destroyed (check other.IsAlive before using it). A static trigger keeps a body that falls asleep inside it until the body leaves.</p>
 
 #### `OnUpdate` {#function-onupdate}
 

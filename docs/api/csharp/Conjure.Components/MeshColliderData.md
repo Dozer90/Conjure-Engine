@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>A mesh collider: the triangles of <code><a href="MeshColliderData.html#field-mesh">Mesh</a></code>, a collision mesh asset. Only static and kinematic bodies use it. <code><a href="MeshColliderData.html#field-istrigger">IsTrigger</a></code> makes it a trigger volume, which other bodies pass through.</p>
+<p>A mesh collider: the triangles of <code><a href="MeshColliderData.html#field-mesh">Mesh</a></code>, a collision mesh asset. Only static and kinematic bodies use it: a body made dynamic leaves it out until it is static or kinematic again. <code><a href="MeshColliderData.html#field-istrigger">IsTrigger</a></code> makes it a trigger volume, which other bodies pass through. Clearing <code><a href="MeshColliderData.html#field-mesh">Mesh</a></code> while the game runs, like making the body dynamic, removes a body that has no other collider until one gives it a shape again.</p>
 
 ## Syntax
 

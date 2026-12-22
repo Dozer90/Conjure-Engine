@@ -22,5 +22,10 @@ public readonly struct Collision
 
     public Vector3 Normal { get; }
 
+    /// <summary>
+    /// The impulse of the hit on OnCollisionEnter, while the project estimates contact impulses (it does unless
+    /// estimate_contact_impulses is off); 0 on OnCollisionStay and OnCollisionExit. An enter reported late has 0, or
+    /// only the impulse of another part of the body that touched in the step that reports it.
+    /// </summary>
     public float Impulse { get; }
 }

@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>A convex collider: the convex hull of <code><a href="ConvexColliderData.html#field-mesh">Mesh</a></code>, a collision mesh asset, placed at <code><a href="ConvexColliderData.html#field-offset">Offset</a></code> and turned by <code><a href="ConvexColliderData.html#field-rotation">Rotation</a></code>; <code><a href="ConvexColliderData.html#field-convexradius">ConvexRadius</a></code> (metres) rounds the hull's corners. <code><a href="ConvexColliderData.html#field-istrigger">IsTrigger</a></code> makes it a trigger volume, which other bodies pass through.</p>
+<p>A convex collider: the convex hull of <code><a href="ConvexColliderData.html#field-mesh">Mesh</a></code>, a collision mesh asset, placed at <code><a href="ConvexColliderData.html#field-offset">Offset</a></code> and turned by <code><a href="ConvexColliderData.html#field-rotation">Rotation</a></code>; <code><a href="ConvexColliderData.html#field-convexradius">ConvexRadius</a></code> (metres) rounds the hull's corners. <code><a href="ConvexColliderData.html#field-istrigger">IsTrigger</a></code> makes it a trigger volume, which other bodies pass through. Clearing <code><a href="ConvexColliderData.html#field-mesh">Mesh</a></code> while the game runs takes the hull out of the body; a body left with no other collider is removed until one gives it a shape again.</p>
 
 ## Syntax
 

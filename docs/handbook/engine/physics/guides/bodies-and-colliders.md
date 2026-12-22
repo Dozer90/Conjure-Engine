@@ -44,14 +44,18 @@ core::result<void> make_ball(ecs::world &world, ecs::entity ball, u8 ballLayer) 
 }
 ```
 
-The body appears at the next `push_transforms`; from then on the `rigid_body` fields marked runtime
-(`linearVelocity`, `angularVelocity`, `isSleeping`) are written back every step, and editing the authored ones
-(mass, damping, flags, layer, motion type) is picked up by the next push.
+The body appears at the next `push_transforms`; from then on the `rigid_body` fields marked runtime (`linearVelocity`,
+`angularVelocity`, `isSleeping`) are written back every step, and editing the authored ones (mass, damping, flags,
+layer, motion type) is picked up by the next push. So is an edit of a collider or a `physics_material` on a live body:
+the push rebuilds the shape or the friction and restitution of that body only, and a body made of colliders alone,
+without a `rigid_body`, follows its `local_transform`. A velocity written in the same write as a change from `STATIC`
+does not reach the body, which starts at rest: write the velocity after its first fixed step.
 
-Dynamic and kinematic bodies and characters get a `scene::interpolated_transform`, which the renderer blends
-between the last two fixed steps. Physics adds it (starting at the pose the entity has when its body component
-arrives), keeps it current and removes it again; a static body never has one, and a body that falls asleep
-holds still in it.
+Dynamic and kinematic bodies and characters get a `scene::interpolated_transform`, which the renderer blends between the
+last two fixed steps. Physics adds it (starting at the pose the entity has when its body component arrives), keeps it
+current and removes it again; a static body never has one, and a body that falls asleep holds still in it. An entity
+whose components make no body (below) keeps the one it got and is drawn where it stood when its `rigid_body` was added,
+until it has a body.
 <!-- doc-content:syntax:end -->
 
 ## At a glance
@@ -105,12 +109,22 @@ An entity may carry several colliders; they become one compound shape scaled by 
 `START_ASLEEP`, `LOCK_ROTATION`, `LOCK_ROTATION_X/Y/Z`, `LOCK_TRANSLATION_X/Y/Z`, `USE_GYROSCOPIC_FORCE`.
 
 > [!WARNING]
-> A `rigid_body` without any collider is a pending body (`physics_stats::bodiesWithoutShape`) until a collider
-> arrives, and a `rigid_body` next to a `character_controller` logs `CONFLICTING_BODY_COMPONENTS` and the
-> character wins. A `mesh_collider` on a `DYNAMIC` body is ignored with `UNSUPPORTED_SHAPE_FOR_MOTION`: use a convex hull.
+> A `rigid_body` without any collider makes no body, and neither do colliders none of which makes a shape: a
+> `mesh_collider` on a `DYNAMIC` body is ignored with `UNSUPPORTED_SHAPE_FOR_MOTION` (use a convex hull), and a convex
+> or mesh collider without an asset builds nothing. Such an entity is parked: the reason is logged once, not every fixed
+> step, and it is tried again when a body component is added or removed, a collider field or the motion type changes, or
+> an asset its colliders name reloads (`physics_stats::bodiesWithoutShape` counts it). A live body whose colliders stop
+> making a shape (the asset of its convex or mesh collider cleared, or a `mesh_collider` left alone on a body turned
+> `DYNAMIC`) is destroyed and parked the same way; a shape Jolt refuses keeps the old one, with a WARN, when no other
+> collider of the entity builds. A `rigid_body` next to a `character_controller` logs `CONFLICTING_BODY_COMPONENTS` and
+> the character wins.
 
 Bodies follow the scene hierarchy: a body under a moving parent is re-posed when the parent moves, and the pull
 writes the body's pose back as a local transform relative to its parent.
+
+A body that rests long enough falls asleep, and only a contact with a body that is awake wakes it. Moving, resizing or
+removing what it rests on, or making that a trigger, wakes nobody but the body you change: a crate asleep on a floor you
+delete stays in the air until something wakes it, such as `physics_world::wake(entity)`.
 
 ## Motion types and kinematics
 
@@ -144,17 +158,18 @@ Sent to a body of another kind a command is refused with `WRONG_BODY_KIND`; the 
 
 ## Triggers
 
-A body whose colliders all set `isTrigger` is a trigger: it pushes nothing, queries skip it unless
-`includeTriggers` is on, and its contacts are `TRIGGER_ENTER` and `TRIGGER_EXIT`. A static trigger (a `STATIC`
-`rigid_body`, or trigger colliders without a `rigid_body`) reports the dynamic and kinematic bodies and the
-characters inside it, never a static body and never another static trigger. It keeps a body that falls asleep
-inside it, and reports one that is already asleep when the trigger is created or moved over it: a crate left on
-a pressure plate stays on the plate until it really leaves. A kinematic or dynamic trigger also reports the
-static bodies it overlaps, and a trigger whose `motionType` you change reports as its new kind from the next
-step on (a static trigger turned kinematic enters the static bodies it stands in, and leaves them when it turns
-static again). A kinematic or dynamic trigger sees sleeping bodies while it is awake itself; once awake it does
-not fall asleep on its own, but one created with `START_ASLEEP` or put to sleep with `sleep` sees awake bodies
-only until something wakes it. `START_ASLEEP` means nothing on a static trigger.
+A body whose colliders all set `isTrigger` is a trigger: it pushes nothing, queries skip it unless `includeTriggers` is
+on, and its contacts are `TRIGGER_ENTER` and `TRIGGER_EXIT`. A static trigger (a `STATIC` `rigid_body`, or trigger
+colliders without a `rigid_body`) reports the dynamic and kinematic bodies and the characters inside it, never a static
+body and never another static trigger. It keeps a body that falls asleep inside it, and reports one that is already
+asleep when the trigger is created or moved over it: a crate left on a pressure plate stays on the plate until it really
+leaves. A kinematic or dynamic trigger also reports the static bodies it overlaps, and a trigger whose `motionType` you
+change reports as its new kind from the next step on (a static trigger turned kinematic enters the static bodies it
+stands in, and leaves them when it turns static again). A body that already touches another when its colliders are made
+triggers gets no `TRIGGER_ENTER` for that contact, whose end is reported as the `EXIT` of the solid contact it began as.
+A kinematic or dynamic trigger sees sleeping bodies while it is awake itself; once awake it does not fall asleep on its
+own, but one created with `START_ASLEEP` or put to sleep with `sleep` sees awake bodies only until something wakes it.
+`START_ASLEEP` means nothing on a static trigger.
 
 > [!NOTE]
 > Every static trigger costs the step what an awake body costs, because that is how it sees sleeping bodies.
@@ -163,8 +178,8 @@ only until something wakes it. `START_ASLEEP` means nothing on a static trigger.
 > nothing but a teleport moves it. A body inside a static trigger keeps one body pair and one cached contact,
 > asleep or not, so many bodies resting in trigger volumes count against `maxBodyPairs` and
 > `maxContactConstraints`. It takes none of the step's contact records after the one of its `TRIGGER_ENTER`, but
-> like every pair in contact it holds one of the `maxContactEventsPerStep` entries of the world's pair table for
-> as long as it is inside.
+> like every pair in contact it holds one entry of the world's pair table (the larger of `maxBodyPairs` and
+> `maxContactEventsPerStep`) for as long as it is inside.
 
 ## Layers
 
@@ -244,7 +259,9 @@ loaded asset creates its body at the next push without a stall; convex hulls are
 `convexRadius` and shared between bodies. A body whose `convex_collider` or `mesh_collider` references an asset
 that is not loaded yet waits for it: a new body stays pending (`physics_stats::bodiesWithoutShape`) and an existing
 one keeps its current shape, both until the asset is there. When the asset reloads,
-`physics_world::on_asset_reloaded(id)` marks every body using it for a rebuild.
+`physics_world::on_asset_reloaded(id)` marks every body using it for a rebuild, and tries again every parked entity
+whose colliders name it. A mesh shape is not allowed on a `DYNAMIC` body, so turning a body with a `mesh_collider`
+`DYNAMIC` rebuilds its shape without the mesh before the motion type changes, and turning it back puts the mesh back.
 
 The importer validates glTF sources before reading them (accessors and buffer views against their buffers, an
 external buffer file against its declared length, every triangle primitive's index count a multiple of three),
@@ -260,7 +277,7 @@ negative scale) facing the way they were authored.
 | Signature (short) | Purpose |
 |---|---|
 | `result<void> register_components(ecs::component_registry &)` | the eight physics components, after the scene's |
-| `result<void> register_systems(ecs::scheduler &, physics_world &)` | `physics.push_transforms`, `physics.step` (PHYSICS_STEP, main thread), `physics.pull_transforms`, `physics.contact_events` (FIXED_END) |
+| `result<void> register_systems(ecs::scheduler &, physics_world &)` | `physics.push_transforms` (PHYSICS_STEP; reads the body components and the hierarchy, writes `interpolated_transform` and, for a teleported static or transform-driven body, `local_transform`), `physics.step` (PHYSICS_STEP, main thread, reads `character_controller`), `physics.pull_transforms`, `physics.contact_events` (FIXED_END) |
 | `result<void> register_asset_types(assets::asset_type_registry &, assets::importer_registry &)` | `conjure.physics.collision_mesh` and its importer |
 | `static result<physics_layer_table> physics_layer_table::from_json(const json::value &)`, `result<void> to_json(json::writer &) const` | layer table I/O |
 | `result<u8> physics_layer_table::add_layer(string_id)`, `void set_collides(u8, u8, bool)`, `bool collides(u8, u8) const`, `physics_layer_mask collision_mask(u8) const`, `optional<u8> find(string_id) const`, `string_id name(u8) const`, `u32 count() const`, `result<void> validate() const` | layers |

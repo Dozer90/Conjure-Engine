@@ -63,7 +63,7 @@ void report_hits(const physics::physics_world &physics, ecs::entity player) {
 | Find what overlaps a volume | `overlap_sphere(center, radius, out, filter)`, `overlap_box(center, halfExtents, rotation, out, filter)` |
 | Sweep a shape | `shape_cast(shape, start, direction, filter)` |
 | Read a body's pose or the world's bounds | `body_pose(entity)`, `bounds()` |
-| Counters | `stats()`, `body_count()`, `active_body_count()` |
+| Counters | `stats()` (bodies, entities waiting for or parked without a body, dropped contacts and commands, scratch memory taken from the heap, timings), `body_count()`, `active_body_count()` |
 | Draw it | `debug_draw(sink, flags)` with your `physics_debug_draw` implementation |
 <!-- doc-content:at_a_glance:end -->
 
@@ -90,7 +90,7 @@ Each fixed step is four calls, which the four systems `register_systems` adds ma
 
 | Call | What it does |
 |---|---|
-| `push_transforms(dt, deferred = nullptr)` | creates, rebuilds and destroys bodies from the components, re-poses teleported ones, applies the queued commands |
+| `push_transforms(dt, deferred = nullptr)` | creates, rebuilds and destroys bodies from the components (collider and material edits included), re-poses teleported ones, applies the queued commands |
 | `step(dt)` | runs the characters and `PhysicsSystem::Update` |
 | `pull_transforms(context = nullptr)` | writes poses back into `local_transform` (and `scene::interpolated_transform`), velocities and sleep state into the components; parallel over chunks when given a system context |
 | `collect_contact_events()` | merges and sorts the step's contacts into `contact_events()` |
@@ -160,6 +160,12 @@ pair, so the order is the same whatever the worker count: `a` and `b` (the entit
 synthesises its exits. The engine feeds this span to scripts one fixed step later (`OnCollisionEnter` and
 friends).
 
+Several collision steps, or continuous collision detection, can give one pair more than one contact record in a step.
+Such records keep the order they were recorded in, so with more than one worker the point and normal of a `STAY`, and
+with three or more collision steps those of an `ENTER`, can differ from run to run; the events themselves do not. A
+contact that starts and ends within one fixed step, which more than one collision step makes possible, reports its
+`ENTER` and its `EXIT` in that step when there is room for the two.
+
 > [!WARNING]
 > An `EXIT` or `TRIGGER_EXIT` synthesised because an entity was destroyed still names that entity, which is no
 > longer alive: check `world::is_alive` before touching `a` or `b`. The id keeps its generation, so it never
@@ -173,6 +179,37 @@ friends).
 > stay reported. A static trigger goes on holding a body that falls asleep inside it and reports
 > `TRIGGER_EXIT` only when the body leaves; kinematic and dynamic triggers are described under
 > [Triggers](bodies-and-colliders.md#triggers).
+
+### When a step has more contacts than its budget
+
+`maxContactEventsPerStep` limits what one step keeps and reports. A step with more contact records keeps the ones that
+rank first, the same for any worker count: records that start or end a contact rank before the ones that say it goes on,
+whose order changes every step, so `STAY` events go first. When the event buffer is full, `STAY` events give way to
+`ENTER` and `EXIT`, and an `ENTER` or `EXIT` that still finds no room is reported by a later step. After a step that
+lost the start or end of a contact, the table of pairs in contact is checked against Jolt's body pairs: the pairs that
+ended get their `EXIT`, and pairs in contact without an entry get their `ENTER`.
+
+What always holds is the order within a pair: no `STAY` or `EXIT` comes without the pair's `ENTER` before it, and an
+`ENTER` that was reported gets its `EXIT`. What a short budget can cost is whole contacts:
+
+- A contact that ends before its late `ENTER` was reported gets neither event, and so does one whose body is destroyed
+  first.
+- A pair that parts and touches again before its late `EXIT` was reported counts as one contact: neither that `EXIT` nor
+  the second `ENTER` is sent.
+- A late `ENTER` has impulse 0, because only the record of the step a contact starts in carries the estimate. When
+  another part of the same body touches in the step that reports it, the event has that part's impulse, point and
+  normal.
+- With more than one collision step, a fast body's contact that only continuous collision detection found can get an
+  `EXIT` and a new `ENTER` on the step that checks the table, or later.
+- A new contact's `ENTER` is served before the `EXIT` the check owes an older pair, so under a lasting overload exits
+  wait until new contacts slow down.
+
+`droppedContactEvents` counts what the budget keeps out: records, `STAY` events, and a late `ENTER` or `EXIT` once for
+each step it waits (a trigger pair that a full pair table keeps out, once). The table of pairs in contact has the larger
+of `maxBodyPairs` and `maxContactEventsPerStep` entries. When more pairs touch at once than it has entries, further
+pairs are reported once a contact has ended, and a WARN names `maxBodyPairs`. When Jolt's own caches overflow
+(`maxBodyPairs`, `maxContactConstraints`), Jolt reports no contact for the pairs it could not store, and neither does
+the world.
 
 ## Queries
 
@@ -200,14 +237,26 @@ layersSection)`): `gravity`, the Jolt sizes (`maxBodies`, `maxBodyPairs`, `maxCo
 `speculativeContactDistance`, `penetrationSlop`, `estimateContactImpulses` and the `layers` table. `validate()`
 names the offending field (`INVALID_SETTINGS`).
 
-`maxContactEventsPerStep` is a global limit: one step records at most that many raw contacts in all, and records past it
-are dropped and counted in `droppedContactEvents`, with a rate-limited WARN that suggests raising the limit.
-`droppedContactEvents` also counts records dropped because their participant slot has no buffer, a sizing error of the
-collector that raising the limit does not help: it asserts in Debug and Development and logs a rate-limited ERROR naming
-the slot. The step keeps one buffer per thread that can run its work, `worker_count() + 1` of them (the calling thread
-and one per helper, a waiting thread outside the pool included), and each reserves room for the whole limit, so the
-reserved memory grows with the worker count while the limit does not. A step adds the buffers for workers added since
-the last one, and the buffers are never released while the world lives.
+`maxContactEventsPerStep` limits what one step keeps and reports
+([above](#when-a-step-has-more-contacts-than-its-budget)): what it keeps out is counted in `droppedContactEvents`, with
+a rate-limited WARN that suggests raising the limit. `droppedContactEvents` also counts records dropped because their
+participant slot has no buffer, a sizing error of the collector that raising the limit does not help: it asserts in
+Debug and Development and logs a rate-limited ERROR naming the slot. The step keeps one buffer per thread that can run
+its work, `worker_count() + 1` of them (the calling thread and one per helper, a waiting thread outside the pool
+included), and each reserves room for the whole limit, so the reserved memory grows with the worker count while the
+limit does not. A step adds the buffers for workers added since the last one, and the buffers are never released while
+the world lives.
+
+`maxBodyPairs` sizes Jolt's body pair cache and, with `maxContactEventsPerStep`, the table of pairs in contact, which
+has the larger of the two. It does not bound the pairs Jolt holds: Jolt keeps its body pairs in one store with its
+contact manifolds, and holds pairs past `maxBodyPairs` while that store lasts.
+
+`tempAllocatorBytes` is the block a step takes its scratch memory from, as a stack. What a step needs is not known from
+the setting alone: the contact constraint buffer by itself is `maxContactConstraints` x 864 bytes, 13.5 MiB at the
+default 16384, and the rest grows with the bodies that are awake. A step that does not fit the block takes the rest from
+the heap: `stats().tempAllocatorOverflows` counts those requests, and a WARN names the block size and the most scratch
+memory in use so far (the first eight steps that overflow, then every 1024th). Raise the setting past that figure. A
+step that fits allocates nothing.
 
 ### The gravity bound
 

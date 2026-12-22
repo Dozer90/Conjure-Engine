@@ -558,12 +558,8 @@ M:Conjure.Ray.op_Inequality(Conjure.Ray,Conjure.Ray)
 M:Conjure.RaycastHit.#ctor(Conjure.Entity,System.Numerics.Vector3,System.Numerics.Vector3,System.Single,System.Int32)
 M:Conjure.Rigidbody.#ctor(Conjure.Entity)
 M:Conjure.ScriptBehaviour.#ctor
-M:Conjure.ScriptBehaviour.OnCollisionEnter(Conjure.Collision@)
-M:Conjure.ScriptBehaviour.OnCollisionExit(Conjure.Collision@)
 M:Conjure.ScriptBehaviour.OnFixedUpdate(System.Single)
 M:Conjure.ScriptBehaviour.OnLateUpdate(System.Single)
-M:Conjure.ScriptBehaviour.OnTriggerEnter(Conjure.Entity)
-M:Conjure.ScriptBehaviour.OnTriggerExit(Conjure.Entity)
 M:Conjure.ScriptBehaviour.OnUpdate(System.Single)
 M:Conjure.SerializeFieldAttribute.#ctor
 M:Conjure.TooltipAttribute.#ctor(System.String)
@@ -574,7 +570,6 @@ P:Conjure.AssetTypeId`1.Value
 P:Conjure.AudioSource.Loop
 P:Conjure.AudioSource.Pitch
 P:Conjure.AudioSource.Volume
-P:Conjure.Collision.Impulse
 P:Conjure.Collision.Normal
 P:Conjure.Collision.Other
 P:Conjure.Collision.Point

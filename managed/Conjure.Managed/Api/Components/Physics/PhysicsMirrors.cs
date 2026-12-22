@@ -182,7 +182,8 @@ public struct CapsuleColliderData : IComponent
 /// <summary>
 /// A convex collider: the convex hull of Mesh, a collision mesh asset, placed at Offset and turned by Rotation;
 /// ConvexRadius (metres) rounds the hull's corners. IsTrigger makes it a trigger volume, which other bodies pass
-/// through.
+/// through. Clearing Mesh while the game runs takes the hull out of the body; a body left with no other collider is
+/// removed until one gives it a shape again.
 /// </summary>
 [NativeComponent("conjure.physics.convex_collider")]
 [StructLayout(LayoutKind.Sequential)]
@@ -207,8 +208,10 @@ public struct ConvexColliderData : IComponent
 
 // 32 bytes.
 /// <summary>
-/// A mesh collider: the triangles of Mesh, a collision mesh asset. Only static and kinematic bodies use it. IsTrigger
-/// makes it a trigger volume, which other bodies pass through.
+/// A mesh collider: the triangles of Mesh, a collision mesh asset. Only static and kinematic bodies use it: a body made
+/// dynamic leaves it out until it is static or kinematic again. IsTrigger makes it a trigger volume, which other bodies
+/// pass through. Clearing Mesh while the game runs, like making the body dynamic, removes a body that has no other
+/// collider until one gives it a shape again.
 /// </summary>
 [NativeComponent("conjure.physics.mesh_collider")]
 [StructLayout(LayoutKind.Sequential)]

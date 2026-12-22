@@ -107,6 +107,16 @@ change.
 
 Any other physics setting your `project.json` holds has a row here too.
 
+A physics warning in the Console can ask you to raise one of three settings that a new project leaves out. Add the key
+to the `physics` section of `project.json`, and it gets a row here too. The warning may spell the setting as the engine
+does inside: `tempAllocatorBytes`, `maxBodyPairs` or `maxContactEventsPerStep`.
+
+| Key | What it is | At first |
+|---|---|---|
+| `temp_allocator_bytes` | the scratch memory one fixed step of physics works in; a step that needs more takes it from the system, more slowly, and the warning says how much it used | 33554432 (32 MiB) |
+| `max_body_pairs` | the pairs of bodies physics keeps close track of at once; when more pairs touch than this, the events of some come late | 65536 |
+| `max_contact_events_per_step` | the most contact events one fixed step reports; past it, stay events give way first, and an enter or exit that finds no room comes a step later | 16384 |
+
 ## Rendering
 
 | Row | What it is | At first |

@@ -1687,7 +1687,10 @@
           "access": "public",
           "declaration": [
             "public float Impulse { get; }"
-          ]
+          ],
+          "doc": {
+            "summary": "The impulse of the hit on OnCollisionEnter, while the project estimates contact impulses (it does unless\nestimate_contact_impulses is off); 0 on OnCollisionStay and OnCollisionExit. An enter reported late has 0, or\nonly the impulse of another part of the body that touched in the step that reports it."
+          }
         }
       ]
     },
@@ -3181,7 +3184,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "A convex collider: the convex hull of Mesh, a collision mesh asset, placed at Offset and turned by Rotation;\nConvexRadius (metres) rounds the hull's corners. IsTrigger makes it a trigger volume, which other bodies pass\nthrough."
+        "summary": "A convex collider: the convex hull of Mesh, a collision mesh asset, placed at Offset and turned by Rotation;\nConvexRadius (metres) rounds the hull's corners. IsTrigger makes it a trigger volume, which other bodies pass\nthrough. Clearing Mesh while the game runs takes the hull out of the body; a body left with no other collider is\nremoved until one gives it a shape again."
       },
       "members": [
         {
@@ -4161,7 +4164,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "A mesh collider: the triangles of Mesh, a collision mesh asset. Only static and kinematic bodies use it. IsTrigger\nmakes it a trigger volume, which other bodies pass through."
+        "summary": "A mesh collider: the triangles of Mesh, a collision mesh asset. Only static and kinematic bodies use it: a body made\ndynamic leaves it out until it is static or kinematic again. IsTrigger makes it a trigger volume, which other bodies\npass through. Clearing Mesh while the game runs, like making the body dynamic, removes a body that has no other\ncollider until one gives it a shape again."
       },
       "members": [
         {
@@ -17199,7 +17202,10 @@
               "text": "Collision"
             },
             " collision)"
-          ]
+          ],
+          "doc": {
+            "summary": "Runs when this entity's body starts touching a solid body, with the other entity, the contact point, the normal\nand the impulse of the hit. A fixed step with more contacts than the project's max_contact_events_per_step\nreports some of them a step or more late. A late enter has an impulse of 0, or only that of another part of the\nbody that touched in the step that reports it, and a contact that ends before its late enter was reported calls\nneither this nor OnCollisionExit."
+          }
         },
         {
           "id": "M:Conjure.ScriptBehaviour.OnCollisionExit(Conjure.Collision@)",
@@ -17213,7 +17219,10 @@
               "text": "Collision"
             },
             " collision)"
-          ]
+          ],
+          "doc": {
+            "summary": "Runs when a contact OnCollisionEnter reported ends, with the other entity; the point and normal are zero. It\nalso runs when the pair's bodies fall asleep (and OnCollisionEnter again when one wakes), when the other entity\nis destroyed (check Other.IsAlive before using it), and at the end of a contact whose collider was made a\ntrigger while it touched. Under a short contact budget it can come late, and a pair that touches again before\nits late exit was reported counts as one contact, with no second OnCollisionEnter."
+          }
         },
         {
           "id": "M:Conjure.ScriptBehaviour.OnCollisionStay(Conjure.Collision@)",
@@ -17244,7 +17253,10 @@
               "text": "Entity"
             },
             " other)"
-          ]
+          ],
+          "doc": {
+            "summary": "Runs when this entity's body and another start to overlap and one of the two is a trigger, with the other\nentity. A contact that touched already when its collider was made a trigger calls no OnTriggerEnter; it ends\nwith OnCollisionExit. Under a short contact budget it can come a step or more late."
+          }
         },
         {
           "id": "M:Conjure.ScriptBehaviour.OnTriggerExit(Conjure.Entity)",
@@ -17258,7 +17270,10 @@
               "text": "Entity"
             },
             " other)"
-          ]
+          ],
+          "doc": {
+            "summary": "Runs when an overlap OnTriggerEnter reported ends, with the other entity, also when the other entity is\ndestroyed (check other.IsAlive before using it). A static trigger keeps a body that falls asleep inside it until\nthe body leaves."
+          }
         },
         {
           "id": "P:Conjure.ScriptBehaviour.Entity",

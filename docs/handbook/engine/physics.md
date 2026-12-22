@@ -93,71 +93,83 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp`.
 
 ### Jolt stays inside
 
-`physics_world` owns a `JPH::PhysicsSystem`, a `TempAllocatorImpl`, the layer tables and the job adapter through a
-pimpl `state`. Every public call translates entities to `JPH::BodyID`s through the row table (`body_record`,
-indexed by body index, grown in 1024-row blocks) and `rowOfEntity`. Jolt's own allocations go through the
-engine's tracked allocator, so the allocation-free step tests cover Jolt too. Object layer = `(moving ? 32: 0) +
-layer`: two broad-phase layers (static, moving), a 64-entry `ObjectLayerPairFilterTable` derived from
-`physics_layer_table` (static-static never enabled), and mask filters for queries.
+`physics_world` owns a `JPH::PhysicsSystem`, a `jolt_temp_allocator` (the step's scratch block, with the heap behind it
+when a step does not fit), the layer tables and the job adapter through a pimpl `state`. Every public call translates
+entities to `JPH::BodyID`s through the row table (`body_record`, indexed by body index, grown in 1024-row blocks) and
+`rowOfEntity`. Jolt's own allocations go through the engine's tracked allocator, so the allocation-free step tests cover
+Jolt too. Object layer = `(moving ? 32: 0) + layer`: two broad-phase layers (static, moving), a 64-entry
+`ObjectLayerPairFilterTable` derived from `physics_layer_table` (static-static never enabled), and mask filters for
+queries.
 
 ### Bodies follow components
 
 ADDED / REMOVED observers on the eight physics components and `scene::parent`, plus `observe_destroyed`, keep a
-pending-create list and per-row rebuild flags; the bodies are created, rebuilt and destroyed inside
-`push_transforms` (never from an observer, except that destruction frees the Jolt body at once so the entity is
-gone from queries). A pending entity whose body components go away again is tombstoned (`WITHDRAWN_ROW`); a stale
-rebuild entry is skipped because the row's own `dirty` flags are the truth. Colliders without a `rigid_body` make
-an implicit static body (adding a collider to a resting floor is a `SetShape`, not a new body); `rigid_body`
-without colliders stays pending (`stats().bodiesWithoutShape`); `rigid_body` + `character_controller` warns
-`CONFLICTING_BODY_COMPONENTS` and the character wins. `interpolated_transform` is added to dynamic and kinematic
-bodies and characters through the deferred command buffer, seeded with the entity's world pose so nothing
-renders at the origin before the first pull; a body that turns out static at creation loses one queued while it
-was pending, and `detach` removes every one physics added. Shapes are gathered from all colliders of the entity
-(offset, rotation, world scale), shared through `shape_cache` by value, and wrapped in a `StaticCompoundShape`
-when there is more than one. A convex or mesh collider whose asset is not loaded keeps a new body pending and an
-existing one on its current shape (`build_shape` reports `pendingAsset` before building or logging anything).
-Rebuilds run before the pending creations, so a rebuild that replaces a body is recreated in the same push; an
-implicit static body replaced later in the push (its static `rigid_body` turned dynamic) gets a second flush.
+pending-create list and per-row rebuild flags; the bodies are created, rebuilt and destroyed inside `push_transforms`
+(never from an observer, except that destruction frees the Jolt body at once so the entity is gone from queries). A
+pending entity whose body components go away again is tombstoned (`WITHDRAWN_ROW`); a stale rebuild entry is skipped
+because the row's own `dirty` flags are the truth. Colliders without a `rigid_body` make an implicit static body (adding
+a collider to a resting floor is a `SetShape`, not a new body); an entity whose components cannot make a body (a
+`rigid_body` without colliders, or colliders none of which makes a shape) is parked: the push does nothing for it until
+a body component, a collider field, its motion type or an asset its colliders name changes, so the mistake is logged
+once (`stats().bodiesWithoutShape` counts it with the entities that wait); `rigid_body` + `character_controller` warns
+`CONFLICTING_BODY_COMPONENTS` and the character wins. `interpolated_transform` is added to dynamic and kinematic bodies
+and characters through the deferred command buffer, seeded with the entity's world pose so nothing renders at the origin
+before the first pull; a body that turns out static at creation loses one queued while it was pending, and `detach`
+removes every one physics added. A parked entity keeps it, and with no body to pull from, it is drawn where it stood
+when its `rigid_body` was added until it gets a body. Shapes are gathered from all colliders of the entity (offset,
+rotation, world scale), shared through `shape_cache` by value, and wrapped in a `StaticCompoundShape` when there is more
+than one. A convex or mesh collider whose asset is not loaded keeps a new body pending and an existing one on its
+current shape (`build_shape` reports `pendingAsset` before building or logging anything). Rebuilds run before the
+pending creations, so a rebuild that replaces a body is recreated in the same push; an implicit static body replaced
+later in the push (its static `rigid_body` turned dynamic) gets a second flush. A rebuild that finds nothing left to
+build (the asset of a convex or mesh collider cleared, or only a mesh collider left on a dynamic body) destroys the body
+and parks the entity; only a shape Jolt refused keeps the old one, and only when no other collider of the entity builds.
 
-A static trigger is the one body whose Jolt motion type is not the row's:
-Jolt holds it as a kinematic sensor, added active and without velocity, in the static object layer, so that it
-keeps a body that falls asleep inside it and pairs with neither static geometry nor another static trigger.
-`row.motion` stays `STATIC` and every engine rule keyed on it holds (no pull, no `interpolated_transform`,
-commands refused, `is_sleeping` true); `row.staticSensor` and `state::staticSensors` record the difference, and
-`active_body_count()` subtracts the count from Jolt's. `sync_jolt_motion(row)` is the only place that maps
-`(row.motion, row.isTrigger)` onto Jolt after creation (motion type, sensor flag,
-`mCollideKinematicVsNonDynamic`, activation, zeroed velocities); `apply_motion_type` and the `SHAPE` rebuild both
-end in it, so call it from any new path that changes either input. It returns false for an implicit static
-body that would have to become a trigger: that body has no motion properties, and the rebuild replaces it.
-`validate()` checks the mark, the count and that each static trigger is an active kinematic sensor. The price:
-a static trigger is stepped like an awake body, and a body inside one keeps its body pair and its cached manifold
-while it sleeps (`maxBodyPairs`, `maxContactConstraints`) and one entry of the pair table (`activePairs`, capacity
-`maxContactEventsPerStep`). It costs no raw contact record per step: Jolt reports the pair as persisted in every
-step, and the listener drops persisted contacts of sensor pairs, which nothing reads.
+A static trigger is the one body whose Jolt motion type is not the row's: Jolt holds it as a kinematic sensor, added
+active and without velocity, in the static object layer, so that it keeps a body that falls asleep inside it and pairs
+with neither static geometry nor another static trigger. `row.motion` stays `STATIC` and every engine rule keyed on it
+holds (no pull, no `interpolated_transform`, commands refused, `is_sleeping` true); `row.staticSensor` and
+`state::staticSensors` record the difference, and `active_body_count()` subtracts the count from Jolt's.
+`sync_jolt_motion(row)` is the only place that maps `(row.motion, row.isTrigger)` onto Jolt after creation (motion type,
+sensor flag, `mCollideKinematicVsNonDynamic`, activation, zeroed velocities); `apply_motion_type` and the `SHAPE`
+rebuild both end in it, so call it from any new path that changes either input. It returns false for an implicit static
+body that would have to become a trigger: that body has no motion properties, and the rebuild replaces it. `validate()`
+checks the mark, the count and that each static trigger is an active kinematic sensor. The price: a static trigger is
+stepped like an awake body, and a body inside one keeps its body pair and its cached manifold while it sleeps
+(`maxBodyPairs`, `maxContactConstraints`) and one entry of the pair table (`activePairs`, capacity `pairTableCapacity`,
+the larger of `maxBodyPairs` and `maxContactEventsPerStep`). It costs no raw contact record per step: Jolt reports the
+pair as persisted in every step, and the listener drops persisted contacts of sensor pairs, which nothing reads.
 
 ### The fixed step
 
-`push_transforms` visits the chunks whose `rigid_body`, `character_controller` or `local_transform` column was
-stamped since the previous push (persistent `ecs::query` objects with a `changed` filter), diffs each row against
-the mirror kept in its record and applies only what changed: a mass or lock-flag change re-derives the Jolt mass
-properties from the shape, damping, gravity factor, motion quality, sleeping and gyroscopic force follow their
-flags, and a shape rebuild re-applies the same mass properties after `SetShape`. A pose that differs from the
-last pulled pose is a teleport: `TELEPORT_EPSILON` (1e-4) per position component and, through
-`math::same_rotation`, per quaternion component, which is a turn of 2e-4 to 4e-4 rad depending on the axis (it
-used to be a cosine tolerance of 1.6 degrees). A character whose rotation alone differs is turned
-in place and keeps what its ground carries it with (section 7). The chunk filter only sees a row's own columns, so `push_hierarchy_rows` walks the
-records every push for the rows it cannot cover: `KINEMATIC_MOVES_WITH_TRANSFORM` rows get `MoveKinematic` and
-their `interpolated_transform` written, and parented bodies and characters are composed through their ancestors
-and teleported when an ancestor moved. The teleport tolerance of a parented row grows with its coordinates, since
-the pull's local = parent^-1 * world round trip loses more than 1e-4 m far from the origin. An ancestor that moves
-less than that tolerance in one push does not carry an awake parented body (the pull re-expresses the body in the
-moved parent's frame): 16 * `FLT_EPSILON` times the largest coordinate, roughly 6 mm at 3 km.
+`push_transforms` starts with the chunks whose collider, `physics_material` or `local_transform` column was stamped
+since the previous push (five persistent `ecs::query` objects with a `changed` filter, one per collider kind, so a chunk
+is visited once). A stamp says a chunk was written, not which row, so each row is compared with what its body was built
+from, a signature of its colliders and the friction and restitution Jolt holds, and only a row that differs is rebuilt,
+in the same push. The same pass moves a root body made of colliders alone with its `local_transform`. Then the push
+visits the chunks whose `rigid_body`, `character_controller` or `local_transform` column was stamped, diffs each row
+against the mirror kept in its record and applies only what changed: a mass or lock-flag change re-derives the Jolt mass
+properties from the shape, damping, gravity factor, motion quality, sleeping and gyroscopic force follow their flags,
+and a shape rebuild re-applies the same mass properties after `SetShape`. A pose that differs from the last pulled pose
+is a teleport: `TELEPORT_EPSILON` (1e-4) per position component and, through `math::same_rotation`, per quaternion
+component, which is a turn of 2e-4 to 4e-4 rad depending on the axis (it used to be a cosine tolerance of 1.6 degrees).
+A character whose rotation alone differs is turned in place and keeps what its ground carries it with (section 7). The
+chunk filter only sees a row's own columns, so `push_hierarchy_rows` visits, every push, the rows it cannot cover, which
+`hierarchyRows` lists (rebuilt only when such a row comes or goes): `KINEMATIC_MOVES_WITH_TRANSFORM` rows get
+`MoveKinematic` and their `interpolated_transform` written, and parented bodies and characters are composed through
+their ancestors and teleported when an ancestor moved. The teleport tolerance of a parented row grows with its
+coordinates, since the pull's local = parent^-1 * world round trip loses more than 1e-4 m far from the origin. An
+ancestor that moves less than that tolerance in one push does not carry an awake parented body (the pull re-expresses
+the body in the moved parent's frame): 16 * `FLT_EPSILON` times the largest coordinate, roughly 6 mm at 3 km.
+
+A body that has come to rest sleeps, and Jolt wakes a sleeping body only through a contact with a body that is awake. A
+shape, pose, layer or trigger change, or a removed body, wakes nobody but the body it is made on, so a body asleep on a
+floor that is moved, resized, made a trigger or removed stays where it is until something else wakes it.
 
 `pull_transforms` acquires a chunk's non-const spans only when a row of it needs writing (awake, first pull,
-teleported), so chunks of sleeping bodies are left unstamped, and the pull that first sees a row asleep writes
-`previous = current` so its render pose holds still; parented bodies and characters are written in a serial
-tail (local pose = parent world pose inverse times body pose). `pull_transforms(system_context *)` is the
-scheduled form (parallel chunks).
+teleported), so chunks of sleeping bodies are left unstamped, and the pull that first sees a row asleep writes `previous
+= current` so its render pose holds still; parented bodies and characters are written in a serial tail (local pose =
+parent world pose inverse times body pose). `pull_transforms(system_context *)` is the scheduled form (parallel chunks).
 
 ### Jobs and memory
 
@@ -171,16 +183,33 @@ jobs.
 
 ### Contacts, commands and queries
 
-The listener records raw added / persisted / removed contacts into per-slot buffers, one per participant of the
-step's `parallel_for_slots` dispatch: N + 1 with N workers, the caller's and one per helper range, whichever thread
-runs it (global budget `maxContactEventsPerStep`, unchanged by the buffer count; persisted contacts of sensor pairs are
-not recorded, a trigger pair has no `STAY`); `collect_contact_events` merges them, sorts twice with the stable
-`core::radix_sort_u64` (sub-shape pair, then body pair) and folds each body pair into one `ENTER` / `STAY` / `EXIT` (or
-`TRIGGER_ENTER` / `TRIGGER_EXIT`) per step, so the span is sorted by body id pair and identical whatever thread recorded
-what. A `STAY` takes its point and normal from a live (added or persisted) record, never from a removed one. Destroying
-a body in contact synthesises its exits. Jolt removes a contact when the last active body of the pair falls asleep, so a
-solid pair reports `EXIT` at sleep and `ENTER` at wake (kept and documented); a static trigger, being an active sensor,
-keeps its pairs with sleeping bodies.
+The listener records raw added / persisted / removed contacts into per-slot buffers, one per participant of the step's
+`parallel_for_slots` dispatch: N + 1 with N workers, the caller's and one per helper range, whichever thread runs it
+(each holds `maxContactEventsPerStep` records and the merge keeps that many in all, so the budget is unchanged by the
+buffer count; persisted contacts of sensor pairs are not recorded, a trigger pair has no `STAY`);
+`collect_contact_events` merges them, sorts twice with the stable `core::radix_sort_u64` (sub-shape pair, then body
+pair) and folds each body pair into one `ENTER` / `STAY` / `EXIT` (or `TRIGGER_ENTER` / `TRIGGER_EXIT`) per step, so the
+span is sorted by body id pair and which events it holds does not depend on which thread recorded what. Some values do:
+the records of one sub-shape pair in a step, which continuous collision detection and more than one collision step
+produce, keep the order they were recorded in, so the point and normal of a `STAY`, and with three or more collision
+steps those of an `ENTER`, come from whichever was recorded first. A `STAY` takes its point and normal from a live
+(added or persisted) record, never from a removed one. Destroying a body in contact synthesises its exits: each row
+counts the pairs its body is part of, and the pairs of the destroyed bodies are ended in one pass over the table at the
+start of the next step or collect. Jolt removes a contact when the last active body of the pair falls asleep, so a solid
+pair reports `EXIT` at sleep and `ENTER` at wake (kept and documented); a static trigger, being an active sensor, keeps
+its pairs with sleeping bodies.
+
+The budget, `maxContactEventsPerStep`, limits what one step keeps and reports; the pair table has the larger of
+`maxBodyPairs` and `maxContactEventsPerStep` entries, since Jolt holds body pairs past `maxBodyPairs`. A step that makes
+more records keeps the ones that rank first, the same for any worker count: records that start or end a contact before
+the ones that say it goes on, whose order changes every step. Events follow suit, `ENTER` and `EXIT` before `STAY`, and
+one that finds no room is reported by a later step. After a step that lost the start or end of a contact, the table is
+checked against Jolt's body pairs (`sweep_pairs`): pairs that ended get their `EXIT`, and pairs in contact without an
+entry get their `ENTER` from their persisted records. The order always holds, no `STAY` or `EXIT` without the pair's
+`ENTER`, but a short budget costs whole contacts: one that ends, or whose body is destroyed, before its late `ENTER` was
+reported gets neither event; a pair that touches again before its late `EXIT` was sent counts as one contact; and a late
+`ENTER` has impulse 0. The physics guide has the full list ([Contact
+events](physics/guides/physics-world-and-queries.md#contact-events)).
 
 Forces, impulses, velocities, teleports, wake / sleep, gravity and `character_move` are queued
 (`COMMAND_QUEUE_FULL` when `maxQueuedCommands` is reached, core `INVALID_ARGUMENT` for a non-finite value) and

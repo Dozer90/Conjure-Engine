@@ -24,15 +24,15 @@ of the Jolt 5.3 headers.
 | P5 | **Units and axes:** metres, kilograms, seconds, radians in code (inspector fields that are angles end in `Degrees`), right-handed, Y up (`10_core.md` 2.2 and Jolt agree). `math::quat` is constructed `(w, x, y, z)` but stored `x, y, z, w` (core defines `GLM_FORCE_QUAT_DATA_XYZW`, R58), the same storage as `JPH::Quat`; conversions live only in `jolt_conversions.h` and go through named components, never positional constructors. | One place to get conversions wrong. |
 | P6 | **The engine owns time.** `physics.step` reads `frame_info.fixedDeltaTime` and calls `PhysicsSystem::Update(fixedDeltaTime, settings.collisionSteps, &tempAllocator, &jobSystem)` once per fixed step. Physics never accumulates time and never interpolates; `scene.propagate_transforms` interpolates `interpolated_transform` (R3, `06_engine_loop.md` 3.2). | Fixed-step semantics stay in one module (D3 of 06). |
 | P7 | **Components are plain reflected structs; Jolt ids live only in the world.** `rigid_body`, the five colliders, `physics_material` and `character_controller` carry authored data plus mirrored runtime fields (velocities, ground state). The `entity <-> JPH::BodyID` map is a `body_record` table owned by `physics_world`. | Components serialise, copy into prefabs and archives, and hash (`world_hash`) without Jolt knowledge; a copied entity gets its own body because no handle is copied. |
-| P8 | **Bodies are created and destroyed by observers, applied at the next `push_transforms`.** `observe(ADDED)` on `rigid_body` / any collider / `character_controller` enqueues the entity in the world's pending list; `observe(REMOVED)` of the last body-defining component removes and destroys the body at once and synthesises EXIT events. A collider without `rigid_body` is an implicit `STATIC` body. | Components added in one command-buffer flush arrive in arbitrary order with payloads applied after observers fire (`01_ecs.md` 3.4); deferring creation to the step start sees the complete, initialised entity. |
+| P8 | **Bodies are created and destroyed by observers, applied at the next `push_transforms`.** `observe(ADDED)` on `rigid_body` / any collider / `character_controller` enqueues the entity in the world's pending list; `observe(REMOVED)` of the last body-defining component removes and destroys the body at once and synthesises EXIT events. A collider without `rigid_body` is an implicit `STATIC` body. Amended 2026-12-22 (code sweep F061, F058): an entity without a body waits or is parked. It waits in the pending list, tried every push, while the next push may build it (it is new, an asset its colliders name is loading, or a limit refused it). It is parked, and not tried, when its components cannot make a body as they are: a `rigid_body` without a collider, or colliders none of which makes a shape. What it failed with brings it back: a body component added or removed, a collider field or the motion type written with a new value, or the reload of an asset its colliders name. A live body whose rebuild finds nothing to build is destroyed and its entity parked (3.3). | Components added in one command-buffer flush arrive in arbitrary order with payloads applied after observers fire (`01_ecs.md` 3.4); deferring creation to the step start sees the complete, initialised entity. |
 | P9 | **Every body mutation from gameplay is a queued command**, recorded by `physics_world::add_force/add_impulse/set_linear_velocity/teleport/...` into a pre-reserved vector and applied in call order inside `push_transforms`, after pending creations. Reads come from the component mirrors. | Deterministic order independent of which system called; works for bodies that do not exist yet in this step; the step itself never sees half-applied state. |
 | P10 | **Layers: up to 32 named physics layers, a symmetric collision matrix, two Jolt broad-phase layers.** `JPH::ObjectLayer = (moving ? 32 : 0) + layerIndex` (64 object layers), broad phase `NON_MOVING` / `MOVING`; the pair table is `JPH::ObjectLayerPairFilterTable(64)`. Names and ignored pairs come from `project.json` `extensions.physics_layers`; a missing section yields one layer `default`. Query masks are `u32` bit sets over layer indices. | Static-static pairs are never tested, moving bodies broad-phase against everything; the data-driven tables Jolt ships are exactly a matrix. 32 layers fit a `u32` mask for scripts. |
-| P11 | **Contacts: lock-free per-thread collection, one sorted span per step, exactly-once semantics.** The `JPH::ContactListener` appends raw records to the buffer of `job_system::thread_index()`; `physics.contact_events` merges, sorts by `(bodyIdA, bodyIdB)` (`BodyID::GetIndexAndSequenceNumber()`, A < B as Jolt guarantees), collapses sub-shape manifolds through a persistent pair table and emits `ENTER`/`STAY`/`EXIT` or `TRIGGER_ENTER`/`TRIGGER_EXIT`. The span is cleared at the next `PHYSICS_STEP` (R6). Amended 2026-12-22 (#298): the buffers are per participant slot, `job_system::current_parallel_slot()` inside the step's `parallel_for_slots` dispatch (3.6), not per `thread_index()`, which a thread outside the pool shares with the caller; with N workers the caller and the N helper ranges need N + 1 buffers, outside waiters included, and the global limit `maxContactEventsPerStep` is unchanged. | Jolt calls listeners from many threads with bodies locked; sorting restores a thread-count-independent order; the pair table makes ENTER/EXIT exact even when a body is destroyed between steps. |
+| P11 | **Contacts: lock-free per-thread collection, one sorted span per step, exactly-once semantics.** The `JPH::ContactListener` appends raw records to the buffer of `job_system::thread_index()`; `physics.contact_events` merges, sorts by `(bodyIdA, bodyIdB)` (`BodyID::GetIndexAndSequenceNumber()`, A < B as Jolt guarantees), collapses sub-shape manifolds through a persistent pair table and emits `ENTER`/`STAY`/`EXIT` or `TRIGGER_ENTER`/`TRIGGER_EXIT`. The span is cleared at the next `PHYSICS_STEP` (R6). Amended 2026-12-22 (#298): the buffers are per participant slot, `job_system::current_parallel_slot()` inside the step's `parallel_for_slots` dispatch (3.6), not per `thread_index()`, which a thread outside the pool shares with the caller; with N workers the caller and the N helper ranges need N + 1 buffers, outside waiters included, and the global limit `maxContactEventsPerStep` is unchanged. Amended 2026-12-22 (code sweep F063, F416, F608): exactly once holds while a step stays within its budget. `maxContactEventsPerStep` limits the records and events of one step, and the pair table has `max(maxBodyPairs, maxContactEventsPerStep)` entries. A step over the budget keeps the records that rank first, ENTER and EXIT before STAY, so an ENTER or EXIT can come a step or more late but never out of order, and the table is repaired from Jolt after a step that dropped the start or end of a contact; a short budget can still leave whole contacts unreported (3.6). The pairs of destroyed bodies are ended in one pass at the next step or collect (3.3). | Jolt calls listeners from many threads with bodies locked; sorting restores a thread-count-independent order; the pair table makes ENTER/EXIT exact even when a body is destroyed between steps. |
 | P12 | **Queries return entities and are allocation-free.** `raycast`, `raycast_all`, `overlap_sphere`, `overlap_box`, `shape_cast` run on `JPH::NarrowPhaseQuery` with embedded (stack) shapes and caller-provided output spans; a `query_filter` carries a layer mask, trigger inclusion and an ignored entity. Allowed from any thread while no step is running. | Scripts, the editor and AI commands need cheap queries; Jolt's locking narrow-phase query is thread-safe outside `Update`. |
 | P13 | **Character controller = `JPH::CharacterVirtual` with an inner body.** Updated sequentially on the main thread inside `physics.step` before `PhysicsSystem::Update` with `ExtendedUpdate` (stick to floor, walk stairs); the inner body (`mInnerBodyShape`) gives it a `BodyID`, so raycasts, triggers and `body_record` treat it like any other body. | Virtual characters have the best stepping behaviour; the inner body avoids a second entity mapping. |
 | P14 | **Mesh and convex colliders reference `conjure.physics.collision_mesh` assets.** Physics cannot depend on `renderer` (ARCHITECTURE 2.2) and `mesh_asset::cpu_geometry()` exists only in Debug/Development (R11), so physics registers its own asset type and importer (positions + indices from `.gltf/.glb/.obj`; listed in `05_assets.md` 8 and `ARCHITECTURE.md` 5, R44). Shapes are built on the asset job (`load_cpu`) and cached per `(asset, version, scale, convex)`. | Distribution builds need collision geometry; one cooked blob per mesh, one Jolt shape per distinct scale. |
-| P15 | **Allocation-free steady state.** Job pool, contact buffers, command queue, record table, sort scratch and `JPH::TempAllocatorImpl` are sized at construction (`physics_settings`); overflow degrades with a counted, rate-limited `WARN`, never an allocation inside `step`. `physics.step_10k_sleeping` is the gate. | `08_testing.md` 7.1 budgets (`allocs = 0`). |
-| P16 | **Deterministic by construction.** `JPH::PhysicsSettings::mDeterministicSimulation = true`, body creation and commands applied in a fixed order, contacts sorted. Results are identical for 0 and N workers on the same binary; cross-platform bit equality needs `CONJURE_PHYSICS_CROSS_PLATFORM_DETERMINISTIC` (maps to Jolt's `CROSS_PLATFORM_DETERMINISTIC`, OFF by default; `ARCHITECTURE.md` 9, R59). | `tests/physics/test_determinism.cpp` compares 0 vs 4 workers; `08_testing.md` 12 keeps the engine-wide determinism test physics-free until this is proven. |
+| P15 | **Allocation-free steady state.** Job pool, contact buffers, command queue, record table, sort scratch and `JPH::TempAllocatorImpl` are sized at construction (`physics_settings`); overflow degrades with a counted, rate-limited `WARN`, never an allocation inside `step`. `physics.step_10k_sleeping` is the gate. Amended 2026-12-22 (code sweep F418): the step's scratch block is `jolt_temp_allocator`, not `JPH::TempAllocatorImpl`, which ends the process when its block is full. A step that needs more than `tempAllocatorBytes` takes the rest from the heap, on purpose and out loud: `physics_stats::tempAllocatorOverflows` counts the requests, and a WARN names the block size and the most scratch memory in use so far (the first eight steps that overflow, then every 1024th). A step that fits allocates nothing. | `08_testing.md` 7.1 budgets (`allocs = 0`). |
+| P16 | **Deterministic by construction.** `JPH::PhysicsSettings::mDeterministicSimulation = true`, body creation and commands applied in a fixed order, contacts sorted. Results are identical for 0 and N workers on the same binary; cross-platform bit equality needs `CONJURE_PHYSICS_CROSS_PLATFORM_DETERMINISTIC` (maps to Jolt's `CROSS_PLATFORM_DETERMINISTIC`, OFF by default; `ARCHITECTURE.md` 9, R59). Amended 2026-12-22 (#116): which events a step reports does not depend on the threads, but some of their values do. A sub-shape pair can have two records in one step (continuous collision detection, or more than one collision step); they sort as equal and keep the order they were recorded in, so the point and normal of a `STAY` come from whichever was recorded first, and with three or more collision steps those of an `ENTER` or `TRIGGER_ENTER` can too (3.6). #349 holds the fix. | `tests/physics/test_determinism.cpp` compares 0 vs 4 workers; `08_testing.md` 12 keeps the engine-wide determinism test physics-free until this is proven. |
 | P17 | **Debug drawing is a sink interface.** `physics_debug_draw { line, triangle, text }` is implemented by the engine over `renderer` debug draw; `physics_world::debug_draw(sink, flags)` wraps the sink in a `JPH::DebugRendererSimple` (compiled only when `JPH_DEBUG_RENDERER`, i.e. not in Distribution). | Physics stays renderer-agnostic; tests use a counting sink. |
 | P18 | **A body command is refused at the call when the kind of body is known and cannot take it** (code sweep F413). `physics_error::WRONG_BODY_KIND` when the entity has a body and the command does not apply: forces, impulses and torques on anything but a `DYNAMIC` body; velocities on a static body; `move_kinematic` on anything but a `KINEMATIC` body without `KINEMATIC_MOVES_WITH_TRANSFORM`; every one of these on a character. `teleport` applies to every kind; `wake` and `sleep` succeed on every kind and do nothing on a static body (never awake: `is_sleeping` is true for it) and on a character (never asleep); `character_move` keeps `NOT_A_CHARACTER`. The kind is read from the entity's components (`character_controller`, else `rigid_body::motionType` and flags, else colliders alone = static), never from the row; a system that sends body commands therefore declares `rigid_body` and `character_controller` as reads (or is `EXCLUSIVE`). An entity still pending at the call has no kind: its command is queued and the push that creates the body drops it, counted in `droppedCommands`, when the new body cannot take it (a command whose entity still has no body at the second push after the call is dropped and counted as before); the same late drop meets a command whose target changed kind between the call and the push. One table (`command_applies`, `physics_world_internal.h`) decides the refusal and the late drop. | A command that returned success and then vanished hid the caller's mistake; `CONJURE_TRY` users and C# (`INVALID_ARGUMENT`, `ArgumentException`) now see it at once. The push applies component changes (a motion type written this frame, a `rigid_body` added to or removed from colliders) before the commands, so the row of the last push would refuse a force sent in the frame that makes a body dynamic. |
 | P19 | **Rotations are compared per quaternion component** (code sweep F213). `math::same_rotation(a, b, epsilon)` aligns the sign and then is `nearly_equal`; physics passes it `TELEPORT_EPSILON` (1e-4) for teleport detection and the default 1e-6 for a collider's identity placement. A rotation written into `local_transform` is a teleport above 2e-4 to 4e-4 rad (0.011 to 0.023 degrees, depending on the axis); a lone collider keeps a rotation above 2e-6 to 4e-6 rad (below that it is used as the body's shape without a compound). | The former test, `|dot| >= 1 - epsilon`, was a cosine tolerance: 1e-4 hid turns below 1.6 degrees from the push, which the next pull then overwrote, and 1e-6 dropped collider rotations below 0.16 degrees. The round trip of a pulled rotation (bit-exact for root rows, a few 1e-7 for parented ones) stays far below the new threshold. |
@@ -58,13 +58,13 @@ namespace conjure::physics {
         math::vec3 gravity = math::vec3(0.0f, -9.81f, 0.0f);
         u32 maxBodies = 65536;                  // JPH::PhysicsSystem::Init inMaxBodies; also sizes body_record table
         u32 numBodyMutexes = 0;                 // 0 = Jolt default
-        u32 maxBodyPairs = 65536;
+        u32 maxBodyPairs = 65536;              // Jolt's body pair cache; not a bound on the pairs Jolt holds (3.6)
         u32 maxContactConstraints = 16384;
         u32 collisionSteps = 1;                 // PhysicsSystem::Update inCollisionSteps
-        usize tempAllocatorBytes = 32 * MIB;    // JPH::TempAllocatorImpl
+        usize tempAllocatorBytes = 32 * MIB;    // jolt_temp_allocator; a step past it uses the heap (P15)
         u32 maxJobs = 2048;                     // jolt_job_system pool (Jolt's cMaxPhysicsJobs)
         u32 maxBarriers = 8;                    // JPH::JobSystemWithBarrier::Init
-        u32 maxContactEventsPerStep = 16384;    // global event limit; each of the worker_count() + 1 slot buffers holds this many raw records
+        u32 maxContactEventsPerStep = 16384;    // records kept and events reported per step (3.6); each of the worker_count() + 1 slot buffers holds this many raw records
         u32 maxQueuedCommands = 8192;           // P9 command queue
         u32 maxCharacters = 256;
         bool deterministic = true;              // PhysicsSettings::mDeterministicSimulation
@@ -198,12 +198,15 @@ struct physics_material { f32 friction = 0.5f; f32 restitution = 0.0f; };   // o
 
 Rules enforced at body (re)build (3.3): several colliders form a compound shape; all must agree on `isTrigger`
 (`MIXED_TRIGGER_FLAGS`, WARN, body built non-trigger); `mesh_collider` on a `DYNAMIC` body is
-`UNSUPPORTED_SHAPE_FOR_MOTION` (WARN, collider ignored). A trigger body is a Jolt sensor (`mIsSensor = true`): no
-response, `TRIGGER_*` events only. A static trigger is a kinematic sensor to Jolt, kept active in the static object
-layer (P21): it detects dynamic and kinematic bodies and characters, awake or asleep, and neither static geometry nor
-another static trigger. A kinematic trigger also detects static geometry (`mCollideKinematicVsNonDynamic`). A
-kinematic or dynamic trigger detects sleeping bodies while it is active itself, which it stays once it is (a sensor
-never falls asleep on its own); created with `START_ASLEEP` or put to sleep it detects active bodies only.
+`UNSUPPORTED_SHAPE_FOR_MOTION` (WARN, collider ignored), also when the motion type of a live body becomes `DYNAMIC`
+(3.3; amended 2026-12-22, code sweep F412). A collider or `physics_material` field written on a live body takes effect
+at the next push, which rebuilds that body alone (3.3, "Collider and material edits on a live body"; amended 2026-12-22,
+code sweep F058). A trigger body is a Jolt sensor (`mIsSensor = true`): no response, `TRIGGER_*` events only. A static
+trigger is a kinematic sensor to Jolt, kept active in the static object layer (P21): it detects dynamic and kinematic
+bodies and characters, awake or asleep, and neither static geometry nor another static trigger. A kinematic trigger also
+detects static geometry (`mCollideKinematicVsNonDynamic`). A kinematic or dynamic trigger detects sleeping bodies while
+it is active itself, which it stays once it is (a sensor never falls asleep on its own); created with `START_ASLEEP` or
+put to sleep it detects active bodies only.
 
 ```cpp
 enum class ground_state : u8 { ON_GROUND, ON_STEEP_GROUND, NOT_SUPPORTED, IN_AIR };   // CharacterBase::EGroundState
@@ -324,9 +327,10 @@ container is reserved from `physics_settings` at construction (P15).
 
 ```cpp
 struct physics_stats {
-    u32 bodies = 0; u32 activeBodies = 0; u32 characters = 0; u32 bodiesWithoutShape = 0;
+    u32 bodies = 0; u32 activeBodies = 0; u32 characters = 0; u32 bodiesWithoutShape = 0;   // waiting + parked (3.3)
     u32 contactEvents = 0; u32 droppedContactEvents = 0; u32 droppedCommands = 0;
     u32 shapeCacheEntries = 0; u32 updateErrors = 0;                 // EPhysicsUpdateError != None count
+    u32 tempAllocatorOverflows = 0;                                  // scratch requests served by the heap (P15)
     u64 stepMicroseconds = 0; u64 pushMicroseconds = 0; u64 pullMicroseconds = 0;
 };
 ```
@@ -362,7 +366,7 @@ jolt_runtime::acquire()                     first caller only, under a mutex
   JPH::Factory::sInstance = new JPH::Factory(); JPH::RegisterTypes();
 physics_world::physics_world(settings, jobs)
   jobSystem.Init(settings.maxJobs, settings.maxBarriers, jobs)
-  tempAllocator = make_unique<JPH::TempAllocatorImpl>(settings.tempAllocatorBytes)
+  tempAllocator = make_unique<jolt_temp_allocator>(settings.tempAllocatorBytes)   // the heap past the block (P15)
   build layer tables from settings.layers (3.2)
   physicsSystem->Init(maxBodies, numBodyMutexes, maxBodyPairs, maxContactConstraints,
                       broadPhaseLayers, objectVsBroadPhase, pairFilter)
@@ -413,12 +417,21 @@ When the body goes because its entity was destroyed, that entity is no longer al
 consumers check `is_alive` before touching a participant (sweep F410). A body destroyed while its entity lives on
 (its body components removed, a character swap, a rebuild that replaces it) names that live entity.
 
+Amended 2026-12-22 (code sweep F416, F608). `destroy_body` no longer looks through the pair table, whose every walk
+costs its whole capacity. Each row counts the table entries its body is part of (`activePairCount`, kept by `track_pair`
+/ `untrack_pair`, through which every insert and erase goes). A body that is part of no pair looks at nothing; one that
+is part of pairs is noted in `destroyedBodies`, and `flush_destroyed_pairs` ends the pairs of every noted body in one
+pass, at the start of the next `step` and of `collect_contact_events`, each with its `EXIT` / `TRIGGER_EXIT` in order of
+pair key. The exits reach the same collect as before.
+
 `flush_pending_creates()` (start of `push_transforms`, main thread, world unlocked or locked read-only):
 
 1. For each pending entity still alive: read its components; decide `kind` (CHARACTER if `character_controller`),
    `motion` (`rigid_body.motionType`, or STATIC when absent), `layer`, `isTrigger`.
-2. `build_shape(entity) -> result<shape_build>` (below). No colliders yet -> keep pending (counted in
-   `bodiesWithoutShape`), re-examined next step; a pending entity with no body component at all is dropped.
+2. `build_shape(entity) -> result<shape_build>` (below). Components that cannot make a body as they are (no collider, or
+   none that makes a shape) park the entity (below; amended 2026-12-22, code sweep F061); one that waits for an asset
+   stays pending and is re-examined next push; both count in `bodiesWithoutShape`; a pending entity with no body
+   component at all is dropped.
 3. World pose: `compose_world_pose(entity)` walks `scene::parent` + `scene::local_transform` to the root (O(depth), no
    allocation); position/rotation feed `BodyCreationSettings`, scale feeds the shape (`JPH::ScaledShapeSettings` when
    `scale != 1`; `Shape::IsValidScale` failures -> `INVALID_SHAPE_SCALE`, WARN, built unscaled).
@@ -432,12 +445,14 @@ consumers check `is_alive` before touching a participant (sweep F410). A body de
 5. `CreateBody` per entity, then one `AddBodiesPrepare/AddBodiesFinalize` for the batch (`DontActivate` for STATIC
    and `START_ASLEEP`, else `Activate`; a static trigger is always added with `Activate`, P21). A null `CreateBody` ->
    `BODY_LIMIT_REACHED`, ERROR once per step, entity stays pending.
-6. Rows: `mRecords[bodyId.GetIndex()] = {...}`, `mirror = rigid_body`, `lastPulled = pose`, `awake` from
-   activation. `scene::interpolated_transform` is defined and registered by `scene` (`13_scene.md` 2.1) but added
-   only by physics: the `ADDED` observer of a `DYNAMIC`/`KINEMATIC` `rigid_body` or of a `character_controller`
-   enqueues `deferred.add<scene::interpolated_transform>(entity)`, and the first `pull` writes
-   `previous = current = pose`, so nothing interpolates from the origin; a `rigid_body` that becomes `STATIC` or a
-   destroyed body on a living entity removes it again (R47; `06_engine_loop.md` 3.2 describes the same rule).
+6. Rows: `mRecords[bodyId.GetIndex()] = {...}`, `mirror = rigid_body`, `lastPulled = pose`, `awake` from activation.
+   `scene::interpolated_transform` is defined and registered by `scene` (`13_scene.md` 2.1) but added only by physics:
+   the `ADDED` observer of a `DYNAMIC`/`KINEMATIC` `rigid_body` or of a `character_controller` enqueues
+   `deferred.add<scene::interpolated_transform>(entity)`, and the first `pull` writes `previous = current = pose`, so
+   nothing interpolates from the origin; a `rigid_body` that becomes `STATIC` or a destroyed body on a living entity
+   removes it again (R47; `06_engine_loop.md` 3.2 describes the same rule). A parked entity (below) keeps the component,
+   which nothing writes while it has no body, so it is drawn where it stood when its `rigid_body` was added, wherever it
+   is moved to (amended 2026-12-22, #116; #349 holds the fix).
 7. If more than `max(64, bodies / 20)` bodies were added since the last call, `PhysicsSystem::OptimizeBroadPhase()`
    (scene load path; cheap otherwise).
 
@@ -450,6 +465,19 @@ rebuilds). Leaves: `BoxShapeSettings(halfExtents, min(convexRadius, minHalfExten
 message; the body is built without that collider. Leaves are cached in `shape_cache` by `fnv1a64(kind, quantised dims,
 asset uuid + version, scale)`; compounds are per entity; `collect_shapes()` drops entries with Jolt refcount 1.
 Unloaded `asset_ref`s keep the body pending (`bodiesWithoutShape++`); `on_asset_reloaded` marks dependants `SHAPE` dirty.
+
+**Waiting and parked entities** (amended 2026-12-22, code sweep F061, F058). An entity without a body is in one of two
+states. It waits in the pending list when the next push may build it: it is new, an asset its colliders name is still
+loading, or a limit refused it; the flush tries it every push. It is parked (a `parked_body` record and no pending
+entry) when its components cannot make a body as they are: a `rigid_body` without a collider, or colliders none of which
+makes a shape (a `mesh_collider` on a DYNAMIC body, a convex or mesh collider without an asset, a shape Jolt refused).
+`build_shape` has logged why, once (a collider without an asset is an authored state and logs nothing), and a push does
+nothing for a parked entity, so one mistake gives one WARN and not one per fixed step. What it failed with brings it
+back to the pending list: a body component added or removed, a collider field or the motion type written with a new
+value (the collider pass of 3.4 compares a stamped chunk's parked rows with their record), or the reload of an asset its
+colliders name. Scale is not among them: it never decides whether a shape can be built. A command for a parked entity is
+accepted and dropped like one for a waiting entity, `stats().bodiesWithoutShape` counts both states, and `validate()`
+checks every parked marker against its record.
 
 Rebuild (`SHAPE` dirty): `BodyInterface::SetShape(bodyId, shape, updateMassProperties = mass == 0, Activate)`.
 `PROPERTIES` dirty: field diff against `mirror` -> `SetFriction`, `SetRestitution`, `SetGravityFactor`, damping via
@@ -465,18 +493,55 @@ body that was no trigger has no motion properties (`mAllowDynamicOrKinematic = f
 when a collider change turns it into a trigger the rebuild destroys it (exits synthesised) and queues it for creation,
 which the flush of the same push performs.
 
+**Collider and material edits on a live body** (amended 2026-12-22, code sweep F058). The collider pass at the start of
+the push (3.4) compares every row of a stamped chunk with what its body was built from: `colliderSignature`, a hash of
+the colliders' fields with the mesh of a convex or mesh collider taken by its asset id, and `surface`, the friction and
+restitution Jolt holds. A row that differs is marked `SHAPE` or `PROPERTIES` and rebuilt in the same push; the other
+bodies of the chunk are not touched. The same pass moves a root body made of colliders alone with its `local_transform`,
+pose and scale, as it moves a `rigid_body` row (`follow_root_transform`). `isTrigger` is part of the signature, so the
+rebuild sets the sensor flag (and replaces an implicit static body that becomes a trigger, as above). A `SHAPE` rebuild
+wakes the body it is made on unless that body is static. A change of `isTrigger` alone on one collider at the origin
+gets the same shape back from the cache, for which `SetShape` does nothing, so `apply_rebuilds` wakes the body itself. A
+`PROPERTIES` rebuild wakes nothing. No rebuild wakes another body: one asleep on a collider that shrank, moved or became
+a trigger stays where it is until something else wakes it (#348 holds the fix). A body that already touches a collider
+when it becomes a trigger in place gets no `TRIGGER_ENTER` for that contact, which later ends with the `EXIT` of the
+solid contact it began as. Every distinct collider size builds a leaf that `shape_cache` keeps until shapes are
+collected after a scene unload.
+
+A rebuild that finds nothing to build destroys the body: the asset of its convex or mesh collider was cleared, or the
+colliders that made its shape were removed and a `mesh_collider` on a DYNAMIC body is all that is left. Its contacts end
+with `EXIT` and the entity is parked, so it does not go on colliding with a shape its colliders no longer describe. Only
+a shape Jolt refused (`shape_build_result::refused`) leaves the body the shape it has, with the WARN, and only when no
+other collider of the entity builds; with one that does, the body takes the shape of the colliders that build, as a new
+body would. The row records the colliders, the scale and the assets they name, so the build is not run again until one
+of them changes or one of those assets reloads. While the shape is refused, the collider's other edits do not reach the
+body either, `isTrigger` included.
+
+The `mesh_collider` rule holds for a motion type changed at run time (amended 2026-12-22, code sweep F412). For a body
+with a `mesh_collider`, a `motionType` that changes to or from DYNAMIC changes the shape too, so the collider pass marks
+`MOTION`, `PROPERTIES` and `SHAPE` together. A body that turns DYNAMIC takes its new shape first and every other body
+its motion type first, so Jolt never holds a dynamic body with a mesh in its shape. When turning DYNAMIC leaves no
+shape, the body is destroyed as it would not have been created: parked when the mesh was its only collider, pending
+while another collider's asset still loads. Changing the type back brings the body back through the parked retry.
+
+`apply_rebuilds` copies into the row's mirror only the `rigid_body` fields it applied (amended 2026-12-22, code sweep
+F058): it runs before the `rigid_body` diff of 3.4, so a whole copy would hide a velocity or motion type written in the
+same frame as a collider or material edit.
+
 ### 3.4 `physics.push_transforms` (PHYSICS_STEP, `MAIN_THREAD`, `before("physics.step")`)
 
 ```
 clear mEvents (R6: the previous step's span dies here); mStats.contactEvents = 0
-flush_pending_creates(); apply dirty rebuilds (3.3)
+push_collider_changes(since)                    // collider, physics_material, local_transform chunks (3.3, F058)
+apply_rebuilds (3.3); flush_pending_creates()   // rebuilds first: a body they replace is created in this push
 for each chunk of view<const rigid_body, const scene::local_transform, maybe<const scene::parent>>
         .changed<rigid_body>(sinceVersion)
   or .changed<scene::local_transform>(sinceVersion):                 // chunk-granular, so compare per row
     row = mRowOfEntity[entity]; skip if none
     if rigid_body differs from row.mirror:
-        velocities differ -> SetLinearVelocity / SetAngularVelocity (the user wrote them)
-        motion / layer / flags / mass / damping differ -> dirty bits, applied now
+        velocities differ, row not STATIC -> SetLinearAndAngularVelocity (the user wrote them)
+        motion / layer / flags / mass / damping differ -> dirty bits, applied now (after the velocities, so one
+            written with a change from STATIC is lost; #349 holds the fix)
         row.mirror = rigid_body
     pose = compose_world_pose(entity)
     if row.motion == KINEMATIC && KINEMATIC_MOVES_WITH_TRANSFORM:
@@ -491,13 +556,16 @@ characters (changed character_controller or local_transform; parented ones every
     skipGroundCarry = true (P20); only the rotation differs -> SetRotation, the carrying stays;
     row.lastScale = pose.scale (no rebuild: the capsule is not scaled, the pull writes the scale into the
     render pose)
+push_hierarchy_rows(): the rows of hierarchyRows (a scene::parent, or KINEMATIC_MOVES_WITH_TRANSFORM), every push;
+    the list is rebuilt only when such a row comes or goes (code sweep F417)
 expire_kinematic_moves(): for each row the last push's MOVE_KINEMATIC moved, still KINEMATIC:
     the linear / angular velocity the move gave it -> 0, each unless a velocity of that kind was set since
     (written into rigid_body and seen by the component pass above, or a set_*_velocity queued after the move in
     that push); a row made dynamic since keeps its velocity; then the list is cleared. The commands below run
     after it, so a velocity or a new move queued for this push wins over the zero
 for each queued body_command in order (P9): AddForce / AddImpulse / AddTorque / SetLinearVelocity / ActivateBody /
-    DeactivateBody / SetPositionAndRotation (+ interpolated reset) / MoveKinematic(pose, fixedDeltaTime) (R49;
+    DeactivateBody / SetPositionAndRotation (+ interpolated reset; a static body, or one that moves with its
+    transform, also gets the pose in local_transform, F414) / MoveKinematic(pose, fixedDeltaTime) (R49;
     records the row for the next push's expiry) / PhysicsSystem::SetGravity (R49) / character desired velocity;
     a command on a row
     that does not exist is kept one step while the entity is pending, else dropped (droppedCommands++);
@@ -624,6 +692,57 @@ without using the budget, still counted in `droppedContactEvents`. The listener 
 valid range at that moment, and after the join, outside Jolt's locks, the owner logs a rate-limited ERROR naming them
 and the number of slot drops (section 6). No drop of either kind goes uncounted.
 
+**The contact budget** (amended 2026-12-22, code sweep F063). `maxContactEventsPerStep` limits what one step keeps and
+reports: each slot's records, the merged records and the events. A step that makes more records keeps the ones that rank
+first (`ranks_before`): a full slot keeps its smallest in a heap, and `contact_collector::merge_into` takes the smallest
+of all slots, so the choice does not depend on the threads or the worker count. ADDED and REMOVED records rank before
+PERSISTED ones, whose order is a hash of the body pair and a salt that changes every step, so a short budget costs
+`STAY` events first, and not always the same pairs'. Events follow the same rule: when the event buffer is full, `STAY`
+events of the step give way to `ENTER` and `EXIT` (`reserve_transitions`), and when none is left the pair keeps its
+state and a later step reports the event. `droppedContactEvents` counts what the budget keeps out, a late `ENTER` or
+`EXIT` once for each step it waits (a trigger pair that a full pair table keeps out once), with a rate-limited WARN.
+
+The pair table has `pairTableCapacity = max(maxBodyPairs, maxContactEventsPerStep)` entries, set in one place, and the
+exits owed to destroyed bodies have room for every entry. Neither setting bounds the pairs Jolt tracks: its body pairs
+share one store with its contact manifolds, so it holds pairs past `maxBodyPairs` without an error. When more pairs
+touch at once than the table has entries, pairs that ended and still wait for their `EXIT` included, further pairs are
+reported once a contact has ended, and a WARN names the setting to raise. At the defaults the table takes 2.5 MiB, the
+exits of destroyed bodies 3.5 MiB and the sweep's key list 0.5 MiB. The walk visits the table in hash order, so
+`collect_events` looks up the pairs of its next 64 runs together, and a run that follows an insert or an erase looks its
+pair up again.
+
+**Repair after a loss.** The counts of sub-shape contacts are exact as long as no ADDED or REMOVED record was dropped.
+After a step that dropped one, `sweep_pairs` asks Jolt about every pair of the table
+(`PhysicsSystem::WereBodiesInContact`): the pairs that ended get their `EXIT`, and the others are marked approximate and
+ask Jolt again whenever one of their contacts is removed. A pair in contact without being in the table (its ADDED record
+was dropped, or its `ENTER` found no room) is found through its PERSISTED records: while `contactsUntracked` is set and
+the table has room, the listener ranks such a record as a transition, and the walk turns it into the pair's `ENTER`. A
+pair new to the table is counted exactly when no earlier step left a pair out of the table, this step dropped no ADDED
+or REMOVED record and the pair has an ADDED record; otherwise Jolt says whether it goes on, and it is skipped only when
+it is over and none of its contacts began in this step. So a contact that starts and ends within one step, which several
+collision steps make possible, reports both events in that step when there is room for the two, and neither when there
+is not. While the table is full, the listener drops and counts the PERSISTED records of the pairs it does not hold. The
+sweep walks the whole table, which costs its capacity, and runs only after a lossy step; nothing in the pass allocates.
+
+What holds whatever the budget is the order: no `STAY` or `EXIT` comes without the pair's `ENTER` before it, and an
+`ENTER` that was reported gets its `EXIT`. What a short budget costs is whole contacts. One that ends before its late
+`ENTER` was reported gets neither event, and so does one whose body is destroyed first. A pair that parts and touches
+again before its late `EXIT` was reported counts as one contact, without that `EXIT` and the second `ENTER`. And a late
+`ENTER` has impulse 0, since only an ADDED record carries the estimate; when another part of the same body makes contact
+in the step that reports it, the event has that part's impulse, point and normal. Further limits: Jolt links a contact
+that only continuous collision detection found to no body pair, so with more than one collision step a fast body's pair
+can get an `EXIT` and a new `ENTER` on a repair step, or later in a contact that was reported or checked during one; a
+new contact's `ENTER` is served before the `EXIT` the sweep owes an older pair, so under a lasting overload exits wait
+until new contacts slow down; and when Jolt's own caches overflow (`maxBodyPairs`, `maxContactConstraints`) Jolt reports
+no contact for the pairs it could not store, and neither does this.
+
+**Records of one sub-shape pair** (amended 2026-12-22, #116). A sub-shape pair can have several records in one step: a
+body with continuous collision detection can have an ordinary and a continuous contact for it, and with more than one
+collision step every contact has one record per collision step. Which events the step holds does not depend on the
+threads, but such records sort as equal in the two sorts of step 1 and keep the order the slot buffers were joined in,
+so the point and normal of a `STAY` come from whichever was recorded first, and with three or more collision steps those
+of an `ENTER` or `TRIGGER_ENTER` can too. #349 holds the fix.
+
 ### 3.7 `physics.pull_transforms` (FIXED_END, PARALLEL, `before("physics.contact_events")`)
 
 Declared access: writes `scene::local_transform`, `scene::interpolated_transform`, `rigid_body`, `character_controller`;
@@ -673,10 +792,12 @@ All `const`, callable from any thread while `!mStepping` (`STEP_IN_PROGRESS` ass
 ### 3.9 Sleeping and activation
 
 `is_sleeping(entity)` reads the row's `awake` atomic and is true for every static row; `wake`/`sleep` queue
-`ACTIVATE`/`DEACTIVATE` commands, which do nothing on a static row;
-`active_body_count()` = `PhysicsSystem::GetNumActiveBodies(EBodyType::RigidBody)` less the static triggers, which Jolt
-keeps active (P21) and the engine counts as static (the world keeps their number). Thresholds come from
-`physics_settings`; `ALLOW_SLEEPING` off per body disables sleep for that body only.
+`ACTIVATE`/`DEACTIVATE` commands, which do nothing on a static row; `active_body_count()` =
+`PhysicsSystem::GetNumActiveBodies(EBodyType::RigidBody)` less the static triggers, which Jolt keeps active (P21) and
+the engine counts as static (the world keeps their number). Thresholds come from `physics_settings`; `ALLOW_SLEEPING`
+off per body disables sleep for that body only. A body asleep on a support that is moved, reshaped, made a trigger, put
+on another layer or removed stays asleep until something else wakes it, since Jolt wakes only the body such a change is
+made on (amended 2026-12-22, #116; #348 holds the fix).
 
 ### 3.10 Debug draw
 
@@ -838,8 +959,11 @@ inline constexpr core::string_id SYSTEM_CONTACT_EVENTS{"physics.contact_events"}
 ```
 
 `register_systems` adds `physics.push_transforms` (PHYSICS_STEP, `MAIN_THREAD`, reads `rigid_body`, colliders,
-`physics_material`, `character_controller`, `scene::local_transform`, `scene::parent`; writes `scene::interpolated_transform`;
-`before = {SYSTEM_STEP}`), `physics.step` (PHYSICS_STEP, `MAIN_THREAD`, no component access), `physics.pull_transforms`
+`physics_material`, `character_controller`, `scene::local_transform`, `scene::parent`; writes
+`scene::interpolated_transform` and `scene::local_transform`, since a queued teleport of a static body or of a kinematic
+one that follows its transform writes the pose back (amended 2026-12-22, code sweep F414);
+`before = {SYSTEM_STEP}`), `physics.step` (PHYSICS_STEP, `MAIN_THREAD`, reads `character_controller`, from which it
+moves each character; amended 2026-12-22, code sweep F414), `physics.pull_transforms`
 (FIXED_END, PARALLEL, access of 3.7, `before = {SYSTEM_CONTACT_EVENTS}`) and `physics.contact_events` (FIXED_END,
 `MAIN_THREAD`, no component access). None is `RUNS_WHILE_PAUSED`: the fixed loop does not run while PAUSED (R13).
 
@@ -896,14 +1020,16 @@ class physics_debug_draw {           // implemented by the engine over renderer 
 | `extensions.physics_layers` malformed | `LAYER_CONFIG_INVALID` / `LAYER_LIMIT_REACHED` / `DUPLICATE_LAYER` / `UNKNOWN_LAYER` from `from_json`; the subsystem fails startup (content error, loud) |
 | `rigid_body.layer >= layers.count()` | body on layer 0, one WARN per entity, `UNKNOWN_LAYER` in `validate()` |
 | `CreateBody` returns null (limit) | `BODY_LIMIT_REACHED` logged ERROR once per step; entity stays pending; `stats.bodiesWithoutShape` |
-| Collider shape fails (`ShapeSettings::Create` error, bad scale) | `SHAPE_CREATE_FAILED` / `INVALID_SHAPE_SCALE` WARN with Jolt's text; body built without that collider (or unscaled) |
-| `mesh_collider` on a DYNAMIC body | `UNSUPPORTED_SHAPE_FOR_MOTION` WARN; collider ignored |
+| Collider shape fails (`ShapeSettings::Create` error, bad scale) | `SHAPE_CREATE_FAILED` / `INVALID_SHAPE_SCALE` WARN with Jolt's text; body built without that collider (or unscaled); on a live body a refused shape keeps the old one when no other collider builds (amended 2026-12-22, 3.3) |
+| `mesh_collider` on a DYNAMIC body | `UNSUPPORTED_SHAPE_FOR_MOTION` WARN; collider ignored, also when a live body becomes DYNAMIC; an entity left without a shape is parked, so the WARN comes once (amended 2026-12-22, code sweep F061, F412; 3.3) |
 | Trigger and non-trigger colliders on one body | `MIXED_TRIGGER_FLAGS` WARN; body is non-trigger |
 | `rigid_body` and `character_controller` on one entity | `CONFLICTING_BODY_COMPONENTS` WARN; character wins |
 | Body API on entity without body | `NO_BODY` (if the entity is pending, the command is kept one step and `NO_BODY` is not returned) |
 | Body API on a body of a kind the command cannot act on (P18) | `WRONG_BODY_KIND` at the call, nothing queued; `character_move` on a body that is no character: `NOT_A_CHARACTER`. For an entity that was pending at the call, or whose kind changed before the push: dropped at the push, `stats.droppedCommands++` |
 | Command queue full | `COMMAND_QUEUE_FULL`, `stats.droppedCommands++`, rate-limited WARN |
-| Contact buffer full | records dropped, `stats.droppedContactEvents++`, rate-limited WARN suggesting `maxContactEventsPerStep` |
+| Contact budget exceeded (amended 2026-12-22, code sweep F063) | the records and events that rank first are kept, `ENTER` and `EXIT` before `STAY`; a late `ENTER` or `EXIT` is reported by a later step and counted in `stats.droppedContactEvents` for each step it waits; after a step that dropped the start or end of a contact the pair table is repaired from Jolt; rate-limited WARN suggesting `maxContactEventsPerStep` (3.6) |
+| More pairs in contact than the pair table holds (amended 2026-12-22, code sweep F063) | further pairs are reported once a contact has ended; WARN naming `maxBodyPairs` (3.6) |
+| A step needs more scratch memory than `tempAllocatorBytes` (amended 2026-12-22, code sweep F418) | the rest comes from the heap; `stats.tempAllocatorOverflows`, WARN with the block size and the most scratch in use (first eight steps, then every 1024th; P15) |
 | A contact record whose participant slot has no buffer (amended 2026-12-22, 3.6) | `CONJURE_ASSERT` in Debug and Development; otherwise the record is dropped without using the budget and counted in `stats.droppedContactEvents`; after the join an ERROR names the first invalid slot, the valid range and the slot drops, on the first 8 collector clears that find slot drops (one per affected step) and then every 1024th. Raising `maxContactEventsPerStep` does not help: the slot count is wrong |
 | `jolt_job_system` used before `init()` (its helper or slot count, or a dispatch; amended 2026-12-22) | `CONJURE_FATAL_ASSERT` in every build; if the assertion handler continues, the counts are 0 and the dispatch returns without running |
 | `PhysicsSystem::Update` returns an error flag | `stats.updateErrors++`, rate-limited WARN with the flag name and the setting to raise; simulation continues |
@@ -929,8 +1055,11 @@ null backend exists or is needed. What matters for tests:
 - 0 workers make every Jolt job run inline inside `QueueJob` (P2); `tests/physics/physics_test_fixture.h` offers
   `for_each_job_mode(callable)` running a body with 0 and 4 workers, mirroring `01_ecs.md` 7.
 - With `deterministic = true` the same `push/step/pull` sequence on the same binary yields bit-identical poses for any
-  worker count (Jolt guarantee, P16) and bit-identical `contact_events()` (sorted). Cross-platform bit equality needs
-  `CONJURE_PHYSICS_CROSS_PLATFORM_DETERMINISTIC=ON` plus `-ffp-contract=off` / `/fp:precise`; CI does not enable it.
+  worker count (Jolt guarantee, P16) and the same `contact_events()` (sorted). With continuous collision detection or
+  more than one collision step, the point and normal of a `STAY`, and with three or more collision steps those of an
+  `ENTER`, can differ between runs (3.6; amended 2026-12-22, #116; #349 holds the fix). Cross-platform bit equality
+  needs `CONJURE_PHYSICS_CROSS_PLATFORM_DETERMINISTIC=ON` plus `-ffp-contract=off` / `/fp:precise`; CI does not enable
+  it.
 - Tests drive `physics_world` directly at `1/60` or through `scheduler::run_phase(PHYSICS_STEP / FIXED_END, frame_info)`;
   the `headless_engine` fixture (`08_testing.md` 4.4) is used only by `tests/integration`.
 - Debug draw works headless (counting sink); `JPH_DEBUG_RENDERER` is defined in Debug and Development only.

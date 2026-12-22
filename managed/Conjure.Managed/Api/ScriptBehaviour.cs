@@ -201,10 +201,24 @@ public abstract class ScriptBehaviour
     {
     }
 
+    /// <summary>
+    /// Runs when this entity's body starts touching a solid body, with the other entity, the contact point, the normal
+    /// and the impulse of the hit. A fixed step with more contacts than the project's max_contact_events_per_step
+    /// reports some of them a step or more late. A late enter has an impulse of 0, or only that of another part of the
+    /// body that touched in the step that reports it, and a contact that ends before its late enter was reported calls
+    /// neither this nor OnCollisionExit.
+    /// </summary>
     protected virtual void OnCollisionEnter(in Collision collision)
     {
     }
 
+    /// <summary>
+    /// Runs when a contact OnCollisionEnter reported ends, with the other entity; the point and normal are zero. It
+    /// also runs when the pair's bodies fall asleep (and OnCollisionEnter again when one wakes), when the other entity
+    /// is destroyed (check Other.IsAlive before using it), and at the end of a contact whose collider was made a
+    /// trigger while it touched. Under a short contact budget it can come late, and a pair that touches again before
+    /// its late exit was reported counts as one contact, with no second OnCollisionEnter.
+    /// </summary>
     protected virtual void OnCollisionExit(in Collision collision)
     {
     }
@@ -219,10 +233,20 @@ public abstract class ScriptBehaviour
     {
     }
 
+    /// <summary>
+    /// Runs when this entity's body and another start to overlap and one of the two is a trigger, with the other
+    /// entity. A contact that touched already when its collider was made a trigger calls no OnTriggerEnter; it ends
+    /// with OnCollisionExit. Under a short contact budget it can come a step or more late.
+    /// </summary>
     protected virtual void OnTriggerEnter(Entity other)
     {
     }
 
+    /// <summary>
+    /// Runs when an overlap OnTriggerEnter reported ends, with the other entity, also when the other entity is
+    /// destroyed (check other.IsAlive before using it). A static trigger keeps a body that falls asleep inside it until
+    /// the body leaves.
+    /// </summary>
     protected virtual void OnTriggerExit(Entity other)
     {
     }
