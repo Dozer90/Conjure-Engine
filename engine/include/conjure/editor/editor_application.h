@@ -288,6 +288,12 @@ namespace conjure::editor {
             [[nodiscard]] static bool records_recent_projects(const editor_options &options) noexcept;
 
             /// <summary>
+            /// True when a session with these options keeps dragged column widths in the user settings (#352): a
+            /// window run by a person, an AI client attached or not; never --headless, --exec or --export.
+            /// </summary>
+            [[nodiscard]] static bool keeps_column_widths(const editor_options &options) noexcept;
+
+            /// <summary>
             /// True when a --project that cannot be opened leaves a session with these options on the start screen
             /// instead of failing initialise(): options.fallBackToStartScreen when it is set, otherwise a windowed
             /// editor run by a person, not --headless, --exec or --export (their callers need exit code 2). Exposed for

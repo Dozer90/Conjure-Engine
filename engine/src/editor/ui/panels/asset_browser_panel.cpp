@@ -275,6 +275,7 @@ namespace conjure::editor::ui {
           .columns = COLUMNS,
           .rows = mRows.size(),
           .selectable = true,
+          .persistScope = "table:assets",
         };
         kit::table_view table(TABLE_KEY, props);
         std::optional<usize> opened = std::nullopt;

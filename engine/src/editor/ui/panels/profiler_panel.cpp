@@ -165,6 +165,7 @@ namespace conjure::editor::ui {
           .labelWidth = std::min(profiler_panel_widest_label(kit), room),
           .firstRule = false,
           .resizable = true,
+          .persistScope = "profiler",
         };
         kit::property_grid grid(GRID_KEY, props);
         {

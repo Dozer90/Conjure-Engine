@@ -38,6 +38,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // views.h (docs/design/04b_editor_widget_kit.md 3.16.5): the pure layout of tree rows, log lines, table columns and the
@@ -2529,6 +2530,51 @@ TEST_SUITE("editor/kit/views") {
         CHECK(items_of(frame, widget_kind::TABLE_HEADER)[0].bounds.width() == doctest::Approx(150.0f));
     }
 
+    TEST_CASE("table_view - a persist scope seeds a column's width from the width store, which hears of it once at "
+              "the release and at a reset (#352)") {
+        kit_test::kit_test_frame frame(TABLE_DISPLAY);
+        std::vector<std::pair<std::string, std::optional<f32>>> told = {};
+        std::vector<std::string> asked = {};
+        frame.kit().set_widths({
+          .find = [&asked](std::string_view key) {
+              asked.emplace_back(key);
+              return key == "table:pins/Entity" ? std::optional<f32>(190.0f) : std::nullopt;
+          },
+          .remember = [&told](std::string_view key, std::optional<f32> width) {
+              CHECK((!width.has_value() || !ImGui::IsMouseDown(ImGuiMouseButton_Left)));  // never during a drag
+              told.emplace_back(key, width);
+          },
+        });
+        table_fixture table;
+        table.props.size = math::vec2(946.0f, 300.0f);
+        table.props.persistScope = "table:pins";
+        const std::function<void()> body = [&] {
+            table.draw();
+        };
+        frames(frame, body, 2);
+        CHECK(items_of(frame, widget_kind::TABLE_HEADER)[0].bounds.width() == doctest::Approx(190.0f));
+        const math::vec2 from = all_grips(frame)[0].bounds.centre();
+        drag_by(frame, from, math::vec2(20.0f, 0.0f), body);
+        REQUIRE(told.size() == 1);
+        CHECK(told[0].first == "table:pins/Entity");
+        CHECK(told[0].second.value_or(0.0f) == doctest::Approx(210.0f));
+        wait(frame, body);
+        const math::vec2 back = all_grips(frame)[0].bounds.centre();
+        click(frame, back, body);
+        click(frame, back, body);
+        frames(frame, body, 2);
+        CHECK(items_of(frame, widget_kind::TABLE_HEADER)[0].bounds.width() == doctest::Approx(150.0f));
+        REQUIRE(told.size() == 2);
+        CHECK(told[1] == std::pair<std::string, std::optional<f32>>("table:pins/Entity", std::nullopt));
+        CHECK(asked == std::vector<std::string>{"table:pins/Entity", "table:pins/Changed by"});
+        // A repeated or empty header names no key: such a column's width lasts for the session only.
+        table.key = "twins";
+        table.columns[3].header = "Entity";
+        table.columns[4].resizable = true;
+        frames(frame, body, 2);
+        CHECK(asked.size() == 2);
+    }
+
     TEST_CASE("table_view - a column after the FILL one drags by its leading edge, which follows the pointer") {
         // #327: the FILL column takes what the others leave, so a column after it keeps its trailing edge; its grip is
         // the boundary that moves (before it), and a drag moves that boundary with the pointer.
@@ -3419,6 +3465,41 @@ TEST_SUITE("editor/kit/views") {
         drag_by(frame, back, math::vec2(-40.0f, 0.0f), body);
         CHECK(std::abs(log_grips(frame)[2].bounds.centre().x - (back.x - 40.0f)) <= 1.0f);
         frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("list_view - a persist scope seeds a log column's width from the width store, which hears of it once "
+              "at the release and at a reset (#352)") {
+        kit_test::kit_test_frame frame;
+        std::vector<std::pair<std::string, std::optional<f32>>> told = {};
+        frame.kit().set_widths({
+          .find = [](std::string_view key) {
+              return key == "log:console/level" ? std::optional<f32>(90.0f) : std::nullopt;
+          },
+          .remember = [&told](std::string_view key, std::optional<f32> width) {
+              CHECK((!width.has_value() || !ImGui::IsMouseDown(ImGuiMouseButton_Left)));  // never during a drag
+              told.emplace_back(key, width);
+          },
+        });
+        list_fixture list = resizable_log(653.0f);
+        list.props.persistScope = "log:console";
+        const std::function<void()> body = [&] {
+            list.draw();
+        };
+        frames(frame, body, 2);
+        REQUIRE(log_grips(frame).size() == 3);
+        CHECK(log_grips(frame)[1].bounds.min.x - log_grips(frame)[0].bounds.max.x == doctest::Approx(90.0f));
+        const math::vec2 from = log_grips(frame)[1].bounds.centre();
+        drag_by(frame, from, math::vec2(20.0f, 0.0f), body);
+        REQUIRE(told.size() == 1);
+        CHECK(told[0].first == "log:console/level");
+        CHECK(told[0].second.value_or(0.0f) == doctest::Approx(110.0f));
+        wait(frame, body);
+        const math::vec2 back = log_grips(frame)[1].bounds.centre();
+        click(frame, back, body);
+        click(frame, back, body);
+        frames(frame, body, 2);
+        REQUIRE(told.size() == 2);
+        CHECK(told[1] == std::pair<std::string, std::optional<f32>>("log:console/level", std::nullopt));
     }
 
     TEST_CASE("list_view - a log list that is not resizable has no grips and no rules between its columns") {

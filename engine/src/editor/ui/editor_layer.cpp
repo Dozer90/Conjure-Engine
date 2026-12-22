@@ -5,12 +5,15 @@
 #include "conjure/editor/kit/icons.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/ui/editor_icon.h"
+#include "conjure/editor/user_settings.h"
 
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/project.h"
 #include "conjure/platform/platform_error.h"
 #include "conjure/platform/window.h"
 
+#include <optional>
+#include <string_view>
 #include <utility>
 
 namespace conjure::editor::ui {
@@ -43,6 +46,9 @@ namespace conjure::editor::ui {
         mContext(&context) {
         mThemes.attach_kit(&mKit);
         mThemes.set_typography(&mKit.type());
+        if (context.keeps_column_widths()) {
+            mKit.set_widths(user_width_store(context));
+        }
     }
 
     editor_layer::~editor_layer() {
@@ -218,5 +224,32 @@ namespace conjure::editor::ui {
 
     std::unique_ptr<engine::layer> create_editor_layer(editor_context &context) {
         return std::make_unique<editor_layer>(context);
+    }
+
+    kit::width_store user_width_store(editor_context &context) {
+        kit::width_store store = {};
+        store.find = [&context](std::string_view key) -> std::optional<f32> {
+            const auto &widths = context.user_settings().columnWidths;
+            const auto found = widths.find(key);
+            return found != widths.end() ? std::optional<f32>(found->second) : std::nullopt;
+        };
+        store.remember = [&context, warned = false](std::string_view key, std::optional<f32> width) mutable {
+            set_column_width(context.user_settings(), key, width);
+            const core::result<editor_user_settings> written = update_user_settings(
+              context.user_config_directory(),
+              [key, width](editor_user_settings &settings) {
+                  set_column_width(settings, key, width);
+              }
+            );
+            if (!written.has_value() && !context.user_config_directory().empty() && !std::exchange(warned, true)) {
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR,
+                  "column widths: '{}' could not be saved ({}); widths last this session, later failures unreported",
+                  key,
+                  written.get_error().to_string()
+                );
+            }
+        };
+        return store;
     }
 }

@@ -216,6 +216,7 @@ namespace conjure::editor {
             std::optional<std::filesystem::path> mTrustPrompt = std::nullopt;   // the project the window asks about
             std::filesystem::path mUserConfigDirectory = {};        // empty when none could be resolved
             editor_user_settings mUserSettings = {};
+            bool mKeepsColumnWidths = false;                        // see keeps_column_widths()
             theme_library mThemes = {};                             // survives rebind(), like the settings
             u64 mNotifiedThemeRevision = 0;                         // the library revision theme.changed last named
             u32 mTicksSinceThemeScan = 0;
@@ -457,6 +458,17 @@ namespace conjure::editor {
             /// Replaces the settings and applies their activeTheme (sync_themes()). Nothing is written.
             /// </summary>
             void set_user_settings(editor_user_settings settings);
+
+            /// <summary>
+            /// Whether the UI keeps dragged column widths in the user settings (#352, user_width_store); false until
+            /// editor_application sets it (editor_application::keeps_column_widths).
+            /// </summary>
+            [[nodiscard]] bool keeps_column_widths() const noexcept {
+                return mKeepsColumnWidths;
+            }
+            void set_keeps_column_widths(bool keeps) noexcept {
+                mKeepsColumnWidths = keeps;
+            }
 
             /*---------------------------------------------------------------*/
             // Themes (docs/design/04_editor.md D18, 3.15)

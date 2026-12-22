@@ -65,6 +65,7 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">mFrameTasks</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="frame-task.html">frame_<wbr>task</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mHost</code></td><td><code class="signature"><a href="editor-host.html">editor_host</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mInbound</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../protocol/protocol-message/protocol-request.html">protocol_<wbr>request</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Keeps<wbr>Column<wbr>Widths</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLastLogSeq</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Last<wbr>Script<wbr>Configuration</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">"Debug"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Module<wbr>Consumer</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-module-consumer/editor-module-consumer.html">editor_<wbr>module_<wbr>consumer</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
@@ -278,6 +279,12 @@ class CONJURE_API editor_context
 
 <p>True when the asset is the file behind the open scene (<code><a href="#function-names-asset-1">names_asset</a>()</code> of <code><a href="#function-scene-path-1">scene_path</a>()</code>): the one test <code>asset.delete</code> applies before it asks for closeOpenScene and the asset browser before it asks the user. False without an open scene and for a scene that has no path yet.</p>
 
+#### `keeps_column_widths` {#function-keeps-column-widths}
+
+<div class="function-declaration" id="function-keeps-column-widths-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> keeps_column_widths() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Whether the UI keeps dragged column widths in the user settings (#352, <code>user_width_store</code>); <code>false</code> until <code><a href="../editor-application/editor-application.html">editor_application</a></code> sets it (<code>editor_application::keeps_column_widths</code>).</p>
+
 #### `last_script_configuration` {#function-last-script-configuration}
 
 <div class="function-declaration" id="function-last-script-configuration-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;last_script_configuration() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -466,6 +473,11 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-set-dotnet-executable-1"><pre><code><span class="k">void</span> set_dotnet_executable(
     std::string executable);</code></pre></div>
+
+#### `set_keeps_column_widths` {#function-set-keeps-column-widths}
+
+<div class="function-declaration" id="function-set-keeps-column-widths-1"><pre><code><span class="k">void</span> set_keeps_column_widths(
+    <span class="k">bool</span> keeps) <span class="k">noexcept</span>;</code></pre></div>
 
 #### `set_last_script_configuration` {#function-set-last-script-configuration}
 

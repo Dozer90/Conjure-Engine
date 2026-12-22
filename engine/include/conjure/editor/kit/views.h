@@ -779,6 +779,8 @@ namespace conjure::editor::kit {
         bool showTime = true;                   // LOG: the time column (false while the lines have no time)
         bool resizable = false;                 // LOG: the gaps after the time, level and category columns drag
                                                 // their widths (list_view)
+        std::string_view persistScope = {};     // resizable: the width store keeps them as "<scope>/time", "/level"
+                                                // and "/category" (#352); empty: the session only
     };
 
     /// <summary>
@@ -1030,6 +1032,8 @@ namespace conjure::editor::kit {
         bool selectable = false;                // rows hover and press (a widget in a cell still takes its own clicks)
         bool dragSource = false;                // a selectable table's row with a payload is dragged out of the view
                                                 // (onto a drop target), carrying GRID_DRAG_PAYLOAD as a tile does
+        std::string_view persistScope = {};     // the width store keeps dragged widths as "<scope>/<header>" (#352;
+                                                // a renamed header loses its width); empty: the session only
     };
 
     /// <summary>

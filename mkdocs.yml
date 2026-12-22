@@ -2128,6 +2128,7 @@ nav:
                   - "kit::kit_context": handbook/editor/editor/kit/kit-context/kit-kit-context.md
                   - "kit::stock_canary_scope": handbook/editor/editor/kit/kit-context/kit-stock-canary-scope.md
                   - "kit::stock_colour": handbook/editor/editor/kit/kit-context/kit-stock-colour.md
+                  - "kit::width_store": handbook/editor/editor/kit/kit-context/kit-width-store.md
               - "layout.h":
                   - handbook/editor/editor/kit/layout.md
                   - "kit::rect": handbook/editor/editor/kit/layout/kit-rect.md

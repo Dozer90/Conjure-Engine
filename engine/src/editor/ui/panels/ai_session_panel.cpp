@@ -151,6 +151,7 @@ namespace conjure::editor::ui {
           .follow = true,
           .showTime = false,
           .resizable = true,
+          .persistScope = "log:ai_session",
         };
         kit::list_view lines(TRANSCRIPT_KEY, props);
         while (lines.step()) {

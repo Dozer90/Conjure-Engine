@@ -55,6 +55,12 @@ namespace conjure::editor::kit {
             }
             return end;
         }
+
+        // A log column's width as the width store keeps it (#352): "<scope>/time", "/level" or "/category".
+        [[nodiscard]] detail::kept_width kept_log(const detail::view_frame &view, std::string_view scope, usize index) {
+            constexpr std::array<std::string_view, LOG_RESIZABLE_COLUMNS> NAMES = {"time", "level", "category"};
+            return {detail::state_id(view, LOG_WIDTH_STATE, index), scope, NAMES[index]};
+        }
     }
 
     /*===========================================================================*/
@@ -118,6 +124,7 @@ namespace conjure::editor::kit {
                 std::array<f32, LOG_RESIZABLE_COLUMNS> widths = {};
                 if (mProps.resizable) {
                     for (usize column = 0; column < widths.size(); ++column) {
+                        detail::seed_width(kept_log(*mFrame, mProps.persistScope, column));
                         widths[column] = detail::read_state(*mFrame, LOG_WIDTH_STATE, column, 0.0f);
                     }
                 }
@@ -328,7 +335,8 @@ namespace conjure::editor::kit {
             if (item.hovered() || item.held()) {
                 ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
             }
-            if (item.hovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            const bool reset = item.hovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+            if (reset) {
                 detail::write_state(*mFrame, LOG_WIDTH_STATE, column, 0.0f);
                 detail::write_state(*mFrame, LOG_DRAG_STATE, column, LOG_DRAG_RESET);
             } else if (item.held()) {
@@ -365,6 +373,9 @@ namespace conjure::editor::kit {
                     );
                 }
             }
+            const bool pressed = item.held() && context.ActiveIdIsJustActivated && context.ActiveId == item.id();
+            const bool dragMoved = detail::read_state(*mFrame, LOG_DRAG_MOVED_STATE, i64{0}) != 0;
+            detail::track_width(kept_log(*mFrame, mProps.persistScope, column), reset, pressed, item.held(), dragMoved);
             // One unbroken 1 px line down the middle of the gap through every line shown, line2 at rest, so it can be
             // found, under the pointer and while dragged (the owner's round 5 look: "Keep the line using the dark
             // accent colour, I don't like the changing hovered or clicked."), as a table's and a property section's

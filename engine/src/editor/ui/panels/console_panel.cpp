@@ -95,6 +95,7 @@ namespace conjure::editor::ui {
           .follow = mAutoScroll,
           .showTime = true,
           .resizable = true,
+          .persistScope = "log:console",
         };
         kit::list_view lines(LINES_KEY, props);
         while (lines.step()) {

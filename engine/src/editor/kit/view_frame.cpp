@@ -524,6 +524,10 @@ namespace conjure::editor::kit::detail {
         frame.window->StateStorage.SetFloat(state_key(frame, name, index), value);
     }
 
+    u32 state_id(const view_frame &frame, std::string_view name, usize index) {
+        return state_key(frame, name, index);
+    }
+
     u32 read_id_state(const view_frame &frame, std::string_view name) {
         if (frame.window == nullptr) {
             return 0;

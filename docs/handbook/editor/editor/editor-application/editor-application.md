@@ -128,6 +128,13 @@ class CONJURE_API editor_application final : public editor_host
 
 <p>True once <code><a href="#function-request-quit-1">request_quit</a>()</code> was called on the editor; it stays <code>true</code> for the application&#x27;s lifetime. A quit the engine asked for by itself is read from <code><a href="#function-engine-1">engine</a>()</code>.<code><a href="#function-is-quit-requested-1">is_quit_requested</a>()</code> and is not included.</p>
 
+#### `keeps_column_widths` {#function-keeps-column-widths}
+
+<div class="function-declaration" id="function-keeps-column-widths-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <span class="k">bool</span> keeps_column_widths(
+    <span class="k">const</span> <a href="../editor-options/editor-options.html">editor_options</a> &amp;options) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when a session with these options keeps dragged column widths in the user settings (#352): a window run by a person, an AI client attached or not; never --headless, --exec or --export.</p>
+
 #### `make_engine_desc` {#function-make-engine-desc}
 
 <div class="function-declaration" id="function-make-engine-desc-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../../engine/core/result/result.html">core::result</a>&lt;<a href="../../../engine/engine/application-desc/application-desc.html">engine::application_desc</a>&gt; make_engine_desc(

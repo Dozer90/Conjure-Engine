@@ -18,6 +18,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <optional>
 
 // The kit's containers (docs/design/04b_editor_widget_kit.md 3.16.5): the viewport bars, the toolbar and status strips,
 // and the panel shell with the dock chrome of 3.16.8 (path 1).
@@ -1749,6 +1750,8 @@ namespace conjure::editor::kit {
         constexpr const char *LABEL_WIDTH_KEY = "#label_width";
         constexpr const char *DRAG_OWNER = "#drag_owner";
         constexpr const char *DRAG_START = "#drag_start";
+        // Whether the drag moved the width (#352).
+        constexpr const char *DRAG_MOVED = "#drag_moved";
 
         // The pieces a section's divider line ran in, in the frame noted, under the section's id: how many, and each
         // one's top and bottom as offsets from the header's bottom (so a scroll, or a section above that opens or
@@ -2302,6 +2305,7 @@ namespace conjure::editor::kit {
             mLeastLabel = scaled_px(MIN_DRAG_LABEL, tokens);
             mMostLabel = std::max(tokens.px(metric::LABEL_WIDTH), label_room_px(mWidth, MIN_DRAG_VALUES, tokens));
             mLabelWidth = std::clamp(mLabelWidth, mLeastLabel, mMostLabel);
+            mPersistScope = props.persistScope;
         }
         // The sections and blocks stack exactly: the kit's own gaps, none of ImGui's.
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
@@ -2405,9 +2409,10 @@ namespace conjure::editor::kit {
         mBottom = mHeader.max.y;
         mId = widget_id(key);
         mLabelWidth = grid.mLabelWidth;
+        const std::string_view widthName = props.widthKey.empty() ? key : props.widthKey;
         if (grid.mResizable) {
             // The width key's id in the grid's scope, which the grid pushed (the section's own id when it has none).
-            resolve_width(props.widthKey.empty() ? mId : widget_id(props.widthKey));
+            resolve_width(props.widthKey.empty() ? mId : widget_id(props.widthKey), widthName);
         }
         property_reveal *reveal = grid.mReveal;
         mRevealHere = reveal != nullptr && reveal->wants_section(key);
@@ -2566,27 +2571,37 @@ namespace conjure::editor::kit {
             );
             mDividerX = std::floor((slots.label.max.x + slots.values.min.x) * 0.5f);
             mPieceTop = mHeader.max.y;
-            divider_strip();
+            divider_strip(widthName);
         }
         mPreviousHost = mKit->host();
         mKit->set_host(this);
     }
 
-    void property_section::resolve_width(u32 widthScope) {
+    void property_section::resolve_width(u32 widthScope, std::string_view widthName) {
         const token_set &tokens = mKit->tokens();
         const f32 scale = std::max(tokens.scale, MIN_KIT_SCALE);
         mWidthKey = ImHashStr(LABEL_WIDTH_KEY, 0, widthScope);
         ImGuiStorage &state = *ImGui::GetStateStorage();
         const ImGuiContext &context = *ImGui::GetCurrentContext();
+        // A kept width (pixels at 100 %, as the state holds it) seeds the window's state the first time it is needed.
+        const detail::kept_width kept{mWidthKey, mGrid->mPersistScope, widthName, ':'};
+        detail::seed_width(kept);
+        const u32 owner = std::bit_cast<u32>(state.GetInt(ImHashStr(DRAG_OWNER, 0, mWidthKey)));
+        const u32 movedKey = ImHashStr(DRAG_MOVED, 0, mWidthKey);
         // Apply the drag before laying out even the first row, including movement on the release frame. A click's
         // wobble under the drag threshold moves nothing; past it the line catches up with the pointer. Sections that
         // share the width key all apply the same start and movement.
-        if (context.ActiveId != 0 &&
-            context.ActiveId == std::bit_cast<u32>(state.GetInt(ImHashStr(DRAG_OWNER, 0, mWidthKey))) &&
-            detail::drag_past_threshold()) {
+        if (context.ActiveId != 0 && context.ActiveId == owner && detail::drag_past_threshold()) {
             const f32 start = state.GetFloat(ImHashStr(DRAG_START, 0, mWidthKey));
             const f32 delta = context.IO.MousePos.x - context.IO.MouseClickedPos[ImGuiMouseButton_Left].x;
             state.SetFloat(mWidthKey, std::clamp(start + delta, mGrid->mLeastLabel, mGrid->mMostLabel) / scale);
+            state.SetBool(movedKey, true);
+        } else if (owner != 0 && context.ActiveId != owner) {
+            // The drag ended: the width store hears of a moved width once, never during the drag.
+            state.SetInt(ImHashStr(DRAG_OWNER, 0, mWidthKey), 0);
+            if (state.GetBool(movedKey)) {
+                detail::keep_width(kept, state.GetFloat(mWidthKey));
+            }
         }
         // A width of 0 is the grid's; temporarily narrowing the panel keeps the user's choice for when it grows again.
         const f32 chosen = state.GetFloat(mWidthKey);
@@ -2595,7 +2610,7 @@ namespace conjure::editor::kit {
         }
     }
 
-    void property_section::divider_strip() {
+    void property_section::divider_strip(std::string_view widthName) {
         const token_set &tokens = mKit->tokens();
         const property_row_slots slots = row_slots(
           rect{math::vec2(mBodyLeft, mHeader.max.y), math::vec2(mBodyRight, mHeader.max.y)},
@@ -2663,7 +2678,9 @@ namespace conjure::editor::kit {
             if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                 state.SetFloat(mWidthKey, 0.0f);
                 state.SetInt(owner, 0);
+                detail::keep_width({mWidthKey, mGrid->mPersistScope, widthName, ':'}, std::nullopt);
             } else {
+                state.SetBool(ImHashStr(DRAG_MOVED, 0, mWidthKey), false);
                 state.SetFloat(ImHashStr(DRAG_START, 0, mWidthKey), mLabelWidth);
                 state.SetInt(owner, std::bit_cast<int>(grip.id()));
             }

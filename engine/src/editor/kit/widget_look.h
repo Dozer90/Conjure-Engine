@@ -343,6 +343,23 @@ namespace conjure::editor::kit::detail {
     [[nodiscard]] bool drag_past_threshold();
 
     /// <summary>
+    /// A dragged width the kit's width store keeps (#352) as "<scope><separator><name>": the current window's state at
+    /// 'width' (pixels at 100 %); without a store, a scope or a name, none is kept. seed_width puts the store's width
+    /// in the state the first time the window needs it. track_width, after a grip's frame: the store hears of the
+    /// width once at the release ending a drag that 'moved', never during it, and forgets it at a 'reset'. keep_width
+    /// tells the store. Defined in widget.cpp.
+    /// </summary>
+    struct kept_width {
+        u32 width = 0;
+        std::string_view scope = {};
+        std::string_view name = {};
+        char separator = '/';
+    };
+    void seed_width(const kept_width &kept);
+    void track_width(const kept_width &kept, bool reset, bool pressed, bool held, bool moved);
+    void keep_width(const kept_width &kept, std::optional<f32> width);
+
+    /// <summary>
     /// For a divider's strip submitted before the rows it lies over, which takes the left button only: unless it is
     /// held, gives ImGui's hovered id back after its own hover test, so the row under it is hovered there too and
     /// keeps its tooltip and its right-click menu. A left press still goes to the strip, the first item under the

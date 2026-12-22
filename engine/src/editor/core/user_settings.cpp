@@ -9,9 +9,11 @@
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
 
+#include <cmath>
 #include <cstddef>
 #include <filesystem>
 #include <format>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -59,6 +61,14 @@ namespace conjure::editor {
         /// </summary>
         [[nodiscard]] std::filesystem::path path_from_utf8(std::string_view text) {
             return std::filesystem::path(std::u8string(text.begin(), text.end()));
+        }
+
+        /// <summary>
+        /// Whether set_column_width keeps this key and width.
+        /// </summary>
+        [[nodiscard]] bool usable_column_width(std::string_view key, f64 width) noexcept {
+            return !key.empty() && key.size() <= MAX_COLUMN_WIDTH_KEY && std::isfinite(width) && width > 0.0 &&
+              width <= static_cast<f64>(MAX_COLUMN_WIDTH);
         }
 
         [[nodiscard]] core::error invalid_settings(std::string message) {
@@ -140,6 +150,12 @@ namespace conjure::editor {
                 }
                 settings.codeLigatures = ligatures.as_bool(true);
             }
+            // Dragged widths (#352): a bad member or entry is dropped on its own, never making the file unusable.
+            for (const core::json::member entry : root["columnWidths"].members()) {
+                if (entry.item.is_number() && usable_column_width(entry.key, entry.item.as_f64())) {
+                    settings.columnWidths.emplace(std::string(entry.key), entry.item.as_f32());
+                }
+            }
             if (!root.contains("recentProjects")) {
                 return settings;
             }
@@ -191,6 +207,16 @@ namespace conjure::editor {
             document.set("uiScale", settings.uiScale);
             document.set("codeLigatures", settings.codeLigatures);
             document.set("recentProjects", projects);
+            // An empty member stays only where a file had one, so a key a reset forgot leaves the file.
+            core::json::document widths = core::json::document::object();
+            for (const auto &[key, width] : settings.columnWidths) {
+                if (usable_column_width(key, static_cast<f64>(width))) {
+                    widths.set(key, width);
+                }
+            }
+            if (!settings.columnWidths.empty() || document.root().contains("columnWidths")) {
+                document.set("columnWidths", widths);
+            }
         }
 
         /// <summary>
@@ -326,6 +352,15 @@ namespace conjure::editor {
       std::string_view name
     ) {
         return put_recent_project(settings, root, name, root_comparison::FOLDER);
+    }
+
+    void set_column_width(editor_user_settings &settings, std::string_view key, std::optional<f32> width) {
+        if (const auto found = settings.columnWidths.find(key); found != settings.columnWidths.end()) {
+            settings.columnWidths.erase(found);
+        }
+        if (width.has_value() && usable_column_width(key, static_cast<f64>(*width))) {
+            settings.columnWidths.emplace(std::string(key), *width);
+        }
     }
 
     core::result<editor_user_settings> parse_user_settings(std::string_view text) {

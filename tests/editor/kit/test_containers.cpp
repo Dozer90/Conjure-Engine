@@ -33,6 +33,7 @@
 #include <filesystem>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -4987,6 +4988,48 @@ TEST_SUITE("editor/kit/containers") {
                     CHECK(left >= lineRight);
                 }
             }
+        }
+    }
+
+    TEST_CASE("property_section - a persist scope seeds the width from the width store, which hears of it once at the "
+              "release and at a reset, at 100 % (#352)") {
+        for (const f32 scale : DIVIDER_SCALES) {
+            CAPTURE(scale);
+            kit_test::kit_test_frame frame(math::vec2(INSPECTOR * scale, 400.0f));
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            std::vector<std::pair<std::string, std::optional<f32>>> told = {};
+            frame.kit().set_widths({
+              .find = [](std::string_view key) {
+                  return key == "inspector:Transform" ? std::optional<f32>(100.0f) : std::nullopt;
+              },
+              .remember = [&told](std::string_view key, std::optional<f32> width) {
+                  CHECK((!width.has_value() || !ImGui::IsMouseDown(ImGuiMouseButton_Left)));  // never during a drag
+                  told.emplace_back(key, width);
+              },
+            });
+            property_row_slots slots = {};
+            const std::function<void()> body = [&] {
+                property_grid grid("grid", {.width = INSPECTOR * scale, .resizable = true, .persistScope = "inspector"}
+                );
+                property_section section(grid, "transform", {.title = "Transform", .widthKey = "Transform"});
+                slots = property_row(section, "position", {.label = "Position"}).slots();
+            };
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            CHECK(slots.label.width() == doctest::Approx(100.0f * scale));
+            const math::vec2 from((slots.label.max.x + slots.values.min.x) * 0.5f, slots.label.centre().y);
+            const math::vec2 to = from + math::vec2(30.0f, 0.0f);
+            drag_by(frame, from, to - from, body);
+            CHECK(slots.label.width() == doctest::Approx(100.0f * scale + 30.0f));
+            REQUIRE(told.size() == 1);
+            CHECK(told[0].first == "inspector:Transform");
+            CHECK(told[0].second.value_or(0.0f) == doctest::Approx(100.0f + 30.0f / scale));
+            // A double click puts the grid's width back and the store forgets the key; its clicks tell nothing more.
+            click(frame, to, body);
+            click(frame, to, body);
+            CHECK(slots.label.width() == doctest::Approx(78.0f * scale));
+            REQUIRE(told.size() == 2);
+            CHECK(told[1] == std::pair<std::string, std::optional<f32>>("inspector:Transform", std::nullopt));
         }
     }
 

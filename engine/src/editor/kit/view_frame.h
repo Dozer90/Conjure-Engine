@@ -205,6 +205,7 @@ namespace conjure::editor::kit::detail {
     void write_state(view_frame &frame, std::string_view name, i64 value);
     [[nodiscard]] f32 read_state(const view_frame &frame, std::string_view name, usize index, f32 fallback);
     void write_state(view_frame &frame, std::string_view name, usize index, f32 value);
+    [[nodiscard]] u32 state_id(const view_frame &frame, std::string_view name, usize index);
 
     /// <summary>
     /// An ImGui id the view keeps across frames under 'name' (0 when none was kept).

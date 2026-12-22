@@ -1198,6 +1198,14 @@ TEST_SUITE("editor/editor_application") {
         CHECK_FALSE(editor_application::records_recent_projects(options));
     }
 
+    TEST_CASE("editor_application::keeps_column_widths - only a window that runs neither --exec nor --export keeps "
+              "dragged widths (#352)") {
+        CHECK(editor_application::keeps_column_widths({}));
+        CHECK_FALSE(editor_application::keeps_column_widths({.headless = true}));
+        CHECK_FALSE(editor_application::keeps_column_widths({.execFile = "commands.json"}));
+        CHECK_FALSE(editor_application::keeps_column_widths({.exportDirectory = "exported"}));
+    }
+
     TEST_CASE("editor_application::falls_back_to_start_screen - only a windowed editor run by a person falls back") {
         editor_options windowed = {};
         windowed.projectPath = "game";

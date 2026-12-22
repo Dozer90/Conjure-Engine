@@ -6,6 +6,8 @@
 
 #include <filesystem>
 #include <functional>
+#include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -15,7 +17,8 @@
 // never in a project. The file is UTF-8 JSON:
 //
 //   {"schema_version": 1, "activeTheme": "Midnight", "uiScale": 100, "codeLigatures": true,
-//    "recentProjects": [{"root": "C:/Users/Jo/Games/Grid Sweeper", "name": "Grid Sweeper"}]}
+//    "recentProjects": [{"root": "C:/Users/Jo/Games/Grid Sweeper", "name": "Grid Sweeper"}],
+//    "columnWidths": {"inspector:Transform": 120, "table:assets/Type": 210}}
 //
 // Several editors may run at once and share the file, so every change is a read-modify-write of the file at the
 // moment it is made (update_user_settings), never a write-back of what one editor loaded at startup. Writes are
@@ -62,6 +65,12 @@ namespace conjure::editor {
     inline constexpr u32 MAX_UI_SCALE = 300;
 
     /// <summary>
+    /// The widest dragged column width kept, in pixels at 100 %, and the longest key, in bytes (#352).
+    /// </summary>
+    inline constexpr f32 MAX_COLUMN_WIDTH = 4096.0f;
+    inline constexpr usize MAX_COLUMN_WIDTH_KEY = 256;
+
+    /// <summary>
     /// A project the editor opened.
     /// </summary>
     struct recent_project {
@@ -79,6 +88,8 @@ namespace conjure::editor {
         std::vector<recent_project> recentProjects = {};            // most recent first, at most MAX_RECENT_PROJECTS
         u32 uiScale = DEFAULT_UI_SCALE;                             // percent, MIN_UI_SCALE to MAX_UI_SCALE
         bool codeLigatures = true;                                  // the code font's ligatures (04b 3.16.2)
+        std::map<std::string, f32, std::less<>> columnWidths = {};  // dragged widths in pixels at 100 % by the key of
+                                                                    // a panel's section or column (kit::width_store)
 
         [[nodiscard]] bool operator==(const editor_user_settings &) const = default;
     };
@@ -135,13 +146,21 @@ namespace conjure::editor {
     );
 
     /// <summary>
+    /// Keeps a dragged column width for 'key' (pixels at 100 %), or forgets the key for nullopt (a double click put
+    /// the column back). A key that is empty or longer than MAX_COLUMN_WIDTH_KEY, or a width that is not finite, not
+    /// above 0 or above MAX_COLUMN_WIDTH, forgets it too.
+    /// </summary>
+    CONJURE_API void set_column_width(editor_user_settings &settings, std::string_view key, std::optional<f32> width);
+
+    /// <summary>
     /// Reads settings from the text of a settings file. Members may be missing (their defaults apply) and unknown
     /// members are ignored; the recent list is put in canonical form (normalised roots, entries spelled like a more
     /// recent one dropped, cut to MAX_RECENT_PROJECTS) without touching the disk. PARSE_FAILURE when the text is not
     /// JSON; INVALID_ARGUMENT naming the member when the root is not an object, schema_version is not
     /// USER_SETTINGS_SCHEMA_VERSION, activeTheme is not a non-empty string, uiScale is not an integer from
     /// MIN_UI_SCALE to MAX_UI_SCALE, codeLigatures is not a boolean, recentProjects is not an array, or an entry is not
-    /// an object with a string root naming an absolute folder and a string name.
+    /// an object with a string root naming an absolute folder and a string name. A columnWidths member that is not an
+    /// object, and each entry of it set_column_width would not keep, is dropped on its own without a message.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<editor_user_settings> parse_user_settings(std::string_view text);
 

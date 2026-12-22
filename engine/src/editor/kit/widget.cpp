@@ -12,7 +12,9 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <optional>
 #include <string>
+#include <string_view>
 
 // The widget authoring API (docs/design/04b_editor_widget_kit.md 3.16.1, 3.16.4).
 
@@ -460,6 +462,41 @@ namespace conjure::editor::kit {
         const f32 threshold = io.MouseDragThreshold * DRAG_THRESHOLD_FACTOR;
         const f32 across = std::abs(io.MousePos.x - io.MouseClickedPos[ImGuiMouseButton_Left].x);
         return io.MouseDragMaxDistanceAbs[ImGuiMouseButton_Left].x >= threshold || across >= threshold;
+    }
+
+    void detail::seed_width(const kept_width &kept) {
+        const width_store &store = require_kit().widths();
+        ImGuiStorage &state = *ImGui::GetStateStorage();
+        const ImGuiID seeded = ImHashStr("#width_seeded", 0, kept.width);
+        if (!store.find || kept.scope.empty() || kept.name.empty() || state.GetBool(seeded)) {
+            return;
+        }
+        state.SetBool(seeded, true);
+        if (const std::optional<f32> width = store.find(std::format("{}{}{}", kept.scope, kept.separator, kept.name))) {
+            state.SetFloat(kept.width, *width);
+        }
+    }
+
+    void detail::track_width(const kept_width &kept, bool reset, bool pressed, bool held, bool moved) {
+        ImGuiStorage &state = *ImGui::GetStateStorage();
+        const ImGuiID holding = ImHashStr("#width_held", 0, kept.width);
+        if (reset) {
+            keep_width(kept, std::nullopt);
+        } else if (pressed) {
+            state.SetBool(holding, true);
+        } else if (!held && state.GetBool(holding)) {
+            state.SetBool(holding, false);
+            if (moved) {
+                keep_width(kept, state.GetFloat(kept.width));
+            }
+        }
+    }
+
+    void detail::keep_width(const kept_width &kept, std::optional<f32> width) {
+        const width_store &store = require_kit().widths();
+        if (store.remember && !kept.scope.empty() && !kept.name.empty()) {
+            store.remember(std::format("{}{}{}", kept.scope, kept.separator, kept.name), width);
+        }
     }
 
     void detail::share_hover(const widget_scope &scope) {

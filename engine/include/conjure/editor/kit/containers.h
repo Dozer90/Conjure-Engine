@@ -1194,6 +1194,8 @@ namespace conjure::editor::kit {
                                             // resizes that section's rows, a double click puts it back on the grid's
                                             // width. The window keeps the choice per width key for the session
                                             // (property_section_props::widthKey; 48 px minimum, 3.16.12)
+        std::string_view persistScope = {}; // resizable: the width store keeps each choice as "<scope>:<width key>"
+                                            // (#352); empty: the session only. Must outlive the grid
     };
 
     /// <summary>
@@ -1262,6 +1264,7 @@ namespace conjure::editor::kit {
             bool mPinColumn = true;
             bool mMet = false;              // the reveal's target was met this frame
             bool mRuleNext = true;          // the next section draws its line above (property_grid_props::firstRule)
+            std::string_view mPersistScope = {};
 
             friend class property_section;
             friend class property_group;
@@ -1532,8 +1535,8 @@ namespace conjure::editor::kit {
         private:
             [[nodiscard]] f32 indent() const noexcept;
             [[nodiscard]] rect take_line(f32 height);
-            void resolve_width(u32 widthScope);
-            void divider_strip();
+            void resolve_width(u32 widthScope, std::string_view widthName);
+            void divider_strip(std::string_view widthName);
             void note_row() noexcept;
             void cover(const rect &area) noexcept;
             void end_piece(f32 bottom) noexcept;

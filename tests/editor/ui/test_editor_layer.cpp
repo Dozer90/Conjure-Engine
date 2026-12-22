@@ -21,6 +21,7 @@
 #include "conjure/editor/ui/editor_workspace.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/start_screen.h"
+#include "conjure/editor/user_settings.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/exit_code.h"
@@ -150,6 +151,30 @@ TEST_SUITE("editor/ui/editor_layer") {
         CHECK(editor.context().ui_host() == nullptr);
         // Without an ImGui context there was no layout to save.
         CHECK_FALSE(std::filesystem::exists(layout_path(editor)));
+    }
+
+    TEST_CASE("editor_layer - the kit keeps dragged widths in the user settings file only when the context keeps "
+              "them (#352)") {
+        editor_test::headless_editor editor = {};
+        CHECK_FALSE(static_cast<bool>(editor_layer(editor.context()).kit().widths().remember));
+        editor.context().set_keeps_column_widths(true);
+        const editor_layer layer(editor.context());
+        const kit::width_store &store = layer.kit().widths();
+        REQUIRE(static_cast<bool>(store.remember));
+        store.remember("inspector:Transform", 130.0f);
+        CHECK(store.find("inspector:Transform") == std::optional<f32>(130.0f));
+        // The file is the user's, not the project's: the next start reads it whatever project it opens.
+        const std::filesystem::path &config = editor.context().user_config_directory();
+        CHECK(load_user_settings(config).settings.columnWidths.at("inspector:Transform") == 130.0f);
+        store.remember("inspector:Transform", std::nullopt);
+        CHECK(load_user_settings(config).settings.columnWidths.empty());
+        // A folder where the file belongs: no write can succeed, and the session hears of it once.
+        std::filesystem::remove(config / USER_SETTINGS_FILE_NAME);
+        std::filesystem::create_directories(config / USER_SETTINGS_FILE_NAME / "full");
+        editor.log().clear();
+        store.remember("inspector:Transform", 150.0f);
+        store.remember("table:assets/Type", 160.0f);
+        CHECK(editor.log().messages(core::log_level::WARN).size() == 1);
     }
 
     TEST_CASE("editor_layer - attaching gives the window the editor icon") {

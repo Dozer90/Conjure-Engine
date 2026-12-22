@@ -31,6 +31,12 @@ kind: header
 
 <p>The layer factory <code>editor_application::initialise</code> takes.</p>
 
+#### `ui::user_width_store` {#function-ui-user-width-store}
+
+<div class="function-declaration" id="function-ui-user-width-store-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../kit/kit-context/kit-width-store.html">kit::width_store</a> user_width_store(<a href="../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>The kit&#x27;s width store over the context&#x27;s user settings (#352), which the layer attaches when the context <code>keeps_column_widths()</code>: each change goes to <code>editor_settings.json</code> at once, that key alone, with one <code>WARN</code> the first time the file cannot be written. The context must outlive the store.</p>
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->

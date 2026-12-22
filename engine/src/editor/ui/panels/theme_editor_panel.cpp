@@ -452,6 +452,7 @@ namespace conjure::editor::ui {
               .pinColumn = false,
               .labelWidth = std::min(label_slot(kit), room),
               .resizable = true,
+              .persistScope = "themes",
             };
             kit::property_grid grid(GRID_KEY, props);
             draw_values(context, grid);

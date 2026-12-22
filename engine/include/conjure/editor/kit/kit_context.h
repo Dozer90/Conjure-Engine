@@ -10,6 +10,7 @@
 #include "conjure/core/api.h"
 #include "conjure/core/types.h"
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -149,6 +150,15 @@ namespace conjure::editor::kit {
     // The context
 
     /// <summary>
+    /// Where grids and tables given a persist scope keep dragged widths (#352), in pixels at 100 %: 'find' is asked
+    /// once per key and window; 'remember' hears once at a drag's release, and nullopt at a double click's reset.
+    /// </summary>
+    struct width_store {
+        std::function<std::optional<f32>(std::string_view key)> find = {};
+        std::function<void(std::string_view key, std::optional<f32> width)> remember = {};
+    };
+
+    /// <summary>
     /// What one end_frame() found.
     /// </summary>
     struct canary_report {
@@ -177,6 +187,7 @@ namespace conjure::editor::kit {
             std::vector<std::unique_ptr<ImDrawListSplitter>> mSplitters{};      // draw layers, one per depth
             usize mSplitterDepth = 0;
             layout_host *mHost = nullptr;                           // the container placing measured widgets
+            width_store mWidths = {};
             item_state_flags mPreviewLook = item_state_flags::NONE; // what a state_preview_scope shows
             u64 mFrame = 0;
             stock_style mStockStyle = DEFAULT_STOCK_STYLE;
@@ -363,6 +374,16 @@ namespace conjure::editor::kit {
             /// </summary>
             void set_host(layout_host *host) noexcept {
                 mHost = host;
+            }
+
+            /// <summary>
+            /// Where dragged widths are kept beyond the session (width_store); empty: nowhere.
+            /// </summary>
+            [[nodiscard]] const width_store &widths() const noexcept {
+                return mWidths;
+            }
+            void set_widths(const width_store &store) {
+                mWidths = store;
             }
 
             /// <summary>

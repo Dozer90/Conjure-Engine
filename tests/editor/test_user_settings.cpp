@@ -14,6 +14,8 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <map>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -366,6 +368,38 @@ TEST_SUITE("editor/user_settings") {
         CONJURE_REQUIRE_OK(parsed);
         CHECK(parsed.value() == settings);
         CHECK(parsed.value().recentProjects[0].name == "Spiel von J\xC3\xBCrgen");
+    }
+
+    TEST_CASE("parse_user_settings - columnWidths keeps its good entries and drops each bad one on its own (#352)") {
+        testing::log_capture logs = {};
+        const std::string text = std::format(
+          R"({{"activeTheme": "Dusk", "columnWidths": {{"inspector:Transform": 120.5, "table:assets/Type": 4096,
+          "text": "wide", "zero": 0, "negative": -3, "huge": 4097, "": 50, "{}": 60}}}})",
+          std::string(MAX_COLUMN_WIDTH_KEY + 1, 'k')
+        );
+        const core::result<editor_user_settings> parsed = parse_user_settings(text);
+        CONJURE_REQUIRE_OK(parsed);
+        CHECK(parsed.value().columnWidths ==
+              std::map<std::string, f32, std::less<>>{{"inspector:Transform", 120.5f}, {"table:assets/Type", 4096.0f}});
+        // A member that is no object is dropped alone; the other settings stay usable.
+        const auto notObject = parse_user_settings(R"({"activeTheme": "Dusk", "columnWidths": [1]})");
+        CONJURE_REQUIRE_OK(notObject);
+        CHECK(notObject.value().columnWidths.empty());
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("update_user_settings - two editors keep each other's widths, the last writer wins on a key (#352)") {
+        const testing::temp_directory directory = {};
+        const auto write = [&directory](std::string_view key, std::optional<f32> width) {
+            CONJURE_REQUIRE_OK(update_user_settings(directory.path(), [key, width](editor_user_settings &settings) {
+                set_column_width(settings, key, width);
+            }));
+        };
+        write("inspector:Transform", 100.0f);  // the first editor
+        write("table:assets/Type", 200.0f);    // the second, which never loaded the first's width
+        write("inspector:Transform", 140.0f);  // the second again: the last writer wins
+        CHECK(load_user_settings(directory.path()).settings.columnWidths ==
+              std::map<std::string, f32, std::less<>>{{"inspector:Transform", 140.0f}, {"table:assets/Type", 200.0f}});
     }
 
     TEST_CASE("load_user_settings - a missing folder or file gives the defaults without a message") {

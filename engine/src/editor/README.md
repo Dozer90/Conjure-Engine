@@ -283,7 +283,8 @@ library never names the user's store by itself: `editor/src/main.cpp` does, so t
 
 Per-user preferences (04_editor.md D12, 3.15) live in `<user config>/editor_settings.json`, never in a project:
 `core/user_settings.cpp` (`conjure/editor/user_settings.h`) parses, serialises and saves `editor_user_settings`
-(`activeTheme`, `recentProjects`, `uiScale` 50 to 300 %, `codeLigatures`). Loading never fails (defaults plus one
+(`activeTheme`, `recentProjects`, `uiScale` 50 to 300 %, `codeLigatures`, `columnWidths` the dragged widths).
+Loading never fails (defaults plus one
 WARN for a file it cannot use); every change is `update_user_settings`, an atomic read-modify-write that keeps unknown
 members, copies an unusable file to `editor_settings.json.bak` first and never writes over an unreadable one, because
 several editors share the file. `editor_application::boot_engine` resolves the folder (`user_config_directory_for`:

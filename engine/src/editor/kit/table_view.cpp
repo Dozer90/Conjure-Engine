@@ -64,6 +64,15 @@ namespace conjure::editor::kit {
             return ImHashData(&value, sizeof(value), state_key(view, name));
         }
 
+        // A column's width as the width store keeps it (#352): by its header, unless the header is empty or repeated,
+        // so two columns never share a key.
+        [[nodiscard]] detail::kept_width kept_column(u32 view, const table_view_props &props, usize index) {
+            const table_column &column = props.columns[index];
+            const bool keyed = column.resizable && !column.header.empty() &&
+              std::ranges::count(props.columns, column.header, &table_column::header) == 1;
+            return {state_key(view, WIDTH_STATE, index), props.persistScope, keyed ? column.header : ""};
+        }
+
         /// <summary>
         /// chevron.down turned a half turn about its square's centre: an ascending order's chevron.
         /// </summary>
@@ -223,6 +232,7 @@ namespace conjure::editor::kit {
         }
         std::array<f32, MAX_ROW_SLOTS> widths = {};
         for (usize index = 0; index < mProps.columns.size(); ++index) {
+            detail::seed_width(kept_column(mId, mProps, index));
             widths[index] = state.GetFloat(state_key(mId, WIDTH_STATE, index), 0.0f);
         }
 
@@ -466,13 +476,14 @@ namespace conjure::editor::kit {
             const bool justPressed = context.ActiveIdIsJustActivated && context.ActiveId != 0 &&
               (context.ActiveId == item.id() || context.ActiveId == rows.id);
             const f32 scale = std::max(tokens.scale, MIN_KIT_SCALE);
-            if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            const ImGuiID movedKey = state_key(mId, DRAG_MOVED_STATE);
+            const bool reset = hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+            if (reset) {
                 state.SetFloat(state_key(mId, WIDTH_STATE, index), 0.0f);
                 state.SetFloat(state_key(mId, DRAG_STATE, index), DRAG_RESET);
             } else if (held) {
                 // The bounds are taken as the drag starts, from the columns the press saw.
                 const f32 widest = (box.extent + room) / scale;
-                const ImGuiID movedKey = state_key(mId, DRAG_MOVED_STATE);
                 if (justPressed) {
                     state.SetFloat(state_key(mId, DRAG_STATE, index), box.extent / scale);
                     state.SetFloat(state_key(mId, DRAG_MOST_STATE, index), widest);
@@ -498,6 +509,8 @@ namespace conjure::editor::kit {
                     state.SetFloat(state_key(mId, WIDTH_STATE, index), std::clamp(resized, TABLE_MIN_COLUMN, most));
                 }
             }
+            const bool pressed = held && justPressed;
+            detail::track_width(kept_column(mId, mProps, index), reset, pressed, held, state.GetBool(movedKey));
             // One unbroken 1 px line down the middle of the gap from the header's top through every row shown, the
             // selected ones included (the owner's look, round 4: "It must be one single line as it moves everything
             // together"), in line2 at rest, so it can be found (his ruling on form 17c), under the pointer and while

@@ -182,6 +182,13 @@ namespace conjure::editor::ui {
     };
 
     /// <summary>
+    /// The kit's width store over the context's user settings (#352), which the layer attaches when the context
+    /// keeps_column_widths(): each change goes to editor_settings.json at once, that key alone, with one WARN the first
+    /// time the file cannot be written. The context must outlive the store.
+    /// </summary>
+    [[nodiscard]] CONJURE_API kit::width_store user_width_store(editor_context &context);
+
+    /// <summary>
     /// The layer factory editor_application::initialise takes.
     /// </summary>
     [[nodiscard]] CONJURE_API std::unique_ptr<engine::layer> create_editor_layer(editor_context &context);

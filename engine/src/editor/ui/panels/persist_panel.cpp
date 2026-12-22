@@ -616,7 +616,10 @@ namespace conjure::editor::ui {
         std::optional<persist_entry> unpinned = std::nullopt;
         std::optional<persist_entry> chosen = std::nullopt;
         const std::span<const persist_entry> entries = play.persisted().entries();
-        kit::table_view table(TABLE_KEY, {.columns = PIN_COLUMNS, .rows = entries.size(), .selectable = true});
+        kit::table_view table(
+          TABLE_KEY,
+          {.columns = PIN_COLUMNS, .rows = entries.size(), .selectable = true, .persistScope = "table:persist"}
+        );
         while (table.step()) {
             for (usize index = table.first(); index < table.last(); ++index) {
                 const persist_entry &entry = entries[index];
@@ -769,7 +772,10 @@ namespace conjure::editor::ui {
         // The skipped pins: the entity, what was pinned, and why (the reason's code, then its message, whole in a
         // tooltip where the cell cuts it).
         const scene::scene *scene = context.has_scene() ? &context.scene() : nullptr;
-        kit::table_view table(SKIPPED_KEY, {.columns = SKIPPED_COLUMNS, .rows = report.skipped.size()});
+        kit::table_view table(
+          SKIPPED_KEY,
+          {.columns = SKIPPED_COLUMNS, .rows = report.skipped.size(), .persistScope = "table:persist_skipped"}
+        );
         while (table.step()) {
             for (usize index = table.first(); index < table.last(); ++index) {
                 const persist_skip &skip = report.skipped[index];

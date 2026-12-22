@@ -651,7 +651,10 @@ namespace conjure::editor::ui {
             const f32 room = kit::property_label_room(std::max(0.0f, kit::available_width()), kit.tokens());
             const f32 labelWidth = std::min(widest_label(file.root(), kit), room);
             // The divider between labels and values drags (#327), from the widest label on.
-            kit::property_grid grid(GRID_KEY, {.pinColumn = false, .labelWidth = labelWidth, .resizable = true});
+            kit::property_grid grid(
+              GRID_KEY,
+              {.pinColumn = false, .labelWidth = labelWidth, .resizable = true, .persistScope = "project_settings"}
+            );
             draw_project_section(context, grid, file);
             for (const auto [key, item] : file.root().members()) {
                 if (item.is_object() || item.is_array()) {

@@ -73,6 +73,7 @@ class CONJURE_API kit_context final
 <tr><td>private</td><td><code class="signature">m<wbr>Typography<wbr>Metrics</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../kit-context.html">typography_<wbr>metrics</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mUiScale</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">1.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Warned<wbr>Windows</code></td><td><code class="signature">std::vector&lt;<a href="../../../../engine/core/types.html#symbol-u32">u32</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mWidths</code></td><td><code class="signature"><a href="kit-width-store.html">width_store</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -211,6 +212,11 @@ class CONJURE_API kit_context final
 
 <p>Sets the style the <code>STOCK_WIDGET</code> colours take and, when a theme was applied and an ImGui context is current, rewrites its global style as <code><a href="#function-apply-theme-1">apply_theme</a>()</code> does (at the theme&#x27;s own scale), so only the colours change.</p>
 
+#### `set_widths` {#function-set-widths}
+
+<div class="function-declaration" id="function-set-widths-1"><pre><code><span class="k">void</span> set_widths(
+    <span class="k">const</span> <a href="kit-width-store.html">width_store</a> &amp;store);</code></pre></div>
+
 #### `splitter_depth` {#function-splitter-depth}
 
 <div class="function-declaration" id="function-splitter-depth-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-usize">usize</a> splitter_depth() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -250,6 +256,12 @@ class CONJURE_API kit_context final
 <div class="function-declaration" id="function-ui-scale-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-f32">f32</a> ui_scale() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The UI scale the last <code><a href="#function-apply-theme-1">apply_theme</a>()</code> resolved the tokens at (1 before it).</p>
+
+#### `widths` {#function-widths}
+
+<div class="function-declaration" id="function-widths-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="kit-width-store.html">width_store</a> &amp;widths() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Where dragged widths are kept beyond the session (<code><a href="kit-width-store.html">width_store</a></code>); empty: nowhere.</p>
 
 ### Private
 

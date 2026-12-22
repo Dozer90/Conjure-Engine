@@ -524,6 +524,10 @@ namespace conjure::editor {
         return run_by_a_person(options);
     }
 
+    bool editor_application::keeps_column_widths(const editor_options &options) noexcept {
+        return run_by_a_person(options);
+    }
+
     bool editor_application::falls_back_to_start_screen(const editor_options &options) noexcept {
         if (options.fallBackToStartScreen.has_value()) {
             return *options.fallBackToStartScreen;
@@ -765,6 +769,7 @@ namespace conjure::editor {
         user_settings_load loaded = load_user_settings(directory);
         mContext->set_user_config_directory(std::move(directory));
         mContext->set_user_settings(std::move(loaded.settings));
+        mContext->set_keeps_column_widths(keeps_column_widths(mOptions));
     }
 
     void editor_application::remember_open_project() {

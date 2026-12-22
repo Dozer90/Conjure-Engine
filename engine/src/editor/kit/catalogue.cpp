@@ -492,13 +492,14 @@ namespace conjure::editor::kit {
             {"history_entry", HISTORY_ENTRY_PROPS, "A history entry (the history look)."},
         }};
 
-        constexpr std::array<prop_desc, 6> LIST_VIEW_PROPS = {{
+        constexpr std::array<prop_desc, 7> LIST_VIEW_PROPS = {{
             {"rows", INTEGER, "0", {}, BOUND, "How many rows it lists; only the visible ones are drawn."},
             {"look", ENUM, "log", LIST_LOOKS, FIXED, "Log lines or history entries."},
             {"size", VECTOR, "(0, 0)", {}, FIXED, "Its size; 0 takes what is left of the region."},
             {"follow", BOOL, "false", {}, BOUND, "Auto-scroll: at its bottom, it stays there as rows are added."},
             {"showTime", BOOL, "true", {}, FIXED, "The log look's time column."},
             {"resizable", BOOL, "false", {}, FIXED, "Log look: drag a column's ruled edge; double-click resets."},
+            {"persistScope", STRING, "", {}, FIXED, "Keeps dragged widths per user under this scope; empty: none."},
         }};
 
         constexpr std::array<event_desc, 1> LIST_VIEW_EVENTS = {{
@@ -517,13 +518,14 @@ namespace conjure::editor::kit {
             {"table_column", TABLE_COLUMN_PROPS, "One column: a header and a width; rows are table_row widgets."},
         }};
 
-        constexpr std::array<prop_desc, 6> TABLE_VIEW_PROPS = {{
+        constexpr std::array<prop_desc, 7> TABLE_VIEW_PROPS = {{
             {"columns", LIST, "[]", {}, BOUND, "The columns (table_column)."},
             {"rows", INTEGER, "0", {}, BOUND, "How many rows it lists; only the visible ones are drawn."},
             {"sort", RECORD, "{}", {}, TWO_WAY, "The column it is sorted by and the direction."},
             {"size", VECTOR, "(0, 0)", {}, FIXED, "Its size; 0 takes what is left of the region."},
             {"selectable", BOOL, "false", {}, FIXED, "Rows hover and press."},
             {"dragSource", BOOL, "false", {}, FIXED, "A selectable row with a payload is dragged out of the view."},
+            {"persistScope", STRING, "", {}, FIXED, "Keeps dragged widths per user under this scope; empty: none."},
         }};
 
         constexpr std::array<event_desc, 2> TABLE_VIEW_EVENTS = {{
@@ -588,7 +590,7 @@ namespace conjure::editor::kit {
             {"status_segment", STATUS_SEGMENT_PROPS, "One segment, leading or trailing."},
         }};
 
-        constexpr std::array<prop_desc, 6> PROPERTY_GRID_PROPS = {{
+        constexpr std::array<prop_desc, 7> PROPERTY_GRID_PROPS = {{
             {"reveal", RECORD, "none", {}, FIXED_NULLABLE, "A request to scroll to a row and highlight it."},
             {"width", NUMBER, "0", {}, FIXED, "The grid's width; 0 takes the width left."},
             {"pinColumn", BOOL, "true", {}, BOUND,
@@ -596,6 +598,7 @@ namespace conjure::editor::kit {
             {"labelWidth", NUMBER, "0", {}, FIXED, "The label slot at 100 %; 0: 78 px, the inspector's."},
             {"firstRule", BOOL, "true", {}, FIXED, "The first section's rule above its header; false under a rule."},
             {"resizable", BOOL, "false", {}, FIXED, "A rule per section in its label gap: drag, double-click resets."},
+            {"persistScope", STRING, "", {}, FIXED, "Keeps dragged widths per user under this scope; empty: none."},
         }};
 
         constexpr std::array<prop_desc, 10> PROPERTY_SECTION_PROPS = {{

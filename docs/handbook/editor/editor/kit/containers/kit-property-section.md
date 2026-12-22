@@ -169,7 +169,8 @@ class CONJURE_API property_section final : public layout_host
 
 #### `divider_strip` {#function-divider-strip}
 
-<div class="function-declaration" id="function-divider-strip-1"><pre><code><span class="k">void</span> divider_strip();</code></pre></div>
+<div class="function-declaration" id="function-divider-strip-1"><pre><code><span class="k">void</span> divider_strip(
+    std::string_view widthName);</code></pre></div>
 
 #### `end_piece` {#function-end-piece}
 
@@ -191,7 +192,8 @@ class CONJURE_API property_section final : public layout_host
 #### `resolve_width` {#function-resolve-width}
 
 <div class="function-declaration" id="function-resolve-width-1"><pre><code><span class="k">void</span> resolve_width(
-    <a href="../../../../engine/core/types.html#symbol-u32">u32</a> widthScope);</code></pre></div>
+    <a href="../../../../engine/core/types.html#symbol-u32">u32</a> widthScope,
+    std::string_view widthName);</code></pre></div>
 
 #### `take_line` {#function-take-line}
 
