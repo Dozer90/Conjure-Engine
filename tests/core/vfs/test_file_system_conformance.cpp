@@ -397,15 +397,21 @@ TEST_SUITE("core/file_system_conformance") {
         populate_tree(fileSystem);
 
         std::vector<std::string> contents = {};
+        bool wroteDuringEnumeration = true;
         const result<void> outcome = fileSystem.enumerate(
           "tree",
           enumerate_flags::RECURSIVE | enumerate_flags::FILES,
-          [&fileSystem, &contents](std::string_view path, const file_stat &) {
+          [&fileSystem, &contents, &wroteDuringEnumeration](std::string_view path, const file_stat &) {
               contents.push_back(fileSystem.read_text_file(path).value());
-              REQUIRE(fileSystem.write_file("tree/sub/written-during-enumeration.txt", to_bytes("w")));
+              const result<void> written =
+                fileSystem.write_file("tree/sub/written-during-enumeration.txt", to_bytes("w"));
+              if (!written.has_value()) {
+                  wroteDuringEnumeration = false;
+              }
           }
         );
         REQUIRE(outcome);
+        REQUIRE(wroteDuringEnumeration);
         CHECK(contents == std::vector<std::string>{"a", "bb", "ccc"});
         CHECK(fileSystem.exists("tree/sub/written-during-enumeration.txt"));
     }
