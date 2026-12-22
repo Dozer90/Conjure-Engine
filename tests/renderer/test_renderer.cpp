@@ -888,6 +888,54 @@ TEST_SUITE("renderer/renderer") {
         exact.value().reset();
     }
 
+    TEST_CASE("regression - F051 every submesh of a large mesh draws once per instance in each mesh pass") {
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer();
+        render_target_desc desc = {};
+        desc.size = math::uvec2(32, 32);
+        const core::result<render_target_id> target = fixture->create_render_target(desc);
+        CONJURE_REQUIRE_OK(target);
+        render_scene scene = {};
+        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 6.0f), math::vec3(0.0f), target.value()));
+
+        // Measure the mesh pass count with a single triangle. Other passes contribute fixed draws and triangles.
+        mesh_geometry geometry = {};
+        geometry.positions = {math::vec3(0.0f), math::vec3(1.0f, 0.0f, 0.0f), math::vec3(0.0f, 1.0f, 0.0f)};
+        geometry.indices = {0, 1, 2};
+        const core::result<mesh_asset> triangle = mesh_asset::from_geometry(geometry);
+        CONJURE_REQUIRE_OK(triangle);
+        const gpu_mesh_id single = fixture->upload_mesh(test_asset_id(1), triangle.value());
+        const math::aabb bounds = triangle.value().bounds();
+        scene.meshes.push_back(instance_at(single, gpu_material_id(), math::vec3(0.0f), bounds));
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        const u32 passes = fixture->stats().instancesDrawn;
+        const u32 draws = fixture->stats().drawCalls;
+        const u32 triangles = fixture->stats().trianglesDrawn;
+        CHECK(passes > 0);
+
+        constexpr std::array<u32, 4> PART_COUNTS = {8, 16, 17, 300};
+        for (const u32 parts : PART_COUNTS) {
+            CAPTURE(parts);
+            // Only the last range has two triangles. Reusing an earlier range would change the total.
+            geometry.indices.clear();
+            for (u32 index = 0; index < parts + 1; ++index) {
+                geometry.indices.insert(geometry.indices.end(), {0, 1, 2});
+            }
+            geometry.submeshIndexCounts.assign(parts, 3);
+            geometry.submeshIndexCounts.back() = 6;
+            const core::result<mesh_asset> packed = mesh_asset::from_geometry(geometry);
+            CONJURE_REQUIRE_OK(packed);
+            const gpu_mesh_id mesh = fixture->upload_mesh(test_asset_id(parts), packed.value());
+            scene.meshes.clear();
+            scene.meshes.push_back(instance_at(mesh, gpu_material_id(), math::vec3(-1.0f, 0.0f, 0.0f), bounds));
+            scene.meshes.push_back(instance_at(mesh, gpu_material_id(), math::vec3(1.0f, 0.0f, 0.0f), bounds));
+            CONJURE_REQUIRE_OK(fixture->render(scene));
+            CHECK(fixture->stats().instancesDrawn == 2 * parts * passes);
+            CHECK(fixture->stats().drawCalls == draws + (parts - 1) * passes);
+            CHECK(fixture->stats().trianglesDrawn == triangles + (2 * parts + 1) * passes);
+        }
+    }
+
     TEST_CASE(
       "regression - sweep-2026-11-12 F378 a stale mesh id and a live id that reuses its slot are drawn as "
       "separate batches"

@@ -273,7 +273,38 @@ TEST_SUITE("renderer/draw_list_builder") {
         CHECK(builder.items()[0].instanceIndex == 9);
     }
 
-    TEST_CASE("draw_list_builder - indices beyond the 22-bit key fields and submeshes beyond 16 assert") {
+    TEST_CASE("regression - F051 large submesh indices batch in full order without disturbing blended ties") {
+        draw_list_builder builder = {};
+        for (const draw_variant variant : {draw_variant::OPAQUE_SURFACE, draw_variant::MASKED}) {
+            CAPTURE(static_cast<u32>(variant));
+            builder.clear();
+            builder.add(item(draw_variant::BLENDED, 4, 1, 31, 2), 20.0f, 100.0f);
+            for (const u32 part : {65535u, 16u, 0u, 31u, 15u}) {
+                builder.add(item(variant, 3, 2, part, 0), 60.0f, 100.0f);
+                builder.add(item(variant, 3, 2, part, 1), 10.0f, 100.0f);
+            }
+            builder.add(item(draw_variant::BLENDED, 4, 1, 0, 2), 20.0f, 100.0f);
+            builder.build();
+
+            const std::span<const draw_batch> batches = builder.batches();
+            const std::span<const draw_item> sorted = builder.items();
+            REQUIRE(batches.size() == 7);
+            REQUIRE(sorted.size() == 12);
+            usize index = 0;
+            for (const u32 part : {0u, 15u, 16u, 31u, 65535u}) {
+                CAPTURE(part);
+                CHECK(batches[index].submesh == part);
+                CHECK(batches[index].instanceCount == 2);
+                CHECK(sorted[2 * index].instanceIndex == 1);
+                CHECK(sorted[2 * index + 1].instanceIndex == 0);
+                ++index;
+            }
+            CHECK(batches[5].submesh == 31);
+            CHECK(batches[6].submesh == 0);
+        }
+    }
+
+    TEST_CASE("draw_list_builder - indices beyond the key fields or the mesh part limit assert") {
         draw_list_builder builder = {};
         CONJURE_CHECK_ASSERTS(
           builder.add(item(draw_variant::OPAQUE_SURFACE, MAX_DRAW_KEY_INDEX + 1, 0, 0, 0), 1.0f, 100.0f)

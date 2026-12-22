@@ -1,4 +1,5 @@
 #include "conjure/renderer/mesh_asset.h"
+#include "conjure/renderer/limits.h"
 #include "conjure/renderer/renderer_error.h"
 #include "renderer/assets/blob_io.h"
 #include "renderer/import/tangent_generator.h"
@@ -19,7 +20,6 @@ namespace {
     constexpr std::array<char, 4> MESH_MAGIC = {'C', 'J', 'M', 'S'};
     constexpr usize MAX_MESH_VERTICES = usize{1} << 28;
     constexpr usize MAX_MESH_INDICES = usize{1} << 30;
-    constexpr usize MAX_MESH_SUBMESHES = usize{1} << 16;
 
     [[nodiscard]] core::error invalid_geometry(std::string_view detail) {
         return core::make_error(core::error_code::INVALID_ARGUMENT, "mesh_asset::from_geometry: {}", detail);

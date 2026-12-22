@@ -47,6 +47,7 @@ u64 draw_list_builder::blend_key(u8 layer, f32 viewDepth, f32 farPlane, u32 enti
 
 void draw_list_builder::clear() noexcept {
     mItems.clear();
+    mWideSubmeshes = false;
     mSorted.clear();
     mBatches.clear();
 }
@@ -56,11 +57,14 @@ void draw_list_builder::add(const draw_item &item, f32 viewDepth, f32 farPlane, 
       item.materialIndex <= MAX_DRAW_KEY_INDEX && item.meshIndex <= MAX_DRAW_KEY_INDEX,
       "draw_list_builder: material / mesh index beyond the 22-bit key fields"
     );
-    CONJURE_ASSERT(item.submesh < MAX_DRAW_KEY_SUBMESH, "draw_list_builder: submesh index beyond the 4-bit key field");
+    CONJURE_ASSERT(item.submesh < MAX_DRAW_KEY_SUBMESH, "draw_list_builder: submesh index beyond the mesh limit");
     draw_item record = item;
     if (item.variant == draw_variant::BLENDED) {
         record.sortKey = blend_key(item.layer, viewDepth, farPlane, entityId);
     } else {
+        if (item.submesh >= 16) {
+            mWideSubmeshes = true;
+        }
         const f32 bucket = farPlane > 0.0f ? math::saturate(viewDepth / farPlane) * 255.0f : 0.0f;
         record.sortKey = opaque_key(item.variant, item.materialIndex, item.meshIndex, item.submesh, bucket);
     }
@@ -83,10 +87,24 @@ void draw_list_builder::build() {
         mOrder[index] = static_cast<u32>(index);
     }
     core::radix_sort_u64(mKeys, mOrder, mScratchKeys, mScratchValues);
+    if (mWideSubmeshes) {
+        // The first sort put each part's low four bits and depth in order. Replace those twelve
+        // bits with the high twelve of the part index. A stable sort keeps the low bits and depth
+        // ordered within each group. Blended keys are already complete and keep their input ties.
+        constexpr u64 LOW_BITS = (u64{1} << 12) - 1;
+        for (usize index = 0; index < count; ++index) {
+            const draw_item &item = mItems[mOrder[index]];
+            if (item.variant != draw_variant::BLENDED) {
+                mKeys[index] = (item.sortKey & ~LOW_BITS) | static_cast<u64>(item.submesh >> 4);
+            }
+        }
+        core::radix_sort_u64(mKeys, mOrder, mScratchKeys, mScratchValues);
+    }
 
     mSorted.reserve(count);
     for (usize index = 0; index < count; ++index) {
         mSorted.push_back(mItems[mOrder[index]]);
+        mSorted.back().sortKey = mKeys[index];
     }
 
     for (usize index = 0; index < count; ++index) {

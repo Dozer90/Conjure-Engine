@@ -19,6 +19,11 @@ namespace conjure::renderer {
     inline constexpr u32 INVALID_INDEX = 0xFFFFFFFFu;
 
     /// <summary>
+    /// Maximum number of parts accepted in a mesh and ordered by the draw list builder.
+    /// </summary>
+    inline constexpr u32 MAX_MESH_SUBMESHES = 1u << 16;
+
+    /// <summary>
     /// Number of texture slots of a material: base colour, metallic-roughness, normal, occlusion, emissive.
     /// </summary>
     inline constexpr u32 MATERIAL_TEXTURE_SLOTS = 5;

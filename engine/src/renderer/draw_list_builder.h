@@ -10,14 +10,12 @@
 #include <span>
 #include <vector>
 
-// Draw lists (docs/design/02_renderer.md 2.8). One draw item per (instance, submesh); opaque and
-// masked items sort ascending by [variant:8][material:22][mesh:22][submesh:4][depth:8] and runs with
-// equal (variant, material, mesh, submesh) collapse into one instanced draw; blended items sort by
-// [variant:8][layer:8][inverse depth:24][entity:24] and are never instanced. The stable sort keeps
-// the parts of a blended mesh in mesh order. The 22-bit material and mesh fields leave room for the submesh
-// (documented deviation, engine/src/renderer/README.md); add() asserts the ranges so an overflow can
-// never silently merge different meshes into one batch. The builder is pure CPU: the renderer feeds
-// it resolved ids and reads back batches.
+// Draw lists (docs/design/02_renderer.md 2.8). One item per (instance, submesh). Opaque and masked
+// runs of the same material, mesh, part and sidedness collapse into instanced draws. The first sort
+// packs [variant:8][material:22][mesh:22][submesh:4][depth:8]. If a part needs more than four bits,
+// a second stable sort uses the low twelve key bits for the upper twelve bits of its index.
+// Blended items sort by [variant:8][layer:8][inverse depth:24][entity:24] and are never instanced.
+// Both sorts preserve the input order of a blended mesh's parts at equal depth.
 
 namespace conjure::renderer {
 
@@ -25,7 +23,7 @@ namespace conjure::renderer {
     /// Largest material and mesh index the opaque key holds (22 bits each) and the submesh bound.
     /// </summary>
     inline constexpr u32 MAX_DRAW_KEY_INDEX = (1u << 22) - 1;
-    inline constexpr u32 MAX_DRAW_KEY_SUBMESH = 16;
+    inline constexpr u32 MAX_DRAW_KEY_SUBMESH = MAX_MESH_SUBMESHES;
 
     /// <summary>
     /// The material key of the default material an empty material slot draws (#261). MAX_DRAW_KEY_INDEX is the
@@ -78,6 +76,7 @@ namespace conjure::renderer {
             std::vector<u32> mScratchValues = {};
             std::vector<draw_item> mSorted = {};
             std::vector<draw_batch> mBatches = {};
+            bool mWideSubmeshes = false;
 
         public:
             draw_list_builder();
@@ -95,7 +94,7 @@ namespace conjure::renderer {
             /// <summary>
             /// Adds one item. Blended ties use the entity id, or input order for anonymous items. Asserts
             /// when materialIndex or meshIndex exceed MAX_DRAW_KEY_INDEX or submesh reaches
-            /// MAX_DRAW_KEY_SUBMESH (the fields would alias in the key).
+            /// MAX_DRAW_KEY_SUBMESH. Large opaque and masked parts get an additional stable sort.
             /// </summary>
             void add(const draw_item &item, f32 viewDepth, f32 farPlane, u32 entityId = 0);
 
@@ -117,7 +116,8 @@ namespace conjure::renderer {
             }
 
             /// <summary>
-            /// The opaque / masked key: variant, material, mesh, submesh, depth bucket.
+            /// The first opaque / masked key uses variant, material, mesh, the low four bits
+            /// of the submesh index and the depth bucket.
             /// </summary>
             [[nodiscard]] static u64 opaque_key(
               draw_variant variant,
