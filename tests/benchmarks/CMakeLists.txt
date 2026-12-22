@@ -47,6 +47,7 @@ set(CONJURE_BENCHMARK_SOURCES
     bench_assets.cpp
     bench_core.cpp
     bench_ecs.cpp
+    bench_headless_engine.cpp
     bench_scene.cpp
     bench_support.cpp
     bench_support.h
@@ -62,10 +63,12 @@ set(CONJURE_BENCHMARK_SCENARIOS
     scene.snapshot_capture_restore_10k
     scene.load_10k
     assets.first_scan_100
+    engine.headless_engine_construct
 )
 set(CONJURE_BENCHMARK_DEPS
     conjure::bench_harness
     conjure::engine
+    conjure::test_support_engine
     conjure::assets
     conjure::ecs
     conjure::scene
@@ -151,7 +154,7 @@ if(CONJURE_WITH_PHYSICS AND TARGET conjure::physics AND CONJURE_WITH_RENDERER AN
     set(CONJURE_BENCH_HAS_STRESS_SAMPLE TRUE)
     set(CONJURE_BENCH_STRESS_SAMPLE_DIR "${PROJECT_SOURCE_DIR}/samples/stress_test")
     list(APPEND CONJURE_BENCHMARK_SCENARIOS engine.full_frame_10k_stress_sample)
-    list(APPEND CONJURE_BENCHMARK_DEPS conjure::editor_core conjure::test_support_engine)
+    list(APPEND CONJURE_BENCHMARK_DEPS conjure::editor_core)
     list(REMOVE_DUPLICATES CONJURE_BENCHMARK_DEPS)
 endif()
 

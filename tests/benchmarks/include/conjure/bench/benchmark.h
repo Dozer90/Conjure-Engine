@@ -5,14 +5,15 @@
 
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <vector>
 
-// The in-house benchmark harness (docs/design/08_testing.md D10, 2.4, 3.6, 4.7): fixed warm-up plus
-// fixed measured iterations, min / p50 / p95 / p99 of the wall-clock samples and the exact allocation
+// The in-house benchmark harness (docs/design/08_testing.md D10, 2.4, 3.6, 4.7): fixed or bounded
+// iteration counts, min / p50 / p95 / p99 of the wall-clock samples and the exact allocation
 // count of the worst iteration. A scenario is a free function registered with CONJURE_BENCHMARK; it
 // builds its fixture untimed, then hands the body it wants timed to bench_context::measure.
 //
@@ -55,6 +56,7 @@ namespace conjure::bench {
         f64 p95Milliseconds = 0.0;
         f64 p99Milliseconds = 0.0;
         u64 maxAllocationsPerIteration = UNLIMITED_ALLOCATIONS;
+        f64 minMilliseconds = 0.0;   // upper limit on the fastest measured sample
 
         [[nodiscard]] bool operator==(const bench_threshold &) const = default;
     };
@@ -136,6 +138,7 @@ namespace conjure::bench {
         std::string reason = {};                    // why the scenario skipped or failed; empty otherwise
         bool scenarioFailed = false;                // never measured or called fail(): exit 1 even without --enforce
         std::vector<bench_phase_result> phases = {};
+        std::optional<u32> warmupOverride = std::nullopt;   // absent when the command-line count applies
     };
 
     /// <summary>
@@ -164,6 +167,8 @@ namespace conjure::bench {
             using body_fn = void (*)(void *body);
 
             bench_options mOptions = {};
+            f64 mMinMilliseconds = 0.0;
+            std::optional<u32> mWarmupOverride = std::nullopt;
             u32 mJobThreadCount = 0;
             u64 mItemsPerIteration = 0;
             u64 mMaxAllocationsPerIteration = 0;
@@ -178,7 +183,7 @@ namespace conjure::bench {
             bool mTiming = false;
 
         public:
-            explicit bench_context(const bench_options &options);
+            explicit bench_context(const bench_options &options, const bench_threshold *threshold = nullptr);
 
             /// <summary>
             /// Stops the job system when one was started.
@@ -204,6 +209,38 @@ namespace conjure::bench {
                   },
                   target
                 );
+            }
+
+            /// <summary>
+            /// Runs one untimed warm-up, then at least minimumIterations measured calls. Stops when any
+            /// sample meets the selected min_ms ceiling or maximumIterations is reached. With no ceiling
+            /// the full count runs. Teardown runs untimed after each call, including the warm-up.
+            /// </summary>
+            template <typename Body, typename Teardown>
+            void measure_fastest(u32 minimumIterations, u32 maximumIterations, Body &&body, Teardown &&teardown) {
+                struct callbacks {
+                    Body &run;
+                    Teardown &finish;
+                };
+                callbacks calls = {body, teardown};
+                measure_impl(
+                  [](void *target) {
+                      static_cast<callbacks *>(target)->run();
+                  },
+                  &calls,
+                  [](void *target) {
+                      static_cast<callbacks *>(target)->finish();
+                  },
+                  minimumIterations,
+                  maximumIterations
+                );
+            }
+
+            /// <summary>
+            /// A scenario's explicit warm-up count, if it overrides the command-line count.
+            /// </summary>
+            [[nodiscard]] std::optional<u32> warmup_override() const noexcept {
+                return mWarmupOverride;
             }
 
             /// <summary>
@@ -243,6 +280,18 @@ namespace conjure::bench {
             /// </summary>
             [[nodiscard]] u32 entity_count() const noexcept {
                 return mOptions.entityCount;
+            }
+
+            /// <summary>
+            /// Selects the fixture's automatic worker count before jobs() starts. Explicit counts, including
+            /// zero for inline execution, and a job system that already started keep their thread counts.
+            /// </summary>
+            void set_default_job_thread_count(u32 count) noexcept {
+                if (mJobs != nullptr || mOptions.jobThreadCount != AUTO_JOB_THREAD_COUNT ||
+                  count == AUTO_JOB_THREAD_COUNT) {
+                    return;
+                }
+                mJobThreadCount = count;
             }
 
             /// <summary>
@@ -320,7 +369,13 @@ namespace conjure::bench {
             }
 
         private:
-            void measure_impl(body_fn invoke, void *body);
+            void measure_impl(
+              body_fn invoke,
+              void *body,
+              body_fn teardown = nullptr,
+              u32 minimumIterations = 0,
+              u32 maximumIterations = 0
+            );
     };
 
     /// <summary>

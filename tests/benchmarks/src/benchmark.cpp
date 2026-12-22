@@ -80,8 +80,9 @@ u32 conjure::bench::resolve_job_thread_count(u32 requested, u32 hardwareConcurre
 /*===========================================================================*/
 // bench_context
 
-bench_context::bench_context(const bench_options &options) :
+bench_context::bench_context(const bench_options &options, const bench_threshold *threshold) :
     mOptions(options),
+    mMinMilliseconds(threshold != nullptr ? threshold->minMilliseconds : 0.0),
     mJobThreadCount(resolve_job_thread_count(options.jobThreadCount, std::thread::hardware_concurrency())) {}
 
 bench_context::~bench_context() {
@@ -122,30 +123,63 @@ core::jobs::job_system &bench_context::jobs() {
     return *mJobs;
 }
 
-void bench_context::measure_impl(body_fn invoke, void *body) {
-    if (mSkipped) {
+void bench_context::measure_impl(
+  body_fn invoke,
+  void *body,
+  body_fn teardown,
+  u32 minimumIterations,
+  u32 maximumIterations
+) {
+    const bool fastest = teardown != nullptr;
+    if (mSkipped || (fastest && mFailed)) {
         return;
     }
 
-    for (u32 iteration = 0; iteration < mOptions.warmupIterations; ++iteration) {
+    mWarmupOverride.reset();
+    if (fastest) {
+        if (minimumIterations == 0 || maximumIterations < minimumIterations) {
+            fail("measure_fastest requires 1 <= minimumIterations <= maximumIterations");
+            return;
+        }
+        mWarmupOverride = 1u;
+    }
+    const u32 warmup = mWarmupOverride.value_or(mOptions.warmupIterations);
+    const u32 measured = fastest ? maximumIterations : mOptions.measuredIterations;
+    for (u32 iteration = 0; iteration < warmup; ++iteration) {
         invoke(body);
+        if (fastest) {
+            teardown(body);
+            if (mFailed || mSkipped) {
+                return;
+            }
+        }
     }
 
     // Everything the loop touches is reserved before the first timed call so the measurement itself
     // never shows up in the allocation count.
     mSamplesMilliseconds.clear();
-    mSamplesMilliseconds.reserve(mOptions.measuredIterations);
+    mSamplesMilliseconds.reserve(measured);
     mMaxAllocationsPerIteration = 0;
     testing::allocation_scope allocations = {};
-    mTiming = true;
-    for (u32 iteration = 0; iteration < mOptions.measuredIterations; ++iteration) {
+    bool metCeiling = false;
+    for (u32 iteration = 0; iteration < measured; ++iteration) {
+        mTiming = true;
         allocations.reset();
         const u64 start = core::ticks_now();
         invoke(body);
         const u64 end = core::ticks_now();
         const u64 allocated = allocations.allocation_count();
         mMaxAllocationsPerIteration = std::max(mMaxAllocationsPerIteration, allocated);
-        mSamplesMilliseconds.push_back(core::ticks_to_seconds(end - start) * 1000.0);
+        const f64 milliseconds = core::ticks_to_seconds(end - start) * 1000.0;
+        mSamplesMilliseconds.push_back(milliseconds);
+        if (fastest) {
+            mTiming = false;
+            teardown(body);
+            metCeiling = metCeiling || (mMinMilliseconds > 0.0 && milliseconds <= mMinMilliseconds);
+            if (mFailed || mSkipped || (iteration + 1 >= minimumIterations && metCeiling)) {
+                break;
+            }
+        }
     }
     mTiming = false;
     mMeasured = true;

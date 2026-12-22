@@ -2,7 +2,7 @@
 
 The 10,000-entity benchmark harness of `docs/design/08_testing.md` (D10, 2.4, 3.6, 4.7, 7.1) and the
 `tests/benchmarks` directory `09_cross_area_resolutions.md` section 4 items 13(c) and 14(d) owed since wave
-2: an in-house measure loop (fixed warm-up, fixed measured iterations, min / p50 / p95 / p99, the exact
+2: an in-house measure loop (fixed or bounded sampling, min / p50 / p95 / p99, the exact
 allocation count of the worst iteration), `thresholds.json` with the `desktop` and `ci` machine classes, one
 scenario file per module and one CTest entry per scenario under the label `benchmark`. Benchmarks are not
 part of the default `ctest` run (the test presets exclude the label); they run with `-L benchmark` or by
@@ -12,13 +12,14 @@ hand.
 
 | Path | Contents |
 |---|---|
-| `include/conjure/bench/benchmark.h` | `machine_class`, `bench_threshold`, `bench_options`, `AUTO_JOB_THREAD_COUNT`, `bench_statistics`, `bench_result`, `bench_context` (`measure`, `set_items`, `add_phase`, `skip`, `fail`, `jobs`), `bench_descriptor`, `bench_registry`, `CONJURE_BENCHMARK(name)`, `percentile`, `compute_statistics`, `resolve_job_thread_count` |
+| `include/conjure/bench/benchmark.h` | `machine_class`, `bench_threshold`, `bench_options`, `AUTO_JOB_THREAD_COUNT`, `bench_statistics`, `bench_result`, `bench_context` (`measure`, `measure_fastest`, `set_default_job_thread_count`, `set_items`, `add_phase`, `skip`, `fail`, `jobs`), `bench_descriptor`, `bench_registry`, `CONJURE_BENCHMARK(name)`, `percentile`, `compute_statistics`, `resolve_job_thread_count` |
 | `include/conjure/bench/bench_runner.h` | `parse_command_line`, `matches_filter`, `parse_machine_class`, `scenario_thresholds`, `bench_runner` (`load_thresholds`, `run`, `run_all`, `exit_code`, `write_json`, `summarise`, `format_line`), the exit codes |
 | `src/benchmark.cpp`, `src/bench_runner.cpp` | the harness library `conjure::bench_harness` (depends on `conjure::core` and `conjure::test_support`) |
 | `src/bench_main.cpp` | the executable's entry point: command line, main thread, WARN console, seed, run, JSON output |
 | `bench_support.{h,cpp}` | build-time paths (shader index, managed SDK, test scripts), the .NET probe, `scratch_directory`, `random_transform`, `spawn_hierarchy` |
 | `bench_core.cpp`, `bench_ecs.cpp`, `bench_scene.cpp`, `bench_assets.cpp`, `bench_physics.cpp`, `bench_render_null_frame.cpp`, `bench_render_extract.cpp`, `bench_bindings_spawn.cpp`, `bench_scripts_update_phase.cpp`, `bench_ui_dispatch.cpp`, `bench_ui_property_set.cpp`, `bench_full_frame_10k.cpp`, `bench_editor.cpp` | the scenarios, one file per module or measurement (`bench_render_null_frame.cpp` holds the five `renderer.*` rows, `bench_render_extract.cpp` `engine.render_extract_8_views` and `bench_bindings_spawn.cpp` the four `bindings.entity_spawn_1k*` rows and the three `bindings.entity_create_named_10k*` rows; the two UI files, which share the HUD fixture loader of `bench_ui_support.h`, are built with the bindings; the editor file, the widget kit's frame budgets, is built with the editor only) |
-| `thresholds.json` | `{"version": 1, "scenarios": {"<module>.<scenario>": {"desktop": {"p50_ms", "p95_ms", "p99_ms"}, "ci": {...}, "allocs": n}}}`; a missing `allocs` means "not checked", a time of 0 means "not checked"; a class that sets no limit (no time above 0, absent or all 0, and the entry has no `allocs`) leaves the scenario `UNTHRESHOLDED` for that class; any other member (a misspelled `p50ms` or `dekstop`) is rejected when the file loads |
+| `bench_headless_engine.cpp` | `engine.headless_engine_construct` times one checked fixture construction per sample. Both classes require the fastest sample to take at most 250 ms. |
+| `thresholds.json` | `{"version": 1, "scenarios": {"<module>.<scenario>": {"desktop": {"min_ms", "p50_ms", "p95_ms", "p99_ms"}, "ci": {...}, "allocs": n}}}`; a missing `allocs` means "not checked", a time of 0 means "not checked"; a class that sets no limit (no time above 0, absent or all 0, and the entry has no `allocs`) leaves the scenario `UNTHRESHOLDED` for that class; any other member (a misspelled `p50ms` or `dekstop`) is rejected when the file loads |
 | `tests/` | `conjure_benchmarks_tests` (label `unit;benchmarks`): `test_benchmark.cpp`, `test_bench_runner.cpp`, the self-tests of 08 section 11 |
 
 The executable links `tests/support/src/tracked_global_new.cpp` like every test executable (08 D3), so
@@ -78,7 +79,7 @@ per reported sub-phase:
 ```
 benchmark name=<name> phase=total status=PASSED|FAILED|UNTHRESHOLDED|SKIPPED iterations=<n> items=<n>
     threads=<n> min_ms=<f> median_ms=<f> p95_ms=<f> p99_ms=<f> max_ms=<f> allocs=<n>
-    [threshold_p50_ms=<f> threshold_p95_ms=<f> threshold_p99_ms=<f> threshold_allocs=<n>] [reason="..."]
+    [warmup=<n>] [threshold_min_ms=<f>] [threshold_p50_ms=<f> threshold_p95_ms=<f> threshold_p99_ms=<f> threshold_allocs=<n>] [reason="..."]
 benchmark name=<name> phase=<PHASE> status=... min_ms=... median_ms=... p95_ms=... p99_ms=... max_ms=...
 ```
 
@@ -270,6 +271,12 @@ these rows 4 to 30 times slower. The configure now refuses such a tree and print
   (`GC.GetAllocatedBytesForCurrentThread`, sampled through `sample_memory`); `allocs` is the native count.
 - `scripting.ui_property_set_100k` `[dotnet]`: `UiPropertySetProbe` makes 100,000 `SetInt32` calls on the HUD
   fixture's Health in one `run_phase(UPDATE)`; the scenario fails unless Health holds the last write.
+- `engine.headless_engine_construct` uses the headless tests' fixture with rendering and audio disabled.
+  Automatic worker count follows the test runner (hardware concurrency clamped to 2 through 8).
+  The scenario always warms once and times at least three starts, regardless of `--warmup` and `--iterations`.
+  If every sample exceeds the `min_ms` ceiling, it continues until a start meets it or ten have run.
+  A missing or zero ceiling disables early stopping. Shutdown and fixture checks run between samples.
+  The result records the actual warm-up and sample counts.
 - `engine.full_frame_10k_transform_render`: `engine::application` headless with the null device, a camera
   and 10,000 mesh renderers moved by a PARALLEL system every frame; one `step_frame()` per iteration.
 - `engine.full_frame_10k_physics`: the application booted from a scratch `project.json` whose `physics`
@@ -333,7 +340,7 @@ is the record).
   or called `fail()`, exits 1 with or without `--enforce` (08 D12: silent passes are worse than failures);
   before this, a Debug tree, which only reports thresholds, let such a `benchmark.*` CTest entry pass.
 - **Strict `thresholds.json`.** 08 2.4 marks `p50Milliseconds` as required; the loader does not require
-  `p50_ms` (a class with only `p95_ms`/`p99_ms`, or an entry with only `allocs`, is accepted). It rejects
+  `p50_ms` (a class with only `min_ms`, `p95_ms` or `p99_ms`, or an entry with only `allocs`, is accepted). It rejects
   unknown members of an entry and of a class object, and a class that sets no limit is `UNTHRESHOLDED` rather
   than a threshold that passes every figure; a misspelled key or class used to read as "not checked" and pass.
   An `allocs` gate alone still counts as a limit for both classes.

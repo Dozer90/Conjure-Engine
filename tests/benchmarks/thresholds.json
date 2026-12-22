@@ -118,6 +118,10 @@
             "ci": { "p50_ms": 45.0 },
             "allocs": 0
         },
+        "engine.headless_engine_construct": {
+            "desktop": { "min_ms": 250.0 },
+            "ci": { "min_ms": 250.0 }
+        },
         "engine.full_frame_10k_transform_render": {
             "desktop": { "p50_ms": 4.00, "p99_ms": 8.00 },
             "ci": { "p50_ms": 12.0 },

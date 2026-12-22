@@ -26,7 +26,8 @@
 //
 // Report line (one per scenario, phase=total; one more per reported sub-phase):
 //   benchmark name=<name> phase=<phase> status=<status> iterations=<n> items=<n> threads=<n>
-//       min_ms=<f> median_ms=<f> p95_ms=<f> p99_ms=<f> max_ms=<f> allocs=<n> [threshold_p50_ms=<f> ...]
+//       min_ms=<f> median_ms=<f> p95_ms=<f> p99_ms=<f> max_ms=<f> allocs=<n> [warmup=<n>]
+//       [threshold_min_ms=<f>] [threshold_p50_ms=<f> ...]
 //       [reason="<text>"]
 // The reason (SKIPPED and FAILED rows) is double-quoted with '"' and '\' escaped by a backslash.
 //
@@ -109,8 +110,8 @@ namespace conjure::bench {
 
         public:
             /// <summary>
-            /// Reads a thresholds.json file ({"version": 1, "scenarios": {"<name>": {"desktop": {"p50_ms",
-            /// "p95_ms", "p99_ms"}, "ci": {...}, "allocs": n}}}). IO_FAILURE, PARSE_FAILURE, or
+            /// Reads a thresholds.json file ({"version": 1, "scenarios": {"<name>": {"desktop": {"min_ms",
+            /// "p50_ms", "p95_ms", "p99_ms"}, "ci": {...}, "allocs": n}}}). IO_FAILURE, PARSE_FAILURE, or
             /// INVALID_ARGUMENT naming the malformed member; an entry or class member outside that set (a
             /// misspelled "p50ms" or "dekstop") is malformed too. Replaces the thresholds held so far.
             /// </summary>
@@ -163,9 +164,9 @@ namespace conjure::bench {
 
             /// <summary>
             /// Writes every result as JSON ({"version": 1, "class": "desktop", "enforce": b, "iterations":
-            /// n, "warmup": n, "results": [{"name", "status", "iterations", "threads", "items", the
+            /// n, "warmup": n, "results": [{"name", "status", "iterations", "warmup"?, "threads", "items", the
             /// statistics, "allocs", "threshold"?, "reason"?, "phases"}]}) to a file, creating parent
-            /// directories. IO_FAILURE from the file system.
+            /// directories. A row's warmup overrides the top-level count. IO_FAILURE from the file system.
             /// </summary>
             [[nodiscard]] core::result<void> write_json(const std::filesystem::path &path) const;
 

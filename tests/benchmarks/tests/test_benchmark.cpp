@@ -7,6 +7,7 @@
 #include "conjure/core/types.h"
 
 #include <atomic>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -125,6 +126,78 @@ TEST_SUITE("benchmarks/benchmark") {
         CHECK_FALSE(skipped.is_timing());
     }
 
+    TEST_CASE("bench_context - measure_fastest warms up once and tears down outside every timed call") {
+        bench_threshold threshold = {};
+        u32 expected = 0;
+        SUBCASE("a hit during the first three samples still measures three") {
+            threshold.minMilliseconds = std::numeric_limits<f64>::max();
+            expected = 3;
+        }
+        SUBCASE("without a ceiling there is no early stop") {
+            expected = 10;
+        }
+        bench_context context(quick_options(4, 5), &threshold);
+        u32 starts = 0;
+        std::vector<u32> finishes = {};
+        bool inOrder = true;
+        context.measure_fastest(
+          3,
+          10,
+          [&]() {
+              inOrder = inOrder && starts == finishes.size() && context.is_timing() == (starts != 0);
+              ++starts;
+          },
+          [&]() {
+              inOrder = inOrder && !context.is_timing();
+              finishes.push_back(starts);   // allocations here must not count against the body
+          }
+        );
+        CHECK(inOrder);
+        CHECK(starts == expected + 1);
+        CHECK(finishes.size() == starts);
+        CHECK(context.samples_milliseconds().size() == expected);
+        CHECK(context.max_allocations_per_iteration() == 0);
+        CHECK(context.warmup_override() == 1u);
+        CHECK(context.is_measured());
+        CHECK_FALSE(context.is_timing());
+
+        context.measure([]() {});
+        CHECK(context.samples_milliseconds().size() == 5);
+        CHECK_FALSE(context.warmup_override().has_value());
+    }
+
+    TEST_CASE("bench_context - measure_fastest stops after cleaning up a failed or skipped attempt") {
+        bench_context context(quick_options());
+        u32 finishes = 0;
+        SUBCASE("failure in the timed body") {
+            context.measure_fastest(
+              3,
+              10,
+              [&]() {
+                  if (context.is_timing()) {
+                      context.fail("start failed");
+                  }
+              },
+              [&]() {
+                  ++finishes;
+              }
+            );
+            CHECK(context.is_failed());
+            CHECK(finishes == 2);
+            CHECK(context.samples_milliseconds().size() == 1);
+        }
+        SUBCASE("skip during warm-up teardown") {
+            context.measure_fastest(3, 10, []() {}, [&]() {
+                ++finishes;
+                context.skip("precondition unmet");
+            });
+            CHECK(context.is_skipped());
+            CHECK(finishes == 1);
+            CHECK(context.samples_milliseconds().empty());
+        }
+        CHECK_FALSE(context.is_timing());
+    }
+
     TEST_CASE("bench_context - the allocation count is the exact maximum over the measured iterations") {
         bench_context context(quick_options(2, 6));
         u32 iteration = 0;
@@ -199,6 +272,28 @@ TEST_SUITE("benchmarks/benchmark") {
         CHECK(context.phases()[0].statistics.p50Milliseconds == 2.0);
         CHECK(context.phases()[0].statistics.maxMilliseconds == 3.0);
         CHECK(context.phases()[1].statistics == bench_statistics{});
+    }
+
+    TEST_CASE("bench_context - a fixture's default worker count applies only to automatic jobs before startup") {
+        bench_context automatic(bench_options{});
+        automatic.set_default_job_thread_count(7);
+        CHECK(automatic.job_thread_count() == 7);
+
+        bench_context fixed(quick_options());
+        fixed.set_default_job_thread_count(7);
+        CHECK(fixed.job_thread_count() == 2);
+
+        bench_options options = quick_options();
+        options.jobThreadCount = 0;
+        bench_context inlineJobs(options);
+        inlineJobs.set_default_job_thread_count(7);
+        CHECK(inlineJobs.job_thread_count() == 0);
+
+        bench_context started(bench_options{});
+        started.set_default_job_thread_count(0);
+        CHECK(started.jobs().worker_count() == 0);
+        started.set_default_job_thread_count(7);
+        CHECK(started.job_thread_count() == 0);
     }
 
     TEST_CASE("bench_context - the job system starts lazily with the resolved worker count [parallel]") {

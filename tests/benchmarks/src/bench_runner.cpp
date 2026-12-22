@@ -90,8 +90,8 @@ namespace {
     /// nothing would pass every figure, so the runner treats it as no threshold (UNTHRESHOLDED).
     /// </summary>
     [[nodiscard]] bool limits_anything(const bench_threshold &threshold) noexcept {
-        const bool limitsTime =
-          threshold.p50Milliseconds > 0.0 || threshold.p95Milliseconds > 0.0 || threshold.p99Milliseconds > 0.0;
+        const bool limitsTime = threshold.minMilliseconds > 0.0 || threshold.p50Milliseconds > 0.0 ||
+          threshold.p95Milliseconds > 0.0 || threshold.p99Milliseconds > 0.0;
         return limitsTime || threshold.maxAllocationsPerIteration != UNLIMITED_ALLOCATIONS;
     }
 
@@ -116,7 +116,7 @@ namespace {
 
         // A misspelled limit ("p50ms") would otherwise read as "not checked" and pass silently.
         for (const core::json::member member : object->members()) {
-            if (member.key != "p50_ms" && member.key != "p95_ms" && member.key != "p99_ms") {
+            if (member.key != "min_ms" && member.key != "p50_ms" && member.key != "p95_ms" && member.key != "p99_ms") {
                 return core::make_error(
                   core::error_code::INVALID_ARGUMENT,
                   "thresholds: scenario '{}' class '{}' has unknown member '{}'",
@@ -126,6 +126,7 @@ namespace {
                 );
             }
         }
+        CONJURE_TRY_ASSIGN(threshold.minMilliseconds, read_milliseconds(*object, "min_ms", scenario));
         CONJURE_TRY_ASSIGN(threshold.p50Milliseconds, read_milliseconds(*object, "p50_ms", scenario));
         CONJURE_TRY_ASSIGN(threshold.p95Milliseconds, read_milliseconds(*object, "p95_ms", scenario));
         CONJURE_TRY_ASSIGN(threshold.p99Milliseconds, read_milliseconds(*object, "p99_ms", scenario));
@@ -217,7 +218,13 @@ namespace {
     }
 
     [[nodiscard]] std::string threshold_fields(const bench_threshold &threshold) {
-        std::string text = std::format(" threshold_p50_ms={:.4f}", threshold.p50Milliseconds);
+        std::string text = {};
+        if (threshold.minMilliseconds > 0.0) {
+            text = std::format(" threshold_min_ms={:.4f}", threshold.minMilliseconds);
+        }
+        if (text.empty() || threshold.p50Milliseconds > 0.0) {
+            text += std::format(" threshold_p50_ms={:.4f}", threshold.p50Milliseconds);
+        }
         if (threshold.p95Milliseconds > 0.0) {
             text += std::format(" threshold_p95_ms={:.4f}", threshold.p95Milliseconds);
         }
@@ -429,11 +436,6 @@ const scenario_thresholds *bench_runner::thresholds_of(std::string_view name) co
 }
 
 bench_result bench_runner::run(const bench_descriptor &descriptor) {
-    bench_context context(mOptions);
-    if (descriptor.function != nullptr) {
-        descriptor.function(context);
-    }
-
     // An entry that limits nothing for this class (no time above 0, whether the class object is absent or
     // all zero, and no allocation gate) would pass any figure; it counts as no entry, so --enforce fails the
     // row.
@@ -442,6 +444,11 @@ bench_result bench_runner::run(const bench_descriptor &descriptor) {
     if (thresholds != nullptr && limits_anything(thresholds->of(mOptions.machineClass))) {
         threshold = &thresholds->of(mOptions.machineClass);
     }
+    bench_context context(mOptions, threshold);
+    if (descriptor.function != nullptr) {
+        descriptor.function(context);
+    }
+
     bench_result result = {};
     if (context.is_skipped()) {
         result.name = std::string(descriptor.name);
@@ -475,6 +482,7 @@ bench_result bench_runner::run(const bench_descriptor &descriptor) {
         }
     }
     result.iterations = static_cast<u32>(context.samples_milliseconds().size());
+    result.warmupOverride = context.warmup_override();
     result.jobThreadCount = context.job_thread_count();
     result.itemsPerIteration = context.items_per_iteration();
     print(result);
@@ -569,6 +577,10 @@ std::string bench_runner::to_json() const {
         out.value(to_string(result.status));
         out.key("iterations");
         out.value(result.iterations);
+        if (result.warmupOverride.has_value()) {
+            out.key("warmup");
+            out.value(*result.warmupOverride);
+        }
         out.key("threads");
         out.value(result.jobThreadCount);
         out.key("items");
@@ -579,6 +591,10 @@ std::string bench_runner::to_json() const {
         if (result.hasThreshold) {
             out.key("threshold");
             out.begin_object();
+            if (result.threshold.minMilliseconds > 0.0) {
+                out.key("min_ms");
+                out.value(result.threshold.minMilliseconds);
+            }
             out.key("p50_ms");
             out.value(result.threshold.p50Milliseconds);
             out.key("p95_ms");
@@ -631,6 +647,9 @@ bench_result bench_runner::summarise(
     result.threshold = *threshold;
     result.hasThreshold = true;
     bool passed = true;
+    if (threshold->minMilliseconds > 0.0 && result.statistics.minMilliseconds > threshold->minMilliseconds) {
+        passed = false;
+    }
     if (threshold->p50Milliseconds > 0.0 && result.statistics.p50Milliseconds > threshold->p50Milliseconds) {
         passed = false;
     }
@@ -659,6 +678,9 @@ std::string bench_runner::format_line(const bench_result &result) {
       statistics_fields(result.statistics),
       result.allocationsPerIteration
     );
+    if (result.warmupOverride.has_value()) {
+        line += std::format(" warmup={}", *result.warmupOverride);
+    }
     if (result.hasThreshold) {
         line += threshold_fields(result.threshold);
     }

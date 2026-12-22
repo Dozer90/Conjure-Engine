@@ -358,6 +358,41 @@ TEST_SUITE("benchmarks/bench_runner") {
         }
     }
 
+    TEST_CASE("bench_runner - min_ms limits the fastest sample and accepts the ceiling itself") {
+        quiet_runner quiet(quick_options());
+        constexpr std::string_view LIMITS =
+          R"({"version":1,"scenarios":{"engine.start":{"desktop":{"min_ms":250}},)"
+          R"("engine.frame":{"desktop":{"p50_ms":5}}}})";
+        CONJURE_REQUIRE_OK(quiet.runner.load_thresholds_text(LIMITS));
+        const bench_result start = quiet.runner.run(bench_descriptor{"engine.start", &fast_scenario});
+        REQUIRE(start.hasThreshold);
+        CHECK(start.threshold.maxAllocationsPerIteration == UNLIMITED_ALLOCATIONS);
+
+        // Judge fixed samples so a slow machine cannot change either verdict.
+        const std::array<f64, 3> atLimit = {400.0, 250.0, 600.0};
+        const std::array<f64, 3> overLimit = {400.0, 250.01, 600.0};
+        const bench_result passed = bench_runner::summarise(start.name, atLimit, 100, &start.threshold);
+        CHECK(passed.status == bench_status::PASSED);
+        const bench_result failed = bench_runner::summarise(start.name, overLimit, 100, &start.threshold);
+        CHECK(failed.status == bench_status::FAILED);
+        CHECK_FALSE(failed.scenarioFailed);
+        CHECK(quiet.output().find(" threshold_min_ms=250.0000") != std::string::npos);
+
+        const bench_result frame = quiet.runner.run(bench_descriptor{"engine.frame", &fast_scenario});
+        CHECK(bench_runner::format_line(frame).find("threshold_min_ms") == std::string::npos);
+        const auto parsed = core::json::document::parse(quiet.runner.to_json());
+        CONJURE_REQUIRE_OK(parsed);
+        const core::json::value results = parsed.value().root()["results"];
+        REQUIRE(results.size() == 2);
+        CHECK(results[0]["threshold"]["min_ms"].as_f64() == 250.0);
+        CHECK_FALSE(results[0]["threshold"].contains("allocs"));
+        CHECK_FALSE(results[1]["threshold"].contains("min_ms"));
+        CONJURE_CHECK_ERROR(
+          quiet.runner.load_thresholds_text(R"({"version":1,"scenarios":{"engine.start":{"ci":{"min_ms":-1}}}})"),
+          core::error_code::INVALID_ARGUMENT
+        );
+    }
+
     TEST_CASE("bench_runner - run reports status items threads and phases and prints the lines") {
         quiet_runner quiet(quick_options());
         CONJURE_REQUIRE_OK(quiet.runner.load_thresholds_text(THRESHOLDS_TEXT));
