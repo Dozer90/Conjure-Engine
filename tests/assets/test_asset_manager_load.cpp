@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <format>
 #include <limits>
 #include <memory>
@@ -67,6 +68,26 @@ namespace {
             }
             return total;
         }
+    };
+
+    /// <summary>
+    /// Sets a flag when the scope ends, so jobs that spin on it are let go on every way out of a case: a fixture
+    /// that joins its workers would otherwise wait for them for ever. Declared after the fixture and the manager,
+    /// so it runs before their destructors.
+    /// </summary>
+    class open_at_exit {
+        private:
+            std::atomic<bool> *mFlag = nullptr;
+
+        public:
+            explicit open_at_exit(std::atomic<bool> &flag) :
+                mFlag(&flag) {}
+            ~open_at_exit() {
+                mFlag->store(true, std::memory_order_release);
+            }
+
+            open_at_exit(const open_at_exit &) = delete;
+            open_at_exit &operator=(const open_at_exit &) = delete;
     };
 
     /// <summary>
@@ -559,6 +580,9 @@ TEST_SUITE("assets/asset_manager_load") {
         fixture.manager().update();
         CHECK(inFlight.state() == asset_state::LOADING);
         CHECK(fixture.manager().stats().jobsInFlight == 1);
+        // A worker has to hold the job before the call: one still queued is run by the caller itself, and
+        // the call would not show the wait for a job in flight.
+        REQUIRE(conjure::testing::spin_until_polls([] { return controls().loadCpuCalls == 2; }));
         controls().blockLoadCpu = false;
         CONJURE_REQUIRE_OK(fixture.manager().load_blocking(test_id(2)));
         CHECK(inFlight.state() == asset_state::LOADED);
@@ -610,6 +634,15 @@ TEST_SUITE("assets/asset_manager_load") {
         asset_handle handle = manager->load(test_id(1));
         manager->update();
         REQUIRE(handle.state() == asset_state::LOADING);
+
+        // A worker has to hold the job before the call: one still queued is run by the caller itself, and
+        // the call would not wait at all. Without the signal the job is released before the case fails, or
+        // the manager's shutdown would wait for it for ever.
+        const bool workerHoldsJob = conjure::testing::spin_until_polls([] { return controls().loadCpuCalls == 1; });
+        if (!workerHoldsJob) {
+            controls().blockLoadCpu = false;
+        }
+        REQUIRE(workerHoldsJob);
 
         // The job is released once load_blocking has logged its in-frame WARN, which it does right
         // before it sets its deadline and waits. This depends on that order in
@@ -670,6 +703,49 @@ TEST_SUITE("assets/asset_manager_load") {
         CHECK(dependent.state() == asset_state::LOADED);
         CHECK(manager.state_of(test_id(2)) == asset_state::LOADED);
         dependent.reset();
+    }
+
+    TEST_CASE("regression - code sweep F584 load_blocking runs a load queued behind busy workers instead of timing "
+              "out [parallel]") {
+        constexpr u32 WORKER_COUNT = 4;
+        std::atomic<bool> gatesOpen = false;
+        std::atomic<u32> gatesEntered = 0;
+        load_fixture fixture(WORKER_COUNT);
+        asset_manager_desc desc = {};
+        desc.blockingTimeoutSeconds = 10.0;
+        const std::unique_ptr<asset_manager> manager = make_timed_manager(fixture, std::move(desc), 1);
+        const open_at_exit release(gatesOpen);
+
+        // Every worker sits in a gate, so nothing the manager schedules is taken by one.
+        std::array<core::jobs::job_handle, WORKER_COUNT> gates = {};
+        for (core::jobs::job_handle &gate : gates) {
+            gate = fixture.pipeline.jobs.schedule([&gatesOpen, &gatesEntered] {
+                gatesEntered.fetch_add(1);
+                while (!gatesOpen.load(std::memory_order_acquire)) {
+                    std::this_thread::yield();
+                }
+            });
+        }
+        REQUIRE(conjure::testing::spin_until_polls([&gatesEntered] { return gatesEntered.load() == WORKER_COUNT; }));
+
+        // update() dispatches the load: the slot is LOADING and its job is queued behind the gates. Without the
+        // update() the slot would still be QUEUED, which load_blocking has always run inline.
+        asset_handle handle = manager->load(test_id(1));
+        manager->update();
+        REQUIRE(handle.state() == asset_state::LOADING);
+        REQUIRE(manager->stats().jobsInFlight == 1);
+
+        // The caller runs the queued job itself. Before, it yielded until the timeout and failed with TIMEOUT
+        // while its own job sat in the queue. A timeout of 0 would not do here: a passed deadline takes no job.
+        CONJURE_REQUIRE_OK(manager->load_blocking(test_id(1)));
+        CHECK(handle.state() == asset_state::LOADED);
+        CHECK(controls().loadCpuCalls.load() == 1);
+        CHECK(manager->stats().jobsInFlight == 0);
+        CHECK(gatesEntered.load() == WORKER_COUNT);
+
+        gatesOpen.store(true, std::memory_order_release);
+        fixture.pipeline.jobs.wait_idle();
+        handle.reset();
     }
 
     TEST_CASE("load - an unknown uuid fails with NOT_FOUND and logs an ERROR once") {

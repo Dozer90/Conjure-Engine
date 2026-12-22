@@ -21,7 +21,6 @@
 #include <mutex>
 #include <optional>
 #include <shared_mutex>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -1109,19 +1108,21 @@ struct asset_manager::state {
       slot_data &data,
       blocking_context &context
     ) {
-        // Wait for a job that already owns this slot, then let the drained completion advance it.
+        // Wait for a job that already owns this slot, then let the drained completion advance it. A job still
+        // queued runs here, on the caller; one a worker is running is waited for until the deadline. The caller
+        // used to yield for both, and timed out while its own job sat in the queue behind busy workers (code
+        // sweep F584). Only drain_completions() resets data.job, on this thread and never inside the wait.
         while (job_owns_slot(slot, data)) {
             if (data.job.is_complete()) {
                 drain_completions();
                 continue;
             }
-            if (std::chrono::steady_clock::now() >= context.deadline) {
+            if (!jobs->wait_until(data.job, context.deadline)) {
                 return core::make_error(
                   assets_error::TIMEOUT,
                   std::format("load_blocking of {} timed out", slot.id)
                 );
             }
-            std::this_thread::yield();
         }
 
         asset_state current = slot.state.load(std::memory_order_acquire);

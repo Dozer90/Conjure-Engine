@@ -91,7 +91,7 @@ template <declared_asset_type AssetType, typename Intermediate> class typed_asse
     <span class="k">const</span> <a href="load-context.html">load_context</a> &amp;context,
     std::span&lt;<span class="k">const</span> std::byte&gt; payloadBytes) <span class="k">const</span> = <span class="mi">0</span>;</code></pre></div>
 
-<p>Worker thread. Decodes the bytes into an owning intermediate.</p>
+<p>A worker thread, or the main thread under <code>load_blocking</code>. Decodes the bytes into an owning intermediate.</p>
 
 <!-- doc-content:notes:start -->
 

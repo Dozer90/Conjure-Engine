@@ -187,11 +187,18 @@ belongs to `drain_completions()` alone: every scheduled job produces one complet
 whatever became of its slot; the load-time cycle check only follows slots whose stage has completed
 (their dependency list is the one from the new blob), never slots still queued or in flight.
 
-`load_blocking` runs the pipeline inline (dependencies first, cycle guarded) and waits for a job
-that already owns the slot up to `blockingTimeout` (`TIMEOUT`); inside a frame it logs one WARN per
-frame (R23). A script caller (`WARN_INSIDE_FRAME_SCRIPT`) gets the WARN in C# words; `EXPECTED` callers are not
-reported. `shutdown()` waits for in-flight jobs and discards their completions; the destructor
-asserts that no external `asset_handle` is alive.
+`load_blocking` runs the pipeline inline (dependencies first, cycle guarded). A job that already owns
+the slot is handled through `job_system::wait_until`: while it is still queued the caller runs it itself,
+and while a worker runs it the caller sleeps until it completes or the call's deadline, `blockingTimeout`
+after the call began, has passed. The caller used to yield for both, and timed out with its own job queued
+behind busy workers (code sweep F584). `TIMEOUT` has two causes: a worker was still running the load at the
+deadline, or the deadline had already passed when the walk reached a slot with an unfinished job (a timeout
+of 0, or earlier loads of the same call used it up), and that job is then neither run nor waited for. The
+deadline is one for the whole walk and cuts no load short: loads that run on the caller, inline or as a
+taken job, do not read the clock.
+Inside a frame it logs one WARN per frame (R23). A script caller (`WARN_INSIDE_FRAME_SCRIPT`) gets the WARN
+in C# words; `EXPECTED` callers are not reported. `shutdown()` waits for in-flight jobs and discards
+their completions; the destructor asserts that no external `asset_handle` is alive.
 
 ## Testing
 

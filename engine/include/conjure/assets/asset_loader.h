@@ -67,8 +67,8 @@ namespace conjure::assets {
             [[nodiscard]] virtual asset_type_id type() const noexcept = 0;
 
             /// <summary>
-            /// Worker thread. Decodes the payload bytes into an intermediate that owns its data;
-            /// the bytes are valid only for the duration of the call.
+            /// A worker thread, or the main thread under load_blocking. Decodes the payload bytes into an
+            /// intermediate that owns its data; the bytes are valid only for the duration of the call.
             /// </summary>
             [[nodiscard]] virtual core::result<asset_payload> load_cpu(
               const load_context &context,
@@ -164,7 +164,8 @@ namespace conjure::assets {
 
         protected:
             /// <summary>
-            /// Worker thread. Decodes the bytes into an owning intermediate.
+            /// A worker thread, or the main thread under load_blocking. Decodes the bytes into an owning
+            /// intermediate.
             /// </summary>
             [[nodiscard]] virtual core::result<Intermediate> load_cpu_typed(
               const load_context &context,

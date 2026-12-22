@@ -29,8 +29,10 @@ namespace conjure::assets {
     /// Construction parameters. update() stops finalising once finaliseBudgetSeconds have passed since
     /// it began finalising (dispatch and drain are not counted); it checks after each slot, so it
     /// finalises at least one ready slot and can overrun the budget by the slot in progress.
-    /// blockingTimeoutSeconds is how long load_blocking waits for a job that already owns a slot. For
-    /// both, NaN and negative values count as 0 and values above 1e9 seconds (infinity included) as 1e9.
+    /// blockingTimeoutSeconds sets the deadline of a load_blocking call, counted from its start, for jobs
+    /// that already own a slot: until then a job a worker is running is waited for and a job still queued
+    /// runs on the caller; once it has passed (at once with 0) the call neither runs nor waits for a job.
+    /// For both, NaN and negative values count as 0 and values above 1e9 seconds (infinity included) as 1e9.
     /// </summary>
     struct asset_manager_desc {
         core::jobs::job_system *jobs = nullptr;                      // required; 0 workers = inline
@@ -266,11 +268,17 @@ namespace conjure::assets {
             /// <summary>
             /// Main thread. Refreshes the requested slot's type from its source if UNLOADED.
             /// Runs the pipeline inline, dependencies first, returning the LOADED handle or the failure.
-            /// A failed reload keeps its old payload. Waits for an in-flight job
-            /// up to blockingTimeoutSeconds (TIMEOUT; the slot then stays with the async pipeline, which
-            /// finishes it on a later update()). Inside a frame it logs one WARN per frame (R23), worded for a
-            /// native or a script caller as 'warning' says, unless 'warning' is blocking_load_warning::EXPECTED; an
-            /// EXPECTED call does not use up the frame's WARN.
+            /// A failed reload keeps its old payload. A load job that already owns a slot of the walk is run
+            /// by the caller while it is still queued and waited for while a worker is running it, until the
+            /// call's deadline, blockingTimeoutSeconds after the call began. The deadline is one for the whole
+            /// walk and cuts no load short: loads that run on the caller, inline or as a taken job, do not read
+            /// the clock and can carry the call past it. TIMEOUT: a worker was still running the load at the
+            /// deadline, or the deadline had already passed (a timeout of 0, or earlier loads of the same call
+            /// used it up) when the walk reached a slot with an unfinished job, which is then neither run nor
+            /// waited for. Such a slot stays with the async pipeline, which finishes it on a later update().
+            /// Inside a frame it logs one WARN per frame (R23), worded for a native or a script caller as
+            /// 'warning' says, unless 'warning' is blocking_load_warning::EXPECTED; an EXPECTED call does not
+            /// use up the frame's WARN.
             /// </summary>
             [[nodiscard]] core::result<asset_handle> load_blocking(
               const asset_id &id,

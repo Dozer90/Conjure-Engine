@@ -79,7 +79,7 @@ class CONJURE_API asset_loader
     <span class="k">const</span> <a href="load-context.html">load_context</a> &amp;context,
     std::span&lt;<span class="k">const</span> std::byte&gt; payloadBytes) <span class="k">const</span> = <span class="mi">0</span>;</code></pre></div>
 
-<p>Worker thread. Decodes the payload bytes into an intermediate that owns its data; the bytes are valid only for the duration of the call.</p>
+<p>A worker thread, or the main thread under <code>load_blocking</code>. Decodes the payload bytes into an intermediate that owns its data; the bytes are valid only for the duration of the call.</p>
 
 #### `release_component_values` {#function-release-component-values}
 
