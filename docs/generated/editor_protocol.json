@@ -4536,7 +4536,7 @@
         },
         {
             "name": "ui.edit",
-            "summary": "Applies ops to a UI document in order, all or nothing: add_node {parent, node, index?}, remove_node {node} (with its children, bindings and routes), set {node, prop, value} (prop a dotted path such as layout.x.position; null clears it), bind {node, prop, source, convert?, mode?}, unbind {node, prop}, add_member {category: PROPERTY or EVENT, member}, set_member {member, values}, remove_member {member} and set_route {node, on, do} (do null removes the route). A node is named by its id or its name, a member by its name; ids are assigned by the editor. expectedRevision is the revision ui.get gave: another one is STALE_STATE with details.revision. A document the edit leaves invalid is refused with every problem in details.diagnostics. The reply's documentRevision is the next expectedRevision; contractChanged says when ui.generate has new code to write. A path in the engine's read-only content is READ_ONLY_MOUNT.",
+            "summary": "Applies ops to a UI document in order, all or nothing: add_node {parent, node, index?}, remove_node {node} (with its children, bindings and routes), set {node, prop, value} (prop a dotted path such as layout.x.position; null clears it), bind {node, prop, source, convert?, mode?}, unbind {node, prop}, add_member {category: PROPERTY or EVENT, member}, set_member {member, values}, remove_member {member} and set_route {node, on, do} (do null removes the route). A node is named by its id or its name, a member by its name; ids are assigned by the editor. expectedRevision is the revision ui.get gave: another one is STALE_STATE with details.revision. A document the edit leaves invalid is refused with every problem in details.diagnostics. The reply's documentRevision is the next expectedRevision; contractChanged says when ui.generate has new code to write. Edit, undo and redo refresh the loaded document. A path in the engine's read-only content is READ_ONLY_MOUNT.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -5200,5 +5200,5 @@
         "UI_CONTRACT_NAME_TAKEN",
         "INTERNAL"
     ],
-    "schemaHash": "6d18214e76f19f8b"
+    "schemaHash": "07b23fcf2fec2850"
 }

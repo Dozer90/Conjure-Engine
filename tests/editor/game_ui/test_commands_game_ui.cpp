@@ -3,6 +3,8 @@
 #include "editor_test_support.h"
 
 #include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_manager.h"
+#include "conjure/assets/asset_ref.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/types.h"
 #include "conjure/editor/editor_context.h"
@@ -10,6 +12,7 @@
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/engine/project.h"
+#include "conjure/ui/ui_document.h"
 #include "editor/core/commands/command_support.h"
 #include "editor/core/game_ui/game_ui_codegen.h"
 #include "engine/executable_path.h"
@@ -379,6 +382,43 @@ TEST_SUITE("editor/game_ui/commands") {
             (void) editor.ok("history.redo");
             CHECK(editor_test::read_text_file(file) == editedText);
         }
+    }
+
+    TEST_CASE("regression - #342 ui.edit, undo and redo refresh a loaded document without a watcher pass") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        constexpr std::string_view PATH = "assets://ui/hud.ui.json";
+        const core::json::document created =
+          editor.ok("ui.create", core::json::object({{"path", PATH}, {"kind", "SCREEN"}}));
+        assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        const auto id = manager.find(PATH);
+        REQUIRE(id.has_value());
+        const assets::asset_handle held = manager.load(*id);
+        manager.flush();
+        const u32 version = held.version();
+        CHECK(CONJURE_REQUIRE_NOT_NULL(held.get<conjure::ui::ui_document>()).text_nodes().empty());
+
+        // Only drain requests the commands issued. Pumping an editor frame could run the watcher.
+        const auto checkLabel = [&](bool present, u32 reloads) {
+            manager.flush();
+            const auto nodes = CONJURE_REQUIRE_NOT_NULL(held.get<conjure::ui::ui_document>()).text_nodes();
+            CHECK(held.version() == version + reloads);
+            CHECK(nodes.size() == (present ? 1u : 0u));
+            if (!nodes.empty()) {
+                CHECK(nodes.front().name == "ScoreLabel");
+            }
+        };
+        const auto ops = core::json::document::parse(
+          R"([{"op":"add_node","parent":"Root","node":{"type":"label","name":"ScoreLabel"}}])"
+        );
+        CONJURE_REQUIRE_OK(ops);
+        (void) editor.ok("ui.edit", edit_args(PATH, created.root()["documentRevision"].as_string(), ops.value()));
+        checkLabel(true, 1);
+        (void) editor.ok("history.undo");
+        checkLabel(false, 2);
+        (void) editor.ok("history.redo");
+        checkLabel(true, 3);
     }
 
     TEST_CASE("ui.edit - unbind, set_member, remove_member and a null route apply, and undo writes the old bytes") {

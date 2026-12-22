@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `6d18214e76f19f8b`
+- schemaHash: `07b23fcf2fec2850`
 - commands: 127
 
 ## `asset.create_folder`
@@ -2379,8 +2379,8 @@ member}, set_member {member, values}, remove_member {member} and set_route {node
 route). A node is named by its id or its name, a member by its name; ids are assigned by the editor.
 expectedRevision is the revision ui.get gave: another one is STALE_STATE with details.revision. A document the edit
 leaves invalid is refused with every problem in details.diagnostics. The reply's documentRevision is the next
-expectedRevision; contractChanged says when ui.generate has new code to write. A path in the engine's read-only
-content is READ_ONLY_MOUNT.
+expectedRevision; contractChanged says when ui.generate has new code to write. Edit, undo and redo refresh the
+loaded document. A path in the engine's read-only content is READ_ONLY_MOUNT.
 
 Arguments:
 

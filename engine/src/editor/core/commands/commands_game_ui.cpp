@@ -158,7 +158,8 @@ namespace conjure::editor::support {
 
         /// <summary>
         /// Writes 'text' as the source at 'assetPath', registers it when the database does not know it and imports it
-        /// when an importer reads it. On a failure the file gets 'previous' back (or is removed, with the record and
+        /// when an importer reads it. A replacement also refreshes the document in the asset manager.
+        /// On a failure the file gets 'previous' back (or is removed, with the record and
         /// .meta its registration made, when there was none) and the failure is answered.
         /// </summary>
         [[nodiscard]] core::result<assets::asset_id> write_source(
@@ -189,6 +190,9 @@ namespace conjure::editor::support {
                 const std::optional<assets::asset_record> record = database.find(*id);
                 if (record.has_value() && !record->importerId.empty()) {
                     registered = import_now(context, database, *id);
+                    if (registered.has_value() && previous.has_value()) {
+                        refresh_imported_asset(context, *id);
+                    }
                 }
             }
             if (registered.has_value()) {
@@ -1193,8 +1197,8 @@ namespace conjure::editor::support {
             "member by its name; ids are assigned by the editor. expectedRevision is the revision ui.get gave: "
             "another one is STALE_STATE with details.revision. A document the edit leaves invalid is refused with "
             "every problem in details.diagnostics. The reply's documentRevision is the next expectedRevision; "
-            "contractChanged says when ui.generate has new code to write. A path in the engine's read-only content "
-            "is READ_ONLY_MOUNT.",
+            "contractChanged says when ui.generate has new code to write. Edit, undo and redo refresh the loaded "
+            "document. A path in the engine's read-only content is READ_ONLY_MOUNT.",
             R"({"type":"object","properties":{"path":{"type":"string"},"expectedRevision":{"type":"string"},)"
             R"("ops":{"type":"array","items":{"type":"object","properties":{"op":{"type":"string"}},)"
             R"("required":["op"],"additionalProperties":true}}},"required":["path","expectedRevision","ops"]})",
