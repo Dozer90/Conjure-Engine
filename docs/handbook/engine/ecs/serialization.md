@@ -58,7 +58,7 @@ class world;
     <a href="component/component-id.html">component_id</a> id,
     <span class="k">const</span> <a href="../core/json/value/json-value.html">core::json::value</a> &amp;in);</code></pre></div>
 
-<p>Updates the live component <code>id</code> of <code>owner</code> from JSON (missing members keep their value) and stamps its column version. Same lookup errors as <code>component_to_json</code>; <code>SERIALIZATION_FAILED</code> with the field path for malformed input.</p>
+<p>Updates the live component <code>id</code> of <code>owner</code> from JSON (missing members keep their value) and stamps its column version. All or nothing for a reflected type: when the JSON cannot be read, the component keeps every member as it was and its column is not stamped. A type without a reflection description is read in place by its own readJson hook, which decides what a failure leaves behind (so is a type that is neither trivial nor copyable). An entity reference is <code>null</code> or {&quot;external&quot;:&quot;&lt;index&gt;:&lt;generation&gt;&quot;}; an archive&#x27;s bare local index is refused, because it names an entity only inside its archive (a custom readJson hook decides for the references it reads itself). Same lookup errors as <code>component_to_json</code>; <code>SERIALIZATION_FAILED</code> with the field path for malformed input.</p>
 
 #### `component_to_json` {#function-component-to-json}
 

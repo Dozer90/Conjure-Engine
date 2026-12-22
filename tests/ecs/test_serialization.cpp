@@ -46,6 +46,56 @@ namespace {
     std::string canonical(std::string_view text) {
         return parse(text).to_canonical_string();
     }
+
+    /// <summary>
+    /// A component that stands for something outside the world through a handle, as scripting's script set
+    /// does: a copy of it is a second one of that thing. No reflection; its hooks count what is done to it.
+    /// </summary>
+    struct handle_component {
+        u32 handle = 0;
+    };
+
+    u32 sHandleCopies = 0;
+    u32 sHandleDestroys = 0;
+    const void *sHandleReadInto = nullptr;
+    const component_registry *sHandleRegistry = nullptr;    // for the archive a value can carry
+
+    component_type_desc handle_component_desc() {
+        component_type_desc desc = {};
+        desc.name = "test.outside_handle";
+        desc.size = sizeof(handle_component);
+        desc.alignment = alignof(handle_component);
+        desc.flags = component_flags::NONE;
+        desc.ops.copy = [](void *destination, const void *source, u32 count) {
+            std::memcpy(destination, source, sizeof(handle_component) * count);
+            sHandleCopies += count;
+        };
+        desc.ops.destruct = [](void *, u32 count) {
+            sHandleDestroys += count;
+        };
+        desc.serializer.writeJson = [](const void *component, core::json::writer &out) -> core::result<void> {
+            out.begin_object();
+            out.key("handle");
+            out.value(static_cast<i64>(static_cast<const handle_component *>(component)->handle));
+            out.end_object();
+            return core::result<void>::success();
+        };
+        desc.serializer.readJson = [](void *component, const core::json::value &in) -> core::result<void> {
+            sHandleReadInto = component;
+            if (!in["handle"].is_integer()) {
+                return core::make_error(ecs_error::SERIALIZATION_FAILED, "handle: expected an integer");
+            }
+            if (in["archive"].is_valid()) {
+                const core::result<entity_archive> carried = read_archive_json(in["archive"], *sHandleRegistry);
+                if (!carried.has_value()) {
+                    return carried.get_error();
+                }
+            }
+            static_cast<handle_component *>(component)->handle = static_cast<u32>(in["handle"].as_i64());
+            return core::result<void>::success();
+        };
+        return desc;
+    }
 }
 
 TEST_SUITE("ecs/serialization") {
@@ -546,6 +596,169 @@ TEST_SUITE("ecs/serialization") {
         std::memcpy(&loadedLink, linkBytes.data(), sizeof(entity_link));
         CHECK(loadedLink.target == outsider.value());
         CHECK(loadedLink.other == NULL_ENTITY);
+    }
+
+    TEST_CASE("regression - code sweep F269 component_from_json is all or nothing") {
+        ecs_fixture fixture = {};
+        world &world = fixture.world;
+        const component_mask held = fixture.mask<position, nested_component, name_component, tracked, wide_component>();
+        const core::result<entity> created = world.create_entity(held);
+        CONJURE_REQUIRE_OK(created);
+        const entity id = created.value();
+        CONJURE_REQUIRE_OK(world.set(id, position{1.0f, 2.0f, 3.0f}));
+        CONJURE_REQUIRE_OK(world.set(id, name_component{"a name long enough to live on the heap, not in the string"}));
+        CONJURE_REQUIRE_OK(world.set(id, tracked(7)));
+        const nested_component nestedBefore = *world.get<nested_component>(id);
+        const name_component nameBefore = *world.get<name_component>(id);
+        // Reads below go through the const world: get() on a mutable world stamps the column it hands out.
+        const ecs::world &seen = world;
+        world.bump_version();
+        const u64 since = world.version();
+        world.bump_version();
+        const auto refused = [&](component_id component, std::string_view text, std::string_view pathStart) {
+            const core::json::document patch = parse(text);
+            const core::result<void> result = component_from_json(world, id, component, patch.root());
+            CONJURE_CHECK_ERROR(result, ecs_error::SERIALIZATION_FAILED);
+            if (result.has_value()) {
+                return;
+            }
+            CHECK_MESSAGE(result.get_error().message().starts_with(pathStart), result.get_error().message());
+        };
+
+        SUBCASE("a member after a good one fails: the good one is not written") {
+            refused(fixture.id<position>(), R"({"y":5.0,"z":"oops"})", "z: ");
+            CHECK(*seen.get<position>(id) == position{1.0f, 2.0f, 3.0f});
+            CHECK(world.view<const position>().changed<position>(since).entity_count() == 0);
+        }
+        SUBCASE("a failure inside a nested struct and inside an array") {
+            refused(fixture.id<nested_component>(), R"({"part":{"weight":4.0,"scale":"wide"}})", "part.scale: ");
+            refused(fixture.id<nested_component>(), R"({"direction":[9.0,9.0,9.0],"rotation":[1.0]})", "rotation");
+            CHECK(*seen.get<nested_component>(id) == nestedBefore);
+            CHECK(world.view<const nested_component>().changed<nested_component>(since).entity_count() == 0);
+        }
+        SUBCASE("a component with a destructor is copied once and the copy is destroyed") {
+            const i64 liveBefore = tracked::live();
+            refused(fixture.id<tracked>(), R"({"value":"seven"})", "value: ");
+            CHECK(seen.get<tracked>(id)->value == 7);
+            CHECK(tracked::live() == liveBefore);
+            refused(fixture.id<name_component>(), R"({"value":12})", "value: ");
+            CHECK(*seen.get<name_component>(id) == nameBefore);
+            CHECK(world.view<const tracked>().changed<tracked>(since).entity_count() == 0);
+            CHECK(world.view<const name_component>().changed<name_component>(since).entity_count() == 0);
+        }
+        SUBCASE("a read that succeeds replaces the component and stamps it") {
+            const i64 liveBefore = tracked::live();
+            CONJURE_REQUIRE_OK(component_from_json(world, id, fixture.id<tracked>(), parse(R"({"value":9})").root()));
+            CHECK(seen.get<tracked>(id)->value == 9);
+            CHECK(tracked::live() == liveBefore);
+            const core::json::document renamed = parse(R"({"value":"another name, long enough for the heap too"})");
+            CONJURE_REQUIRE_OK(component_from_json(world, id, fixture.id<name_component>(), renamed.root()));
+            CHECK(seen.get<name_component>(id)->value == "another name, long enough for the heap too");
+            CONJURE_REQUIRE_OK(component_from_json(world, id, fixture.id<position>(), parse(R"({"y":5.0})").root()));
+            CHECK(*seen.get<position>(id) == position{1.0f, 5.0f, 3.0f});
+            // 64-byte aligned: the copy it is read into is aligned like the column.
+            const core::json::document wide = parse(R"({"values":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]})");
+            CONJURE_REQUIRE_OK(component_from_json(world, id, fixture.id<wide_component>(), wide.root()));
+            CHECK(seen.get<wide_component>(id)->values[15] == 16.0f);
+            CHECK(world.view<const tracked>().changed<tracked>(since).entity_count() == 1);
+            CHECK(world.view<const position>().changed<position>(since).entity_count() == 1);
+            CHECK(world.view<const wide_component>().changed<wide_component>(since).entity_count() == 1);
+        }
+    }
+
+    TEST_CASE("regression - code sweep F269 a component without reflection is read in place by its own hook") {
+        component_registry registry = {};
+        const core::result<component_id> id = registry.register_described(handle_component_desc());
+        CONJURE_REQUIRE_OK(id);
+        CONJURE_REQUIRE_OK(registry.register_component<entity_link>());
+        sHandleRegistry = &registry;
+        world world(registry);
+        const core::result<entity> owner = world.create_entity();
+        CONJURE_REQUIRE_OK(owner);
+        const core::result<void *> added = world.add_raw(owner.value(), id.value());
+        CONJURE_REQUIRE_OK(added);
+        static_cast<handle_component *>(added.value())->handle = 42;
+        const void *cell = std::as_const(world).get_raw(owner.value(), id.value());
+        sHandleCopies = 0;
+        sHandleDestroys = 0;
+        sHandleReadInto = nullptr;
+
+        // The hook is handed the component itself: no second one is made of what the handle stands for, and
+        // the first is not destroyed.
+        CONJURE_REQUIRE_OK(component_from_json(world, owner.value(), id.value(), parse(R"({"handle":7})").root()));
+        CHECK(sHandleReadInto == cell);
+        CHECK(sHandleCopies == 0);
+        CHECK(sHandleDestroys == 0);
+        CHECK(static_cast<const handle_component *>(cell)->handle == 7);
+
+        const core::json::document bad = parse(R"({"handle":"seven"})");
+        const core::result<void> refused = component_from_json(world, owner.value(), id.value(), bad.root());
+        CONJURE_CHECK_ERROR(refused, ecs_error::SERIALIZATION_FAILED);
+        CHECK(sHandleReadInto == cell);
+        CHECK(sHandleCopies == 0);
+        CHECK(sHandleDestroys == 0);
+        CHECK(static_cast<const handle_component *>(cell)->handle == 7);
+
+        // A hook that reads an archive of its own during a live read: inside that archive a local index is
+        // the right form again.
+        const core::json::document carrying = parse(
+          R"({"handle":9,"archive":{"entities":[{"components":{"test.link":{"target":0,"other":null}}}]}})"
+        );
+        CONJURE_REQUIRE_OK(component_from_json(world, owner.value(), id.value(), carrying.root()));
+        CHECK(static_cast<const handle_component *>(cell)->handle == 9);
+        sHandleRegistry = nullptr;
+    }
+
+    TEST_CASE("regression - code sweep F269 a live entity refuses an archive's local entity index") {
+        ecs_fixture fixture = {};
+        world &world = fixture.world;
+        const core::result<entity> created = world.create_entity(fixture.mask<entity_link, nested_component>());
+        CONJURE_REQUIRE_OK(created);
+        const entity id = created.value();
+        CONJURE_REQUIRE_OK(world.set(id, entity_link{id, NULL_ENTITY}));
+        const nested_component nestedBefore = *world.get<nested_component>(id);
+        // Reads below go through the const world: get() on a mutable world stamps the column it hands out.
+        const ecs::world &seen = world;
+        world.bump_version();
+        const u64 since = world.version();
+        world.bump_version();
+        const auto refused = [&](component_id component, std::string_view text, std::string_view pathStart) {
+            const core::json::document patch = parse(text);
+            const core::result<void> result = component_from_json(world, id, component, patch.root());
+            CONJURE_CHECK_ERROR(result, ecs_error::SERIALIZATION_FAILED);
+            if (result.has_value()) {
+                return;
+            }
+            const std::string message = result.get_error().message();
+            CHECK_MESSAGE(message.starts_with(pathStart), message);
+            CHECK_MESSAGE(message.find("external") != std::string::npos, message);
+        };
+
+        refused(fixture.id<entity_link>(), R"({"target":5})", "target: ");
+        refused(fixture.id<entity_link>(), R"({"other":0})", "other: ");
+        refused(fixture.id<nested_component>(), R"({"part":{"owner":3}})", "part.owner: ");
+        refused(fixture.id<nested_component>(), R"({"refs":[null,1]})", "refs");
+        CHECK(*seen.get<entity_link>(id) == entity_link{id, NULL_ENTITY});
+        CHECK(*seen.get<nested_component>(id) == nestedBefore);
+        CHECK(world.view<const entity_link>().changed<entity_link>(since).entity_count() == 0);
+
+        // The two forms a live entity takes still work.
+        const core::json::document relink =
+          parse(std::format(R"({{"target":null,"other":{{"external":"{}:{}"}}}})", id.index, id.generation));
+        CONJURE_REQUIRE_OK(component_from_json(world, id, fixture.id<entity_link>(), relink.root()));
+        CHECK(*seen.get<entity_link>(id) == entity_link{NULL_ENTITY, id});
+
+        // And an archive still reads its local indices, also right after a refused live read.
+        refused(fixture.id<entity_link>(), R"({"target":5})", "target: ");
+        const core::json::document archived =
+          parse(R"({"entities":[{"components":{"test.link":{"target":0,"other":1}}},{"components":{}}]})");
+        const core::result<entity_archive> loaded = read_archive_json(archived.root(), fixture.registry);
+        CONJURE_REQUIRE_OK(loaded);
+        entity_link loadedLink = {};
+        const std::span<const std::byte> linkBytes = loaded.value().component_bytes(0, fixture.id<entity_link>());
+        std::memcpy(&loadedLink, linkBytes.data(), sizeof(entity_link));
+        CHECK(loadedLink.target == entity::archive_local(0));
+        CHECK(loadedLink.other == entity::archive_local(1));
     }
 
     TEST_CASE("serialization - component_to_json and component_from_json on live entities") {

@@ -5,6 +5,7 @@
 #include "conjure/ecs/log_category.h"
 #include "conjure/ecs/world.h"
 
+#include "conjure/core/assert.h"
 #include "conjure/core/json/json.h"
 #include "conjure/core/log.h"
 #include "conjure/core/reflect/field_info.h"
@@ -13,6 +14,7 @@
 #include "conjure/core/uuid.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <format>
 #include <string>
@@ -58,6 +60,33 @@ namespace {
         return core::make_error(ecs_error::SERIALIZATION_FAILED, std::format("{}: {}", path, detail));
     }
 
+    // True while component_from_json reads into a component of a live world (code sweep F269): read_entity
+    // then refuses an archive's local index, which names an entity only inside its archive. A flag of the
+    // calling thread, because the default serializer's hook has no parameter that could carry the mode
+    // (component_serializer::readJson) and several threads read JSON at once.
+    thread_local bool sLiveRead = false;
+
+    /// <summary>
+    /// Sets the calling thread's read mode for a scope and puts the earlier one back: the innermost of
+    /// component_from_json (live) and read_archive_json (archive) decides, also when a readJson hook of one
+    /// calls the other.
+    /// </summary>
+    struct read_mode_scope {
+        bool previous = false;
+
+        explicit read_mode_scope(bool live) noexcept :
+            previous(sLiveRead) {
+            sLiveRead = live;
+        }
+
+        ~read_mode_scope() {
+            sLiveRead = previous;
+        }
+
+        read_mode_scope(const read_mode_scope &) = delete;
+        read_mode_scope &operator=(const read_mode_scope &) = delete;
+    };
+
     core::error wrap_reflect_error(const core::error &failure) {
         return core::make_error(ecs_error::SERIALIZATION_FAILED, strip_field_prefix(failure.message()));
     }
@@ -99,6 +128,13 @@ namespace {
             return NULL_ENTITY;
         }
         if (in.is_number()) {
+            if (sLiveRead) {
+                return failed(
+                  path,
+                  "an entity reference on a live entity must be {\"external\":\"<index>:<generation>\"} or null; "
+                  "a local index only names an entity inside an archive"
+                );
+            }
             if (!in.is_integer()) {
                 return failed(path, "entity reference must be an integer local index");
             }
@@ -619,6 +655,7 @@ core::result<entity_archive> conjure::ecs::read_archive_json(
         return core::make_error(ecs_error::SERIALIZATION_FAILED, "archive needs an \"entities\" array");
     }
 
+    const read_mode_scope archiveRead(false);
     entity_archive archive(registry);
     const component_info &unresolvedInfo = registry.info(component_id{0});
     usize entityIndex = 0;
@@ -748,5 +785,45 @@ core::result<void> conjure::ecs::component_from_json(
     if (!target.has_raw(owner, id)) {
         return core::make_error(ecs_error::COMPONENT_NOT_PRESENT, "entity does not hold the component");
     }
-    return read_component_json(registry.info(id), target.get_raw(owner, id, true), in);
+    const component_info &info = registry.info(id);
+    const read_mode_scope liveRead(true);
+    const bool copyable = info.ops.copy != nullptr || info.is_trivial();
+    if (info.is_tag() || info.is_transient() || info.reflection == nullptr || !copyable) {
+        // Nothing is read into a tag or a TRANSIENT component. A type without a reflection description is
+        // read in place by its own hook: what it stores can stand for something outside the world (a script
+        // set behind a handle), whose copy would be a second one of it, so the hook alone decides what a
+        // failure leaves behind. So is a type that cannot be copied.
+        return read_component_json(info, target.get_raw(owner, id, true), in);
+    }
+
+    // All or nothing (code sweep F269): the JSON is read into a copy of the component's fields, and the copy
+    // takes the component's place only when all of it was read. Members the JSON leaves out keep their value,
+    // because the copy starts as the live value. On a failure the component is as it was and its column is
+    // not stamped.
+    CONJURE_ASSERT(info.size <= MAX_COMPONENT_SIZE, "component_from_json: component larger than the limit");
+    alignas(MAX_COMPONENT_ALIGNMENT) std::array<std::byte, MAX_COMPONENT_SIZE> scratch = {};
+    void *copy = scratch.data();
+    const void *current = std::as_const(target).get_raw(owner, id);
+    if (info.ops.copy != nullptr) {
+        info.ops.copy(copy, current, 1);
+    } else {
+        std::memcpy(copy, current, info.size);
+    }
+    core::result<void> read = read_component_json(info, copy, in);
+    if (!read.has_value()) {
+        if (info.ops.destruct != nullptr) {
+            info.ops.destruct(copy, 1);
+        }
+        return read;
+    }
+    void *cell = target.get_raw(owner, id, true);
+    if (info.ops.destruct != nullptr) {
+        info.ops.destruct(cell, 1);
+    }
+    if (info.ops.relocate != nullptr) {
+        info.ops.relocate(cell, copy, 1);
+    } else {
+        std::memcpy(cell, copy, info.size);
+    }
+    return core::result<void>::success();
 }

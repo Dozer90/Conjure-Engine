@@ -292,6 +292,22 @@ reused, so a stale id can never alias another type and every world on the same r
   message. A failed `write_archive_json` leaves the writer with partial, unbalanced output.
   Types without custom hooks serialise through their reflection description (dynamic types included);
   `make_default_serializer<T>` wraps the same walker for C++ types.
+- **`component_from_json` is all or nothing** for a reflected type. The JSON is read into a copy of the
+  component (`ops.copy`, or the bytes of a trivial type) on the stack, and the copy takes the component's
+  place only when all of it was read; a failure leaves every member as it was and does not stamp the
+  column, so change detection and `changed<T>` see nothing. The price is one copy of the component per
+  call. A type without a reflection description is read in place by its own `readJson` hook instead:
+  what it stores can stand for something outside the world (scripting's script set behind a handle), and
+  a copy would make a second one of it, so the hook decides what a failure leaves behind. A type that is
+  neither trivial nor copyable is read in place too.
+- **A live entity takes no local index.** On `component_from_json` an entity field is `null` or
+  `{"external":"<index>:<generation>"}`. The bare integer of an archive is refused with
+  `SERIALIZATION_FAILED`, because `entity::archive_local(index)` names an entity only inside its archive
+  and would sit in the live component as a reference to nothing. The mode is a flag of the calling
+  thread that `component_from_json` sets and `read_archive_json` clears for its own duration, so an
+  archive read from inside a `readJson` hook still takes its local indices. `read_component_json` on
+  its own (prefab nodes, the editor's value conversions) reads in archive mode. A custom `readJson`
+  hook decides for the references it reads itself.
 - **Reflection constraint.** `core::reflect` demands of an `entity` field the alignment the owning
   type has (capped at 4 for a 4-byte aligned component, since `entity` is `{u32, u32}`), so a
   reflected component such as `parent {entity value; u32 siblingIndex}` needs no `alignas(8)`; an

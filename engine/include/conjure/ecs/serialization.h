@@ -210,8 +210,14 @@ namespace conjure::ecs {
 
     /// <summary>
     /// Updates the live component 'id' of 'owner' from JSON (missing members keep their value) and
-    /// stamps its column version. Same lookup errors as component_to_json; SERIALIZATION_FAILED with
-    /// the field path for malformed input.
+    /// stamps its column version. All or nothing for a reflected type: when the JSON cannot be read,
+    /// the component keeps every member as it was and its column is not stamped. A type without a
+    /// reflection description is read in place by its own readJson hook, which decides what a failure
+    /// leaves behind (so is a type that is neither trivial nor copyable). An entity reference is null
+    /// or {"external":"<index>:<generation>"}; an archive's bare local index is refused, because it
+    /// names an entity only inside its archive (a custom readJson hook decides for the references it
+    /// reads itself). Same lookup errors as component_to_json; SERIALIZATION_FAILED with the field
+    /// path for malformed input.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<void> component_from_json(
       world &target,
