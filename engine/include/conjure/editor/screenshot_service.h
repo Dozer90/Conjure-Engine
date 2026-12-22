@@ -154,6 +154,7 @@ namespace conjure::editor {
             std::shared_ptr<bool> mAlive = nullptr;         // completions posted from jobs check it before touching us
             u32 mCompleted = 0;
             u32 mEncoding = 0;                              // captures handed to a job and not yet completed
+            u32 mEncodingEpoch = 0;                         // cancel_pending() raises it: older captures do not count
 
         public:
             explicit screenshot_service(editor_context &context);
@@ -191,8 +192,10 @@ namespace conjure::editor {
             void tick();
 
             /// <summary>
-            /// Fails every waiting request with CANCELLED (engine restart, shutdown) and forgets it; captures
-            /// already encoding finish writing their file but their reply was cancelled by the dispatcher.
+            /// Fails every waiting request with CANCELLED (engine restart, shutdown) and forgets it. Captures
+            /// already encoding finish writing their file, and their reply is the dispatcher's to cancel, but
+            /// encoding_count() stops counting them: an engine that shuts down drops their completions with its
+            /// main-thread queue, so they would be counted for ever.
             /// </summary>
             void cancel_pending();
 
@@ -204,7 +207,7 @@ namespace conjure::editor {
             }
 
             /// <summary>
-            /// Captures handed to a job whose completion has not run yet.
+            /// Captures handed to a job since the last cancel_pending() whose completion has not run yet.
             /// </summary>
             [[nodiscard]] u32 encoding_count() const noexcept {
                 return mEncoding;

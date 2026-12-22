@@ -31,7 +31,17 @@ through `scheduler::find_system` and `ecs_module_consumer::module_of_system`; co
 the started adapters down in reverse (detaching the layers first when step 20 failed) and the object stays
 reusable (state `CREATED`). `shutdown()` is idempotent and follows 06 3.5: `jobs.wait_idle()`,
 `device.wait_idle()`, `scene_manager::unload_all()`, `asset_manager::collect()`, layers, adapters in reverse,
-core.
+core. The main-thread tasks nobody ran, the application's own and those in core's process-wide queue
+(`core::jobs::post_to_main_thread`), are dropped on the way, at three points: once the layers are detached and
+before the collect that follows them, so an asset handle a task held is released while that collect can still free
+the asset; each time a module is about to unload while the subsystems stop, for what a subsystem or the module
+itself posted meanwhile (the application listens for `modules::module_unloading_event`, which comes after the
+module's `onDeactivating` and before its binary closes); and in `stop_core()` after `jobs.stop()`. Each drop goes on
+until both queues are empty, so a task that a dropped one posts as it is destroyed goes too. What a task holds is
+therefore destroyed while the module its code or data may come from is still loaded, and a task one session left
+never runs in the next application of the same process, which is what the editor's `project.open` starts (code
+sweep F582). A failed start drops them the same way, and so does the failed step's own clean-up: when the modules
+step fails, it unloads the modules that did load.
 
 Runtime components (`docs/design/19_ui_system.md` 12.1.15) load at the end of `start_core()`, after the mounts and
 before step 8 registers any asset type. `runtime_components.h` holds the table the engine loads itself (one row:

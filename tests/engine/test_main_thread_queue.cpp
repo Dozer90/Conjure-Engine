@@ -2,12 +2,18 @@
 
 #include "conjure/testing/assert_capture.h"
 
+#include "conjure/core/jobs/dedicated_thread.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/types.h"
 #include "engine/main_thread_queue.h"
 
 #include <atomic>
+#include <functional>
+#include <memory>
+#include <stop_token>
+#include <thread>
+#include <utility>
 #include <vector>
 
 // main_thread_queue.h (docs/design/06_engine_loop.md 2.9 "post_to_main_thread", 6): tasks posted from
@@ -15,6 +21,27 @@
 
 using namespace conjure;
 using namespace conjure::engine;
+
+namespace {
+
+    /// <summary>
+    /// Calls 'atExit' when it is destroyed: what a queued task holds may use the queue as it goes.
+    /// </summary>
+    class queue_test_calls_when_destroyed final {
+        private:
+            std::function<void()> mAtExit = {};
+
+        public:
+            explicit queue_test_calls_when_destroyed(std::function<void()> atExit) :
+                mAtExit(std::move(atExit)) {}
+            ~queue_test_calls_when_destroyed() {
+                mAtExit();
+            }
+
+            queue_test_calls_when_destroyed(const queue_test_calls_when_destroyed &) = delete;
+            queue_test_calls_when_destroyed &operator=(const queue_test_calls_when_destroyed &) = delete;
+    };
+}
 
 TEST_SUITE("engine/main_thread_queue") {
 
@@ -78,6 +105,51 @@ TEST_SUITE("engine/main_thread_queue") {
         CHECK(queue.pending_count() == 0);
         CHECK(queue.drain() == 0);
         CHECK(runs == 0);
+    }
+
+    TEST_CASE("regression - code sweep F582 clear destroys the tasks outside the lock, so what one holds may use "
+              "the queue") {
+        main_thread_queue queue = {};
+        u32 runs = 0;
+        usize pendingAtExit = 99;
+        queue.post([held = std::make_shared<queue_test_calls_when_destroyed>([&queue, &runs, &pendingAtExit]() {
+            pendingAtExit = queue.pending_count();
+            queue.post([&runs]() {
+                ++runs;
+            });
+        })]() {
+            (void) held;
+        });
+        queue.clear();
+        CHECK(pendingAtExit == 0);
+
+        // The task posted from the destructor came after the clear took its tasks: it waits for the next one.
+        CHECK(queue.pending_count() == 1);
+        queue.clear();
+        CHECK(queue.pending_count() == 0);
+        CHECK(queue.drain() == 0);
+        CHECK(runs == 0);
+    }
+
+    TEST_CASE("regression - code sweep F582 clear lets what a task holds join a thread that posts to the queue") {
+        main_thread_queue queue = {};
+        // The thread posts once it is asked to stop, and the destructor of dedicated_thread asks and then joins:
+        // with the queue's lock held around it, the post could never get in.
+        std::shared_ptr<core::jobs::dedicated_thread> poster = std::make_shared<core::jobs::dedicated_thread>(
+          "late poster",
+          [&queue](std::stop_token stop) {
+              while (!stop.stop_requested()) {
+                  std::this_thread::yield();
+              }
+              queue.post([]() {});
+          }
+        );
+        queue.post([poster]() {});
+        poster.reset();
+        queue.clear();
+        CHECK(queue.pending_count() == 1);
+        queue.clear();
+        CHECK(queue.pending_count() == 0);
     }
 
     TEST_CASE("main_thread_queue - a nested drain asserts and runs nothing") {

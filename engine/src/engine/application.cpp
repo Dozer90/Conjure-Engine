@@ -46,6 +46,7 @@
 #include "conjure/ecs/ecs_error.h"
 #include "conjure/ecs/scheduler.h"
 #include "conjure/ecs/system_phase.h"
+#include "conjure/modules/module_events.h"
 #include "conjure/modules/module_manager.h"
 #include "conjure/modules/module_registry.h"
 #include "conjure/text/register.h"
@@ -257,6 +258,43 @@ namespace {
           std::format("subsystem '{}' could not register its systems: {}", subsystem, failure.to_string())
         );
     }
+
+    /// <summary>
+    /// Drops the main-thread tasks nobody ran, the application's own and those in core's process-wide queue,
+    /// and logs how many when there were any. A dropped task is destroyed without running (code sweep F582).
+    /// </summary>
+    void drop_main_thread_tasks(main_thread_queue &ownQueue) {
+        // What a dropped task holds may post another task as it goes, to either queue: until both are empty.
+        usize dropped = 0;
+        while (true) {
+            const usize own = ownQueue.pending_count();
+            ownQueue.clear();
+            const usize shared = core::jobs::clear_main_thread_queue();
+            if (own + shared == 0) {
+                break;
+            }
+            dropped += own + shared;
+        }
+        if (dropped > 0) {
+            CONJURE_LOG_DEBUG(LOG_ENGINE, "shutdown dropped {} main-thread task(s) that had not run", dropped);
+        }
+    }
+
+    /// <summary>
+    /// While the returned subscription lives, the main-thread tasks nobody ran are dropped each time a module is
+    /// about to unload. The event comes after the module's onDeactivating and before its binary closes: the last
+    /// moment at which what a task of that module holds can still be destroyed, and the only one that also covers
+    /// a task the module posts as it deactivates (code sweep F582). It is held only where every queued task is
+    /// about to be dropped anyway, while the subsystems stop; a reload in a running session keeps its tasks.
+    /// </summary>
+    [[nodiscard]] core::event_subscription drop_tasks_before_each_unload(
+      core::event_bus &events,
+      main_thread_queue &ownQueue
+    ) {
+        return events.subscribe<modules::module_unloading_event>([&ownQueue](const modules::module_unloading_event &) {
+            drop_main_thread_tasks(ownQueue);
+        });
+    }
 }
 
 /*===========================================================================*/
@@ -368,7 +406,10 @@ core::result<void> application::initialise() {
         // A failure after step 19 (the startup scene) leaves the layers attached: detach them while the
         // window, device and module objects they point at are still alive.
         mLayers.detach_all(mContext);
-        // As in shutdown: a layer may have held the last handle to an asset of a module's type (code sweep A14-2).
+        // As in shutdown: the tasks nobody ran go while the modules they may come from are still loaded, and
+        // before the collect, because a layer or a task may have held the last handle to an asset of a module's
+        // type (code sweeps F582 and A14-2).
+        drop_main_thread_tasks(*mMainThreadQueue);
         if (mServices != nullptr && mServices->assetManager != nullptr) {
             CONJURE_UNUSED(mServices->assetManager->collect());
         }
@@ -453,8 +494,14 @@ void application::shutdown() {
 
     // 3. Layers.
     mLayers.detach_all(mContext);
-    // Layers may have held the last handle to an asset of a module's type: collect again, so the modules
-    // stopped next can unregister their types (code sweep A14-2).
+
+    // The main-thread tasks nobody ran go before the subsystems do. What a task holds may come from a module, and
+    // the modules unload while the subsystems stop; left queued, a task in core's queue would run in the next
+    // application this process starts (code sweep F582).
+    drop_main_thread_tasks(*mMainThreadQueue);
+
+    // A layer or a dropped task may have held the last handle to an asset of a module's type: collect again, so
+    // the modules stopped next can unregister their types (code sweep A14-2).
     if (mServices != nullptr && mServices->assetManager != nullptr) {
         CONJURE_UNUSED(mServices->assetManager->collect());
     }
@@ -790,7 +837,9 @@ void application::stop_core() {
     services.engineFileSystem.reset();
     services.frameMemory.reset();
     services.jobs.stop();
-    mMainThreadQueue->clear();
+    // Once more, for what the subsystems and the last jobs posted while they stopped: after this no thread the
+    // application started is left to post.
+    drop_main_thread_tasks(*mMainThreadQueue);
     if (services.logFileSink != nullptr) {
         // The last hold removes the sink and flushes it; a host's hold keeps it installed for what follows.
         core::log::release_log_file(services.logFileSink);
@@ -848,7 +897,11 @@ core::result<void> application::start_subsystems() {
         const core::result<void> started = subsystem.startup(mContext);
         mAcceptingModuleSubsystems = false;
         if (!started.has_value()) {
-            // The failed step cleans up what it half-built; the started ones unwind in reverse.
+            // The failed step cleans up what it half-built; the started ones unwind in reverse. When it is the
+            // modules step, that unloads the modules which did load, so the tasks queued by then go first, as they
+            // do while the subsystems stop.
+            const core::event_subscription dropping =
+              drop_tasks_before_each_unload(services.events, *mMainThreadQueue);
             subsystem.shutdown(mContext);
             return started;
         }
@@ -922,9 +975,16 @@ void application::stop_subsystems() {
         order.erase(order.begin() + static_cast<isize>(assetsSlot));
         order.insert(order.begin() + static_cast<isize>(ecsSlot), assetsIndex);
     }
-    for (const usize index : order) {
-        if (index < mStartedSubsystemCount) {
-            mSubsystems[index]->shutdown(mContext);
+    {
+        // The modules unload in here. A task queued since the last drop, by a subsystem that stopped before them
+        // or by a module as it deactivates, goes before the module it may come from does.
+        const core::event_subscription dropping = mServices != nullptr
+          ? drop_tasks_before_each_unload(mServices->events, *mMainThreadQueue)
+          : core::event_subscription();
+        for (const usize index : order) {
+            if (index < mStartedSubsystemCount) {
+                mSubsystems[index]->shutdown(mContext);
+            }
         }
     }
     // Hand the user subsystems back so a reused application starts them again (initialise after a failure).

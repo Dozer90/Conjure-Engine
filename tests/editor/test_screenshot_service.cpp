@@ -7,6 +7,7 @@
 
 #include "conjure/core/image.h"
 #include "conjure/core/jobs/job_system.h"
+#include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/json/document.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
@@ -284,6 +285,86 @@ TEST_SUITE("editor/screenshot_service") {
         CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "never.png"));
         editor.context().unregister_response_sink(client);
         editor.context().events().unregister_client(client);
+    }
+
+    TEST_CASE("screenshot_service - cancel_pending stops counting a capture that is still encoding") {
+        editor_test::headless_editor editor = {};
+        screenshot_service &service = editor.context().screenshots();
+        service.set_backend(std::make_unique<memory_screenshot_backend>(core::rgba8{7, 8, 9, 255}));
+        // The encode has to go to a job: written inline, the capture is complete when tick() returns.
+        REQUIRE(editor.context().engine_context().jobs != nullptr);
+        REQUIRE(editor.context().engine_context().jobs->worker_count() > 0);
+        std::optional<protocol_response> captured = std::nullopt;
+        const u32 client = editor.context().events().register_client({});
+        editor.context().register_response_sink(client, [&captured](const protocol_response &response) {
+            captured = response;
+        });
+        protocol_request request = {};
+        request.id = make_id(5);
+        request.command = "view.screenshot";
+        request.args = core::json::object({
+          {"path", (editor.project_directory() / "counted.png").generic_string()},
+          {"width", 16},
+          {"height", 16},
+        });
+        request.clientId = client;
+        CHECK_FALSE(editor.context().dispatcher().dispatch(request).has_value());
+        service.tick();
+        CHECK(service.pending_count() == 0);
+        CHECK(service.encoding_count() == 1);
+
+        service.cancel_pending();
+        CHECK(service.encoding_count() == 0);
+
+        // The engine goes on here, so the completion still runs: it answers the request and takes nothing from a
+        // count that no longer holds its capture.
+        REQUIRE(editor_test::pump_until(editor, [&captured]() { return captured.has_value(); }));
+        CHECK(captured->ok);
+        CHECK(service.completed_count() == 1);
+        CHECK(service.encoding_count() == 0);
+        editor.context().unregister_response_sink(client);
+        editor.context().events().unregister_client(client);
+    }
+
+    TEST_CASE("regression - code sweep F582 a capture still encoding when project.open restarts the engine goes "
+              "with that engine") {
+        editor_test::headless_editor editor = {};
+        editor_context &context = editor.context();
+        screenshot_service &service = context.screenshots();
+        service.set_backend(std::make_unique<memory_screenshot_backend>(core::rgba8{4, 5, 6, 255}));
+        // The encode has to go to a job: written inline, the capture would be complete before the restart.
+        REQUIRE(context.engine_context().jobs != nullptr);
+        REQUIRE(context.engine_context().jobs->worker_count() > 0);
+        const std::filesystem::path other = editor.project_directory() / "second";
+        editor_test::write_project(other, "second");
+        editor.trust_project(other);
+
+        const std::filesystem::path picture = editor.project_directory() / "restart.png";
+        protocol_request request = {};
+        request.id = make_id(6);
+        request.command = "view.screenshot";
+        request.args = core::json::object({{"path", picture.generic_string()}, {"width", 16}, {"height", 16}});
+        request.clientId = editor.client_id();
+        CHECK_FALSE(context.dispatcher().dispatch(request).has_value());
+        CHECK(service.pending_count() == 1);
+        (void) editor.ok("project.open", core::json::object({{"path", other.generic_string()}}));
+
+        // One frame. Its tick captures the picture and hands it to a job after the frame has drained the
+        // main-thread queue, and the restart at the frame's end waits for that job: the completion is queued for
+        // an engine that then stops.
+        editor.pump(1);
+        REQUIRE(context.project() != nullptr);
+        REQUIRE(context.project()->description().name == "second");
+        CHECK(service.pending_count() == 0);
+        CHECK(std::filesystem::is_regular_file(picture));
+
+        // The completion went with the old engine. Nothing waits in the process's queue for a frame of the new
+        // engine to run (this editor posts nothing else to it), and the service no longer counts the capture.
+        CHECK(core::jobs::main_thread_queue_size() == 0);
+        CHECK(service.encoding_count() == 0);
+        editor.pump(3);
+        CHECK(service.completed_count() == 0);
+        CHECK(service.encoding_count() == 0);
     }
 
     TEST_CASE("screenshot_service::parse_request - validates every argument") {

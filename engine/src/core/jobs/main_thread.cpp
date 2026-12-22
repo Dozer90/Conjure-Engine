@@ -109,6 +109,32 @@ usize conjure::core::jobs::drain_main_thread_queue() {
     return ran;
 }
 
+usize conjure::core::jobs::clear_main_thread_queue() {
+    // As in the drain: the tasks are the main thread's, and so is destroying what they hold.
+    const bool onMainThread = main_thread_id() == std::this_thread::get_id();
+    CONJURE_ASSERT(onMainThread, "clear_main_thread_queue called off the main thread");
+    if (!onMainThread) {
+        return 0;
+    }
+
+    // Each batch is taken under the lock and destroyed outside it: what a task holds may post to this queue, or
+    // ask its size, from its destructor. A task posted that way would outlive the clear, so the loop goes on
+    // until it finds the queue empty.
+    main_thread_state &shared = state();
+    usize dropped = 0;
+    while (true) {
+        std::vector<std::function<void()>> batch = {};
+        {
+            const std::scoped_lock lock(shared.queueMutex);
+            batch.swap(shared.queue);
+        }
+        if (batch.empty()) {
+            return dropped;
+        }
+        dropped += batch.size();
+    }
+}
+
 usize conjure::core::jobs::main_thread_queue_size() {
     main_thread_state &shared = state();
     const std::scoped_lock lock(shared.queueMutex);

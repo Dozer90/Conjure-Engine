@@ -6,7 +6,13 @@
 #include "conjure/testing/test_environment.h"
 #include "engine_test_support.h"
 
+#include "conjure/assets/asset_extension_desc.h"
+#include "conjure/assets/asset_loader.h"
+#include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_pack.h"
+#include "conjure/assets/asset_source.h"
+#include "conjure/assets/asset_types.h"
+#include "conjure/assets/cooked_blob.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/error.h"
 #include "conjure/core/image.h"
@@ -39,6 +45,7 @@
 #include "conjure/modules/module_entry.h"
 #include "conjure/modules/module_manager.h"
 #include "conjure/modules/module_registrar.h"
+#include "conjure/modules/module_registration_set.h"
 #include "conjure/modules/module_registry.h"
 #include "conjure/modules/module_types.h"
 #include "conjure/scene/scene.h"
@@ -65,15 +72,19 @@
     #include "engine/subsystems/renderer_components.h"
 #endif
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -102,6 +113,19 @@ namespace {
 
 CONJURE_REFLECT_STRUCT(requested_label, "test.requested_label", CONJURE_FIELD(text));
 CONJURE_COMPONENT(requested_label, "test.requested_label");
+
+namespace {
+
+    /// <summary>
+    /// The payload of the asset type the asset module registers. It stands for a type a plugin's library
+    /// defines: while one is loaded, the module cannot unload.
+    /// </summary>
+    struct held_note {
+        std::string text = {};
+    };
+}
+
+CONJURE_DECLARE_ASSET_TYPE(held_note, "test.application.held_note");
 
 using namespace conjure;
 using namespace conjure::engine;
@@ -317,6 +341,273 @@ namespace {
             uninstall_rasteriser_at_exit(uninstall_rasteriser_at_exit &&) = delete;
             uninstall_rasteriser_at_exit &operator=(uninstall_rasteriser_at_exit &&) = delete;
     };
+
+    /// <summary>
+    /// What a queued main-thread task holds: it writes "<name>.destroyed" to the log when the last task holding it
+    /// is destroyed, whether that task ran or was dropped.
+    /// </summary>
+    class task_cargo final {
+        private:
+            std::vector<std::string> *mLog = nullptr;
+            std::string mName = {};
+
+        public:
+            task_cargo(std::vector<std::string> &log, std::string name) :
+                mLog(&log),
+                mName(std::move(name)) {}
+            ~task_cargo() {
+                mLog->push_back(mName + ".destroyed");
+            }
+
+            task_cargo(const task_cargo &) = delete;
+            task_cargo &operator=(const task_cargo &) = delete;
+
+        public:
+            void ran() const {
+                mLog->push_back(mName + ".ran");
+            }
+    };
+
+    /// <summary>
+    /// Calls 'atExit' when it is destroyed: what a queued task holds may post another task as it goes.
+    /// </summary>
+    class calls_when_destroyed final {
+        private:
+            std::function<void()> mAtExit = {};
+
+        public:
+            explicit calls_when_destroyed(std::function<void()> atExit) :
+                mAtExit(std::move(atExit)) {}
+            ~calls_when_destroyed() {
+                mAtExit();
+            }
+
+            calls_when_destroyed(const calls_when_destroyed &) = delete;
+            calls_when_destroyed &operator=(const calls_when_destroyed &) = delete;
+    };
+
+    /// <summary>
+    /// A subsystem whose first shutdown posts one task to core's main-thread queue, as a subsystem does that
+    /// finishes work on another thread while it stops. The queue then holds the only copy of the task.
+    /// </summary>
+    class late_post_subsystem final : public engine_subsystem {
+        private:
+            std::function<void()> mTask = {};
+
+        public:
+            explicit late_post_subsystem(std::function<void()> task) :
+                mTask(std::move(task)) {}
+            ~late_post_subsystem() override = default;
+
+        public:
+            [[nodiscard]] std::string_view name() const noexcept override {
+                return "late_post";
+            }
+
+            [[nodiscard]] core::result<void> startup(engine_context &context) override {
+                (void) context;
+                return core::result<void>::success();
+            }
+
+            void shutdown(engine_context &context) override {
+                (void) context;
+                if (mTask) {
+                    core::jobs::post_to_main_thread(std::exchange(mTask, nullptr));
+                }
+            }
+    };
+
+    /// <summary>
+    /// Runs what is left in core's main-thread queue when it goes out of scope. The queue is the process's, so a
+    /// case that fails must not leave the next one a task that points into its stack. Declare it after what the
+    /// tasks of the case refer to.
+    /// </summary>
+    class run_core_queue_at_exit {
+        public:
+            run_core_queue_at_exit() = default;
+            ~run_core_queue_at_exit() {
+                core::jobs::set_main_thread();
+                while (core::jobs::drain_main_thread_queue() > 0) {
+                }
+            }
+
+            run_core_queue_at_exit(const run_core_queue_at_exit &) = delete;
+            run_core_queue_at_exit &operator=(const run_core_queue_at_exit &) = delete;
+            run_core_queue_at_exit(run_core_queue_at_exit &&) = delete;
+            run_core_queue_at_exit &operator=(run_core_queue_at_exit &&) = delete;
+    };
+
+    /// <summary>
+    /// Index of 'entry' in 'log', or log.size() when it is not there.
+    /// </summary>
+    [[nodiscard]] usize position_in(const std::vector<std::string> &log, std::string_view entry) {
+        return static_cast<usize>(std::distance(log.begin(), std::find(log.begin(), log.end(), entry)));
+    }
+
+    /// <summary>
+    /// Index of the first of 'messages' that contains 'text', or messages.size() when none does.
+    /// </summary>
+    [[nodiscard]] usize first_message_with(const std::vector<std::string> &messages, std::string_view text) {
+        const auto found = std::find_if(messages.begin(), messages.end(), [text](const std::string &message) {
+            return message.find(text) != std::string::npos;
+        });
+        return static_cast<usize>(std::distance(messages.begin(), found));
+    }
+
+    /// <summary>
+    /// What a queued task holds in the cases that place its end among the engine's own log lines: it logs
+    /// "<name> is destroyed" when the last task holding it is destroyed. A module logs "unloaded module" once
+    /// its binary is closed, and what a task of that module holds has to be destroyed before then.
+    /// </summary>
+    [[nodiscard]] std::shared_ptr<calls_when_destroyed> logs_when_destroyed(std::string name) {
+        return std::make_shared<calls_when_destroyed>([name = std::move(name)]() {
+            CONJURE_LOG_INFO(LOG_ENGINE, "{} is destroyed", name);
+        });
+    }
+
+    /// <summary>
+    /// inline_config() with INFO lines logged: "unloaded module" and the line of logs_when_destroyed are INFO.
+    /// </summary>
+    [[nodiscard]] engine_config config_with_info_lines() {
+        engine_config config = engine_test::inline_config();
+        config.logLevel = core::log_level::INFO;
+        return config;
+    }
+
+    /// <summary>
+    /// A subsystem whose startup runs the function the case gives it, as a game's own subsystem does its work
+    /// when it starts: after the modules have loaded.
+    /// </summary>
+    class startup_call_subsystem final : public engine_subsystem {
+        private:
+            std::function<void(engine_context &)> mAtStartup = {};
+
+        public:
+            explicit startup_call_subsystem(std::function<void(engine_context &)> atStartup) :
+                mAtStartup(std::move(atStartup)) {}
+            ~startup_call_subsystem() override = default;
+
+        public:
+            [[nodiscard]] std::string_view name() const noexcept override {
+                return "startup_call";
+            }
+
+            [[nodiscard]] core::result<void> startup(engine_context &context) override {
+                mAtStartup(context);
+                return core::result<void>::success();
+            }
+
+            void shutdown(engine_context &context) override {
+                (void) context;
+            }
+    };
+
+    /*-----------------------------------------------------------------------*/
+    // A static module that posts a task to core's main-thread queue as it deactivates.
+
+    /// <summary>
+    /// The task the posting module posts from its onDeactivating (empty: none). A plugin that tells the main
+    /// thread something as it goes posts the same way, and the task's code is then the plugin's.
+    /// </summary>
+    std::function<void()> sDeactivationTask = {};
+
+    void post_while_deactivating(modules::module_context &context) {
+        CONJURE_UNUSED(context);
+        if (sDeactivationTask) {
+            core::jobs::post_to_main_thread(std::exchange(sDeactivationTask, nullptr));
+        }
+    }
+
+    modules::module_entry_status posting_module_entry(modules::module_context &context) {
+        context.registrar().set_lifecycle(modules::module_lifecycle{.onDeactivating = &post_while_deactivating});
+        return modules::module_entry_status::OK;
+    }
+
+    constexpr const char *POSTING_MODULE_MANIFEST =
+      R"({"schema": 1, "name": "test.f582_posting", "version": "1.0.0", "engine": "*"})";
+
+    /*-----------------------------------------------------------------------*/
+    // A static module that registers the held_note asset type, and its one asset.
+
+    class held_note_loader final : public assets::typed_asset_loader<held_note, held_note> {
+        public:
+            held_note_loader() {}
+            ~held_note_loader() override {}
+
+        protected:
+            [[nodiscard]] core::result<held_note> load_cpu_typed(
+              const assets::load_context &context,
+              std::span<const std::byte> payloadBytes
+            ) const override {
+                CONJURE_UNUSED(context);
+                CONJURE_UNUSED(payloadBytes);
+                return held_note{};
+            }
+
+            [[nodiscard]] core::result<held_note> finalise_typed(
+              const assets::finalise_context &context,
+              held_note &&intermediate
+            ) const override {
+                CONJURE_UNUSED(context);
+                return std::move(intermediate);
+            }
+    };
+
+    [[nodiscard]] std::unique_ptr<assets::asset_loader> create_held_note_loader() {
+        return std::make_unique<held_note_loader>();
+    }
+
+    modules::module_entry_status held_note_module_entry(modules::module_context &context) {
+        assets::asset_type_extension_desc type = {};
+        type.name = "test.application.held_note";
+        type.version = 1;
+        type.createLoader = &create_held_note_loader;
+        context.registrar().register_extension(type);
+        return modules::module_entry_status::OK;
+    }
+
+    constexpr const char *HELD_NOTE_MODULE_MANIFEST =
+      R"({"schema": 1, "name": "test.f582_assets", "version": "1.0.0", "engine": "*"})";
+
+    [[nodiscard]] modules::static_module_desc held_note_module_desc() {
+        modules::static_module_desc desc = {};
+        desc.identifier = "test.f582_assets";
+        desc.manifestJson = HELD_NOTE_MODULE_MANIFEST;
+        desc.entry = &modules::detail::entry_thunk<&held_note_module_entry>;
+        return desc;
+    }
+
+    [[nodiscard]] assets::asset_id held_note_id() noexcept {
+        return assets::asset_id(0x5820000000000001ull, 0x4000000000000001ull);
+    }
+
+    /// <summary>
+    /// Loads the asset module into a started engine, then its one asset, and returns the handle that keeps the
+    /// asset LOADED. Until that handle is gone and the asset collected, the module's type is in use.
+    /// </summary>
+    [[nodiscard]] assets::asset_handle load_held_note(
+      const engine_context &context,
+      const modules::static_module_desc &moduleDesc
+    ) {
+        modules::module_manager &manager = CONJURE_REQUIRE_NOT_NULL(context.modules);
+        const core::result<modules::module_id> added = manager.add_static_module(moduleDesc);
+        CONJURE_REQUIRE_OK(added);
+        CONJURE_REQUIRE_OK(manager.load(added.value()));
+
+        assets::cooked_blob_header header = {};
+        header.type = assets::asset_type_traits<held_note>::id();
+        header.typeVersion = 1;
+        header.importerVersion = 1;
+        header.id = held_note_id();
+        std::unique_ptr<assets::memory_asset_source> source = std::make_unique<assets::memory_asset_source>();
+        source->add(assets::make_cooked_blob(header, {}, {std::byte{1}}), "assets://held.note");
+        assets::asset_manager &assetManager = CONJURE_REQUIRE_NOT_NULL(context.assets);
+        assetManager.add_source(std::move(source));
+        assets::asset_handle handle = assetManager.load(held_note_id());
+        assetManager.flush();
+        REQUIRE(handle.state() == assets::asset_state::LOADED);
+        return handle;
+    }
 
     /// <summary>
     /// The descriptor of a project boot: the project's settings (its startup scene among them) applied over the
@@ -1339,6 +1630,306 @@ TEST_SUITE("engine/application") {
         CONJURE_CHECK_ASSERTS(app.add_subsystem(std::make_unique<engine_test::probe_subsystem>("late", log)));
         CHECK(engine_test::filter_log(log, "late.startup").empty());
         app.shutdown();
+    }
+
+    TEST_CASE("regression - code sweep F582 a task left in core's main-thread queue does not run in the next "
+              "application") {
+        int runs = 0;
+        const run_core_queue_at_exit emptied = {};
+        {
+            application first(engine_test::make_desc(engine_test::inline_config()));
+            CONJURE_REQUIRE_OK(first.initialise());
+            CONJURE_REQUIRE_OK(first.step_frame());
+            // Posted after the last frame, as a build or an encode that ends while the session closes posts.
+            core::jobs::post_to_main_thread([&runs]() {
+                ++runs;
+            });
+            first.shutdown();
+        }
+        CHECK(core::jobs::main_thread_queue_size() == 0);
+
+        // The editor's project.open starts the next engine in the same process, and its first frame drains the
+        // queue.
+        application second(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(second.initialise());
+        CONJURE_REQUIRE_OK(second.step_frame());
+        CHECK(runs == 0);
+        second.shutdown();
+    }
+
+    TEST_CASE("regression - code sweep F582 shutdown drops the queued main-thread tasks before the subsystems stop") {
+        std::vector<std::string> log = {};
+        const run_core_queue_at_exit emptied = {};
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        app.add_subsystem(std::make_unique<engine_test::probe_subsystem>("probe", log));
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        log.clear();
+
+        // One task in each queue. What a task holds may come from a module, and the modules unload while the
+        // subsystems stop: it has to be destroyed before that.
+        app.post_to_main_thread([cargo = std::make_shared<task_cargo>(log, "application")]() {
+            cargo->ran();
+        });
+        core::jobs::post_to_main_thread([cargo = std::make_shared<task_cargo>(log, "core")]() {
+            cargo->ran();
+        });
+        app.shutdown();
+
+        const usize stopped = position_in(log, "probe.shutdown");
+        REQUIRE(stopped < log.size());
+        CHECK(position_in(log, "application.destroyed") < stopped);
+        CHECK(position_in(log, "core.destroyed") < stopped);
+        CHECK(position_in(log, "application.ran") == log.size());
+        CHECK(position_in(log, "core.ran") == log.size());
+        CHECK(core::jobs::main_thread_queue_size() == 0);
+    }
+
+    TEST_CASE("regression - code sweep F582 a task posted while the subsystems stop does not run in the next "
+              "application") {
+        int runs = 0;
+        const run_core_queue_at_exit emptied = {};
+        {
+            application first(engine_test::make_desc(engine_test::inline_config()));
+            first.add_subsystem(std::make_unique<late_post_subsystem>([&runs]() {
+                ++runs;
+            }));
+            CONJURE_REQUIRE_OK(first.initialise());
+            CONJURE_REQUIRE_OK(first.step_frame());
+            first.shutdown();
+        }
+        CHECK(core::jobs::main_thread_queue_size() == 0);
+
+        application second(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(second.initialise());
+        CONJURE_REQUIRE_OK(second.step_frame());
+        CHECK(runs == 0);
+        second.shutdown();
+    }
+
+    TEST_CASE("regression - code sweep F582 a task that a dropped task posts as it goes is dropped too") {
+        int runs = 0;
+        const run_core_queue_at_exit emptied = {};
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        // Posted while the subsystems stop, so only the last drop sees it: a task in core's queue that posts to the
+        // application's queue when it is destroyed.
+        app.add_subsystem(std::make_unique<late_post_subsystem>(
+          [held = std::make_shared<calls_when_destroyed>([&app, &runs]() {
+              app.post_to_main_thread([&runs]() {
+                  ++runs;
+              });
+          })]() {
+              (void) held;
+          }
+        ));
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        app.shutdown();
+        CHECK(core::jobs::main_thread_queue_size() == 0);
+
+        // The same application starts again: nothing its first session left runs.
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(runs == 0);
+        app.shutdown();
+    }
+
+    TEST_CASE("regression - code sweep F582 a task posted while the subsystems stop is dropped before the modules "
+              "unload") {
+        const log_capture logs = {};
+        const run_core_queue_at_exit emptied = {};
+        application app(engine_test::make_desc(config_with_info_lines()));
+        // The subsystems a game adds stop first, and the modules after them. A task one of them posts as it stops
+        // may be a module's, so it cannot wait for the drop that follows the last subsystem.
+        app.add_subsystem(std::make_unique<late_post_subsystem>([held = logs_when_destroyed("the late task")]() {
+            (void) held;
+        }));
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        app.shutdown();
+
+        const std::vector<std::string> messages = logs.messages();
+        const usize unloaded = first_message_with(messages, "unloaded module");
+        REQUIRE(unloaded < messages.size());
+        const usize destroyed = first_message_with(messages, "the late task is destroyed");
+        REQUIRE(destroyed < messages.size());
+        CHECK(destroyed < unloaded);
+        CHECK(core::jobs::main_thread_queue_size() == 0);
+    }
+
+    TEST_CASE("regression - code sweep F582 a task a module posts as it deactivates is dropped before the module "
+              "unloads") {
+        // The descriptor must outlive the manager (module_manager.h), so it is declared first.
+        modules::static_module_desc moduleDesc = {};
+        moduleDesc.identifier = "test.f582_posting";
+        moduleDesc.manifestJson = POSTING_MODULE_MANIFEST;
+        moduleDesc.entry = &modules::detail::entry_thunk<&posting_module_entry>;
+        const log_capture logs = {};
+        const run_core_queue_at_exit emptied = {};
+        application app(engine_test::make_desc(config_with_info_lines()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        modules::module_manager &manager = CONJURE_REQUIRE_NOT_NULL(app.context().modules);
+        const core::result<modules::module_id> added = manager.add_static_module(moduleDesc);
+        CONJURE_REQUIRE_OK(added);
+        CONJURE_REQUIRE_OK(manager.load(added.value()));
+
+        // Posted from inside the unload, after every drop that runs between two subsystems.
+        sDeactivationTask = [held = logs_when_destroyed("the deactivation task")]() {
+            (void) held;
+        };
+        app.shutdown();
+        sDeactivationTask = nullptr;
+
+        const std::vector<std::string> messages = logs.messages();
+        const usize unloaded = first_message_with(messages, "unloaded module 'test.f582_posting'");
+        REQUIRE(unloaded < messages.size());
+        const usize destroyed = first_message_with(messages, "the deactivation task is destroyed");
+        REQUIRE(destroyed < messages.size());
+        CHECK(destroyed < unloaded);
+        CHECK(core::jobs::main_thread_queue_size() == 0);
+    }
+
+    TEST_CASE("regression - code sweep F582 a start that fails in the modules step drops the queued tasks before the "
+              "modules unload") {
+        log_capture logs = {};
+        logs.allow_errors();   // the failed start is logged as an error
+        const run_core_queue_at_exit emptied = {};
+        engine_config config = config_with_info_lines();
+        config.modules.required = {"test.f582_missing"};
+        application app(engine_test::make_desc(config));
+
+        // Queued when the step fails, as the task of a plugin's entry is when a module after it does not load. The
+        // failed step unloads the modules itself, before initialise() gets to clean up.
+        app.post_to_main_thread([held = logs_when_destroyed("the application's task")]() {
+            (void) held;
+        });
+        core::jobs::post_to_main_thread([held = logs_when_destroyed("core's task")]() {
+            (void) held;
+        });
+        CONJURE_CHECK_ERROR(app.initialise(), engine_error::MODULE_LOAD_FAILED);
+
+        const std::vector<std::string> messages = logs.messages();
+        const usize unloaded = first_message_with(messages, "unloaded module");
+        REQUIRE(unloaded < messages.size());
+        const usize ownDestroyed = first_message_with(messages, "the application's task is destroyed");
+        const usize coreDestroyed = first_message_with(messages, "core's task is destroyed");
+        REQUIRE(ownDestroyed < messages.size());
+        REQUIRE(coreDestroyed < messages.size());
+        CHECK(ownDestroyed < unloaded);
+        CHECK(coreDestroyed < unloaded);
+        CHECK(core::jobs::main_thread_queue_size() == 0);
+    }
+
+    TEST_CASE("regression - code sweep F582 a failed start drops the queued tasks before the started subsystems "
+              "stop") {
+        std::vector<std::string> log = {};
+        log_capture logs = {};
+        logs.allow_errors();   // the failed start is logged as an error
+        const run_core_queue_at_exit emptied = {};
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        app.add_subsystem(std::make_unique<engine_test::probe_subsystem>("probe", log));
+        app.add_subsystem(std::make_unique<engine_test::probe_subsystem>("failing", log, true));
+        app.post_to_main_thread([cargo = std::make_shared<task_cargo>(log, "application")]() {
+            cargo->ran();
+        });
+        core::jobs::post_to_main_thread([cargo = std::make_shared<task_cargo>(log, "core")]() {
+            cargo->ran();
+        });
+        CONJURE_CHECK_ERROR(app.initialise(), engine_error::LAYER_ATTACH_FAILED);
+
+        const usize stopped = position_in(log, "probe.shutdown");
+        REQUIRE(stopped < log.size());
+        CHECK(position_in(log, "application.destroyed") < stopped);
+        CHECK(position_in(log, "core.destroyed") < stopped);
+        CHECK(position_in(log, "application.ran") == log.size());
+        CHECK(position_in(log, "core.ran") == log.size());
+        CHECK(core::jobs::main_thread_queue_size() == 0);
+    }
+
+    TEST_CASE("regression - code sweep F582 what a dropped task of the application's queue holds may post to that "
+              "queue") {
+        int runs = 0;
+        const run_core_queue_at_exit emptied = {};
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        app.post_to_main_thread([held = std::make_shared<calls_when_destroyed>([&app, &runs]() {
+            app.post_to_main_thread([&runs]() {
+                ++runs;
+            });
+        })]() {
+            (void) held;
+        });
+        app.shutdown();
+
+        // The same application starts again: the task posted from the destructor went too.
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(runs == 0);
+        app.shutdown();
+    }
+
+    TEST_CASE("regression - code sweep F582 a dropped task that held the last handle of a module's asset lets the "
+              "module unload") {
+        // The descriptor must outlive the manager (module_manager.h), so it is declared first.
+        const modules::static_module_desc moduleDesc = held_note_module_desc();
+        bool inOwnQueue = false;
+        SUBCASE("in the application's queue") {
+            inOwnQueue = true;
+        }
+        SUBCASE("in core's queue") {
+            inOwnQueue = false;
+        }
+        CAPTURE(inOwnQueue);
+        log_capture logs = {};
+        logs.allow_errors();   // a module kept by its asset is logged as an error; the case checks for that line
+        const run_core_queue_at_exit emptied = {};
+        application app(engine_test::make_desc(config_with_info_lines()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_REQUIRE_OK(app.step_frame());
+
+        std::shared_ptr<assets::asset_handle> held =
+          std::make_shared<assets::asset_handle>(load_held_note(app.context(), moduleDesc));
+        if (inOwnQueue) {
+            app.post_to_main_thread([held]() {});
+        } else {
+            core::jobs::post_to_main_thread([held]() {});
+        }
+        held.reset();
+
+        // The handle goes with the task. Only a collect after that frees the asset, and only then does the
+        // module's type have no user left when the modules unload.
+        const expect_assert asserts;
+        app.shutdown();
+        CHECK(asserts.count() == 0);
+        CHECK_FALSE(logs.contains(core::log_level::ERR, "is faulted"));
+        CHECK(logs.contains(core::log_level::INFO, "unloaded module 'test.f582_assets'"));
+    }
+
+    TEST_CASE("regression - code sweep F582 a failed start drops a task that held the last handle of a module's "
+              "asset before it collects") {
+        // The descriptor must outlive the manager (module_manager.h), so it is declared first.
+        const modules::static_module_desc moduleDesc = held_note_module_desc();
+        std::vector<std::string> log = {};
+        log_capture logs = {};
+        logs.allow_errors();   // the failed start is logged as an error
+        const run_core_queue_at_exit emptied = {};
+        application app(engine_test::make_desc(config_with_info_lines()));
+        // A game's subsystem starts after the modules loaded: it loads an asset of a module's type and leaves the
+        // handle with a task. The subsystem after it fails the start.
+        app.add_subsystem(std::make_unique<startup_call_subsystem>([&moduleDesc](engine_context &context) {
+            const std::shared_ptr<assets::asset_handle> held =
+              std::make_shared<assets::asset_handle>(load_held_note(context, moduleDesc));
+            core::jobs::post_to_main_thread([held]() {});
+        }));
+        app.add_subsystem(std::make_unique<engine_test::probe_subsystem>("failing", log, true));
+
+        const expect_assert asserts;
+        CONJURE_CHECK_ERROR(app.initialise(), engine_error::LAYER_ATTACH_FAILED);
+        CHECK(asserts.count() == 0);
+        CHECK_FALSE(logs.contains(core::log_level::ERR, "is faulted"));
+        CHECK(logs.contains(core::log_level::INFO, "unloaded module 'test.f582_assets'"));
     }
 
     TEST_CASE("application - the destructor shuts down a running application") {

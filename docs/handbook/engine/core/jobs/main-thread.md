@@ -11,11 +11,17 @@ kind: header
 | File Path | `engine/include/conjure/core/jobs/main_thread.h` |
 | C++ guides | [Jobs and threading](../guides/jobs.md) |
 
-<p>The main thread and its task queue. Worker threads and dedicated threads post work that must run on the main thread (window, GPU submission, editor state); the engine drains the queue once per frame before <code>FRAME_BEGIN</code>.</p>
+<p>The main thread and its task queue. Worker threads and dedicated threads post work that must run on the main thread (window, GPU submission, editor state); the engine drains the queue once per frame before <code>FRAME_BEGIN</code> and drops what is still queued when it shuts down.</p>
 
 ## Functions
 
 ### Public
+
+#### `jobs::clear_main_thread_queue` {#function-jobs-clear-main-thread-queue}
+
+<div class="function-declaration" id="function-jobs-clear-main-thread-queue-1"><pre><code><span class="na">CONJURE_API</span> <a href="../types.html#symbol-usize">usize</a> clear_main_thread_queue();</code></pre></div>
+
+<p>Drops the queued tasks without running them and returns how many were dropped. For the owner of the main loop when that loop ends: the engine calls it while it shuts down, so a task one session left is not run by the next session started in the same process. The tasks are destroyed on the calling thread, outside the queue&#x27;s lock, so what a task holds may use the queue from its destructor; a task posted that way is dropped too, and the call returns once it finds the queue empty. Called off the designated main thread (or before one is designated) it asserts, drops nothing and returns 0.</p>
 
 #### `jobs::drain_main_thread_queue` {#function-jobs-drain-main-thread-queue}
 
@@ -45,7 +51,7 @@ kind: header
 
 <div class="function-declaration" id="function-jobs-post-to-main-thread-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> post_to_main_thread(std::function&lt;<span class="k">void</span>()&gt; task);</code></pre></div>
 
-<p>Queues a task for the next <code>drain_main_thread_queue()</code>. Thread-safe. Empty tasks assert and are dropped.</p>
+<p>Queues a task for the next <code>drain_main_thread_queue()</code>. Thread-safe. Empty tasks assert and are dropped. A queued task is not sure to run: <code>clear_main_thread_queue()</code> drops it, as the engine does when it shuts down, so what a task holds must be safe to destroy unrun.</p>
 
 #### `jobs::reset_main_thread` {#function-jobs-reset-main-thread}
 

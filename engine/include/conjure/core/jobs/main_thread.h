@@ -8,7 +8,7 @@
 
 // The main thread and its task queue. Worker threads and dedicated threads post work that must
 // run on the main thread (window, GPU submission, editor state); the engine drains the queue once
-// per frame before FRAME_BEGIN.
+// per frame before FRAME_BEGIN and drops what is still queued when it shuts down.
 
 namespace conjure::core::jobs {
 
@@ -38,7 +38,8 @@ namespace conjure::core::jobs {
 
     /// <summary>
     /// Queues a task for the next drain_main_thread_queue(). Thread-safe. Empty tasks assert and
-    /// are dropped.
+    /// are dropped. A queued task is not sure to run: clear_main_thread_queue() drops it, as the
+    /// engine does when it shuts down, so what a task holds must be safe to destroy unrun.
     /// </summary>
     CONJURE_API void post_to_main_thread(std::function<void()> task);
 
@@ -49,6 +50,17 @@ namespace conjure::core::jobs {
     /// it never claims the main-thread designation for the caller.
     /// </summary>
     CONJURE_API usize drain_main_thread_queue();
+
+    /// <summary>
+    /// Drops the queued tasks without running them and returns how many were dropped. For the
+    /// owner of the main loop when that loop ends: the engine calls it while it shuts down, so a
+    /// task one session left is not run by the next session started in the same process. The
+    /// tasks are destroyed on the calling thread, outside the queue's lock, so what a task holds
+    /// may use the queue from its destructor; a task posted that way is dropped too, and the call
+    /// returns once it finds the queue empty. Called off the designated main thread (or before one
+    /// is designated) it asserts, drops nothing and returns 0.
+    /// </summary>
+    CONJURE_API usize clear_main_thread_queue();
 
     /// <summary>
     /// Number of tasks waiting for the next drain.

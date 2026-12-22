@@ -53,6 +53,7 @@ class CONJURE_API screenshot_service
 <tr><td>private</td><td><code class="signature">mCompleted</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mContext</code></td><td><code class="signature"><a href="../editor-context/editor-context.html">editor_context</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEncoding</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Encoding<wbr>Epoch</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPending</code></td><td><code class="signature">std::vector&lt;<a href="screenshot-service-pending.html">pending</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
@@ -69,7 +70,7 @@ class CONJURE_API screenshot_service
 
 <div class="function-declaration" id="function-cancel-pending-1"><pre><code><span class="k">void</span> cancel_pending();</code></pre></div>
 
-<p>Fails every waiting request with <code>CANCELLED</code> (engine restart, shutdown) and forgets it; captures already encoding finish writing their file but their reply was cancelled by the dispatcher.</p>
+<p>Fails every waiting request with <code>CANCELLED</code> (engine restart, shutdown) and forgets it. Captures already encoding finish writing their file, and their reply is the dispatcher&#x27;s to cancel, but <code><a href="#function-encoding-count-1">encoding_count</a>()</code> stops counting them: an engine that shuts down drops their completions with its main-thread queue, so they would be counted for ever.</p>
 
 #### `completed_count` {#function-completed-count}
 
@@ -86,7 +87,7 @@ class CONJURE_API screenshot_service
 
 <div class="function-declaration" id="function-encoding-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u32">u32</a> encoding_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Captures handed to a job whose completion has not run yet.</p>
+<p>Captures handed to a job since the last <code><a href="#function-cancel-pending-1">cancel_pending</a>()</code> whose completion has not run yet.</p>
 
 #### `parse_request` {#function-parse-request}
 

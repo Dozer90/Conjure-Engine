@@ -50,8 +50,13 @@ usize main_thread_queue::drain() {
 }
 
 void main_thread_queue::clear() {
-    const std::lock_guard<std::mutex> lock(mMutex);
-    mTasks.clear();
+    // Taken under the lock and destroyed outside it: what a task holds may post to this queue, or ask its size,
+    // from its destructor.
+    std::vector<std::function<void()>> dropped = {};
+    {
+        const std::lock_guard<std::mutex> lock(mMutex);
+        dropped.swap(mTasks);
+    }
 }
 
 usize main_thread_queue::pending_count() {

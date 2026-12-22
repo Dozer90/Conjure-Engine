@@ -10,6 +10,7 @@
 
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <thread>
 #include <vector>
 
@@ -24,6 +25,26 @@ namespace {
         while (drain_main_thread_queue() > 0) {
         }
     }
+
+    // Posts a task that counts into 'runs' when it is destroyed: what a queued task holds may use the queue as it
+    // goes.
+    class posts_when_destroyed final {
+        private:
+            int *mRuns = nullptr;
+
+        public:
+            explicit posts_when_destroyed(int &runs) :
+                mRuns(&runs) {}
+            ~posts_when_destroyed() {
+                int *runs = mRuns;
+                post_to_main_thread([runs] {
+                    ++*runs;
+                });
+            }
+
+            posts_when_destroyed(const posts_when_destroyed &) = delete;
+            posts_when_destroyed &operator=(const posts_when_destroyed &) = delete;
+    };
 }
 
 TEST_SUITE("core/main_thread") {
@@ -239,6 +260,71 @@ TEST_SUITE("core/main_thread") {
         CHECK(main_thread_queue_size() == 1);
 
         set_main_thread();
+        CHECK(drain_main_thread_queue() == 1);
+        CHECK(ran.load() == 1);
+    }
+
+    TEST_CASE("main_thread - clear_main_thread_queue drops the queued tasks without running them and returns their "
+              "count") {
+        drain_everything();
+        int ran = 0;
+        for (int index = 0; index < 3; ++index) {
+            post_to_main_thread([&ran] {
+                ++ran;
+            });
+        }
+
+        CHECK(clear_main_thread_queue() == 3);
+        CHECK(main_thread_queue_size() == 0);
+        CHECK(drain_main_thread_queue() == 0);
+        CHECK(ran == 0);
+
+        // Nothing is left to drop, and the queue goes on working.
+        CHECK(clear_main_thread_queue() == 0);
+        post_to_main_thread([&ran] {
+            ++ran;
+        });
+        CHECK(drain_main_thread_queue() == 1);
+        CHECK(ran == 1);
+    }
+
+    TEST_CASE("main_thread - clear_main_thread_queue also drops a task that the destructor of a dropped one posts") {
+        drain_everything();
+        int runs = 0;
+        post_to_main_thread([held = std::make_shared<posts_when_destroyed>(runs)] {
+            (void) held;
+        });
+
+        // The destructor posts, which takes the lock the clear took the queue under: the tasks are destroyed
+        // outside that lock. What it posted came after the clear had taken the queue, and is dropped as well, so
+        // nothing is left for a later drain to run.
+        CHECK(clear_main_thread_queue() == 2);
+        CHECK(main_thread_queue_size() == 0);
+        CHECK(drain_main_thread_queue() == 0);
+        CHECK(runs == 0);
+    }
+
+    TEST_CASE("main_thread - clearing off the main thread asserts, drops nothing and leaves the tasks queued") {
+        drain_everything();
+        testing::expect_assert asserts = {};
+        std::atomic<int> ran = 0;
+        std::atomic<usize> dropped = 99;
+        post_to_main_thread([&ran] {
+            ran.fetch_add(1);
+        });
+
+        {
+            dedicated_thread wrong("wrong-thread", [&dropped](std::stop_token) {
+                dropped.store(clear_main_thread_queue());
+            });
+        }
+
+        CHECK(asserts.count() == testing::expected_asserts(1));
+        CHECK(dropped.load() == 0);
+        CHECK(main_thread_queue_size() == 1);
+        CHECK(is_main_thread());
+
+        // The task is still there for the real main thread.
         CHECK(drain_main_thread_queue() == 1);
         CHECK(ran.load() == 1);
     }

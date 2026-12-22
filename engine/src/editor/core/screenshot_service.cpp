@@ -402,6 +402,11 @@ namespace conjure::editor {
         if (mBackend != nullptr) {
             mBackend->abandon();
         }
+        // The captures still encoding are no longer counted. The engine that restarts or shuts down drops their
+        // completions with its main-thread queue (code sweep F582), and a completion that does run later finds
+        // an older epoch and leaves the count alone.
+        ++mEncodingEpoch;
+        mEncoding = 0;
     }
 
     void screenshot_service::encode_and_complete(screenshot_request request, async_reply reply, core::image image) {
@@ -416,17 +421,22 @@ namespace conjure::editor {
         // job spreads over the same system (waiting from a job is safe) and gives the same bytes either way.
         std::weak_ptr<bool> alive = mAlive;
         screenshot_service *self = this;
-        (void) jobs->schedule([self, alive, jobs, request = std::move(request), reply, image = std::move(image)]() {
-            const core::result<void> written = write_screenshot(request, image, jobs);
-            core::jobs::post_to_main_thread([self, alive, request, reply, written]() {
-                const std::shared_ptr<bool> stillAlive = alive.lock();
-                if (stillAlive == nullptr || !*stillAlive) {
-                    return;
-                }
-                --self->mEncoding;
-                self->finish(request, reply, written);
-            });
-        });
+        const u32 epoch = mEncodingEpoch;
+        (void) jobs->schedule(
+          [self, alive, jobs, epoch, request = std::move(request), reply, image = std::move(image)]() {
+              const core::result<void> written = write_screenshot(request, image, jobs);
+              core::jobs::post_to_main_thread([self, alive, epoch, request, reply, written]() {
+                  const std::shared_ptr<bool> stillAlive = alive.lock();
+                  if (stillAlive == nullptr || !*stillAlive) {
+                      return;
+                  }
+                  if (epoch == self->mEncodingEpoch) {
+                      --self->mEncoding;
+                  }
+                  self->finish(request, reply, written);
+              });
+          }
+        );
     }
 
     void screenshot_service::finish(

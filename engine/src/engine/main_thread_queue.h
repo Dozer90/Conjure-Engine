@@ -41,7 +41,9 @@ namespace conjure::engine {
             usize drain();
 
             /// <summary>
-            /// Drops every pending task (shutdown).
+            /// Drops every pending task without running it (shutdown). The tasks are destroyed outside the
+            /// lock, so what a task holds may use the queue from its destructor; a task posted that way stays
+            /// queued for the next drain or clear.
             /// </summary>
             void clear();
 

@@ -210,7 +210,9 @@ through its camera into a render target (`core/scene_view.h`: `scene_view`, `mak
 runtime swapchain's display-referred format, so the scene reaches it through the blit and the read-back holds
 sRGB-encoded bytes, docs/design/19_ui_system.md 13.3), is captured on the main thread
 once a frame has been rendered into the target, and is encoded and written on a `core::jobs` job that posts the
-completion back; screenshots asked for together are taken one at a time, in request order. A screenshot is a PNG
+completion back; screenshots asked for together are taken one at a time, in request order. A capture still encoding
+when the engine restarts or shuts down is written, but its completion goes with that engine's main-thread queue,
+and `cancel_pending()` stops `encoding_count()` counting it (code sweep F582). A screenshot is a PNG
 (`core::image::save_png`) unless its path ends in `.jxl` or `format` is `"jxl"`: then a lossless JPEG XL from
 `renderer::encode_jpeg_xl` at effort 2, spread over the job system's workers (`screenshot_format`,
 `screenshot_service::supports`; without the renderer module JPEG XL is `NOT_AVAILABLE`). `--exec file.json`
