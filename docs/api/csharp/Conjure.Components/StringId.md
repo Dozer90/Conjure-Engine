@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IEquatable<T>`](https://learn.microsoft.com/dotnet/api/system.iequatable-1) |
 
-<p>A name as the engine stores it: the FNV-1a 64 hash of the name. The engine keeps the text; scripts compare hashes and build ids from strings with <code><a href="StringId.html#function-of">Of</a></code>.</p>
+<p>A 64-bit FNV-1a hash for comparing names. The engine can show the original text only if it has already stored that text. When a <code><a href="Name.html">Name</a></code> or <code><a href="Tag.html">Tag</a></code> component contains an unknown nonzero id, the engine displays and saves it as '#' followed by 16 hexadecimal digits. Set <code><a href="../Conjure/Entity.html#property-name">Entity.Name</a></code> or <code><a href="../Conjure/Entity.html#property-tag">Entity.Tag</a></code> to keep the text.</p>
 
 ## Syntax
 
@@ -81,7 +81,7 @@ public readonly struct StringId : IEquatable<StringId>
 <div class="function-declaration" id="function-of-1"><pre><code><span class="k">public</span> <span class="k">static</span> <a href="StringId.html">StringId</a> Of(
     <span class="k">string</span>? name)</code></pre></div>
 
-<p>The id of a name: the hash native computes for <code>string_id</code>(name) (an empty name is the <code>null</code> id).</p>
+<p>Hashes the name without registering its text with the engine. A <code>null</code> or empty name returns <code><a href="StringId.html#field-null">StringId.Null</a></code>. For a readable name or tag, set <code><a href="../Conjure/Entity.html#property-name">Entity.Name</a></code> or <code><a href="../Conjure/Entity.html#property-tag">Entity.Tag</a></code> instead of writing this hash to the component.</p>
 
 #### `ToString` {#function-tostring}
 

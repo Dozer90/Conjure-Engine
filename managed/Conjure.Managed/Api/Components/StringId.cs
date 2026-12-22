@@ -6,8 +6,9 @@ namespace Conjure.Components;
 
 // Mirrors core::string_id (the STRING_ID reflection kind); 8 bytes.
 /// <summary>
-/// A name as the engine stores it: the FNV-1a 64 hash of the name. The engine keeps the text; scripts compare hashes
-/// and build ids from strings with Of.
+/// A 64-bit FNV-1a hash for comparing names. The engine can show the original text only if it has already
+/// stored that text. When a Name or Tag component contains an unknown nonzero id, the engine displays and
+/// saves it as '#' followed by 16 hexadecimal digits. Set Entity.Name or Entity.Tag to keep the text.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public readonly struct StringId : IEquatable<StringId>
@@ -22,7 +23,8 @@ public readonly struct StringId : IEquatable<StringId>
     }
 
     /// <summary>
-    /// The id of a name: the hash native computes for string_id(name) (an empty name is the null id).
+    /// Hashes the name without registering its text with the engine. A null or empty name returns StringId.Null.
+    /// For a readable name or tag, set Entity.Name or Entity.Tag instead of writing this hash to the component.
     /// </summary>
     public static StringId Of(string? name)
     {

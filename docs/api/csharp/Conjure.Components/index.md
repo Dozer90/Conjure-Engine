@@ -52,7 +52,7 @@ The engine's components as C# structs with the engine's own layout, so a script 
 | [`SphereColliderData`](SphereColliderData.md) | A sphere collider of Radius metres, centred at Offset in the entity's space. |
 | [`Sprite`](Sprite.md) | A sprite: a textured quad of Size metres (World) or pixels (<code><a href="../Conjure/Screen.html">Screen</a></code>), tinted by Colour (linear RGBA) over the UvRect (min u, min v, max u, max v in texture space; the default 0, 0, 1, 1 is the whole texture). |
 | [`SsaoSettings`](SsaoSettings.md) | Ground-truth ambient occlusion. |
-| [`StringId`](StringId.md) | A name as the engine stores it: the FNV-1a 64 hash of the name. |
+| [`StringId`](StringId.md) | A 64-bit FNV-1a hash for comparing names. |
 | [`Tag`](Tag.md) | The entity's gameplay tag as a <code><a href="StringId.html">StringId</a></code>; <code><a href="../Conjure/Entity.html#property-tag">Entity.Tag</a></code> reads and sets its text, and <code><a href="../Conjure/Entity.html#property-tagid">Entity.TagId</a></code> compares it fast. |
 | [`TransformDirty`](TransformDirty.md) | A tag the engine sets after structural changes and clears when it recomputes world matrices. |
 | [`VoiceId`](VoiceId.md) | The id of a voice, one sound the engine is playing: its key in the engine's voice table. |
