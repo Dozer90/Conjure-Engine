@@ -49,9 +49,13 @@ namespace conjure::physics {
         u32 bodies = 0;
         u32 activeBodies = 0;                 // active_body_count(): awake moving bodies, no static trigger
         u32 characters = 0;
-        u32 bodiesWithoutShape = 0;           // pending entities waiting for colliders or assets
+        // entities without a body: waiting for colliders or an asset, or parked because their colliders cannot
+        // make a shape (a parked one is tried again when its colliders, scale or asset change)
+        u32 bodiesWithoutShape = 0;
         u32 contactEvents = 0;                // events of the last collect_contact_events
-        u32 droppedContactEvents = 0;         // cumulative
+        // cumulative: STAY events and raw records the budget kept out, and an ENTER or EXIT that had to wait,
+        // once for each step it waited
+        u32 droppedContactEvents = 0;
         // cumulative: queue full, no body by the second push after the call, or a body that could not take it
         u32 droppedCommands = 0;
         u32 shapeCacheEntries = 0;

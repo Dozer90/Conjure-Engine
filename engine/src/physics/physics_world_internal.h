@@ -682,7 +682,7 @@ namespace conjure::physics {
         void emit_stay(const contact_event &event, u64 key);
 
         /// <summary>
-        /// Makes room for 'count' ENTER or EXIT events, which are never dropped: when the buffer is full,
+        /// Makes room for 'count' ENTER or EXIT events, which come before every STAY: when the buffer is full,
         /// STAY events of this collect give way (dropped and counted). False when there are not enough of
         /// them; the caller then leaves the pair as it is and a later collect reports the transition.
         /// </summary>
@@ -711,8 +711,9 @@ namespace conjure::physics {
         /// <summary>
         /// Checks every pair of the table against Jolt (code sweep F063): the pairs that are no longer in
         /// contact get their EXIT and leave the table. With 'countsSuspect' (this step dropped ADDED or
-        /// REMOVED records) the pairs that stay are marked approximate. O(pairs), and only run after a step
-        /// that lost a transition record or an EXIT.
+        /// REMOVED records) the pairs that stay are marked approximate. Walks the whole table, which costs
+        /// its capacity and not the pairs it holds, so it only runs after a step that lost a transition
+        /// record or an EXIT.
         /// </summary>
         void sweep_pairs(bool countsSuspect);
         void sort_events();

@@ -14,8 +14,9 @@
 // process when its block is full, and how much a step needs depends on the scene and on
 // maxContactConstraints, not only on the setting. Here a request that does not fit the block is served from
 // the heap (through Jolt's hooks, so core::memory tracks it) and counted: a step that is too big for the
-// block pays for heap calls and is reported by physics_world, it does not end the game. Owner thread only, as
-// Jolt uses it.
+// block pays for heap calls and is reported by physics_world, it does not end the game. One call at a time:
+// Jolt orders the calls, which can come from any job thread, through its job dependencies. Read the counters
+// only after Update has returned.
 
 namespace conjure::physics {
 

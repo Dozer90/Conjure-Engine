@@ -72,7 +72,8 @@ bool physics_world::state::reserve_transitions(u32 count) {
     usize room = capacity > events.size() ? capacity - events.size() : 0;
     if (room + stayEventIndices.size() < count) {
         // Every event of this collect is an ENTER or an EXIT already. The caller's pair keeps its state, and
-        // a later collect reports what this one could not: late, never lost.
+        // a later collect reports what this one could not, unless the contact is over or has begun again by
+        // then (the module README, "The contact budget").
         ++stats.droppedContactEvents;
         if (eventBufferWarnings.should_log()) {
             CONJURE_LOG_WARN(
@@ -307,8 +308,10 @@ void physics_world::state::collect_events() {
 
     const usize count = rawMerged.size();
     if (count > 0) {
-        // Two stable passes: by sub-shape pair first, then by body pair, so the run of a body pair
-        // has the same inner order whatever thread recorded which callback.
+        // Two stable passes: by sub-shape pair first, then by body pair, so the run of a body pair has the
+        // same inner order whatever thread recorded which callback. Two records of one sub-shape pair are
+        // the exception (an ordinary and a continuous contact in one step): they keep the order they were
+        // recorded in.
         sortKeys.resize(count);
         sortValues.resize(count);
         sortScratchKeys.resize(count);

@@ -186,10 +186,14 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   of every step's budget. `collect_contact_events` merges them, sorts twice
   with the stable `core::radix_sort_u64` (sub-shape pair, then body pair) and folds each body pair into
   one `ENTER` / `STAY` / `EXIT` (or `TRIGGER_ENTER` / `TRIGGER_EXIT`) per step using a pair table, so the
-  span is sorted by body id pair and identical whatever thread recorded what. `ENTER` takes its point and
-  normal from the run's first ADDED record, `STAY` from its first live (ADDED or PERSISTED) one, never from
-  a REMOVED record, whose point and normal are zero. Destroying a body in contact synthesises its exits,
-  which the next collect reports. The span dies at the next `push_transforms`. Jolt removes a contact when
+  span is sorted by body id pair, and which events it holds does not depend on which thread recorded what.
+  `ENTER` takes its point and normal from the run's first ADDED record, `STAY` from its first live (ADDED or
+  PERSISTED) one, never from a REMOVED record, whose point and normal are zero. One value does depend on the
+  threads: a body with continuous collision detection can have an ordinary and a continuous contact for the
+  same sub-shape pair in one step, the two records sort as equal, and the point and normal of the `STAY`
+  come from whichever was recorded first. Destroying a body in contact synthesises its exits, which the
+  next collect reports (a later one when the budget is short). The span dies at the next `push_transforms`.
+  Jolt removes a contact when
   the last active body of its pair falls asleep, so a solid pair reports `EXIT` at sleep and `ENTER` at wake
   (kept, `14_physics.md` P21).
 - **What the systems declare (code sweep F414).** The scheduler keeps systems apart by the components they
@@ -237,16 +241,20 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   bodies have room for every entry of the table. Neither setting bounds the pairs Jolt tracks: its body
   pairs share one store with its contact manifolds (`ManifoldCache::Init`), so it holds pairs past
   `maxBodyPairs` without an error. At the defaults (65536 pairs, 16384 events) the table takes 2.5 MiB, the
-  exits of destroyed bodies 3.5 MiB and the sweep's key list 0.5 MiB. A step that makes more records than
+  exits of destroyed bodies 3.5 MiB and the sweep's key list 0.5 MiB. That is more than a processor's inner
+  caches hold and the walk visits the table in hash order, so `collect_events` looks up the pairs of its
+  next 64 runs together, in a loop of their own, where several of the waits for memory overlap; a run
+  that follows an insert or an erase (`pairTableEdits`) looks its pair up again. A step that makes more records than
   the budget keeps the ones that rank first
   (`ranks_before`): a full slot keeps its smallest in a heap and `contact_collector::merge_into` takes the
   smallest of all slots, so the choice does not depend on which thread reported what or on the worker
   count. ADDED and REMOVED records rank before PERSISTED ones, whose order is a hash of the body pair and a
   salt that changes every step, so a short budget costs `STAY` events first and not always the same pairs'.
-  Events follow the same rule: `ENTER` and `EXIT` are never dropped. When the buffer is full, `STAY` events of
-  the step give way (`reserve_transitions`); when there are none left, the pair keeps its state and the
+  Events follow the same rule: `ENTER` and `EXIT` come before `STAY`. When the buffer is full, `STAY` events
+  of the step give way (`reserve_transitions`); when there are none left, the pair keeps its state and the
   event is reported by a later step. What the budget keeps out of a step is counted in
-  `droppedContactEvents`, a late `ENTER` or `EXIT` included, and warned about (rate limited).
+  `droppedContactEvents`, a late `ENTER` or `EXIT` once for each step it waits, and warned about (rate
+  limited).
 
   The pair table is repaired after a loss. The counts of sub-shape contacts are exact as long as no ADDED
   or REMOVED record was dropped. After a step that dropped one, `sweep_pairs` asks Jolt about every pair of
@@ -259,14 +267,24 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   walk turns it into the pair's `ENTER`. One step that hands these over and loses nothing clears the flag.
   While the table is full the listener drops and counts the PERSISTED records of the pairs it does not
   hold (`untracked_pairs::SKIP`), so they do not take the room of the pairs that are being reported.
-  So every `ENTER` has exactly one `EXIT` after it, no `STAY` or `EXIT` comes without an `ENTER`, and a pair
-  that the budget kept out is reported late, not lost. The sweep is O(pairs) and runs only after such a
-  step; nothing in the pass allocates.
+  What holds whatever the budget is the order: no `STAY` or `EXIT` comes without the pair's `ENTER` before
+  it, and an `ENTER` that was reported gets its `EXIT`. The sweep walks the whole table, which costs its
+  capacity and not the pairs it holds (as for a destroyed body, above), and runs only after such a step;
+  nothing in the pass allocates.
 
-  Limits. Jolt links a contact that only continuous collision detection found to no body pair, so
+  What a short budget costs is whole contacts, each of them counted in `droppedContactEvents` while it
+  waited. A contact that ends before its late `ENTER` was reported gets neither event: its REMOVED record
+  finds no entry in the table. So does one whose body is destroyed first, because `flush_destroyed_pairs`
+  makes exits for the table's pairs only. Two contacts of a pair can count as one: when a pair's `EXIT`
+  found no room and the bodies touch again before the sweep sent it, the pair is live again, and neither
+  that `EXIT` nor the second `ENTER` is sent. And a late `ENTER` has impulse 0, since it is made from a
+  PERSISTED record and only an ADDED record carries the estimate.
+
+  Further limits. Jolt links a contact that only continuous collision detection found to no body pair, so
   `WereBodiesInContact` is false for it: with one collision step a live record of the update answers
-  first, with more a fast body's pair can get an `EXIT` and a new `ENTER` on a repair step. A pair that
-  entered and left within one step reports both events or neither. The pair table fills up when more pairs
+  first, with more a fast body's pair can get an `EXIT` and a new `ENTER` on a repair step. A contact that
+  starts and ends within one step (several collision steps make that possible) reports both events in
+  that step when there is room for the two, and neither when there is not. The pair table fills up when more pairs
   touch at once than it has entries, pairs that ended and still wait for room for their `EXIT` included;
   further pairs are then reported once a contact has ended, and a WARN names the setting to raise. A new
   contact's `ENTER` is served before the `EXIT`
@@ -285,7 +303,7 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   no motion properties and is replaced by the rebuild instead. Each static trigger costs the step what an
   awake body costs, and each body inside one keeps a body pair and a cached manifold while it sleeps
   (`maxBodyPairs`, `maxContactConstraints`) and, like every pair in contact, one entry of `activePairs`
-  (capacity `maxBodyPairs`); it takes no raw record after the one of its `TRIGGER_ENTER`, except
+  (capacity `pairTableCapacity`); it takes no raw record after the one of its `TRIGGER_ENTER`, except
   while the table is being repaired after an overflow and does not hold the pair (the contact budget, above).
 - **Commands (P9).** Forces, impulses, velocities, teleports, wake / sleep, gravity and `character_move`
   are queued (`COMMAND_QUEUE_FULL` when `maxQueuedCommands` is reached; core `INVALID_ARGUMENT`, never

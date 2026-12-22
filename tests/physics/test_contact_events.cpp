@@ -1302,6 +1302,157 @@ TEST_SUITE("physics/contact_events") {
         CONJURE_CHECK_OK(fixture.physics.validate());
     }
 
+    TEST_CASE("regression - code sweep F063 a contact that is over before its late ENTER gets neither event") {
+        // What a short budget costs (the limits in contact_events.h). Twenty contacts start in a step that
+        // reports eight, and all twenty end in the next one, by parting or with the destruction of the body.
+        // The eight that were reported get their EXIT; the twelve whose ENTER was still owed are never
+        // reported.
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = awake_settings();
+        settings.gravity = math::vec3(0.0f);
+        settings.maxContactEventsPerStep = 8;
+        physics_fixture fixture(jobs, settings);
+        (void)fixture.spawn_ground();
+        std::array<ecs::entity, 20> boxes = {};
+        for (u32 index = 0; index < boxes.size(); ++index) {
+            boxes[index] = fixture.spawn_box(math::vec3(static_cast<f32>(index) * 2.0f - 19.0f, 0.5f, 0.0f));
+        }
+        testing::log_capture logs = {};
+        pair_ledger ledger = {};
+        fixture.run_step();
+        ledger.read(fixture.physics.contact_events());
+        REQUIRE(ledger.open_count() == 8);
+        SUBCASE("the bodies part") {
+            for (const ecs::entity box : boxes) {
+                move_to_height(fixture, box, 30.0f);
+            }
+        }
+        SUBCASE("the bodies are destroyed") {
+            for (const ecs::entity box : boxes) {
+                CONJURE_REQUIRE_OK(fixture.world.destroy_entity(box));
+            }
+        }
+        for (u32 step = 0; step < 6; ++step) {
+            fixture.run_step();
+            ledger.read(fixture.physics.contact_events());
+        }
+        u32 reported = 0;
+        for (u32 index = 0; index < boxes.size(); ++index) {
+            CAPTURE(index);
+            const pair_ledger::entry pair = ledger.of(boxes[index]);
+            CHECK(pair.enters <= 1);
+            CHECK(pair.exits == pair.enters);
+            reported += pair.enters;
+        }
+        CHECK(reported == 8);
+        CHECK(ledger.open_count() == 0);
+        CHECK(fixture.physics.stats().droppedContactEvents >= 12);
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
+    TEST_CASE("regression - code sweep F063 a pair that touches again before its late EXIT counts as one contact") {
+        // Four contacts and two events a step. All four end in one step, so two exits have to wait, and the
+        // two pairs they belong to touch again in the very next step: for those the contact goes on, without
+        // the EXIT and without a second ENTER.
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = awake_settings();
+        settings.gravity = math::vec3(0.0f);
+        settings.maxContactEventsPerStep = 2;
+        physics_fixture fixture(jobs, settings);
+        (void)fixture.spawn_ground();
+        std::array<ecs::entity, 4> boxes = {};
+        for (u32 index = 0; index < boxes.size(); ++index) {
+            boxes[index] = fixture.spawn_box(math::vec3(static_cast<f32>(index) * 2.0f - 3.0f, 0.5f, 0.0f));
+        }
+        testing::log_capture logs = {};
+        pair_ledger ledger = {};
+        const auto run = [&](u32 steps) {
+            for (u32 step = 0; step < steps; ++step) {
+                fixture.run_step();
+                ledger.read(fixture.physics.contact_events());
+            }
+        };
+        run(6);
+        REQUIRE(ledger.open_count() == 4);
+        for (const ecs::entity box : boxes) {
+            move_to_height(fixture, box, 30.0f);
+        }
+        run(1);
+        std::vector<ecs::entity> waiting = {};
+        for (const ecs::entity box : boxes) {
+            if (ledger.of(box).open) {
+                waiting.push_back(box);
+            }
+        }
+        REQUIRE(waiting.size() == 2);
+        for (const ecs::entity box : waiting) {
+            move_to_height(fixture, box, 0.5f);
+        }
+        run(1);
+        CHECK(count_kind(fixture.physics.contact_events(), physics::contact_kind::STAY) == 2);
+        run(4);
+        for (const ecs::entity box : waiting) {
+            const pair_ledger::entry pair = ledger.of(box);
+            CHECK(pair.open);
+            CHECK(pair.enters == 1);
+            CHECK(pair.exits == 0);
+            move_to_height(fixture, box, 30.0f);
+        }
+        run(4);
+        for (u32 index = 0; index < boxes.size(); ++index) {
+            CAPTURE(index);
+            const pair_ledger::entry pair = ledger.of(boxes[index]);
+            CHECK_FALSE(pair.open);
+            CHECK(pair.enters == 1);
+            CHECK(pair.exits == 1);
+        }
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
+    TEST_CASE("regression - code sweep F063 an ENTER that the budget made late has impulse 0") {
+        // Twelve boxes land in the same step at 5 m/s and a step reports four events. The impulse is
+        // estimated from the record of the step a contact starts in, so only the four reported then have one.
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = awake_settings();
+        settings.gravity = math::vec3(0.0f);
+        settings.maxContactEventsPerStep = 4;
+        REQUIRE(settings.estimateContactImpulses);
+        physics_fixture fixture(jobs, settings);
+        (void)fixture.spawn_ground();
+        for (u32 index = 0; index < 12; ++index) {
+            const ecs::entity box = fixture.create_at(math::vec3(static_cast<f32>(index) * 2.0f - 11.0f, 0.52f, 0.0f));
+            physics::rigid_body body = {};
+            body.linearDamping = 0.0f;
+            body.linearVelocity = math::vec3(0.0f, -5.0f, 0.0f);
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(box, body));
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(box));
+        }
+        testing::log_capture logs = {};
+        u32 onTime = 0;
+        u32 late = 0;
+        bool landed = false;
+        for (u32 step = 0; step < 30; ++step) {
+            fixture.run_step();
+            const bool firstStep = !landed;
+            for (const physics::contact_event &event : fixture.physics.contact_events()) {
+                if (event.kind != physics::contact_kind::ENTER) {
+                    continue;
+                }
+                landed = true;
+                CAPTURE(step);
+                if (firstStep) {
+                    ++onTime;
+                    CHECK(event.impulse > 0.5f);
+                } else {
+                    ++late;
+                    CHECK(event.impulse == 0.0f);
+                }
+            }
+        }
+        CHECK(onTime == 4);
+        CHECK(late == 8);
+    }
+
     TEST_CASE("regression - code sweep F063 with fewer events a step than contacts each gets one ENTER then one EXIT") {
         for_each_job_mode([](core::jobs::job_system &jobs) {
             // Twenty-four contacts and four events a step.
