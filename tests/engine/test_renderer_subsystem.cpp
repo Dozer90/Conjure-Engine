@@ -1272,6 +1272,41 @@ TEST_SUITE("engine/renderer_subsystem") {
         CHECK(*fixture.bounds_of(hidden) == fixture.asset_bounds(fixture.sphereId));
     }
 
+    TEST_CASE("regression - code sweep A14-4 queued mesh bounds survive pruning and leave with the renderer") {
+        log_capture logs = {};
+        bounds_fixture fixture(true);
+        ecs::world &world = *fixture.app.context().world;
+        scene::scene &active = fixture.app.context().scenes->active();
+        const core::result<ecs::entity> manual = active.create_entity(core::string_id("manual"));
+        CONJURE_REQUIRE_OK(manual);
+        scene::local_bounds authored = {};
+        authored.box = fixture.asset_bounds(fixture.sphereId);
+        CONJURE_REQUIRE_OK(world.add<scene::local_bounds>(manual.value(), authored));
+
+        // Cross the initial sweep threshold in one stage. The queued adds are visible only after the stage.
+        constexpr usize MESH_COUNT = 64;
+        for (usize index = 0; index < MESH_COUNT; ++index) {
+            (void) fixture.create_mesh_entity("cube", fixture.cubeId);
+        }
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        const ecs::entity first = fixture.meshEntities.front();
+        const ecs::entity last = fixture.meshEntities.back();
+        REQUIRE(active.world_bounds(first).has_value());
+        REQUIRE(active.world_bounds(last).has_value());
+
+        CONJURE_REQUIRE_OK(world.remove<renderer::mesh_renderer_component>(first));
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK_FALSE(fixture.bounds_of(first).has_value());
+        CHECK_FALSE(active.world_bounds(first).has_value());
+        CHECK(fixture.bounds_of(last) == fixture.asset_bounds(fixture.cubeId));
+        CHECK(fixture.bounds_of(manual.value()) == authored.box);
+
+        CONJURE_REQUIRE_OK(world.remove<renderer::mesh_renderer_component>(last));
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK_FALSE(fixture.bounds_of(last).has_value());
+        CHECK(fixture.bounds_of(manual.value()) == authored.box);
+    }
+
     TEST_CASE("renderer_subsystem - local_bounds follows the mesh reference, a hot reload and the mesh renderer") {
         bool nullRendering = false;
         SUBCASE("rendering on the null device") {

@@ -91,6 +91,18 @@ namespace {
     void sync_mesh_bounds(ecs::system_context &context, mesh_bounds_state &state) {
         ecs::world &world = context.world();
         ecs::command_buffer &commands = context.commands();
+        // Sweep last frame's entries before queuing any new bounds. An add is invisible to world.has
+        // until the stage ends, so pruning after the view would forget the bounds it just took ownership of.
+        if (state.owned.size() >= state.pruneAt) {
+            for (auto entry = state.owned.begin(); entry != state.owned.end();) {
+                if (world.is_alive(*entry) && world.has<scene::local_bounds>(*entry)) {
+                    ++entry;
+                } else {
+                    entry = state.owned.erase(entry);
+                }
+            }
+            state.pruneAt = std::max(BOUNDS_PRUNE_MINIMUM, state.owned.size() * 2);
+        }
         context.view<const renderer::mesh_renderer_component, ecs::maybe<const scene::local_bounds>>()
           .for_each([&](
             ecs::entity entity,
@@ -132,17 +144,6 @@ namespace {
                   commands.remove<scene::local_bounds>(entity);
               }
           });
-        if (state.owned.size() < state.pruneAt) {
-            return;
-        }
-        for (auto entry = state.owned.begin(); entry != state.owned.end();) {
-            if (world.is_alive(*entry) && world.has<scene::local_bounds>(*entry)) {
-                ++entry;
-            } else {
-                entry = state.owned.erase(entry);
-            }
-        }
-        state.pruneAt = std::max(BOUNDS_PRUNE_MINIMUM, state.owned.size() * 2);
     }
 
     [[nodiscard]] core::error renderer_error(std::string_view what, const core::error &cause) {
