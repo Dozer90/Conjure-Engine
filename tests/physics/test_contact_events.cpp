@@ -1573,7 +1573,8 @@ TEST_SUITE("physics/contact_events") {
 
     TEST_CASE("regression - code sweep F063 events over the budget are the same for any worker count [parallel]") {
         // Sixty boxes land on the ground over several steps, with sixteen records a step.
-        using recorded_event = std::tuple<u32, physics::contact_kind, u64, u64, u8, f32, f32, f32>;
+        using recorded_event =
+          std::tuple<u32, physics::contact_kind, u64, u64, u8, f32, f32, f32, f32, f32, f32, f32>;
         const auto run = [](core::jobs::job_system &jobs) {
             physics::physics_settings settings = awake_settings();
             settings.maxContactEventsPerStep = 16;
@@ -1598,7 +1599,11 @@ TEST_SUITE("physics/contact_events") {
                       event.contactCount,
                       event.point.x,
                       event.point.y,
-                      event.point.z
+                      event.point.z,
+                      event.normal.x,
+                      event.normal.y,
+                      event.normal.z,
+                      event.impulse
                     );
                 }
             }
@@ -1813,6 +1818,56 @@ TEST_SUITE("physics/contact_events") {
         CHECK(tally.exits == 12);
         CHECK(fixture.physics.stats().droppedContactEvents == 8 + 8 + 4);
         CHECK(warnings_with(logs, "contact event buffer full") == 2);
+    }
+
+    TEST_CASE("regression - code sweep F063 contacts over the budget are repaired with several collision steps") {
+        // The repair asks Jolt whether a pair still touches when a fixed step has more than one collision
+        // step. Ten contacts with four events a step: started, ended and started again.
+        for (const u32 collisionSteps : {2u, 3u, 4u}) {
+            CAPTURE(collisionSteps);
+            core::jobs::job_system jobs = {};
+            physics::physics_settings settings = awake_settings();
+            settings.gravity = math::vec3(0.0f);
+            settings.maxContactEventsPerStep = 4;
+            settings.collisionSteps = collisionSteps;
+            physics_fixture fixture(jobs, settings);
+            (void)fixture.spawn_ground();
+            std::array<ecs::entity, 10> boxes = {};
+            for (u32 index = 0; index < boxes.size(); ++index) {
+                boxes[index] = fixture.spawn_box(math::vec3(static_cast<f32>(index) * 2.0f - 9.0f, 0.5f, 0.0f));
+            }
+            pair_ledger ledger = {};
+            const auto run = [&](u32 steps) {
+                for (u32 step = 0; step < steps; ++step) {
+                    fixture.run_step();
+                    CHECK(fixture.physics.contact_events().size() <= 4);
+                    ledger.read(fixture.physics.contact_events());
+                }
+            };
+            const auto check = [&](u32 liftedEnters, u32 liftedExits, bool liftedOpen) {
+                for (u32 index = 0; index < boxes.size(); ++index) {
+                    CAPTURE(index);
+                    const pair_ledger::entry pair = ledger.of(boxes[index]);
+                    const bool lifted = index % 2 == 0;
+                    CHECK(pair.enters == (lifted ? liftedEnters : 1u));
+                    CHECK(pair.exits == (lifted ? liftedExits : 0u));
+                    CHECK(pair.open == (lifted ? liftedOpen : true));
+                }
+            };
+            run(8);
+            check(1, 0, true);
+            for (u32 index = 0; index < boxes.size(); index += 2) {
+                move_to_height(fixture, boxes[index], 30.0f);
+            }
+            run(8);
+            check(1, 1, false);
+            for (u32 index = 0; index < boxes.size(); index += 2) {
+                move_to_height(fixture, boxes[index], 0.5f);
+            }
+            run(8);
+            check(2, 1, true);
+            CONJURE_CHECK_OK(fixture.physics.validate());
+        }
     }
 
     TEST_CASE("regression - code sweep F063 a full slot keeps the records that rank first in any arrival order") {

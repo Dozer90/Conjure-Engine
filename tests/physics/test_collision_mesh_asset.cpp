@@ -14,6 +14,7 @@
 #include "conjure/physics/collision_mesh_asset.h"
 #include "conjure/physics/components.h"
 #include "conjure/physics/physics_error.h"
+#include "conjure/physics/queries.h"
 #include "conjure/physics/register.h"
 
 #include <algorithm>
@@ -807,6 +808,93 @@ TEST_SUITE("physics/collision_mesh_asset") {
         fixture.run_step();
         CHECK(fixture.physics.overlap_sphere(math::vec3(0.0f, 5.0f, 0.0f), 0.05f, out) == 0);
         CHECK(fixture.physics.overlap_sphere(math::vec3(3.0f, 5.0f, 0.0f), 0.05f, out) == 1);
+        CHECK(fixture.physics.body_count() == 1);
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
+    TEST_CASE("regression - code sweep F058 a mesh collider edited on a live body rebuilds its shape") {
+        // The mesh of a level piece is swapped for another, on a static body and on colliders alone.
+        core::jobs::job_system jobs = {};
+        const loaded_mesh small(box_mesh(math::vec3(0.5f)));
+        const loaded_mesh large(box_mesh(math::vec3(2.0f)), core::uuid(0x5EEDu, 0x9u));
+        physics_fixture fixture(jobs);
+        const ecs::entity piece = fixture.create_at(math::vec3(0.0f, 5.0f, 0.0f));
+        SUBCASE("a static body") {
+            physics::rigid_body body = {};
+            body.motionType = physics::motion_type::STATIC;
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(piece, body));
+        }
+        SUBCASE("colliders without a rigid_body") {
+        }
+        physics::mesh_collider collider = {};
+        collider.mesh = small.ref();
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::mesh_collider>(piece, collider));
+        fixture.run_step();
+        REQUIRE(fixture.physics.has_body(piece));
+        // Probes across the top face of each box, their centres outside: a triangle mesh is seen from its front.
+        const math::vec3 onSmall = math::vec3(0.0f, 5.55f, 0.0f);
+        const math::vec3 onLarge = math::vec3(0.0f, 7.05f, 0.0f);
+        std::array<ecs::entity, 2> out = {};
+        REQUIRE(fixture.physics.overlap_sphere(onSmall, 0.1f, out) == 1);
+        REQUIRE(fixture.physics.overlap_sphere(onLarge, 0.1f, out) == 0);
+
+        physics::mesh_collider *edited = fixture.world.get<physics::mesh_collider>(piece);
+        REQUIRE(edited != nullptr);
+        edited->mesh = large.ref();
+        fixture.run_step();
+        CHECK(fixture.physics.overlap_sphere(onSmall, 0.1f, out) == 0);
+        CHECK(fixture.physics.overlap_sphere(onLarge, 0.1f, out) == 1);
+
+        // And it becomes a trigger: a query leaves it out unless it asks for triggers.
+        edited = fixture.world.get<physics::mesh_collider>(piece);
+        REQUIRE(edited != nullptr);
+        edited->isTrigger = true;
+        fixture.run_step();
+        CHECK(fixture.physics.overlap_sphere(onLarge, 0.1f, out) == 0);
+        physics::query_filter withTriggers = {};
+        withTriggers.includeTriggers = true;
+        CHECK(fixture.physics.overlap_sphere(onLarge, 0.1f, out, withTriggers) == 1);
+        CHECK(fixture.physics.body_count() == 1);
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
+    TEST_CASE("regression - code sweep F058 a convex collider's asset and radius edited on a live body arrive") {
+        core::jobs::job_system jobs = {};
+        const loaded_mesh small(box_mesh(math::vec3(0.5f)));
+        const loaded_mesh large(box_mesh(math::vec3(2.0f)), core::uuid(0x5EEDu, 0x9u));
+        physics::physics_settings settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture fixture(jobs, settings);
+        const ecs::entity prop = fixture.create_at(math::vec3(0.0f, 5.0f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(prop));
+        physics::convex_collider convex = {};
+        convex.mesh = small.ref();
+        convex.convexRadius = 0.0f;
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::convex_collider>(prop, convex));
+        fixture.run_step();
+        REQUIRE(fixture.physics.has_body(prop));
+        std::array<ecs::entity, 2> out = {};
+        physics::convex_collider *edited = fixture.world.get<physics::convex_collider>(prop);
+        REQUIRE(edited != nullptr);
+
+        SUBCASE("the asset") {
+            const math::vec3 inLarge = math::vec3(0.0f, 5.0f, 1.8f);
+            REQUIRE(fixture.physics.overlap_sphere(inLarge, 0.05f, out) == 0);
+            edited->mesh = large.ref();
+            fixture.run_step();
+            CHECK(fixture.physics.overlap_sphere(inLarge, 0.05f, out) == 1);
+        }
+        SUBCASE("the convex radius") {
+            // A point just inside a corner of the sharp box, 0.85 m from the centre along the diagonal. A hull
+            // with a radius is rounded there. Jolt keeps the rounded hull within 0.05 m of the sharp one
+            // whatever radius is asked for, so the corner's surface moves in from 0.87 m to 0.82 m.
+            const math::vec3 inCorner = math::vec3(0.0f, 5.0f, 0.0f) + math::vec3(0.49f);
+            REQUIRE(fixture.physics.overlap_sphere(inCorner, 0.01f, out) == 1);
+            edited->convexRadius = 0.2f;
+            fixture.run_step();
+            CHECK(fixture.physics.overlap_sphere(inCorner, 0.01f, out) == 0);
+        }
+        CHECK(fixture.physics.has_body(prop));
         CHECK(fixture.physics.body_count() == 1);
         CONJURE_CHECK_OK(fixture.physics.validate());
     }

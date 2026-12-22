@@ -104,24 +104,31 @@ TEST_SUITE("physics/register") {
         core::jobs::job_system jobs = {};
         physics_fixture fixture(jobs);
         ecs::scheduler scheduler(fixture.world, nullptr);
-        CONJURE_REQUIRE_OK(physics::register_systems(scheduler, fixture.physics));
-        // Two systems of a game in the same phase, with no order towards the physics systems: one reads the
+        // Systems of a game in the same phase, with no order towards the physics systems: two read the
         // local_transform that a queued teleport makes push write, one writes the character_controller that
-        // step reads.
+        // step reads. A stage takes a new system only while it is the last one, so who registers first
+        // decides which stages are open to whom: the early reader is there before the physics systems, and the
+        // push is the one that must stay out of its stage; the others come after them.
+        const core::string_id earlyReaderName = core::string_id::intern("test.reads_local_transform_first");
         const core::string_id readerName = core::string_id::intern("test.reads_local_transform");
         const core::string_id writerName = core::string_id::intern("test.writes_character_controller");
-        ecs::system_desc reader = {};
-        reader.name = readerName;
-        reader.phase = ecs::system_phase::PHYSICS_STEP;
-        reader.resolveAccess = [](
-          const ecs::component_registry &registry,
-          ecs::component_mask &reads,
-          ecs::component_mask &
-        ) {
-            reads.set(registry.id_of<scene::local_transform>());
+        const auto add_reader = [&](core::string_id name) {
+            ecs::system_desc reader = {};
+            reader.name = name;
+            reader.phase = ecs::system_phase::PHYSICS_STEP;
+            reader.resolveAccess = [](
+              const ecs::component_registry &registry,
+              ecs::component_mask &reads,
+              ecs::component_mask &
+            ) {
+                reads.set(registry.id_of<scene::local_transform>());
+            };
+            reader.run = [](ecs::system_context &) {};
+            CONJURE_REQUIRE_OK(scheduler.add_system(std::move(reader)));
         };
-        reader.run = [](ecs::system_context &) {};
-        CONJURE_REQUIRE_OK(scheduler.add_system(std::move(reader)));
+        add_reader(earlyReaderName);
+        CONJURE_REQUIRE_OK(physics::register_systems(scheduler, fixture.physics));
+        add_reader(readerName);
         ecs::system_desc writer = {};
         writer.name = writerName;
         writer.phase = ecs::system_phase::PHYSICS_STEP;
@@ -149,6 +156,7 @@ TEST_SUITE("physics/register") {
             return stages.size();
         };
         // Systems of one stage run at the same time.
+        CHECK(stage_of(earlyReaderName) != stage_of(physics::SYSTEM_PUSH_TRANSFORMS));
         CHECK(stage_of(readerName) != stage_of(physics::SYSTEM_PUSH_TRANSFORMS));
         CHECK(stage_of(writerName) != stage_of(physics::SYSTEM_PUSH_TRANSFORMS));
         CHECK(stage_of(writerName) != stage_of(physics::SYSTEM_STEP));

@@ -45,6 +45,45 @@ namespace {
     /// Chunks of the archetypes the pull visits in parallel: those holding rigid_body, interpolated_transform
     /// and local_transform without a scene::parent (parented rows are written by the serial tail).
     /// </summary>
+    /// <summary>
+    /// Where a small probe sphere is put, from the body's centre, and how many bodies it finds ahead of an
+    /// edit and in the step that follows it.
+    /// </summary>
+    struct edit_probe {
+        math::vec3 at = math::vec3(0.0f);
+        u32 before = 0;
+        u32 after = 1;
+    };
+
+    /// <summary>
+    /// One field written into a collider of a live DYNAMIC body, and a probe that tells the result. The body
+    /// is the same one throughout.
+    /// </summary>
+    template <typename Collider, typename Edit>
+    void check_live_collider_edit(const Collider &initial, Edit &&edit, const edit_probe &probe) {
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture fixture(jobs, settings);
+        const math::vec3 centre = math::vec3(0.0f, 5.0f, 0.0f);
+        const ecs::entity entity = fixture.create_at(centre);
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(entity));
+        CONJURE_REQUIRE_OK(fixture.world.add<Collider>(entity, initial));
+        fixture.run_step();
+        REQUIRE(fixture.physics.has_body(entity));
+        std::array<ecs::entity, 2> out = {};
+        REQUIRE(fixture.physics.overlap_sphere(centre + probe.at, 0.05f, out) == probe.before);
+
+        Collider *collider = fixture.world.get<Collider>(entity);
+        REQUIRE(collider != nullptr);
+        edit(*collider);
+        fixture.run_step();
+        CHECK(fixture.physics.overlap_sphere(centre + probe.at, 0.05f, out) == probe.after);
+        CHECK(fixture.physics.has_body(entity));
+        CHECK(fixture.physics.body_count() == 1);
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
     [[nodiscard]] u32 parallel_pull_chunk_count(physics_fixture &fixture) {
         const ecs::component_id body = fixture.registry.id_of<physics::rigid_body>();
         const ecs::component_id interpolated = fixture.registry.id_of<scene::interpolated_transform>();
@@ -505,6 +544,124 @@ TEST_SUITE("physics/component_sync") {
         CHECK(fixture.physics.overlap_sphere(math::vec3(0.0f, 5.0f, 1.8f), 0.05f, out) == 1);
         CHECK(fixture.physics.body_count() == 1);
         CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
+    TEST_CASE("regression - code sweep F058 every field of a box, sphere or capsule collider reaches a live body") {
+        // One query per collider kind finds the edit and one signature per kind tells it from a stamp without
+        // a change, so each kind and each field has its own way to be missed.
+        const math::vec3 aside = math::vec3(3.0f, 0.0f, 0.0f);
+        const math::quat quarterTurn = glm::angleAxis(math::radians(90.0f), math::vec3(0.0f, 0.0f, 1.0f));
+        SUBCASE("box_collider.offset") {
+            check_live_collider_edit(
+              physics::box_collider(),
+              [&](physics::box_collider &box) { box.offset = aside; },
+              edit_probe{aside, 0, 1}
+            );
+        }
+        SUBCASE("box_collider.rotation") {
+            // A bar along x turns to stand along y.
+            physics::box_collider bar = {};
+            bar.halfExtents = math::vec3(1.0f, 0.1f, 0.1f);
+            check_live_collider_edit(
+              bar,
+              [&](physics::box_collider &box) { box.rotation = quarterTurn; },
+              edit_probe{math::vec3(0.0f, 0.8f, 0.0f), 0, 1}
+            );
+        }
+        SUBCASE("sphere_collider.offset") {
+            check_live_collider_edit(
+              physics::sphere_collider(),
+              [&](physics::sphere_collider &sphere) { sphere.offset = aside; },
+              edit_probe{aside, 0, 1}
+            );
+        }
+        SUBCASE("sphere_collider.isTrigger") {
+            // A query leaves triggers out unless it asks for them.
+            check_live_collider_edit(
+              physics::sphere_collider(),
+              [](physics::sphere_collider &sphere) { sphere.isTrigger = true; },
+              edit_probe{math::vec3(0.0f), 1, 0}
+            );
+        }
+        SUBCASE("capsule_collider.radius") {
+            check_live_collider_edit(
+              physics::capsule_collider(),
+              [](physics::capsule_collider &capsule) { capsule.radius = 1.5f; },
+              edit_probe{math::vec3(1.2f, 0.0f, 0.0f), 0, 1}
+            );
+        }
+        SUBCASE("capsule_collider.halfHeight") {
+            // A capsule stands along y: its top is halfHeight + radius above its centre.
+            check_live_collider_edit(
+              physics::capsule_collider(),
+              [](physics::capsule_collider &capsule) { capsule.halfHeight = 2.0f; },
+              edit_probe{math::vec3(0.0f, 1.8f, 0.0f), 0, 1}
+            );
+        }
+        SUBCASE("capsule_collider.offset") {
+            check_live_collider_edit(
+              physics::capsule_collider(),
+              [&](physics::capsule_collider &capsule) { capsule.offset = aside; },
+              edit_probe{aside, 0, 1}
+            );
+        }
+        SUBCASE("capsule_collider.rotation") {
+            physics::capsule_collider thin = {};
+            thin.radius = 0.2f;
+            thin.halfHeight = 1.0f;
+            check_live_collider_edit(
+              thin,
+              [&](physics::capsule_collider &capsule) { capsule.rotation = quarterTurn; },
+              edit_probe{math::vec3(1.0f, 0.0f, 0.0f), 0, 1}
+            );
+        }
+        SUBCASE("capsule_collider.isTrigger") {
+            check_live_collider_edit(
+              physics::capsule_collider(),
+              [](physics::capsule_collider &capsule) { capsule.isTrigger = true; },
+              edit_probe{math::vec3(0.0f), 1, 0}
+            );
+        }
+    }
+
+    TEST_CASE("regression - code sweep F058 editing physics_material.restitution on a live body reaches Jolt") {
+        // A ball falls on a floor, both without bounce (restitution combines as the larger of the two). One of
+        // the two surfaces gets bounce through its component while the ball is in the air.
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        const ecs::entity floor = fixture.spawn_ground();
+        const ecs::entity ball = fixture.spawn_sphere(math::vec3(0.0f, 3.0f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::physics_material>(floor, physics::physics_material()));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::physics_material>(ball, physics::physics_material()));
+        ecs::entity edited = {};
+        SUBCASE("the material of the falling body") {
+            edited = ball;
+        }
+        SUBCASE("the material of a static body") {
+            edited = floor;
+        }
+        SUBCASE("no edit: the ball does not bounce") {
+        }
+        fixture.run_steps(10);
+        REQUIRE(fixture.position_of(ball).y > 2.0f);
+        if (!edited.is_null()) {
+            physics::physics_material *surface = fixture.world.get<physics::physics_material>(edited);
+            REQUIRE(surface != nullptr);
+            surface->restitution = 0.9f;
+        }
+        f32 fastestRise = 0.0f;
+        for (u32 step = 0; step < 90; ++step) {
+            fixture.run_step();
+            const physics::rigid_body *body = fixture.world.get<physics::rigid_body>(ball);
+            REQUIRE(body != nullptr);
+            fastestRise = std::max(fastestRise, body->linearVelocity.y);
+        }
+        // It lands at about 7 m/s.
+        if (edited.is_null()) {
+            CHECK(fastestRise < 0.5f);
+        } else {
+            CHECK(fastestRise > 4.0f);
+        }
     }
 
     TEST_CASE("regression - code sweep F058 a collider edit under the scheduler reaches the body") {
