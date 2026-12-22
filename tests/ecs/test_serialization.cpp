@@ -738,6 +738,8 @@ TEST_SUITE("ecs/serialization") {
         refused(fixture.id<entity_link>(), R"({"other":0})", "other: ");
         refused(fixture.id<nested_component>(), R"({"part":{"owner":3}})", "part.owner: ");
         refused(fixture.id<nested_component>(), R"({"refs":[null,1]})", "refs");
+        // Nor does the external form carry one in: no entity has the generation that marks a local index.
+        refused(fixture.id<entity_link>(), R"({"target":{"external":"5:4294967295"}})", "target: ");
         CHECK(*seen.get<entity_link>(id) == entity_link{id, NULL_ENTITY});
         CHECK(*seen.get<nested_component>(id) == nestedBefore);
         CHECK(world.view<const entity_link>().changed<entity_link>(since).entity_count() == 0);

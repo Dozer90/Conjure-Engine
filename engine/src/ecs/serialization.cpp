@@ -155,6 +155,15 @@ namespace {
             if (!index.has_value() || !generation.has_value()) {
                 return failed(path, "entity reference is not <index>:<generation>");
             }
+            if (*generation == ARCHIVE_LOCAL_GENERATION) {
+                // No entity has this generation: it marks a local index of an archive, which is written as a
+                // plain number and never in this form. Read here it would name an archive entity from outside
+                // one (code sweep F269).
+                return failed(
+                  path,
+                  "an \"external\" entity reference cannot have the generation that marks an archive's local index"
+                );
+            }
             return entity{*index, *generation};
         }
         return failed(path, "expected an entity reference (integer, null or {\"external\":...})");
