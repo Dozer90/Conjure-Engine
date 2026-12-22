@@ -117,7 +117,15 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   re-derives the Jolt mass properties from the shape (`ScaleToMass` + `SetMassProperties` with the
   allowed degrees of freedom, the derivation `BodyCreationSettings` uses), damping, gravity factor,
   motion quality, sleeping and gyroscopic force follow their flags, and a shape rebuild re-applies the
-  same mass properties after `SetShape`. A pose that differs from the last pulled pose is a teleport
+  same mass properties after `SetShape`. A new motion type or layer is applied before the velocities are
+  compared: a STATIC row takes no velocity, so one written together with a change from STATIC is for the
+  body the row becomes (#349). The properties are applied before them as well: Jolt drops the part of a
+  velocity that lies on a locked axis and cuts one that is above `maxLinearVelocity` when it is set, so a
+  velocity written together with the lock flag or the limit that held it back has to find the body
+  already free. A velocity equal to the one the component already shows equals the mirror and is not
+  applied: one written in an earlier push while the body was STATIC, the old velocity of a body that was
+  frozen with STATIC, or that of a body that followed its transform. Such a release needs
+  `set_linear_velocity` (#358). A pose that differs from the last pulled pose is a teleport
   (`SetPositionAndRotation`, `interpolated_transform.previous` reset); "differs" is `TELEPORT_EPSILON`
   (1e-4) per position component and per quaternion component (`math::same_rotation`, a turn of 2e-4 to
   4e-4 rad depending on the axis; code sweep F213 replaced a cosine tolerance that hid turns below 1.6

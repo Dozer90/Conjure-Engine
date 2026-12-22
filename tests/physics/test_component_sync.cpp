@@ -1152,4 +1152,89 @@ TEST_SUITE("physics/component_sync") {
         step_checked(2);
         check_rows_follow(children, plates, walkers, loose);
     }
+
+    TEST_CASE("regression - #349 a velocity written together with a change from STATIC reaches the body") {
+        // The push compared the velocities while the row still said STATIC, which leaves them out, and then
+        // took the whole component as applied: the body stood still under a component that said it moved.
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture fixture(jobs, settings);
+        const ecs::entity box = fixture.spawn_box(math::vec3(0.0f, 5.0f, 0.0f), physics::motion_type::STATIC);
+        fixture.run_step();
+
+        physics::motion_type next = physics::motion_type::DYNAMIC;
+        SUBCASE("to DYNAMIC") {
+        }
+        SUBCASE("to KINEMATIC") {
+            next = physics::motion_type::KINEMATIC;
+        }
+        physics::rigid_body *body = fixture.world.get<physics::rigid_body>(box);
+        REQUIRE(body != nullptr);
+        body->motionType = next;
+        body->linearDamping = 0.0f;
+        body->angularDamping = 0.0f;
+        body->linearVelocity = math::vec3(2.0f, 0.0f, 0.0f);
+        body->angularVelocity = math::vec3(0.0f, 1.0f, 0.0f);
+        fixture.run_steps(60);
+        CHECK(fixture.position_of(box).x == doctest::Approx(2.0f).epsilon(0.02));
+        const physics::rigid_body *after = fixture.world.get<physics::rigid_body>(box);
+        REQUIRE(after != nullptr);
+        CHECK(after->linearVelocity.x == doctest::Approx(2.0f).epsilon(0.001));
+        CHECK(after->angularVelocity.y == doctest::Approx(1.0f).epsilon(0.001));
+    }
+
+    TEST_CASE("regression - #349 a velocity written together with the lock or limit that held it reaches the body") {
+        // The push set the velocities before the other properties, and Jolt cuts a velocity down to what the
+        // body's locks and speed limit allow at that moment: the old ones. The body stood still, or crawled,
+        // under a component that said it moved.
+        enum class release : u8 {
+            STATIC_WITH_LOCKS,   // turns DYNAMIC and loses its locks in the same write
+            LOCKED_AXIS,         // a DYNAMIC body loses the lock on the axis it is sent along
+            SPEED_LIMIT,         // a DYNAMIC body's maxLinearVelocity goes from 5 to 100 m/s
+        };
+        const physics::rigid_body_flags locks =
+          physics::rigid_body_flags::LOCK_ROTATION | physics::rigid_body_flags::LOCK_TRANSLATION_X;
+        core::jobs::job_system jobs = {};
+        for (const release way : {release::STATIC_WITH_LOCKS, release::LOCKED_AXIS, release::SPEED_LIMIT}) {
+            CAPTURE(static_cast<u32>(way));
+            physics::physics_settings settings = test_settings();
+            settings.gravity = math::vec3(0.0f);
+            physics_fixture fixture(jobs, settings);
+            const ecs::entity box = fixture.create_at(math::vec3(0.0f, 5.0f, 0.0f));
+            physics::rigid_body authored = {};
+            authored.linearDamping = 0.0f;
+            authored.angularDamping = 0.0f;
+            switch (way) {
+                case release::STATIC_WITH_LOCKS:
+                    authored.motionType = physics::motion_type::STATIC;
+                    authored.flags |= locks;
+                    break;
+                case release::LOCKED_AXIS:
+                    authored.flags |= locks;
+                    break;
+                case release::SPEED_LIMIT:
+                    authored.maxLinearVelocity = 5.0f;
+                    break;
+            }
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(box, authored));
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(box, physics::box_collider()));
+            fixture.run_step();
+
+            physics::rigid_body *body = fixture.world.get<physics::rigid_body>(box);
+            REQUIRE(body != nullptr);
+            const f32 speed = way == release::SPEED_LIMIT ? 50.0f : 2.0f;
+            body->motionType = physics::motion_type::DYNAMIC;
+            body->flags = body->flags & ~locks;
+            body->maxLinearVelocity = 100.0f;
+            body->linearVelocity = math::vec3(speed, 0.0f, 0.0f);
+            body->angularVelocity = math::vec3(0.0f, 1.0f, 0.0f);
+            fixture.run_steps(60);
+            CHECK(fixture.position_of(box).x == doctest::Approx(speed).epsilon(0.02));
+            const physics::rigid_body *after = fixture.world.get<physics::rigid_body>(box);
+            REQUIRE(after != nullptr);
+            CHECK(after->linearVelocity.x == doctest::Approx(speed).epsilon(0.001));
+            CHECK(after->angularVelocity.y == doctest::Approx(1.0f).epsilon(0.001));
+        }
+    }
 }

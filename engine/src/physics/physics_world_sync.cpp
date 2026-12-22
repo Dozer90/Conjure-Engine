@@ -352,6 +352,32 @@ void physics_world::state::push_changed_components(ecs::command_buffer &deferred
             return;
         }
         if (body != row->mirror) {
+            record_dirty_flags dirty = record_dirty_flags::NONE;
+            if (body.motionType != row->mirror.motionType || body.flags != row->mirror.flags) {
+                dirty |= record_dirty_flags::MOTION | record_dirty_flags::PROPERTIES;
+            }
+            if (body.layer != row->mirror.layer) {
+                dirty |= record_dirty_flags::LAYER;
+            }
+            if (properties_differ(body, row->mirror)) {
+                dirty |= record_dirty_flags::PROPERTIES;
+            }
+            if (has_flag(dirty, record_dirty_flags::MOTION) || has_flag(dirty, record_dirty_flags::LAYER)) {
+                // Before the velocities: one written together with a change from STATIC is for the body the
+                // row becomes, and a STATIC row takes none (#349).
+                apply_motion_type(*row, body, deferred);
+                row = find_row(target);
+                if (row == nullptr) {
+                    return;
+                }
+            }
+            if (has_flag(dirty, record_dirty_flags::PROPERTIES)) {
+                // Mass, damping, lock flags, the speed limit and gyroscopic force reach Jolt here, no shape
+                // rebuild. Before the velocities too: Jolt cuts a velocity down to what the body's locks and
+                // speed limit allow at the moment it is set, so one written together with the lock or the
+                // limit that stood in its way has to find the body as that write leaves it (#349).
+                apply_body_properties(*row, body);
+            }
             if (velocities_differ(body, row->mirror) && row->motion != motion_type::STATIC) {
                 // A velocity written into the component is the caller's: the move it follows no longer ends it.
                 if (body.linearVelocity != row->mirror.linearVelocity) {
@@ -371,29 +397,6 @@ void physics_world::state::push_changed_components(ecs::command_buffer &deferred
                   jolt::to_jolt(body.linearVelocity),
                   jolt::to_jolt(body.angularVelocity)
                 );
-            }
-            record_dirty_flags dirty = record_dirty_flags::NONE;
-            if (body.motionType != row->mirror.motionType || body.flags != row->mirror.flags) {
-                dirty |= record_dirty_flags::MOTION | record_dirty_flags::PROPERTIES;
-            }
-            if (body.layer != row->mirror.layer) {
-                dirty |= record_dirty_flags::LAYER;
-            }
-            if (properties_differ(body, row->mirror)) {
-                dirty |= record_dirty_flags::PROPERTIES;
-            }
-            if (dirty != record_dirty_flags::NONE) {
-                if (has_flag(dirty, record_dirty_flags::MOTION) || has_flag(dirty, record_dirty_flags::LAYER)) {
-                    apply_motion_type(*row, body, deferred);
-                    row = find_row(target);
-                    if (row == nullptr) {
-                        return;
-                    }
-                }
-                if (has_flag(dirty, record_dirty_flags::PROPERTIES)) {
-                    // Mass, damping, lock flags and gyroscopic force reach Jolt here, no shape rebuild.
-                    apply_body_properties(*row, body);
-                }
             }
             row->mirror = body;
         }
