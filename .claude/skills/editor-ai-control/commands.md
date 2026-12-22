@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `5b4aaceb437606f6`
+- schemaHash: `df51ca796ae065ac`
 - commands: 127
 
 ## `asset.create_folder`
@@ -318,6 +318,8 @@ Result:
 - `guid`: `string`
 - `path`: `string`
 - `previous`: `any`
+- `value`: `any`
+- `rotation`: `array<number | string | null>`
 - `revision`: `integer`
 
 ## `component.set_many`
@@ -338,6 +340,7 @@ Arguments:
 Result:
 
 - `applied`: `integer`
+- `rotations`: `array<object>`
 - `revision`: `integer`
 
 ## `console.clear`

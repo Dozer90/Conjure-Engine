@@ -10,12 +10,21 @@
 #include "conjure/core/uuid.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/entity.h"
+#include "conjure/ecs/world.h"
+#include "conjure/editor/command_registry.h"
+#include "conjure/editor/editor_camera.h"
 #include "conjure/editor/protocol/protocol_message.h"
+#include "conjure/editor/schema_validator.h"
 #include "conjure/editor/undo_stack.h"
+#include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
+#include "editor/core/commands/command_support.h"
 #include "editor/core/component_access.h"
 
 #include <array>
+#include <cmath>
+#include <cstring>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -34,6 +43,562 @@ namespace {
 }
 
 TEST_SUITE("editor/commands_component") {
+
+    TEST_CASE("regression - F591 component writes keep non-finite coordinates through replies and history") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Moving");
+        const ecs::entity entity = editor.scene().find_guid(*core::uuid::parse(guid));
+        const auto read = [&]() {
+            return editor.scene().local_transform_of(entity).value();
+        };
+        const auto pose = core::json::object({{"position", core::json::array({"inf", nullptr, "-inf"})}});
+        const auto edit = core::json::object({{"entity", guid}, {"path", "transform"}, {"value", pose}});
+        SUBCASE("the reply and the redo store the ECS spellings") {
+            const auto result = editor.ok("component.set", edit);
+            const auto position = result.root()["value"]["position"];
+            CHECK(position[0].as_string() == "inf");
+            CHECK(position[1].is_null());
+            CHECK(position[2].as_string() == "-inf");
+        }
+        SUBCASE("a later coordinate edit in the batch preserves the other fields") {
+            const auto scale = core::json::object({
+              {"entity", guid}, {"path", "transform.scale.y"}, {"value", 3},
+            });
+            (void) editor.ok("component.set_many", core::json::object({{"sets", core::json::array({edit, scale})}}));
+            CHECK(read().scale.y == 3.0f);
+        }
+        const auto written = read();
+        CHECK(written.position.x == std::numeric_limits<f32>::infinity());
+        CHECK(std::isnan(written.position.y));
+        CHECK(written.position.z == -std::numeric_limits<f32>::infinity());
+        (void) editor.ok("history.undo");
+        CHECK(read().position == math::vec3(0.0f));
+        (void) editor.ok("history.redo");
+        CHECK(read().position.x == written.position.x);
+        CHECK(std::isnan(read().position.y));
+        CHECK(read().position.z == written.position.z);
+        CHECK(read().scale == written.scale);
+    }
+
+    TEST_CASE("regression - F591 a legacy NaN rotation survives unrelated edits and undo of a repair") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Legacy");
+        const ecs::entity entity = editor.scene().find_guid(*core::uuid::parse(guid));
+        scene::local_transform old = {};
+        old.rotation.x = std::numeric_limits<f32>::quiet_NaN();
+        CONJURE_REQUIRE_OK(editor.scene().set_local_transform(entity, old));
+        const auto read = [&]() {
+            return editor.scene().local_transform_of(entity).value();
+        };
+        const auto carried = core::json::array({nullptr, 0, 0, 1});
+        SUBCASE("the Inspector carries the old value with a changed position") {
+            const auto value = core::json::object({
+              {"position", core::json::array({1, 2, 3})}, {"rotation", carried},
+            });
+            const auto result = editor.ok("component.set", core::json::object({
+              {"entity", guid}, {"path", "transform"}, {"value", value},
+            }));
+            CHECK(result.root()["rotation"][0].is_null());
+            const auto &command = CONJURE_REQUIRE_NOT_NULL(editor.context().registry().find("component.set"));
+            const auto schema = compiled_schema::compile(command.resultSchema);
+            CONJURE_REQUIRE_OK(schema);
+            CONJURE_CHECK_OK(schema.value().validate(result.root()));
+            CHECK(std::isnan(read().rotation.x));
+            CHECK(read().position.y == 2.0f);
+        }
+        SUBCASE("a rotation edit captures the complete prior value") {
+            (void) editor.ok("component.set", core::json::object({
+              {"entity", guid}, {"path", "transform.rotation.x"}, {"value", 0},
+            }));
+            CHECK(read().rotation == scene::local_transform{}.rotation);
+        }
+        const auto edited = read();
+        (void) editor.ok("history.undo");
+        CHECK(std::isnan(read().rotation.x));
+        CHECK(read().position == old.position);
+        (void) editor.ok("history.redo");
+        CHECK(std::isnan(read().rotation.x) == std::isnan(edited.rotation.x));
+        CHECK(read().position == edited.position);
+        const auto rejected = editor.send("component.set", core::json::object({
+          {"entity", guid}, {"path", "transform.rotation"}, {"value", carried},
+        }));
+        CHECK(rejected.errorCode == protocol_error_code::INVALID_ARGS);
+    }
+
+    TEST_CASE("regression - F591 entity commands can inspect and restore a non-finite local pose") {
+        editor_test::headless_editor editor = {};
+        const std::string parent = editor.create_entity("Parent");
+        const std::string guid = editor.create_entity("Body");
+        const ecs::entity entity = editor.scene().find_guid(*core::uuid::parse(guid));
+        scene::local_transform old = {};
+        old.position.x = std::numeric_limits<f32>::infinity();
+        CONJURE_REQUIRE_OK(editor.scene().set_local_transform(entity, old));
+        const auto target = core::json::object({{"entity", guid}});
+        const auto read = [&]() {
+            return editor.scene().local_transform_of(entity).value();
+        };
+        SUBCASE("world query and framing leave the camera usable") {
+            const auto info = editor.ok("entity.get", target);
+            CHECK(info.root()["world"]["position"][0].as_string() == "inf");
+            const auto camera = editor.context().camera().to_json();
+            (void) editor.ok("entity.bounds", target);
+            (void) editor.ok("view.focus", target);
+            CHECK(editor.context().camera().to_json() == camera);
+            return;
+        }
+        SUBCASE("repair then undo without widening the public input format") {
+            const auto invalid = core::json::object({
+              {"entity", guid}, {"position", core::json::array({"inf", 0, 0})},
+            });
+            CHECK(editor.fail("entity.set_transform", invalid) == protocol_error_code::INVALID_ARGS);
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", guid}, {"position", core::json::array({1, 2, 3})},
+            }));
+            CHECK(read().position == math::vec3(1.0f, 2.0f, 3.0f));
+        }
+        SUBCASE("a partial edit with an infinite sibling can be redone") {
+            const auto result = editor.ok("entity.set_transform", core::json::object({
+              {"entity", guid}, {"rotation", core::json::array({0, 0, 1, 0})},
+            }));
+            CHECK(result.root()["local"]["position"][0].as_string() == "inf");
+            CHECK(read().rotation.z == 1.0f);
+        }
+        SUBCASE("reparent and restore the previous local pose") {
+            const auto invalid = core::json::object({
+              {"entity", guid}, {"parent", parent}, {"localTransform", core::json::object({
+                {"position", core::json::array({"inf", 0, 0})},
+              })},
+            });
+            CHECK(editor.fail("entity.set_parent", invalid) == protocol_error_code::INVALID_ARGS);
+            (void) editor.ok("entity.set_parent", core::json::object({
+              {"entity", guid}, {"parent", parent}, {"keepWorld", false},
+            }));
+        }
+        const auto edited = read();
+        (void) editor.ok("history.undo");
+        CHECK(read().position == old.position);
+        CHECK(read().rotation == old.rotation);
+        (void) editor.ok("history.redo");
+        CHECK(read().position == edited.position);
+        CHECK(read().rotation == edited.rotation);
+    }
+
+    TEST_CASE("regression - F591 command and gizmo coordinates use the reflected float spellings") {
+        const f32 infinity = std::numeric_limits<f32>::infinity();
+        const f32 nan = std::numeric_limits<f32>::quiet_NaN();
+        const auto point = editor::support::vec3_json(math::vec3(infinity, -infinity, nan));
+        CHECK(point == core::json::array({"inf", "-inf", nullptr}));
+        const auto rotation = editor::support::quat_json(math::quat(-infinity, 0.0f, nan, infinity));
+        CHECK(rotation == core::json::array({0.0f, nullptr, "inf", "-inf"}));
+    }
+
+    TEST_CASE("regression - F591 component.set refuses unusable rotations before touching the scene") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Target");
+        const ecs::entity entity = editor.scene().find_guid(*core::uuid::parse(guid));
+        ecs::world &world = editor.scene().world();
+        editor.context().set_scene_dirty(false);
+        const u64 revision = editor.context().revision();
+        const u64 history = editor.context().undo().revision();
+        world.bump_version();
+        const u64 since = world.version();
+        world.bump_version();
+        const core::json::document zero = core::json::array({0, 0, 0, 0});
+        const core::json::document bad = core::json::object({
+          {"entity", guid}, {"path", "transform.rotation"}, {"value", zero},
+        });
+        protocol_response reply = {};
+        SUBCASE("a protocol request cannot claim to be history") {
+            core::json::document forged = bad;
+            forged.set("replaying", true);
+            forged.set("restoring", true);
+            const protocol_response refused = editor.send("component.set", forged);
+            CHECK_FALSE(refused.ok);
+            CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(refused.errorMessage.find("unknown member") != std::string::npos);
+            // Without the forged members it reaches the rotation check itself.
+            reply = editor.send("component.set", bad);
+        }
+        SUBCASE("a whole component") {
+            const core::json::document value = core::json::object({{"rotation", zero}});
+            reply = editor.send(
+              "component.set",
+              core::json::object({{"entity", guid}, {"path", "transform"}, {"value", value}})
+            );
+        }
+        SUBCASE("a later bad edit does not stamp the earlier column") {
+            const core::json::document sets = core::json::array({
+              core::json::object({{"entity", guid}, {"path", "transform.position.x"}, {"value", 4}}),
+              bad,
+            });
+            reply = editor.send("component.set_many", core::json::object({{"sets", sets}}));
+        }
+        SUBCASE("the transform command also names the rejected value") {
+            reply = editor.send("entity.set_transform", core::json::object({{"entity", guid}, {"rotation", zero}}));
+        }
+        CHECK_FALSE(reply.ok);
+        CHECK(reply.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(reply.errorMessage.find("rotation") != std::string::npos);
+        CHECK(reply.errorMessage.find("0, 0, 0, 0") != std::string::npos);
+        CHECK_FALSE(editor.context().scene_dirty());
+        CHECK(editor.context().revision() == revision);
+        CHECK(editor.context().undo().revision() == history);
+        const ecs::world &seen = world;
+        CHECK(*seen.get<scene::local_transform>(entity) == scene::local_transform{});
+        CHECK(world.view<const scene::local_transform>().changed<scene::local_transform>(since).entity_count() == 0);
+    }
+
+    TEST_CASE("regression - F591 component.add checks rotations before attaching transform companions") {
+        editor_test::headless_editor editor = {};
+        scene::scene &scene = editor.scene();
+        const core::result<ecs::entity> created = scene.world().create_entity();
+        CONJURE_REQUIRE_OK(created);
+        const ecs::entity entity = created.value();
+        const core::result<core::uuid> guid = scene.ensure_guid(entity);
+        CONJURE_REQUIRE_OK(guid);
+        const ecs::component_mask before = scene.world().mask_of(entity);
+        const auto add = [&](f32 w) {
+            const core::json::document value = core::json::object({
+              {"rotation", core::json::array({0, 0, 0, w})},
+              {"scale", core::json::array({0, 0, 0})},
+            });
+            return editor.send(
+              "component.add",
+              core::json::object({{"entity", guid.value().to_string()}, {"type", "transform"}, {"value", value}})
+            );
+        };
+        SUBCASE("a tiny rotation") {
+            const protocol_response reply = add(1.0e-7f);
+            CHECK(reply.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(scene.world().mask_of(entity) == before);
+        }
+        SUBCASE("a huge rotation and zero scale") {
+            const protocol_response reply = add(-1.0e30f);
+            REQUIRE(reply.ok);
+            CHECK(reply.result.root()["value"]["rotation"][3].as_f32() == -1.0f);
+            CHECK(scene.local_transform_of(entity)->scale == math::vec3(0.0f));
+        }
+    }
+
+    TEST_CASE("regression - F591 component.set records the stored rotation including the scalar edit's siblings") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Legacy");
+        const ecs::entity entity = editor.scene().find_guid(*core::uuid::parse(guid));
+        scene::local_transform old = {};
+        old.rotation = math::quat(2.0f, 0.0f, 0.0f, 0.0f);
+        SUBCASE("off unit") {}
+        SUBCASE("zero") {
+            old.rotation.w = 0.0f;
+        }
+        CONJURE_REQUIRE_OK(editor.scene().set_local_transform(entity, old));
+        const auto read = [&]() {
+            return editor.scene().local_transform_of(entity).value();
+        };
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", guid}, {"path", "transform.position.y"}, {"value", 8},
+        }));
+        CHECK(read().rotation == old.rotation);
+        if (old.rotation.w == 0.0f) {
+            const auto same = core::json::object({
+              {"entity", guid}, {"path", "transform.rotation"}, {"value", core::json::array({0, 0, 0, 0})},
+            });
+            CHECK(editor.send("component.set", same).errorCode == protocol_error_code::INVALID_ARGS);
+        }
+        const core::json::document result = editor.ok("component.set", core::json::object({
+          {"entity", guid}, {"path", "transform.rotation.x"}, {"value", 3},
+        }));
+        const math::quat expected = *scene::storable_rotation(math::quat(old.rotation.w, 3.0f, 0.0f, 0.0f));
+        CHECK(read().rotation == expected);
+        CHECK(result.root()["value"].as_f32() == expected.x);
+        CHECK(result.root()["rotation"][3].as_f32() == expected.w);
+        const std::vector<const undo_entry *> entries = editor.context().undo().entries();
+        REQUIRE_FALSE(entries.empty());
+        const undo_entry &entry = *entries.back();
+        REQUIRE(entry.redo.size() == 1);
+        CHECK(entry.redo[0].args.root()["path"].as_string() == "transform.rotation");
+        CHECK(entry.redo[0].args.root()["value"][0].as_f32() == expected.x);
+        CHECK(entry.redo[0].args.root()["value"][3].as_f32() == expected.w);
+        for (int cycle = 0; cycle < 2; ++cycle) {
+            (void) editor.ok("history.undo");
+            CHECK(read().rotation == old.rotation);
+            CHECK(read().position.y == 8.0f);
+            (void) editor.ok("history.undo");
+            CHECK(read().rotation == old.rotation);
+            CHECK(read().position.y == 0.0f);
+            (void) editor.ok("history.redo");
+            (void) editor.ok("history.redo");
+            CHECK(read().rotation == expected);
+        }
+    }
+
+    TEST_CASE("regression - F591 component.set_many normalises only the final rotation in each batch") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Batch");
+        const ecs::entity entity = editor.scene().find_guid(*core::uuid::parse(guid));
+        const core::json::document sets = core::json::array({
+          core::json::object({{"entity", guid}, {"path", "transform.rotation.w"}, {"value", 0}}),
+          core::json::object({{"entity", guid}, {"path", "transform.rotation.x"}, {"value", 3}}),
+          core::json::object({{"entity", guid}, {"path", "transform.rotation.y"}, {"value", 4}}),
+        });
+        const core::json::document result = editor.ok("component.set_many", core::json::object({{"sets", sets}}));
+        CHECK(result.root()["applied"].as_i64() == 3);
+        const math::quat expected = math::quat(0.0f, 0.6f, 0.8f, 0.0f);
+        CHECK(result.root()["rotations"][0]["rotation"][0].as_f32() == expected.x);
+        CHECK(result.root()["rotations"][0]["rotation"][1].as_f32() == expected.y);
+        const auto entries = editor.context().undo().entries();
+        REQUIRE_FALSE(entries.empty());
+        REQUIRE(entries.back()->undo.size() == 1);
+        const auto undo = entries.back()->undo[0].args.root()["sets"];
+        REQUIRE(undo.size() == 1);
+        CHECK(undo[0]["path"].as_string().ends_with(".rotation"));
+        CHECK(editor.scene().local_transform_of(entity)->rotation == expected);
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().local_transform_of(entity)->rotation == scene::local_transform{}.rotation);
+        (void) editor.ok("history.redo");
+        CHECK(editor.scene().local_transform_of(entity)->rotation == expected);
+    }
+
+    TEST_CASE("regression - F591 entity.set_transform keeps near unit bits and restores the previous pose") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Legacy");
+        const ecs::entity entity = editor.scene().find_guid(*core::uuid::parse(guid));
+        scene::local_transform old = {};
+        old.rotation.w = 0.0f;
+        CONJURE_REQUIRE_OK(editor.scene().set_local_transform(entity, old));
+        f32 w = 1.0001f;
+        f32 expected = w;
+        SUBCASE("near unit") {}
+        SUBCASE("a finite value whose square overflows float") {
+            w = 1.0e30f;
+            expected = 1.0f;
+        }
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", guid}, {"rotation", core::json::array({0, 0, 0, w})},
+        }));
+        CHECK(editor.scene().local_transform_of(entity)->rotation.w == expected);
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().local_transform_of(entity)->rotation == old.rotation);
+        (void) editor.ok("history.redo");
+        CHECK(editor.scene().local_transform_of(entity)->rotation.w == expected);
+    }
+
+    TEST_CASE("regression - F591 entity creation and overrides validate before adding the first transform") {
+        editor_test::headless_editor editor = {};
+        const std::string witness = editor.create_entity("Witness");
+        ecs::world &world = editor.scene().world();
+        const u32 count = world.entity_count();
+        const u64 history = editor.context().undo().revision();
+        editor.context().set_scene_dirty(false);
+        world.bump_version();
+        const u64 since = world.version();
+        world.bump_version();
+        const core::json::document bad = core::json::object({
+          {"transform", core::json::object({{"rotation", core::json::array({0, 0, 0, 0})}})},
+        });
+        protocol_response response = {};
+        SUBCASE("single") {
+            response = editor.send("entity.create", core::json::object({{"components", bad}}));
+        }
+        SUBCASE("a late override") {
+            response = editor.send("entity.create_many", core::json::object({
+              {"count", 2}, {"overrides", core::json::array({core::json::document::object(), bad})},
+            }));
+        }
+        CHECK(response.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(world.entity_count() == count);
+        CHECK_FALSE(editor.scene().find_guid(*core::uuid::parse(witness)).is_null());
+        CHECK_FALSE(editor.context().scene_dirty());
+        CHECK(editor.context().undo().revision() == history);
+        CHECK(world.view<const scene::local_transform>().changed<scene::local_transform>(since).entity_count() == 0);
+    }
+
+    TEST_CASE("regression - F591 a whole Inspector edit preserves an untouched legacy rotation across undo") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Legacy");
+        const ecs::entity entity = editor.scene().find_guid(*core::uuid::parse(guid));
+        scene::local_transform pose = {};
+        pose.rotation.w = 2.0f;
+        CONJURE_REQUIRE_OK(editor.scene().set_local_transform(entity, pose));
+        const auto edit = [&](f32 w) {
+            const core::json::document value = core::json::object({
+              {"position", core::json::array({1, 2, 3})}, {"rotation", core::json::array({0, 0, 0, w})},
+            });
+            (void) editor.ok("component.set", core::json::object({
+              {"entity", guid}, {"path", "transform"}, {"value", value},
+            }));
+        };
+        edit(2.0f);
+        CHECK(editor.scene().local_transform_of(entity)->rotation == pose.rotation);
+        CHECK(editor.scene().local_transform_of(entity)->position == math::vec3(1.0f, 2.0f, 3.0f));
+        edit(-4.0f);
+        CHECK(editor.scene().local_transform_of(entity)->rotation.w == -1.0f);
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().local_transform_of(entity)->rotation == pose.rotation);
+        (void) editor.ok("history.redo");
+        CHECK(editor.scene().local_transform_of(entity)->rotation.w == -1.0f);
+    }
+
+    TEST_CASE("regression - F591 a partial transform does not disguise an explicit zero rotation in a batch") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Legacy");
+        const ecs::entity entity = editor.scene().find_guid(*core::uuid::parse(guid));
+        scene::local_transform pose = {};
+        pose.rotation.w = 0.0f;
+        CONJURE_REQUIRE_OK(editor.scene().set_local_transform(entity, pose));
+        const auto edit = core::json::object({{"position", core::json::array({1, 2, 3})}});
+        const auto sets = core::json::array({
+          core::json::object({{"entity", guid}, {"path", "transform"}, {"value", edit}}),
+          core::json::object({
+            {"entity", guid}, {"path", "transform.rotation"}, {"value", core::json::array({0, 0, 0, 0})},
+          }),
+        });
+        const auto result = editor.send("component.set_many", core::json::object({{"sets", sets}}));
+        CHECK(result.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(editor.scene().local_transform_of(entity)->position == pose.position);
+    }
+
+    TEST_CASE("regression - F591 world edits preserve omitted local fields and convert only the supplied values") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Target");
+        const ecs::entity entity = editor.scene().find_guid(*core::uuid::parse(guid));
+        scene::local_transform original = {};
+        original.rotation = math::quat(2.0f, -0.0f, 0.0f, 0.0f);
+        original.scale = math::vec3(-0.0f, 3.25f, -1.75f);
+        bool nearUnit = false;
+        SUBCASE("root position") {}
+        SUBCASE("root near unit rotation") {
+            nearUnit = true;
+        }
+        SUBCASE("position under a rotated and non-uniformly scaled parent") {
+            const std::string parent = editor.create_entity("Parent");
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", parent},
+              {"position", core::json::array({1, 2, 3})},
+              {"rotation", core::json::array({0, 90, 0})},
+              {"scale", core::json::array({2, 3, 5})},
+            }));
+            (void) editor.ok("entity.set_parent", core::json::object({
+              {"entity", guid}, {"parent", parent}, {"keepWorld", false},
+            }));
+        }
+        CONJURE_REQUIRE_OK(editor.scene().set_local_transform(entity, original));
+        auto args = core::json::object({{"entity", guid}, {"space", "world"}});
+        if (nearUnit) {
+            args.set("rotation", core::json::array({0, 0, 0, 1.0001f}));
+        } else {
+            args.set("position", core::json::array({13, 17, -9}));
+        }
+        (void) editor.ok("entity.set_transform", args);
+        const auto check = [&]() {
+            const math::transform after = editor.scene().local_transform_of(entity).value();
+            CHECK(std::memcmp(&after.scale, &original.scale, sizeof(original.scale)) == 0);
+            if (nearUnit) {
+                CHECK(after.rotation.w == 1.0001f);
+                CHECK(after.position == original.position);
+            } else {
+                CHECK(std::memcmp(&after.rotation, &original.rotation, sizeof(original.rotation)) == 0);
+                const auto world = editor.scene().world_transform_of(entity);
+                REQUIRE(world.has_value());
+                CONJURE_CHECK_APPROX(world->position, math::vec3(13.0f, 17.0f, -9.0f));
+            }
+        };
+        check();
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().local_transform_of(entity)->rotation == original.rotation);
+        (void) editor.ok("history.redo");
+        check();
+    }
+
+    TEST_CASE("regression - F591 world positions undo each ancestor's rotation and scale in order") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Root");
+        const std::string middle = editor.create_entity("Middle", root);
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", root}, {"scale", core::json::array({2, 1, 1})},
+        }));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", middle}, {"rotation", core::json::array({0, 0, 90})},
+        }));
+        std::string parent = middle;
+        math::vec3 expected(4.0f, 3.0f, 0.0f);
+        SUBCASE("two ancestors with a rotation below a non-uniform scale") {}
+        SUBCASE("three ancestors with a translated, rotated and reflected parent") {
+            parent = editor.create_entity("Parent", middle);
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", parent},
+              {"position", core::json::array({1, -1, 2})},
+              {"rotation", core::json::array({45, 0, 0})},
+              {"scale", core::json::array({-2, 3, 1})},
+            }));
+        }
+        SUBCASE("a collapsed axis leaves the other axes reachable") {
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", root}, {"scale", core::json::array({0, 1, 1})},
+            }));
+            expected.x = 0.0f;
+        }
+        const std::string child = editor.create_entity("Child", parent);
+        const ecs::entity entity = editor.scene().find_guid(*core::uuid::parse(child));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", child}, {"space", "world"}, {"position", core::json::array({4, 3, 0})},
+        }));
+        CONJURE_CHECK_APPROX(editor.scene().world_transform_of(entity).value().position, expected);
+        (void) editor.ok("history.undo");
+        CONJURE_CHECK_APPROX(editor.scene().local_transform_of(entity).value().position, math::vec3(0.0f));
+        (void) editor.ok("history.redo");
+        CONJURE_CHECK_APPROX(editor.scene().world_transform_of(entity).value().position, expected);
+    }
+
+    TEST_CASE("regression - F591 world edits include ancestors above a parent without a transform") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Root");
+        const std::string middle = editor.create_entity("Middle", root);
+        const std::string child = editor.create_entity("Child", middle);
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", root},
+          {"position", core::json::array({10, 0, 0})},
+          {"rotation", core::json::array({0, 0, 90})},
+          {"scale", core::json::array({2, -3, 1})},
+        }));
+        const ecs::entity parent = editor.scene().find_guid(*core::uuid::parse(middle));
+        ecs::world &world = editor.scene().world();
+        CONJURE_REQUIRE_OK(world.remove<scene::local_transform>(parent));
+        CONJURE_REQUIRE_OK(world.remove<scene::world_transform>(parent));
+        CONJURE_REQUIRE_OK(world.remove<scene::render_world_transform>(parent));
+        CONJURE_REQUIRE_OK(world.remove<scene::transform_state>(parent));
+
+        const ecs::entity entity = editor.scene().find_guid(*core::uuid::parse(child));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", child}, {"space", "world"},
+          {"position", core::json::array({0, 0, 0})},
+          {"rotation", core::json::array({0, 0, 0, 1})},
+          {"scale", core::json::array({1, 1, 1})},
+        }));
+        const auto result = editor.scene().world_transform_of(entity);
+        REQUIRE(result.has_value());
+        CONJURE_CHECK_APPROX(result->position, math::vec3(0.0f));
+        CONJURE_CHECK_APPROX(result->rotation, math::quat(1.0f, 0.0f, 0.0f, 0.0f));
+        CONJURE_CHECK_APPROX(result->scale, math::vec3(1.0f));
+    }
+
+    TEST_CASE("regression - F591 reparent restores a legacy rotation after a corrected local pose") {
+        editor_test::headless_editor editor = {};
+        const std::string parent = editor.create_entity("Parent");
+        const std::string guid = editor.create_entity("Child");
+        const ecs::entity entity = editor.scene().find_guid(*core::uuid::parse(guid));
+        scene::local_transform pose = {};
+        pose.rotation.w = 0.0f;
+        CONJURE_REQUIRE_OK(editor.scene().set_local_transform(entity, pose));
+        const auto local = core::json::object({{"rotation", core::json::array({0, 0, 0, -2})}});
+        (void) editor.ok("entity.set_parent", core::json::object({
+          {"entity", guid}, {"parent", parent}, {"keepWorld", false}, {"localTransform", local},
+        }));
+        CHECK(editor.scene().local_transform_of(entity)->rotation.w == -1.0f);
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().local_transform_of(entity)->rotation == pose.rotation);
+        (void) editor.ok("history.redo");
+        CHECK(editor.scene().local_transform_of(entity)->rotation.w == -1.0f);
+    }
 
     TEST_CASE("component.add / remove / set - each is undoable and restores the serialised scene") {
         editor_test::headless_editor editor = {};

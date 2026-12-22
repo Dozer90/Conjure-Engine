@@ -114,7 +114,11 @@ namespace conjure::editor::support {
     /// [x, y, z, w] as a quaternion or [pitch, yaw, roll] in degrees, every component a finite number within the
     /// f32 range.
     /// </summary>
-    [[nodiscard]] core::result<math::quat> read_rotation(const core::json::value &value, std::string_view name);
+    [[nodiscard]] core::result<math::quat> read_rotation(
+      const core::json::value &value,
+      std::string_view name,
+      bool restoring = false
+    );
 
     /// <summary>
     /// {position?, rotation?, scale?} over a base transform.
@@ -122,7 +126,8 @@ namespace conjure::editor::support {
     [[nodiscard]] core::result<math::transform> read_transform(
       const core::json::value &value,
       std::string_view name,
-      const math::transform &base
+      const math::transform &base,
+      bool restoring = false
     );
 
     [[nodiscard]] core::json::document vec3_json(const math::vec3 &value);

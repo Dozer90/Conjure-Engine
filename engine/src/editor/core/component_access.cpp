@@ -10,6 +10,7 @@
 #include "conjure/scene/scene_serializer.h"
 
 #include <array>
+#include <cmath>
 #include <format>
 #include <utility>
 
@@ -362,6 +363,44 @@ namespace conjure::editor::access {
         return document;
     }
 
+    core::result<scene::local_transform> read_pose(
+      const ecs::component_info &info,
+      const core::json::value &in,
+      const scene::local_transform *current,
+      write_source source
+    ) {
+        scene::local_transform pose = current != nullptr ? *current : scene::local_transform{};
+        const core::result<void> read = ecs::read_component_json(info, &pose, in);
+        if (!read.has_value()) {
+            return core::make_error(protocol_error_code::INVALID_ARGS, read.get_error().message());
+        }
+        const math::quat &rotation = pose.rotation;
+        if (source == write_source::SNAPSHOT || !in.contains("rotation")) {
+            return pose;
+        }
+        if (source == write_source::EDIT && current != nullptr) {
+            // A whole Inspector edit carries every coordinate back, including a NaN encoded as null.
+            const auto same = [](f32 a, f32 b) {
+                return a == b || (std::isnan(a) && std::isnan(b));
+            };
+            const math::quat &old = current->rotation;
+            if (same(old.x, rotation.x) && same(old.y, rotation.y) &&
+                same(old.z, rotation.z) && same(old.w, rotation.w)) {
+                pose.rotation = old;
+                return pose;
+            }
+        }
+        const std::optional<math::quat> stored = scene::storable_rotation(rotation);
+        if (!stored.has_value()) {
+            return core::make_error(
+              protocol_error_code::INVALID_ARGS,
+              std::format("rotation ({}, {}, {}, {}) is unusable", rotation.x, rotation.y, rotation.z, rotation.w)
+            );
+        }
+        pose.rotation = *stored;
+        return pose;
+    }
+
     namespace {
         /// <summary>
         /// write_component checked as 'change': the initial value component.add writes is checked as the add, not
@@ -372,7 +411,8 @@ namespace conjure::editor::access {
           ecs::entity entity,
           ecs::component_id id,
           const core::json::value &external,
-          component_change change
+          component_change change,
+          write_source source
         ) {
             ecs::world &world = scene.world();
             if (!world.is_alive(entity)) {
@@ -397,6 +437,11 @@ namespace conjure::editor::access {
             core::json::document internal = core::json::document::from_value(external);
             CONJURE_TRY(internalise_entity_refs(internal, info.reflection, scene));
             CONJURE_TRY(refuse_scene_managed(scene, id, change));
+            if (id == scene.ids().localTransform) {
+                const auto *current = std::as_const(world).get<scene::local_transform>(entity);
+                CONJURE_TRY_ASSIGN(const auto pose, read_pose(info, internal.root(), current, source));
+                return scene.set_local_transform(entity, pose);
+            }
             if (id == scene.ids().layer) {
                 return write_layer(scene, entity, info, internal.root());
             }
@@ -421,16 +466,18 @@ namespace conjure::editor::access {
       scene::scene &scene,
       ecs::entity entity,
       ecs::component_id id,
-      const core::json::value &external
+      const core::json::value &external,
+      write_source source
     ) {
-        return write_value(scene, entity, id, external, component_change::WRITE);
+        return write_value(scene, entity, id, external, component_change::WRITE, source);
     }
 
     core::result<void> add_component(
       scene::scene &scene,
       ecs::entity entity,
       ecs::component_id id,
-      const core::json::value &initial
+      const core::json::value &initial,
+      write_source source
     ) {
         ecs::world &world = scene.world();
         if (!world.is_alive(entity)) {
@@ -462,15 +509,18 @@ namespace conjure::editor::access {
             return core::result<void>::success();
         }
         if (id == scene.ids().localTransform) {
-            CONJURE_TRY(scene.add_transform(entity));
-        } else {
-            const core::result<void *> added = world.add_raw(entity, id);
-            if (!added.has_value()) {
-                return core::make_error(classify_error(added.get_error()), added.get_error().message());
+            if (!initial.is_object()) {
+                return scene.add_transform(entity);
             }
+            CONJURE_TRY_ASSIGN(const auto pose, read_pose(info, initial, nullptr, source));
+            return scene.add_transform(entity, pose);
+        }
+        const core::result<void *> added = world.add_raw(entity, id);
+        if (!added.has_value()) {
+            return core::make_error(classify_error(added.get_error()), added.get_error().message());
         }
         if (initial.is_object() && !info.is_tag() && initial.size() > 0) {
-            const core::result<void> written = write_value(scene, entity, id, initial, component_change::ADD);
+            const core::result<void> written = write_value(scene, entity, id, initial, component_change::ADD, source);
             if (!written.has_value()) {
                 // All or nothing: a malformed initial value leaves the entity as it was.
                 const core::result<void> removed = world.remove_raw(entity, id);

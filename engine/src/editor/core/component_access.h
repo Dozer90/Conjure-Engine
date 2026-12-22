@@ -67,6 +67,23 @@ namespace conjure::editor::access {
       ecs::component_id id
     );
 
+    // Only dispatcher history and a failed command's internal rollback put back a saved value.
+    enum class write_source {
+        EDIT,
+        ROTATION_FIELD,
+        SNAPSHOT,
+    };
+
+    /// <summary>
+    /// Decode over the current pose, if any. A whole Inspector edit can carry a legacy rotation unchanged.
+    /// </summary>
+    [[nodiscard]] core::result<scene::local_transform> read_pose(
+      const ecs::component_info &info,
+      const core::json::value &in,
+      const scene::local_transform *current,
+      write_source source
+    );
+
     /// <summary>
     /// Replaces the component's data from protocol-form JSON (missing members keep their value) and binds its
     /// asset references. COMPONENT_NOT_FOUND, INVALID_ARGS (with the field path) on malformed data. The scene keeps
@@ -79,7 +96,8 @@ namespace conjure::editor::access {
       scene::scene &scene,
       ecs::entity entity,
       ecs::component_id id,
-      const core::json::value &external
+      const core::json::value &external,
+      write_source source = write_source::EDIT
     );
 
     /// <summary>
@@ -93,7 +111,8 @@ namespace conjure::editor::access {
       scene::scene &scene,
       ecs::entity entity,
       ecs::component_id id,
-      const core::json::value &initial
+      const core::json::value &initial,
+      write_source source = write_source::EDIT
     );
 
     /// <summary>

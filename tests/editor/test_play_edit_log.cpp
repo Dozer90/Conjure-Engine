@@ -13,6 +13,7 @@
 
 #include <array>
 #include <format>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -387,6 +388,18 @@ TEST_SUITE("editor/play_edit_log") {
         CHECK(changed_by(editor, position) == edit_origin::NONE);
         (void) editor.ok("play.start");
         CHECK(editor.context().play().edits().edits().empty());
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("play_edit_log - F591 repairing a non-finite position records only that member") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Body");
+        (void) editor.ok("play.start");
+        move_by_game(editor, guid, std::numeric_limits<f32>::infinity());
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", guid}, {"position", core::json::array({1, 2, 3})},
+        }));
+        CHECK(transform_places(editor) == std::vector<std::string>{"/position"});
         (void) editor.ok("play.stop");
     }
 

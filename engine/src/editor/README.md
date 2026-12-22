@@ -95,7 +95,17 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    that returns no inverse is a logged `INTERNAL` error, never an abort. Module commands (`command_desc`)
    cannot return an inverse, so their `MUTATES` is registered as `MUTATES | NO_UNDO`.
    `component.set_many` resolves all targets before writing. Undo addresses every edit by the target's
-   final guid and restores values in reverse order, even across a guid swap. Redo uses the original request.
+   final guid and restores values in reverse order, even across a guid swap. Local transform edits use
+   `scene::storable_rotation`. A batch assembles each rotation before validating it, so intermediate coordinates
+   can be zero. A scalar edit can normalise the other coordinates too. Its reply includes the stored rotation,
+   and history captures the entire quaternion for undo and redo. An unrelated edit preserves a legacy rotation.
+   Only internal history or rollback can restore a saved rotation that a new edit would fail to validate.
+   A world-space edit converts only the supplied fields to local space. For a position, apply each ancestor's
+   inverse point transform from the root down, skipping ancestors without a transform. This keeps the order of
+   rotations and non-uniform scales. Queries and history encode infinities as `"inf"` and `"-inf"`, and NaN as
+   null. A position repair can therefore be undone. New `entity.set_transform` inputs still require finite numbers.
+   Restoring a deleted subtree takes the prefab reader's path, so an unusable rotation becomes identity with a
+   warning.
    `asset.delete` dispatches a second command: for the file behind the open scene, and only with
    `closeOpenScene: true`, it deletes the file and then runs `scene.close {discard: true}` (D20). The delete comes
    first because it is the step that can fail: a file the file system will not remove leaves the scene open
@@ -303,7 +313,9 @@ Handbook: `docs/handbook/editor/applications.md`, "User settings" and "Startup o
 `REQUIRES_SCENE | PLAYING_ONLY`, never `MUTATES`. `stop(APPLY_PINS)` captures before `set_script_mode(false)`
 (OnDestroy may change the scene), restores, thaws undo, pushes the file edits, then `persist_list::apply` builds one
 undo entry, "Persist from play (N)", from existing commands only (`command_dispatcher::run_step`, rolled back per pin
-with `rollback_steps`). A running script's `started` and `created` flags are runtime state
+with `rollback_steps`). Pinning a coordinate of the local rotation pins the whole quaternion. The reply names the
+stored path. Pins of other coordinates share that entry, so Stop applies and counts the rotation once.
+A running script's `started` and `created` flags are runtime state
 (`support::is_script_runtime_state`): `strip_script_runtime_state` removes them wherever a value leaves play (the
 capture, `play.persisted`, the edit log, the Persist panel), or the next play would skip OnStart and run OnReload in
 place of OnCreate. The UI pins through `play_controller` directly as client 0. Handbook: `applications.md`,

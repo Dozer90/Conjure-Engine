@@ -1320,6 +1320,12 @@ namespace conjure::editor {
               access::read_component(scene, request.entity, target.component)
             );
             CONJURE_TRY(read_at(current.root(), field_of(entry)));
+            // Stop applies one component.set per pin. Keep a rotation together so normalising one coordinate
+            // cannot change the others before their pins apply.
+            if (target.component == scene.ids().localTransform && entry.pointer.starts_with("/rotation/")) {
+                entry.path = entry.component + ".rotation";
+                entry.pointer = "/rotation";
+            }
         }
         CONJURE_TRY_ASSIGN(entry.entity, entity_ref::guid_of(scene, request.entity));
         if (snapshot != nullptr && entry.scope != persist_scope::ENTITY) {

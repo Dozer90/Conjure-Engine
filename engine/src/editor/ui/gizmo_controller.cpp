@@ -1,5 +1,6 @@
 #include "conjure/editor/ui/gizmo_controller.h"
 
+#include "editor/core/commands/command_support.h"
 #include "editor/ui/ui_common.h"
 
 #include "conjure/editor/editor_camera.h"
@@ -123,14 +124,6 @@ namespace conjure::editor::ui {
                 default:
                     return std::nullopt;
             }
-        }
-
-        [[nodiscard]] core::json::document vec3_json(const math::vec3 &value) {
-            return core::json::array({value.x, value.y, value.z});
-        }
-
-        [[nodiscard]] core::json::document quat_json(const math::quat &value) {
-            return core::json::array({value.x, value.y, value.z, value.w});
         }
 
         [[nodiscard]] bool is_identity(const math::mat4 &matrix) noexcept {
@@ -359,21 +352,21 @@ namespace conjure::editor::ui {
                 sets.push_back(core::json::object({
                   {"entity", guid},
                   {"path", "transform.position"},
-                  {"value", vec3_json(local.position)},
+                  {"value", editor::support::vec3_json(local.position)},
                 }));
             }
             if (!moves && (!stored.has_value() || !same_member(local.rotation, stored->rotation))) {
                 sets.push_back(core::json::object({
                   {"entity", guid},
                   {"path", "transform.rotation"},
-                  {"value", quat_json(local.rotation)},
+                  {"value", editor::support::quat_json(local.rotation)},
                 }));
             }
             if (!moves && (!stored.has_value() || !same_member(local.scale, stored->scale))) {
                 sets.push_back(core::json::object({
                   {"entity", guid},
                   {"path", "transform.scale"},
-                  {"value", vec3_json(local.scale)},
+                  {"value", editor::support::vec3_json(local.scale)},
                 }));
             }
         }

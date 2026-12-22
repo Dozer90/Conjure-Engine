@@ -84,17 +84,18 @@ namespace conjure::editor {
         }
         const math::vec3 center = bounds.center();
         const f32 radius = std::max(glm::length(bounds.extents()), MIN_DISTANCE);
-        const math::vec3 direction = forward();
-        if (mOrthographic) {
-            mOrthographicHeight = held_height(radius * 2.2f);
-            mTarget = center;
-            mPosition = center - direction * std::max(radius * 4.0f, 1.0f);
+        const f32 halfFov = std::max(mVerticalFovRadians * 0.5f, 0.01f);
+        const f32 distance = mOrthographic ? std::max(radius * 4.0f, 1.0f) : radius / std::sin(halfFov) * 1.1f;
+        const math::vec3 position = center - forward() * distance;
+        // A runaway body or overflowing bounds must not leave a non-finite camera behind.
+        if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)) {
             return;
         }
-        const f32 halfFov = std::max(mVerticalFovRadians * 0.5f, 0.01f);
-        const f32 distance = radius / std::sin(halfFov) * 1.1f;
+        if (mOrthographic) {
+            mOrthographicHeight = held_height(radius * 2.2f);
+        }
         mTarget = center;
-        mPosition = center - direction * distance;
+        mPosition = position;
     }
 
     void editor_camera::orbit(f32 yawRadians, f32 pitchRadians) {

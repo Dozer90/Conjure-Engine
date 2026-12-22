@@ -3,11 +3,16 @@
 
 #include "conjure/editor/reflection_path.h"
 
+#include "conjure/core/json/writer.h"
 #include "conjure/core/uuid.h"
+#include "conjure/ecs/serialization.h"
+#include "conjure/scene/components.h"
 
 #include <format>
 #include <optional>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 // component.* (docs/design/04_editor.md 3.5, 4.4): add, remove, set (one path or the whole component),
 // set_many, get and list. Values move through JSON only (R40). component.set and component.add take entityRefs, the
@@ -79,7 +84,8 @@ namespace conjure::editor::support {
           ecs::entity entity,
           const resolved_path &resolved,
           const core::json::value &value,
-          bool restoring
+          bool restoring,
+          core::json::document *previousRotation = nullptr
         ) {
             scene::scene &scene = invocation.context.scene();
             if (!scene.world().has_raw(entity, resolved.component)) {
@@ -90,6 +96,9 @@ namespace conjure::editor::support {
             }
             CONJURE_TRY_ASSIGN(core::json::document current, access::read_component(scene, entity, resolved.component));
             CONJURE_TRY_ASSIGN(core::json::document previous, read_at(current.root(), resolved.reference));
+            if (previousRotation != nullptr) {
+                *previousRotation = core::json::document::from_value(current.root()["rotation"]);
+            }
             if (resolved.reference.is_whole_component() && !value.is_object()) {
                 return invalid_args(std::format(
                   "args.value: '{}' names a whole component; expected an object",
@@ -101,10 +110,16 @@ namespace conjure::editor::support {
             // back a name the entity already had.
             const core::json::value written = current.root()["value"];
             const bool renames = resolved.component == scene.ids().name && written.is_string();
-            if (renames && !restoring && !invocation.context.dispatcher().replaying()) {
+            const bool snapshot = restoring || invocation.context.dispatcher().replaying();
+            if (renames && !snapshot) {
                 CONJURE_TRY(check_entity_name(written.as_string(), "args.value"));
             }
-            CONJURE_TRY(access::write_component(scene, entity, resolved.component, current.root()));
+            auto source = snapshot ? access::write_source::SNAPSHOT : access::write_source::EDIT;
+            if (!snapshot && resolved.component == scene.ids().localTransform &&
+                resolved.reference.pointer.starts_with("/rotation")) {
+                source = access::write_source::ROTATION_FIELD;
+            }
+            CONJURE_TRY(access::write_component(scene, entity, resolved.component, current.root(), source));
             return previous;
         }
 
@@ -132,7 +147,8 @@ namespace conjure::editor::support {
               scene,
               entity,
               id,
-              written.root().is_object() ? written.root() : empty.root()
+              written.root().is_object() ? written.root() : empty.root(),
+              context.dispatcher().replaying() ? access::write_source::SNAPSHOT : access::write_source::EDIT
             ));
             CONJURE_TRY_ASSIGN(const std::string guid, guid_string(scene, entity));
             CONJURE_TRY_ASSIGN(const core::json::document stored, access::read_component(scene, entity, id));
@@ -147,7 +163,7 @@ namespace conjure::editor::support {
             command_request replay = {};
             replay.name = "component.add";
             const core::json::value refs = invocation.args["entityRefs"];
-            if (refs.is_valid()) {
+            if (refs.is_valid() && id != scene.ids().localTransform) {
                 // The stored value holds the ids of now: the redo resolves the guids again.
                 replay.args = core::json::object({{"entity", guid}, {"type", registered}, {"value", value}});
                 replay.args.set("entityRefs", refs);
@@ -192,22 +208,142 @@ namespace conjure::editor::support {
                 return invalid_args("args.value: a value is required");
             }
             CONJURE_TRY_ASSIGN(const resolved_path resolved, resolve_path(invocation, pathText));
-            // The replay is the request itself, entityRefs included: a redo resolves the guids again.
+            // Normalisation can change all four coordinates of a rotation even for a one-coordinate edit.
+            const scene::scene &scene = invocation.context.scene();
+            const bool pose = resolved.component == scene.ids().localTransform;
+            const bool rotation = pose && resolved.reference.pointer.starts_with("/rotation");
+            core::json::document prior = {};
             CONJURE_TRY_ASSIGN(const core::json::document written, with_entity_refs(invocation, value));
             CONJURE_TRY_ASSIGN(
               const core::json::document previous,
-              apply_set(invocation, entity, resolved, written.root(), false)
+              apply_set(invocation, entity, resolved, written.root(), false, rotation ? &prior : nullptr)
             );
             CONJURE_TRY_ASSIGN(const std::string guid, guid_string(invocation.context.scene(), entity));
             const std::string path = resolved.path.to_string();
             command_outcome outcome = {};
             outcome.label = std::format("Set {}", path);
             outcome.result = core::json::object({{"guid", guid}, {"path", path}, {"previous", previous}});
-            outcome.inverse = command_inverse{
-              "component.set",
-              core::json::object({{"entity", guid}, {"path", path}, {"value", previous}}),
-            };
+            const std::string savedPath = rotation ? std::format("{}.rotation", resolved.path.component()) : path;
+            outcome.inverse = command_inverse{"component.set", core::json::object({
+              {"entity", guid}, {"path", savedPath}, {"value", rotation ? prior : previous},
+            })};
+            if (rotation || (pose && resolved.reference.is_whole_component())) {
+                CONJURE_TRY_ASSIGN(const auto actual, access::read_component(scene, entity, resolved.component));
+                CONJURE_TRY_ASSIGN(const auto field, read_at(actual.root(), resolved.reference));
+                outcome.result.set("value", field);
+                outcome.result.set("rotation", actual.root()["rotation"]);
+                outcome.replay = command_request{"component.set", core::json::object({
+                  {"entity", guid},
+                  {"path", savedPath},
+                  {"value", rotation ? actual.root()["rotation"] : actual.root()},
+                })};
+            }
             return outcome;
+        }
+
+        struct planned {
+            ecs::entity entity = {};
+            core::json::value target = {};
+            resolved_path resolved = {};
+            core::json::document value = {};
+        };
+
+        // Match the component reader even for an unrelated infinite position or a NaN carried through a batch.
+        core::result<core::json::document> pose_json(
+          const ecs::component_info &info,
+          const scene::local_transform &pose
+        ) {
+            core::json::writer out = {};
+            CONJURE_TRY(ecs::write_component_json(info, &pose, out));
+            return core::json::document::parse(out.finish());
+        }
+
+        // A gizmo or a protocol client can supply a quaternion one coordinate at a time. Its intermediate
+        // values can even be zero. Compose edits in request order, then validate once before the first write.
+        core::result<bool> stage_poses(command_invocation &invocation, std::vector<planned> &plan) {
+            const scene::scene &scene = invocation.context.scene();
+            const ecs::world &world = scene.world();
+            const ecs::component_id id = scene.ids().localTransform;
+            struct staged_pose {
+                scene::local_transform pose = {};
+                const scene::local_transform *original = nullptr;
+                usize index = 0;
+                bool whole = false;
+                bool explicitRotation = false;
+            };
+            std::unordered_map<u64, staged_pose> poses = {};
+            for (const planned &item : plan) {
+                const field_ref &field = item.resolved.reference;
+                if (item.resolved.component == id &&
+                    (field.is_whole_component() || field.pointer.starts_with("/rotation"))) {
+                    staged_pose &staged = poses[item.entity.to_u64()];
+                    staged.whole = staged.whole || field.is_whole_component();
+                    staged.explicitRotation = staged.explicitRotation || !field.is_whole_component();
+                }
+            }
+            if (poses.empty()) {
+                return false;
+            }
+            const ecs::component_info &info = world.registry().info(id);
+            usize count = 0;
+            for (planned &item : plan) {
+                const auto found = poses.find(item.entity.to_u64());
+                // The Play edit log tracks the inverse paths. A rotation-only edit must not pin scale or position.
+                if (item.resolved.component == id && found != poses.end() &&
+                    (found->second.whole || item.resolved.reference.pointer.starts_with("/rotation"))) {
+                    staged_pose &staged = found->second;
+                    const bool first = staged.original == nullptr;
+                    if (first) {
+                        staged.original = world.get<scene::local_transform>(item.entity);
+                        if (staged.original == nullptr) {
+                            return core::make_error(protocol_error_code::COMPONENT_NOT_FOUND, "no local transform");
+                        }
+                        staged.pose = *staged.original;
+                        staged.index = count;
+                    }
+                    core::json::document patch = {};
+                    if (item.resolved.reference.is_whole_component()) {
+                        patch = std::move(item.value);
+                    } else {
+                        CONJURE_TRY_ASSIGN(patch, pose_json(info, staged.pose));
+                        CONJURE_TRY(write_at(patch, item.resolved.reference, item.value.root()));
+                    }
+                    const core::result<void> read = ecs::read_component_json(info, &staged.pose, patch.root());
+                    if (!read.has_value()) {
+                        return invalid_args(read.get_error().message());
+                    }
+                    if (!first) {
+                        continue;
+                    }
+                    const std::string path = staged.whole ? item.resolved.typeName :
+                      std::format("{}.rotation", item.resolved.typeName);
+                    CONJURE_TRY_ASSIGN(item.resolved, resolve_path(invocation, path));
+                }
+                if (&plan[count] != &item) {
+                    plan[count] = std::move(item);
+                }
+                ++count;
+            }
+            plan.resize(count);
+            for (const auto &pair : poses) {
+                const staged_pose &staged = pair.second;
+                planned &item = plan[staged.index];
+                CONJURE_TRY_ASSIGN(const auto pose, pose_json(info, staged.pose));
+                CONJURE_TRY_ASSIGN(
+                  const scene::local_transform accepted,
+                  access::read_pose(
+                    info,
+                    pose.root(),
+                    staged.original,
+                    staged.explicitRotation ? access::write_source::ROTATION_FIELD : access::write_source::EDIT
+                  )
+                );
+                CONJURE_TRY_ASSIGN(item.value, pose_json(info, accepted));
+                if (!staged.whole) {
+                    item.value = core::json::document::from_value(item.value.root()["rotation"]);
+                }
+            }
+            return true;
         }
 
         core::result<command_outcome> component_set_many(command_invocation &invocation) {
@@ -216,16 +352,12 @@ namespace conjure::editor::support {
                 return invalid_args("args.sets: expected a non-empty array of {entity, path, value}");
             }
             // Resolve everything before the first write (D4).
-            struct planned {
-                ecs::entity entity = {};
-                resolved_path resolved = {};
-                core::json::document value = {};
-            };
             std::vector<planned> plan = {};
             usize index = 0;
             for (const core::json::value entry : sets) {
                 planned item = {};
-                CONJURE_TRY_ASSIGN(item.entity, resolve_entity(invocation, entry["entity"]));
+                item.target = entry["entity"];
+                CONJURE_TRY_ASSIGN(item.entity, resolve_entity(invocation, item.target));
                 const core::json::value pathValue = entry["path"];
                 if (!pathValue.is_string()) {
                     return invalid_args(std::format("args.sets[{}].path: expected a string", index));
@@ -238,6 +370,10 @@ namespace conjure::editor::support {
                 item.value = core::json::document::from_value(value);
                 plan.push_back(std::move(item));
                 ++index;
+            }
+            bool staged = false;
+            if (!invocation.context.dispatcher().replaying()) {
+                CONJURE_TRY_ASSIGN(staged, stage_poses(invocation, plan));
             }
             std::vector<core::json::document> previous = {};
             previous.reserve(plan.size());
@@ -275,8 +411,26 @@ namespace conjure::editor::support {
             }
             command_outcome outcome = {};
             // The History panel shows the label: a count reads as people read it ("Set 1 value").
-            outcome.label = plan.size() == 1 ? std::string("Set 1 value") : std::format("Set {} values", plan.size());
-            outcome.result = core::json::object({{"applied", plan.size()}});
+            outcome.label = sets.size() == 1 ? std::string("Set 1 value") : std::format("Set {} values", sets.size());
+            outcome.result = core::json::object({{"applied", sets.size()}});
+            if (staged) {
+                core::json::document replay = core::json::document::array();
+                core::json::document rotations = core::json::document::array();
+                for (const planned &item : plan) {
+                    replay.push_back(core::json::object({
+                      {"entity", item.target}, {"path", item.resolved.path.to_string()}, {"value", item.value},
+                    }));
+                    const field_ref &field = item.resolved.reference;
+                    if (item.resolved.component == invocation.context.scene().ids().localTransform &&
+                        (field.is_whole_component() || field.pointer == "/rotation")) {
+                        const auto stored = field.is_whole_component() ? item.value.root()["rotation"] :
+                          item.value.root();
+                        rotations.push_back(core::json::object({{"entity", item.target}, {"rotation", stored}}));
+                    }
+                }
+                outcome.result.set("rotations", rotations);
+                outcome.replay = command_request{"component.set_many", core::json::object({{"sets", replay}})};
+            }
             outcome.inverse = command_inverse{"component.set_many", core::json::object({{"sets", inverseSets}})};
             return outcome;
         }
@@ -373,6 +527,7 @@ namespace conjure::editor::support {
               entityRefs
             ),
             R"({"type":"object","properties":{"guid":{"type":"string"},"path":{"type":"string"},"previous":{},)"
+            R"("value":{},"rotation":{"type":"array","items":{"type":["number","string","null"]}},)"
             R"("revision":{"type":"integer"}}})",
             command_flags::MUTATES | command_flags::REQUIRES_SCENE,
             &component_set
@@ -389,7 +544,8 @@ namespace conjure::editor::support {
               R"("required":["sets"]}})",
               entityRef
             ),
-            R"({"type":"object","properties":{"applied":{"type":"integer"},"revision":{"type":"integer"}}})",
+            R"({"type":"object","properties":{"applied":{"type":"integer"},"rotations":{"type":"array",)"
+            R"("items":{"type":"object"}},"revision":{"type":"integer"}}})",
             command_flags::MUTATES | command_flags::REQUIRES_SCENE,
             &component_set_many
           )

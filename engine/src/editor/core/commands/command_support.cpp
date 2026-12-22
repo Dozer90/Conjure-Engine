@@ -169,7 +169,7 @@ namespace conjure::editor::support {
         return result;
     }
 
-    core::result<math::quat> read_rotation(const core::json::value &value, std::string_view name) {
+    core::result<math::quat> read_rotation(const core::json::value &value, std::string_view name, bool restoring) {
         if (!value.is_array() || (value.size() != 3 && value.size() != 4)) {
             return invalid_args(std::format("{}: expected [x, y, z, w] or euler degrees [x, y, z]", name));
         }
@@ -189,18 +189,24 @@ namespace conjure::editor::support {
             );
             return glm::normalize(math::quat(radians));
         }
-        math::quat quaternion = math::quat(components[3], components[0], components[1], components[2]);
-        const f32 length = glm::length(quaternion);
-        if (length <= 1.0e-6f) {
-            return invalid_args(std::format("{}: a zero quaternion is not a rotation", name));
+        const math::quat rotation(components[3], components[0], components[1], components[2]);
+        if (restoring) {
+            return rotation;
         }
-        return quaternion / length;
+        const std::optional<math::quat> stored = scene::storable_rotation(rotation);
+        if (!stored.has_value()) {
+            return invalid_args(std::format(
+              "{} ({}, {}, {}, {}) is unusable", name, rotation.x, rotation.y, rotation.z, rotation.w
+            ));
+        }
+        return *stored;
     }
 
     core::result<math::transform> read_transform(
       const core::json::value &value,
       std::string_view name,
-      const math::transform &base
+      const math::transform &base,
+      bool restoring
     ) {
         if (!value.is_object()) {
             return invalid_args(std::format("{}: expected {{position, rotation, scale}}", name));
@@ -210,7 +216,10 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(result.position, read_vec3(value["position"], std::format("{}.position", name)));
         }
         if (value.contains("rotation")) {
-            CONJURE_TRY_ASSIGN(result.rotation, read_rotation(value["rotation"], std::format("{}.rotation", name)));
+            CONJURE_TRY_ASSIGN(
+              result.rotation,
+              read_rotation(value["rotation"], std::format("{}.rotation", name), restoring)
+            );
         }
         if (value.contains("scale")) {
             CONJURE_TRY_ASSIGN(result.scale, read_vec3(value["scale"], std::format("{}.scale", name)));
@@ -218,12 +227,25 @@ namespace conjure::editor::support {
         return result;
     }
 
+    namespace {
+        // Match the reflected float encoding for stored poses, bounds and gizmo edits.
+        core::json::init_value coordinate(f32 number) {
+            if (std::isnan(number)) {
+                return nullptr;
+            }
+            if (std::isinf(number)) {
+                return number > 0.0f ? "inf" : "-inf";
+            }
+            return number;
+        }
+    }
+
     core::json::document vec3_json(const math::vec3 &value) {
-        return core::json::array({value.x, value.y, value.z});
+        return core::json::array({coordinate(value.x), coordinate(value.y), coordinate(value.z)});
     }
 
     core::json::document quat_json(const math::quat &value) {
-        return core::json::array({value.x, value.y, value.z, value.w});
+        return core::json::array({coordinate(value.x), coordinate(value.y), coordinate(value.z), coordinate(value.w)});
     }
 
     core::json::document transform_json(const math::transform &value) {

@@ -354,7 +354,9 @@ namespace conjure::editor {
         };
 
         const scene::scene_component_ids &ids = scene.ids();
-        if (inverse.name == "component.set") {
+        // A transform repair stores the old pose as a component when it contains a non-finite field.
+        const bool savedPose = inverse.name == "component.set" && result["local"].is_object();
+        if (inverse.name == "component.set" && !savedPose) {
             path_place(args["entity"], args["path"]);
         } else if (inverse.name == "component.set_many") {
             for (const core::json::value set : args["sets"]) {
@@ -375,15 +377,16 @@ namespace conjure::editor {
             component_place(args["entity"], ids.disabled, std::string());
         } else if (inverse.name == SET_PARENT) {
             component_place(args["entity"], ids.parent, std::string());
-        } else if (inverse.name == SET_TRANSFORM) {
+        } else if (inverse.name == SET_TRANSFORM || savedPose) {
             // One place per member the command changed: the inverse holds the local transform before it, the result
             // the one after. With no 'local' object to compare (a step of a batch) or no member changed, the whole
             // transform, as a place inside it would claim more than is known.
+            const core::json::value original = savedPose ? args["value"] : args;
             const core::json::value local = result["local"];
             bool member = false;
             if (local.is_object()) {
                 for (const std::string_view name : TRANSFORM_MEMBERS) {
-                    const core::json::value before = args[name];
+                    const core::json::value before = original[name];
                     const core::json::value after = local[name];
                     if (before.is_valid() && after.is_valid() && same_json_value(before, after)) {
                         continue;

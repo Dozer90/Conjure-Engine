@@ -295,6 +295,49 @@ TEST_SUITE("editor/persist_list") {
         (void) editor.ok("play.stop");
     }
 
+    TEST_CASE("persist_list - F591 a pin on a rotation coordinate preserves one complete rotation at Stop") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Turning");
+        const core::json::document original = value_of(editor, guid, "transform.rotation");
+        (void) editor.ok("play.start");
+
+        constexpr std::string_view PATH = "conjure.scene.local_transform.rotation";
+        const core::json::document first = pin(editor, args({{"entity", guid}, {"path", "transform.rotation.y"}}));
+        CHECK(first.root()["added"].as_bool());
+        CHECK(first.root()["entry"]["scope"].as_string() == "field");
+        CHECK(first.root()["entry"]["path"].as_string() == PATH);
+        editor.clear_events();
+        for (const std::string_view path : {"transform.rotation.w", "transform.rotation.y"}) {
+            CAPTURE(path);
+            const core::json::document again = pin(editor, args({{"entity", guid}, {"path", path}}));
+            CHECK_FALSE(again.root()["added"].as_bool());
+            CHECK(again.root()["entry"]["path"].as_string() == PATH);
+            CHECK(again.root()["entries"].size() == 1);
+        }
+        CHECK(count_events(editor, "persist.changed") == 0);
+
+        // Keep the final orientation only. Applying y and w separately normalises twice and changes the angle.
+        constexpr f32 HALF_ROOT_TWO = 0.70710678f;
+        (void) editor.ok("entity.set_transform", args({
+          {"entity", guid},
+          {"rotation", core::json::array({0.0f, HALF_ROOT_TWO, 0.0f, HALF_ROOT_TWO})},
+          {"position", position(1.0f, 2.0f, 3.0f)},
+        }));
+        const core::json::document played = value_of(editor, guid, "transform.rotation");
+        const core::json::document listed = editor.ok("play.persisted");
+        CHECK(listed.root()["entries"].size() == 1);
+        CHECK(listed.root()["entries"][0]["current"] == played.root());
+        const core::json::document stopped = editor.ok("play.stop");
+        CHECK(stopped.root()["applied"].as_u64() == 1);
+        CHECK(stopped.root()["skipped"].size() == 0);
+        CHECK(value_of(editor, guid, "transform.rotation") == played);
+        CHECK(position_of(editor, guid) == position(0.0f, 0.0f, 0.0f));
+        (void) editor.ok("history.undo");
+        CHECK(value_of(editor, guid, "transform.rotation") == original);
+        (void) editor.ok("history.redo");
+        CHECK(value_of(editor, guid, "transform.rotation") == played);
+    }
+
     TEST_CASE("persist_list - narrower pins are subsumed by wider ones and stay gone") {
         editor_test::headless_editor editor = {};
         const std::string parent = editor.create_entity("Parent");

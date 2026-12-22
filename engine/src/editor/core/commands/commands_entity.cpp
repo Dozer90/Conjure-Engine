@@ -4,10 +4,13 @@
 #include "conjure/editor/entity_ref.h"
 #include "conjure/editor/log_category.h"
 
+#include "conjure/core/reflect/json_conversion.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/scene/components.h"
+#include "conjure/scene/transform_system.h"
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <optional>
 #include <span>
@@ -207,6 +210,28 @@ namespace conjure::editor::support {
             return core::str::replace_all(format, "{i}", number);
         }
 
+        // Validate the component values before creating even the template. Destroying a rejected entity
+        // afterwards would still stamp the columns of the other entities sharing its chunk.
+        core::result<void> check_initial_values(command_invocation &invocation, const core::json::value &values) {
+            if (!values.is_object()) {
+                return core::result<void>::success();
+            }
+            const auto &registry = invocation.context.components();
+            for (const core::json::member entry : values.members()) {
+                if (!entry.item.is_object()) {
+                    continue;
+                }
+                CONJURE_TRY_ASSIGN(
+                  const ecs::component_id id,
+                  access::resolve_component_type(registry, entry.key, &invocation.errorDetails)
+                );
+                if (id == invocation.context.scene().ids().localTransform) {
+                    CONJURE_TRY(access::read_pose(registry.info(id), entry.item, nullptr, access::write_source::EDIT));
+                }
+            }
+            return core::result<void>::success();
+        }
+
         core::result<command_outcome> entity_create(command_invocation &invocation) {
             editor_context &context = invocation.context;
             scene::scene &scene = context.scene();
@@ -221,6 +246,7 @@ namespace conjure::editor::support {
             if (wantedGuid.has_value() && !scene.find_guid(*wantedGuid).is_null()) {
                 return invalid_args(std::format("args.guid: {} is already in use", wantedGuid->to_string()));
             }
+            CONJURE_TRY(check_initial_values(invocation, invocation.args["components"]));
             const core::result<ecs::entity> created = scene.create_entity(core::string_id(name), parent, index);
             if (!created.has_value()) {
                 return wrap(created.get_error());
@@ -294,6 +320,10 @@ namespace conjure::editor::support {
                 }
             }
 
+            CONJURE_TRY(check_initial_values(invocation, invocation.args["components"]));
+            for (const core::json::value patch : overrides) {
+                CONJURE_TRY(check_initial_values(invocation, patch));
+            }
             // The template carries the shared components; every copy gets its own guid and name.
             const core::result<ecs::entity> templateCreated = scene.create_entity(core::string_id(nameFormat), parent);
             if (!templateCreated.has_value()) {
@@ -632,10 +662,13 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(const u32 index, u32_or(invocation.args, "index", scene::APPEND_CHILD));
             std::optional<math::transform> wantedLocal = std::nullopt;
             if (invocation.args.contains("localTransform")) {
-                CONJURE_TRY_ASSIGN(
-                  wantedLocal,
-                  read_transform(invocation.args["localTransform"], "args.localTransform", math::transform())
-                );
+                const auto local = invocation.args["localTransform"];
+                // History holds a complete local snapshot, including any non-finite coordinates.
+                if (invocation.context.dispatcher().replaying()) {
+                    CONJURE_TRY_ASSIGN(wantedLocal, local.to<math::transform>());
+                } else {
+                    CONJURE_TRY_ASSIGN(wantedLocal, read_transform(local, "args.localTransform", math::transform()));
+                }
             }
             const ecs::entity previousParent = scene.tree().parent_of(entity);
             const u32 previousIndex = tree_position(scene, entity);
@@ -673,6 +706,11 @@ namespace conjure::editor::support {
                 outcome.result.set("parent", guid_or_empty(scene, parent));
             }
             outcome.inverse = command_inverse{"entity.set_parent", std::move(inverseArgs)};
+            if (wantedLocal.has_value()) {
+                auto replay = core::json::document::from_value(invocation.args);
+                replay.set("localTransform", transform_json(*wantedLocal));
+                outcome.replay = command_request{"entity.set_parent", std::move(replay)};
+            }
             return outcome;
         }
 
@@ -700,34 +738,95 @@ namespace conjure::editor::support {
             return outcome;
         }
 
+        /// <summary>
+        /// A non-uniform scale and a descendant's rotation need to be undone in order. Walk back from
+        /// world space through each local transform, starting at the root and skipping gaps in the chain.
+        /// </summary>
+        math::vec3 position_in_parent_space(const scene::scene &scene, ecs::entity parent, math::vec3 point) noexcept {
+            std::array<const scene::local_transform *, scene::MAX_HIERARCHY_DEPTH> ancestors = {};
+            usize depth = 0;
+            while (!parent.is_null() && depth < ancestors.size()) {
+                ancestors[depth] = scene.world().get<scene::local_transform>(parent);
+                ++depth;
+                parent = scene.tree().parent_of(parent);
+            }
+            while (depth > 0) {
+                --depth;
+                const scene::local_transform *local = ancestors[depth];
+                if (local != nullptr) {
+                    point = local->to_transform().inverse_transform_point(point);
+                }
+            }
+            return point;
+        }
+
+        // The public entity.set_transform schema accepts only numbers. A local snapshot can also
+        // contain the ECS spellings for infinities and NaN. Restore those through the component path.
+        command_inverse transform_step(const std::string &guid, core::json::document local) {
+            for (const auto member : local.root().members()) {
+                for (const auto coordinate : member.item) {
+                    if (!coordinate.is_number()) {
+                        return command_inverse{"component.set", core::json::object({
+                          {"entity", guid}, {"path", "transform"}, {"value", local},
+                        })};
+                    }
+                }
+            }
+            local.set("entity", guid);
+            local.set("space", "local");
+            return command_inverse{"entity.set_transform", std::move(local)};
+        }
+
         core::result<command_outcome> entity_set_transform(command_invocation &invocation) {
             scene::scene &scene = invocation.context.scene();
             CONJURE_TRY_ASSIGN(const ecs::entity entity, resolve_entity(invocation, invocation.args["entity"]));
             const std::string_view space = string_or(invocation.args, "space", "local");
-            const std::optional<math::transform> previousLocal = scene.local_transform_of(entity);
-            if (!previousLocal.has_value()) {
+            const ecs::world &seen = scene.world();
+            const auto *current = seen.get<scene::local_transform>(entity);
+            if (current == nullptr) {
                 return core::make_error(protocol_error_code::COMPONENT_NOT_FOUND, "the entity has no transform");
             }
-            if (space == "world") {
-                const std::optional<math::transform> world = scene.world_transform_of(entity);
-                CONJURE_TRY_ASSIGN(
-                  const math::transform next,
-                  read_transform(invocation.args, "args", world.value_or(math::transform()))
-                );
-                CONJURE_TRY(scene.set_world_transform(entity, next));
-            } else {
-                CONJURE_TRY_ASSIGN(const math::transform next, read_transform(invocation.args, "args", *previousLocal));
-                CONJURE_TRY(scene.set_local_transform(entity, next));
+            const math::transform previousLocal = current->to_transform();
+            CONJURE_TRY_ASSIGN(
+              math::transform next,
+              read_transform(invocation.args, "args", previousLocal, invocation.context.dispatcher().replaying())
+            );
+            const ecs::entity parent = scene.tree().parent_of(entity);
+            const bool worldToLocal = space == "world" && !parent.is_null();
+            if (worldToLocal && invocation.args.contains("position")) {
+                next.position = position_in_parent_space(scene, parent, next.position);
             }
+            // Only convert supplied fields. In particular, a move must not renormalise a stored rotation.
+            const bool convertRotation = worldToLocal && invocation.args.contains("rotation");
+            const bool convertScale = worldToLocal && invocation.args.contains("scale");
+            if (convertRotation || convertScale) {
+                const math::transform parentInverse = scene::compute_world_transform(scene, parent).inverse();
+                if (convertRotation) {
+                    const math::quat local = parentInverse.rotation * next.rotation;
+                    const auto stored = scene::storable_rotation(local);
+                    if (!stored.has_value()) {
+                        return invalid_args(std::format(
+                          "local rotation ({}, {}, {}, {}) is unusable", local.x, local.y, local.z, local.w
+                        ));
+                    }
+                    next.rotation = *stored;
+                }
+                if (convertScale) {
+                    next.scale *= parentInverse.scale;
+                }
+            }
+            CONJURE_TRY(scene.set_local_transform(entity, next));
             CONJURE_TRY_ASSIGN(const std::string guid, guid_string(scene, entity));
-            const math::transform resulting = scene.local_transform_of(entity).value_or(*previousLocal);
+            const math::transform resulting = scene.local_transform_of(entity).value_or(previousLocal);
             command_outcome outcome = {};
             outcome.label = std::format("Transform '{}'", scene.name_of(entity).to_string());
-            outcome.result = core::json::object({{"guid", guid}, {"local", transform_json(resulting)}});
-            core::json::document inverseArgs = transform_json(*previousLocal);
-            inverseArgs.set("entity", guid);
-            inverseArgs.set("space", "local");
-            outcome.inverse = command_inverse{"entity.set_transform", std::move(inverseArgs)};
+            auto local = transform_json(resulting);
+            outcome.result = core::json::object({{"guid", guid}, {"local", local}});
+            outcome.inverse = transform_step(guid, transform_json(previousLocal));
+            if (invocation.args.contains("rotation") || space == "world") {
+                command_inverse replay = transform_step(guid, std::move(local));
+                outcome.replay = command_request{std::move(replay.name), std::move(replay.args)};
+            }
             return outcome;
         }
 
