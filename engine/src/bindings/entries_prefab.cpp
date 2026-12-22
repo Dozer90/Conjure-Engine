@@ -158,6 +158,14 @@ int32_t conjure::bindings::entries::prefab_instantiate(
     if (!resolve_parent(ID, parent, parentEntity, status)) {
         return status;
     }
+    std::optional<conjure_transform> pose = {};
+    if (localOrNull != nullptr) {
+        pose = storable_pose(ID, *localOrNull, status);
+        if (!pose.has_value()) {
+            return status;
+        }
+        localOrNull = &*pose;
+    }
     marshal::structural_guard guard = structural();
     if (guard.deferred()) {
         if (!guard.can_defer()) {

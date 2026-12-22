@@ -14,7 +14,10 @@
 #include "conjure/scene/scene.h"
 
 #include <array>
+#include <cstring>
+#include <limits>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // transform_* (docs/design/15_bindings.md 10): local and world round trips, the parent chain, reparenting
@@ -60,6 +63,59 @@ TEST_SUITE("bindings/transform_bindings") {
         CHECK(call_count(native_function_id::transform_set_local) == 2);
         CHECK(call_count(native_function_id::transform_get_local) == 3);
 #endif
+    }
+
+    TEST_CASE("regression - code sweep F591 refused local and world poses leave every field untouched") {
+        bare_fixture fixture = {};
+        conjure_native_api &api = fixture.api();
+        const u64 player = fixture.create("player").to_u64();
+        const conjure_transform initial = at(1.0f, 2.0f, 3.0f);
+        REQUIRE(api.transform_set_local(player, &initial) == 0);
+        conjure_transform value = at(4.0f, 5.0f, 6.0f);
+        value.scale.y = 8.0f;
+        std::string_view reason = {};
+        SUBCASE("zero rotation") {
+            value.rotation = {};
+            reason = "rotation (0, 0, 0, 0)";
+        }
+        SUBCASE("infinite rotation") {
+            value.rotation.z = std::numeric_limits<f32>::infinity();
+            reason = "rotation (0, 0, inf, 1)";
+        }
+        SUBCASE("NaN position") {
+            value.position.x = std::numeric_limits<f32>::quiet_NaN();
+            reason = "position (nan, 5, 6)";
+        }
+        SUBCASE("infinite scale") {
+            value.scale.x = std::numeric_limits<f32>::infinity();
+            reason = "scale (inf, 8, 1)";
+        }
+        const auto check = [&](auto write, std::string_view name) {
+            CHECK(write(player, &value) == to_status(bindings_error::INVALID_ARGUMENT));
+            CHECK(last_error_message().starts_with(name));
+            CHECK(last_error_message().find(reason) != std::string_view::npos);
+            conjure_transform read = {};
+            REQUIRE(api.transform_get_local(player, &read) == 0);
+            CHECK(std::memcmp(&initial, &read, sizeof(read)) == 0);
+        };
+        check(api.transform_set_local, "transform_set_local: ");
+        check(api.transform_set_world, "transform_set_world: ");
+    }
+
+    TEST_CASE("regression - code sweep F591 transform_set_local normalises only outside the unit tolerance") {
+        bare_fixture fixture = {};
+        conjure_native_api &api = fixture.api();
+        const u64 player = fixture.create("player").to_u64();
+        conjure_transform value = at(1.0f, 2.0f, 3.0f);
+        value.rotation = {1.0e30f, -1.0e30f, 1.0e30f, 1.0e30f};
+        REQUIRE(api.transform_set_local(player, &value) == 0);
+        conjure_transform read = {};
+        REQUIRE(api.transform_get_local(player, &read) == 0);
+        CHECK(marshal::to_quat(read.rotation) == math::quat(0.5f, 0.5f, -0.5f, 0.5f));
+        value.rotation = {0.0f, -0.0f, 0.0f, 1.0005f};
+        REQUIRE(api.transform_set_local(player, &value) == 0);
+        REQUIRE(api.transform_get_local(player, &read) == 0);
+        CHECK(std::memcmp(&value, &read, sizeof(read)) == 0);
     }
 
     TEST_CASE("transform - set_local stamps change detection") {

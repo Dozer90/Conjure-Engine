@@ -111,9 +111,13 @@ int32_t conjure::bindings::entries::transform_set_local(uint64_t entity, const c
     if (local == nullptr) {
         return status;
     }
+    const auto pose = storable_pose(ID, *value, status);
+    if (!pose.has_value()) {
+        return status;
+    }
     // Non-structural: the column is stamped by the write and the value lands even inside a query scope.
     // Through void *: see bindings::to_transform (GCC's class-memaccess check).
-    std::memcpy(static_cast<void *>(local), value, sizeof(conjure_transform));
+    std::memcpy(static_cast<void *>(local), &*pose, sizeof(conjure_transform));
     return 0;
 }
 
@@ -155,7 +159,15 @@ int32_t conjure::bindings::entries::transform_set_world(uint64_t entity, const c
     if (target.is_null()) {
         return status;
     }
-    const core::result<void> written = active_scene()->set_world_transform(target, marshal::to_transform(*value));
+    // Let the scene report a missing transform before diagnosing the supplied pose.
+    std::optional<conjure_transform> pose = {};
+    if (active_world()->has<scene::local_transform>(target)) {
+        pose = storable_pose(ID, *value, status);
+        if (!pose.has_value()) {
+            return status;
+        }
+    }
+    const auto written = active_scene()->set_world_transform(target, marshal::to_transform(pose.value_or(*value)));
     if (!written.has_value()) {
         return fail_entry(ID, written.get_error());
     }

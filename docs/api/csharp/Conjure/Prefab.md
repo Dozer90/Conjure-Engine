@@ -72,7 +72,7 @@ public readonly struct Prefab
     <a href="Entity.html">Entity</a> parent = <span class="k">default</span>,
     <a href="TransformData.html">TransformData</a>? local = <span class="k">null</span>)</code></pre></div>
 
-<p>Instantiates the prefab under <code>parent</code> (<code><a href="Entity.html#field-null">Entity.Null</a></code> = a new root) with the root's local pose from the asset or <code>local</code> when given; returns the instance root.</p>
+<p>Instantiates the prefab under <code>parent</code> (<code><a href="Entity.html#field-null">Entity.Null</a></code> = a new root) with the root's local pose from the asset or <code>local</code> when given; returns the instance root. Throws <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code> before creating or queuing the instance if <code>local</code> contains a non-finite component or a rotation of length at most 1e-6. Rotations outside the unit tolerance are normalised.</p>
 
 #### `InstantiateMany` {#function-instantiatemany}
 

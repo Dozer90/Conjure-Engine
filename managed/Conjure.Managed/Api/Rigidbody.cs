@@ -134,6 +134,8 @@ public readonly struct Rigidbody
     /// move made) after this call, or the body is made dynamic before the next step.
     /// ArgumentException for a static or dynamic body and for a kinematic body with
     /// KINEMATIC_MOVES_WITH_TRANSFORM, which is moved by writing its Transform.
+    /// Throws ArgumentException if any component is non-finite or the rotation length is at most 1e-6.
+    /// Rotations outside the unit tolerance are normalised.
     /// </summary>
     public unsafe void MoveKinematic(in TransformData target)
     {
@@ -151,6 +153,8 @@ public readonly struct Rigidbody
 
     /// <summary>
     /// Sets the body pose at once, without sweeping. Works for every kind of body.
+    /// Throws ArgumentException if any component is non-finite or the rotation length is at most 1e-6.
+    /// Rotations outside the unit tolerance are normalised.
     /// </summary>
     public unsafe void Teleport(in TransformData target)
     {

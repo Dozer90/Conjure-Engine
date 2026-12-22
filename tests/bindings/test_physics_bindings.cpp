@@ -244,6 +244,18 @@ TEST_SUITE("bindings/physics_bindings") {
         CHECK(api.physics_shape_cast(nullptr, &hit) == to_status(bindings_error::INVALID_ARGUMENT));
     }
 
+    TEST_CASE("regression - code sweep F682 both raycasts refuse a non-finite origin") {
+        physics_fixture fixture = {};
+        conjure_native_api &api = fixture.base.api();
+        conjure_ray_query query = fixture.down_from(10.0f);
+        query.origin.y = std::numeric_limits<f32>::infinity();
+        conjure_raycast_hit hit = {};
+        CHECK(api.physics_raycast(&query, &hit) == to_status(bindings_error::INVALID_ARGUMENT));
+        CHECK(last_error_message().starts_with("physics_raycast: origin (0, inf, 0)"));
+        CHECK(api.physics_raycast_all(&query, nullptr, 0) == to_status(bindings_error::INVALID_ARGUMENT));
+        CHECK(last_error_message().starts_with("physics_raycast_all: origin (0, inf, 0)"));
+    }
+
     TEST_CASE("physics - a non-finite or negative max_distance is INVALID_ARGUMENT") {
         physics_fixture fixture = {};
         conjure_native_api &api = fixture.base.api();
@@ -833,6 +845,29 @@ TEST_SUITE("bindings/physics_bindings") {
           api.physics_add_force(body.to_u64(), &push, static_cast<uint8_t>(conjure_force_mode::VELOCITY_CHANGE))
           == to_status(bindings_error::INVALID_ARGUMENT)
         );
+    }
+
+    TEST_CASE("regression - code sweep F591 teleport and move_kinematic refuse a zero rotation before queuing") {
+        physics_fixture fixture = {};
+        conjure_native_api &api = fixture.base.api();
+        const ecs::entity body = fixture.spawn_box(math::vec3(0.0f, 1.0f, 0.0f), physics::motion_type::KINEMATIC);
+        fixture.run_steps(1);
+        conjure_transform target = {};
+        target.position.y = 6.0f;
+        target.scale = {1.0f, 1.0f, 1.0f};
+        const int32_t refused = to_status(bindings_error::INVALID_ARGUMENT);
+        SUBCASE("teleport") {
+            REQUIRE(api.physics_teleport(body.to_u64(), &target) == refused);
+            CHECK(last_error_message().starts_with("physics_teleport: rotation (0, 0, 0, 0)"));
+        }
+        SUBCASE("move_kinematic") {
+            REQUIRE(api.physics_move_kinematic(body.to_u64(), &target) == refused);
+            CHECK(last_error_message().starts_with("physics_move_kinematic: rotation (0, 0, 0, 0)"));
+        }
+        fixture.run_steps(1);
+        const auto pose = fixture.base.physics->body_pose(body);
+        REQUIRE(pose.has_value());
+        CHECK(pose->position.y == doctest::Approx(1.0f));
     }
 
     TEST_CASE("physics - move_kinematic is applied by push_transforms") {

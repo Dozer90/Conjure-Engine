@@ -177,7 +177,7 @@ throws `ArgumentException` and the gravity in effect stays, so a script that sca
     <a href="LayerMask.html">LayerMask</a>? mask = <span class="k">null</span>,
     <a href="Entity.html">Entity</a> ignore = <span class="k">default</span>)</code></pre></div>
 
-<p>The closest hit along a ray; <code>false</code> when nothing is hit within <code>maxDistance</code>. Skips trigger volumes.</p>
+<p>The closest hit along a ray; <code>false</code> when nothing is hit within <code>maxDistance</code>. Skips trigger volumes. Throws <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code> if any component of <code>origin</code> is non-finite.</p>
 
 <div class="function-declaration" id="function-raycast-2"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> Raycast(
     <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> origin,
@@ -188,7 +188,7 @@ throws `ArgumentException` and the gravity in effect stays, so a script that sca
     <a href="LayerMask.html">LayerMask</a>? mask = <span class="k">null</span>,
     <a href="Entity.html">Entity</a> ignore = <span class="k">default</span>)</code></pre></div>
 
-<p>The closest hit along a ray, with <code>flags</code> choosing whether trigger volumes and static bodies count; <code>false</code> when nothing is hit within <code>maxDistance</code>.</p>
+<p>The closest hit along a ray, with <code>flags</code> choosing whether trigger volumes and static bodies count; <code>false</code> when nothing is hit within <code>maxDistance</code>. Throws <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code> if any component of <code>origin</code> is non-finite.</p>
 
 #### `RaycastAll` {#function-raycastall}
 
@@ -200,7 +200,7 @@ throws `ArgumentException` and the gravity in effect stays, so a script that sca
     <a href="LayerMask.html">LayerMask</a>? mask = <span class="k">null</span>,
     <a href="Entity.html">Entity</a> ignore = <span class="k">default</span>)</code></pre></div>
 
-<p>Every hit along a ray, closest first, up to <code>hits.Length</code>; returns the total number of hits. The total is exact up to 1024 for a count query (an empty span); a longer span is always filled completely. Skips trigger volumes.</p>
+<p>Every hit along a ray, closest first, up to <code>hits.Length</code>; returns the total number of hits. The total is exact up to 1024 for a count query (an empty span); a longer span is always filled completely. Skips trigger volumes. Throws <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code> if any component of <code>origin</code> is non-finite.</p>
 
 <div class="function-declaration" id="function-raycastall-2"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">int</span> RaycastAll(
     <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> origin,
@@ -211,7 +211,7 @@ throws `ArgumentException` and the gravity in effect stays, so a script that sca
     <a href="LayerMask.html">LayerMask</a>? mask = <span class="k">null</span>,
     <a href="Entity.html">Entity</a> ignore = <span class="k">default</span>)</code></pre></div>
 
-<p><code><a href="Physics.html#function-raycastall">RaycastAll</a></code> with <code>flags</code> choosing whether trigger volumes and static bodies count.</p>
+<p><code><a href="Physics.html#function-raycastall">RaycastAll</a></code> with <code>flags</code> choosing whether trigger volumes and static bodies count. Throws <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code> if any component of <code>origin</code> is non-finite.</p>
 
 #### `SphereCast` {#function-spherecast}
 

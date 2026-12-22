@@ -17,6 +17,8 @@ namespace Conjure;
 /// also SetParent to such a parent) never throw: they are kept and made in call order once the scope closed and the
 /// entity exists, after every component request of the scope, so they see the pose those requests gave it. The getters
 /// and axes throw EntityNotAliveException until then.
+/// On a live entity a pose write throws ArgumentException if any component is non-finite or the rotation
+/// length is at most 1e-6. On a reserved entity that check runs at scope close and logs failures.
 /// </summary>
 public readonly struct Transform
 {
@@ -29,6 +31,8 @@ public readonly struct Transform
 
     /// <summary>
     /// The pose relative to the parent (or to the world for a root).
+    /// Throws ArgumentException if any component is non-finite or the rotation length is at most 1e-6.
+    /// Rotations outside the unit tolerance are normalised.
     /// </summary>
     public unsafe TransformData Local
     {
@@ -100,6 +104,8 @@ public readonly struct Transform
     /// <summary>
     /// The world pose: the locals composed up the parent chain; setting it rewrites the local so the world
     /// pose becomes 'value'.
+    /// Throws ArgumentException if any component is non-finite or the rotation length is at most 1e-6.
+    /// Rotations outside the unit tolerance are normalised.
     /// </summary>
     public unsafe TransformData World
     {
@@ -270,6 +276,7 @@ public readonly struct Transform
 
     /// <summary>
     /// Applies 'rotation' after the current local rotation.
+    /// Throws ArgumentException if the resulting rotation is non-finite, including for a zero quaternion.
     /// </summary>
     public void Rotate(Quaternion rotation)
     {
@@ -338,6 +345,7 @@ public readonly struct Transform
 /// <summary>
 /// A pose: position, rotation as x,y,z,w, scale. Transform.Local, World and Interpolated, Rigidbody.MoveKinematic and
 /// Teleport, and Prefab.Instantiate take and return it.
+/// Start with TransformData.Identity. The default struct has an all-zero rotation and cannot be written.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct TransformData

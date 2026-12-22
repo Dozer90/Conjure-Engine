@@ -41,6 +41,7 @@ public static unsafe class Physics
 {
     /// <summary>
     /// The closest hit along a ray; false when nothing is hit within 'maxDistance'. Skips trigger volumes.
+    /// Throws ArgumentException if any component of 'origin' is non-finite.
     /// </summary>
     public static bool Raycast(
         Vector3 origin,
@@ -56,6 +57,7 @@ public static unsafe class Physics
     /// <summary>
     /// The closest hit along a ray, with 'flags' choosing whether trigger volumes and static bodies count; false
     /// when nothing is hit within 'maxDistance'.
+    /// Throws ArgumentException if any component of 'origin' is non-finite.
     /// </summary>
     public static bool Raycast(
         Vector3 origin,
@@ -80,6 +82,7 @@ public static unsafe class Physics
     /// Every hit along a ray, closest first, up to 'hits.Length'; returns the total number of hits. The
     /// total is exact up to 1024 for a count query (an empty span); a longer span is always filled completely.
     /// Skips trigger volumes.
+    /// Throws ArgumentException if any component of 'origin' is non-finite.
     /// </summary>
     public static int RaycastAll(
         Vector3 origin,
@@ -94,6 +97,7 @@ public static unsafe class Physics
 
     /// <summary>
     /// RaycastAll with 'flags' choosing whether trigger volumes and static bodies count.
+    /// Throws ArgumentException if any component of 'origin' is non-finite.
     /// </summary>
     public static int RaycastAll(
         Vector3 origin,

@@ -10,12 +10,14 @@
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/engine_time.h"
 #include "conjure/modules/module_manager.h"
+#include "conjure/scene/components.h"
 #include "conjure/scene/prefab.h"
 
 #include <algorithm>
 #include <array>
 #include <bitset>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -501,6 +503,60 @@ int32_t conjure::bindings::detail::fail_entry(
     }
 #endif
     return status;
+}
+
+int32_t conjure::bindings::detail::refuse_vector(
+  native_function_id id,
+  std::string_view field,
+  const conjure_vec3 &value
+) noexcept {
+    std::array<char, 128> text = {};
+    const auto written = std::format_to_n(
+      text.data(),
+      static_cast<isize>(text.size()),
+      "{} ({}, {}, {}) must be finite",
+      field,
+      value.x,
+      value.y,
+      value.z
+    );
+    const usize length = std::min(static_cast<usize>(written.size), text.size());
+    return fail_entry(id, bindings_error::INVALID_ARGUMENT, std::string_view(text.data(), length));
+}
+
+std::optional<conjure_transform> conjure::bindings::detail::storable_pose(
+  native_function_id id,
+  const conjure_transform &value,
+  int32_t &status
+) noexcept {
+    if (!finite_vec3(value.position)) {
+        status = refuse_vector(id, "position", value.position);
+        return std::nullopt;
+    }
+    if (!finite_vec3(value.scale)) {
+        status = refuse_vector(id, "scale", value.scale);
+        return std::nullopt;
+    }
+    const conjure_quat_xyzw &q = value.rotation;
+    const auto rotation = scene::storable_rotation(marshal::to_quat(q));
+    if (!rotation.has_value()) {
+        std::array<char, 128> text = {};
+        const auto written = std::format_to_n(
+          text.data(),
+          static_cast<isize>(text.size()),
+          "rotation ({}, {}, {}, {}) is not a rotation",
+          q.x,
+          q.y,
+          q.z,
+          q.w
+        );
+        const usize length = std::min(static_cast<usize>(written.size), text.size());
+        status = fail_entry(id, bindings_error::INVALID_ARGUMENT, std::string_view(text.data(), length));
+        return std::nullopt;
+    }
+    conjure_transform pose = value;
+    pose.rotation = marshal::from_quat(*rotation);
+    return pose;
 }
 
 int32_t conjure::bindings::detail::fail_entry(native_function_id id, const core::error &failure) noexcept {

@@ -14664,7 +14664,7 @@
             " ignore = default)"
           ],
           "doc": {
-            "summary": "The closest hit along a ray; false when nothing is hit within 'maxDistance'. Skips trigger volumes."
+            "summary": "The closest hit along a ray; false when nothing is hit within 'maxDistance'. Skips trigger volumes.\nThrows ArgumentException if any component of 'origin' is non-finite."
           }
         },
         {
@@ -14707,7 +14707,7 @@
             " ignore = default)"
           ],
           "doc": {
-            "summary": "The closest hit along a ray, with 'flags' choosing whether trigger volumes and static bodies count; false\nwhen nothing is hit within 'maxDistance'."
+            "summary": "The closest hit along a ray, with 'flags' choosing whether trigger volumes and static bodies count; false\nwhen nothing is hit within 'maxDistance'.\nThrows ArgumentException if any component of 'origin' is non-finite."
           }
         },
         {
@@ -14750,7 +14750,7 @@
             " ignore = default)"
           ],
           "doc": {
-            "summary": "Every hit along a ray, closest first, up to 'hits.Length'; returns the total number of hits. The\ntotal is exact up to 1024 for a count query (an empty span); a longer span is always filled completely.\nSkips trigger volumes."
+            "summary": "Every hit along a ray, closest first, up to 'hits.Length'; returns the total number of hits. The\ntotal is exact up to 1024 for a count query (an empty span); a longer span is always filled completely.\nSkips trigger volumes.\nThrows ArgumentException if any component of 'origin' is non-finite."
           }
         },
         {
@@ -14798,7 +14798,7 @@
             " ignore = default)"
           ],
           "doc": {
-            "summary": "RaycastAll with 'flags' choosing whether trigger volumes and static bodies count."
+            "summary": "RaycastAll with 'flags' choosing whether trigger volumes and static bodies count.\nThrows ArgumentException if any component of 'origin' is non-finite."
           }
         },
         {
@@ -15468,7 +15468,7 @@
             "? local = null)"
           ],
           "doc": {
-            "summary": "Instantiates the prefab under 'parent' (Entity.Null = a new root) with the root's local pose from the\nasset or 'local' when given; returns the instance root."
+            "summary": "Instantiates the prefab under 'parent' (Entity.Null = a new root) with the root's local pose from the\nasset or 'local' when given; returns the instance root.\nThrows ArgumentException before creating or queuing the instance if 'local' contains a non-finite\ncomponent or a rotation of length at most 1e-6. Rotations outside the unit tolerance are normalised."
           }
         },
         {
@@ -16508,7 +16508,7 @@
             " target)"
           ],
           "doc": {
-            "summary": "Moves a kinematic body to 'target' over the next fixed step (velocity-driven, pushes dynamic bodies). The body\nstops at 'target' after that step: the velocity the move gave it is zeroed, unless a velocity is set (or a new\nmove made) after this call, or the body is made dynamic before the next step.\nArgumentException for a static or dynamic body and for a kinematic body with\nKINEMATIC_MOVES_WITH_TRANSFORM, which is moved by writing its Transform."
+            "summary": "Moves a kinematic body to 'target' over the next fixed step (velocity-driven, pushes dynamic bodies). The body\nstops at 'target' after that step: the velocity the move gave it is zeroed, unless a velocity is set (or a new\nmove made) after this call, or the body is made dynamic before the next step.\nArgumentException for a static or dynamic body and for a kinematic body with\nKINEMATIC_MOVES_WITH_TRANSFORM, which is moved by writing its Transform.\nThrows ArgumentException if any component is non-finite or the rotation length is at most 1e-6.\nRotations outside the unit tolerance are normalised."
           }
         },
         {
@@ -16525,7 +16525,7 @@
             " target)"
           ],
           "doc": {
-            "summary": "Sets the body pose at once, without sweeping. Works for every kind of body."
+            "summary": "Sets the body pose at once, without sweeping. Works for every kind of body.\nThrows ArgumentException if any component is non-finite or the rotation length is at most 1e-6.\nRotations outside the unit tolerance are normalised."
           }
         },
         {
@@ -17643,7 +17643,7 @@
         "public readonly struct Transform"
       ],
       "doc": {
-        "summary": "The transform facade of an entity: the local pose through transform_get_local / set_local, the world pose through\ntransform_get_world / set_world (composed up the parent chain by native) and the hierarchy edits of\ntransform_set_parent_ex. Position, Rotation and Scale are two native calls each (a get and a set); batch edits\nthrough Local. Forward, Right and Up are the local axes in parent space, WorldForward, WorldRight and WorldUp the\nsame axes in world space. Every pose getter and setter, the axes and SetParent throw EntityNotAliveException on a\ndead entity; Parent, ChildCount and GetChildren answer Null / 0. On an entity Entity.Create or Prefab.Instantiate\nreserved in the current ComponentQuery scope the writes (the pose setters, SetParent, Translate, Rotate and LookAt;\nalso SetParent to such a parent) never throw: they are kept and made in call order once the scope closed and the\nentity exists, after every component request of the scope, so they see the pose those requests gave it. The getters\nand axes throw EntityNotAliveException until then."
+        "summary": "The transform facade of an entity: the local pose through transform_get_local / set_local, the world pose through\ntransform_get_world / set_world (composed up the parent chain by native) and the hierarchy edits of\ntransform_set_parent_ex. Position, Rotation and Scale are two native calls each (a get and a set); batch edits\nthrough Local. Forward, Right and Up are the local axes in parent space, WorldForward, WorldRight and WorldUp the\nsame axes in world space. Every pose getter and setter, the axes and SetParent throw EntityNotAliveException on a\ndead entity; Parent, ChildCount and GetChildren answer Null / 0. On an entity Entity.Create or Prefab.Instantiate\nreserved in the current ComponentQuery scope the writes (the pose setters, SetParent, Translate, Rotate and LookAt;\nalso SetParent to such a parent) never throw: they are kept and made in call order once the scope closed and the\nentity exists, after every component request of the scope, so they see the pose those requests gave it. The getters\nand axes throw EntityNotAliveException until then.\nOn a live entity a pose write throws ArgumentException if any component is non-finite or the rotation\nlength is at most 1e-6. On a reserved entity that check runs at scope close and logs failures."
       },
       "members": [
         {
@@ -17744,7 +17744,7 @@
             " rotation)"
           ],
           "doc": {
-            "summary": "Applies 'rotation' after the current local rotation."
+            "summary": "Applies 'rotation' after the current local rotation.\nThrows ArgumentException if the resulting rotation is non-finite, including for a zero quaternion."
           }
         },
         {
@@ -17783,7 +17783,7 @@
             " Local { get; set; }"
           ],
           "doc": {
-            "summary": "The pose relative to the parent (or to the world for a root)."
+            "summary": "The pose relative to the parent (or to the world for a root).\nThrows ArgumentException if any component is non-finite or the rotation length is at most 1e-6.\nRotations outside the unit tolerance are normalised."
           }
         },
         {
@@ -17842,7 +17842,7 @@
             " World { get; set; }"
           ],
           "doc": {
-            "summary": "The world pose: the locals composed up the parent chain; setting it rewrites the local so the world\npose becomes 'value'."
+            "summary": "The world pose: the locals composed up the parent chain; setting it rewrites the local so the world\npose becomes 'value'.\nThrows ArgumentException if any component is non-finite or the rotation length is at most 1e-6.\nRotations outside the unit tolerance are normalised."
           }
         },
         {
@@ -18021,7 +18021,7 @@
         "public struct TransformData"
       ],
       "doc": {
-        "summary": "A pose: position, rotation as x,y,z,w, scale. Transform.Local, World and Interpolated, Rigidbody.MoveKinematic and\nTeleport, and Prefab.Instantiate take and return it."
+        "summary": "A pose: position, rotation as x,y,z,w, scale. Transform.Local, World and Interpolated, Rigidbody.MoveKinematic and\nTeleport, and Prefab.Instantiate take and return it.\nStart with TransformData.Identity. The default struct has an all-zero rotation and cannot be written."
       },
       "members": [
         {

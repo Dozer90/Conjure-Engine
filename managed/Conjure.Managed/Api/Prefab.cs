@@ -42,6 +42,8 @@ public readonly struct Prefab
     /// <summary>
     /// Instantiates the prefab under 'parent' (Entity.Null = a new root) with the root's local pose from the
     /// asset or 'local' when given; returns the instance root.
+    /// Throws ArgumentException before creating or queuing the instance if 'local' contains a non-finite
+    /// component or a rotation of length at most 1e-6. Rotations outside the unit tolerance are normalised.
     /// </summary>
     public unsafe Entity Instantiate(Entity parent = default, TransformData? local = null)
     {

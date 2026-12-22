@@ -10,6 +10,7 @@
 #include "conjure/physics/physics_layers.h"
 #include "conjure/physics/physics_world.h"
 #include "conjure/physics/queries.h"
+#include "conjure/scene/components.h"
 
 #include <algorithm>
 #include <array>
@@ -131,14 +132,6 @@ namespace {
     }
 
     /// <summary>
-    /// Whether every part of a vector is finite: Jolt asserts on a NaN or infinite shape or position and gives
-    /// wrong results without the assert.
-    /// </summary>
-    [[nodiscard]] bool finite_vec3(const conjure_vec3 &value) noexcept {
-        return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
-    }
-
-    /// <summary>
     /// A query's rotation must be finite and near unit length (squared length within 2e-3 of one): the all-zero
     /// default(Quaternion) of an unset field, or a NaN, would otherwise reach Jolt. A near-unit rotation, such as one
     /// that drifted over frames of multiplication, is accepted; the caller normalises it before it reaches Jolt,
@@ -146,7 +139,7 @@ namespace {
     /// </summary>
     [[nodiscard]] bool unit_rotation(native_function_id id, const conjure_quat_xyzw &value, int32_t &status) noexcept {
         const f32 lengthSquared = value.x * value.x + value.y * value.y + value.z * value.z + value.w * value.w;
-        if (!std::isfinite(lengthSquared) || std::abs(lengthSquared - 1.0f) > 2.0e-3f) {
+        if (!std::isfinite(lengthSquared) || std::abs(lengthSquared - 1.0f) > scene::ROTATION_UNIT_TOLERANCE) {
             status = fail_entry(id, bindings_error::INVALID_ARGUMENT, "rotation must be a unit quaternion");
             return false;
         }
@@ -247,6 +240,9 @@ int32_t conjure::bindings::entries::physics_raycast(const conjure_ray_query *que
     if (!valid_distance(ID, query->max_distance, status)) {
         return status;
     }
+    if (!finite_vec3(query->origin)) {
+        return refuse_vector(ID, "origin", query->origin);
+    }
     physics::query_filter filter = {};
     if (!filter_of(ID, query->layer_mask, query->ignore_entity, query->flags, filter, status)) {
         return status;
@@ -283,6 +279,9 @@ int32_t conjure::bindings::entries::physics_raycast_all(
     }
     if (!valid_distance(ID, query->max_distance, status)) {
         return status;
+    }
+    if (!finite_vec3(query->origin)) {
+        return refuse_vector(ID, "origin", query->origin);
     }
     physics::query_filter filter = {};
     if (!filter_of(ID, query->layer_mask, query->ignore_entity, query->flags, filter, status)) {
@@ -584,7 +583,8 @@ int32_t conjure::bindings::entries::physics_move_kinematic(uint64_t entity, cons
     if (!active_world()->has<physics::rigid_body>(body)) {
         return fail_entry(ID, bindings_error::COMPONENT_MISSING, RIGID_BODY);
     }
-    return finish(ID, world()->move_kinematic(body, marshal::to_transform(*target)));
+    const auto pose = storable_pose(ID, *target, status);
+    return pose.has_value() ? finish(ID, world()->move_kinematic(body, marshal::to_transform(*pose))) : status;
 }
 
 int32_t conjure::bindings::entries::physics_teleport(uint64_t entity, const conjure_transform *target) {
@@ -604,7 +604,8 @@ int32_t conjure::bindings::entries::physics_teleport(uint64_t entity, const conj
     if (!active_world()->has<physics::rigid_body>(body)) {
         return fail_entry(ID, bindings_error::COMPONENT_MISSING, RIGID_BODY);
     }
-    return finish(ID, world()->teleport(body, marshal::to_transform(*target)));
+    const auto pose = storable_pose(ID, *target, status);
+    return pose.has_value() ? finish(ID, world()->teleport(body, marshal::to_transform(*pose))) : status;
 }
 
 int32_t conjure::bindings::entries::physics_is_sleeping(uint64_t entity) {

@@ -114,6 +114,11 @@ Getters have no side effects: `entity_get_guid` reports `COMPONENT_MISSING` for 
 `scene.guid` (C# `Entity.Guid` reads `AssetId.Null`) instead of generating one; guids come from
 `scene::create_entity`, the serializer and `scene::ensure_guid`.
 
+Pose writes validate all fields before changing a transform, queuing a physics operation or instantiating a
+prefab. `storable_pose` requires finite positions and scales and uses `scene::storable_rotation` for the
+quaternion. A rejected value is included in the error. Raycast origins must be finite. Shape queries still
+require a unit quaternion within the same squared-length tolerance.
+
 Array entries follow the count protocol of 2.1 (`capacity == 0` is a count query, the full count comes back).
 The physics queries (`raycast_all`, `overlap_sphere`, `overlap_box`) fill a scratch the physics world writes
 into: a count query is exact up to 1024 results and a larger capacity grows the scratch to that capacity, so

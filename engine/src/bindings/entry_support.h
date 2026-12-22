@@ -16,7 +16,9 @@
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scripting/script_runtime.h"
 
+#include <cmath>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -42,6 +44,28 @@ namespace conjure::bindings::detail {
     /// The world of the active context, or nullptr.
     /// </summary>
     [[nodiscard]] ecs::world *active_world() noexcept;
+
+    [[nodiscard]] inline bool finite_vec3(const conjure_vec3 &value) noexcept {
+        return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+    }
+
+    /// <summary>
+    /// Refuses a non-finite input, naming the vector and its components in the script's exception.
+    /// </summary>
+    [[nodiscard]] int32_t refuse_vector(
+      native_function_id id,
+      std::string_view field,
+      const conjure_vec3 &value
+    ) noexcept;
+
+    /// <summary>
+    /// Validates the whole pose before writing any field. On failure records the reason and sets status.
+    /// </summary>
+    [[nodiscard]] std::optional<conjure_transform> storable_pose(
+      native_function_id id,
+      const conjure_transform &value,
+      int32_t &status
+    ) noexcept;
 
     /// <summary>
     /// The packed id as a live entity of the active world; records ENTITY_NOT_ALIVE and yields

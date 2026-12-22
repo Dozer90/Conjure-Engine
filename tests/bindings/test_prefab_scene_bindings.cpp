@@ -276,6 +276,51 @@ TEST_SUITE("bindings/prefab_scene_bindings") {
         CHECK(fixture.base.assets.stats().slots == slotsBefore);
     }
 
+    TEST_CASE("regression - code sweep F591 an invalid prefab root pose creates or queues nothing") {
+        prefab_fixture fixture = {};
+        conjure_native_api &api = fixture.base.api();
+        const conjure_uuid prefab = uuid_of(fixture.prefab);
+        const auto count = fixture.base.world.entity_count();
+        conjure_transform value = {};
+        value.position.x = 42.0f;
+        value.scale = {1.0f, 1.0f, 1.0f};
+        uint64_t root = 0;
+        const auto instantiate = [&]() {
+            CHECK(api.prefab_instantiate(&prefab, 0, &value, &root) == to_status(bindings_error::INVALID_ARGUMENT));
+            CHECK(last_error_message().starts_with("prefab_instantiate: rotation (0, 0, 0, 0)"));
+            CHECK(root == 0);
+        };
+        SUBCASE("immediate") {
+            instantiate();
+        }
+        SUBCASE("deferred") {
+            fixture.base.inside_scope([&](const conjure_query_scope &) { instantiate(); });
+        }
+        CHECK(fixture.base.world.entity_count() == count);
+    }
+
+    TEST_CASE("regression - code sweep F591 both prefab paths normalise the root without changing the input") {
+        prefab_fixture fixture = {};
+        conjure_native_api &api = fixture.base.api();
+        const conjure_uuid prefab = uuid_of(fixture.prefab);
+        conjure_transform value = {};
+        value.rotation.z = 3.0f;
+        value.scale = {1.0f, 1.0f, 1.0f};
+        uint64_t root = 0;
+        SUBCASE("immediate") {
+            REQUIRE(api.prefab_instantiate(&prefab, 0, &value, &root) == 0);
+        }
+        SUBCASE("deferred") {
+            fixture.base.inside_scope([&](const conjure_query_scope &) {
+                REQUIRE(api.prefab_instantiate(&prefab, 0, &value, &root) == 0);
+            });
+        }
+        CHECK(value.rotation.z == 3.0f);
+        conjure_transform read = {};
+        REQUIRE(api.transform_get_local(root, &read) == 0);
+        CHECK(read.rotation.z == 1.0f);
+    }
+
     TEST_CASE("prefab - instantiate with a local transform and a parent") {
         prefab_fixture fixture = {};
         conjure_native_api &api = fixture.base.api();
