@@ -288,6 +288,12 @@ enum class colour_token : u8 {
   (`test_tokens.cpp`, which pins all thirteen state tokens in the six themes, and the tones' two): in a user theme a
   fill near a pole or under a content at its minimum (the lift, whose steps are compared with neither rest nor each
   other), a ghost's hover, or a between held step from a hovered step under 2 x `MIN_STATE_STEP` can still fall short.
+  Ten derived tokens are the bands of the asset tiles (since 2026-12-23, #183): `BAND_SCENE`, `BAND_PREFAB`,
+  `BAND_MODEL`, `BAND_TEXTURE`, `BAND_MATERIAL`, `BAND_ENVIRONMENT`, `BAND_SOUND`, `BAND_FONT`, `BAND_UI` and
+  `BAND_FILE`. Their colours (`BAND_COLOURS`) are the same in every theme, so a type's colour is learnt once; a token
+  moves towards the pole further from `sunken` only until it has 3:1 (`MIN_ICON_CONTRAST`) on `sunken` and `panel`. Any
+  two of them, and any one and Midnight's accent, lie at least 0.15 apart in OKLab, and 0.08 as someone with red or
+  green blindness sees them.
   Seven derived tokens follow `PERSIST_HELD`. The first two are pulled back from their mix with
   `colour_math::pull_back_mix` (the rule behind `readable_mix`, moved from `theme.cpp` into `theme_colour_math.h` so
   the kit shares it):
@@ -760,7 +766,7 @@ The default layout constants of 3.14 (262, 340, 236, a 0.59 bottom-left share) a
 | Search field | 26 tall plus 1 px border, padding 0 8, gap 6, radius 5, 12 px search icon; console filter 22 tall, no icon | `sunken`, `controlLine`; placeholder `faint` |
 | Tree row `.hr` | 22 tall, gap 6, indent 6 + 16 per depth; chevron 10 (or a spacer), type icon 14, name, trailing child count. In play (since 2026-12-09; the mockup's pin + "entity" and pin count are gone) two fixed marker columns end every row: from the right, the 6 px change dot (`play`), 5, the 11 px pin (filled, `persist`), 4, then the count; the dot shows only while a change of the entity is kept by no pin. Selected: `accentSoft` fill, radius 4, x 4 to 258, name `accentText` | `BODY` `text`; root `HEADING` `strong` |
 | Panel footer | 24 plus 1 px `line2` above, padding 0 10, start and end text | `CAPTION` `faint` |
-| View-options strip | 32 plus 1 px `line2`, padding 0 8, gap 8. Since 2026-12-09 icons alone, each control's name in its tooltip: the 2D and Orthographic toggles, Shaded (a 24 px button of `view.shading`, `view.shading.occlusion` while Ambient occlusion, with a chevron), spacer, the Grid, Bounds, Physics, Gizmos and Info toggles, separator, Focus ("Focus (F)"); the toggles and Focus are 24 x 24 with a 14 px icon, on in the accent tone. The mockup's checkboxes (gap 5) and text are gone | `panel` |
+| View-options strip | 32 plus 1 px `line2`, padding 0 8, gap 8. Since 2026-12-09 icons, each control's name in its tooltip; since 2026-12-23 (#350) the first toggle says 2D or 3D in text instead, on a 24 x 24 button: the 2D and Orthographic toggles, Shaded (a 24 px button of `view.shading`, `view.shading.occlusion` while Ambient occlusion, with a chevron), spacer, the Grid, Bounds, Physics, Gizmos and Info toggles, separator, Focus ("Focus (F)"); the toggles and Focus are 24 x 24 with a 14 px icon, on in the accent tone. The mockup's checkboxes (gap 5) and text are gone | `panel` |
 | Checkbox `.chk` | 14 x 14, radius 3, 1 px `controlLine`, `sunken`; on: `accent` fill and border (as built the accent fill, `ACCENT_FILL`), plus a tick in `accentText` (3.16.12) | |
 | Scene overlays | stats chip at 12, 12 (padding 8 10, radius 6, gap 3, four lines `MONO_SMALL`) and cursor chip bottom left 12 / 10 (padding 4 8, radius 5), both only with Info on (off by default since 2026-12-09); view-axes disc 64 px at top right 12; selection outline 2 px `accent`, radius 7, 4 px outside the bounds; camera frame dashed 1 px `frame`, labelled with the camera's name alone; play border 2 px `play` inside the picture, drawn last, over the marks, the gizmo and every overlay. The mockup's play banner (bottom right 12 / 10, padding 4 10, radius 5, `playSoft` / `playText`) is gone (2026-12-09) | `overlay` |
 | Entity block | padding 10 10 8, gap 6, 1 px `line2` below. Row 1: checkbox, 26 px name field (`TITLE`), the entity pin (an icon alone since 2026-12-09, play only), then the settings button (`action.more`, "Inspector settings", whose menu holds Advanced). The mockup's row 2, guid (`MONO_SMALL`, elided) and Layer, is gone since 2026-12-09: Layer is the Entity section's row, the guid its Guid row in Advanced. Prefab banner: padding 5 8, radius 5, gap 6. Open / Revert / Apply: 24 tall, flex 1, gap 6 | banner `prefabSoft`, `prefabLine` |
@@ -1003,7 +1009,7 @@ All containers are RAII scope objects and cannot be copied.
 | `list_view` | log rows (time, level, category, message columns) and history rows. Since 2026-12-22 (#327) a `LOG` list with `list_view_props::resizable` drags its time, level and category columns, one unbroken 1 px `line2` line down each gap (3.16.12) |
 | `split_view` | since 2026-12-23 (code sweep F531): two panes and the divider between them. A drag resizes the first pane, a double click gives it its width back, and the width is kept per user; when both do not fit, the first gives way, down to nothing. The Assets panel's tree and table |
 | `table_view` | column template such as `150 170 1fr 150 26` with gap 10; header 24 in `faint`; rows 30; `line` rules; ImGui's resize and sort kept under kit header cells (as built the kit resizes and sorts, 3.16.12). Since 2026-12-22 (#327) a resizable column shows one unbroken 1 px `line2` line from the header's top through every row, and one after the `1fr` column is dragged by its leading edge. Since 2026-12-23 (code sweep F531) `table_row::icon_text` puts an icon before a cell's text, and `table_view_props::toTop` scrolls the list to its top |
-| `grid_view` | 72 px thumbnails with 76 px captions |
+| `grid_view` | 72 px thumbnails with 76 px captions. Since 2026-12-23 (#183) `grid_view_props::bands` stands each thumbnail square on a 4 px band in the tile's `band` colour that follows its rounded corners, with a 58 px filled icon and a 16 px `mark` in the top right corner; a tile without a band reaches down over the strip. `notes` adds a second caption line, whose path loses its first folders when it is too long; `toTop` and `reveal` scroll. Enter activates once however long it is held, and the right button moves the keyboard to its tile |
 | `status_strip` | 24 px; segments measured in the same frame; gap 16; no separators; gradient fill |
 | `overlay_card`, `banner` | overlay card: corner-anchored, `overlay` fill, radius 5 or 6. Banner: prefab tone (`prefabSoft`, `prefabLine`) or play tone (`playSoft`, `playText`) |
 | `menu_bar`, `menu`, `menu_item`, `context_menu`, `modal_dialog`, `tooltip` | re-implemented on ImGui's popup stack, keeping navigation, hover-open submenus, shortcuts, checks and the error tone |
@@ -1069,7 +1075,7 @@ All containers are RAII scope objects and cannot be copied.
   (Shaded while Ambient occlusion is on), `view.grid`, `view.bounds`, `view.physics`, `view.gizmos`, `view.info` and
   `view.focus` (the Scene view's options strip) and `action.more` (the inspector's settings button). Since 2026-12-23
   (code sweep F531) `asset.folder`, `asset.folder.empty` (outlined: no asset in it or below it) and `asset.file` serve
-  the Assets panel.
+  the Assets panel, and `asset.problem` (a missing or failed file) and the `tile.*` set its tiles (#183).
 - **Rendering:** each icon is flattened once per (icon, pixel size) at 0.25 px tolerance and cached; the cache is
   dropped when the atlas or the scale changes. A draw copies the cached mesh with an offset and the token colour.
 - **Fills (since 2026-12-09):** `fill-rule`, `nonzero` or `evenodd`, on any element, inherited as SVG inherits it. A
@@ -1087,8 +1093,8 @@ All containers are RAII scope objects and cannot be copied.
     empty state's larger icon scale it.
   - On the pixel grid: a horizontal or vertical line has its centre on half a pixel at 100 %, so it is one sharp pixel,
     not two dim ones.
-  - Joined shapes: lines that meet share their end point, and every end and join is round (one named exception below). Parts touch, or stand about a
-    line's width apart; nothing stops just short of another line.
+  - Joined shapes: lines that meet share their end point, and every end and join is round (one named exception below).
+    Parts touch, or stand about a line's width apart; nothing stops just short of another line.
   - A rounded corner has a radius of 1 px: frames, sheets and solid buttons (file, folder, camera body, window, Play,
     Pause, Stop, Step).
   - A corner stays sharp, with only the line's own round join, where it carries the meaning: the edges of a cube or of a
@@ -1500,7 +1506,7 @@ Each surface migrates whole, in its own commit with its tests updated, and then 
 | 1. Foundation | Kit module, tokens and the five roles, the bundled fonts with their notices (F200) and ten roles, read-only code ligatures, icons, painter, `widget_scope` with the measure and draw split, pure layout, base controls and fields, frame record, canary and stock table, test support, Widget gallery. **Migrate:** status bar, toolbar. **Owner checkpoint:** the gallery shows every widget with its derived hover, focus and disabled states in six themes (the mockup draws none) | 4.5k + 3k, plus about 1k + 0.7k for fonts and ligatures |
 | 2. Shell | Dock chrome (the path phase 0 chose), `panel_shell` and the `editor_panel` signature, menus, popups, modals, tooltips, the sweep test turned on. **Migrate:** workspace menus and dialogs, start screen. **Deliver:** the Persist pill's pinned list, a row selecting its entity and showing the Inspector (below; the Persist panel's rows since 2026-12-09) | 2.5k kit + 1.5k migrated + 2k |
 | 3. Default layout | Tree, property containers, all fields, table, list, overlay card, banner, picture. **Migrate:** hierarchy; inspector with property drawers (`row_marks` replace the hooks); Scene view (32 px options strip, stats and cursor chips, view-axes widget, play banner (gone since 2026-12-09), selection outline, gizmo axis colours); Persist; console. **Deliver:** a pinned list row scrolling the inspector to its field and highlighting it (below; a Persist panel row since 2026-12-09). **Owner checkpoint:** triptychs of the default layout in six themes (since 2026-12-09 the review render of the default layout in Midnight, 3.16.10 item 5) | 3k kit + 3k migrated + 2.5k |
-| 4. Remaining | Grid view, sparkline, progress, colour picker, gradient stops, ligatures in the active edit field. **Migrate:** Game, Project settings, assets (a table now; tiles when a thumbnail source exists), History, Profiler, AI session, Export, Theme editor (last). Module records and COMPAT; the include rule denies by default; the `support::` look helpers are deleted | 2k kit + 2k migrated + 2k |
+| 4. Remaining | Grid view, sparkline, progress, colour picker, gradient stops, ligatures in the active edit field. **Migrate:** Game, Project settings, assets (a table at first; tiles beside it since 2026-12-23, #183), History, Profiler, AI session, Export, Theme editor (last). Module records and COMPAT; the include rule denies by default; the `support::` look helpers are deleted | 2k kit + 2k migrated + 2k |
 | 5. Proof and docs | Goldens, conformance in CI, budgets, catalogue descriptions, `docs/handbook/editor/editor/guides/widget-kit.md`, the handbook page "Writing a kit widget", `docs/handbook/editor/editor/guides/themes.md` and `docs/handbook/editor/editor/guides/fonts.md` | 1k + data, 1k |
 | Post-MVP platform track | The integrated 32 px caption bar: borderless window, native hit-testing, caption buttons; Windows first. Until then the breadcrumb and the unsaved dot go into the OS window title (since 2026-12-09 into the menu bar's title area instead, 3.16.3) | platform-sized |
 
@@ -2256,7 +2262,8 @@ date below, and since then the approved editor, not the mockup, is the reference
 - **The Scene view on the kit (phase 3b, decided):**
   - the options strip holds 2D and Orthographic (value buttons in the accent tone while on, as Snap; Orthographic is
     disabled in 2D, which is always orthographic), Grid, Bounds, Physics and Focus with its "F". Since 2026-12-09
-    (owner) every control is an icon, its name in its tooltip, and Info joins the toggles (3.16.3);
+    (owner) every control is an icon, its name in its tooltip, and Info joins the toggles (3.16.3); since 2026-12-23 the
+    2D toggle is text again, 2D or 3D (#350);
   - left out, never faked at the time: the mockup's Shaded menu (the renderer drew one shading; it followed in wave 3
     layer 9, 3.16.12) and Gizmos checkbox (nothing hid the gizmo); Grid, Bounds and Physics keep the context's flags
     `view.debug_draw` reports (drawn since pre-landing);
@@ -2396,8 +2403,9 @@ date below, and since then the approved editor, not the mockup, is the reference
     click outside keeps the edit; the alpha checkerboard is fixed greys (#cccccc, #999999, 4 px), not tokens;
   - gradient stops: a click on the bar adds a stop sampled there, a handle drags between its neighbours (arrows 0.01,
     Shift 0.1), Delete removes down to two; the selected stop's swatch, position and remove sit under the bar;
-  - a grid tile is 84 x 100 at 100 % (a 72 px thumbnail, else a 32 px type icon, over a 76 px caption); the columns fit
-    the width less the scrollbar, and a tile with a payload drags it (`GRID_DRAG_PAYLOAD`);
+  - a grid tile is 84 x 100 at 100 % (a 72 px thumbnail, else a 32 px type icon, over a 76 px caption); with bands it is
+    4 px taller, with notes another caption line (since 2026-12-23, #183); the columns fit the width less the scrollbar,
+    and a tile with a payload drags it (`GRID_DRAG_PAYLOAD`);
   - progress is a row: a sunken track, the accent part done and an optional muted label right; indeterminate, a 30 %
     segment sweeps it every 1.2 s;
   - the sparkline is an 80 px sunken box whose accent line is drawn segment by segment (ImGui's mitred joins drew a

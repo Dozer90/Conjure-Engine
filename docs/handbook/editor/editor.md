@@ -324,7 +324,8 @@ project from an untrusted one). There is no restricted mode because `modules_sub
 ### User configuration
 
 Per-user preferences live in `<user config>/editor_settings.json`, never in a project: the active theme, the recent
-projects, the UI scale, the code ligatures switch and the dragged column widths (`conjure/editor/user_settings.h`).
+projects, the UI scale, the code ligatures switch, the dragged column widths and the Assets panel's view
+(`conjure/editor/user_settings.h`).
 `editor_application` resolves the folder (`--user-config`, else `platform::user_config_directory()`) and loads the
 settings once, when it creates the context; every change is an atomic read-modify-write of the file, because several
 editors may share it. The UI reaches core through `editor_ui_host`: the UI layer registers itself with

@@ -444,9 +444,9 @@ The shell after editor UX round 2 (2026-12-09):
   A disabled control shows the forbidden cursor.
 - Status bar (`status_bar`): the AI port segment leads, with its dot, only while a TCP or stdio transport is open;
   the configuration/backend/GPU and fps segments trail. There is no state, scene or pins text.
-- Scene view (`viewport_panel`): the options strip is icon controls; Info (the stats card) is off by default
-  (`debug_draw_flags::info`, memory only, `view.debug_draw {info}`); the camera frame label is the camera's name; no
-  play banner.
+- Scene view (`viewport_panel`): the options strip is a text button (2D or 3D) and icon controls; Info (the
+  stats card) is off by default (`debug_draw_flags::info`, memory only, `view.debug_draw {info}`); the
+  camera frame label is the camera's name; no play banner.
 - Inspector (`inspector_panel`, `property_drawer`): a header row with the entity pin (play only) and the ⋮ settings
   menu, whose Advanced toggle (per session, off at every launch) shows the guid and entity metadata (the parent link and
   prefab markers read only, since component.set refuses them, and never offered by Add component); the Entity section

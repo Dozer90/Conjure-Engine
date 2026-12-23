@@ -217,8 +217,8 @@ them.
 ![The Scene panel, with the Helmet selected and the Move gizmo on it](images/editor-tour/scene-panel.jxl)
 
 The **Scene** panel is the viewport: your scene seen through the editor's own camera, which the game never uses.
-Here you look around, click entities to select them and move them with the gizmo. Its strip of icons across the
-top sets how the view is drawn. [The Scene view](#the-scene-view) covers all of it.
+Here you look around, click entities to select them and move them with the gizmo. The strip across its top sets how the
+view is drawn. [The Scene view](#the-scene-view) covers all of it.
 
 ### Game
 
@@ -252,24 +252,24 @@ panel, the mouse pointer is the editor's again.
 <!-- screenshot: editor-tour/assets: the Assets panel with scenes/feature typed in Filter and the assets://scenes/feature_test.scene.json row selected; feature_test sample project open, editing; Midnight theme, 100 % scale -->
 ![The Assets panel filtered to scenes/feature, with the scene file's row selected](images/editor-tour/assets.jxl)
 
-The **Assets** panel shows your project's `assets` folder. The tree on the left has all its folders, and the table
-beside it shows what the open folder holds: its folders first, then its files, each with its **Type** and **Status**.
-Hover over a file to see its whole path and its UUID. A path starts with `assets://`, which stands for the `assets`
-folder: `assets://scenes/main.scene.json` is the file `assets/scenes/main.scene.json`. Conjure's own content, such as
-the engine font, is not listed: you name it by its `engine://` path ([Fonts](fonts.md#the-engine-font)).
+The **Assets** panel shows your project's `assets` folder. The tree on the left has all its folders. Beside it you see
+what the open folder holds: its folders first, then its files. **List** shows them as a table, each file with its
+**Type** and **Status**; **Tiles** shows each as a tile with a large icon ([Tiles](#tiles)). Hover over a file to see
+its whole path and its UUID. A path starts with `assets://`, which stands for the `assets` folder:
+`assets://scenes/main.scene.json` is the file `assets/scenes/main.scene.json`. Conjure's own content, such as the engine
+font, is not listed: you name it by its `engine://` path ([Fonts](fonts.md#the-engine-font)).
 
-- Click a folder in the tree to open it, or double-click one in the table. A filled folder icon means that there is an
-  asset in the folder or below it, an outlined one that there is none.
+- Click a folder in the tree to open it, or double-click one beside the tree. A filled folder icon means that there is
+  an asset in the folder or below it, an outlined one that there is none.
 - **Filter** searches the open folder and everything below it for what you type. Letter case does not matter, for
   accented letters too: `écran` finds `Écran.png`. The accent itself does: `ecran` does not find it.
-- The wide field beside it takes a file to import. Type its path, or press **...** at its end to choose the file in your
+- The wide field takes a file to import. Type its path, or press **...** at its end to choose the file in your
   system's file dialog. Choosing a file only fills the field: press **Import** to copy it into the open folder, or Enter
   while you are typing in the field.
-- Double-click a file, or press Enter on it, to open it. A scene opens in place of the current one, and a prefab is
-  added to the scene.
-- To give the tree more room, drag the line between it and the table; a double click on that line gives the tree its
-  width back. To resize **Type** or **Status**, drag the line just before its name. In a narrow panel the tree is
-  hidden.
+- Double-click a file, or select it and press Enter, to open it. A scene opens in place of the current one, and a prefab
+  is added to the scene. Other files do not open.
+- To give the tree more room, drag the line beside it; a double click on that line gives the tree its width back. To
+  resize **Type** or **Status** in the list, drag the line just before its name. In a narrow panel the tree is hidden.
 
 Right-click a file for its menu:
 
@@ -288,8 +288,37 @@ open scene while the game plays.
 <!-- screenshot: editor-tour/assets-menu: the Assets panel's row menu open over a prefab row, pointer on Instantiate; feature_test sample project with scenes/feature_test.scene.json open, editing; Midnight theme, 100 % scale -->
 ![The Assets panel's row menu open over a prefab, with Instantiate highlighted](images/editor-tour/assets-menu.jxl)
 
-The panel has no thumbnails, and you cannot drag an asset out of it. To make folders, materials and scripts, use the
-**Assets** menu ([The menus](#the-menus)). New folders and materials start in the open folder.
+You cannot drag an asset out of the panel. To make folders, materials and scripts, use the **Assets** menu ([The
+menus](#the-menus)). New folders and materials start in the open folder.
+
+#### Tiles
+
+Press **Tiles** to see the open folder as tiles, and **List** to go back. The editor remembers your choice, for every
+project. Filter, menu, double click and Enter work as in the list, and the arrow keys move from tile to tile.
+
+Each kind of file has an icon and a band of colour along the bottom of its tile. A theme may make a colour a little
+lighter so that it stands out, and a light theme of your own can make some much darker:
+
+| Files | Band |
+|---|---|
+| scenes | red |
+| prefabs | light blue |
+| models and collision meshes | orange |
+| textures | green |
+| materials | magenta |
+| environments | yellow |
+| sounds | purple |
+| fonts | brown |
+| UI documents and UI registries | pale pink |
+| all other files | grey |
+
+- **Folders** have no band. A filled folder has an asset in it or below it, an outlined one has none.
+- **Names** leave out the ending, because the icon says what the file is: `grass.png` is **grass**. Files with the grey
+  band keep theirs, such as `notes.txt`. Hover over a tile to see its whole path.
+- **A warning triangle** on a dimmed tile means that something is wrong with the file, for example that it is missing.
+  Hover over the tile to read what.
+- **While you filter,** a second line under the name says which folder below the open one the file is in. A long path
+  loses its first folders.
 
 #### Dropping files into the project
 
@@ -520,17 +549,18 @@ The step field is greyed while snapping is off. Snapping is off each time the ed
 
 ### The view options strip
 
-<!-- screenshot: editor-tour/view-options-left: close-up of the left end of the Scene panel's strip: 2D and Orthographic off, the Shading button showing Lit; feature_test sample project with scenes/feature_test.scene.json open, 3D view, editing; Midnight theme, 100 % scale -->
-![The left end of the Scene panel's strip: 2D, Orthographic and Shading](images/editor-tour/view-options-left.jxl)
+<!-- screenshot: editor-tour/view-options-left: close-up of the left end of the Scene panel's strip: the view button saying 3D, Orthographic off, the Shading button showing Lit; feature_test sample project with scenes/feature_test.scene.json open, 3D view, editing; Midnight theme, 100 % scale -->
+![The left end of the Scene panel's strip: the 3D button, Orthographic and Shading](images/editor-tour/view-options-left.jxl)
 
 <!-- screenshot: editor-tour/view-options-right: close-up of the right end of the Scene panel's strip, from Grid to Focus, Grid and Gizmos lit, the others off, pointer over Bounds with its tooltip; feature_test sample project with scenes/feature_test.scene.json open, 3D view, editing; Midnight theme, 100 % scale -->
 ![The right end of the strip, from Grid to Focus, with the Bounds tooltip showing](images/editor-tour/view-options-right.jxl)
 
-The strip across the top of the Scene panel holds icons without text. Hover over one to see its name.
+The strip across the top of the Scene panel holds one button with text, which says **3D** or **2D**, and icons. Hover
+over an icon to see its name.
 
-| Icon | What it does | At start |
+| Control | What it does | At start |
 |---|---|---|
-| **2D** | switches to a flat view that looks down the Z axis; in 2D, a right drag pans | off (3D) |
+| **3D** or **2D** | says which view you are in; press it to switch. 2D is a flat view that looks down the Z axis, where a right drag pans; the button is lit in 2D | 3D |
 | **Orthographic** | draws the 3D view without perspective; always on in 2D | off |
 | **Shading** | a menu: **Lit** draws the scene as the game lights it, **Ambient occlusion** draws only the soft shadowing in corners, in grey, to help you tune it | Lit |
 | **Grid** | the ground grid, under the scene | on |

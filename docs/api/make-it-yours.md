@@ -395,7 +395,8 @@ The editor has no preferences window. Your preferences are in three places: the 
 | Code ligatures (`codeLigatures`) | joins pairs of characters into one sign in code text | on (`true`) | **Edit** > **Preferences** > **Code ligatures** |
 | UI scale (`uiScale`) | scales all the editor's text and controls, from 50 to 300 percent | `100` | in the settings file only, then start the editor again |
 | Recent projects (`recentProjects`) | the projects on the start screen and in **File** > **Recent projects**, most recent first, at most 10 | empty | opening a project adds it; **Remove** on the start screen takes it off |
-| Column widths (`columnWidths`) | the widths you dragged between columns, such as the **Inspector**'s names and values or the **Assets** table's columns | the starting widths | drag the line between two columns; double-click it to give a column its starting width back |
+| Column widths (`columnWidths`) | the widths you dragged between columns, such as the **Inspector**'s names and values or the **Assets** list's columns | the starting widths | drag the line between two columns; double-click it to give a column its starting width back |
+| Assets view (`assetsView`) | shows the open folder in the **Assets** panel as a list or as tiles | `list` | **List** and **Tiles** in the **Assets** panel |
 
 The editor saves a change you make in the editor at once, for every project.
 
@@ -432,7 +433,8 @@ drive. When the editor cannot find any folder, it keeps your preferences for the
   "recentProjects": [
     {"root": "C:/Users/you/Games/Grid Sweeper", "name": "Grid Sweeper"}
   ],
-  "columnWidths": {"inspector:Transform": 120}
+  "columnWidths": {"inspector:Transform": 120},
+  "assetsView": "tiles"
 }
 ```
 
@@ -484,7 +486,7 @@ keyboard focus.
 | Keys | Does |
 |---|---|
 | Up, Down, Home, End, Page Up, Page Down | move through a list or tree; with Shift, extend the selection where several rows can be selected |
-| Left, Right | in a tree, fold or unfold a row, or move to its parent or first child |
+| Left, Right | in a tree, fold or unfold a row, or move to its parent or first child; among tiles, move to the one before or after |
 | Enter on a row | act on it as a double click does; in the **Hierarchy**, frame the entity in the **Scene** view |
 | Tab | move the keyboard focus to the next control |
 | Enter in a field | keep what you typed |
@@ -499,7 +501,7 @@ whoever opens it.
 
 | Setting | Follows | Kept in |
 |---|---|---|
-| theme, code ligatures, UI scale, recent projects, the column widths you drag | you | `editor_settings.json` in your user configuration folder |
+| theme, code ligatures, UI scale, recent projects, the column widths you drag, the **Assets** panel's view (list or tiles) | you | `editor_settings.json` in your user configuration folder |
 | your themes | you | the `themes` folder there |
 | your fonts | you | the `fonts` folder there |
 | your answers to **Trust this project?** | you, on this computer only | `trusted_projects.json` in your per-user state folder: `%LOCALAPPDATA%\Conjure` on Windows, `~/.local/state/conjure` on Linux (or `$XDG_STATE_HOME/conjure`), `~/Library/Application Support/Conjure` on macOS |

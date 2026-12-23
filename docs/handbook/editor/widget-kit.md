@@ -72,7 +72,7 @@ whole-archived into `conjure_shared`, so the editor and every loaded module shar
 | Core | `tokens.cpp`, `layout.cpp`, `record.cpp`, `paint.cpp`, `widget.cpp`, `input.cpp`, `kit_context.cpp`, `stock_style.cpp`, `edit_session.{h,cpp}`, `widget_look.{h,cpp}`, `shaded_line.{h,cpp}` | `widget_look.h` holds the state rules the widgets share; `shaded_line.h` draws a line in two literal colours mixed along it (the Scene view's fading grid) |
 | Widgets | `controls.cpp`, `fields.cpp`, `containers.cpp`, `popups.cpp`, `views.cpp`, `tree_view.cpp`, `list_view.cpp`, `table_view.cpp`, `grid_view.cpp`, `view_frame.{h,cpp}`, `colour_picker.cpp`, `gradient_stops.cpp` | `view_frame.h` is what the data views share: the scrolling child window, the list clipper, and the row look |
 | Catalogue | `catalogue.cpp` | one description per widget, as constant data |
-| Icons | `icon_svg.cpp`, `icons.cpp`, `icon_fill.{h,cpp}`, `icons/<name>.svg`, `icons/embed_builtin_icons.cmake`, `builtin_icon_data.h` | the 46 built-in icons are embedded at build time into `generated/builtin_icon_data.cpp` in the build tree; `icon_fill.h` plans the fill of shapes with holes |
+| Icons | `icon_svg.cpp`, `icons.cpp`, `icon_fill.{h,cpp}`, `icons/<name>.svg`, `icons/embed_builtin_icons.cmake`, `builtin_icon_data.h` | the 60 built-in icons are embedded at build time into `generated/builtin_icon_data.cpp` in the build tree; `icon_fill.h` plans the fill of shapes with holes |
 | Typography | `typography.{h,cpp}` and `text/` | private; `typography.h` is the contract between the kit core and the font code |
 | Test-engine hooks | `imgui_test_hooks.cpp`, `item_probe.h` | the archive `conjure_editor_kit_hooks` |
 
@@ -215,15 +215,17 @@ Icons are vector drawings in a strict SVG subset, parsed once, flattened once pe
 into a draw list with an offset and a colour. `conjure/editor/kit/icons.h` declares the parser, `icon_registry` and
 the limits; `icon_svg.cpp` holds the scanner and the parser, `icons.cpp` the flattening, the meshing, and the cache,
 and the private `icon_fill.{h,cpp}` the plan for a fill with holes. `kit_context` owns the editor's registry
-(`kit_context::icons()`) with the 46 built-ins registered, and `painter::icon` draws through it.
+(`kit_context::icons()`) with the 60 built-ins registered, and `painter::icon` draws through it.
 
 The built-ins are named by where they serve: `tool.*` (the toolbar's Select, Move, Rotate, and Scale, and
 `tool.rect`), `space.global` and `space.local` (the toolbar's space toggle), `snap.magnet` (Snap) and `snap.grid`,
-`play.*` (the play group), `view.*` (the Scene view's options strip: `view.2d`, `view.orthographic`, `view.shading`
+`play.*` (the play group), `view.*` (the Scene view's options strip: `view.orthographic`, `view.shading`
 and `view.shading.occlusion`, `view.grid`, `view.bounds`, `view.physics`, `view.gizmos`, `view.info`, and
 `view.focus`), `persist.pin` and `persist.pin.outline`, `action.*` (`action.more` is the Inspector's settings
-button), and the `entity.*`, `component.*`, `tab.*`, `history.*`, and `window.*` icons, `check.tick`,
-`chevron.down`, and `search` of the rows, tabs, and chrome.
+button), `asset.*` (the Assets panel's rows and tree, and `asset.problem`, the mark of a tile whose asset has a
+problem), `tile.*` (the filled icons of its tiles, for the file types and for folders), and the `entity.*`,
+`component.*`, `history.*`, and `window.*` icons, `check.tick`, `chevron.down`, and `search` of the rows, tabs, and
+chrome.
 
 **Parsing.** `parse_icon_svg(text)` is a strict scanner: attributes are quoted, entities and text content are refused,
 and comments and an XML declaration are skipped. The root is `<svg viewBox="x y w h">`; the elements are `path`

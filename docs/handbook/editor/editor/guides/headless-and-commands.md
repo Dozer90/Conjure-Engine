@@ -392,7 +392,7 @@ full control.
 
 The person's own preferences live outside every project, in `<user config>/editor_settings.json`
 (`conjure/editor/user_settings.h`): `editor_user_settings { activeTheme = "Midnight", recentProjects, uiScale = 100,
-codeLigatures = true, columnWidths }`.
+codeLigatures = true, columnWidths, assetsView = assets_view::LIST }`.
 
 - `recentProjects` is most recent first, at most `MAX_RECENT_PROJECTS` (10), each a `recent_project { root, name }`
   with an absolute, lexically normal root.
@@ -401,6 +401,7 @@ codeLigatures = true, columnWidths }`.
 - `activeTheme` is the theme the user chose ([Themes](themes.md)).
 - `columnWidths` holds the column widths the person dragged, in pixels at 100 % scale, by the key of a panel's section
   or column ([User settings](../../applications.md#user-settings)).
+- `assetsView` is the Assets panel's view, `LIST` or `TILES`, kept in the file as `"list"` or `"tiles"`.
 
 The user configuration folder is `--user-config` when it is given, made absolute and lexically normal, otherwise
 the platform's (`%APPDATA%/Conjure` on Windows, `$XDG_CONFIG_HOME/conjure` or `~/.config/conjure` on Linux,

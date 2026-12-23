@@ -160,8 +160,10 @@ A [token](../../../project-reference/glossary.md) is a name a widget draws with 
   `GHOST_HOVERED`, `GHOST_HELD`, `ROW_HOVERED`, `SELECTED_HOVERED`, `SELECTED_HELD`, the play, persist, and alert
   steps, the accent fill family (`ACCENT_FILL`, `ACCENT_HOVERED`, `ACCENT_HELD`, `ACCENT_FILL_TEXT`), the disabled
   content and edge (`DISABLED_TEXT`, `DISABLED_LINE`), the popup surface and edge (`POPUP`, `POPUP_LINE`), the
-  shade of a modal dim and a shadow (`SHADE`), `DIMMED_TEXT`, `DROP_LINE`, `SUNKEN_HELD`, and `FOCUS_RING`
-  (`accent`). `derive_state_steps` and `derive_accent_fill` compute the steps for a fill of your own.
+  shade of a modal dim and a shadow (`SHADE`), `DIMMED_TEXT`, `DROP_LINE`, `SUNKEN_HELD`, the bands of the asset tiles
+  (`BAND_SCENE` to `BAND_FILE`, the same ten colours in every theme, moved only as far as 3:1 on `sunken` and `panel`
+  needs), and `FOCUS_RING` (`accent`). `derive_state_steps` and `derive_accent_fill` compute the steps for a fill of
+  your own.
 - **Fixed constants** are the same in every theme: the axis colours (`AXIS_X` `#ef5b4f`, `AXIS_Y` `#4fcf6a`,
   `AXIS_Z` `#4c8dff`), the text on an axis tag, the connected dot (`ONLINE`) and `CLEAR`.
 - **Tones** (`tone`, `colours_of`) give the fill, edge, and text of an emphasis: `NONE`, `ACCENT`, `PLAY`,
@@ -430,7 +432,7 @@ how many rows there are, draws the rows the view asks for in a `while (view.step
 | View | Use |
 |---|---|
 | `tree_view` | a hierarchy: selection, expansion, keyboard moves, drag and drop, inline rename; `events()` reports what the user asked for. A `tree_row` ends with its count, then a pin (`pinned`) and the change dot; with `markers` it keeps the pin and dot columns even when empty, so they line up down the tree |
-| `grid_view` | tiles with thumbnails or type icons, dragged out as `GRID_DRAG_PAYLOAD` |
+| `grid_view` | tiles with thumbnails or type icons, dragged out as `GRID_DRAG_PAYLOAD`. With `bands` a tile stands on a strip in its `band` colour and its icon is large; with `notes` it has a second line, `note`; `mark` puts an icon in its corner. `toTop` and `reveal(index)` scroll. Enter activates once however long it is held |
 | `list_view` | console lines (`LOG`) or undo history entries (`HISTORY`), optionally following the bottom; with `list_view_props::resizable` a `LOG` list's time, level and category columns resize, one unbroken 1 px `line2` line down each gap, and `arrange_log_line` takes the dragged widths |
 | `table_view`, `table_row` | sortable, resizable columns of cells: a resizable column shows one unbroken 1 px `line2` line from the header's top through every row, and one after the `FILL` column is dragged by its leading edge |
 | `empty_state` | an icon, one line, and an optional action where there is nothing to show |
@@ -454,10 +456,10 @@ token by its theme name, such as `var(--accent)`) or `#rrggbb`. Anything else is
   winding. Subpaths that cross each other or themselves are drawn as their union. The hole work of one icon at one
   size is capped at 4,194,304 counted steps; past that, or with a region that cannot be cut into triangles, the icon
   is refused at that size: a crossed box and one WARN.
-- **The registry.** The kit context's `icon_registry` holds 46 built-in icons (`builtin_icon_names()`: `tool.*`,
-  `play.*`, `persist.pin`, `history.*`, `entity.*`, `component.*`, `space.*`, `snap.*`, `view.*`, `action.*`,
-  `check.tick`, and others). `add(name, svg)` registers one more (`ALREADY_EXISTS`, or `INVALID_ARGUMENT` with the
-  problems) and `remove(name)` drops it.
+- **The registry.** The kit context's `icon_registry` holds 60 built-in icons (`builtin_icon_names()`: `tool.*`,
+  `play.*`, `persist.pin`, `history.*`, `entity.*`, `component.*`, `space.*`, `snap.*`, `view.*`, `action.*`, `asset.*`,
+  `tile.*`, `check.tick`, and others). `add(name, svg)` registers one more (`ALREADY_EXISTS`, or `INVALID_ARGUMENT` with
+  the problems) and `remove(name)` drops it.
 - **Drawing.** An icon is flattened once per pixel size and cached. A name with no icon draws a crossed box in the
   error colour and warns once. `icon_tint::CALLER` gives every paint the caller's colour, which a disabled widget
   uses.
@@ -601,7 +603,7 @@ to try. The Theme dropdown names the shown theme, and its menu switches between 
 | `bool empty_state(std::string_view key, const empty_state_props &props, const std::optional<rect> &bounds = std::nullopt)` | an empty view's icon, line, and action; true in the frame the action is pressed |
 | `icon_parse_result parse_icon_svg(std::string_view text)` | parses an icon file |
 | `core::result<void> icon_registry::add(std::string_view name, std::string_view svg)` | registers an icon; `remove(name)` drops it and `find(name)` looks it up |
-| `std::span<const std::string_view> builtin_icon_names()` | the 46 built-in icons |
+| `std::span<const std::string_view> builtin_icon_names()` | the 60 built-in icons |
 | `std::optional<math::vec2> mouse_position()`, `math::vec2 mouse_delta()`, `f32 mouse_wheel()`, `bool mouse_down(mouse_button button)` | the pointer |
 | `bool key_pressed(platform::key key, bool repeat = false)`, `bool key_chord_pressed(platform::key key, platform::key_modifier_flags modifiers = platform::key_modifier_flags::NONE)` | the keyboard |
 | `void leave_input_to_engine(bool mouse, bool keyboard)` | gives the next frame's events to the engine |

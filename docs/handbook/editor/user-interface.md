@@ -342,17 +342,18 @@ nothing drew, by design. Grid, Bounds and Physics are the editor's own overlays,
 alone and never into the renderer's debug draw, so the Game view, screenshots and exported games never show them;
 `ui/scene_overlays` computes their geometry as pure functions of matrices, cameras and rectangles.
 
-**The options strip.** The 32 px strip above the picture (`draw_options_strip`) holds icon controls 24 px tall and
-no text; each control's accessible name is its tooltip. From the left: 2D (`view.set_mode`), Orthographic
-(`view.set_camera`, locked on in 2D), Shaded, a spacer, the Grid, Bounds, Physics, Gizmos and Info toggles of
-`editor_context::debug_draw_flags` (`view.debug_draw`), a separator, and Focus (`view.focus`, F). Shaded is an icon
-button with a dropdown arrow whose menu chooses Lit or Ambient occlusion through `view.set_debug_view`; it shows
-`view.shading` while the view is lit and `view.shading.occlusion`, in the accent tone, while Ambient occlusion is on.
-The flags live in memory only, never on disk. Info is off by default; on, it shows the stats card (the play
-session's frame and time, the frame's CPU time, the GPU time of this view's passes where a GPU timed them and the
-draw calls the renderer recorded for it, the scene's sprites and entities) and the cursor chip (the world point under
-the pointer and, in 2D, the view's zoom). The card's line saying that Bounds or Physics left shapes out shows with
-Info off too, alone on the card, so a missing shape is never silent.
+**The options strip.** The 32 px strip above the picture (`draw_options_strip`) holds controls 24 px tall: a button with
+text, then icons, whose accessible names are their tooltips (in 2D, Orthographic's adds that it is always on). From the
+left: the button that says 2D or 3D, the view it is in, and is lit in 2D (`view.set_mode`; its accessible name is that
+text, its tooltip "2D view" or "3D view"), Orthographic (`view.set_camera`, locked on in 2D), Shaded, a spacer, the
+Grid, Bounds, Physics, Gizmos and Info toggles of `editor_context::debug_draw_flags` (`view.debug_draw`), a separator,
+and Focus (`view.focus`, F). Shaded is an icon button with a dropdown arrow whose menu chooses Lit or Ambient occlusion
+through `view.set_debug_view`; it shows `view.shading` while the view is lit and `view.shading.occlusion`, in the accent
+tone, while Ambient occlusion is on. The flags live in memory only, never on disk. Info is off by default; on, it shows
+the stats card (the play session's frame and time, the frame's CPU time, the GPU time of this view's passes where a GPU
+timed them and the draw calls the renderer recorded for it, the scene's sprites and entities) and the cursor chip (the
+world point under the pointer and, in 2D, the view's zoom). The card's line saying that Bounds or Physics left shapes
+out shows with Info off too, alone on the card, so a missing shape is never silent.
 
 The overlays stack in the options strip's order. The Grid lies under the scene. Over the picture, the bounds (muted, a
 selected entity's in the accent) come first and the colliders over them, so a collider as large as its entity's bounds
