@@ -2347,4 +2347,98 @@ TEST_SUITE("assets/asset_database") {
         // A file that is known and not left out is refused as before.
         CONJURE_CHECK_ERROR(fixture.database->add_file("assets://kept/robot.ta"), core::error_code::ALREADY_EXISTS);
     }
+
+    TEST_CASE("asset_database - a held cycle check runs once, when the hold ends") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        fixture.write_source("a.ta", "a");
+        fixture.write_source("b.ta", "b");
+        fixture.scan_and_import();
+        const asset_id a = fixture.id_of("a.ta");
+        const asset_id b = fixture.id_of("b.ta");
+        fixture.write_source("a.ta", "dep " + b.to_string() + "\na");
+        fixture.write_source("b.ta", "dep " + a.to_string() + "\nb");
+        fixture.scan_and_import();
+        REQUIRE(fixture.database->status_of(a) == asset_record_status::CYCLIC_DEPENDENCY);
+        REQUIRE(fixture.database->status_of(b) == asset_record_status::CYCLIC_DEPENDENCY);
+
+        // Both members are moved in one go, as hot reload finds them after a folder was renamed.
+        move_outside_editor(*fixture.fileSystem, "assets/a.ta", "assets/moved/a.ta");
+        move_outside_editor(*fixture.fileSystem, "assets/b.ta", "assets/moved/b.ta");
+        CONJURE_REQUIRE_OK(fixture.database->mark_source_missing(a));
+        CONJURE_REQUIRE_OK(fixture.database->mark_source_missing(b));
+        fixture.database->hold_cycle_check();
+        fixture.database->hold_cycle_check();   // holds nest
+        CONJURE_REQUIRE_OK(fixture.database->add_file("assets://moved/a.ta"));
+        CONJURE_REQUIRE_OK(fixture.database->add_file("assets://moved/b.ta"));
+        fixture.database->release_cycle_check();
+        CHECK(fixture.database->status_of(a) == asset_record_status::OK);   // the check still waits
+        fixture.database->release_cycle_check();
+        CHECK(fixture.database->status_of(a) == asset_record_status::CYCLIC_DEPENDENCY);
+        CHECK(fixture.database->status_of(b) == asset_record_status::CYCLIC_DEPENDENCY);
+        CHECK(fixture.database->find_by_path("assets://moved/a.ta") == std::optional<asset_id>(a));
+        CHECK(fixture.database->find_by_path("assets://moved/b.ta") == std::optional<asset_id>(b));
+    }
+
+    TEST_CASE("asset_database - a record that shares its path is still found after the other record moved away") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        SUBCASE("the record that moves is the one the path named") {
+            fixture.write_source("prop.ta", "prop");
+            fixture.scan_and_import();
+            const asset_id first = fixture.id_of("prop.ta");
+
+            // The meta is lost (deleted by mistake, never committed). The file is a new asset then, and the
+            // record of the asset it was waits at the same path as missing: its meta may come back.
+            CONJURE_REQUIRE_OK(fixture.fileSystem->remove("assets/prop.ta.meta"));
+            fixture.scan_and_import();
+            const std::optional<asset_id> second = fixture.database->find_by_path("assets://prop.ta");
+            REQUIRE(second.has_value());
+            REQUIRE(*second != first);
+            REQUIRE(fixture.database->status_of(first) == std::optional(asset_record_status::MISSING_SOURCE));
+            const usize records = fixture.database->record_count();
+
+            // The file is moved with its new meta outside the editor. Its record follows it, and the path it
+            // left names the first asset again: that is how its file is recognised when it comes back there.
+            move_outside_editor(*fixture.fileSystem, "assets/prop.ta", "assets/kept/prop.ta");
+            CONJURE_REQUIRE_OK(fixture.database->mark_source_missing(*second));
+            const core::result<asset_id> added = fixture.database->add_file("assets://kept/prop.ta");
+            CONJURE_REQUIRE_OK(added);
+            CHECK(added.value() == *second);
+            CHECK(fixture.database->find_by_path("assets://kept/prop.ta") == second);
+            CHECK(fixture.database->find_by_path("assets://prop.ta") == std::optional<asset_id>(first));
+            CHECK(fixture.database->status_of(first) == std::optional(asset_record_status::MISSING_SOURCE));
+            CHECK(fixture.database->record_count() == records);
+            return;
+        }
+        // The record that moves is the one the path did not name.
+        fixture.write_source("robot.ta", "sub Body\nrobot");
+        fixture.scan_and_import();
+        const asset_id robot = fixture.id_of("robot.ta");
+        const asset_id body = fixture.id_of("robot.ta#Body");
+        const std::string meta = fixture.fileSystem->read_text_file("assets/robot.ta.meta").value();
+
+        // A merge leaves its markers in the meta. The scan cannot read it: the path has a record that says so,
+        // and the asset's own records wait at the same path as missing.
+        CONJURE_REQUIRE_OK(fixture.fileSystem->write_file("assets/robot.ta.meta", bytes_of("<<<<<<< ours\n")));
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        REQUIRE(fixture.database->status_of(robot) == std::optional(asset_record_status::MISSING_SOURCE));
+        const usize records = fixture.database->record_count();
+
+        // The user puts a good copy of the model and its meta into another folder. The asset follows it there,
+        // and the file with the unreadable meta is still listed at its path.
+        fixture.write_source("fixed/robot.ta", "sub Body\nrobot");
+        CONJURE_REQUIRE_OK(fixture.fileSystem->write_file("assets/fixed/robot.ta.meta", bytes_of(meta)));
+        const core::result<asset_id> added = fixture.database->add_file("assets://fixed/robot.ta");
+        CONJURE_REQUIRE_OK(added);
+        CHECK(added.value() == robot);
+        CHECK(fixture.database->find_by_path("assets://fixed/robot.ta") == std::optional<asset_id>(robot));
+        CHECK(fixture.database->find_by_path("assets://fixed/robot.ta#Body") == std::optional<asset_id>(body));
+        CHECK_FALSE(fixture.database->find_by_path("assets://robot.ta#Body").has_value());
+        const std::optional<asset_id> unreadable = fixture.database->find_by_path("assets://robot.ta");
+        REQUIRE(unreadable.has_value());
+        CHECK(*unreadable != robot);
+        CHECK(fixture.database->status_of(*unreadable) == std::optional(asset_record_status::META_INVALID));
+        CHECK(fixture.database->record_count() == records);
+    }
 }

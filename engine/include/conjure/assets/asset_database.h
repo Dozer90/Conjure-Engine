@@ -205,6 +205,9 @@ namespace conjure::assets {
             u64 mStaleFingerprint = 0;   // the importers and types the last full stale pass saw; main thread
             u32 mSnapshotHolds = 0;      // open hold_snapshot() calls; main thread
             bool mSnapshotDue = false;   // an edit asked for the snapshot while a hold was open; main thread
+            u32 mSharedPaths = 0;        // records whose path another record has in mIndexByPath; with mMutex
+            u32 mCycleHolds = 0;         // open hold_cycle_check() calls; main thread
+            bool mCycleCheckDue = false;   // a re-pointed source asked for the check while a hold was open
 
         public:
             /// <summary>
@@ -439,6 +442,19 @@ namespace conjure::assets {
             /// and returns that write's error; the edits themselves are not undone by it.
             /// </summary>
             [[nodiscard]] core::result<void> release_snapshot();
+
+            /// <summary>
+            /// Postpones the check for dependency cycles that add_file() asks for when it finds a source moved,
+            /// until the matching release_cycle_check(). Nests. Main thread. For a caller that adds many files
+            /// in one go (hot reload after a folder was renamed): the check walks every record, so one per
+            /// file costs the whole project each time. Until the release, a moved member of a cycle reads OK.
+            /// </summary>
+            void hold_cycle_check() noexcept;
+
+            /// <summary>
+            /// Ends one hold_cycle_check(). The last one runs the check when a moved source asked for it.
+            /// </summary>
+            void release_cycle_check();
 
             /*---------------------------------------------------------------*/
             // Lookups (any thread, shared lock)

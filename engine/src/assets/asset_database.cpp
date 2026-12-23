@@ -2045,6 +2045,27 @@ core::result<asset_id> asset_database::rebind_source(
         if (primary->record.status == asset_record_status::IMPORT_FAILED || anotherHolds) {
             primary->lostSubAsset = true;
         }
+        // Only the paths change: the uuids, the children and the side files are who and where they were, so
+        // the lookup by path is corrected for this source alone. A rebuild of every table for each file made a
+        // renamed folder cost its size times the project's. Where two records have one path (a meta that cannot
+        // be read beside the records that wait for it) the table names one of them, and which other record a
+        // freed path then belongs to is found by the rebuild alone.
+        const usize primaryIndex = static_cast<usize>(primary - mEntries.data());
+        const bool pathsAreUnique = mSharedPaths == 0;
+        const auto forget_path = [this](const asset_record &record, usize index) {
+            const auto known = mIndexByPath.find(
+              make_asset_path(mMounts[record.mountIndex].name, record.relativePath, record.subPath)
+            );
+            if (known != mIndexByPath.end() && known->second == index) {
+                mIndexByPath.erase(known);
+            }
+        };
+        if (pathsAreUnique) {
+            forget_path(primary->record, primaryIndex);
+            for (const usize child : mChildren[primaryIndex]) {
+                forget_path(mEntries[child].record, child);
+            }
+        }
         primary->record.mountIndex = mountIndex;
         primary->record.relativePath = std::string(relativePath);
         primary->record.displayName = std::string(path_utils::stem(relativePath));
@@ -2056,7 +2077,8 @@ core::result<asset_id> asset_database::rebind_source(
         primary->record.settingsHash = canonical_settings_hash(meta.settings.root());
         primary->record.status = importer != nullptr ? asset_record_status::OK : asset_record_status::NO_IMPORTER;
         const asset_record moved = primary->record;
-        for (const usize child : mChildren[static_cast<usize>(primary - mEntries.data())]) {
+        bool hasEdges = primary->edgeCount != 0;
+        for (const usize child : mChildren[primaryIndex]) {
             asset_record &sub = mEntries[child].record;
             sub.mountIndex = moved.mountIndex;
             sub.relativePath = moved.relativePath;
@@ -2065,17 +2087,35 @@ core::result<asset_id> asset_database::rebind_source(
             sub.importerId = moved.importerId;
             sub.importerVersion = moved.importerVersion;
             sub.settingsHash = moved.settingsHash;
+            hasEdges = hasEdges || mEntries[child].edgeCount != 0;
         }
-        // The record of a copy a scan had left out at this path ends here: the file is the asset now. An entry
-        // went then, so every index moved, and the graph's edges are indices.
-        const bool leftOutEnded = erase_left_out_locked(make_asset_path(mMounts[mountIndex].name, relativePath));
-        rebuild_indexes_locked();
-        if (leftOutEnded) {
+        const std::string newPath = make_asset_path(mMounts[mountIndex].name, relativePath);
+        if (erase_left_out_locked(newPath)) {
+            // The record of a copy a scan had left out at this path ends here: the file is the asset now. An
+            // entry went, so every index moved, and the graph's edges are indices.
+            rebuild_indexes_locked();
             rebuild_graphs_locked();
+        } else if (!pathsAreUnique) {
+            rebuild_indexes_locked();
+        } else {
+            bool shared = !mIndexByPath.try_emplace(newPath, primaryIndex).second;
+            for (const usize child : mChildren[primaryIndex]) {
+                const std::string subPath =
+                  make_asset_path(mMounts[mountIndex].name, relativePath, mEntries[child].record.subPath);
+                shared = !mIndexByPath.try_emplace(subPath, child).second || shared;
+            }
+            if (shared) {
+                rebuild_indexes_locked();   // which of two records a path names is for the rebuild to say
+            }
         }
         // The status is OK again and no import need follow (the cached files of a moved source are still
-        // good), so a member of a dependency cycle is marked here.
-        detect_cycles_locked();
+        // good), so a member of a dependency cycle is marked again. Only a record that depends on something
+        // can be one, and a caller that re-points many sources in one go asks for the check once.
+        if (hasEdges && mCycleHolds > 0) {
+            mCycleCheckDue = true;
+        } else if (hasEdges) {
+            detect_cycles_locked();
+        }
     }
     if (completed.subAssets.size() != meta.subAssets.size()) {
         const std::string metaPath = meta_path_of(file_path_for(mountIndex, relativePath));
@@ -2423,6 +2463,26 @@ core::result<void> asset_database::save_snapshot() const {
 void asset_database::hold_snapshot() noexcept {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::hold_snapshot is main-thread only");
     ++mSnapshotHolds;
+}
+
+void asset_database::hold_cycle_check() noexcept {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::hold_cycle_check is main-thread only");
+    ++mCycleHolds;
+}
+
+void asset_database::release_cycle_check() {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::release_cycle_check is main-thread only");
+    CONJURE_ASSERT(mCycleHolds > 0, "asset_database::release_cycle_check without a matching hold_cycle_check");
+    if (mCycleHolds == 0) {
+        return;   // nothing was held, so nothing waits to be checked
+    }
+    --mCycleHolds;
+    if (mCycleHolds > 0 || !mCycleCheckDue) {
+        return;
+    }
+    mCycleCheckDue = false;
+    const std::unique_lock lock(mMutex);
+    detect_cycles_locked();
 }
 
 core::result<void> asset_database::release_snapshot() {
@@ -2924,6 +2984,7 @@ void asset_database::rebuild_indexes_locked() {
     mIndexByPath.clear();
     mSideFileOwners.clear();
     mChildren.clear();
+    mSharedPaths = 0;
     mIndexById.reserve(mEntries.size());
     mIndexByPath.reserve(mEntries.size());
     mChildren.resize(mEntries.size());
@@ -2935,7 +2996,7 @@ void asset_database::rebuild_indexes_locked() {
           item.record.relativePath,
           item.record.subPath
         );
-        mIndexByPath.try_emplace(path, index);
+        mSharedPaths += mIndexByPath.try_emplace(path, index).second ? 0u : 1u;
         for (const std::string &sideFile : item.sideFiles) {
             mSideFileOwners[sideFile].push_back(item.record.id);
         }

@@ -275,8 +275,9 @@ import that ended after the move wrote them at the old place) are written into i
 went imports the sources that read it, also when the side file has a record of its own, and also a source that
 arrived in the same update with its cached files in order: a model moved before its side files, or with them
 on a disk that ignores case, reads them at their new place from then on. A model whose side file is deleted in
-place is therefore imported at once, and fails if it cannot do without the file. A successful re-import
-retries those
+place is therefore imported at once, and fails if it cannot do without the file. A folder of moved sources
+costs one correction of the path lookup per file and one check for dependency cycles per update
+(`hold_cycle_check()`), not a rebuild of every table for each file. A successful re-import retries those
 failed loads once for the source and
 its surviving sub-assets, even when the payload hashes are unchanged. A dropped sub-asset stays
 unavailable. The importer named in the `.meta` is authoritative at import time: an importer change made

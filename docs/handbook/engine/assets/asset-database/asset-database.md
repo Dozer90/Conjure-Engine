@@ -54,6 +54,8 @@ class CONJURE_API asset_database
 <tr><td>private</td><td><code class="signature">mCache</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../asset-cache/asset-cache.html">asset_<wbr>cache</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mCacheRoot</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mChildren</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>vector&lt;<wbr><a href="../../core/types.html#symbol-usize">usize</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Cycle<wbr>Check<wbr>Due</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mCycleHolds</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEntries</code></td><td><code class="signature">std::vector&lt;<a href="asset-database-entry.html">entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFileSystem</code></td><td><code class="signature"><a href="../../core/vfs/file-system/vfs-file-system.html">core::vfs::file_system</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Forward<wbr>Edges</code></td><td><code class="signature">std::vector&lt;<a href="../../core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -65,6 +67,7 @@ class CONJURE_API asset_database
 <tr><td>private</td><td><code class="signature">mMutex</code></td><td><code class="signature"><span class="k">mutable</span> std::<wbr>shared_<wbr>mutex</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPlatform</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Reverse<wbr>Edges</code></td><td><code class="signature">std::vector&lt;<a href="../../core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSharedPaths</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Side<wbr>File<wbr>Owners</code></td><td><code class="signature"><a href="../../core/containers/flat-hash-map/flat-hash-map.html">core::<wbr>flat_<wbr>hash_<wbr>map</a>&lt;<wbr>std::<wbr>string,<wbr> std::<wbr>vector&lt;<wbr><a href="../asset-types.html#symbol-asset-id">asset_<wbr>id</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSnapshotDue</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Snapshot<wbr>Holds</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -186,6 +189,12 @@ class CONJURE_API asset_database
 <div class="function-declaration" id="function-find-by-path-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; find_by_path(
     std::string_view assetPath) <span class="k">const</span>;</code></pre></div>
 
+#### `hold_cycle_check` {#function-hold-cycle-check}
+
+<div class="function-declaration" id="function-hold-cycle-check-1"><pre><code><span class="k">void</span> hold_cycle_check() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Postpones the check for dependency cycles that <code><a href="#function-add-file-1">add_file</a>()</code> asks for when it finds a source moved, until the matching <code><a href="#function-release-cycle-check-1">release_cycle_check</a>()</code>. Nests. Main thread. For a caller that adds many files in one go (hot reload after a folder was renamed): the check walks every record, so one per file costs the whole project each time. Until the release, a moved member of a cycle reads <code>OK</code>.</p>
+
 #### `hold_snapshot` {#function-hold-snapshot}
 
 <div class="function-declaration" id="function-hold-snapshot-1"><pre><code><span class="k">void</span> hold_snapshot() <span class="k">noexcept</span>;</code></pre></div>
@@ -282,6 +291,12 @@ class CONJURE_API asset_database
 #### `records` {#function-records}
 
 <div class="function-declaration" id="function-records-1"><pre><code>[[<span class="na">nodiscard</span>]] std::vector&lt;<a href="asset-record.html">asset_record</a>&gt; records() <span class="k">const</span>;</code></pre></div>
+
+#### `release_cycle_check` {#function-release-cycle-check}
+
+<div class="function-declaration" id="function-release-cycle-check-1"><pre><code><span class="k">void</span> release_cycle_check();</code></pre></div>
+
+<p>Ends one <code><a href="#function-hold-cycle-check-1">hold_cycle_check</a>()</code>. The last one runs the check when a moved source asked for it.</p>
 
 #### `release_snapshot` {#function-release-snapshot}
 

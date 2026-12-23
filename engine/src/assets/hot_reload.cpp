@@ -118,6 +118,28 @@ namespace {
             snapshot_hold(const snapshot_hold &) = delete;
             snapshot_hold &operator=(const snapshot_hold &) = delete;
     };
+
+    /// <summary>
+    /// Each source that is found moved asks for the check for dependency cycles, which walks every record.
+    /// While this lives the requests are collected; its end runs the check once.
+    /// </summary>
+    class cycle_check_hold final {
+        private:
+            asset_database *mDatabase = nullptr;
+
+        public:
+            explicit cycle_check_hold(asset_database &database) noexcept :
+                mDatabase(&database) {
+                mDatabase->hold_cycle_check();
+            }
+
+            ~cycle_check_hold() {
+                mDatabase->release_cycle_check();
+            }
+
+            cycle_check_hold(const cycle_check_hold &) = delete;
+            cycle_check_hold &operator=(const cycle_check_hold &) = delete;
+    };
 }
 
 /*===========================================================================*/
@@ -284,6 +306,7 @@ void hot_reload_controller::collect_dirty(std::vector<asset_id> &outDirty, std::
         return change.kind == file_change_kind::REMOVED && !core::str::ends_with(change.path, META_SUFFIX) &&
           !detail::is_temporary_path(change.path);
     };
+    const cycle_check_hold cycleHold(*mDatabase);   // one check for every source this update finds moved
     mMustImport.clear();
     bool removed = false;   // a source or a meta went
     for (const file_change &change : mChanges) {

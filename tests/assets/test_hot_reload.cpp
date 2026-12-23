@@ -1768,6 +1768,66 @@ TEST_SUITE("assets/hot_reload") {
         CHECK(controller.last_report().sourcesReimported == 0);
     }
 
+    TEST_CASE("hot_reload - a renamed folder keeps its records, its sub-assets and its dependency cycle") {
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        pipeline_fixture &pipeline = fixture.pipeline;
+        const std::array<std::string_view, 4> names = {"a.ta", "b.ta", "prop.ta", "robot.ta"};
+        pipeline.write_source("set/a.ta", "a");
+        pipeline.write_source("set/b.ta", "b");
+        pipeline.write_source("set/prop.ta", "prop");
+        pipeline.write_source("set/robot.ta", "sub Body\nrobot");
+        pipeline.scan_and_import();
+        const asset_id a = pipeline.id_of("set/a.ta");
+        const asset_id b = pipeline.id_of("set/b.ta");
+        pipeline.write_source("set/a.ta", "dep " + b.to_string() + "\na");
+        pipeline.write_source("set/b.ta", "dep " + a.to_string() + "\nb");
+        pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        REQUIRE(pipeline.database->status_of(a) == asset_record_status::CYCLIC_DEPENDENCY);
+        REQUIRE(pipeline.database->status_of(b) == asset_record_status::CYCLIC_DEPENDENCY);
+        const asset_id prop = pipeline.id_of("set/prop.ta");
+        const asset_id robot = pipeline.id_of("set/robot.ta");
+        const asset_id body = pipeline.id_of("set/robot.ta#Body");
+        const usize records = pipeline.database->record_count();
+
+        // The folder is renamed in a file manager: every file in it arrives in one update.
+        for (const std::string_view name : names) {
+            move_outside_editor(
+              *pipeline.fileSystem,
+              "assets/set/" + std::string(name),
+              "assets/stage/" + std::string(name)
+            );
+        }
+        CHECK(fixture.tick() == 0);
+        // Nothing is imported: every cached file is what its source and settings give. (The two members of the
+        // cycle used to be imported once more, only because the check had marked them before they were looked at.)
+        CHECK(fixture.controller.last_report().sourcesReimported == 0);
+        CHECK(pipeline.database->record_count() == records);
+        const std::array<asset_id, 4> ids = {a, b, prop, robot};
+        for (usize index = 0; index < names.size(); ++index) {
+            CAPTURE(names[index]);
+            const std::string moved = "assets://stage/" + std::string(names[index]);
+            CHECK(pipeline.database->find_by_path(moved) == std::optional<asset_id>(ids[index]));
+            CHECK(pipeline.database->asset_path_of(ids[index]) == std::optional<std::string>(moved));
+            CHECK_FALSE(pipeline.database->find_by_path("assets://set/" + std::string(names[index])).has_value());
+        }
+        CHECK(pipeline.database->find_by_path("assets://stage/robot.ta#Body") == std::optional<asset_id>(body));
+        CHECK_FALSE(pipeline.database->find_by_path("assets://set/robot.ta#Body").has_value());
+        CHECK(pipeline.database->status_of(prop) == asset_record_status::OK);
+        CHECK(pipeline.database->status_of(robot) == asset_record_status::OK);
+        CHECK(pipeline.database->status_of(body) == asset_record_status::OK);
+
+        // The two that depend on each other are members of a cycle still. The update checks for cycles once,
+        // after every file of the folder has its record again.
+        CHECK(pipeline.database->status_of(a) == asset_record_status::CYCLIC_DEPENDENCY);
+        CHECK(pipeline.database->status_of(b) == asset_record_status::CYCLIC_DEPENDENCY);
+
+        // What was not in the folder is where it was.
+        CHECK(pipeline.database->find_by_path("assets://texture.ta") == std::optional<asset_id>(fixture.texture));
+        CHECK(pipeline.database->status_of(fixture.texture) == asset_record_status::OK);
+    }
+
     TEST_CASE("regression - code sweep F299 a copy refused before a scan is still taken up after it") {
         reload_fixture fixture = {};
         conjure::testing::log_capture logs = {};
