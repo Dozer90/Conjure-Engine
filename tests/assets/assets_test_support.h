@@ -594,4 +594,16 @@ namespace conjure::assets::testing {
     /// case when the file cannot be read or written.
     /// </summary>
     void damage_cached_payload(pipeline_fixture &fixture, const asset_id &id);
+
+    /// <summary>
+    /// The same for a callback that engine code runs, where a failed REQUIRE would throw through engine frames:
+    /// false when the file cannot be read or written.
+    /// </summary>
+    [[nodiscard]] bool try_damage_cached_payload(pipeline_fixture &fixture, const asset_id &id);
+
+    /// <summary>
+    /// Copies every .meta under assets/ from one fixture to the other, so that both projects use the same uuids.
+    /// Fails the case when one cannot be copied, or when there is none.
+    /// </summary>
+    void share_metas(const pipeline_fixture &from, pipeline_fixture &to);
 }

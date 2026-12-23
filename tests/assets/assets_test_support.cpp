@@ -123,13 +123,40 @@ void conjure::assets::testing::move_outside_editor(
 }
 
 void conjure::assets::testing::damage_cached_payload(pipeline_fixture &fixture, const asset_id &id) {
+    REQUIRE(try_damage_cached_payload(fixture, id));
+}
+
+bool conjure::assets::testing::try_damage_cached_payload(pipeline_fixture &fixture, const asset_id &id) {
     const std::string path = fixture.cache().blob_path(id);
     core::result<std::vector<std::byte>> bytes = fixture.fileSystem->read_file(path);
-    CONJURE_REQUIRE_OK(bytes);
-    REQUIRE_FALSE(bytes.value().empty());
+    if (!bytes.has_value() || bytes.value().empty()) {
+        return false;
+    }
     std::byte &last = bytes.value().back();
     last = static_cast<std::byte>(static_cast<u8>(last) ^ 0x01);
-    CONJURE_REQUIRE_OK(fixture.fileSystem->write_file(path, bytes.value()));
+    return fixture.fileSystem->write_file(path, bytes.value()).has_value();
+}
+
+void conjure::assets::testing::share_metas(const pipeline_fixture &from, pipeline_fixture &to) {
+    // enumerate() runs the callback, so nothing in it may throw: it counts, and the counts are required after.
+    u32 found = 0;
+    u32 copied = 0;
+    CONJURE_REQUIRE_OK(from.fileSystem->enumerate(
+      "assets",
+      core::vfs::enumerate_flags::RECURSIVE | core::vfs::enumerate_flags::FILES,
+      [&from, &to, &found, &copied](std::string_view path, const core::vfs::file_stat &) {
+          if (!is_meta_path(path)) {
+              return;
+          }
+          ++found;
+          const core::result<std::vector<std::byte>> bytes = from.fileSystem->read_file(path);
+          if (bytes.has_value() && to.fileSystem->write_file(path, bytes.value()).has_value()) {
+              ++copied;
+          }
+      }
+    ));
+    REQUIRE(found != 0);
+    REQUIRE(copied == found);
 }
 
 void conjure::assets::testing::copy_outside_editor(

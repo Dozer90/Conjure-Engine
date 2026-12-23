@@ -536,15 +536,7 @@ TEST_SUITE("assets/import_cache") {
         }
         serial.scan_and_import();
         // Share the metas so both fixtures use the same uuids.
-        CONJURE_REQUIRE_OK(serial.fileSystem->enumerate(
-          "assets",
-          core::vfs::enumerate_flags::RECURSIVE | core::vfs::enumerate_flags::FILES,
-          [&](std::string_view path, const core::vfs::file_stat &) {
-              if (is_meta_path(path)) {
-                  CONJURE_REQUIRE_OK(parallel.fileSystem->write_file(path, serial.fileSystem->read_file(path).value()));
-              }
-          }
-        ));
+        share_metas(serial, parallel);
         CONJURE_REQUIRE_OK(parallel.database->scan());
         core::result<import_report> report = parallel.database->import_stale(parallel.jobs);
         CONJURE_REQUIRE_OK(report);

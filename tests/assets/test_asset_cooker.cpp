@@ -308,15 +308,17 @@ TEST_SUITE("assets/asset_cooker") {
         // The cook asks extendRoots once per complete closure, right before it reads the cached files: the
         // first time before anything is found missing, the second time after the import that puts it back.
         u32 asked = 0;
+        bool removed = false;   // required after the cook: engine code runs the callback, which must not throw
         cook_settings settings = fixture.settings_for({fixture.mid});
         settings.extendRoots = [&](std::span<const asset_id>) {
             if (++asked == 1) {
                 const std::string path = fixture.pipeline.cache().blob_path(fixture.leaf);
-                CONJURE_REQUIRE_OK(fixture.pipeline.fileSystem->remove(path));
+                removed = fixture.pipeline.fileSystem->remove(path).has_value();
             }
             return std::vector<asset_id>{};
         };
         core::result<cook_report> report = fixture.cooker.cook(settings);
+        REQUIRE(removed);
         CONJURE_REQUIRE_OK(report);
         CHECK(asked == 2);
         CHECK(report.value().assetCount == 2);
@@ -333,14 +335,16 @@ TEST_SUITE("assets/asset_cooker") {
         // The second time extendRoots is asked, the import that repaired the file has run. The disk gives bad
         // bytes again, that once.
         u32 asked = 0;
+        bool damaged = false;   // required after the cook: engine code runs the callback, which must not throw
         cook_settings settings = fixture.settings_for({fixture.mid});
         settings.extendRoots = [&](std::span<const asset_id>) {
             if (++asked == 2) {
-                damage_cached_payload(fixture.pipeline, fixture.leaf);
+                damaged = try_damage_cached_payload(fixture.pipeline, fixture.leaf);
             }
             return std::vector<asset_id>{};
         };
         core::result<cook_report> report = fixture.cooker.cook(settings);
+        REQUIRE(damaged);
         CONJURE_CHECK_ERROR(report, assets_error::IMPORT_FAILED);
         CHECK(asked == 2);   // each source is imported once per cook: the cook ends here instead of trying again
         const cook_report &last = fixture.cooker.last_report();
@@ -522,17 +526,7 @@ TEST_SUITE("assets/asset_cooker") {
             cook_fixture first(workers);
             cook_fixture second(workers, false);
             // Share the metas so both projects use the same uuids.
-            CONJURE_REQUIRE_OK(first.pipeline.fileSystem->enumerate(
-              "assets",
-              core::vfs::enumerate_flags::RECURSIVE | core::vfs::enumerate_flags::FILES,
-              [&](std::string_view path, const core::vfs::file_stat &) {
-                  if (is_meta_path(path)) {
-                      CONJURE_REQUIRE_OK(
-                        second.pipeline.fileSystem->write_file(path, first.pipeline.fileSystem->read_file(path).value())
-                      );
-                  }
-              }
-            ));
+            share_metas(first.pipeline, second.pipeline);
             second.scan();
             CHECK(second.leaf == first.leaf);
             cook_settings settings = {};
