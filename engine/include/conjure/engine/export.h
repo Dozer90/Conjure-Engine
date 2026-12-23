@@ -30,7 +30,8 @@
 //
 //   1  build the native game module in Distribution (when <project>/module.json declares a binary)
 //   2  assets::asset_cooker::cook -> cooked/content.cpak + manifest.json, and CONTENT_NOTICES.txt when a cooked
-//      asset's licence asks for a notice
+//      asset's licence asks for a notice. The pack also holds the content folder of each module step 4 ships, as
+//      modules://<name>/ assets, whether something refers to them or not (code sweep F034)
 //   3  dotnet publish Conjure.Bootstrap + dotnet build the game scripts -> managed/ (scripting enabled), both
 //      compiling in export_settings::artifactsDirectory, by default a folder the step removes when it ends. An
 //      installed editor has no Conjure.Bootstrap project: it names the prebuilt SDK of its install layout instead
@@ -45,7 +46,8 @@
 //      naming the version global.json asks for and Microsoft's download page when there is no usable one. With
 //      scripting disabled in the configuration (--no-scripting) an export that asks for managed code of a project
 //      that enables scripting is refused before step 1 (EXPORT_FAILED naming this step), so nothing is written
-//   4  modules::module_manager::export_layout(DISTRIBUTION): the modules that are loaded. Before step 1, with
+//   4  modules::module_manager::export_layout(DISTRIBUTION): the modules that are loaded, each with a module.json
+//      that lists no content folder, since step 2 packed it. Before step 1, with
 //      nothing written yet, the project's modules are compared with them. EXPORT_FAILED names this step and each
 //      module that failed to load, whose manifest was rejected as the engine started, that did not come back from a
 //      reload, that is faulted, that came into a module folder of the project since, or that is not loaded and

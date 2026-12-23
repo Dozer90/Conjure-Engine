@@ -162,7 +162,29 @@ TEST_SUITE("modules/module_export_layout") {
         const result<module_manifest> reparsed = load_module_manifest(modules / "module_alpha" / "module.json");
         CONJURE_REQUIRE_OK(reparsed);
         CHECK(reparsed->binary == "module_alpha");
-        CHECK(reparsed->contentDirectories == std::vector<std::string>{"assets"});
+        CHECK(reparsed->contentDirectories.empty());
+    }
+
+    TEST_CASE("regression - F034 export_layout leaves no content entry pointing at a folder it did not write") {
+        export_fixture fixture = {};
+        CONJURE_REQUIRE_OK(fixture.host.manager.load_all());
+        const module_registry &registry = fixture.host.manager.registry();
+        const module_id alpha = registry.find(string_id("module_alpha"));
+        REQUIRE(registry.manifest(alpha).contentDirectories == std::vector<std::string>{"assets"});
+        CONJURE_REQUIRE_OK(fixture.host.manager.export_layout(fixture.output.path(), host_build_config()));
+
+        for (const std::string_view name : {"module_alpha", "module_managed_only"}) {
+            CAPTURE(name);
+            const std::filesystem::path root = fixture.output.path() / "modules" / name;
+            const result<module_manifest> exported = load_module_manifest(root / MODULE_MANIFEST_FILE_NAME);
+            CONJURE_REQUIRE_OK(exported);
+            for (const std::string &folder : exported->contentDirectories) {
+                CAPTURE(folder);
+                CHECK(path_exists(root / folder));
+            }
+        }
+        // The module in the editor keeps its own.
+        CHECK(registry.manifest(alpha).contentDirectories == std::vector<std::string>{"assets"});
     }
 
     TEST_CASE("module_manager - export_layout copies the assemblies the entry registered as well as the manifest's") {
@@ -364,6 +386,21 @@ TEST_SUITE("modules/module_export_layout") {
             CAPTURE(planted);
             CHECK(path_exists(fixture.sourceBin / std::filesystem::path(name)));
         }
+    }
+
+    TEST_CASE("module_manager - export_layout into the module's own folder leaves its module.json as it was") {
+        planted_export fixture("modules/module_alpha");
+        const std::filesystem::path root = fixture.project.path() / "modules" / "module_alpha";
+        const result<json::document> before = json::document::parse_file(root / MODULE_MANIFEST_FILE_NAME);
+        CONJURE_REQUIRE_OK(before);
+        REQUIRE(before->root().contains("content"));
+
+        const result<void> exported = fixture.host.manager.export_layout(fixture.project.path(), host_build_config());
+        CONJURE_CHECK_ERROR(exported, module_error::EXPORT_FAILED);
+        CHECK(exported.get_error().message().find("the module's own folder") != std::string::npos);
+        const result<json::document> after = json::document::parse_file(root / MODULE_MANIFEST_FILE_NAME);
+        CONJURE_REQUIRE_OK(after);
+        CHECK(after->to_string() == before->to_string());
     }
 
     TEST_CASE("module_manager - export_layout is EXPORT_FAILED naming a file it cannot copy") {

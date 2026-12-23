@@ -303,7 +303,8 @@ namespace conjure::modules {
             [[nodiscard]] core::result<void> check_export() const;
 
             /// <summary>
-            /// Writes &lt;out&gt;/modules/&lt;name&gt;/ (manifest without editorOnly, the
+            /// Writes &lt;out&gt;/modules/&lt;name&gt;/ (manifest without editorOnly and with an
+            /// empty content list, since the host cooks a module's content into the game's pack, the
             /// bin/&lt;platform&gt;-&lt;arch&gt;-&lt;config&gt;/ directory and the managed assemblies) for every
             /// LOADED module that is not an engine module, not editor-only and not static, after check_export().
             /// A module that is not LOADED is left out without a word; the host decides what that means.
@@ -315,8 +316,9 @@ namespace conjure::modules {
             /// followed), unless that directory is the module's own bin directory or holds it.
             /// BINARY_NOT_FOUND names the missing configuration; EXPORT_FAILED any create, write, list, resolve,
             /// remove or copy error, an entry that is neither a file nor a folder (a broken link), a link back to a
-            /// folder being copied and a missing managed assembly. A failure leaves the files copied before it
-            /// in place. Paths past Windows' MAX_PATH are read and written in their extended-length form; a manifest
+            /// folder being copied and a missing managed assembly. It is also EXPORT_FAILED, with the module's folder
+            /// as it was, when that is where the module would be written. A failure leaves the files copied before
+            /// it in place. Paths past Windows' MAX_PATH are read and written in their extended-length form; a manifest
             /// that cannot be written carries the JSON writer's message, which names the path in that form.
             /// </summary>
             [[nodiscard]] core::result<void> export_layout(

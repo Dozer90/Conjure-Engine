@@ -814,6 +814,16 @@ namespace {
     }
 
     /// <summary>
+    /// True for a module of the registry's load order that the export ships: not an engine module, not editor-only,
+    /// and with a root directory (a module linked into the program has none).
+    /// </summary>
+    [[nodiscard]] bool ships_with_export(const modules::module_registry &registry, modules::module_id id) {
+        const modules::module_manifest &manifest = registry.manifest(id);
+        return manifest.kind != modules::module_kind::ENGINE && !manifest.editorOnly
+          && !registry.root_directory(id).empty();
+    }
+
+    /// <summary>
     /// BAD_ARGUMENTS for the project directory itself (step 6 would replace the source project.json with a
     /// cooked one) and for a folder inside the assets root (the next scan would import the exported files).
     /// </summary>
@@ -1542,38 +1552,40 @@ namespace {
     }
 
     /// <summary>
-    /// True when a content folder of the module 'id' holds a file that is no asset of the project's own. The game
-    /// module at the project's root usually names the project's assets folder, which the cook takes from.
+    /// Takes the content of the modules the export ships into the cook: each has the files of its first content folder
+    /// under modules://<name>/. A folder that adds nothing is a warning, not a silent gap in the game.
     /// </summary>
-    [[nodiscard]] bool has_content_of_its_own(
+    void add_module_content(
       const modules::module_registry &registry,
-      modules::module_id id,
-      const std::filesystem::path &assetsFolder
+      assets::cook_settings &cook,
+      std::vector<std::string> &warnings
     ) {
-        const std::vector<std::string> &folders = registry.manifest(id).contentDirectories;
-        return std::any_of(folders.begin(), folders.end(), [&](const std::string &name) {
-            const std::filesystem::path folder = registry.root_directory(id) / std::u8string(name.begin(), name.end());
-            if (lies_inside(folder, assetsFolder) || lies_inside(assetsFolder, folder)) {
-                return false;
+        for (const modules::module_id id : registry.load_order()) {
+            const modules::module_manifest &manifest = registry.manifest(id);
+            if (!ships_with_export(registry, id) || manifest.contentDirectories.empty()) {
+                continue;
             }
-            std::vector<std::filesystem::path> open = {folder};
-            while (!open.empty()) {
-                const core::result<std::vector<core::vfs::native_entry>> listed =
-                  core::vfs::list_native_directory(open.back());
-                open.pop_back();
-                // A folder that is missing or cannot be listed has nothing to warn about.
-                if (!listed.has_value()) {
-                    continue;
-                }
-                for (const core::vfs::native_entry &entry : listed.value()) {
-                    if (entry.kind != core::vfs::native_entry_kind::DIRECTORY) {
-                        return true;
-                    }
-                    open.push_back(entry.path);
-                }
+            cook.rootPrefixes.push_back(std::format("modules://{}/", manifest.name));
+            const std::string &folder = manifest.contentDirectories.front();
+            if (manifest.contentDirectories.size() > 1) {
+                warnings.push_back(std::format(
+                  "module '{}' lists {} content folders; only '{}' is cooked",
+                  manifest.name,
+                  manifest.contentDirectories.size(),
+                  folder
+                ));
             }
-            return false;
-        });
+            const std::filesystem::path path =
+              registry.root_directory(id) / std::u8string(folder.begin(), folder.end());
+            std::error_code ignored = {};
+            if (!std::filesystem::is_directory(path, ignored)) {
+                warnings.push_back(std::format(
+                  "module '{}' lists the content folder '{}', which does not exist",
+                  manifest.name,
+                  folder
+                ));
+            }
+        }
     }
 
     /// <summary>
@@ -1743,16 +1755,6 @@ namespace {
             return export_error(step, enough.get_error().message());
         }
         return core::result<void>::success();
-    }
-
-    /// <summary>
-    /// True for a module of the registry's load order that the export ships: not an engine module, not editor-only,
-    /// and with a root directory (a module linked into the program has none).
-    /// </summary>
-    [[nodiscard]] bool ships_with_export(const modules::module_registry &registry, modules::module_id id) {
-        const modules::module_manifest &manifest = registry.manifest(id);
-        return manifest.kind != modules::module_kind::ENGINE && !manifest.editorOnly
-          && !registry.root_directory(id).empty();
     }
 
     /// <summary>
@@ -2638,6 +2640,9 @@ core::result<void> export_run::state::cook() {
     }
     cook.includeAll = cook.roots.empty();
     cook.skipPrefixes.emplace_back("modules://");   // an editor-only module's content is not the game's
+    if (moduleManager != nullptr) {
+        add_module_content(moduleManager->registry(), cook, report.warnings);
+    }
 
     // The game's UI (docs/design/19_ui_system.md 18.5, 12.8): the registry is always included, never a root, so
     // a project with no startup scene still cooks every asset; the default family joins only when text uses it.
@@ -2852,13 +2857,6 @@ core::result<void> export_run::state::export_modules() {
             if (ships_with_export(registry, id)) {
                 ++report.modulesExported;
                 report.copiedFiles.push_back(std::format("{}/{}", MODULES_DIRECTORY, manifest.name));
-                if (has_content_of_its_own(registry, id, loaded.assets_directory())) {
-                    report.warnings.push_back(std::format(
-                      "The {} '{}' has a content folder. Exported games don't include it yet.",
-                      manifest.kind == modules::module_kind::PLUGIN ? "plugin" : "module",
-                      manifest.name
-                    ));
-                }
                 const std::filesystem::path binary = modules::module_binary_path(
                   manifest,
                   std::filesystem::path(MODULES_DIRECTORY) / manifest.name,

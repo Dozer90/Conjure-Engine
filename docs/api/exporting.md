@@ -140,7 +140,13 @@ always_include 'assets://scenes/bonus.scene.json' is not a known asset
 
 To include a font, list its `.font.json`. A font file such as a `.ttf` is not packed by itself, and a warning says so.
 
-A plugin's own content folder is not in the exported game yet. A warning names each plugin with files in one.
+Every file in the content folder of a plugin or module your game uses is packed too, even when nothing in your scenes
+uses it. Fonts and UI documents are the exception: as in your own assets, they are packed only when something uses them,
+and a warning names each one left out. The content of a module made only for the editor stays out.
+
+When the folder lies in your project, Conjure writes a `.meta` file beside each of its files the first time you open
+the project. Keep those with the files, in version control too. A plugin from somewhere else has to come with them: the
+export stops and names a file that has none.
 
 Fonts and UI documents are packed only when something uses them. Your game's UI joins the pack this way:
 

@@ -905,6 +905,20 @@ result<void> module_manager::export_layout(
 
         const std::filesystem::path targetRoot = outputDirectory / "modules" / manifest.name;
         std::error_code failure = {};
+        // The manifest written below lists less than the module's own, which it would replace.
+        const bool isOwnFolder = std::filesystem::equivalent(
+          modules::detail::extend_path(targetRoot),
+          modules::detail::extend_path(record.rootDirectory),
+          failure
+        );
+        if (isOwnFolder) {
+            return core::make_error(
+              module_error::EXPORT_FAILED,
+              "module '{}': the export would write over the module's own folder '{}'",
+              manifest.name,
+              targetRoot.generic_string()
+            );
+        }
         std::filesystem::create_directories(modules::detail::extend_path(targetRoot), failure);
         if (failure) {
             return core::make_error(
@@ -920,6 +934,8 @@ result<void> module_manager::export_layout(
         // ones included, so the exported tree describes itself completely.
         module_manifest exportedManifest = manifest;
         exportedManifest.managedAssemblies = record.registrations.managedAssemblies;
+        // The content folder does not ship: the export cooks its files into the pack (docs/design/07_modules.md 3.7).
+        exportedManifest.contentDirectories.clear();
         const json::document exported = write_module_manifest(exportedManifest, false);
         const result<void> written =
           exported.write_file(modules::detail::extend_path(targetRoot / MODULE_MANIFEST_FILE_NAME), true);

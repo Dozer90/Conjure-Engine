@@ -12,6 +12,7 @@
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_pack.h"
 #include "conjure/assets/asset_types.h"
+#include "conjure/assets/binary_asset.h"
 #include "conjure/core/dynamic_library.h"
 #include "conjure/core/executable_path.h"
 #include "conjure/core/json/document.h"
@@ -6557,38 +6558,98 @@ TEST_SUITE("engine/export_script_assets") {
         ) == 1);
     }
 
-    TEST_CASE("export_pipeline - a plugin's content folder that the game does not get is a warning") {
+    TEST_CASE("regression - F034 a module's content is in the exported game") {
+        // The exported module.json named a content folder that no step wrote, so the module found nothing in the game.
+        log_capture logs = {};
+        const temp_directory directory("engine_export_module_content");
+        std::string_view scene = {};
+        std::string_view projectAssets = "data/notes.bytes, scenes/start.scene.json";
+        SUBCASE("a game with a startup scene, which refers to none of it") {
+            scene = "scenes/start.scene.json";
+            projectAssets = "scenes/start.scene.json";
+        }
+        SUBCASE("a game without one") {}
+        const project loaded = engine_test::write_project(directory.path() / "project", "content", scene);
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/assets/scenes/start.scene.json",
+          R"({"format": "conjure.scene", "version": 1, "name": "start", "settings": {}, "roots": [],
+          "archive": {"entities": []}})"
+        ));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/modules/extras/module.json", STEPWISE_CONTENT_PLUGIN));
+        CONJURE_REQUIRE_OK(directory.write_text("project/modules/extras/content/tables/loot.bytes", "gold:10"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/modules/extras/content/readme.txt", "no importer reads this"));
+
+        const core::result<export_report> ran = export_content(loaded, directory.path() / "out");
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(ran.value().modulesExported == 1);
+        CHECK(exported_project_assets(directory) == projectAssets);
+        CHECK(exported_module_assets(directory) == "extras/tables/loot.bytes");
+        CHECK(count_warnings(ran.value(), "'modules://extras/readme.txt' skipped: record is NO_IMPORTER") == 1);
+        CHECK(count_warnings(ran.value(), "extras") == 1);
+        CHECK(std::filesystem::is_regular_file(directory.path() / "out/modules/extras/module.json"));
+        CHECK_FALSE(std::filesystem::exists(directory.path() / "out/modules/extras/content"));
+
+        const core::result<project> exported = project::load(directory.path() / "out");
+        CONJURE_REQUIRE_OK(exported);
+        application game(project_desc(exported.value(), 0));
+        CONJURE_REQUIRE_OK(game.initialise());
+        REQUIRE(game.context().assets != nullptr);
+        CHECK(game.context().modules->registry().find(core::string_id("extras")).is_valid());
+        const std::optional<assets::asset_id> loot = game.context().assets->find("modules://extras/tables/loot.bytes");
+        REQUIRE(loot.has_value());
+        {
+            const assets::asset_handle handle = game.context().assets->load(*loot);
+            game.context().assets->flush();
+            const assets::binary_asset *bytes = handle.get<assets::binary_asset>();
+            REQUIRE(bytes != nullptr);
+            const std::string_view text(reinterpret_cast<const char *>(bytes->bytes.data()), bytes->bytes.size());
+            CHECK(text == "gold:10");
+        }
+        // No folder is missing from the exported module, so the game has nothing to say about it.
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "content folder"));
+        game.shutdown();
+    }
+
+    TEST_CASE("export_pipeline - a module with several content folders, or a missing one, is named in a warning") {
         log_capture logs = {};
         const temp_directory directory("engine_export_plugin_content");
         const project loaded = engine_test::write_project(directory.path() / "project", "content");
         CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/modules/extras/content/loot.bytes", "gold:10"));
         std::string_view place = "project/modules/extras/module.json";
         std::string_view manifest = STEPWISE_CONTENT_PLUGIN;
-        usize expected = 1;
-        SUBCASE("with a file in it") {
-            CONJURE_REQUIRE_OK(directory.write_text("project/modules/extras/content/tables/loot.bytes", "extras"));
+        std::string_view warning = {};
+        std::string_view content = "extras/loot.bytes";
+        SUBCASE("one folder") {}
+        SUBCASE("two folders") {
+            manifest = R"({"schema": 1, "name": "extras", "version": "1.0.0", "kind": "plugin", "engine": "*",
+              "content": ["content", "more"]})";
+            warning = "module 'extras' lists 2 content folders; only 'content' is cooked";
         }
-        SUBCASE("without a file") {
-            std::error_code error = {};
-            std::filesystem::create_directories(directory.path() / "project/modules/extras/content/tables", error);
-            REQUIRE_FALSE(error);
-            expected = 0;
+        SUBCASE("a folder that does not exist") {
+            manifest = R"({"schema": 1, "name": "extras", "version": "1.0.0", "kind": "plugin", "engine": "*",
+              "content": ["data"]})";
+            warning = "module 'extras' lists the content folder 'data', which does not exist";
+            content = {};
         }
-        SUBCASE("that is the project's assets folder, which the cook takes from") {
+        SUBCASE("the project's assets folder, which the cook takes from") {
             // The game's own module, in the folder of the project.
             place = "project/module.json";
             manifest = R"({"schema": 1, "name": "content", "version": "1.0.0", "kind": "game", "engine": "*",
               "content": ["assets"]})";
-            expected = 0;
+            content = {};
         }
         CONJURE_REQUIRE_OK(directory.write_text(place, manifest));
         const core::result<export_report> ran = export_content(loaded, directory.path() / "out");
         CONJURE_REQUIRE_OK(ran);
         CHECK(ran.value().modulesExported == 1);
-        constexpr std::string_view WARNING =
-          "The plugin 'extras' has a content folder. Exported games don't include it yet.";
-        CHECK(count_warnings(ran.value(), WARNING) == expected);
-        CHECK(count_warnings(ran.value(), "content folder") == expected);
+        CHECK(exported_project_assets(directory) == "data/notes.bytes");
+        CHECK(exported_module_assets(directory) == content);
+        CHECK(count_warnings(ran.value(), "content folder") == (warning.empty() ? 0 : 1));
+        if (!warning.empty()) {
+            CHECK(count_warnings(ran.value(), warning) == 1);
+        }
     }
 
     TEST_CASE("regression - F034 the content of an editor-only module stays out of an export of everything") {
