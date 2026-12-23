@@ -372,9 +372,11 @@ namespace conjure::engine {
     /// directory, so only a host that knows of an earlier one calls it. ALREADY_EXISTS (core) when .conjure_export was
     /// not made by an export, INVALID_STATE (core) while another export writes into the folder, UNSUPPORTED (core) when
     /// another version of Conjure left it, NOT_FOUND (core) when it lost its state.json but holds files that were put
-    /// aside, PERMISSION_DENIED (core) when that file names a path outside 'folder'. Any other error names the file
-    /// that is in the way (a file is removed from 'folder' only when it is the one the killed export wrote) or could
-    /// not be moved or removed, and a later call goes on from there.
+    /// aside, PERMISSION_DENIED (core) when that file names a path outside 'folder'. A state.json that cannot be used
+    /// stops every later call too, and the error says what a person has to do. Any other error names every file that is
+    /// in the way (one is removed from 'folder' only when it is the one the killed export wrote, or a copy of the one
+    /// it put aside), and then nothing has changed, or the one that could not be moved or removed. A later call goes
+    /// on from there.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<bool> repair_interrupted_export(const std::filesystem::path &folder);
 

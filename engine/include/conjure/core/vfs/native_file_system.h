@@ -227,7 +227,7 @@ namespace conjure::core::vfs {
     /// times included, stays as it is. The limits of write_file_atomic's flush apply: a volume whose driver has no
     /// flush at all is a success with one warning per process, and on macOS fsync does not wait for the drive's own
     /// write cache. The name is not flushed. Windows: a file that another program keeps from being written, as a virus
-    /// scanner can for a moment, is tried again for about half a second, and a read-only one is writable until this
+    /// scanner can for a moment, is tried again for about two seconds, and a read-only one is writable until this
     /// returns. A link stands for what it names. No VFS rule applies: the path is not normalised or confined to a root;
     /// the caller owns it. NOT_FOUND when nothing is at 'path'; IO_FAILURE naming it when it cannot be opened or the
     /// device reports an error.

@@ -250,7 +250,7 @@ so a move that is refused for that reason is tried again for about half a second
 
 `vfs::flush_native_file(path)` has the system push a file's contents to its storage device, as `write_file_atomic()`
 does with the files it writes, and with the same limits. Call it on files that another function or program wrote, before
-you delete what they replace.
+you delete what they replace. On Windows it waits about two seconds for a file that another program holds.
 
 `vfs::is_file_in_use(path)` says before a replacement whether it would fail. On Windows a file is in use while anybody
 has it open and while it runs as a program or a loaded library; of a read-only file only the open handles are seen. On

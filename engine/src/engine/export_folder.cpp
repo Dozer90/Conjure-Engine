@@ -13,9 +13,12 @@
 #include "conjure/core/vfs/native_file_system.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <format>
 #include <map>
+#include <memory>
 #include <set>
+#include <span>
 #include <system_error>
 #include <utility>
 
@@ -328,6 +331,106 @@ namespace {
     }
 
     /// <summary>
+    /// The entries below a folder, relative to it: folders before what is in them.
+    /// </summary>
+    struct folder_tree {
+        std::vector<std::filesystem::path> folders = {};
+        std::vector<std::filesystem::path> files = {};      // links too
+    };
+
+    /// <summary>
+    /// What 'root' holds; nothing when it does not exist.
+    /// </summary>
+    [[nodiscard]] core::result<folder_tree> tree_of(const std::filesystem::path &root) {
+        folder_tree tree = {};
+        CONJURE_TRY_ASSIGN(const bool exists, is_there(root));
+        std::vector<std::filesystem::path> open = {};
+        if (exists) {
+            open.emplace_back();
+        }
+        while (!open.empty()) {
+            const std::filesystem::path parent = std::move(open.back());
+            open.pop_back();
+            CONJURE_TRY_ASSIGN(
+              const std::vector<core::vfs::native_entry> entries,
+              core::vfs::list_native_directory(parent.empty() ? root : root / parent)
+            );
+            for (const core::vfs::native_entry &entry : entries) {
+                const std::filesystem::path relative = parent / entry.path.filename();
+                if (entry.kind == core::vfs::native_entry_kind::DIRECTORY) {
+                    tree.folders.push_back(relative);
+                    open.push_back(relative);
+                } else {
+                    tree.files.push_back(relative);
+                }
+            }
+        }
+        return tree;
+    }
+
+    /// <summary>
+    /// True when the entries at two paths relative to the folder of 'files' are files with the same bytes, or links to
+    /// the same place.
+    /// </summary>
+    [[nodiscard]] core::result<bool> are_equal(
+      core::vfs::native_file_system &files,
+      const std::filesystem::path &left,
+      const std::filesystem::path &right
+    ) {
+        constexpr usize CHUNK_BYTES = usize{1} << 20;
+        CONJURE_TRY_ASSIGN(const std::optional<core::vfs::native_entry_kind> leftKind, kind_at(files.root() / left));
+        CONJURE_TRY_ASSIGN(const std::optional<core::vfs::native_entry_kind> rightKind, kind_at(files.root() / right));
+        if (leftKind != rightKind) {
+            return false;
+        }
+        if (leftKind == core::vfs::native_entry_kind::LINK) {
+            std::error_code leftError = {};
+            std::error_code rightError = {};
+            const std::filesystem::path leftTarget = std::filesystem::read_symlink(files.root() / left, leftError);
+            const std::filesystem::path rightTarget = std::filesystem::read_symlink(files.root() / right, rightError);
+            return !leftError && !rightError && leftTarget == rightTarget;
+        }
+        if (leftKind != core::vfs::native_entry_kind::REGULAR_FILE) {
+            return false;
+        }
+        CONJURE_TRY_ASSIGN(const std::unique_ptr<core::vfs::file> leftFile, files.open_read(to_utf8(left)));
+        CONJURE_TRY_ASSIGN(const std::unique_ptr<core::vfs::file> rightFile, files.open_read(to_utf8(right)));
+        const u64 size = leftFile->size();
+        if (rightFile->size() != size) {
+            return false;
+        }
+        std::vector<std::byte> leftBytes(CHUNK_BYTES);
+        std::vector<std::byte> rightBytes(CHUNK_BYTES);
+        for (u64 offset = 0; offset < size; offset += CHUNK_BYTES) {
+            CONJURE_TRY_ASSIGN(const usize leftCount, leftFile->read_at(offset, leftBytes));
+            CONJURE_TRY_ASSIGN(const usize rightCount, rightFile->read_at(offset, rightBytes));
+            const std::span<const std::byte> leftRead(leftBytes.data(), leftCount);
+            const std::span<const std::byte> rightRead(rightBytes.data(), rightCount);
+            if (!std::ranges::equal(leftRead, rightRead)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// "'a' is in the way: 'one'", or "'a', 'b' are in the way: 'several'", with the paths in 'folder'.
+    /// </summary>
+    [[nodiscard]] std::string in_the_way_text(
+      const std::filesystem::path &folder,
+      const std::set<std::filesystem::path> &entries,
+      std::string_view one,
+      std::string_view several
+    ) {
+        std::string names = {};
+        for (const std::filesystem::path &entry : entries) {
+            names += std::format("{}'{}'", names.empty() ? "" : ", ", to_utf8(folder / entry));
+        }
+        const bool isOne = entries.size() == 1;
+        return std::format("{} {} in the way: {}", names, isOne ? "is" : "are", isOne ? one : several);
+    }
+
+    /// <summary>
     /// Has the storage device take the files of new/. Once the state says "moved" the earlier export is deleted, and a
     /// power cut would otherwise leave names whose contents were only in the system's cache.
     /// </summary>
@@ -367,6 +470,140 @@ namespace {
     }
 
     /// <summary>
+    /// True while an entry of the earlier export is not in 'previous': what is at its place is that entry itself.
+    /// </summary>
+    [[nodiscard]] core::result<bool> is_earlier(
+      const std::filesystem::path &previous,
+      const std::set<std::filesystem::path> &aside,
+      const std::filesystem::path &entry
+    ) {
+        const std::filesystem::path *around = entry_around(aside, entry);
+        if (around == nullptr) {
+            return false;
+        }
+        CONJURE_TRY_ASSIGN(const bool wentAside, is_there(previous / *around));
+        return !wentAside;
+    }
+
+    /// <summary>
+    /// What an undo has to take out of the way of the earlier files.
+    /// </summary>
+    struct undo_plan {
+        std::vector<std::filesystem::path> own = {};        // the export's files, which go back to new/
+        std::vector<std::filesystem::path> copies = {};     // of files in previous/: somebody copied them back
+        folder_tree putAside = {};                          // what previous/ holds
+    };
+
+    /// <summary>
+    /// Looks at everything before the undo of 'move' changes anything: the error names all that is in its way at once.
+    /// </summary>
+    [[nodiscard]] core::result<undo_plan> plan_undo(
+      const std::filesystem::path &folder,
+      const export_move &move,
+      const std::set<std::filesystem::path> &aside,
+      const std::set<std::filesystem::path> &emptied,
+      core::vfs::native_file_system &files
+    ) {
+        const std::filesystem::path previous = folder / PREVIOUS_FOLDER;
+        undo_plan plan = {};
+        CONJURE_TRY_ASSIGN(plan.putAside, tree_of(previous));
+        std::set<std::filesystem::path> foreign = {};
+        std::set<std::filesystem::path> foreignFolders = {};        // folders to remove that hold something else
+        for (const export_file &file : move.files) {
+            CONJURE_TRY_ASSIGN(const bool notMoved, is_there(folder / NEW_FOLDER / file.path));
+            CONJURE_TRY_ASSIGN(const std::optional<core::vfs::native_entry_kind> placed, kind_at(folder / file.path));
+            // The export writes files alone: a folder here is the earlier export's.
+            if (notMoved || !placed.has_value() || placed == core::vfs::native_entry_kind::DIRECTORY) {
+                continue;
+            }
+            CONJURE_TRY_ASSIGN(const bool earlier, is_earlier(previous, aside, file.path));
+            if (earlier) {
+                continue;
+            }
+            // Somebody may have put another file there meanwhile, perhaps the earlier one: new/ is deleted below.
+            CONJURE_TRY_ASSIGN(const bool isOwn, is_own_file(files, file, *placed));
+            if (isOwn) {
+                plan.own.push_back(file.path);
+            } else {
+                foreign.insert(file.path);
+            }
+        }
+        std::set<std::filesystem::path> accounted(plan.own.begin(), plan.own.end());
+        for (const std::filesystem::path &file : plan.putAside.files) {
+            CONJURE_TRY_ASSIGN(const bool isOccupied, is_there(folder / file));
+            if (!isOccupied || accounted.contains(file)) {
+                continue;
+            }
+            CONJURE_TRY_ASSIGN(const bool isCopy, are_equal(files, file, PREVIOUS_FOLDER / file));
+            if (isCopy) {
+                plan.copies.push_back(file);
+                foreign.erase(file);
+            } else {
+                foreign.insert(file);
+            }
+        }
+        accounted.insert(plan.copies.begin(), plan.copies.end());
+        accounted.insert(foreign.begin(), foreign.end());
+        const std::set<std::filesystem::path> created(move.folders.begin(), move.folders.end());
+        const std::set<std::filesystem::path> asideFolders(plan.putAside.folders.begin(), plan.putAside.folders.end());
+        std::vector<std::filesystem::path> removable = {};
+        for (const std::filesystem::path &entry : move.folders) {
+            CONJURE_TRY_ASSIGN(const std::optional<core::vfs::native_entry_kind> kind, kind_at(folder / entry));
+            CONJURE_TRY_ASSIGN(const bool earlier, is_earlier(previous, aside, entry));
+            if (kind == core::vfs::native_entry_kind::DIRECTORY && !emptied.contains(entry) && !earlier) {
+                removable.push_back(entry);
+            }
+        }
+        for (const std::filesystem::path &entry : move.aside) {
+            // A folder that went aside whole and is there again: a copy, when only copies are in it.
+            CONJURE_TRY_ASSIGN(const std::optional<core::vfs::native_entry_kind> kind, kind_at(folder / entry));
+            if (kind == core::vfs::native_entry_kind::DIRECTORY && asideFolders.contains(entry)
+                && !created.contains(entry)) {
+                removable.push_back(entry);
+            }
+        }
+        while (!removable.empty()) {
+            const std::filesystem::path entry = std::move(removable.back());
+            removable.pop_back();
+            CONJURE_TRY_ASSIGN(
+              const std::vector<core::vfs::native_entry> listed,
+              core::vfs::list_native_directory(folder / entry)
+            );
+            for (const core::vfs::native_entry &inside : listed) {
+                const std::filesystem::path relative = entry / inside.path.filename();
+                const bool isFolder = inside.kind == core::vfs::native_entry_kind::DIRECTORY;
+                if (isFolder && !created.contains(relative) && asideFolders.contains(relative)) {
+                    removable.push_back(relative);
+                } else if (isFolder ? !created.contains(relative) : !accounted.contains(relative)) {
+                    foreignFolders.insert(entry);
+                }
+            }
+        }
+        if (!foreign.empty() || !foreignFolders.empty()) {
+            std::string text = {};
+            if (!foreign.empty()) {
+                text = in_the_way_text(
+                  folder,
+                  foreign,
+                  "it is not the file the export put there",
+                  "they are not the files the export put there"
+                );
+            }
+            if (!foreignFolders.empty()) {
+                text += text.empty() ? "" : "; ";
+                text += in_the_way_text(
+                  folder,
+                  foreignFolders,
+                  "something was put into it meanwhile",
+                  "something was put into them meanwhile"
+                );
+            }
+            return core::error(core::error_code::IO_FAILURE, std::move(text));
+        }
+        return plan;
+    }
+
+    /// <summary>
     /// Takes back whatever part of 'move' was done, found from what is where, so that it can also go on with an undo
     /// that was interrupted itself, and with a new/ that somebody deleted to free the drive. Then nothing of the
     /// earlier export is in .conjure_export any more, state.json no longer says "moving" and what is left can go.
@@ -376,44 +613,28 @@ namespace {
         const std::filesystem::path previous = folder / PREVIOUS_FOLDER;
         const std::set<std::filesystem::path> aside(move.aside.begin(), move.aside.end());
         const std::set<std::filesystem::path> emptied(move.emptied.begin(), move.emptied.end());
-        // While an entry of the earlier export is not in previous/, what is at its place is that entry itself.
-        const auto isEarlier = [&](const std::filesystem::path &entry) -> core::result<bool> {
-            const std::filesystem::path *around = entry_around(aside, entry);
-            if (around == nullptr) {
-                return false;
+        CONJURE_TRY_ASSIGN(const undo_plan plan, plan_undo(folder, move, aside, emptied, files));
+        for (const std::filesystem::path &file : plan.copies) {
+            // Its bytes are in previous/, and go back from there below.
+            CONJURE_TRY(core::vfs::remove_native_entry(folder / file, core::vfs::read_only_files::REMOVE));
+        }
+        for (auto file = plan.own.rbegin(); file != plan.own.rend(); ++file) {
+            CONJURE_TRY(core::vfs::move_native_entry(folder / *file, folder / NEW_FOLDER / *file));
+        }
+        for (auto entry = plan.putAside.folders.rbegin(); entry != plan.putAside.folders.rend(); ++entry) {
+            // A copied folder that is empty now. One that holds something is no copy, and one that is needed is made
+            // again below.
+            CONJURE_TRY_ASSIGN(const std::optional<core::vfs::native_entry_kind> kind, kind_at(folder / *entry));
+            if (kind == core::vfs::native_entry_kind::DIRECTORY) {
+                (void) files.remove(to_utf8(*entry));
             }
-            CONJURE_TRY_ASSIGN(const bool wentAside, is_there(previous / *around));
-            return !wentAside;
-        };
-        for (auto file = move.files.rbegin(); file != move.files.rend(); ++file) {
-            const std::filesystem::path written = folder / NEW_FOLDER / file->path;
-            const std::filesystem::path target = folder / file->path;
-            CONJURE_TRY_ASSIGN(const bool notMoved, is_there(written));
-            CONJURE_TRY_ASSIGN(const std::optional<core::vfs::native_entry_kind> placed, kind_at(target));
-            // The export writes files alone: a folder here is the earlier export's.
-            if (notMoved || !placed.has_value() || placed == core::vfs::native_entry_kind::DIRECTORY) {
-                continue;
-            }
-            CONJURE_TRY_ASSIGN(const bool earlier, isEarlier(file->path));
-            if (earlier) {
-                continue;
-            }
-            // Somebody put another file there meanwhile, perhaps the earlier one by hand: new/ is deleted below.
-            CONJURE_TRY_ASSIGN(const bool isOwn, is_own_file(files, *file, *placed));
-            if (!isOwn) {
-                return core::error(
-                  core::error_code::IO_FAILURE,
-                  std::format("'{}' is in the way: it is not the file the export put there", to_utf8(target))
-                );
-            }
-            CONJURE_TRY(core::vfs::move_native_entry(target, written));
         }
         for (auto entry = move.folders.rbegin(); entry != move.folders.rend(); ++entry) {
-            CONJURE_TRY_ASSIGN(const std::optional<core::vfs::native_entry_kind> created, kind_at(folder / *entry));
-            if (created != core::vfs::native_entry_kind::DIRECTORY || emptied.contains(*entry)) {
+            CONJURE_TRY_ASSIGN(const std::optional<core::vfs::native_entry_kind> kind, kind_at(folder / *entry));
+            if (kind != core::vfs::native_entry_kind::DIRECTORY || emptied.contains(*entry)) {
                 continue;
             }
-            CONJURE_TRY_ASSIGN(const bool earlier, isEarlier(*entry));
+            CONJURE_TRY_ASSIGN(const bool earlier, is_earlier(previous, aside, *entry));
             if (!earlier && !files.remove(to_utf8(*entry)).has_value()) {
                 return core::error(
                   core::error_code::IO_FAILURE,
@@ -452,8 +673,7 @@ namespace {
     }
 
     /// <summary>
-    /// The error of an undo that stopped, or of one that could not begin, with the place of the earlier files when some
-    /// are still put aside.
+    /// The error of an undo that stopped, with the place of the earlier files when some are still put aside.
     /// </summary>
     [[nodiscard]] core::error undo_error(const std::filesystem::path &folder, const core::error &cause) {
         // Not known counts as yes: the person looks there then.
@@ -471,6 +691,32 @@ namespace {
                 ),
             to_utf8(folder)
           )
+        );
+    }
+
+    /// <summary>
+    /// The error of a state.json that cannot be used. No later export can use it either, so the text says how a person
+    /// ends it.
+    /// </summary>
+    [[nodiscard]] core::error unusable_state_error(const std::filesystem::path &folder, const core::error &cause) {
+        const std::string work = to_utf8(folder / EXPORT_WORK_DIRECTORY);
+        // Not known counts as yes here too.
+        const bool isAside = holds_files(folder / PREVIOUS_FOLDER).value_or(true);
+        return core::error(
+          cause.generic_code(),
+          isAside ? std::format(
+                      "{}; files of the earlier export are in '{}', keep them: move them back into '{}' or somewhere "
+                      "else, then remove '{}'",
+                      cause.message(),
+                      to_utf8(folder / PREVIOUS_FOLDER),
+                      to_utf8(folder),
+                      work
+                    ) :
+                    std::format(
+                      "{}; no file of an earlier export is in '{}', which can be removed",
+                      cause.message(),
+                      work
+                    )
         );
     }
 }
@@ -706,7 +952,7 @@ core::result<bool> conjure::engine::repair_interrupted_export(const std::filesys
     if (marks.hasState) {
         core::result<export_state> read = read_state(folder);
         if (!read.has_value()) {
-            return undo_error(folder, read.get_error());
+            return unusable_state_error(folder, read.get_error());
         }
         state = std::move(read).value();
     }

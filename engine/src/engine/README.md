@@ -292,7 +292,9 @@ folders go whole. The renames are written to `state.json` first.
 killed process (`repair_interrupted_export`, called by `begin`); `project::load` refuses the folder until then. "Could
 not look" is never "not there" in it, and nothing in `previous/` is deleted while a file is left there after an undo.
 `state.json` lists each new file with its size and write time, by which the undo knows it again (`is_own_file`), and
-`read_state` refuses a path that leaves the folder (`stays_inside`). `flush_new_files` runs before the first rename.
+`read_state` refuses a path that leaves the folder (`stays_inside`). `plan_undo` looks at everything before `undo_move`
+changes anything: a file that equals the one in `previous/` is a person's copy and goes, and all others that are in the
+way are named in one error. `flush_new_files` runs before the first rename.
 `state::fail` drops the `export_folder`, whose destructor removes it, and the folders `begin` created.
 
 What the move replaces is `find_earlier_export`'s answer (code sweep F461): only when the folder's `project.json` says

@@ -119,8 +119,10 @@ namespace {
     }
 
     // How often, and how far apart, a move or a flush is tried again while another program (a virus scanner, an
-    // indexer) holds the entry: about half a second.
+    // indexer) holds the entry: a move for about half a second, a flush for about two, since a file that was just
+    // written is the one a scanner reads.
     constexpr u32 HELD_ENTRY_ATTEMPTS = 11;
+    constexpr u32 HELD_FLUSH_ATTEMPTS = 41;
     constexpr DWORD HELD_ENTRY_PAUSE_MILLISECONDS = 50;
 
     // Writes all of 'data' at the handle's file position. Returns the Win32 error code, ERROR_SUCCESS
@@ -460,7 +462,7 @@ result<void> internal::flush_file(const std::filesystem::path &path, std::string
         }
         flushError = GetLastError();
         const bool mayPass = flushError == ERROR_SHARING_VIOLATION || flushError == ERROR_USER_MAPPED_FILE;
-        if (!mayPass || attempt == HELD_ENTRY_ATTEMPTS) {
+        if (!mayPass || attempt == HELD_FLUSH_ATTEMPTS) {
             break;
         }
         Sleep(HELD_ENTRY_PAUSE_MILLISECONDS);

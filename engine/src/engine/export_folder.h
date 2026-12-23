@@ -24,8 +24,9 @@
 // Whatever ends an export early, the chosen folder is as it was before: a failed move is undone at once, and that of a
 // killed process by repair_interrupted_export() (conjure/engine/export.h) from the names in state.json. While that says
 // "moving", nothing in previous/ is deleted, and the new files are on the storage device before it stops saying so: a
-// power cut costs neither game. The undo takes a file back out of the chosen folder only when it is the one the export
-// wrote, by its size and write time. The files are renamed one by one, on Windows the earlier ones too: it refuses to
+// power cut costs neither game. The undo takes a file out of the chosen folder only when it is the one the export
+// wrote, by its size and write time, or equals the one in previous/, as after a person copied that back. When any other
+// is in the way it changes nothing. The files are renamed one by one, on Windows the earlier ones too: it refuses to
 // rename a folder while anything holds a file or a folder in it, and a virus scanner holds freshly written files, an
 // Explorer window or a terminal the folders it shows, neither of which stops the rename of a file. Elsewhere the
 // earlier folders go aside whole, which needs the right to change such a folder, not the ones in it.

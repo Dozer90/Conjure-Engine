@@ -1723,6 +1723,24 @@ TEST_SUITE("core/native_file_system") {
         CHECK(read_native(held) == "held");
         CONJURE_CHECK_OK(move_native_entry(held, directory.file("moved.bin")));
     }
+
+    TEST_CASE("flush_native_file - waits longer than a move for a file that is held, and names it") {
+        const testing::temp_directory directory("core_vfs_flush_held");
+        CONJURE_REQUIRE_OK(directory.write_text("held.bin", "held"));
+        const std::filesystem::path held = directory.file("held.bin");
+        const HANDLE holder =
+          CreateFileW(held.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        REQUIRE(holder != INVALID_HANDLE_VALUE);
+        // A scanner lets go of a file it has just seen written in about two seconds. A lower bound only, as above.
+        const std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
+        const result<void> flushed = flush_native_file(held);
+        CHECK(std::chrono::steady_clock::now() - began >= std::chrono::milliseconds(1500));
+        CloseHandle(holder);
+        CONJURE_CHECK_ERROR(flushed, error_code::IO_FAILURE);
+        REQUIRE_FALSE(flushed.has_value());
+        CHECK(flushed.get_error().message().find("held.bin") != std::string::npos);
+        CONJURE_CHECK_OK(flush_native_file(held));
+    }
 #endif
 
     TEST_CASE("is_file_in_use - a file somebody has open is in use on Windows, and free once it is closed") {

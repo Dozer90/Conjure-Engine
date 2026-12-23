@@ -1015,7 +1015,9 @@ the runtime nor the editor starts from parts of two games. A `.conjure_export` w
 and kept. What cannot be deleted once the new export is in place is a warning, and the next export deletes it.
 Before the first rename the new files are flushed to the storage device, so that a power cut after the deletion of the
 earlier ones costs neither game. The list has the size and the write time of each new file: the undo takes only such a
-file out of `<dir>`, and stops at any other. A list that names a path outside `<dir>` is refused whole.
+file out of `<dir>`, or a copy of one in `previous/` that a person put back. It looks at all of them first, and when any
+other is in the way it changes nothing and names them all. A list that names a path outside `<dir>` is refused whole;
+no later export can use it either, so the error says what the person has to do.
 
 **What an export replaces** (amended 2026-12-23, code sweep F461). A `<dir>` whose `project.json` says
 `"cooked": true` (step 6 writes it) holds an earlier export. Without `export_settings::replaceEarlierExport` it is

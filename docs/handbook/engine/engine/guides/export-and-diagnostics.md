@@ -216,14 +216,17 @@ export made is refused with `ALREADY_EXISTS` and kept. You can delete `.conjure_
 earlier files from going back, the error names it and that folder, and the next repair goes on from there.
 
 The repair removes a file from `<out>` only when it has the size and the write time that `state.json` lists for the one
-the export put there. Another one, such as the earlier game's that somebody moved back by hand, stops the repair and
-stays. When `.conjure_export/previous` holds no files then, the error says that `.conjure_export` can be removed. A
-`state.json` that cannot be read, or that names a path outside `<out>`, stops it too, with nothing moved.
+the export put there, or when it is a copy of the one in `.conjure_export/previous`, byte for byte: copying that folder
+back by hand and then opening the project or exporting again is fine. Any other file, such as the earlier game's that
+somebody moved back, stops the repair before it changes anything, and the error names every one. When
+`.conjure_export/previous` holds no files then, the error says that `.conjure_export` can be removed. A `state.json`
+that cannot be read, or that names a path outside `<out>`, stops it too. No later export can use that file either: the
+error says to move the files in `.conjure_export/previous` back or somewhere else, then to remove `.conjure_export`.
 
 **A power cut** costs neither game. The new files are flushed to the storage device before the first rename, and the
 earlier ones are deleted only after `state.json` says that the move is complete. The flush has the limits of
-`write_file_atomic` ([Files](../../core/guides/files.md)). A new file that cannot be flushed ends the export like one
-that cannot be renamed.
+`write_file_atomic` ([Files](../../core/guides/files.md)). On Windows it waits about two seconds for a new file that
+another program holds. One that cannot be flushed then ends the export like one that cannot be renamed.
 
 A link named like a folder the export writes (`cooked/`, `managed/`, `modules/` or `shaders/`) is refused with
 `EXPORT_FAILED` before any work: it can lead to another drive, where the move could not rename.

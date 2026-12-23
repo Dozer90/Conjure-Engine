@@ -563,6 +563,86 @@ TEST_SUITE("engine/export_folder") {
         CHECK(contents_of(out) == after);
     }
 
+    TEST_CASE("repair_interrupted_export - a person who copied previous/ back gets the folder repaired") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_folder_copied_back");
+        const std::filesystem::path out = write_earlier(directory);
+        CONJURE_REQUIRE_OK(directory.write_text("out/managed/sub/old.txt", "only the earlier one has it"));
+        const folder_contents before = contents_of(out);
+        const std::filesystem::path work = out / ".conjure_export";
+        core::result<export_folder> created = export_folder::create(out);
+        CONJURE_REQUIRE_OK(created);
+        write_new(directory, "out/.conjure_export/new");
+        CONJURE_REQUIRE_OK(directory.write_text("out/.conjure_export/new/managed/Game.dll", "new game"));
+        const core::result<export_move> planned = created.value().plan_move(earlier_entries());
+        CONJURE_REQUIRE_OK(planned);
+        const export_move &move = planned.value();
+        // The process dies after the last rename: every step of the move is done, and the state still says "moving".
+        const std::filesystem::path kept = directory.path() / "kept";
+        std::filesystem::rename(work / "new", kept);
+        { const export_folder ended = std::move(created).value(); }
+        std::filesystem::create_directories(work);
+        std::filesystem::rename(kept, work / "new");
+        for (const std::filesystem::path &entry : move.aside) {
+            std::filesystem::create_directories((work / "previous" / entry).parent_path());
+            std::filesystem::rename(out / entry, work / "previous" / entry);
+        }
+        for (const std::filesystem::path &entry : move.folders) {
+            std::filesystem::create_directories(out / entry);
+        }
+        for (const export_file &file : move.files) {
+            std::filesystem::rename(work / "new" / file.path, out / file.path);
+        }
+        write_moving_state(out, move);
+        const std::filesystem::copy_options over =
+          std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing;
+        const auto copy_back = [&] {
+            std::filesystem::copy(work / "previous", out, over);
+            for (const auto &entry : contents_of(work / "previous")) {
+                // A copy is as old as the moment it was made, on every system.
+                if (!entry.first.ends_with('/')) {
+                    const std::filesystem::path copy = out / entry.first;
+                    std::filesystem::last_write_time(
+                      copy,
+                      std::filesystem::last_write_time(copy) + std::chrono::hours(1)
+                    );
+                }
+            }
+        };
+        SUBCASE("all of it") {
+            copy_back();
+            const core::result<bool> repaired = repair_interrupted_export(out);
+            CONJURE_REQUIRE_OK(repaired);
+            CHECK(repaired.value());
+            CHECK(contents_of(out) == before);
+        }
+        SUBCASE("a part of it") {
+            std::filesystem::copy(work / "previous" / "managed", out / "managed", over);
+            const core::result<bool> repaired = repair_interrupted_export(out);
+            CONJURE_REQUIRE_OK(repaired);
+            CHECK(contents_of(out) == before);
+        }
+        SUBCASE("and then changed two of them: both are named at once, and nothing is touched") {
+            copy_back();
+            CONJURE_REQUIRE_OK(directory.write_text("out/cooked/old.bin", "changed by hand"));
+            CONJURE_REQUIRE_OK(directory.write_text("out/managed/Game.dll", "changed by hand too"));
+            folder_contents held = contents_of(out);
+            const core::result<bool> refused = repair_interrupted_export(out);
+            CONJURE_CHECK_ERROR(refused, core::error_code::IO_FAILURE);
+            REQUIRE_FALSE(refused.has_value());
+            const std::string message = refused.get_error().message();
+            CAPTURE(message);
+            CHECK(message.find("out/cooked/old.bin'") != std::string::npos);
+            CHECK(message.find("out/managed/Game.dll' are in the way") != std::string::npos);
+            CHECK(message.find("content.cpak") == std::string::npos);
+            // The look itself makes the lock.
+            folder_contents after = contents_of(out);
+            after.erase(".conjure_export/lock");
+            held.erase(".conjure_export/lock");
+            CHECK(after == held);
+        }
+    }
+
     TEST_CASE("repair_interrupted_export - a state that names something outside the folder moves and removes nothing") {
         // An export writes no such path: the folder came from somebody else, or the file was edited.
         const temp_directory directory("engine_export_folder_outside");
@@ -618,6 +698,9 @@ TEST_SUITE("engine/export_folder") {
             CHECK(message.find("state.json") != std::string::npos);
             CHECK(message.find("'" + path + "'") != std::string::npos);
             CHECK(message.find("out/.conjure_export/previous', keep them") != std::string::npos);
+            // No later export can use that file either, so the message says what to do.
+            CHECK(message.find("tries again") == std::string::npos);
+            CHECK(message.find("then remove '" + (out / ".conjure_export").generic_string()) != std::string::npos);
             // The look itself makes the lock.
             folder_contents after = contents_of(directory.path());
             before.erase("out/.conjure_export/lock");
@@ -700,6 +783,7 @@ TEST_SUITE("engine/export_folder") {
             CONJURE_CHECK_ERROR(refused, core::error_code::PARSE_FAILURE);
             REQUIRE_FALSE(refused.has_value());
             CHECK(refused.get_error().message().find("out/.conjure_export/previous', keep them") != std::string::npos);
+            CHECK(refused.get_error().message().find("tries again") == std::string::npos);
             CHECK(contents_of(out).at(".conjure_export/previous/cooked/content.cpak") == "earlier");
         }
         SUBCASE("without its state, a folder with files put aside is not said to be free to remove") {
