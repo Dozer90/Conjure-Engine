@@ -153,16 +153,6 @@ namespace {
         return path.size() == root.size() || path[root.size()] == '/';
     }
 
-    /// <summary>
-    /// The order in which the sources of one mount are asked for the uuids their metas name. Where no asset is
-    /// known to have had a uuid (a fresh clone, a lost snapshot), the first source in this order keeps it: the
-    /// shorter path, then the path that sorts first. A copy nearly always has the longer name
-    /// ("robot - Copy.ta", "robot (1).ta"), so the original is the one that keeps its uuids.
-    /// </summary>
-    bool claims_before(std::string_view left, std::string_view right) noexcept {
-        return left.size() != right.size() ? left.size() < right.size() : left < right;
-    }
-
     core::error not_portable(std::string_view assetPath, std::string_view name) {
         return core::error(
           core::error_code::INVALID_ARGUMENT,
@@ -415,7 +405,7 @@ core::result<scan_report> asset_database::scan() {
         if (a.mountIndex != b.mountIndex) {
             return a.mountIndex < b.mountIndex;
         }
-        return claims_before(a.relativePath, b.relativePath);
+        return detail::claims_before(a.relativePath, b.relativePath);
     });
     report.filesScanned = static_cast<u32>(sources.size());
     core::flat_hash_set<std::string> scannedPaths = {};
@@ -1212,7 +1202,7 @@ core::result<import_report> asset_database::import(std::span<const asset_id> ids
             if (first.mountIndex != second.mountIndex) {
                 return first.mountIndex < second.mountIndex;
             }
-            return claims_before(first.relativePath, second.relativePath);
+            return detail::claims_before(first.relativePath, second.relativePath);
         });
 
         const std::shared_lock lock(mMutex);
@@ -1956,16 +1946,18 @@ core::result<asset_id> asset_database::register_source(
     // other answer of stat (access denied, a share that dropped out) is not "gone", so a hiccup never gives a
     // copy the original's identity. A record that waits as MISSING_SOURCE is gone too, whatever answers at its
     // path (after a rename that only changes letter case the old name still answers), with one exception: a
-    // source is there, and the meta beside it is there and cannot be read. Those are the markers of a merge
-    // conflict, for which a scan sets the record aside. That asset is where it was, and one bad merge must not
-    // hand what refers to it to a copy. A sub-asset's uuid, a transient one and a read-only mount's are never
-    // taken over.
+    // source is there, and the meta beside it cannot be read, or could not be read when a scan last looked and
+    // names the uuid now. Those are the markers of a merge conflict, for which a scan sets the record aside
+    // until the next scan. That asset is where it was, and one bad merge must not hand what refers to it to a
+    // copy. A sub-asset's uuid, a transient one and a read-only mount's are never taken over.
     {
         std::optional<asset_record> existing = std::nullopt;
+        bool setAside = false;   // a scan could not read the meta at the record's path
         {
             const std::shared_lock lock(mMutex);
             if (const entry *known = find_entry_locked(meta.id); known != nullptr) {
                 existing = known->record;
+                setAside = meta_unreadable_locked(known->record);
             }
         }
         if (existing.has_value()) {
@@ -1980,10 +1972,28 @@ core::result<asset_id> asset_database::register_source(
                     moved = old.has_value() ? !old.value().isRegular : old.get_error().is(core::error_code::NOT_FOUND);
                 } else if (old.has_value() && old.value().isRegular) {
                     const core::result<asset_meta> oldMeta = read_asset_meta(oldSystem, meta_path_of(oldFile));
-                    moved = oldMeta.has_value() || oldMeta.get_error().is(assets_error::NOT_FOUND);
+                    moved = oldMeta.has_value() ? !setAside || oldMeta.value().id != meta.id
+                                                : oldMeta.get_error().is(assets_error::NOT_FOUND);
                 }
             }
             if (!moved) {
+                const std::string holder =
+                  make_asset_path(mMounts[existing->mountIndex].name, existing->relativePath, existing->subPath);
+                // Only a copy may be deleted. Another file can have taken the asset's old path while the asset
+                // moved here (numbered files that a rename shifts by one), and then this file is all there is.
+                if (!source_declares(*existing)) {
+                    return core::make_error(
+                      assets_error::DUPLICATE_UUID,
+                      std::format(
+                        "'{}' is not added yet: its .meta carries uuid {}, which {} had, and the .meta there does "
+                        "not say so now. This file may be that asset, moved. Keep both files and their .meta "
+                        "files, and restart the editor",
+                        filePath,
+                        meta.id,
+                        holder
+                      )
+                    );
+                }
                 return core::make_error(
                   assets_error::DUPLICATE_UUID,
                   std::format(
@@ -1991,7 +2001,7 @@ core::result<asset_id> asset_database::register_source(
                     ".meta to make it an asset of its own",
                     filePath,
                     meta.id,
-                    make_asset_path(mMounts[existing->mountIndex].name, existing->relativePath, existing->subPath)
+                    holder
                   )
                 );
             }
@@ -2137,11 +2147,19 @@ core::result<asset_id> asset_database::rebind_source(
         }
         // Only the paths change: the uuids, the children and the side files are who and where they were, so
         // the lookup by path is corrected for this source alone. A rebuild of every table for each file made a
-        // renamed folder cost its size times the project's. Where two records have one path (a meta that cannot
-        // be read beside the records that wait for it) the table names one of them, and which other record a
-        // freed path then belongs to is found by the rebuild alone.
+        // renamed folder cost its size times the project's. Where two records have one of these paths (a meta
+        // that cannot be read beside the records that wait for it) the table names one of them, and which other
+        // record a freed path then belongs to is found by the rebuild alone.
         const usize primaryIndex = static_cast<usize>(primary - mEntries.data());
-        const bool pathsAreUnique = mSharedPaths == 0;
+        const auto path_is_shared = [this](const asset_record &record) {
+            return mSharedPaths.contains(
+              make_asset_path(mMounts[record.mountIndex].name, record.relativePath, record.subPath)
+            );
+        };
+        bool pathsAreUnique = !path_is_shared(primary->record);
+        for (const usize child : mChildren[primaryIndex]) {
+            pathsAreUnique = pathsAreUnique && !path_is_shared(mEntries[child].record);
+        }
         const auto forget_path = [this](const asset_record &record, usize index) {
             const auto known = mIndexByPath.find(
               make_asset_path(mMounts[record.mountIndex].name, record.relativePath, record.subPath)
@@ -2904,6 +2922,27 @@ asset_database::entry *asset_database::find_entry_locked(const asset_id &id) noe
     return &mEntries[found->second];
 }
 
+bool asset_database::meta_unreadable_locked(const asset_record &record) const {
+    const auto atSource = mIndexByPath.find(make_asset_path(mMounts[record.mountIndex].name, record.relativePath));
+    return atSource != mIndexByPath.end() &&
+      mEntries[atSource->second].record.status == asset_record_status::META_INVALID;
+}
+
+bool asset_database::source_declares(const asset_record &record) const {
+    core::vfs::file_system &fileSystem = file_system_of(record.mountIndex);
+    const std::string filePath = file_path_for(record.mountIndex, record.relativePath);
+    const core::result<core::vfs::file_stat> stat = fileSystem.stat(filePath);
+    const core::result<asset_meta> meta = read_asset_meta(fileSystem, meta_path_of(filePath));
+    if (!stat.has_value() || !stat.value().isRegular || !meta.has_value()) {
+        return false;
+    }
+    const std::vector<sub_asset_entry> &subAssets = meta.value().subAssets;
+    return meta.value().id == record.id ||
+      std::any_of(subAssets.begin(), subAssets.end(), [&record](const sub_asset_entry &sub) {
+          return sub.id == record.id;
+      });
+}
+
 std::optional<asset_database::sub_asset_owner> asset_database::sub_asset_owner_locked(
   const asset_id &source,
   const asset_id &subAsset
@@ -2911,17 +2950,9 @@ std::optional<asset_database::sub_asset_owner> asset_database::sub_asset_owner_l
     const entry *found = find_entry_locked(subAsset);
     if (found != nullptr) {
         const asset_record &record = found->record;
-        // A source whose meta is there but cannot be read (the markers of a merge conflict) is scanned as
-        // META_INVALID at its path, and its records wait as MISSING_SOURCE until the meta can be read again.
-        // They are not gone, so they are not free to take.
-        bool sourceGone = record.status == asset_record_status::MISSING_SOURCE;
-        if (sourceGone) {
-            const auto atSource = mIndexByPath.find(
-              make_asset_path(mMounts[record.mountIndex].name, record.relativePath)
-            );
-            sourceGone = atSource == mIndexByPath.end() ||
-              mEntries[atSource->second].record.status != asset_record_status::META_INVALID;
-        }
+        // Records that wait for a meta to be readable again are not gone, so they are not free to take.
+        const bool sourceGone =
+          record.status == asset_record_status::MISSING_SOURCE && !meta_unreadable_locked(record);
         if (record.is_sub_asset() && (record.parentId == source || sourceGone)) {
             // Its own already, or the record of a sub-asset whose source is gone: no asset has it now, and the
             // source that produces it takes the record over (a scan decides the same way).
@@ -3090,7 +3121,7 @@ void asset_database::rebuild_indexes_locked() {
     mIndexByPath.clear();
     mSideFileOwners.clear();
     mChildren.clear();
-    mSharedPaths = 0;
+    mSharedPaths.clear();
     mIndexById.reserve(mEntries.size());
     mIndexByPath.reserve(mEntries.size());
     mChildren.resize(mEntries.size());
@@ -3102,7 +3133,9 @@ void asset_database::rebuild_indexes_locked() {
           item.record.relativePath,
           item.record.subPath
         );
-        mSharedPaths += mIndexByPath.try_emplace(path, index).second ? 0u : 1u;
+        if (!mIndexByPath.try_emplace(path, index).second) {
+            mSharedPaths.insert(path);
+        }
         for (const std::string &sideFile : item.sideFiles) {
             mSideFileOwners[sideFile].push_back(item.record.id);
         }

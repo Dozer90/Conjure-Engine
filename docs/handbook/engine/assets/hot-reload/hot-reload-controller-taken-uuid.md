@@ -4,7 +4,7 @@ kind: struct
 
 [Engine](../../../engine.md) → [Assets](../../assets.md) → [hot_reload.h](../hot-reload.md)
 
-# hot_reload_controller::taken_copy
+# hot_reload_controller::taken_uuid
 <!-- doc-template:type -->
 
 |---|---|
@@ -17,7 +17,7 @@ kind: struct
 ## Syntax
 
 ```cpp
-struct taken_copy
+struct taken_uuid
 ```
 
 
@@ -31,8 +31,8 @@ struct taken_copy
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td>public</td><td><code class="signature">copy</code></td><td><code class="signature"><a href="hot-reload-controller-refused-copy.html">refused_copy</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">originalPath</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">uuid</code></td><td><code class="signature"><a href="../asset-types.html#symbol-asset-id">asset_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
 

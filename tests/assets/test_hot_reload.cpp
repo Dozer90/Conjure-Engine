@@ -2025,6 +2025,193 @@ TEST_SUITE("assets/hot_reload") {
         CHECK(pipeline.database->status_of(prop) == asset_record_status::OK);
     }
 
+    TEST_CASE("regression - an asset that arrives in one update with a leftover copy of it keeps its uuid") {
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        pipeline_fixture &pipeline = fixture.pipeline;
+        core::vfs::file_system &files = *pipeline.fileSystem;
+        // (The watcher reports "robot - Copy.ta" before "robot.ta".)
+        pipeline.write_source("props/robot.ta", "robot");
+        pipeline.scan_and_import();
+        const asset_id robot = pipeline.id_of("props/robot.ta");
+        copy_outside_editor(files, "assets/props/robot.ta", "assets/props/robot - Copy.ta");
+        std::string at = "assets://moved/robot.ta";
+        std::string copyAt = "assets://moved/robot - Copy.ta";
+
+        SUBCASE("their folder is renamed") {
+            CONJURE_REQUIRE_OK(pipeline.database->scan());
+            CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+            CONJURE_REQUIRE_OK(files.rename("assets/props", "assets/moved"));
+            fixture.tick();
+        }
+        SUBCASE("their folder is copied and the old one is deleted later") {
+            CONJURE_REQUIRE_OK(pipeline.database->scan());
+            CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+            copy_outside_editor(files, "assets/props/robot.ta", "assets/moved/robot.ta");
+            copy_outside_editor(files, "assets/props/robot - Copy.ta", "assets/moved/robot - Copy.ta");
+            fixture.tick();
+            CONJURE_REQUIRE_OK(files.remove_all("assets/props"));
+            fixture.tick();
+        }
+        SUBCASE("they are copied one after the other, the leftover copy first, and the old folder is deleted") {
+            CONJURE_REQUIRE_OK(pipeline.database->scan());
+            CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+            copy_outside_editor(files, "assets/props/robot - Copy.ta", "assets/moved/robot - Copy.ta");
+            fixture.tick();
+            copy_outside_editor(files, "assets/props/robot.ta", "assets/moved/robot.ta");
+            fixture.tick();
+            CONJURE_REQUIRE_OK(files.remove_all("assets/props"));
+            fixture.tick();
+        }
+        SUBCASE("both were away and come back") {
+            at = "assets://props/robot.ta";
+            copyAt = "assets://props/robot - Copy.ta";
+            CONJURE_REQUIRE_OK(pipeline.database->scan());
+            CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+            CONJURE_REQUIRE_OK(files.rename("assets/props", "kept"));
+            fixture.tick();
+            fixture.tick();
+            REQUIRE(pipeline.database->status_of(robot) == asset_record_status::MISSING_SOURCE);
+            CONJURE_REQUIRE_OK(files.rename("kept", "assets/props"));
+            fixture.tick();
+        }
+        SUBCASE("both were away at a start and come back") {
+            at = "assets://props/robot.ta";
+            copyAt = "assets://props/robot - Copy.ta";
+            CONJURE_REQUIRE_OK(files.rename("assets/props", "kept"));
+            CONJURE_REQUIRE_OK(pipeline.database->scan());
+            CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+            CONJURE_REQUIRE_OK(files.rename("kept", "assets/props"));
+            fixture.tick();
+        }
+        fixture.tick();
+        fixture.tick();
+        CHECK(pipeline.database->find_by_path(at) == std::optional<asset_id>(robot));
+        CHECK(pipeline.database->status_of(robot) == asset_record_status::OK);
+        CHECK(pipeline.database->find_by_path(copyAt) != std::optional<asset_id>(robot));
+    }
+
+    TEST_CASE("regression - an asset takes its uuid back from a copy that was renamed or replaced since") {
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        pipeline_fixture &pipeline = fixture.pipeline;
+        core::vfs::file_system &files = *pipeline.fileSystem;
+        pipeline.write_source("prop.ta", "prop");
+        pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const asset_id prop = pipeline.id_of("prop.ta");
+        const auto settle = [&fixture] {
+            for (u32 update = 0; update < 3; ++update) {
+                fixture.tick();
+            }
+        };
+        copy_outside_editor(files, "assets/prop.ta", "assets/kept/prop.ta");
+        copy_outside_editor(files, "assets/prop.ta", "assets/older/prop.ta");
+        settle();
+        move_outside_editor(files, "assets/prop.ta", "away/prop.ta");
+        settle();
+        REQUIRE(pipeline.database->find_by_path("assets://kept/prop.ta") == std::optional<asset_id>(prop));
+
+        SUBCASE("the copy was renamed") {
+            move_outside_editor(files, "assets/kept/prop.ta", "assets/kept/renamed.ta");
+            settle();
+            REQUIRE(pipeline.database->find_by_path("assets://kept/renamed.ta") == std::optional<asset_id>(prop));
+        }
+        SUBCASE("the copy went and a second one took the uuid") {
+            move_outside_editor(files, "assets/kept/prop.ta", "away/kept.ta");
+            settle();
+            REQUIRE(pipeline.database->find_by_path("assets://older/prop.ta") == std::optional<asset_id>(prop));
+        }
+        SUBCASE("the copy went, a second one took the uuid, and the first came back before the asset") {
+            move_outside_editor(files, "assets/kept/prop.ta", "away/kept.ta");
+            settle();
+            move_outside_editor(files, "away/kept.ta", "assets/kept/prop.ta");
+            settle();
+            REQUIRE(pipeline.database->find_by_path("assets://kept/prop.ta") == std::optional<asset_id>(prop));
+        }
+        move_outside_editor(files, "away/prop.ta", "assets/prop.ta");
+        settle();
+        CHECK(pipeline.database->find_by_path("assets://prop.ta") == std::optional<asset_id>(prop));
+        CHECK(pipeline.database->status_of(prop) == asset_record_status::OK);
+
+        // The asset is where it belongs: a copy that goes and comes back takes nothing from it.
+        const std::string copy = files.exists("assets/kept/prop.ta") ? "assets/kept/prop.ta" : "assets/older/prop.ta";
+        move_outside_editor(files, copy, "away/copy.ta");
+        settle();
+        move_outside_editor(files, "away/copy.ta", copy);
+        settle();
+        CHECK(pipeline.database->find_by_path("assets://prop.ta") == std::optional<asset_id>(prop));
+    }
+
+    TEST_CASE("regression - an asset moved to the path of a copy that a scan had left out keeps its record") {
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        pipeline_fixture &pipeline = fixture.pipeline;
+        core::vfs::file_system &files = *pipeline.fileSystem;
+        pipeline.write_source("prop.ta", "prop");
+        pipeline.scan_and_import();
+        const asset_id prop = pipeline.id_of("prop.ta");
+        copy_outside_editor(files, "assets/prop.ta", "assets/kept/prop.ta");
+        CONJURE_REQUIRE_OK(pipeline.database->scan());
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+
+        // The copy is deleted, and later the asset is moved to where it was.
+        CONJURE_REQUIRE_OK(files.remove("assets/kept/prop.ta"));
+        CONJURE_REQUIRE_OK(files.remove("assets/kept/prop.ta.meta"));
+        fixture.tick();
+        fixture.tick();
+        move_outside_editor(files, "assets/prop.ta", "assets/kept/prop.ta");
+        CHECK(fixture.tick() == 0);
+        CHECK(pipeline.database->find_by_path("assets://kept/prop.ta") == std::optional<asset_id>(prop));
+        CHECK(pipeline.database->status_of(prop) == asset_record_status::OK);
+    }
+
+    TEST_CASE("regression - an asset that takes its uuid back from a copy reads its own side files again") {
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        pipeline_fixture &pipeline = fixture.pipeline;
+        core::vfs::file_system &files = *pipeline.fileSystem;
+        CONJURE_REQUIRE_OK(files.create_directories("assets/chars"));
+        CONJURE_REQUIRE_OK(files.write_file("assets/chars/robot.bin", bytes_of("old paint")));
+        pipeline.write_source("chars/robot.ta", "side robot.bin\nrobot");
+        pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const asset_id robot = pipeline.id_of("chars/robot.ta");
+        const auto cached = [&pipeline, &robot] {
+            const core::result<cooked_blob> blob = pipeline.cache().read(robot);
+            return blob.has_value() ? text_of(blob.value().payload) : std::string("nothing");
+        };
+
+        // The folder is copied beside, then the model is painted anew. The model's own text stays as it was.
+        CONJURE_REQUIRE_OK(files.create_directories("assets/backup"));
+        CONJURE_REQUIRE_OK(files.write_file("assets/backup/robot.bin", bytes_of("old paint")));
+        copy_outside_editor(files, "assets/chars/robot.ta", "assets/backup/robot.ta");
+        fixture.tick();
+        CONJURE_REQUIRE_OK(files.write_file("assets/chars/robot.bin", bytes_of("new paint")));
+        fixture.tick();
+        REQUIRE(cached().ends_with("|new paint"));
+
+        // A branch without the folder is checked out: the copy is the asset there, with the old paint.
+        CONJURE_REQUIRE_OK(files.rename("assets/chars", "kept"));
+        for (u32 update = 0; update < 3; ++update) {
+            fixture.tick();
+        }
+        REQUIRE(pipeline.database->find_by_path("assets://backup/robot.ta") == std::optional<asset_id>(robot));
+        REQUIRE(cached().ends_with("|old paint"));
+
+        CONJURE_REQUIRE_OK(files.rename("kept", "assets/chars"));
+        for (u32 update = 0; update < 3; ++update) {
+            fixture.tick();
+        }
+        REQUIRE(pipeline.database->find_by_path("assets://chars/robot.ta") == std::optional<asset_id>(robot));
+        CHECK(cached().ends_with("|new paint"));
+
+        // And the next edit of its side file reaches it.
+        CONJURE_REQUIRE_OK(files.write_file("assets/chars/robot.bin", bytes_of("third paint")));
+        fixture.tick();
+        CHECK(cached().ends_with("|third paint"));
+    }
+
     TEST_CASE("regression - code sweep F299 a refused copy waits while the asset's meta is still at its path") {
         reload_fixture fixture = {};
         conjure::testing::log_capture logs = {};

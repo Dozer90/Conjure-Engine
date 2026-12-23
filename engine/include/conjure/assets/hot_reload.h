@@ -44,12 +44,12 @@ namespace conjure::assets {
             };
 
             /// <summary>
-            /// A refused copy that was given the uuid after the asset's own source and meta had gone. The asset
-            /// takes the uuid back when it returns to its path.
+            /// A uuid that a refused copy was given after the asset's own source and meta had gone. The asset
+            /// takes it back when it returns to its path, wherever the copy has been moved since.
             /// </summary>
-            struct taken_copy {
+            struct taken_uuid {
                 std::string originalPath = {};   // the asset path the asset had before
-                refused_copy copy = {};
+                asset_id uuid = {};
             };
 
             asset_database *mDatabase = nullptr;
@@ -61,8 +61,8 @@ namespace conjure::assets {
             std::vector<asset_id> mReturned = {};   // owners whose source came back in the running update
             std::vector<asset_id> mRacing = {};     // loads that were in flight when their source came back
             std::vector<asset_id> mRepaired = {};      // damaged cached files rebuilt once, until the slot loads
-            std::vector<refused_copy> mRefused = {};   // each once, in the order of refusal
-            std::vector<taken_copy> mTaken = {};
+            std::vector<refused_copy> mRefused = {};   // each once
+            std::vector<taken_uuid> mTaken = {};       // of one uuid in the order it was taken
             std::vector<asset_id> mMustImport = {};    // of the running update: owners of a side file that changed
             u64 mRetryAtPass = 0;                      // the watcher pass that asks mRefused again; 0 = none waits
             hot_reload_report mLastReport = {};
@@ -89,15 +89,21 @@ namespace conjure::assets {
             /// registered; an added or changed source counts for nothing when no import is owed and
             /// the file has the size and write time of its record, which is so for what the editor
             /// wrote and imported itself).
-            /// Removed sources are handled before everything else, so a source moved or renamed with
-            /// its meta outside the editor keeps its identity whatever its two names are, and it is
-            /// not imported again while its cached files are current. A file refused as a copy (its
-            /// meta carries the uuid of an asset that is still there) is asked again one watcher pass
-            /// after a file was removed, so copying first and deleting the original later is a move
-            /// too. The copy waits while the asset's meta is still at its path, and while the uuid has
-            /// no record (the editor deleted the asset, and undoing that needs the uuid). An asset that
-            /// comes back to the path it had takes its uuid back from such a copy. A changed or removed
-            /// side file imports the sources that read it, also one that was moved in the same update.
+            /// Removed sources are handled first and added ones last, so a source moved or renamed with
+            /// its meta outside the editor keeps its identity whichever of its two names sorts first,
+            /// and it is not imported again while its cached files are current. Of the added ones, a
+            /// file at a path that has a record comes first, then the others in the order a scan asks
+            /// them (the shorter path first), so an asset that arrives together with a leftover copy
+            /// keeps its uuid when its name is the shorter one, as an original's nearly always is. A
+            /// file refused as a copy (its meta carries the uuid of an asset that is still there) is
+            /// asked again one watcher pass after a file was removed, so copying first and deleting the
+            /// original later is a move too; several are asked in that same order. The copy waits while
+            /// the asset's meta is still at its path, and while the uuid has no record (the editor
+            /// deleted the asset, and undoing that needs the uuid). An asset that comes back to the path
+            /// it had takes its uuid back from such a copy and is imported once; one that comes back to
+            /// another path, or while the editor is closed, does not, since nothing tells it from a copy
+            /// then. A changed or removed side file imports the sources that read it, also one that was
+            /// moved in the same update.
             /// Then it re-imports dirty sources (plus slots FAILED with CACHE_MISS or CACHE_CORRUPT whose
             /// record is OK: a source whose import failed waits for a change, and a damaged cached
             /// file is rebuilt once until its slot loads) and reloads changed assets and flagged

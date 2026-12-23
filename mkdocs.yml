@@ -403,7 +403,7 @@ nav:
                   - handbook/engine/assets/hot-reload.md
                   - "hot_reload_controller": handbook/engine/assets/hot-reload/hot-reload-controller.md
                   - "hot_reload_controller::refused_copy": handbook/engine/assets/hot-reload/hot-reload-controller-refused-copy.md
-                  - "hot_reload_controller::taken_copy": handbook/engine/assets/hot-reload/hot-reload-controller-taken-copy.md
+                  - "hot_reload_controller::taken_uuid": handbook/engine/assets/hot-reload/hot-reload-controller-taken-uuid.md
                   - "hot_reload_report": handbook/engine/assets/hot-reload/hot-reload-report.md
               - "log_category.h": handbook/engine/assets/log-category.md
               # END GENERATED HEADER NAV

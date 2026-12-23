@@ -241,7 +241,7 @@ nobody: the source that produces it takes the record over (a restored `.meta`). 
 is at its path: no other asset takes one of its sub-asset uuids, and a copy whose meta repeats its top uuid is left out
 as `DUPLICATE_UUID`, at a scan and at `add_file()`. So what refers to the asset keeps resolving to it, and it is the
 asset it was once the meta can be read again (records that a start set aside for an unreadable meta are taken up by
-the scan of the next start, not by hot reload). Two things are not kept: a uuid the meta held for a sub-asset its source
+the scan of the next start, not by hot reload; until then a copy is still refused). Two things are not kept: a uuid the meta held for a sub-asset its source
 no longer produces (it has no record), and anything on a machine that has no record of the asset (a fresh clone with
 the conflict committed), where the copy takes the uuid and keeps it after the repair, because nothing there says which
 of the two was the original. Next in the order, at an import, `add_file()` or `write_meta()` but not at a scan: with no record,
@@ -303,15 +303,21 @@ moved source whose cached files are current. It remembers each file it refused a
 asks again one watcher pass after a file was removed (`file_watcher::pass_count()`): a rename can report its
 old name one pass before its new one, and the file that was really renamed has to be seen before an older copy
 is offered the uuid. So copying first and deleting the original later ends as a move too, and of several
-copies the first refused takes the uuid. Two things make a copy wait. While the asset's `.meta` is still at
+copies the first in the scan's claim order (the shorter path) takes the uuid. Added sources are handled last, in
+an order that keeps an asset ahead of a leftover copy that arrives with it (their folder was renamed, or a branch
+brought both back): first a file at a path that has a record, then the others in the claim order. Two things make a copy wait. While the asset's `.meta` is still at
 its path with the uuid, the asset is not gone (a tool that writes a file anew deletes it first), and the file
 that comes back finds its uuid where it left it. And while the uuid has no record, the editor itself deleted
 the asset: undoing that registers the file again and needs the uuid free, so the copy is the asset only at the
 next start. An asset that comes back to the path it had after a copy took its uuid (a branch switched and
-switched back) takes the uuid back, and the copy is a refused copy again. `add_file()` also asks a file again
+switched back) takes the uuid back, and the copy is a refused copy again. It is imported once, since its record
+lists the side files the copy read. Only the running session knows that a copy took the uuid, and only for the
+path the asset had: an asset that comes back while the editor is closed, or to another path, is the one left out. `add_file()` also asks a file again
 that a scan had left out as a copy (an export scans in the middle of a session), and that record ends when the
 file is registered. The refusal names the asset that has the uuid and what to do: delete the file, or delete
-its `.meta` to make it an asset of its own. A move repairs nothing: a source whose import had failed, or whose
+its `.meta` to make it an asset of its own. It says so only when the asset's own source and `.meta` are in place.
+When another file has taken the asset's path (numbered files that a rename shifts by one), the refused file may be
+the asset itself: the refusal says to keep both files and restart, and the next scan tells them apart. A move repairs nothing: a source whose import had failed, or whose
 meta lists a sub-asset uuid that another asset took while it was away, is imported once at its new place, which
 brings the sub-asset back or says who has it. Sub-assets that the records know and the moved `.meta` lacks (an
 import that ended after the move wrote them at the old place) are written into it. A side file that changed or
@@ -320,7 +326,8 @@ arrived in the same update with its cached files in order: a model moved before 
 on a disk that ignores case, reads them at their new place from then on. A model whose side file is deleted in
 place is therefore imported at once, and fails if it cannot do without the file. A folder of moved sources
 costs one correction of the path lookup per file and one check for dependency cycles per update
-(`hold_cycle_check()`), not a rebuild of every table for each file. A successful re-import retries those
+(`hold_cycle_check()`), not a rebuild of every table for each file (a file whose path two records share, such as
+one whose `.meta` was lost and written anew, still costs that rebuild). A successful re-import retries those
 failed loads once for the source and
 its surviving sub-assets, even when the payload hashes are unchanged. A dropped sub-asset stays
 unavailable. The importer named in the `.meta` is authoritative at import time: an importer change made

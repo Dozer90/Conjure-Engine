@@ -208,7 +208,7 @@ namespace conjure::assets {
             u64 mStaleFingerprint = 0;   // the importers and types the last full stale pass saw; main thread
             u32 mSnapshotHolds = 0;      // open hold_snapshot() calls; main thread
             bool mSnapshotDue = false;   // an edit asked for the snapshot while a hold was open; main thread
-            u32 mSharedPaths = 0;        // records whose path another record has in mIndexByPath; with mMutex
+            core::flat_hash_set<std::string> mSharedPaths = {};   // paths of two records or more; with mMutex
             u32 mCycleHolds = 0;         // open hold_cycle_check() calls; main thread
             bool mCycleCheckDue = false;   // a re-pointed source asked for the check while a hold was open
 
@@ -307,10 +307,10 @@ namespace conjure::assets {
             /// hashes changed sources, marks removed sources MISSING_SOURCE, computes the stale set,
             /// deletes leftover *.tmp blobs and saves the snapshot. A uuid that two sources declare
             /// stays with a read-only mount's source, then with the asset that had it before the
-            /// scan while its source is at its path and its meta still declares it (so a copy made
-            /// with its meta is the one excluded), then with the one asked first: by mount, then the
-            /// shorter path, then the path that sorts first (a copy nearly always has the longer
-            /// name). When the asset's source has left its path, a file that the last scan left out
+            /// scan while its source is at its path and its meta still declares it or cannot be read
+            /// (so a copy made with its meta is the one excluded), then with the one asked first: by
+            /// mount, then the shorter path, then the path that sorts first (a copy nearly always has
+            /// the longer name). When the asset's source has left its path, a file that the last scan left out
             /// as a copy is asked after one it did not know (the snapshot keeps those records). A
             /// path whose asset another file declares now, while its own meta declares another
             /// uuid, holds a new asset that inherits nothing: the asset was moved with its meta.
@@ -370,8 +370,12 @@ namespace conjure::assets {
             /// written into it. A move repairs nothing: a source whose import had failed, or whose meta lists
             /// a sub-asset uuid that another asset has now, is stale and is imported once more. DUPLICATE_UUID
             /// when the uuid's source is still there (a copy), when the uuid is a sub-asset's, or when either
-            /// mount is read-only; the message names the asset that has the uuid and what to do. A file that
-            /// a scan left out as a copy counts as not known here, and is asked again.
+            /// mount is read-only; the message names the asset that has the uuid and what to do. It says to
+            /// delete the file only when the asset's own source and .meta are in place. When another file has
+            /// taken the asset's path, this file may be the asset: the message says to keep both and restart,
+            /// since the next scan() tells them apart. A source whose .meta a scan could not read is still
+            /// there, also once the .meta is repaired. A file that a scan left out as a copy counts as not
+            /// known here, and is asked again.
             /// </summary>
             [[nodiscard]] core::result<asset_id> add_file(std::string_view assetPath);
 
@@ -561,6 +565,19 @@ namespace conjure::assets {
             [[nodiscard]] std::optional<u32> mount_index(std::string_view mountName) const noexcept;
             [[nodiscard]] const entry *find_entry_locked(const asset_id &id) const noexcept;
             [[nodiscard]] entry *find_entry_locked(const asset_id &id) noexcept;
+
+            /// <summary>
+            /// Whether a source is at the record's path whose .meta the last scan could not read (a META_INVALID
+            /// record is there). The asset's own records wait as MISSING_SOURCE until a scan reads the .meta
+            /// again, also once it is repaired: they are not gone. With mMutex held.
+            /// </summary>
+            [[nodiscard]] bool meta_unreadable_locked(const asset_record &record) const;
+
+            /// <summary>
+            /// Whether the record's asset still has its own files: a source at the record's path, and a .meta
+            /// beside it that names the record's uuid. Reads both, and takes no lock.
+            /// </summary>
+            [[nodiscard]] bool source_declares(const asset_record &record) const;
 
             /// <summary>
             /// Who else has the uuid 'subAsset' that the meta of 'source' gives to a sub-asset, or nullopt when
