@@ -8,6 +8,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
@@ -386,8 +387,10 @@ namespace {
         if (leftKind == core::vfs::native_entry_kind::LINK) {
             std::error_code leftError = {};
             std::error_code rightError = {};
-            const std::filesystem::path leftTarget = std::filesystem::read_symlink(files.root() / left, leftError);
-            const std::filesystem::path rightTarget = std::filesystem::read_symlink(files.root() / right, rightError);
+            const std::filesystem::path leftTarget =
+              std::filesystem::read_symlink(core::native_path(files.root() / left), leftError);
+            const std::filesystem::path rightTarget =
+              std::filesystem::read_symlink(core::native_path(files.root() / right), rightError);
             return !leftError && !rightError && leftTarget == rightTarget;
         }
         if (leftKind != core::vfs::native_entry_kind::REGULAR_FILE) {
@@ -810,7 +813,11 @@ core::result<export_move> export_folder::plan_move(std::span<const std::filesyst
         const auto found = earlierNames.find(core::str::to_lower(to_utf8(relative)));
         std::error_code ignored = {};
         const bool same = found != earlierNames.end() && found->second != relative
-          && std::filesystem::equivalent(mFolder / found->second, mFolder / relative, ignored);
+          && std::filesystem::equivalent(
+            core::native_path(mFolder / found->second),
+            core::native_path(mFolder / relative),
+            ignored
+          );
         return same ? found->second : relative;
     };
     const auto isReplaced = [&earlier](const std::filesystem::path &relative) {
@@ -849,7 +856,8 @@ core::result<export_move> export_folder::plan_move(std::span<const std::filesyst
             }
             std::error_code ignored = {};
             const bool targetIsFolder = present == core::vfs::native_entry_kind::DIRECTORY
-              || (present == core::vfs::native_entry_kind::LINK && std::filesystem::is_directory(target, ignored));
+              || (present == core::vfs::native_entry_kind::LINK
+                && std::filesystem::is_directory(core::native_path(target), ignored));
             if (isFolder != targetIsFolder) {
                 return core::error(
                   core::error_code::ALREADY_EXISTS,
@@ -1008,9 +1016,9 @@ std::optional<std::filesystem::path> conjure::engine::find_file_in_use(
 
 u64 conjure::engine::size_on_disk(const std::filesystem::path &path) {
     std::error_code ignored = {};
-    const std::filesystem::file_type type = std::filesystem::symlink_status(path, ignored).type();
+    const std::filesystem::file_type type = std::filesystem::symlink_status(core::native_path(path), ignored).type();
     if (type == std::filesystem::file_type::regular) {
-        const std::uintmax_t size = std::filesystem::file_size(path, ignored);
+        const std::uintmax_t size = std::filesystem::file_size(core::native_path(path), ignored);
         return ignored ? u64{0} : static_cast<u64>(size);
     }
     u64 total = 0;

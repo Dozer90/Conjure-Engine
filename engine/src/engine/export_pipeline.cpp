@@ -26,6 +26,7 @@
 #include "conjure/core/json/value.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/process.h"
 #include "conjure/core/runtime_loading.h"
@@ -227,10 +228,15 @@ namespace {
       const std::filesystem::path &outputDirectory
     ) {
         std::error_code error = {};
-        std::filesystem::create_directories(destination.parent_path(), error);
+        std::filesystem::create_directories(core::native_path(destination.parent_path()), error);
         // copy_file, not copy: a source that is a folder, or a folder where the file belongs, is an error here
         // instead of a copy that does nothing or lands one level too deep.
-        std::filesystem::copy_file(source, destination, std::filesystem::copy_options::overwrite_existing, error);
+        std::filesystem::copy_file(
+          core::native_path(source),
+          core::native_path(destination),
+          std::filesystem::copy_options::overwrite_existing,
+          error
+        );
         if (error) {
             return export_error(
               step,
@@ -328,7 +334,7 @@ namespace {
         std::vector<std::filesystem::path> names = {};
         std::vector<std::filesystem::path> debugNames = {};
         // The explicit iterator: the range-for increments with the throwing operator++ (CONVENTIONS 3).
-        std::filesystem::directory_iterator walker(source, error);
+        std::filesystem::directory_iterator walker(core::native_walk_root(source), error);
         const std::filesystem::directory_iterator end = {};
         while (!error && walker != end) {
             std::error_code status = {};
@@ -394,7 +400,7 @@ namespace {
       const std::filesystem::path &outputDirectory
     ) {
         std::error_code error = {};
-        std::filesystem::create_directories(destination, error);
+        std::filesystem::create_directories(core::native_path(destination), error);
         if (error) {
             return export_error(
               step,
@@ -402,7 +408,12 @@ namespace {
             );
         }
         // The explicit iterator: the range-for increments with the throwing operator++ (CONVENTIONS 3).
-        std::filesystem::recursive_directory_iterator walker(source, std::filesystem::directory_options::none, error);
+        const std::filesystem::path walkRoot = core::native_walk_root(source);
+        std::filesystem::recursive_directory_iterator walker(
+          walkRoot,
+          std::filesystem::directory_options::none,
+          error
+        );
         const std::filesystem::recursive_directory_iterator end = {};
         while (!error && walker != end) {
             std::error_code status = {};
@@ -410,8 +421,9 @@ namespace {
             const std::filesystem::path extension = path.extension();
             const bool shipped = path.filename() == SHADER_INDEX_NAME || extension == ".dxil" || extension == ".spv";
             if (shipped && walker->is_regular_file(status)) {
-                const std::filesystem::path target = destination / path.lexically_relative(source);
-                std::filesystem::create_directories(target.parent_path(), error);
+                const std::filesystem::path relative = path.lexically_relative(walkRoot);
+                const std::filesystem::path target = destination / relative;
+                std::filesystem::create_directories(core::native_path(target.parent_path()), error);
                 if (error) {
                     return export_error(
                       step,
@@ -422,11 +434,20 @@ namespace {
                       )
                     );
                 }
-                std::filesystem::copy_file(path, target, std::filesystem::copy_options::overwrite_existing, error);
+                std::filesystem::copy_file(
+                  path,
+                  core::native_path(target),
+                  std::filesystem::copy_options::overwrite_existing,
+                  error
+                );
                 if (error) {
                     return export_error(
                       step,
-                      std::format("copying '{}': {}", path.generic_string(), core::system_error_message(error))
+                      std::format(
+                        "copying '{}': {}",
+                        (source / relative).generic_string(),
+                        core::system_error_message(error)
+                      )
                     );
                 }
             }
@@ -450,8 +471,8 @@ namespace {
         std::error_code ignored = {};
         std::filesystem::path candidate = directory;
         while (true) {
-            const bool same = std::filesystem::exists(candidate, ignored)
-              && std::filesystem::equivalent(candidate, folder, ignored);
+            const bool same = std::filesystem::exists(core::native_path(candidate), ignored)
+              && std::filesystem::equivalent(core::native_path(candidate), core::native_path(folder), ignored);
             if (same) {
                 return true;
             }
@@ -470,7 +491,7 @@ namespace {
         std::vector<std::filesystem::path> missing = {};
         std::error_code ignored = {};
         std::filesystem::path candidate = directory;
-        while (!candidate.empty() && !std::filesystem::exists(candidate, ignored)) {
+        while (!candidate.empty() && !std::filesystem::exists(core::native_path(candidate), ignored)) {
             missing.push_back(candidate);
             if (!candidate.has_relative_path()) {
                 break;
@@ -488,7 +509,7 @@ namespace {
     void remove_created_folders(std::span<const std::filesystem::path> created) {
         for (const std::filesystem::path &folder : created) {
             std::error_code ignored = {};
-            std::filesystem::remove(folder, ignored);
+            std::filesystem::remove(core::native_path(folder), ignored);
         }
     }
 
@@ -525,7 +546,7 @@ namespace {
             return kind.get_error();
         }
         std::error_code ignored = {};
-        if (!std::filesystem::is_regular_file(file, ignored) && !ignored) {
+        if (!std::filesystem::is_regular_file(core::native_path(file), ignored) && !ignored) {
             return folder_use::OTHER;
         }
         const core::result<core::json::document> parsed = core::json::document::parse_file(file);
@@ -622,7 +643,7 @@ namespace {
     ) {
         std::vector<std::filesystem::path> owned = {};
         std::error_code error = {};
-        if (!std::filesystem::is_directory(output, error)) {
+        if (!std::filesystem::is_directory(core::native_path(output), error)) {
             return owned;
         }
         CONJURE_TRY_ASSIGN(
@@ -877,6 +898,24 @@ namespace {
     }
 
     /// <summary>
+    /// The warning about an exported game in 'folder' that Windows cannot start from there: it starts no program whose
+    /// path, or the path of a library beside it, is past its classic limit. Empty for a shorter folder and on Linux and
+    /// macOS, which have no such limit. The files are complete, so the folder can be moved or zipped.
+    /// </summary>
+    [[nodiscard]] std::string deep_game_warning(const std::filesystem::path &folder) {
+        const std::filesystem::path program = folder / export_pipeline::runtime_executable_name();
+        if (core::native_path(program) == program) {
+            return {};
+        }
+        return std::format(
+          "The game was exported, but Windows can't start it in this folder: the path of '{}' has {} characters. Move "
+          "or zip the folder and start the game from a shorter path.",
+          display_utf8(program),
+          program.native().size()
+        );
+    }
+
+    /// <summary>
     /// BAD_ARGUMENTS for the project directory itself (step 6 would replace the source project.json with a
     /// cooked one) and for a folder inside the assets root or a module's content folder (the next scan would import the
     /// exported files).
@@ -887,8 +926,12 @@ namespace {
       const modules::module_manager *manager
     ) {
         std::error_code ignored = {};
-        const bool isRoot = std::filesystem::exists(output, ignored)
-          && std::filesystem::equivalent(output, loaded.root_directory(), ignored);
+        const bool isRoot = std::filesystem::exists(core::native_path(output), ignored)
+          && std::filesystem::equivalent(
+            core::native_path(output),
+            core::native_path(loaded.root_directory()),
+            ignored
+          );
         if (isRoot) {
             return core::make_error(
               engine_error::BAD_ARGUMENTS,
@@ -1042,7 +1085,7 @@ namespace {
         }
         const std::filesystem::path manifestPath = directory / export_pipeline::MANAGED_SDK_MANIFEST_NAME;
         std::error_code probe = {};
-        if (!std::filesystem::is_regular_file(manifestPath, probe)) {
+        if (!std::filesystem::is_regular_file(core::native_path(manifestPath), probe)) {
             return export_error(
               step,
               std::format(
@@ -1102,7 +1145,7 @@ namespace {
             );
         }
         for (const std::string_view name : MANAGED_SDK_FILES) {
-            if (!std::filesystem::is_regular_file(directory / name, probe)) {
+            if (!std::filesystem::is_regular_file(core::native_path(directory / name), probe)) {
                 return export_error(
                   step,
                   std::format("the prebuilt SDK in '{}' has no {}", display_utf8(directory), name)
@@ -1203,7 +1246,7 @@ namespace {
             const std::filesystem::path hostfxr =
               std::filesystem::path(MANAGED_DIRECTORY) / core::dynamic_library::decorate_name("hostfxr");
             std::error_code ignored = {};
-            if (std::filesystem::is_regular_file(output / hostfxr, ignored)) {
+            if (std::filesystem::is_regular_file(core::native_path(output / hostfxr), ignored)) {
                 const core::result<std::string> identity = core::runtime_loading::file_identity(output / hostfxr);
                 if (!identity.has_value()) {
                     return export_error(export_pipeline::STEP_NAMES[5], identity.get_error());
@@ -1242,7 +1285,7 @@ namespace {
     ) {
         const std::string_view step = export_pipeline::STEP_NAMES[2];
         std::error_code error = {};
-        std::filesystem::create_directories(destination, error);
+        std::filesystem::create_directories(core::native_path(destination), error);
         if (error) {
             return export_error(
               step,
@@ -1255,7 +1298,7 @@ namespace {
             return export_error(step, documentationFiles.get_error());
         }
         // The explicit iterator: the range-for increments with the throwing operator++ (CONVENTIONS 3).
-        std::filesystem::directory_iterator walker(source, error);
+        std::filesystem::directory_iterator walker(core::native_walk_root(source), error);
         const std::filesystem::directory_iterator end = {};
         while (!error && walker != end) {
             std::error_code status = {};
@@ -1270,14 +1313,14 @@ namespace {
             if (shipped && walker->is_regular_file(status)) {
                 std::filesystem::copy_file(
                   walker->path(),
-                  destination / name,
+                  core::native_path(destination / name),
                   std::filesystem::copy_options::overwrite_existing,
                   error
                 );
                 if (error) {
                     return export_error(
                       step,
-                      std::format("copying '{}': {}", display_utf8(walker->path()), core::system_error_message(error))
+                      std::format("copying '{}': {}", display_utf8(source / name), core::system_error_message(error))
                     );
                 }
             }
@@ -1534,7 +1577,7 @@ namespace {
             const std::string fragment = component_notices_file(row->component);
             std::error_code probe = {};
             for (const std::string &file : {library, fragment}) {
-                if (!std::filesystem::is_regular_file(source / file, probe)) {
+                if (!std::filesystem::is_regular_file(core::native_path(source / file), probe)) {
                     return export_error(
                       step,
                       std::format(
@@ -1557,7 +1600,7 @@ namespace {
             append_notices_fragment(notices, fragmentText.value());
             shipped.push_back({row->component, std::filesystem::path(library), {}});
 
-            const u64 bytes = std::filesystem::file_size(output / library, probe);
+            const u64 bytes = std::filesystem::file_size(core::native_path(output / library), probe);
             std::string note = std::format(
               "{} ({} bytes) ships because '{}' needs the runtime component '{}'",
               library,
@@ -1634,7 +1677,7 @@ namespace {
                 ));
             }
             std::error_code ignored = {};
-            if (!std::filesystem::is_directory(content_folder(registry, id), ignored)) {
+            if (!std::filesystem::is_directory(core::native_path(content_folder(registry, id)), ignored)) {
                 warnings.push_back(std::format(
                   "module '{}' lists the content folder '{}', which does not exist",
                   manifest.name,
@@ -1767,7 +1810,7 @@ namespace {
         }
         const std::filesystem::path index = settings.distributionDirectory / SHADERS_DIRECTORY / SHADER_INDEX_NAME;
         std::error_code ignored = {};
-        if (std::filesystem::is_regular_file(index, ignored)) {
+        if (std::filesystem::is_regular_file(core::native_path(index), ignored)) {
             return core::result<void>::success();
         }
         return export_error(
@@ -1786,7 +1829,7 @@ namespace {
     /// </summary>
     [[nodiscard]] std::optional<u64> free_space_at(const std::filesystem::path &folder) {
         std::error_code error = {};
-        const std::filesystem::space_info space = std::filesystem::space(folder, error);
+        const std::filesystem::space_info space = std::filesystem::space(core::native_path(folder), error);
         if (error || space.capacity == 0) {
             return std::nullopt;
         }
@@ -1896,7 +1939,7 @@ namespace {
     /// </summary>
     [[nodiscard]] bool is_same_folder(const std::filesystem::path &left, const std::filesystem::path &right) {
         std::error_code missing = {};
-        return std::filesystem::equivalent(left, right, missing) && !missing;
+        return std::filesystem::equivalent(core::native_path(left), core::native_path(right), missing) && !missing;
     }
 
     /// <summary>
@@ -1977,7 +2020,8 @@ namespace {
           && is_same_folder(folder.parent_path(), context.app->engine_directory() / "plugins")
           && !rejection.reason.is(modules::module_error::DUPLICATE_NAME);
         std::error_code ignored = {};
-        if ((!isProjects && !isEnginePlugin) || !std::filesystem::is_regular_file(rejection.manifest, ignored)) {
+        const bool isThere = std::filesystem::is_regular_file(core::native_path(rejection.manifest), ignored);
+        if ((!isProjects && !isEnginePlugin) || !isThere) {
             return {};
         }
         const core::result<modules::module_manifest> manifest = modules::load_module_manifest(rejection.manifest);
@@ -2392,7 +2436,7 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
         }
     }
     const std::vector<std::filesystem::path> createdFolders = missing_folders(output);
-    std::filesystem::create_directories(output, fsError);
+    std::filesystem::create_directories(core::native_path(output), fsError);
     if (fsError) {
         return export_error(
           "prepare",
@@ -2600,7 +2644,7 @@ core::result<void> export_run::state::build_module() {
         std::error_code fsError = {};
         const std::filesystem::path manifestPath = loaded.root_directory() / modules::MODULE_MANIFEST_FILE_NAME;
         bool hasBinary = false;
-        if (std::filesystem::is_regular_file(manifestPath, fsError)) {
+        if (std::filesystem::is_regular_file(core::native_path(manifestPath), fsError)) {
             core::result<modules::module_manifest> manifest = modules::load_module_manifest(manifestPath);
             hasBinary = manifest.has_value() && !manifest.value().binary.empty();
         }
@@ -2955,7 +2999,7 @@ core::result<void> export_run::state::copy_runtime() {
             CONJURE_TRY(copy_into(step, source / runtimeName, output / runtimeName, copied, output));
             CONJURE_TRY(copy_into(step, source / sharedName, output / sharedName, copied, output));
             const std::string nethostName(NETHOST_FILE_NAME);
-            if (std::filesystem::is_regular_file(source / nethostName, fsError)) {
+            if (std::filesystem::is_regular_file(core::native_path(source / nethostName), fsError)) {
                 CONJURE_TRY(copy_into(step, source / nethostName, output / nethostName, copied, output));
             }
             CONJURE_TRY_ASSIGN(
@@ -2980,7 +3024,7 @@ core::result<void> export_run::state::copy_runtime() {
             // The licence notices of the engine and of what is linked into it travel with the binaries (06 D15); a
             // runtime component the game needs ships with its own (19 12.1.15).
             const std::string noticesName(export_pipeline::NOTICES_FILE_NAME);
-            const bool baseNotices = std::filesystem::is_regular_file(source / noticesName, fsError);
+            const bool baseNotices = std::filesystem::is_regular_file(core::native_path(source / noticesName), fsError);
             std::string notices = {};
             if (baseNotices && !neededComponents.empty()) {
                 const core::result<std::string> base = read_distribution_file(source, noticesName);
@@ -3071,7 +3115,8 @@ core::result<void> export_run::state::write_project() {
         const std::filesystem::path &named = loaded.description().scripting.gameAssembly;
         const std::filesystem::path assembly = shipped_game_assembly(named, settings.scriptsProject);
         std::error_code probe = {};
-        const bool published = !assembly.empty() && std::filesystem::is_regular_file(output / assembly, probe);
+        const bool published =
+          !assembly.empty() && std::filesystem::is_regular_file(core::native_path(output / assembly), probe);
         if (!named.empty()) {
             // The project's own path lies outside the export, so the managed/ one is never worse.
             shipped.description().scripting.gameAssembly = assembly;
@@ -3169,6 +3214,12 @@ core::result<void> export_run::state::move_into_place(export_wait wait) {
         return export_error(step, std::format("moving the export into place: {}", moved.get_error().message()));
     }
     work.reset();
+    if (settings.copyRuntime && !settings.distributionDirectory.empty()) {
+        std::string deep = deep_game_warning(folder);
+        if (!deep.empty()) {
+            warnings.push_back(std::move(deep));
+        }
+    }
     for (std::string &warning : warnings) {
         CONJURE_LOG_WARN(LOG_ENGINE, "export: {}", warning);
         report.warnings.push_back(std::move(warning));

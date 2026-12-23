@@ -7,6 +7,7 @@
 #include "conjure/core/assert.h"
 #include "conjure/core/error.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/types.h"
 
 #include <format>
@@ -237,7 +238,7 @@ namespace {
         std::vector<listed_file> files = {};
         std::error_code error = {};
         // The explicit iterator: the range-for increments with the throwing operator++ (CONVENTIONS 3).
-        std::filesystem::directory_iterator walker(folder, error);
+        std::filesystem::directory_iterator walker(core::native_walk_root(folder), error);
         const std::filesystem::directory_iterator end = {};
         while (!error && walker != end) {
             std::error_code status = {};
@@ -270,7 +271,7 @@ managed_export_staging::~managed_export_staging() {
         return;
     }
     std::error_code error = {};
-    std::filesystem::remove_all(mDirectory, error);
+    std::filesystem::remove_all(core::native_walk_root(mDirectory), error);
     if (error) {
         CONJURE_LOG_WARN(
           LOG_ENGINE,
@@ -304,7 +305,7 @@ std::string_view conjure::engine::managed_export_source_roots_targets() noexcept
 
 core::result<managed_export_staging> managed_export_staging::create(const std::filesystem::path &directory) {
     std::error_code error = {};
-    const bool created = std::filesystem::create_directory(directory, error);
+    const bool created = std::filesystem::create_directory(core::native_path(directory), error);
     if (error) {
         return core::error(
           core::error_code::IO_FAILURE,
@@ -321,7 +322,7 @@ core::result<managed_export_staging> managed_export_staging::create(const std::f
     // Owned from here on: a failed write below removes the directory again.
     managed_export_staging staging(directory);
     const std::filesystem::path file = staging.source_roots_targets();
-    std::ofstream stream(file, std::ios::binary | std::ios::trunc);
+    std::ofstream stream(core::native_path(file), std::ios::binary | std::ios::trunc);
     stream.write(SOURCE_ROOTS_TARGETS.data(), static_cast<std::streamsize>(SOURCE_ROOTS_TARGETS.size()));
     stream.close();
     if (!stream) {
@@ -481,7 +482,7 @@ core::result<void> conjure::engine::remove_managed_documentation_files(const std
     for (const std::filesystem::path &name : listed.value()) {
         const std::filesystem::path path = folder / name;
         std::error_code error = {};
-        std::filesystem::remove(path, error);
+        std::filesystem::remove(core::native_path(path), error);
         if (error) {
             return core::error(
               core::error_code::IO_FAILURE,
