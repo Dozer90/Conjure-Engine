@@ -299,17 +299,18 @@ renders on the null device).
 
 `export_pipeline::run` performs six export steps through the context's project, database, module manager
 and jobs: the native game module in Distribution through CMake, `asset_cooker::cook` into `cooked/content.cpak` +
-`manifest.json` (after removing what an earlier export left in the folder: [Exporting into the same folder
-again](engine/guides/export-and-diagnostics.md#exporting-into-the-same-folder-again)), `dotnet publish` / `dotnet build`
+`manifest.json`, `dotnet publish` / `dotnet build`
 into `managed/` (then every XML documentation file there, an `.xml` beside a `.dll` of its stem, is removed: only IDEs
 read them, and a file that cannot be removed fails the step), `module_manager::export_layout`, the copy of the
 Distribution `conjure_runtime`, `conjure_shared` and `shaders/` (with the licence notices, and from an MSVC build also
 `nethost.dll` and the Visual C++ runtime DLLs, both below), and `project.json` with `cooked: true`.
 `export_report::steps` lists the steps that did work and `skippedSteps` those that had nothing to do. `EXPORT_FAILED`
-names the step; the steps before it keep their output, and step 5 copies file by file (`std::filesystem::copy_file`, so
-a folder where a file belongs is an error), keeping the files copied before the one that failed. The output may not be
-the project directory itself (step 6 would replace the source `project.json`) nor lie inside the assets root (the next
-scan would import it): both are `BAD_ARGUMENTS`. The editor's `--export` and `project.export` call it;
+names the step, and the output is as it was before the export: the steps write into a folder of their own, and what
+they wrote moves into the output at the very end ([Exporting into the same folder
+again](engine/guides/export-and-diagnostics.md#exporting-into-the-same-folder-again)). Step 5 copies file by file
+(`std::filesystem::copy_file`, so a folder where a file belongs is an error). The output may not be the project directory
+itself or another project's (step 6 would replace the source `project.json`) nor lie inside the assets root (the next
+scan would import it): each is `BAD_ARGUMENTS`. The editor's `--export` and `project.export` call it;
 `tests/runtime/test_runtime_boot.cpp` and `tests/downloaded/test_export_roundtrip.cpp` prove the round trip. The second
 (label `downloaded`, tagged `[slow]`) exports the staged `samples/feature_test`, checks that both roots (the startup
 scene and `sub_scene`) were cooked and boots the exported runtime headless for 60 frames; the CI Development export

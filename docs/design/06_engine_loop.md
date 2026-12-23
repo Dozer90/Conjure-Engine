@@ -1007,7 +1007,8 @@ the export with `EXPORT_FAILED`, and `<dir>` is as it was before.
 files recoverable). The steps below write into `<dir>/.conjure_export/new`, on the same drive for certain, and step 6
 ends by renaming what is there into `<dir>`. `.conjure_export` (`engine/src/engine/export_folder.h`) also holds
 `previous/`, where the move puts the files it replaces, `state.json`, which marks the folder as an export's and lists
-the renames before the first is made, and `lock`, which keeps a second export out. A rename that fails undoes the ones
+the renames before the first is made, and `lock`, which keeps a second export out. The files are renamed one by one, on
+Windows the earlier ones too, so a folder that a window shows stops nothing. A rename that fails undoes the ones
 before it. When the process dies during the move, `repair_interrupted_export(<dir>)`, which every export into `<dir>`
 begins with, undoes them from the list, and until then `project::load` refuses `<dir>` (`PROJECT_INVALID`), so neither
 the runtime nor the editor starts from parts of two games. A `.conjure_export` without the export's marks is refused
@@ -1015,18 +1016,20 @@ and kept. What cannot be deleted once the new export is in place is a warning, a
 
 **What an export replaces** (amended 2026-12-23, code sweep F461). A `<dir>` whose `project.json` says
 `"cooked": true` (step 6 writes it) holds an earlier export. Without `export_settings::replaceEarlierExport` it is
-refused with `ALREADY_EXISTS`, so that whoever calls asks the person first. With it, what an export writes there goes
+refused with `ALREADY_EXISTS`, so that whoever calls asks the person first; step 2 and the move look again, for a game
+that appeared meanwhile. A `project.json` that is any other JSON object is a project's and is refused with
+`BAD_ARGUMENTS`, like the open project's own folder. With the setting, what an export writes there goes
 whole: `cooked/`, `managed/`, `modules/`, `shaders/`, `CONTENT_NOTICES.txt`, `project.json` and the files of step 5, a
 link removed as a link while what it points at stays. Every other entry stays. A `<dir>` without such a
 `project.json`, or one that is or holds a folder the export reads from (the distribution directory, the prebuilt SDK,
-the project, the running program's folder), loses only the files the new export has too, and the report warns when it
-holds any of those names; it also warns when the earlier runtime went and step 5 copied none.
+the project, the running program's folder), loses only the files the new export has too. The report warns when it holds
+any of those names, and names the files replaced in a folder that was no earlier export; it also warns when the earlier runtime went and step 5 copied none.
 
 **A game that still runs, and a full drive.** Windows refuses to replace a file that is open or running
-(`core::vfs::is_file_in_use`). `begin()` looks at every file the export would replace and refuses, naming the one in
-use, before any work. The move looks again: with `POLL` it moves nothing while a file is in use,
+(`core::vfs::is_file_in_use`). `begin()` looks at every file of an earlier export and refuses, naming the one in use,
+before any work. The move looks again, at every file it replaces: with `POLL` it moves nothing while a file is in use,
 `export_run::waiting_for()` says what to close, and the next `advance()` asks again, so a finished export is not lost;
-with `BLOCK` it is `EXPORT_FAILED`. Linux and macOS replace such a file, and the running game keeps the old one.
+with `BLOCK` it asks for about two seconds, longer than a virus scanner holds a file, and is `EXPORT_FAILED` then. Linux and macOS replace such a file, and the running game keeps the old one.
 `begin()` also refuses a drive with less room than the files steps 3 to 5 copy need, and step 2 asks again once the
 pack is written: its size is not known before. An earlier export larger than the free space is a warning only.
 

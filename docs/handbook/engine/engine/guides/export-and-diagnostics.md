@@ -141,14 +141,12 @@ core::result<engine::export_report> report = exportRun->take_result();  // the r
 - **Cancelling.** `cancel()`, or destroying an unfinished run, ends it with `CANCELLED` naming the step that was next or
   under way. A running tool is killed, and the call returns once the tool and whatever holds its output are gone; the
   other processes it started are told to end and are not waited for, so the staging directory of `publish_managed` can
-  still be in use: it then stays, with a warning. What the finished steps wrote stays, as after a failed export, and
-  what `cook_assets` removed of an earlier export does not come back. The next export into the folder removes what
-  stayed only when the folder already held a finished export; otherwise its report warns that those files ship with it.
+  still be in use: it then stays, with a warning. The output directory is as it was before the export, as after one that
+  failed: nothing the finished steps wrote stays, and an earlier export there is whole.
 
 - **Modules.** The modules that ship are the ones loaded when `begin()` is called. A host that advances over several
-  frames can unload or load a module in between, which `run()` never allows. `cook_assets` asks before it clears an
-  earlier export, so that game is still whole if the export stops, and `export_modules` asks before it copies the
-  modules: when the modules that ship are no longer the same, the step fails with `EXPORT_FAILED` and names them ("the
+  frames can unload or load a module in between, which `run()` never allows. `cook_assets` asks before it cooks, and
+  `export_modules` before it copies the modules: when the modules that ship are no longer the same, the step fails with `EXPORT_FAILED` and names them ("the
   project's modules changed while the export ran (no longer loaded: extras); load them again before you export, or the
   game ships without them"). A second export ships what is loaded then, so load the module first; when modules were only
   added, the message ends in "export again". A module unloaded and loaded again in between changes nothing.
@@ -156,8 +154,9 @@ core::result<engine::export_report> report = exportRun->take_result();  // the r
 - **What the run holds.** Copies of the project and the engine configuration taken at `begin()`, so a change to either
   after that does not reach the export, and pointers to the engine's asset database, job system and module manager: use
   it on the main thread, only where `run()` may be called, and destroy it before the engine shuts those down. Only one
-  run may be active for an output directory, and the caller sees to it: nothing refuses a second one, and two runs that
-  write the same folder mix their files.
+  run may be active for an output directory, in this process or another. A second one is refused with `EXPORT_FAILED`:
+  by `begin()`, or by its `cook_assets` when both had begun. When the first has finished by then, the second finds its
+  game and answers `ALREADY_EXISTS`, unless it may replace one.
 
 ### Exporting into the same folder again
 
@@ -166,14 +165,17 @@ by renaming. Until then an earlier export in `<out>` is whole and can be played,
 cancelled leaves `<out>` as it was.
 
 An export replaces an earlier one only when `export_settings::replaceEarlierExport` is set. Without it a folder that
-holds an exported game is refused with `ALREADY_EXISTS` before any work, so a host asks the person first:
+holds an exported game is refused with `ALREADY_EXISTS` before any work, so a host asks the person first. The export
+looks again when `cook_assets` begins and before the move, so a game that appeared in the folder meanwhile is not
+replaced unasked either:
 
 ```cpp
 settings.replaceEarlierExport = true;       // the person said yes
 ```
 
 - **Which folder.** `<out>` holds an earlier export only when its `project.json` is a JSON object whose `"cooked"` is
-  `true`: `write_project` writes it, and a development project never has it.
+  `true`: `write_project` writes it, and a development project never has it. A folder whose `project.json` is any other
+  JSON object holds a project, whose file the export would replace: it is refused with `BAD_ARGUMENTS`.
 - **What goes.** What an export writes directly in `<out>`: the folders `cooked/`, `managed/`, `modules/` and
   `shaders/`, with everything in them, `project.json`, `CONTENT_NOTICES.txt`, and the files `copy_runtime` copies (the
   runtime executable, `conjure_shared`, `nethost.dll`, `THIRD_PARTY_NOTICES.txt`, the redistributable Visual C++ runtime
@@ -186,8 +188,8 @@ settings.replaceEarlierExport = true;       // the person said yes
 Two guards keep `<out>` whole. With both, only files that the new export has as well are replaced, and a warning in
 `export_report::warnings` names the entries that stay; both stay silent when `<out>` holds none of the names above:
 
-1. **The folder is not an earlier export**: it has no `project.json`, a development project's, or one that is not
-   JSON. What the new export does not write again ships with it.
+1. **The folder is not an earlier export**: it has no `project.json`, or one that is no JSON object. What the new export
+   does not write again ships with it. A second warning names the files there that the export replaced.
 2. **The export reads from the folder**: `<out>` is, or holds, the distribution directory, the prebuilt SDK, the
    project or the running program's own folder (the editor's, for an export into it). Replacing the folders would
    remove the runtime, the SDK or the project the export copies. The warning names that folder.
@@ -198,15 +200,21 @@ in `<out>` does not start until an export copies the runtime again.
 
 > [!WARNING]
 > On Windows a game that runs from `<out>` holds its files. `begin()` and `run()` then refuse with `EXPORT_FAILED`
-> naming the file, before any work. A game started while the export runs is found before the move: `run()` fails and
-> the earlier game stays, and an `export_run` advanced with `export_wait::POLL` waits. `waiting_for()` is then a
-> sentence to show, which names the file and the folder, and the export finishes with the first `advance()` after the
-> game was closed. Linux and macOS replace the files of a running game, which keeps the old ones until it ends.
+> naming the file, before any work. A game started while the export runs is found before the move: `run()` looks again
+> for about two seconds, since a virus scanner holds a file for a moment, and then fails, and the earlier game stays. An
+> `export_run` advanced with `export_wait::POLL` waits. `waiting_for()` is then a sentence to show, which names the file,
+> and the export finishes with the first `advance()` after the program that uses it was closed. A folder that an
+> Explorer window or a terminal shows does not stop the move; it can stay behind, empty. Linux and macOS replace the files of a running game, which keeps the old ones until it ends.
 
 **Killed exports.** When the process dies during the move, `<out>` holds parts of two exports. `project::load` refuses
 it with `PROJECT_INVALID`, and `repair_interrupted_export(<out>)` puts the earlier files back; every export into `<out>`
 begins with it. It also removes what an export left that died before the move. A folder `.conjure_export` that no
-export made is refused with `ALREADY_EXISTS` and kept.
+export made is refused with `ALREADY_EXISTS` and kept. You can delete `.conjure_export/new` to free the drive; keep
+`.conjure_export/previous` and `state.json`, which hold the earlier game until the repair. When something keeps the
+earlier files from going back, the error names it and that folder, and the next repair goes on from there.
+
+A link named like a folder the export writes (`cooked/`, `managed/`, `modules/` or `shaders/`) is refused with
+`EXPORT_FAILED` before any work: it can lead to another drive, where the move could not rename.
 
 **Free space.** An export is refused before the first step, with how much is missing, when the drive of `<out>` has
 less room than the files `publish_managed`, `export_modules` and `copy_runtime` copy need, and after `cook_assets` when

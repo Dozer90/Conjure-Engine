@@ -16,6 +16,7 @@
 #include "conjure/core/executable_path.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
+#include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/process.h"
 #include "conjure/core/runtime_loading.h"
@@ -3575,11 +3576,17 @@ TEST_SUITE("engine/export") {
         temp_directory directory("engine_export_foreign_folder");
         project loaded = engine_test::write_project(directory.path() / "project", "foreign");
         CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        bool isProject = false;
+        usize replacedCount = 0;
         SUBCASE("without a project.json") {}
         SUBCASE("with the project.json of a development project") {
+            // The export would replace that project's file, so the folder is refused like the open project's own.
+            isProject = true;
             CONJURE_REQUIRE_OK(directory.write_text("out/project.json", R"({"schema_version": 1, "name": "other"})"));
         }
         SUBCASE("with a project.json that is not JSON") {
+            // It gives way to the exported one, and a warning says so.
+            replacedCount = 1;
             CONJURE_REQUIRE_OK(directory.write_text("out/project.json", "\"cooked\": true"));
         }
         CONJURE_REQUIRE_OK(directory.write_text("out/managed/Keep.dll", "keep"));
@@ -3589,7 +3596,19 @@ TEST_SUITE("engine/export") {
 
         const core::result<export_report> ran = export_content(loaded, outputDir);
 
+        if (isProject) {
+            CONJURE_CHECK_ERROR(ran, engine_error::BAD_ARGUMENTS);
+            REQUIRE_FALSE(ran.has_value());
+            CHECK(ran.get_error().message().find("out' is a Conjure project. Choose another folder.")
+              != std::string::npos);
+            CHECK(file_text(outputDir / "project.json") == R"({"schema_version": 1, "name": "other"})");
+            CHECK(file_text(outputDir / "managed" / "Keep.dll") == "keep");
+            CHECK_FALSE(std::filesystem::exists(outputDir / "cooked"));
+            CHECK_FALSE(std::filesystem::exists(outputDir / ".conjure_export"));
+            return;
+        }
         CONJURE_REQUIRE_OK(ran);
+        CHECK(count_warnings(ran.value(), "files of its own there were replaced: project.json") == replacedCount);
         REQUIRE(count_warnings(ran.value(), NOT_AN_EXPORT_WARNING) == 1);
         const std::vector<std::string> &warnings = ran.value().warnings;
         const auto namesFolder = [](const std::string &text) {
@@ -3639,7 +3658,7 @@ TEST_SUITE("engine/export") {
         CAPTURE(message);
         CHECK(message.find("prepare") != std::string::npos);
         CHECK(message.find("held.bin' is in use") != std::string::npos);
-        CHECK(message.find("close the game") != std::string::npos);
+        CHECK(message.find("close the program that uses it") != std::string::npos);
         CHECK(file_text(held) == "held");
         CHECK(file_text(outputDir / "cooked" / "content.cpak") == earlierPack);
         CHECK(holds_cooked_project(outputDir));
@@ -3678,6 +3697,80 @@ TEST_SUITE("engine/export") {
         CHECK_FALSE(std::filesystem::exists(outputDir / "modules" / "old", error));
         CHECK_FALSE(std::filesystem::exists(work, error));
         CHECK(std::filesystem::is_regular_file(outputDir / "cooked" / "content.cpak"));
+    }
+
+    TEST_CASE("export_pipeline - an earlier export with a read-only file is replaced, and so is the next one") {
+        // A copied file keeps the read-only mark of a build or a project kept in version control.
+        log_capture logs = {};
+        temp_directory directory("engine_export_read_only_earlier");
+        project loaded = engine_test::write_project(directory.path() / "project", "read_only_earlier");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        const std::filesystem::path outputDir = directory.path() / "out";
+        CONJURE_REQUIRE_OK(export_content(loaded, outputDir));
+        CONJURE_REQUIRE_OK(directory.write_text("out/modules/old/library.bin", "library"));
+        const std::filesystem::perms write = std::filesystem::perms::owner_write | std::filesystem::perms::group_write
+          | std::filesystem::perms::others_write;
+        std::error_code error = {};
+        std::filesystem::permissions(
+          outputDir / "modules" / "old" / "library.bin",
+          write,
+          std::filesystem::perm_options::remove,
+          error
+        );
+        REQUIRE_FALSE(error);
+        for (int time = 0; time < 2; ++time) {
+            CAPTURE(time);
+            const core::result<export_report> ran = export_content(loaded, outputDir);
+            CONJURE_REQUIRE_OK(ran);
+            CHECK(count_warnings(ran.value(), "could not be removed") == 0);
+            CHECK_FALSE(std::filesystem::exists(outputDir / "modules"));
+            CHECK_FALSE(std::filesystem::exists(outputDir / ".conjure_export"));
+        }
+    }
+
+    TEST_CASE("export_pipeline - a folder of the earlier export that a window shows does not stop the new one") {
+        // An open listing holds a folder as an Explorer window or a terminal does: Windows then renames none of the
+        // folders above it. The files go one by one, and the shown folder may stay, empty.
+        log_capture logs = {};
+        temp_directory directory("engine_export_shown_folder");
+        project loaded = engine_test::write_project(directory.path() / "project", "shown_folder");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        const std::filesystem::path outputDir = directory.path() / "out";
+        CONJURE_REQUIRE_OK(export_content(loaded, outputDir));
+        CONJURE_REQUIRE_OK(directory.write_text("out/modules/old/deep/library.bin", "library"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/modules/old/deep/second.bin", "library"));
+        std::error_code error = {};
+        std::filesystem::directory_iterator window(outputDir / "modules" / "old" / "deep", error);
+        REQUIRE_FALSE(error);
+
+        const core::result<export_report> ran = export_content(loaded, outputDir);
+        window = std::filesystem::directory_iterator();
+
+        CONJURE_REQUIRE_OK(ran);
+        CHECK_FALSE(std::filesystem::exists(outputDir / "modules" / "old" / "deep" / "library.bin"));
+        CHECK_FALSE(std::filesystem::exists(outputDir / "modules" / "old" / "deep" / "second.bin"));
+        CHECK(holds_cooked_project(outputDir));
+        CHECK_FALSE(std::filesystem::exists(outputDir / ".conjure_export"));
+    }
+
+    TEST_CASE("export_pipeline - a link in the place of a folder the export writes is refused before any work") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_linked_output");
+        project loaded = engine_test::write_project(directory.path() / "project", "linked_output");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        CONJURE_REQUIRE_OK(directory.write_text("elsewhere/content.cpak", "elsewhere"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/readme.txt", "readme"));
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const std::string failure = link_folder(directory.file("elsewhere"), outputDir / "cooked");
+        REQUIRE_MESSAGE(failure.empty(), "cannot link a folder: " << failure);
+
+        const core::result<export_report> ran = export_content(loaded, outputDir);
+
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(ran.has_value());
+        CHECK(ran.get_error().message().find("out/cooked' is a link") != std::string::npos);
+        CHECK(file_text(directory.file("elsewhere") / "content.cpak") == "elsewhere");
+        CHECK_FALSE(std::filesystem::exists(outputDir / "project.json"));
     }
 
     TEST_CASE("regression - code sweep F461 an earlier export in a folder the export reads from is never cleared") {
@@ -5215,7 +5308,160 @@ TEST_SUITE("engine/export") {
         app.shutdown();
     }
 
+    TEST_CASE("export_pipeline - a game that appears in the folder while the export runs is not replaced unasked") {
+        // The folder was free when the export began: another export finished there, or a person copied a game in.
+        log_capture logs = {};
+        temp_directory directory("engine_export_game_appears");
+        project loaded = engine_test::write_project(directory.path() / "project", "game_appears");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        const std::filesystem::path outputDir = directory.path() / "out";
+        std::string_view lastFreeStep = "write_project";
+        bool isProject = false;
+        SUBCASE("an exported game during step 1") {
+            lastFreeStep = "cook_assets";
+        }
+        SUBCASE("an exported game after the cook") {}
+        SUBCASE("a project after the cook") {
+            isProject = true;
+        }
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        export_settings settings = stepwise_settings(outputDir);
+        settings.replaceEarlierExport = false;
+        core::result<std::unique_ptr<export_run>> begun = pipeline.begin(settings);
+        CONJURE_REQUIRE_OK(begun);
+        export_run &run = *begun.value();
+        while (run.current_step() != lastFreeStep) {
+            run.advance(export_wait::POLL);
+            REQUIRE_FALSE(run.finished());
+        }
+        const std::string theirs = isProject ? R"({"name": "theirs"})" : R"({"cooked": true, "name": "theirs"})";
+        CONJURE_REQUIRE_OK(directory.write_text("out/project.json", theirs));
+        CONJURE_REQUIRE_OK(directory.write_text("out/cooked/content.cpak", "theirs"));
+        for (usize call = 0; call < export_pipeline::STEP_NAMES.size() && !run.finished(); ++call) {
+            run.advance(export_wait::POLL);
+        }
+        REQUIRE(run.finished());
+        const core::result<export_report> result = run.take_result();
+        begun.value().reset();
+        app.shutdown();
+
+        if (isProject) {
+            CONJURE_CHECK_ERROR(result, engine_error::BAD_ARGUMENTS);
+        } else {
+            CONJURE_CHECK_ERROR(result, core::error_code::ALREADY_EXISTS);
+        }
+        CHECK(file_text(outputDir / "project.json") == theirs);
+        CHECK(file_text(outputDir / "cooked" / "content.cpak") == "theirs");
+        CHECK_FALSE(std::filesystem::exists(outputDir / ".conjure_export"));
+    }
+
+#if !CONJURE_PLATFORM_WINDOWS
+    TEST_CASE("export_pipeline - a drive that filled up during the cook ends the export there") {
+        // The library to copy grows past what is free after the export began: a file that is one hole.
+        log_capture logs = {};
+        temp_directory directory("engine_export_space_after_cook");
+        project loaded = engine_test::write_project(directory.path() / "project", "space_after_cook");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        write_distribution(directory);
+        const std::filesystem::path outputDir = directory.path() / "out";
+        CONJURE_REQUIRE_OK(directory.write_text("out/project.json", R"({"cooked": true})"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/cooked/content.cpak", "earlier"));
+        const std::vector<std::string> before = stepwise_listing(outputDir);
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        export_settings settings = stepwise_settings(outputDir);
+        settings.copyRuntime = true;
+        settings.copyShaders = false;
+        settings.distributionDirectory = directory.path() / "dist";
+        core::result<std::unique_ptr<export_run>> begun = pipeline.begin(settings);
+        CONJURE_REQUIRE_OK(begun);
+        export_run &run = *begun.value();
+        run.advance(export_wait::POLL);
+        REQUIRE(run.current_step() == "cook_assets");
+        std::error_code error = {};
+        const std::filesystem::space_info space = std::filesystem::space(directory.path(), error);
+        REQUIRE_FALSE(error);
+        const std::filesystem::path library =
+          directory.path() / "dist" / core::dynamic_library::decorate_name("conjure_shared");
+        std::filesystem::resize_file(library, space.available + (std::uintmax_t{1} << 36), error);
+        if (!error) {
+            run.advance(export_wait::POLL);
+            REQUIRE(run.finished());
+            const core::result<export_report> result = run.take_result();
+            CONJURE_CHECK_ERROR(result, engine_error::EXPORT_FAILED);
+            REQUIRE_FALSE(result.has_value());
+            CHECK(result.get_error().message().find("cook_assets") != std::string::npos);
+            CHECK(result.get_error().message().find("are missing") != std::string::npos);
+            CHECK(stepwise_listing(outputDir) == before);
+            CHECK(file_text(outputDir / "cooked" / "content.cpak") == "earlier");
+        } else {
+            MESSAGE("this file system holds no file of that size: the refusal is not exercised");
+        }
+        begun.value().reset();
+        app.shutdown();
+    }
+
+#endif
+
 #if CONJURE_PLATFORM_WINDOWS
+    TEST_CASE("export_pipeline - an export that cannot wait for a person still waits out a moment's hold") {
+        // A virus scanner or a backup holds a file of the earlier game just when the new one is complete. The sink lets
+        // go as soon as the export says that it waits, so nothing here depends on the time.
+        class releasing_sink final : public core::log_sink {
+            private:
+                std::ifstream &mHeld;
+
+            public:
+                explicit releasing_sink(std::ifstream &held) :
+                    mHeld(held) {}
+
+                ~releasing_sink() override {}
+
+            public:
+                void write(const core::log_message &message) override {
+                    if (message.text.find("is in use; waiting") != std::string_view::npos) {
+                        mHeld.close();
+                    }
+                }
+        };
+        log_capture logs = {};
+        temp_directory directory("engine_export_moment");
+        project loaded = engine_test::write_project(directory.path() / "project", "moment");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        const std::filesystem::path outputDir = directory.path() / "out";
+        CONJURE_REQUIRE_OK(directory.write_text("out/project.json", R"({"cooked": true})"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/cooked/content.cpak", "earlier"));
+        application_desc desc = project_desc(loaded, 0);
+        desc.config.logLevel = core::log_level::INFO;
+        application app(std::move(desc));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        core::result<std::unique_ptr<export_run>> begun = pipeline.begin(stepwise_settings(outputDir));
+        CONJURE_REQUIRE_OK(begun);
+        export_run &run = *begun.value();
+        while (run.current_step() != "write_project") {
+            run.advance(export_wait::BLOCK);
+            REQUIRE_FALSE(run.finished());
+        }
+        std::ifstream held(outputDir / "cooked" / "content.cpak", std::ios::binary);
+        REQUIRE(held.is_open());
+        const std::shared_ptr<core::log_sink> sink = std::make_shared<releasing_sink>(held);
+        core::log::add_sink(sink);
+        run.advance(export_wait::BLOCK);
+        core::log::remove_sink(sink);
+        held.close();
+
+        REQUIRE(run.finished());
+        CONJURE_CHECK_OK(run.take_result());
+        CHECK(holds_cooked_project(outputDir));
+        CHECK(file_text(outputDir / "cooked" / "content.cpak") != "earlier");
+        begun.value().reset();
+        app.shutdown();
+    }
+
     TEST_CASE("export_pipeline - a finished export waits for a game that was started meanwhile") {
         // The game's file is free when the export begins and held when it is complete. A person is asked to close the
         // game, and nothing has to be built again.
@@ -5244,7 +5490,7 @@ TEST_SUITE("engine/export") {
             run.advance(export_wait::POLL);
             REQUIRE_FALSE(run.finished());
             CHECK(run.current_step() == "write_project");
-            CHECK(run.waiting_for().find("content.cpak' is in use: close the game in '") != std::string_view::npos);
+            CHECK(run.waiting_for().find("content.cpak' is in use: close the program") != std::string_view::npos);
         }
         SUBCASE("it completes once the game is closed") {
             game.close();

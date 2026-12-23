@@ -285,19 +285,22 @@ warning that the game needs the Microsoft Visual C++ Redistributable.
 
 The steps write into `<out>/.conjure_export/new` (`export_folder`, made by step 2), and step 6 ends with the phase
 `MOVE`, which renames that into `<out>`, so `<out>` is as it was until everything is done and after any failure.
-`export_folder` renames file by file, because Windows refuses to rename a folder while anything, a virus scanner too,
-holds a file in it. The renames are written to `state.json` first. `do_move` that fails is undone at once by
-`undo_move`, which goes by what is where and so also finishes the undo of a killed process
-(`repair_interrupted_export`, called by `begin`); `project::load` refuses the folder until then. `state::fail` drops the
-`export_folder`, whose destructor removes it, and the folders `begin` created.
+`export_folder` renames file by file. On Windows, which refuses to rename a folder while anything (a virus scanner, an
+Explorer window, a terminal) holds something in it, the earlier files go aside that way too; elsewhere the earlier
+folders go whole. The renames are written to `state.json` first.
+`do_move` that fails is undone at once by `undo_move`, which goes by what is where and so also finishes the undo of a
+killed process (`repair_interrupted_export`, called by `begin`); `project::load` refuses the folder until then. "Could
+not look" is never "not there" in it, and nothing in `previous/` is deleted while a file is left there after an undo.
+`state::fail` drops the `export_folder`, whose destructor removes it, and the folders `begin` created.
 
 What the move replaces is `find_earlier_export`'s answer (code sweep F461): only when the folder's `project.json` says
 `"cooked": true`, and only what an export writes there (`cooked/`, `managed/`, `modules/`, `shaders/` and step 5's
-files, links moved as links); `begin` refuses such a folder without `export_settings::replaceEarlierExport`. In a folder
+files, links moved as links). `check_folder_use` refuses such a folder without `export_settings::replaceEarlierExport`,
+and a project's folder always, in `begin`, once step 2 holds the lock and before the move. In a folder
 that is no earlier export, or that is or holds one the export reads from (the distribution directory, the prebuilt SDK,
-the project, the running program's folder), only files of the same name are replaced and the report warns. `begin` and
-the move ask `find_file_in_use` about every file that would go (a running exported game on Windows); the move waits for
-it when the caller polls. `check_space_for` compares what steps 3 to 5 copy with the free space, in `begin` and after
+the project, the running program's folder), only files of the same name are replaced and the report warns. `begin` asks
+`find_file_in_use` about the earlier export (a running game on Windows) and the move about every file that would go; it
+waits when the caller polls, and otherwise for two seconds. `check_space_for` compares what steps 3 to 5 copy with the free space, in `begin` and after
 the cook. `export_report::steps` lists the steps that did work and
 `skippedSteps` the rest (code sweep F080 (e)), and step 6 points `scripting.assembly` at `managed/` once step 3
 published the game's assembly (F080 (d)). Before it builds, step 3 adds the `Conjure.Ui` reference to a scripts project

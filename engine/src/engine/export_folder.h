@@ -15,15 +15,17 @@
 // folder the user chose, so on the same drive, where the final move only renames. It holds
 //
 //   new/         the export being written
-//   previous/    what the move put aside: the earlier export, and files the new one replaces
+//   previous/    what the move put aside: the files of the earlier export, and others the new one replaces
 //   state.json   marks the folder as an export's own and says how far it is: "writing", "moving" with what moves, or
-//                "moved" once only the removal is left
+//                "moved" once only the removal is left (state.json.ended where the drive had no room to write that)
 //   lock         held for as long as the export runs, so that no other export takes its folder for a leftover
 //
 // Whatever ends an export early, the chosen folder is as it was before: a failed move is undone at once, and that of a
-// killed process by repair_interrupted_export() (conjure/engine/export.h) from the names in state.json. The files are
-// renamed one by one: Windows refuses to rename a folder while anything holds a file in it, and a virus scanner holds
-// freshly written ones, which does not stop the rename of the file itself.
+// killed process by repair_interrupted_export() (conjure/engine/export.h) from the names in state.json. While that says
+// "moving", nothing in previous/ is deleted. The files are renamed one by one, on Windows the earlier ones too: it
+// refuses to rename a folder while anything holds a file or a folder in it, and a virus scanner holds freshly written
+// files, an Explorer window or a terminal the folders it shows, neither of which stops the rename of a file. Elsewhere
+// the earlier folders go aside whole, which needs no right to change what is in them.
 
 namespace conjure::engine {
 
@@ -34,18 +36,21 @@ namespace conjure::engine {
     /// </summary>
     struct export_move {
         std::vector<std::filesystem::path> aside = {};      // renamed into previous/: files, links and whole folders
+        std::vector<std::filesystem::path> emptied = {};    // Windows: the earlier export's folders, each after its
+                                                            // parent; removed deepest first, and one that is held stays
         std::vector<std::filesystem::path> folders = {};    // created, each after its parent
         std::vector<std::filesystem::path> files = {};      // renamed out of new/
     };
 
     /// <summary>
     /// The folder .conjure_export of one running export. Destroying it removes the folder with what it holds, so an
-    /// export that does not finish leaves nothing.
+    /// export that does not finish leaves nothing. Only a move that could not be undone stays, for the repair.
     /// </summary>
     class export_folder {
         private:
             std::filesystem::path mFolder = {};     // the chosen folder; empty once moved from or removed
             core::file_lock mLock = {};
+            bool mKeepsEarlier = false;             // previous/ holds the earlier export: an undo failed
 
         public:
             export_folder() = delete;
@@ -72,7 +77,8 @@ namespace conjure::engine {
             /// The move that brings everything in new/ into the chosen folder. 'earlier' names the entries directly in
             /// that folder which the new export replaces whole. A file of the same name elsewhere is put aside too, and
             /// a folder of the same name is joined. Nothing changes on disk. ALREADY_EXISTS (core) naming the entry
-            /// where one side has a file and the other a folder; IO_FAILURE when a folder cannot be listed.
+            /// where one side has a file and the other a folder; IO_FAILURE when a folder cannot be listed or an entry
+            /// not looked at.
             /// </summary>
             [[nodiscard]] core::result<export_move> plan_move(std::span<const std::filesystem::path> earlier) const;
 

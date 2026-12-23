@@ -73,18 +73,22 @@
 //      step 1 (EXPORT_FAILED naming this step), so nothing is written. Then the finished export moves into <dir>
 //
 // What the move replaces (code sweep F461). A <dir> whose project.json says "cooked": true holds an earlier export,
-// which is replaced only with export_settings::replaceEarlierExport (ALREADY_EXISTS (core) otherwise, before any work).
+// which is replaced only with export_settings::replaceEarlierExport (ALREADY_EXISTS (core) otherwise, before any work,
+// and again when step 2 begins and before the move, for a game that appeared since). A project.json that is any other
+// JSON object is a project's, which no export replaces: BAD_ARGUMENTS, at the same three times.
 // What an export writes goes then: cooked/, managed/, modules/, shaders/, CONTENT_NOTICES.txt, project.json and the
 // files step 5 copies. A link is removed as a link and what it points at stays; a link named like one of those folders
-// is not the export's. Any other file stays. A <dir> without such a project.json, and one that is or holds a folder the
-// export reads from (the distribution directory, the prebuilt SDK, the project, the running program's folder), loses
-// only the files the new export has as well: the report warns when it holds any of those names, which then ship with
-// the export. The report also warns when the earlier export's runtime went and step 5 copied none.
+// is refused before any work where the export writes that folder (EXPORT_FAILED). Any other file stays. A <dir> without
+// such a project.json, and one that is or holds a folder the export reads from (the distribution directory, the
+// prebuilt SDK, the project, the running program's folder), loses only the files the new export has as well: the report
+// warns when it holds any of those names, which then ship with the export, and names the files replaced in a <dir> that
+// was no earlier export. The report also warns when the earlier export's runtime went and step 5 copied none.
 //
 // A file that is in use, as those of a running game are on Windows, cannot be replaced. That refuses the export before
-// step 1 (EXPORT_FAILED naming the file). When the game was started since, the move waits for it: see
-// export_run::waiting_for(). So is an export refused whose drive has less room than the files it copies need; the
-// pack's size is known only after the cook, and then the rest is asked about again.
+// step 1 (EXPORT_FAILED naming the file). When the game was started since, the move waits for it, for as long as the
+// host polls (see export_run::waiting_for()) and for about two seconds under export_wait::BLOCK.
+// An export is refused as well when its drive has less room than the files it copies need; the pack's size is known
+// only after the cook, and then the rest is asked about again.
 //
 // The exported folder runs standalone: conjure_runtime --project <dir>. On Windows that holds without the
 // Microsoft Visual C++ Redistributable when the distribution directory held the Visual C++ runtime DLLs, as the
@@ -331,7 +335,8 @@ namespace conjure::engine {
             ///
             /// Step 6 ends by moving the export into its folder. While a program uses a file it would replace, a call
             /// with POLL moves nothing and returns, waiting_for() says why, and a later call goes on once the file is
-            /// free; the finished export is kept meanwhile. With BLOCK that is EXPORT_FAILED naming write_project.
+            /// free; the finished export is kept meanwhile. With BLOCK a file that is still in use after about two
+            /// seconds is EXPORT_FAILED naming write_project.
             /// </summary>
             void advance(export_wait wait);
 
@@ -361,8 +366,8 @@ namespace conjure::engine {
 
     /// <summary>
     /// Makes 'folder' whole again when an export into it was killed. True when that export was being moved into place
-    /// and the files it had put aside, the earlier export's, are back; false when there was no such move. Either way
-    /// what the killed export left in .conjure_export there is gone. Every export does this for its own output
+    /// and the files it had put aside, the earlier export's, are back; false when it had nothing to put back. Either
+    /// way what the killed export left in .conjure_export there is gone. Every export does this for its own output
     /// directory, so only a host that knows of an earlier one calls it. ALREADY_EXISTS (core) when .conjure_export was
     /// not made by an export, INVALID_STATE (core) while another export writes into the folder, UNSUPPORTED (core) when
     /// another version of Conjure left it; any other error names the file that could not be moved or removed, and a
@@ -444,10 +449,10 @@ namespace conjure::engine {
             /// export_settings::replaceEarlierExport is not set, and EXPORT_FAILED when a program uses a file of that
             /// game or the drive has too little room. INVALID_STATE (core) when the context has no project or no
             /// asset database (a cooked project cannot be exported again). BAD_ARGUMENTS for an empty output
-            /// directory, the project directory itself or a folder inside the assets root, and for an artifacts
-            /// directory inside the output directory or the assets root (checked once the output directory exists,
-            /// before step 1; the refusal removes the folders the export created for the output again, so it writes
-            /// nothing).
+            /// directory, the project directory itself or another project's, or a folder inside the assets root, and
+            /// for an artifacts directory inside the output directory or the assets root (checked once the output
+            /// directory exists, before step 1; the refusal removes the folders the export created for the output
+            /// again, so it writes nothing).
             /// EXPORT_FAILED naming publish_managed, before the output directory is created, when publishManaged is
             /// set and the project enables scripting but the engine's configuration disables it (--no-scripting):
             /// the exported runtime would start the .NET host and find no managed code. EXPORT_FAILED naming
@@ -485,7 +490,8 @@ namespace conjure::engine {
             /// export_run::advance() until the run has finished.
             ///
             /// Only one export at a time can write into an output directory, in this process or another: a second one
-            /// is refused here, or by its step 2 when both had begun.
+            /// is refused here, or by its step 2 when both had begun, also when the first one has finished by then and
+            /// 'settings' does not allow to replace its game.
             ///
             /// The modules that ship are the ones loaded now. A step may therefore fail with one error run()
             /// cannot meet: EXPORT_FAILED naming cook_assets or export_modules, and the modules that came or

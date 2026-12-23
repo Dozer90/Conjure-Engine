@@ -178,9 +178,9 @@ namespace conjure::engine {
     /// Export step 3 calls it on <out>/managed once it has filled the folder, after its dotnet commands and on every
     /// route, because the publish of the bootstrap copies the documentation file of every assembly it references
     /// (PublishReferencesDocumentationFiles) and a game's build may copy one beside a copy-local reference or write
-    /// its own, and an earlier export into the same folder may have left one; IDE documentation never ships with a
-    /// game (code sweep B3-DL1-EXPORT-XML). An empty folder is a success. A folder that cannot be listed, or a file
-    /// that cannot be removed, is IO_FAILURE naming the path; the files removed before it stay removed.
+    /// its own; IDE documentation never ships with a game (code sweep B3-DL1-EXPORT-XML). An empty folder is a
+    /// success. A folder that cannot be listed, or a file that cannot be removed, is IO_FAILURE naming the path; the
+    /// files removed before it stay removed.
     /// </summary>
     [[nodiscard]] core::result<void> remove_managed_documentation_files(const std::filesystem::path &folder);
 

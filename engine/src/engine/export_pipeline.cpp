@@ -501,22 +501,102 @@ namespace {
     }
 
     /// <summary>
-    /// True when 'output' holds the project.json of an earlier export: a JSON object whose "cooked" is true, which
-    /// step 6 writes and a development project never has (code sweep F461). Only then does an export replace what is
-    /// there; a folder picked for anything else keeps every file.
+    /// What the project.json directly in a folder says the folder is.
     /// </summary>
-    [[nodiscard]] bool holds_earlier_export(const std::filesystem::path &output) {
-        const std::filesystem::path file = output / PROJECT_FILE_NAME;
-        std::error_code probe = {};
-        if (!std::filesystem::is_regular_file(file, probe)) {
-            return false;
+    enum class folder_use : u8 {
+        OTHER,          // no project.json, or one that is no JSON object
+        PROJECT,        // a project somebody works on
+        EXPORTED_GAME   // "cooked" is true, which step 6 writes and no project has (code sweep F461)
+    };
+
+    /// <summary>
+    /// What 'folder' is by its project.json. A file that is there and cannot be read is an error: a folder nobody could
+    /// look into is not taken for a free one.
+    /// </summary>
+    [[nodiscard]] core::result<folder_use> use_of_folder(const std::filesystem::path &folder) {
+        const std::filesystem::path file = folder / PROJECT_FILE_NAME;
+        const core::result<core::vfs::native_entry_kind> kind = core::vfs::native_kind_of(file);
+        if (!kind.has_value()) {
+            if (kind.get_error().generic_code() == core::error_code::NOT_FOUND) {
+                return folder_use::OTHER;
+            }
+            return kind.get_error();
+        }
+        std::error_code ignored = {};
+        if (!std::filesystem::is_regular_file(file, ignored) && !ignored) {
+            return folder_use::OTHER;
         }
         const core::result<core::json::document> parsed = core::json::document::parse_file(file);
         if (!parsed.has_value()) {
-            return false;
+            if (parsed.get_error().generic_code() == core::error_code::PARSE_FAILURE) {
+                return folder_use::OTHER;
+            }
+            return parsed.get_error();
         }
-        const core::json::value cooked = parsed.value().root()["cooked"];
-        return cooked.is_bool() && cooked.as_bool();
+        const core::json::value root = parsed.value().root();
+        if (!root.is_object()) {
+            return folder_use::OTHER;
+        }
+        const core::json::value cooked = root["cooked"];
+        return cooked.is_bool() && cooked.as_bool() ? folder_use::EXPORTED_GAME : folder_use::PROJECT;
+    }
+
+    /// <summary>
+    /// What 'folder' is, or why an export must not write into it: BAD_ARGUMENTS for a project's folder, whose
+    /// project.json the export would replace, and ALREADY_EXISTS (core) for an exported game unless 'replaces' says
+    /// that the person agreed. EXPORT_FAILED naming 'step' when nobody can tell. Asked before step 1, again once step 2
+    /// has the folder for itself and again before the move: another export, or a person, may have put a game there.
+    /// </summary>
+    [[nodiscard]] core::result<folder_use> check_folder_use(
+      std::string_view step,
+      const std::filesystem::path &folder,
+      bool replaces
+    ) {
+        const core::result<folder_use> use = use_of_folder(folder);
+        if (!use.has_value()) {
+            return export_error(step, use.get_error());
+        }
+        if (use.value() == folder_use::PROJECT) {
+            return core::make_error(
+              engine_error::BAD_ARGUMENTS,
+              std::format("'{}' is a Conjure project. Choose another folder.", display_utf8(folder))
+            );
+        }
+        if (use.value() == folder_use::EXPORTED_GAME && !replaces) {
+            return core::error(
+              core::error_code::ALREADY_EXISTS,
+              std::format(
+                "'{}' holds an exported game, which this export was not told to replace",
+                display_utf8(folder)
+              )
+            );
+        }
+        return use;
+    }
+
+    /// <summary>
+    /// EXPORT_FAILED naming the first of 'names' that is a link in 'folder'. The export would be moved through it, and
+    /// where it leads to another drive that fails once all the work is done.
+    /// </summary>
+    [[nodiscard]] core::result<void> check_no_links(
+      const std::filesystem::path &folder,
+      std::span<const std::string_view> names
+    ) {
+        for (const std::string_view name : names) {
+            const std::filesystem::path path = folder / name;
+            const core::result<core::vfs::native_entry_kind> kind = core::vfs::native_kind_of(path);
+            if (kind.has_value() && kind.value() == core::vfs::native_entry_kind::LINK) {
+                return export_error(
+                  "prepare",
+                  std::format(
+                    "'{}' is a link to another folder, and the export needs a folder of its own there; remove the "
+                    "link, or choose another folder",
+                    display_utf8(path)
+                  )
+                );
+            }
+        }
+        return core::result<void>::success();
     }
 
     /// <summary>
@@ -599,7 +679,7 @@ namespace {
     /// What the new export replaces whole in 'folder' (code sweep F461): everything an earlier export wrote there
     /// (export_owned_entries), so that no cooked pack, managed assembly, module or shader of it ships with this one;
     /// everything else in the folder stays. Nothing, with a warning that names the entries, for a folder that holds
-    /// such names but no earlier export's project.json, and for one that is or holds a folder the export reads from
+    /// such names but is no exported game by 'use', and for one that is or holds a folder the export reads from
     /// ('sources': the distribution directory, the prebuilt SDK, the project, the running executable's folder), whose
     /// runtime or SDK would go with the earlier export. When the runtime of the earlier export goes (step 5's files or
     /// shaders/) and 'copiesRuntime' is false, the warning says that the folder no longer holds one.
@@ -607,6 +687,7 @@ namespace {
     [[nodiscard]] core::result<earlier_export> find_earlier_export(
       const std::filesystem::path &folder,
       std::span<const std::filesystem::path> sources,
+      folder_use use,
       bool copiesRuntime
     ) {
         earlier_export found = {};
@@ -614,8 +695,8 @@ namespace {
         if (owned.empty()) {
             return found;
         }
-        if (!holds_earlier_export(folder)) {
-            // project.json is written whatever the folder held, as it always was; the warning names what stays.
+        if (use != folder_use::EXPORTED_GAME) {
+            // The warning names what stays; the move's names the files the export replaces.
             found.warning = std::format(
               "the output folder '{}' holds {} but no project.json of an earlier export (\"cooked\": true), so nothing "
               "in it was removed; files this export does not write again stay there and ship with it",
@@ -670,10 +751,54 @@ namespace {
         return export_error(
           step,
           std::format(
-            "'{}' is in use, so the game in '{}' cannot be replaced; close the game and export again",
+            "'{}' is in use, so the game in '{}' cannot be replaced; close the program that uses it and export again",
             display_utf8(file),
             display_utf8(folder)
           )
+        );
+    }
+
+    /// <summary>
+    /// Waits until nothing holds a file of 'entries' in 'folder', but only about two seconds: a virus scanner, an
+    /// indexer or a backup holds a file that long at most, and a finished export is not thrown away for that. The file
+    /// that is still held then; empty when there is none. 'first' is the one just found.
+    /// </summary>
+    [[nodiscard]] std::optional<std::filesystem::path> wait_for_release(
+      const std::filesystem::path &folder,
+      std::span<const std::filesystem::path> entries,
+      std::filesystem::path first
+    ) {
+        constexpr f64 LIMIT_SECONDS = 2.0;
+        constexpr f64 PAUSE_SECONDS = 0.05;
+        CONJURE_LOG_INFO(LOG_ENGINE, "export: '{}' is in use; waiting for a moment", display_utf8(first));
+        std::optional<std::filesystem::path> held = std::move(first);
+        core::steady_clock clock = {};
+        const f64 end = clock.now_seconds() + LIMIT_SECONDS;
+        while (held.has_value() && clock.now_seconds() < end) {
+            clock.sleep_until(clock.now_seconds() + PAUSE_SECONDS);
+            if (!core::vfs::is_file_in_use(*held).value_or(false)) {
+                held = find_file_in_use(folder, entries);
+            }
+        }
+        return held;
+    }
+
+    /// <summary>
+    /// The warning about files in 'folder', which is no exported game, that the export replaced.
+    /// </summary>
+    [[nodiscard]] std::string replaced_files_warning(
+      const std::filesystem::path &folder,
+      std::span<const std::filesystem::path> files
+    ) {
+        constexpr usize NAMED_COUNT = 10;
+        const std::string names = joined_names(files.first(std::min(files.size(), NAMED_COUNT)));
+        const std::string more =
+          files.size() > NAMED_COUNT ? std::format(" and {} more", files.size() - NAMED_COUNT) : std::string();
+        return std::format(
+          "the output folder '{}' held no exported game, and files of its own there were replaced: {}{}",
+          display_utf8(folder),
+          names,
+          more
         );
     }
 
@@ -1482,6 +1607,19 @@ namespace {
     }
 
     /// <summary>
+    /// The free space on the drive of 'folder'; empty for a drive that does not say, by an error or, as some network
+    /// and user-space file systems on Linux do, by a capacity of 0.
+    /// </summary>
+    [[nodiscard]] std::optional<u64> free_space_at(const std::filesystem::path &folder) {
+        std::error_code error = {};
+        const std::filesystem::space_info space = std::filesystem::space(folder, error);
+        if (error || space.capacity == 0) {
+            return std::nullopt;
+        }
+        return static_cast<u64>(space.available);
+    }
+
+    /// <summary>
     /// EXPORT_FAILED naming 'step' when the drive of 'folder' has less than 'needed' bytes free; a drive that does not
     /// say is taken to have them.
     /// </summary>
@@ -1490,12 +1628,11 @@ namespace {
       u64 needed,
       const std::filesystem::path &folder
     ) {
-        std::error_code error = {};
-        const std::filesystem::space_info space = std::filesystem::space(folder, error);
-        if (error) {
+        const std::optional<u64> available = free_space_at(folder);
+        if (!available.has_value()) {
             return core::result<void>::success();
         }
-        const core::result<void> enough = check_free_space(needed, static_cast<u64>(space.available), folder);
+        const core::result<void> enough = check_free_space(needed, *available, folder);
         if (!enough.has_value()) {
             return export_error(step, enough.get_error().message());
         }
@@ -2145,17 +2282,23 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
               display_utf8(output)
             ));
         }
-        if (holds_earlier_export(output)) {
-            if (!settings.replaceEarlierExport) {
-                return core::error(
-                  core::error_code::ALREADY_EXISTS,
-                  std::format(
-                    "'{}' holds an exported game, which this export was not told to replace",
-                    display_utf8(output)
-                  )
-                );
-            }
-            core::result<earlier_export> found = find_earlier_export(output, sources, copiesRuntime);
+        CONJURE_TRY_ASSIGN(
+          const folder_use use,
+          check_folder_use("prepare", output, settings.replaceEarlierExport)
+        );
+        std::vector<std::string_view> written = {COOKED_DIRECTORY};
+        if (config.scripting.enabled && settings.publishManaged) {
+            written.push_back(MANAGED_DIRECTORY);
+        }
+        if (!shipped_module_names(mContext->modules).empty()) {
+            written.push_back(MODULES_DIRECTORY);
+        }
+        if (copiesRuntime && settings.copyShaders) {
+            written.push_back(SHADERS_DIRECTORY);
+        }
+        CONJURE_TRY(check_no_links(output, written));
+        if (use == folder_use::EXPORTED_GAME) {
+            core::result<earlier_export> found = find_earlier_export(output, sources, use, copiesRuntime);
             if (!found.has_value()) {
                 return export_error("prepare", found.get_error());
             }
@@ -2169,14 +2312,13 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
             if (used.has_value()) {
                 return file_in_use_error("prepare", output, *used);
             }
-            std::error_code error = {};
-            const std::filesystem::space_info space = std::filesystem::space(output, error);
-            if (!error && earlierBytes > static_cast<u64>(space.available)) {
+            const std::optional<u64> available = free_space_at(output);
+            if (available.has_value() && earlierBytes > *available) {
                 warnings.push_back(std::format(
                   "the drive of '{}' has {} free and the earlier export there takes {}; both are kept until the new "
                   "one is complete, for which the space is probably not enough",
                   display_utf8(output),
-                  core::str::format_bytes(static_cast<u64>(space.available)),
+                  core::str::format_bytes(*available),
                   core::str::format_bytes(earlierBytes)
                 ));
             }
@@ -2343,6 +2485,8 @@ core::result<void> export_run::state::cook() {
         work.emplace(std::move(created).value());
         output = work->output();
     }
+    // Step 1 may have taken minutes, and only from here on does the lock keep other exports out.
+    CONJURE_TRY(check_folder_use(export_pipeline::STEP_NAMES[1], folder, settings.replaceEarlierExport));
     assets::asset_database &database = *assetDatabase;
     assets::cook_settings cook = {};
     cook.outputDirectory = std::string(COOKED_DIRECTORY);
@@ -2779,29 +2923,38 @@ core::result<void> export_run::state::move_into_place(export_wait wait) {
         fileInUse.reset();
     }
     export_move move = {};
-    std::string warning = {};
+    std::vector<std::string> warnings = {};
     if (!fileInUse.has_value()) {
+        // The lock keeps other exports out; this is for a game that a person put there.
+        CONJURE_TRY_ASSIGN(const folder_use use, check_folder_use(step, folder, settings.replaceEarlierExport));
         const bool copiesRuntime = settings.copyRuntime && !settings.distributionDirectory.empty();
-        core::result<earlier_export> earlier = find_earlier_export(folder, sources, copiesRuntime);
+        core::result<earlier_export> earlier = find_earlier_export(folder, sources, use, copiesRuntime);
         if (!earlier.has_value()) {
             return export_error(step, earlier.get_error());
         }
-        warning = std::move(earlier.value().warning);
+        if (!earlier.value().warning.empty()) {
+            warnings.push_back(std::move(earlier.value().warning));
+        }
         core::result<export_move> planned = work->plan_move(earlier.value().entries);
         if (!planned.has_value()) {
             return export_error(step, planned.get_error());
         }
         move = std::move(planned).value();
+        if (use != folder_use::EXPORTED_GAME && !move.aside.empty()) {
+            warnings.push_back(replaced_files_warning(folder, move.aside));
+        }
         fileInUse = find_file_in_use(folder, move.aside);
+        if (fileInUse.has_value() && wait == export_wait::BLOCK) {
+            fileInUse = wait_for_release(folder, move.aside, *fileInUse);
+        }
     }
     if (fileInUse.has_value()) {
         if (wait == export_wait::BLOCK) {
             return file_in_use_error(step, folder, *fileInUse);
         }
         std::string text = std::format(
-          "'{}' is in use: close the game in '{}' to finish the export",
-          display_utf8(*fileInUse),
-          display_utf8(folder)
+          "'{}' is in use: close the program that uses it to finish the export",
+          display_utf8(*fileInUse)
         );
         if (text != waitingFor) {
             CONJURE_LOG_INFO(LOG_ENGINE, "export: {}", text);
@@ -2815,7 +2968,7 @@ core::result<void> export_run::state::move_into_place(export_wait wait) {
         return export_error(step, std::format("moving the export into place: {}", moved.get_error().message()));
     }
     work.reset();
-    if (!warning.empty()) {
+    for (std::string &warning : warnings) {
         CONJURE_LOG_WARN(LOG_ENGINE, "export: {}", warning);
         report.warnings.push_back(std::move(warning));
     }
