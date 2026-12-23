@@ -7,7 +7,9 @@
 #include "conjure/assets/cooked_blob.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/writer.h"
+#include "conjure/core/reflect/reflect.h"
 #include "conjure/core/vfs/memory_file_system.h"
+#include "conjure/ecs/component.h"
 #include "conjure/scene/register.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_error.h"
@@ -15,6 +17,7 @@
 #include "conjure/scene/scene_serializer.h"
 #include "conjure/scene/scene_snapshot.h"
 
+#include <array>
 #include <optional>
 #include <span>
 #include <string>
@@ -23,6 +26,15 @@
 using namespace conjure;
 using namespace scene_test;
 using scene::scene_error;
+
+namespace {
+    struct scene_reload_label {
+        std::string text = {};
+    };
+}
+
+CONJURE_REFLECT_STRUCT(scene_reload_label, "test.scene_reload_label", CONJURE_FIELD(text));
+CONJURE_COMPONENT(scene_reload_label, "test.scene_reload_label");
 
 namespace {
 
@@ -307,6 +319,90 @@ TEST_SUITE("scene/scene_manager") {
         CHECK(fixture.scene().roots().size() == 2);
         CONJURE_UNUSED(good);
         fixture.base.step();
+    }
+
+    TEST_CASE("regression - #376 a scene stripped by a module change cannot replace or join the open scene") {
+        manager_fixture fixture = {};
+        auto &manager = fixture.manager();
+        auto &assetManager = fixture.base.assets;
+        const auto label = fixture.base.registry.register_component<scene_reload_label>();
+        CONJURE_REQUIRE_OK(label);
+        const ecs::entity source = fixture.base.create("source");
+        CONJURE_REQUIRE_OK(fixture.base.world.add<scene_reload_label>(source, {"saved by the module"}));
+        core::json::writer out = {};
+        CONJURE_REQUIRE_OK(scene::scene_serializer::save_scene(fixture.scene(), out));
+        const std::string original = out.finish();
+        add_scene_blob(fixture.base, fixture.sceneB, original, {});
+
+        const auto active = manager.load(fixture.sceneA);
+        CONJURE_REQUIRE_OK(active);
+        const ecs::entity authored = fixture.base.create("unsaved");
+        const auto held = assetManager.load_blocking(fixture.sceneB);
+        CONJURE_REQUIRE_OK(held);
+        const std::array<u16, 1> ids = {label.value().value};
+        CHECK(assetManager.release_component_values(ids, assets::component_release_reason::MODULE_CHANGE) == 1);
+        add_scene_blob(fixture.base, fixture.sceneB, "{", {});
+
+        const auto checkFailure = [&](const core::error &failure) {
+            CHECK(failure.is(scene_error::LOAD_FAILED));
+            CHECK(failure.message().find(fixture.sceneB.to_string()) != std::string::npos);
+            CHECK(failure.message().find("code module changed") != std::string::npos);
+            CHECK(failure.message().find("Repair or rebuild the module, then open the scene again.") !=
+              std::string::npos);
+        };
+        const auto checkQueued = [&](scene::load_mode mode) {
+            testing::log_capture logs = {};
+            logs.allow_errors();
+            const auto request = manager.request_load(fixture.sceneB, mode);
+            u32 failures = 0;
+            const core::event_subscription subscription =
+              manager.on_load_failed().subscribe([&](scene::load_request_id id, const core::error &failure) {
+                  ++failures;
+                  CHECK(id == request);
+                  CHECK_FALSE(manager.is_load_pending(fixture.sceneB));
+                  checkFailure(failure);
+              });
+            manager.apply_pending_loads();
+            CHECK(manager.is_load_pending(fixture.sceneB));
+            CHECK(failures == 0);
+            assetManager.flush();
+            manager.apply_pending_loads();
+            manager.apply_pending_loads();
+            CHECK(failures == 1);
+            CHECK(logs.contains(core::log_level::ERR, fixture.sceneB.to_string()));
+            CHECK_FALSE(manager.is_load_pending(fixture.sceneB));
+        };
+        SUBCASE("blocking load at startup or after the reread failed") {
+            const auto first = manager.load(fixture.sceneB);
+            REQUIRE_FALSE(first.has_value());
+            checkFailure(first.get_error());
+            // The failed reread leaves the previous, incomplete payload resident and reports LOADED.
+            const auto retry = manager.load(fixture.sceneB);
+            REQUIRE_FALSE(retry.has_value());
+            checkFailure(retry.get_error());
+        }
+        SUBCASE("queued replacement") {
+            checkQueued(scene::load_mode::REPLACE);
+        }
+        SUBCASE("queued addition") {
+            checkQueued(scene::load_mode::ADDITIVE);
+        }
+        CHECK(held.value().state() == assets::asset_state::LOADED);
+        CHECK(manager.is_loaded(active.value()));
+        CHECK_FALSE(manager.find_loaded(fixture.sceneB).has_value());
+        CHECK(fixture.scene().contains(authored));
+        CHECK(fixture.scene().name() == "alpha");
+        CHECK(fixture.scene().settings().root()["ambient"].as_f64() == doctest::Approx(0.5));
+        CHECK(fixture.scene().roots().size() == 3);
+
+        add_scene_blob(fixture.base, fixture.sceneB, original, {});
+        assetManager.reload(fixture.sceneB);
+        assetManager.flush();
+        CONJURE_REQUIRE_OK(manager.load(fixture.sceneB));
+        REQUIRE(fixture.scene().roots().size() == 1);
+        const ecs::entity restored = fixture.scene().roots().front().entity;
+        const auto &loaded = CONJURE_REQUIRE_NOT_NULL(fixture.base.world.get<scene_reload_label>(restored));
+        CHECK(loaded.text == "saved by the module");
     }
 
     TEST_CASE("regression - code sweep F627 request_load replaces by default, as load and load_file do") {

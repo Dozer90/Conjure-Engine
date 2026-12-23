@@ -140,6 +140,11 @@ bool prefab_asset_loader::release_component_values(
 ) const {
     CONJURE_UNUSED(stage);
     prefab_asset *asset = assets::payload_as<prefab_asset>(object);
-    return asset != nullptr && scene_loader_release(asset->archive, componentIds);
+    if (asset == nullptr || !scene_loader_release(asset->archive, componentIds)) {
+        return false;
+    }
+    // Keep this mark across failed reloads and further releases. Only a new decode supplies a complete copy.
+    asset->componentValuesStripped = true;
+    return true;
 }
 }

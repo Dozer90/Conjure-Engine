@@ -1,6 +1,7 @@
 #include "conjure/testing/doctest.h"
 
 #include "editor_test_support.h"
+#include "prefab_reload_support.h"
 
 #include "conjure/testing/log_capture.h"
 
@@ -2105,6 +2106,129 @@ TEST_SUITE("editor/commands_asset_prefab") {
             CHECK(manager->state_of(*id) == assets::asset_state::LOADED);
         }
         CHECK_FALSE(logs.contains(core::log_level::WARN, "load_blocking"));
+    }
+
+    TEST_CASE("regression - #376 prefab commands refuse a stripped copy until a successful reread") {
+        editor_test::headless_editor editor = {};
+        editor_test::reload_prefab fixture(editor);
+        (void) editor.create_entity("Live edit", fixture.root);
+        const std::string uuid = fixture.id.to_string();
+        std::string_view command = "prefab.instantiate";
+        core::json::document args = core::json::object({{"prefab", uuid}, {"count", 2}});
+        fixture.strip();
+
+        SUBCASE("instantiate waits for the reread") {
+            REQUIRE(editor.context().assets()->state_of(fixture.id) == assets::asset_state::RELOADING);
+        }
+        SUBCASE("revert of an already failed copy") {
+            fixture.fail_read();
+            command = "prefab.revert";
+            args = core::json::object({{"entity", fixture.root}});
+        }
+        SUBCASE("apply must not overwrite the original file") {
+            fixture.fail_read();
+            command = "prefab.apply";
+            args = core::json::object({{"entity", fixture.root}});
+        }
+        SUBCASE("a blocking read inside a batch encounters the missing blob") {
+            args = core::json::object({
+              {"commands", core::json::array({core::json::object({{"cmd", command}, {"args", args}})})},
+            });
+            command = "editor.batch";
+        }
+
+        const auto occurrences = [](std::string_view text, std::string_view value) {
+            REQUIRE_FALSE(value.empty());
+            usize count = 0;
+            usize position = text.find(value);
+            while (position != std::string_view::npos) {
+                ++count;
+                position = text.find(value, position + value.size());
+            }
+            return count;
+        };
+        const auto before = editor_test::capture_snapshot(editor);
+        REQUIRE(occurrences(before.scene, "from the prefab") == 1);
+        REQUIRE(occurrences(before.scene, "Live edit") == 1);
+        const u64 revision = editor.context().revision();
+        const usize entries = editor.context().undo().size();
+        const usize cursor = editor.context().undo().cursor();
+        // A repeat can now find the old copy LOADED at its original version.
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            const protocol_response reply = editor.send(command, args);
+            CHECK_FALSE(reply.ok);
+            CHECK(reply.errorCode == protocol_error_code::ASSET_NOT_FOUND);
+            CHECK_MESSAGE(reply.errorMessage.find(uuid) != std::string::npos, reply.errorMessage);
+            CHECK_MESSAGE(reply.errorMessage.find("code module changed") != std::string::npos, reply.errorMessage);
+            const auto after = editor_test::capture_snapshot(editor);
+            CHECK_MESSAGE(before == after, editor_test::describe_difference(before, after));
+            CHECK(editor.context().revision() == revision);
+            CHECK(editor.context().undo().size() == entries);
+            CHECK(editor.context().undo().cursor() == cursor);
+        }
+
+        fixture.repair();
+        (void) editor.ok(command, args);
+        CHECK(editor.context().undo().size() == entries + 1);
+        // The original instance already has the label. Both requested copies must bring their own.
+        const std::string recovered = editor.serialised_scene();
+        const bool placed = command == "prefab.instantiate" || command == "editor.batch";
+        CHECK(occurrences(recovered, "from the prefab") == (placed ? 3u : 1u));
+        CHECK(occurrences(recovered, "Live edit") == (command == "prefab.revert" ? 0u : 1u));
+        if (command == "prefab.apply") {
+            const std::string applied = editor_test::read_text_file(prefab_file(editor, "prefabs/cell"));
+            CHECK(occurrences(applied, "from the prefab") == 1);
+            CHECK(occurrences(applied, "Live edit") == 1);
+        }
+    }
+
+    TEST_CASE("regression - #376 a refused Apply at the start of Redo keeps the entry for retry") {
+        editor_test::headless_editor editor = {};
+        editor_test::reload_prefab fixture(editor);
+        (void) editor.create_entity("Live edit", fixture.root);
+        (void) editor.ok("scene.save");
+        const auto file = prefab_file(editor, "prefabs/cell");
+        const std::string original = editor_test::read_text_file(file);
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", fixture.root}}));
+        REQUIRE(editor_test::read_text_file(file) != original);
+        (void) editor.ok("history.undo");
+        REQUIRE(editor_test::read_text_file(file) == original);
+        fixture.strip();
+        fixture.fail_read();
+        const undo_stack &history = editor.context().undo();
+        REQUIRE(history.can_redo());
+        REQUIRE_FALSE(editor.context().scene_dirty());
+        const usize entries = history.size();
+        const usize cursor = history.cursor();
+        const u64 revision = editor.context().revision();
+        const auto before = editor_test::capture_snapshot(editor);
+        const auto refused = editor.send("history.redo");
+        CHECK_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::ASSET_NOT_FOUND);
+        CHECK(refused.errorMessage.find(fixture.id.to_string()) != std::string::npos);
+        CHECK(refused.errorDetails.root()["willSkip"].as_bool());
+        CHECK(history.size() == entries);
+        CHECK(history.cursor() == cursor);
+        CHECK(editor.context().revision() == revision);
+        CHECK_FALSE(editor.context().scene_dirty());
+        const auto after = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(before == after, editor_test::describe_difference(before, after));
+
+        SUBCASE("a complete reread lets the same Redo apply the edit") {
+            fixture.repair();
+            const auto retried = editor.ok("history.redo");
+            CHECK(retried.root()["applied"].as_u64() == 1);
+            CHECK(history.cursor() == cursor + 1);
+            CHECK(editor_test::read_text_file(file).find("Live edit") != std::string::npos);
+        }
+        SUBCASE("a second refusal skips that entry without applying it") {
+            const auto skipped = editor.ok("history.redo");
+            CHECK(skipped.root()["applied"].as_u64(1) == 0);
+            CHECK(skipped.root()["skipped"].size() == 1);
+            CHECK(history.size() == entries - 1);
+            CHECK_FALSE(editor.context().scene_dirty());
+            CHECK(editor_test::read_text_file(file) == original);
+        }
     }
 
     TEST_CASE("prefab.instantiate - a shut-down asset manager refuses the command at once") {

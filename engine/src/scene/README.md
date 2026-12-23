@@ -336,6 +336,12 @@ and only enqueue into the deferred buffer or push into scene-side queues. The sc
 override `asset_loader::release_component_values` (before-U0 W1 S3): on the main thread, when a module's
 component types go, the payload's const archive is swapped for `entity_archive::without_components`'s copy,
 so dropping the old archive destroys the module's values while its binary is still mapped.
+A failed reread keeps the stripped copy resident at its old version (#376). Blocking and queued scene loads
+check the slot before changing the open scene. Prefabs also carry the mark on the payload so even a copy
+passed to `instantiate_many` without a manager refuses placement. Comparison stays quiet during a reread
+and warns once per incomplete copy after a failed read. Revert and both refresh modes leave placed
+instances intact. Saving a scene still captures their live values. A successful read publishes a complete
+replacement and the caller can retry.
 
 ## Testing
 

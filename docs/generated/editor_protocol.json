@@ -1905,7 +1905,7 @@
         },
         {
             "name": "history.redo",
-            "summary": "Redoes the most recently undone entries. A blocked metadata restore reports blockedLabel and willSkip. A second failure without a history change skips the whole entry. Results and partial errors report applied, labels and skipped. With countSkipped, a skipped step uses up one of count.",
+            "summary": "Redoes the most recently undone entries. A blocked metadata restore or a refused prefab.apply at the start of an entry reports blockedLabel and willSkip if nothing changed. A second failure without a history change skips the whole entry. Results and partial errors report applied, labels and skipped. With countSkipped, a skipped step uses up one of count.",
             "flags": [
                 "not_in_batch"
             ],
@@ -5283,5 +5283,5 @@
         "UI_CONTRACT_NAME_TAKEN",
         "INTERNAL"
     ],
-    "schemaHash": "89117974dbc07abf"
+    "schemaHash": "ee2b210da2340fc3"
 }

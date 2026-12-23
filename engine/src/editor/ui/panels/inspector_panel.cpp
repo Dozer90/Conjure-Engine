@@ -14,8 +14,11 @@
 #include "conjure/editor/selection_set.h"
 
 #include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_slot.h"
+#include "conjure/assets/asset_types.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/hierarchy.h"
+#include "conjure/scene/prefab.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_snapshot.h"
 
@@ -25,6 +28,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <format>
 #include <initializer_list>
@@ -65,6 +69,8 @@ namespace conjure::editor::ui {
         constexpr std::string_view CHANGED_TEXT =
           "Changed during play: Stop puts back the value of before play unless it is pinned.";
         constexpr std::string_view CREATED_IN_PLAY_TEXT = "Created during play: a pin keeps the whole entity.";
+        constexpr std::string_view INCOMPLETE_PREFAB_TEXT =
+          "This prefab is incomplete after a code module change. Repair or rebuild the module and reload the prefab.";
 
         // The settings button's accessible name and tooltip, and its icon (editor UX round 2, item 12).
         constexpr std::string_view SETTINGS_TEXT = "Inspector settings";
@@ -867,15 +873,26 @@ namespace conjure::editor::ui {
         // persist_list promotes any pin on an entity created in play to the whole entity: say so before the click.
         const bool createdInPlay = playing && snapshot != nullptr && !snapshot->contains(guid);
         std::string prefabPath = {};
+        bool prefabIncomplete = false;
         if (!entity.is_null() && scene.world().has_raw(entity, scene.ids().prefabInstance)) {
             if (const scene::prefab_instance *instance = scene.world().get<scene::prefab_instance>(entity);
                 instance != nullptr) {
                 prefabPath = prefab_text(context, instance->prefab.id());
+                const assets::asset_slot *slot = instance->prefab.slot();
+                prefabIncomplete = slot != nullptr && slot->componentValuesStripped.load(std::memory_order_acquire);
+                if (prefabIncomplete && instance->prefab.state() == assets::asset_state::LOADED) {
+                    // The reread failed. Let diff explain the missing count once, even on a cache hit.
+                    const scene::prefab_asset *source = instance->prefab.get();
+                    if (source != nullptr && !source->warnedAboutOverrides) {
+                        (void) editor::support::prefab_override_count(scene, entity);
+                    }
+                }
             }
         }
         // The banner: "Prefab", its path in the prefab's own colour (3.16.12: the accent mixed two hues in one banner
         // in four themes), and the overrides Revert would drop, at its end, while there are any.
-        const std::optional<u32> overrides = prefabPath.empty() ? std::nullopt : override_count(context, guid);
+        const std::optional<u32> overrides = prefabPath.empty() || prefabIncomplete ?
+          std::nullopt : override_count(context, guid);
         const std::string overridesText = overrides.has_value() && *overrides > 0 ?
           std::format("{} {}", *overrides, *overrides == 1 ? "override" : "overrides") :
           std::string();
@@ -1017,9 +1034,9 @@ namespace conjure::editor::ui {
             const f32 half = std::max(0.0f, (actions.width() - gap) * 0.5f);
             const kit::rect revertSlot{actions.min, math::vec2(actions.min.x + half, actions.max.y)};
             const kit::rect applySlot{math::vec2(actions.max.x - half, actions.min.y), actions.max};
+            const kit::disabled_scope incomplete(prefabIncomplete);
             {
-                // Nothing to drop: a known count of none. An unknown count (the prefab's asset not loaded) leaves it
-                // on, and prefab.revert loads the asset.
+                // An unloaded prefab can still be loaded by prefab.revert. An incomplete copy cannot be used.
                 const bool nothing = overrides.has_value() && *overrides == 0;
                 const kit::disabled_scope none(nothing);
                 const kit::button_props revert = {
@@ -1031,6 +1048,7 @@ namespace conjure::editor::ui {
                     support::fire_command(context, "prefab.revert", core::json::object({{"entity", guidText}}));
                 }
                 (void) kit::tooltip(
+                  prefabIncomplete ? INCOMPLETE_PREFAB_TEXT :
                   nothing ? "Nothing to revert: the instance is as its prefab has it" :
                             "Put the instance back as its prefab has it, dropping its overrides"
                 );
@@ -1039,7 +1057,8 @@ namespace conjure::editor::ui {
             if (kit::button(APPLY_PREFAB_KEY, apply, applySlot)) {
                 support::fire_command(context, "prefab.apply", core::json::object({{"entity", guidText}}));
             }
-            (void) kit::tooltip("Write this instance's changes back into its prefab");
+            (void) kit::tooltip(prefabIncomplete ? INCOMPLETE_PREFAB_TEXT :
+                                                   "Write this instance's changes back into its prefab");
         }
 
         if (createdInPlay) {

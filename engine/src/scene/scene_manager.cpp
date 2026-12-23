@@ -5,10 +5,12 @@
 
 #include "conjure/scene/log_category.h"
 
+#include "conjure/assets/asset_slot.h"
 #include "conjure/core/assert.h"
 #include "conjure/core/log.h"
 
 #include <algorithm>
+#include <atomic>
 #include <utility>
 
 namespace conjure::scene {
@@ -69,11 +71,38 @@ scene_manager::~scene_manager() {
 /*===========================================================================*/
 // Loading
 
+namespace {
+    // A failed reread leaves the old scene LOADED even if a module change took its component values out.
+    [[nodiscard]] bool stripped_scene(const assets::asset_slot *slot) noexcept {
+        return slot != nullptr && slot->componentValuesStripped.load(std::memory_order_acquire)
+          && slot->type.load(std::memory_order_acquire) == assets::asset_type_traits<scene_asset>::id();
+    }
+
+    [[nodiscard]] core::error scene_load_failure(const assets::asset_id &id, const core::error *inner, bool stripped) {
+        if (stripped) {
+            return core::make_error(
+              scene_error::LOAD_FAILED,
+              "Scene asset {} is incomplete after a code module changed ({}). "
+              "Repair or rebuild the module, then open the scene again.",
+              id,
+              inner == nullptr ? std::string("no complete copy is available") : inner->to_string()
+            );
+        }
+        return core::make_error(
+          scene_error::LOAD_FAILED,
+          "scene asset {} failed to load: {}",
+          id,
+          inner == nullptr ? std::string("asset not found") : inner->to_string()
+        );
+    }
+}
+
 core::result<scene_id> scene_manager::load(const assets::asset_id &id, load_mode mode) {
     core::result<assets::asset_handle> loaded = mAssets->load_blocking(id);
-    if (!loaded.has_value()) {
-        return core::make_error(scene_error::LOAD_FAILED, "scene asset {} failed to load: {}", id,
-          loaded.get_error().to_string());
+    const bool stripped = stripped_scene(loaded.has_value() ? loaded.value().slot() : mAssets->find_slot(id));
+    if (!loaded.has_value() || stripped) {
+        const core::error *inner = loaded.has_value() ? mAssets->last_error(id) : &loaded.get_error();
+        return scene_load_failure(id, inner, stripped);
     }
     assets::asset_handle handle = std::move(loaded).value();
     const scene_asset *document = handle.get<scene_asset>();
@@ -196,10 +225,9 @@ void scene_manager::apply_pending_loads() {
         pending_load &request = mPending.front();
         const assets::asset_state state = request.handle.state();
         const bool failed = !request.handle.is_bound() || state == assets::asset_state::FAILED;
-        if (failed) {
-            const core::error *inner = mAssets->last_error(request.asset);
-            const core::error failure = core::make_error(scene_error::LOAD_FAILED, "scene asset {} failed to load: {}",
-              request.asset, inner == nullptr ? std::string("asset not found") : inner->to_string());
+        const bool stripped = state == assets::asset_state::LOADED && stripped_scene(request.handle.slot());
+        if (failed || stripped) {
+            const core::error failure = scene_load_failure(request.asset, mAssets->last_error(request.asset), stripped);
             CONJURE_LOG_ERROR(LOG_SCENE, "{}", failure.message());
             const load_request_id id = request.id;
             mPending.erase(mPending.begin());

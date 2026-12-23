@@ -77,7 +77,7 @@ CONJURE_DECLARE_ASSET_TYPE(conjure::scene::prefab_asset, "conjure.scene.prefab")
 
 <div class="function-declaration" id="function-prefab-diff-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<a href="prefab/prefab-diff.html">prefab_diff</a>&gt; diff(<span class="k">const</span> <a href="scene/scene.html">scene</a> &amp;source, <a href="../ecs/entity/entity.html">ecs::entity</a> root);</code></pre></div>
 
-<p>Compares the instance with its loaded asset entry by entry (matched through <code><a href="components/prefab-link.html">prefab_link</a></code>). <code>NOT_A_PREFAB_INSTANCE</code>, <code>PREFAB_NOT_LOADED</code>.</p>
+<p>Compares the instance with its loaded asset entry by entry (matched through <code><a href="components/prefab-link.html">prefab_link</a></code>). <code>NOT_A_PREFAB_INSTANCE</code>, <code>PREFAB_NOT_LOADED</code>. A prefab stripped by a module change gives <code>PREFAB_NOT_LOADED</code>. The first comparison after a failed reread warns once for that copy.</p>
 
 #### `prefab::instance_root_of` {#function-prefab-instance-root-of}
 
@@ -89,13 +89,13 @@ CONJURE_DECLARE_ASSET_TYPE(conjure::scene::prefab_asset, "conjure.scene.prefab")
 
 <div class="function-declaration" id="function-prefab-instantiate-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<a href="../ecs/entity/entity.html">ecs::entity</a>&gt; instantiate( <a href="scene/scene.html">scene</a> &amp;target, <span class="k">const</span> <a href="prefab/prefab-asset.html">prefab_asset</a> &amp;asset, <span class="k">const</span> <a href="scene/instantiate-options.html">instantiate_options</a> &amp;options = {} );</code></pre></div>
 
-<p>Instantiates the prefab (every guid regenerated) and returns the root, which carries a <code><a href="components/prefab-instance.html">prefab_instance</a></code> bound to the asset; entities without a <code><a href="components/prefab-link.html">prefab_link</a></code> receive their entry&#x27;s guid.</p>
+<p>Instantiates the prefab (every guid regenerated) and returns the root, which carries a <code><a href="components/prefab-instance.html">prefab_instance</a></code> bound to the asset; entities without a <code><a href="components/prefab-link.html">prefab_link</a></code> receive their entry&#x27;s guid. <code>PREFAB_NOT_LOADED</code> if the archive is missing or lost component values during a module change.</p>
 
 #### `prefab::instantiate_many` {#function-prefab-instantiate-many}
 
 <div class="function-declaration" id="function-prefab-instantiate-many-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; instantiate_many( <a href="scene/scene.html">scene</a> &amp;target, <span class="k">const</span> <a href="prefab/prefab-asset.html">prefab_asset</a> &amp;asset, <a href="../core/types.html#symbol-u32">u32</a> count, <span class="k">const</span> <a href="scene/instantiate-options.html">instantiate_options</a> &amp;options, std::span&lt;<a href="../ecs/entity/entity.html">ecs::entity</a>&gt; outRoots );</code></pre></div>
 
-<p><code>count</code> instances in one batch; <code>outRoots</code> receives the roots in order.</p>
+<p><code>count</code> instances in one batch; <code>outRoots</code> receives the roots in order. As with instantiate, an incomplete prefab gives <code>PREFAB_NOT_LOADED</code> before placing any copy.</p>
 
 #### `prefab::mark_instance` {#function-prefab-mark-instance}
 
@@ -107,13 +107,13 @@ CONJURE_DECLARE_ASSET_TYPE(conjure::scene::prefab_asset, "conjure.scene.prefab")
 
 <div class="function-declaration" id="function-prefab-refresh-instances-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/types.html#symbol-u32">u32</a> refresh_instances( <a href="scene/scene.html">scene</a> &amp;target, <span class="k">const</span> <a href="../assets/asset-types.html#symbol-asset-id">assets::asset_id</a> &amp;prefab, <span class="k">bool</span> onlyUnmodified = true );</code></pre></div>
 
-<p>Reverts every instance of the prefab (only the unmodified ones by default). Returns how many were reverted.</p>
+<p>Reverts every instance of the prefab (only the unmodified ones by default). Both modes skip instances of an incomplete prefab. Returns how many were reverted.</p>
 
 #### `prefab::revert` {#function-prefab-revert}
 
 <div class="function-declaration" id="function-prefab-revert-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; revert(<a href="scene/scene.html">scene</a> &amp;target, <a href="../ecs/entity/entity.html">ecs::entity</a> root);</code></pre></div>
 
-<p>Replaces the instance with a fresh one at the same place, keeping the root&#x27;s guid, name and local transform. <code>NOT_A_PREFAB_INSTANCE</code>, <code>PREFAB_NOT_LOADED</code>, and <code>PREFAB_MULTIPLE_ROOTS</code> or <code>HIERARCHY_TOO_DEEP</code> when the current asset no longer fits at the instance&#x27;s place; the instance is left untouched on these errors.</p>
+<p>Replaces the instance with a fresh one at the same place, keeping the root&#x27;s guid, name and local transform. <code>NOT_A_PREFAB_INSTANCE</code>, <code>PREFAB_NOT_LOADED</code>, and <code>PREFAB_MULTIPLE_ROOTS</code> or <code>HIERARCHY_TOO_DEEP</code> when the current asset no longer fits at the instance&#x27;s place; the instance is left untouched on these errors. A prefab stripped by a module change gives <code>PREFAB_NOT_LOADED</code>.</p>
 
 #### `prefab::unpack` {#function-prefab-unpack}
 

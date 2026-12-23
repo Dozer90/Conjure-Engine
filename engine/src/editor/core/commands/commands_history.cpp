@@ -268,7 +268,8 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "history.redo",
-            "Redoes the most recently undone entries. A blocked metadata restore reports blockedLabel and willSkip. "
+            "Redoes the most recently undone entries. A blocked metadata restore or a refused prefab.apply "
+            "at the start of an entry reports blockedLabel and willSkip if nothing changed. "
             "A second failure without a history change skips the whole entry. Results and partial errors "
             "report applied, labels and skipped. With countSkipped, a skipped step uses up one of count.",
             STEP_ARGS,

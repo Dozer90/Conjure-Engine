@@ -199,8 +199,9 @@ namespace conjure::scene {
 
             /// <summary>
             /// Loads a scene asset synchronously (load_blocking, dependencies included) and applies it.
-            /// LOAD_FAILED when the asset is not a scene or failed to load; SCENE_NOT_LOADED when an
-            /// on_structure_changed handler unloads the scene before its load finishes.
+            /// Returns LOAD_FAILED when the asset is not a scene, failed to load or still lacks component
+            /// values after a code module changed. The open scene stays intact. Retry after a successful reread.
+            /// Returns SCENE_NOT_LOADED when an on_structure_changed handler unloads the scene during loading.
             /// </summary>
             [[nodiscard]] core::result<scene_id> load(const assets::asset_id &id, load_mode mode = load_mode::REPLACE);
 
@@ -243,9 +244,9 @@ namespace conjure::scene {
             void unload_all();
 
             /// <summary>
-            /// Body of scene.apply_pending_loads: pending unloads, then pending loads in request order
-            /// (a FAILED asset drops its request with ERROR and on_load_failed; a load still in flight
-            /// stops the pass).
+            /// Applies pending unloads, then pending loads in request order. A load still in flight stops
+            /// the pass. A failed asset or a scene left incomplete by a module change drops its request,
+            /// logs an error and fires on_load_failed without applying the scene.
             /// </summary>
             void apply_pending_loads();
 

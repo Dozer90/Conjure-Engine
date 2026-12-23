@@ -31,10 +31,10 @@ namespace conjure::scene {
         BAD_FORMAT,               // header "format" missing or wrong, or an entity without components
         UNSUPPORTED_VERSION,      // header "version" newer than SCENE_FORMAT_VERSION
         PREFAB_MULTIPLE_ROOTS,    // a prefab archive does not have exactly one root, at entry 0
-        PREFAB_NOT_LOADED,        // the prefab asset of an instance is not resident
+        PREFAB_NOT_LOADED,        // prefab not resident or incomplete after a module change
         NOT_A_PREFAB_INSTANCE,    // the entity carries no prefab_instance
         SCENE_NOT_LOADED,         // the scene_id names no loaded scene
-        LOAD_FAILED,              // the scene asset FAILED while a request waited
+        LOAD_FAILED,              // scene read failed or the copy is incomplete after a module change
         BUILDER_INVALID,          // prefab_builder without a single root, or an unknown node
         COUNT
     };

@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `89117974dbc07abf`
+- schemaHash: `ee2b210da2340fc3`
 - commands: 127
 
 ## `asset.create_folder`
@@ -989,9 +989,10 @@ Result:
 
 Flags: `not_in_batch`
 
-Redoes the most recently undone entries. A blocked metadata restore reports blockedLabel and willSkip. A second
-failure without a history change skips the whole entry. Results and partial errors report applied, labels and
-skipped. With countSkipped, a skipped step uses up one of count.
+Redoes the most recently undone entries. A blocked metadata restore or a refused prefab.apply at the start of an
+entry reports blockedLabel and willSkip if nothing changed. A second failure without a history change skips the
+whole entry. Results and partial errors report applied, labels and skipped. With countSkipped, a skipped step uses
+up one of count.
 
 Arguments:
 

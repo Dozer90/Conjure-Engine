@@ -9,6 +9,7 @@
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_meta.h"
+#include "conjure/assets/asset_slot.h"
 #include "conjure/assets/assets_error.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/json/writer.h"
@@ -17,10 +18,12 @@
 #include "conjure/scene/components.h"
 #include "conjure/scene/prefab.h"
 #include "conjure/scene/register.h"
+#include "conjure/scene/scene_error.h"
 #include "conjure/scene/scene_serializer.h"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <format>
 #include <functional>
 #include <memory>
@@ -196,8 +199,24 @@ namespace conjure::editor::support {
             prefab_cleanup cleanup = {};
         };
 
+        // The old payload stays LOADED after a failed reread. Check before the completion can replace
+        // an instance or write it back to disk, including when load_blocking encountered the failure itself.
+        [[nodiscard]] bool stripped_prefab(const assets::asset_slot *slot) noexcept {
+            return slot != nullptr && slot->componentValuesStripped.load(std::memory_order_acquire) &&
+              slot->type.load(std::memory_order_acquire) == assets::asset_type_traits<scene::prefab_asset>::id();
+        }
+
+        [[nodiscard]] core::error incomplete_prefab(const assets::asset_id &id) {
+            return core::make_error(
+              scene::scene_error::PREFAB_NOT_LOADED,
+              "Prefab {} is incomplete after a code module changed. Repair or rebuild the module, "
+              "then retry once the prefab has loaded again.",
+              id
+            );
+        }
+
         /// <summary>
-        /// The payload of a loaded prefab handle, or ASSET_NOT_FOUND for an asset of another type.
+        /// Only a complete prefab can be used to finish the command.
         /// </summary>
         core::result<const scene::prefab_asset *> prefab_payload(const assets::asset_handle &handle) {
             const scene::prefab_asset *asset = handle.get<scene::prefab_asset>();
@@ -206,6 +225,9 @@ namespace conjure::editor::support {
                   protocol_error_code::ASSET_NOT_FOUND,
                   std::format("asset {} did not load as a prefab", handle.id().to_string())
                 );
+            }
+            if (stripped_prefab(handle.slot())) {
+                return incomplete_prefab(handle.id());
             }
             return asset;
         }
@@ -368,10 +390,12 @@ namespace conjure::editor::support {
                   assets::blocking_load_warning::EXPECTED
                 );
                 if (!loaded.has_value()) {
+                    const core::error failure = stripped_prefab(manager.find_slot(completion.id)) ?
+                      incomplete_prefab(completion.id) : wrap(loaded.get_error());
                     if (completion.cleanup) {
                         completion.cleanup(context);
                     }
-                    return wrap(loaded.get_error());
+                    return failure;
                 }
                 return finish_now(invocation, completion, loaded.value());
             }
@@ -992,7 +1016,13 @@ namespace conjure::editor::support {
             completion.finish = [entity, id](editor_context &owner, const scene::prefab_asset &asset) {
                 return finish_apply(entity, id, owner, asset);
             };
-            return run_completion(invocation, std::move(completion));
+            auto applied = run_completion(invocation, std::move(completion));
+            // Redo runs synchronously. Only the incomplete-payload check returns this scene error before
+            // finish_apply runs. Failures after a write must keep their normal partial-failure handling.
+            if (!applied.has_value() && applied.get_error().is(scene::scene_error::PREFAB_NOT_LOADED)) {
+                invocation.errorDetails.set("unchanged", true);
+            }
+            return applied;
         }
 
         core::result<command_outcome> prefab_revert(command_invocation &invocation) {

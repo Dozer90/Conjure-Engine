@@ -40,6 +40,9 @@ namespace conjure::scene {
         core::uuid rootGuid = {};                          // guid of entry 0 in the file
         std::vector<assets::asset_id> dependencies = {};   // sorted, from the blob header
         assets::asset_id id = {};                          // the asset's own uuid (bound into new instances)
+        // A copy can outlive its slot's next publication or be placed in a scene without an asset manager.
+        bool componentValuesStripped = false;              // this archive lost values when a module unloaded
+        bool warnedAboutOverrides = false;                 // one warning per incomplete payload, scene thread only
     };
 }
 
@@ -101,6 +104,7 @@ namespace conjure::scene {
         /// <summary>
         /// Instantiates the prefab (every guid regenerated) and returns the root, which carries a
         /// prefab_instance bound to the asset; entities without a prefab_link receive their entry's guid.
+        /// PREFAB_NOT_LOADED if the archive is missing or lost component values during a module change.
         /// </summary>
         [[nodiscard]] CONJURE_API core::result<ecs::entity> instantiate(
           scene &target,
@@ -110,6 +114,7 @@ namespace conjure::scene {
 
         /// <summary>
         /// 'count' instances in one batch; outRoots receives the roots in order.
+        /// As with instantiate, an incomplete prefab gives PREFAB_NOT_LOADED before placing any copy.
         /// </summary>
         [[nodiscard]] CONJURE_API core::result<void> instantiate_many(
           scene &target,
@@ -137,7 +142,8 @@ namespace conjure::scene {
 
         /// <summary>
         /// Compares the instance with its loaded asset entry by entry (matched through prefab_link).
-        /// NOT_A_PREFAB_INSTANCE, PREFAB_NOT_LOADED.
+        /// NOT_A_PREFAB_INSTANCE, PREFAB_NOT_LOADED. A prefab stripped by a module change gives
+        /// PREFAB_NOT_LOADED. The first comparison after a failed reread warns once for that copy.
         /// </summary>
         [[nodiscard]] CONJURE_API core::result<prefab_diff> diff(const scene &source, ecs::entity root);
 
@@ -145,7 +151,7 @@ namespace conjure::scene {
         /// Replaces the instance with a fresh one at the same place, keeping the root's guid, name and
         /// local transform. NOT_A_PREFAB_INSTANCE, PREFAB_NOT_LOADED, and PREFAB_MULTIPLE_ROOTS or
         /// HIERARCHY_TOO_DEEP when the current asset no longer fits at the instance's place; the instance is
-        /// left untouched on these errors.
+        /// left untouched on these errors. A prefab stripped by a module change gives PREFAB_NOT_LOADED.
         /// </summary>
         [[nodiscard]] CONJURE_API core::result<void> revert(scene &target, ecs::entity root);
 
@@ -157,8 +163,8 @@ namespace conjure::scene {
         [[nodiscard]] CONJURE_API core::result<prefab_document> apply(const scene &source, ecs::entity root);
 
         /// <summary>
-        /// Reverts every instance of the prefab (only the unmodified ones by default). Returns how
-        /// many were reverted.
+        /// Reverts every instance of the prefab (only the unmodified ones by default). Both modes
+        /// skip instances of an incomplete prefab. Returns how many were reverted.
         /// </summary>
         [[nodiscard]] CONJURE_API u32 refresh_instances(
           scene &target,

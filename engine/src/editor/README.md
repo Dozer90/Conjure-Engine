@@ -202,6 +202,16 @@ refuses it without `MUTATES` or with `NO_UNDO`, and `editor_module_consumer` dro
 `prefab.apply` keeps the promise by replaying as an `asset.restore` of the bytes it wrote when it ran while
 playing.
 
+After a code module change, a failed reread can leave a prefab resident without some component values
+(#376). The Inspector hides the override count even if it cached one at the same version. Revert and Apply
+stay disabled with an explanation. A pending reread hides the count and disables both actions without
+logging a repair warning. The commands also refuse placement, Revert and Apply before changing
+the scene, history or files. Once a complete copy loads, the Inspector refreshes and the commands can be
+retried. A Redo that starts with a refused Apply keeps the entry for a retry. A second refusal skips that
+entry. Earlier commands in the same entry still count as a partial replay. A startup scene in this condition
+follows the startup failure path below. Repair or rebuild the module and open the scene again without
+restarting the editor.
+
 ## Frame integration
 
 `editor_application` pushes a core layer (`editor-core`) whose `on_update` calls `editor_context::tick`: poll

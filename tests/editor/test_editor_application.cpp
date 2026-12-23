@@ -833,6 +833,48 @@ TEST_SUITE("editor/editor_application") {
         CHECK(warnings == 1);
     }
 
+    TEST_CASE("regression - #376 editor_application never adopts a refused startup scene as the save target") {
+        testing::log_capture logs = {};
+        logs.allow_errors();   // The importer reports the malformed source.
+        testing::temp_directory directory = {};
+        write_project(directory.path(), "refused", R"("startup_scene": "scenes/main.scene.json")");
+        constexpr std::string_view ORIGINAL = R"({"version":1,"entities":[)";
+        const auto file = directory.write_file("assets/scenes/main.scene.json", ORIGINAL);
+        editor_options options = editor_test::scratch_editor_options(user_config_in(directory));
+        options.projectPath = directory.path();
+        options.trustProject = true;
+
+        // Boot twice against the same file, including any import state left by the first attempt.
+        for (u32 attempt = 0; attempt < 2; ++attempt) {
+            CAPTURE(attempt);
+            editor_application application = {};
+            CONJURE_REQUIRE_OK(application.initialise(options, {}));
+            const auto warning = application.startup_scene_warning();
+            REQUIRE(warning.has_value());
+            CHECK(warning->root()["code"].as_string() == "STARTUP_SCENE_FAILED");
+            CHECK(warning->root()["message"].as_string().find("scenes/main.scene.json") != std::string_view::npos);
+            REQUIRE_FALSE(application.context().has_scene());
+            CHECK(application.context().scene_path().empty());
+            CHECK(editor_test::read_text_file(file) == ORIGINAL);
+            CONJURE_CHECK_ERROR(
+              execute(application, "scene.save", core::json::object({})), protocol_error_code::SCENE_NOT_OPEN
+            );
+            CHECK(editor_test::read_text_file(file) == ORIGINAL);
+
+            CONJURE_REQUIRE_OK(execute(application, "scene.new", core::json::object({{"name", "Fresh"}})));
+            REQUIRE(application.context().has_scene());
+            REQUIRE(application.context().scene_path().empty());
+            CHECK(editor_test::read_text_file(file) == ORIGINAL);
+            const auto saved = execute(application, "scene.save", core::json::object({}));
+            REQUIRE_FALSE(saved.has_value());
+            CHECK(saved.get_error().is(protocol_error_code::INVALID_ARGS));
+            CHECK(saved.get_error().message().find("use scene.save_as") != std::string::npos);
+            CHECK(editor_test::read_text_file(file) == ORIGINAL);
+            application.shutdown();
+            CHECK(editor_test::read_text_file(file) == ORIGINAL);
+        }
+    }
+
     TEST_CASE("editor_application - startup_scene_warning is empty without an engine and for a scene-less project") {
         editor_application idle = {};
         CHECK_FALSE(idle.startup_scene_warning().has_value());

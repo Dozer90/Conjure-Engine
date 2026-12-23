@@ -4,6 +4,7 @@
 #include "conjure/testing/temp_directory.h"
 
 #include "editor_test_support.h"
+#include "prefab_reload_support.h"
 
 #include "kit/support/kit_test_support.h"
 #include "ui/draw_test_support.h"
@@ -2539,6 +2540,102 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(record().find(inspector_panel::REVERT_PREFAB_KEY)->has(kit::item_state_flags::DISABLED));
         (void) editor.ok("history.undo");
         CHECK(has_component(editor, root, SPRITE));
+    }
+
+    TEST_CASE("regression - #376 the Inspector stays quiet during a successful prefab rebuild") {
+        editor_test::headless_editor editor = {};
+        editor_test::reload_prefab fixture(editor);
+        select(editor, fixture.root);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+
+        const testing::log_capture logs;
+        fixture.begin_rebuild();
+        draw(editor, panel, scope);
+        const auto &apply = CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::APPLY_PREFAB_KEY));
+        CHECK(apply.has(kit::item_state_flags::DISABLED));
+        fixture.finish_rebuild();
+        draw(editor, panel, scope);
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "Cannot compare overrides"));
+        const auto &ready = CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::APPLY_PREFAB_KEY));
+        CHECK_FALSE(ready.has(kit::item_state_flags::DISABLED));
+    }
+
+    TEST_CASE("regression - #376 the Inspector drops cached overrides until a complete prefab reloads") {
+        editor_test::headless_editor editor = {};
+        editor_test::reload_prefab fixture(editor);
+        (void) editor.ok("component.add", core::json::object({{"entity", fixture.root}, {"type", "sprite"}}));
+        select(editor, fixture.root);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        constexpr std::array ACTIONS = {inspector_panel::REVERT_PREFAB_KEY, inspector_panel::APPLY_PREFAB_KEY};
+        const auto checkBanner = [&](bool incomplete) {
+            const kit::record_item &banner = CONJURE_REQUIRE_NOT_NULL(record().find("prefab"));
+            const kit::record_item *count = inside(kit::widget_kind::LABEL, banner.bounds, 2);
+            if (incomplete) {
+                CHECK(count == nullptr);
+            } else {
+                REQUIRE(count != nullptr);
+                CHECK(text_of(*count) == "1 override");
+            }
+            for (const std::string_view key : ACTIONS) {
+                CAPTURE(key);
+                const kit::record_item &button = CONJURE_REQUIRE_NOT_NULL(record().find(key));
+                CHECK(button.has(kit::item_state_flags::DISABLED) == incomplete);
+            }
+        };
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        checkBanner(false);
+        const u64 revision = editor.context().revision();
+        const u32 counted = panel.override_counts();
+        draw(editor, panel, scope);
+        REQUIRE(panel.override_counts() == counted);
+
+        // The cached positive count is already stale during the reread, before the failure is published.
+        fixture.strip();
+        const testing::log_capture logs;
+        draw(editor, panel, scope);
+        checkBanner(true);
+        CHECK(panel.override_counts() == counted);
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "Cannot compare overrides"));
+        fixture.fail_read();
+        REQUIRE(editor.context().revision() == revision);
+        for (const std::string_view key : ACTIONS) {
+            CAPTURE(key);
+            scope.set_mouse(CONJURE_REQUIRE_NOT_NULL(record().find(key)).bounds.centre(), false);
+            for (i32 frame = 0; frame < 41; ++frame) {
+                draw(editor, panel, scope);
+            }
+            checkBanner(true);
+            const auto items = record().items();
+            CHECK(std::any_of(items.begin(), items.end(), [](const kit::record_item &item) {
+                return item.kind == kit::widget_kind::LABEL &&
+                  text_of(item).find("incomplete after a code module change") != std::string_view::npos;
+            }));
+        }
+        CHECK(panel.override_counts() == counted);
+        const std::string uuid = fixture.id.to_string();
+        u32 warnings = 0;
+        for (const std::string &message : logs.messages(core::log_level::WARN)) {
+            if (message.find("overrides") != std::string::npos && message.find(uuid) != std::string::npos) {
+                ++warnings;
+            }
+        }
+        CHECK(warnings == 1);
+
+        // A complete publication alone restores both controls and counts the real override once.
+        fixture.repair();
+        REQUIRE(editor.context().revision() == revision);
+        draw(editor, panel, scope);
+        checkBanner(false);
+        draw(editor, panel, scope);
+        CHECK(panel.override_counts() == counted + 1);
     }
 
     TEST_CASE("regression - phase4a data-4 the banner does not count its overrides every frame of play or of a drag") {

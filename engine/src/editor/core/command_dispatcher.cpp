@@ -17,8 +17,8 @@ namespace conjure::editor {
         constexpr usize MAX_ECHOED_NAME_BYTES = 128;
 
         /// <summary>
-        /// Only the restore knows whether it wrote anything and whether rollback put the original sidecar
-        /// back. Its error code alone cannot tell us if it is safe to repeat the step.
+        /// Only a command that knows it left everything unchanged can offer a retry. A later failure
+        /// cannot undo earlier commands in the same step.
         /// </summary>
         [[nodiscard]] protocol_error_code history_error(
           const protocol_request &request,
@@ -26,7 +26,8 @@ namespace conjure::editor {
           bool first,
           bool *outUnchanged
         ) {
-            if (first && request.command == "asset.restore" && response.errorDetails.root()["unchanged"].as_bool()) {
+            const bool retryable = request.command == "asset.restore" || request.command == "prefab.apply";
+            if (first && retryable && response.errorDetails.root()["unchanged"].as_bool()) {
                 if (outUnchanged != nullptr) {
                     *outUnchanged = true;
                 }

@@ -9,7 +9,9 @@
 #include "conjure/assets/cooked_blob.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/writer.h"
+#include "conjure/core/reflect/reflect.h"
 #include "conjure/core/vfs/memory_file_system.h"
+#include "conjure/ecs/component.h"
 #include "conjure/ecs/ecs_error.h"
 #include "conjure/ecs/serialization.h"
 #include "conjure/scene/prefab.h"
@@ -19,6 +21,8 @@
 #include "conjure/scene/scene_serializer.h"
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstring>
 #include <memory>
 #include <optional>
@@ -29,6 +33,15 @@
 using namespace conjure;
 using namespace scene_test;
 using scene::scene_error;
+
+namespace {
+    struct prefab_reload_label {
+        std::string text = {};
+    };
+}
+
+CONJURE_REFLECT_STRUCT(prefab_reload_label, "test.prefab_reload_label", CONJURE_FIELD(text));
+CONJURE_COMPONENT(prefab_reload_label, "test.prefab_reload_label");
 
 namespace {
 
@@ -645,6 +658,131 @@ TEST_SUITE("scene/prefab") {
           scene::scene_serializer::parse_prefab(parsed.value().root(), fixture.registry);
         CONJURE_REQUIRE_OK(reparsed);
         CHECK(reparsed.value().archive->entity_count() == 3);
+    }
+
+    TEST_CASE("regression - #376 a stripped prefab cannot be placed, compared or reverted until a complete read") {
+        scene_fixture fixture = {};
+        register_prefab_types(fixture);
+        scene::scene &target = fixture.active();
+        const auto label = fixture.registry.register_component<prefab_reload_label>();
+        CONJURE_REQUIRE_OK(label);
+        const ecs::entity source = fixture.create("Lamp");
+        CONJURE_REQUIRE_OK(fixture.world.add<prefab_reload_label>(source, {"from the prefab"}));
+        const auto document = scene::prefab::build_document(target, source, "Lamp");
+        CONJURE_REQUIRE_OK(document);
+        const assets::asset_id id = publish_prefab(fixture, document.value(), 42);
+        CONJURE_REQUIRE_OK(target.destroy_now(source));
+        const auto original = fixture.source->read(id);
+        CONJURE_REQUIRE_OK(original);
+        const auto held = fixture.assets.load_blocking(id);
+        CONJURE_REQUIRE_OK(held);
+        const auto current = [&]() -> const scene::prefab_asset & {
+            return CONJURE_REQUIRE_NOT_NULL(held->get<scene::prefab_asset>());
+        };
+        const auto placed = scene::prefab::instantiate(target, current());
+        CONJURE_REQUIRE_OK(placed);
+        const ecs::entity root = placed.value();
+        const core::uuid guid = target.guid_of(root).value();
+        const auto live = [&](ecs::entity entity) -> std::string & {
+            return CONJURE_REQUIRE_NOT_NULL(fixture.world.get<prefab_reload_label>(entity)).text;
+        };
+        REQUIRE(live(root) == "from the prefab");
+        const auto failRead = [&]() {
+            testing::log_capture logs = {};
+            fixture.source->add(assets::make_cooked_blob(original->header, {}, {std::byte{'{'}}));
+            fixture.assets.flush();
+            REQUIRE(held->state() == assets::asset_state::LOADED);
+            REQUIRE(fixture.assets.last_error(id) != nullptr);
+        };
+        const std::array<u16, 1> ids = {label.value().value};
+        const auto strip = [&]() {
+            REQUIRE(fixture.assets.release_component_values(ids, assets::component_release_reason::MODULE_CHANGE) == 1);
+            REQUIRE(held->state() == assets::asset_state::RELOADING);
+        };
+        const auto checkWarning = [&]() {
+            testing::log_capture logs = {};
+            const auto changes = scene::prefab::diff(target, root);
+            REQUIRE_FALSE(changes.has_value());
+            CHECK(changes.get_error().is(scene_error::PREFAB_NOT_LOADED));
+            CHECK(changes.get_error().message().find(id.to_string()) != std::string::npos);
+            CHECK(changes.get_error().message().find("code module changed") != std::string::npos);
+            CONJURE_CHECK_ERROR(scene::prefab::diff(target, root), scene_error::PREFAB_NOT_LOADED);
+            CHECK(logs.count(core::log_level::WARN) == 1);
+            CHECK(logs.contains(core::log_level::WARN, id.to_string()));
+            CHECK(logs.contains(core::log_level::WARN, "overrides"));
+        };
+        SUBCASE("a failed ordinary reload leaves a complete prefab usable") {
+            fixture.assets.reload(id);
+            failRead();
+            const auto changes = scene::prefab::diff(target, root);
+            CONJURE_REQUIRE_OK(changes);
+            CHECK(changes->empty());
+            CONJURE_REQUIRE_OK(scene::prefab::revert(target, root));
+            CHECK(live(target.find_guid(guid)) == "from the prefab");
+        }
+        SUBCASE("a comparison refuses a pending rebuild quietly and warns once after each failed read") {
+            strip();
+            {
+                testing::log_capture logs = {};
+                CONJURE_CHECK_ERROR(scene::prefab::diff(target, root), scene_error::PREFAB_NOT_LOADED);
+                CHECK(logs.count(core::log_level::WARN) == 0);
+            }
+            failRead();
+            checkWarning();
+            fixture.source->add(original.value());
+            fixture.assets.reload(id);
+            fixture.assets.flush();
+            CONJURE_REQUIRE_OK(scene::prefab::diff(target, root));
+            strip();
+            failRead();
+            checkWarning();
+        }
+        SUBCASE("a copy stays incomplete even when placed without a manager after recovery") {
+            strip();
+            const scene::prefab_asset copy = current();
+            CONJURE_CHECK_ERROR(scene::prefab::instantiate(target, current()), scene_error::PREFAB_NOT_LOADED);
+            CHECK(fixture.world.entity_count() == 1);
+            fixture.assets.flush();
+            ecs::world world(fixture.registry);
+            scene::scene unbound(world, nullptr);
+            std::array<ecs::entity, 2> roots = {};
+            CONJURE_CHECK_ERROR(
+              scene::prefab::instantiate_many(unbound, copy, 2, {}, roots), scene_error::PREFAB_NOT_LOADED
+            );
+            CHECK(world.entity_count() == 0);
+            CONJURE_REQUIRE_OK(scene::prefab::instantiate_many(unbound, current(), 2, {}, roots));
+            CHECK(world.entity_count() == 2);
+        }
+        SUBCASE("a normal refresh cannot mistake a removed label for an unmodified instance") {
+            strip();
+            CONJURE_REQUIRE_OK(fixture.world.remove<prefab_reload_label>(root));
+            CHECK(scene::prefab::refresh_instances(target, id) == 0);
+            CHECK(target.contains(root));
+        }
+        SUBCASE("revert and forced refresh keep a live edit and saving the scene writes it") {
+            strip();
+            live(root) = "edited in the scene";
+            failRead();
+            CONJURE_CHECK_ERROR(scene::prefab::revert(target, root), scene_error::PREFAB_NOT_LOADED);
+            CHECK(scene::prefab::refresh_instances(target, id, false) == 0);
+            REQUIRE(target.contains(root));
+            CHECK(target.guid_of(root) == guid);
+            CHECK(live(root) == "edited in the scene");
+            core::vfs::memory_file_system files = {};
+            CONJURE_REQUIRE_OK(scene::scene_serializer::save_scene_file(target, files, "placed.scene.json"));
+            const auto text = files.read_text_file("placed.scene.json");
+            CONJURE_REQUIRE_OK(text);
+            const auto saved = core::json::document::parse(text.value());
+            CONJURE_REQUIRE_OK(saved);
+            const auto components = saved->root()["archive"]["entities"][0]["components"];
+            CHECK(components["test.prefab_reload_label"]["text"].as_string() == "edited in the scene");
+
+            fixture.source->add(original.value());
+            fixture.assets.reload(id);
+            fixture.assets.flush();
+            CONJURE_REQUIRE_OK(scene::prefab::revert(target, root));
+            CHECK(live(target.find_guid(guid)) == "from the prefab");
+        }
     }
 
     TEST_CASE("prefab - refresh_instances reverts only unmodified") {

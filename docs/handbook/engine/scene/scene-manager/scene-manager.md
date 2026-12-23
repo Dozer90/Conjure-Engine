@@ -82,7 +82,7 @@ class CONJURE_API scene_manager
 
 <div class="function-declaration" id="function-apply-pending-loads-1"><pre><code><span class="k">void</span> apply_pending_loads();</code></pre></div>
 
-<p>Body of <code>scene.apply_pending_loads</code>: pending unloads, then pending loads in request order (a <code>FAILED</code> asset drops its request with ERROR and <code>on_load_failed</code>; a load still in flight stops the pass).</p>
+<p>Applies pending unloads, then pending loads in request order. A load still in flight stops the pass. A failed asset or a scene left incomplete by a module change drops its request, logs an error and fires <code>on_load_failed</code> without applying the scene.</p>
 
 #### `assets` {#function-assets}
 
@@ -138,7 +138,7 @@ class CONJURE_API scene_manager
     <span class="k">const</span> <a href="../../assets/asset-types.html#symbol-asset-id">assets::asset_id</a> &amp;id,
     <a href="../scene-manager.html#symbol-load-mode">load_mode</a> mode = load_mode::REPLACE);</code></pre></div>
 
-<p>Loads a scene asset synchronously (<code>load_blocking</code>, dependencies included) and applies it. <code>LOAD_FAILED</code> when the asset is not a scene or failed to load; <code>SCENE_NOT_LOADED</code> when an <code>on_structure_changed</code> handler unloads the scene before its load finishes.</p>
+<p>Loads a scene asset synchronously (<code>load_blocking</code>, dependencies included) and applies it. Returns <code>LOAD_FAILED</code> when the asset is not a scene, failed to load or still lacks component values after a code module changed. The open scene stays intact. Retry after a successful reread. Returns <code>SCENE_NOT_LOADED</code> when an <code>on_structure_changed</code> handler unloads the scene during loading.</p>
 
 #### `load_file` {#function-load-file}
 

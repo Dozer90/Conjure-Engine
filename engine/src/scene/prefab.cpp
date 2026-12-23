@@ -4,6 +4,7 @@
 
 #include "conjure/scene/log_category.h"
 
+#include "conjure/assets/asset_types.h"
 #include "conjure/core/assert.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/log.h"
@@ -29,6 +30,15 @@ namespace {
 
     [[nodiscard]] core::error not_loaded(ecs::entity root, const assets::asset_id &id) {
         return core::make_error(scene_error::PREFAB_NOT_LOADED, "the prefab {} of entity {} is not resident", id, root);
+    }
+
+    [[nodiscard]] core::error incomplete_prefab(const assets::asset_id &id) {
+        return core::make_error(
+          scene_error::PREFAB_NOT_LOADED,
+          "prefab {} is missing component values after a code module changed. Wait for the prefab to load again "
+          "or repair the module and retry.",
+          id
+        );
     }
 
     /// <summary>
@@ -163,6 +173,9 @@ core::result<void> instantiate_many(
     if (asset.archive == nullptr) {
         return core::make_error(scene_error::PREFAB_NOT_LOADED, "the prefab asset {} has no archive", asset.id);
     }
+    if (asset.componentValuesStripped) {
+        return incomplete_prefab(asset.id);
+    }
     if (outRoots.size() < count) {
         return core::error(core::error_code::INVALID_ARGUMENT, "instantiate_many needs one root slot per instance");
     }
@@ -265,9 +278,18 @@ core::result<prefab_diff> diff(const scene &source, ecs::entity root) {
     if (instance == nullptr) {
         return not_instance(root);
     }
-    const prefab_asset *asset = instance->prefab.get();
+    prefab_asset *asset = instance->prefab.get();
     if (asset == nullptr || asset->archive == nullptr) {
         return not_loaded(root, instance->prefab.id());
+    }
+    if (asset->componentValuesStripped) {
+        const core::error failure = incomplete_prefab(asset->id);
+        // A successful module rebuild also strips the old copy while its replacement is in flight.
+        if (instance->prefab.state() == assets::asset_state::LOADED && !asset->warnedAboutOverrides) {
+            asset->warnedAboutOverrides = true;
+            CONJURE_LOG_WARN(LOG_SCENE, "Cannot compare overrides: {}", failure.message());
+        }
+        return failure;
     }
     const ecs::entity_archive &assetArchive = *asset->archive;
     CONJURE_TRY_ASSIGN(const ecs::entity_archive instanceArchive, scene_serializer::capture_subtree(source, root));
@@ -386,6 +408,9 @@ core::result<void> revert(scene &target, ecs::entity root) {
     const prefab_asset *asset = instance->prefab.get();
     if (asset == nullptr || asset->archive == nullptr) {
         return not_loaded(root, instance->prefab.id());
+    }
+    if (asset->componentValuesStripped) {
+        return incomplete_prefab(asset->id);
     }
     const std::optional<core::uuid> rootGuid = target.guid_of(root);
     const core::string_id rootName = target.name_of(root);
