@@ -250,7 +250,7 @@ namespace {
         if (error) {
             return core::error(
               core::error_code::IO_FAILURE,
-              std::format("cannot read '{}': {}", display(folder), error.message())
+              std::format("cannot read '{}': {}", display(folder), core::system_error_message(error))
             );
         }
         return files;
@@ -276,7 +276,7 @@ managed_export_staging::~managed_export_staging() {
           LOG_ENGINE,
           "export: could not remove the MSBuild staging directory '{}': {}",
           display(mDirectory),
-          error.message()
+          core::system_error_message(error)
         );
     }
 }
@@ -308,7 +308,7 @@ core::result<managed_export_staging> managed_export_staging::create(const std::f
     if (error) {
         return core::error(
           core::error_code::IO_FAILURE,
-          std::format("cannot create '{}': {}", display(directory), error.message())
+          std::format("cannot create '{}': {}", display(directory), core::system_error_message(error))
         );
     }
     if (!created) {
@@ -485,7 +485,7 @@ core::result<void> conjure::engine::remove_managed_documentation_files(const std
         if (error) {
             return core::error(
               core::error_code::IO_FAILURE,
-              std::format("cannot remove '{}': {}", display(path), error.message())
+              std::format("cannot remove '{}': {}", display(path), core::system_error_message(error))
             );
         }
     }

@@ -10,6 +10,7 @@
 #include "modules/shadow_copy.h"
 
 #include "conjure/core/assert.h"
+#include "conjure/core/error.h"
 #include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/log.h"
 #include "conjure/core/string_id.h"
@@ -151,7 +152,9 @@ namespace {
                   "module '{}': cannot copy '{}': {}",
                   moduleName,
                   entryPath.generic_string(),
-                  statusFailure ? statusFailure.message() : std::string("it is neither a file nor a folder")
+                  statusFailure
+                    ? core::system_error_message(statusFailure)
+                    : std::string("it is neither a file nor a folder")
                 );
             }
 
@@ -169,7 +172,7 @@ namespace {
                   moduleName,
                   entryPath.generic_string(),
                   destination.generic_string(),
-                  copyFailure.message()
+                  core::system_error_message(copyFailure)
                 );
             }
         }
@@ -180,7 +183,7 @@ namespace {
               "module '{}': cannot list '{}': {}",
               moduleName,
               source.generic_string(),
-              failure.message()
+              core::system_error_message(failure)
             );
         }
         return {};
@@ -205,7 +208,7 @@ namespace {
               "module '{}': cannot resolve '{}': {}",
               moduleName,
               source.generic_string(),
-              failure.message()
+              core::system_error_message(failure)
             );
         }
         if (std::find(openFolders.begin(), openFolders.end(), canonicalSource) != openFolders.end()) {
@@ -224,7 +227,7 @@ namespace {
               "module '{}': cannot create '{}': {}",
               moduleName,
               target.generic_string(),
-              failure.message()
+              core::system_error_message(failure)
             );
         }
 
@@ -262,7 +265,7 @@ namespace {
               "module '{}': cannot list '{}': {}",
               moduleName,
               folder.generic_string(),
-              failure.message()
+              core::system_error_message(failure)
             );
         }
 
@@ -274,7 +277,7 @@ namespace {
                   "module '{}': cannot remove '{}' left by an earlier export: {}",
                   moduleName,
                   byProduct.generic_string(),
-                  failure.message()
+                  core::system_error_message(failure)
                 );
             }
         }
@@ -305,7 +308,7 @@ namespace {
               "module '{}': cannot resolve '{}': {}",
               moduleName,
               source.generic_string(),
-              failure.message()
+              core::system_error_message(failure)
             );
         }
         const std::filesystem::path canonicalTarget =
@@ -316,7 +319,7 @@ namespace {
               "module '{}': cannot resolve '{}': {}",
               moduleName,
               target.generic_string(),
-              failure.message()
+              core::system_error_message(failure)
             );
         }
         // Compared element by element: target holds source when all of target's elements start source's.
@@ -558,7 +561,7 @@ result<discover_report> module_manager::discover(const std::filesystem::path &se
           module_error::MANIFEST_NOT_FOUND,
           "cannot list module search directory '{}': {}",
           searchDirectory.generic_string(),
-          failure.message()
+          core::system_error_message(failure)
         );
     }
     const auto byDirectoryName = [](const std::filesystem::path &left, const std::filesystem::path &right) {
@@ -909,7 +912,7 @@ result<void> module_manager::export_layout(
               "module '{}': cannot create '{}': {}",
               manifest.name,
               targetRoot.generic_string(),
-              failure.message()
+              core::system_error_message(failure)
             );
         }
 
@@ -969,7 +972,7 @@ result<void> module_manager::export_layout(
                   "module '{}': cannot create '{}': {}",
                   manifest.name,
                   target.parent_path().generic_string(),
-                  failure.message()
+                  core::system_error_message(failure)
                 );
             }
             std::filesystem::copy_file(
@@ -985,7 +988,7 @@ result<void> module_manager::export_layout(
                   manifest.name,
                   source.generic_string(),
                   target.generic_string(),
-                  failure.message()
+                  core::system_error_message(failure)
                 );
             }
         }

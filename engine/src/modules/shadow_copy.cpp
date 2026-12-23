@@ -6,6 +6,7 @@
 
 #include "conjure/core/assert.h"
 #include "conjure/core/clock.h"
+#include "conjure/core/error.h"
 #include "conjure/core/file_lock.h"
 #include "conjure/core/log.h"
 #include "conjure/core/process.h"
@@ -49,7 +50,7 @@ namespace {
               "cannot copy '{}' to '{}': {}",
               source.generic_string(),
               destination.generic_string(),
-              failure.message()
+              core::system_error_message(failure)
             );
         }
         return {};
@@ -98,13 +99,13 @@ namespace {
             if (removeFailure && removal.complete) {
                 removal.complete = false;
                 removal.firstKept = classicDirectory / entry.path().filename();
-                removal.firstError = removeFailure.message();
+                removal.firstError = core::system_error_message(removeFailure);
             }
         }
         if (failure && removal.complete) {
             removal.complete = false;
             removal.firstKept = classicDirectory;
-            removal.firstError = std::format("cannot list the folder: {}", failure.message());
+            removal.firstError = std::format("cannot list the folder: {}", core::system_error_message(failure));
         }
         return removal;
     }
@@ -268,7 +269,7 @@ result<std::unique_ptr<modules::detail::shadow_cache_instance>> modules::detail:
           module_error::BINARY_COPY_FAILED,
           "cannot create the shadow copy directory '{}': {}",
           root.generic_string(),
-          failure.message()
+          core::system_error_message(failure)
         );
     }
 
@@ -283,7 +284,7 @@ result<std::unique_ptr<modules::detail::shadow_cache_instance>> modules::detail:
               module_error::BINARY_COPY_FAILED,
               "cannot create the shadow copy instance folder '{}': {}",
               directory.generic_string(),
-              failure.message()
+              core::system_error_message(failure)
             );
         }
         if (!created) {
@@ -360,7 +361,7 @@ result<std::filesystem::path> conjure::modules::detail::shadow_copy_binary(
           module_error::BINARY_COPY_FAILED,
           "cannot create shadow copy directory '{}': {}",
           targetDirectory.generic_string(),
-          failure.message()
+          core::system_error_message(failure)
         );
     }
 
@@ -377,7 +378,7 @@ result<std::filesystem::path> conjure::modules::detail::shadow_copy_binary(
           "cannot copy '{}' to '{}': {}",
           binaryPath.generic_string(),
           target.generic_string(),
-          failure.message()
+          core::system_error_message(failure)
         );
     }
 
@@ -442,7 +443,7 @@ void conjure::modules::detail::clean_shadow_copy_cache(const std::filesystem::pa
                   LOG_MODULES,
                   "shadow copy cache: cannot remove '{}' ({}); a loaded module may still hold it",
                   classicPath.generic_string(),
-                  removeFailure.message()
+                  core::system_error_message(removeFailure)
                 );
             }
             continue;
@@ -490,7 +491,11 @@ void conjure::modules::detail::clean_shadow_copy_cache(const std::filesystem::pa
                 if (!std::filesystem::exists(entry.path(), existsFailure) && !existsFailure) {
                     continue;
                 }
-                note_unknown(scan, classicPath, std::format("cannot list the folder: {}", emptyFailure.message()));
+                note_unknown(
+                  scan,
+                  classicPath,
+                  std::format("cannot list the folder: {}", core::system_error_message(emptyFailure))
+                );
                 continue;
             }
             if (empty) {
@@ -531,7 +536,7 @@ void conjure::modules::detail::clean_shadow_copy_cache(const std::filesystem::pa
           LOG_MODULES,
           "shadow copy cache: cannot list '{}': {}",
           cacheDirectory.generic_string(),
-          failure.message()
+          core::system_error_message(failure)
         );
     }
 }

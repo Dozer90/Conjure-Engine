@@ -341,7 +341,7 @@ core::result<bool> conjure::engine::add_ui_reference_to_game_project(const std::
     if (probe) {
         return core::error(
           core::error_code::IO_FAILURE,
-          std::format("cannot read '{}': {}", game_project_display_path(project), probe.message())
+          std::format("cannot read '{}': {}", game_project_display_path(project), core::system_error_message(probe))
         );
     }
     const std::u8string name = absolute.filename().generic_u8string();

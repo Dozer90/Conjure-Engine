@@ -19,6 +19,7 @@
 #include "conjure/core/assert.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/dynamic_library.h"
+#include "conjure/core/error.h"
 #include "conjure/core/executable_path.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
@@ -230,7 +231,10 @@ namespace {
         // instead of a copy that does nothing or lands one level too deep.
         std::filesystem::copy_file(source, destination, std::filesystem::copy_options::overwrite_existing, error);
         if (error) {
-            return export_error(step, std::format("copying '{}': {}", source.generic_string(), error.message()));
+            return export_error(
+              step,
+              std::format("copying '{}': {}", source.generic_string(), core::system_error_message(error))
+            );
         }
         copied.push_back(destination.lexically_relative(outputDirectory).generic_string());
         return core::result<void>::success();
@@ -339,7 +343,10 @@ namespace {
             walker.increment(error);
         }
         if (error) {
-            return export_error(step, std::format("reading '{}': {}", source.generic_string(), error.message()));
+            return export_error(
+              step,
+              std::format("reading '{}': {}", source.generic_string(), core::system_error_message(error))
+            );
         }
         // A directory lists its files in the file system's order; in the byte order of their names the report
         // reads the same everywhere.
@@ -388,7 +395,10 @@ namespace {
         std::error_code error = {};
         std::filesystem::create_directories(destination, error);
         if (error) {
-            return export_error(step, std::format("creating '{}': {}", destination.generic_string(), error.message()));
+            return export_error(
+              step,
+              std::format("creating '{}': {}", destination.generic_string(), core::system_error_message(error))
+            );
         }
         // The explicit iterator: the range-for increments with the throwing operator++ (CONVENTIONS 3).
         std::filesystem::recursive_directory_iterator walker(source, std::filesystem::directory_options::none, error);
@@ -404,18 +414,28 @@ namespace {
                 if (error) {
                     return export_error(
                       step,
-                      std::format("creating '{}': {}", target.parent_path().generic_string(), error.message())
+                      std::format(
+                        "creating '{}': {}",
+                        target.parent_path().generic_string(),
+                        core::system_error_message(error)
+                      )
                     );
                 }
                 std::filesystem::copy_file(path, target, std::filesystem::copy_options::overwrite_existing, error);
                 if (error) {
-                    return export_error(step, std::format("copying '{}': {}", path.generic_string(), error.message()));
+                    return export_error(
+                      step,
+                      std::format("copying '{}': {}", path.generic_string(), core::system_error_message(error))
+                    );
                 }
             }
             walker.increment(error);
         }
         if (error) {
-            return export_error(step, std::format("reading '{}': {}", source.generic_string(), error.message()));
+            return export_error(
+              step,
+              std::format("reading '{}': {}", source.generic_string(), core::system_error_message(error))
+            );
         }
         copied.push_back(destination.lexically_relative(outputDirectory).generic_string());
         return core::result<void>::success();
@@ -1022,7 +1042,10 @@ namespace {
         std::error_code error = {};
         std::filesystem::create_directories(destination, error);
         if (error) {
-            return export_error(step, std::format("creating '{}': {}", display_utf8(destination), error.message()));
+            return export_error(
+              step,
+              std::format("creating '{}': {}", display_utf8(destination), core::system_error_message(error))
+            );
         }
         const core::result<std::vector<std::filesystem::path>> documentationFiles =
           managed_documentation_files(source);
@@ -1052,14 +1075,17 @@ namespace {
                 if (error) {
                     return export_error(
                       step,
-                      std::format("copying '{}': {}", display_utf8(walker->path()), error.message())
+                      std::format("copying '{}': {}", display_utf8(walker->path()), core::system_error_message(error))
                     );
                 }
             }
             walker.increment(error);
         }
         if (error) {
-            return export_error(step, std::format("reading '{}': {}", display_utf8(source), error.message()));
+            return export_error(
+              step,
+              std::format("reading '{}': {}", display_utf8(source), core::system_error_message(error))
+            );
         }
         return core::result<void>::success();
     }
@@ -1104,7 +1130,10 @@ namespace {
             temporary = std::filesystem::absolute(temporary, temporaryError);
         }
         if (temporaryError) {
-            return export_error(step, std::format("finding the temporary directory: {}", temporaryError.message()));
+            return export_error(
+              step,
+              std::format("finding the temporary directory: {}", core::system_error_message(temporaryError))
+            );
         }
         core::result<managed_export_staging> staged =
           managed_export_staging::create(temporary / std::format("conjure_export_{}", core::uuid::generate()));
@@ -1995,7 +2024,11 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
     if (fsError) {
         return export_error(
           "prepare",
-          std::format("resolving '{}': {}", settings.outputDirectory.generic_string(), fsError.message())
+          std::format(
+            "resolving '{}': {}",
+            settings.outputDirectory.generic_string(),
+            core::system_error_message(fsError)
+          )
         );
     }
     CONJURE_TRY(check_output_directory(output, *loaded));
@@ -2017,7 +2050,11 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
         if (fsError) {
             return export_error(
               "prepare",
-              std::format("resolving '{}': {}", display_utf8(settings.artifactsDirectory), fsError.message())
+              std::format(
+                "resolving '{}': {}",
+                display_utf8(settings.artifactsDirectory),
+                core::system_error_message(fsError)
+              )
             );
         }
     }
@@ -2040,7 +2077,11 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
         if (fsError) {
             return export_error(
               "prepare",
-              std::format("resolving '{}': {}", display_utf8(settings.prebuiltManagedDirectory), fsError.message())
+              std::format(
+                "resolving '{}': {}",
+                display_utf8(settings.prebuiltManagedDirectory),
+                core::system_error_message(fsError)
+              )
             );
         }
         if (config.scripting.enabled && settings.publishManaged) {
@@ -2050,7 +2091,10 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
     const std::vector<std::filesystem::path> createdFolders = missing_folders(output);
     std::filesystem::create_directories(output, fsError);
     if (fsError) {
-        return export_error("prepare", std::format("creating '{}': {}", output.generic_string(), fsError.message()));
+        return export_error(
+          "prepare",
+          std::format("creating '{}': {}", output.generic_string(), core::system_error_message(fsError))
+        );
     }
     if (!artifacts.empty()) {
         // Once the output directory exists, so that the file system decides whether two spellings name the same

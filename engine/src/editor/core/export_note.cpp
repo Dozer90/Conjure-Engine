@@ -2,6 +2,7 @@
 
 #include "conjure/editor/log_category.h"
 
+#include "conjure/core/error.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/log.h"
@@ -26,7 +27,12 @@ namespace conjure::editor {
             std::error_code error = {};
             std::filesystem::remove(file, error);
             if (error) {
-                CONJURE_LOG_WARN(LOG_EDITOR, "the note '{}' could not be removed: {}", to_utf8(file), error.message());
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR,
+                  "the note '{}' could not be removed: {}",
+                  to_utf8(file),
+                  core::system_error_message(error)
+                );
             }
         }
 
