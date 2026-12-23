@@ -510,7 +510,7 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
 
     TEST_CASE("export_dialog - zero canary vertices and zero stock items in every built-in theme at 100 and 150 % "
       "[kit_conformance]") {
-        editor_test::headless_editor editor = {};
+        editor_test::headless_editor editor(exporting_editor());
         (void) editor.ok("scene.save");
         export_dialog dialog = {};
         dialog.set_open(true);

@@ -683,7 +683,9 @@ TEST_SUITE("editor/editor_application") {
     TEST_CASE("editor_application - --export into an exported game exits with 1 unless --overwrite is given") {
         testing::log_capture logs = {};
         testing::temp_directory directory = {};
-        write_project(directory.path() / "project", "export_again");
+        // Without scripting: the case is about the folder, and a build without the scripting module has no managed code
+        // to publish.
+        write_project(directory.path() / "project", "export_again", R"("scripting": {"enabled": false})");
         const std::filesystem::path output = directory.path() / "exported";
         const auto exportWith = [&](bool overwrite) {
             editor_options options = editor_test::scratch_editor_options(user_config_in(directory));
