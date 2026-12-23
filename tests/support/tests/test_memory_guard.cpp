@@ -5,6 +5,7 @@
 
 #include "conjure/core/error.h"
 #include "conjure/core/memory/tracked_allocation.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/process.h"
 #include "conjure/core/result.h"
 
@@ -109,6 +110,24 @@ TEST_SUITE("testing/memory_guard") {
 
     /*-----------------------------------------------------------------------*/
     // Through the child executable (the destructor fails the case; only visible from outside)
+
+#if CONJURE_PLATFORM_LINUX
+    TEST_CASE("regression - #378 a runtime free across the baseline leaves the guard balanced") {
+        const auto run = run_support_child(
+          {"-tc=support_child - release an earlier runtime block", "--conjure-isolated"}
+        );
+        CHECK_MESSAGE(run.exitCode == 0, run.standardOutput);
+    }
+
+    TEST_CASE("regression - #378 a single engine leak in a runtime callback still fails the guard") {
+        const auto run = run_support_child(
+          {"-tc=support_child - leak one block in a runtime callback", "--conjure-isolated"}
+        );
+        CHECK(run.exitCode != 0);
+        CHECK(run.exitCode != SKIP_EXIT_CODE);
+        CHECK(output_contains(run.standardOutput, "memory_guard: 1 allocation(s) still live"));
+    }
+#endif
 
     TEST_CASE("memory_guard - a leaked block fails the case") {
         const core::process_result run = run_support_child(

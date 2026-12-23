@@ -46,6 +46,12 @@
 // made and the test thread grows as one leak (+1). Classifying each allocation by its call site rather
 // than by its thread's start would remove both limits, at a cost per allocation.
 //
+// Linux integration tests only (#378), also exercised in the support child: the hosted runtime
+// keeps workers alive across cases. It can call operator new on the main thread, then free the block
+// from a worker after another case took its baseline. Treat direct calls from that runtime as foreign
+// on any thread. Its callbacks into the build still count, even on workers the runtime started.
+// Other executables (in particular benchmarks) keep the thread-origin rule above.
+//
 // Engine code never throws, so an exhausted heap ends the process instead of raising
 // std::bad_alloc; a test that runs out of memory has failed in any case.
 //
@@ -91,6 +97,7 @@
     #include <dlfcn.h>
     #include <execinfo.h>
     #include <limits.h>
+    #include <link.h>
     #include <pthread.h>
     #include <stdlib.h>     // posix_memalign and realpath are POSIX, not ISO C
     #include <unistd.h>
@@ -216,6 +223,13 @@ extern "C" __declspec(allocate(".CRT$XLY")) const PIMAGE_TLS_CALLBACK CONJURE_TE
 
 #if CONJURE_PLATFORM_LINUX
 
+#if defined(CONJURE_TEST_RUNTIME_LIBRARY)
+    // GNU and LLVM ELF linkers delimit the executable's text. Its allocations (the hot path) never
+    // need to consult the loader. CoreCLR loads on demand, after the start-up probe has finished.
+    extern "C" const char __executable_start[];
+    extern "C" const char _etext[];
+#endif
+
 namespace {
     enum class thread_origin : unsigned char {
         UNKNOWN,
@@ -281,6 +295,61 @@ namespace {
         });
     }
 
+#if defined(CONJURE_TEST_RUNTIME_LIBRARY)
+    bool is_hosted_runtime(std::string_view path) noexcept {
+        const std::size_t slash = path.rfind('/');
+        const std::string_view name = slash == std::string_view::npos ? path : path.substr(slash + 1);
+        return name == CONJURE_TEST_RUNTIME_LIBRARY;
+    }
+
+    // The CLR and its stand-in in the support child stay mapped until process exit. Once found,
+    // keep the runtime's executable range per thread so allocating there need not take a loader
+    // lock. Never remember a miss: a later test can be the first to load the runtime.
+    struct code_range {
+        std::uintptr_t begin = 0;
+        std::uintptr_t end = 0;
+    };
+
+    int find_runtime_code(dl_phdr_info *object, std::size_t, void *context) noexcept {
+        if (object->dlpi_name == nullptr || !is_hosted_runtime(object->dlpi_name)) {
+            return 0;
+        }
+        code_range &range = *static_cast<code_range *>(context);
+        for (std::size_t index = 0; index < object->dlpi_phnum; ++index) {
+            const auto &segment = object->dlpi_phdr[index];
+            if (segment.p_type == PT_LOAD && (segment.p_flags & PF_X) != 0) {
+                if (range.end != 0) {
+                    // More than one text segment. Never assume the gap between them belongs to it.
+                    range = {};
+                    break;
+                }
+                range.begin = object->dlpi_addr + segment.p_vaddr;
+                range.end = range.begin + segment.p_memsz;
+            }
+        }
+        return 1;
+    }
+
+    bool runtime_caller(const void *caller) noexcept {
+        const auto address = reinterpret_cast<std::uintptr_t>(caller);
+        if (address >= reinterpret_cast<std::uintptr_t>(__executable_start)
+          && address < reinterpret_cast<std::uintptr_t>(_etext)) {
+            return false;
+        }
+        constinit thread_local code_range runtime = {};
+        if (runtime.end != 0) {
+            return address >= runtime.begin && address < runtime.end;
+        }
+        Dl_info info = {};
+        if (caller == nullptr || dladdr(caller, &info) == 0 || info.dli_fname == nullptr
+          || !is_hosted_runtime(info.dli_fname)) {
+            return false;
+        }
+        dl_iterate_phdr(&find_runtime_code, &runtime);
+        return true;
+    }
+#endif
+
     /// <summary>
     /// True when the shared object at 'path' lies in the build's directory or below it.
     /// </summary>
@@ -327,6 +396,12 @@ namespace {
             if (info.dli_fname != nullptr && is_runtime_object(info.dli_fname)) {
                 continue;
             }
+#if defined(CONJURE_TEST_RUNTIME_LIBRARY)
+            if (info.dli_fname != nullptr && is_hosted_runtime(info.dli_fname)) {
+                // Check individual allocations on this thread too. A callback can be engine code.
+                return thread_origin::BUILD;
+            }
+#endif
             return is_build_object(info.dli_fname) ? thread_origin::BUILD : thread_origin::FOREIGN;
         }
         return thread_origin::BUILD;
@@ -336,19 +411,27 @@ namespace {
     /// Whether an allocation on the calling thread is counted; the thread is placed at its first one.
     /// Allocations made while it is being placed are counted.
     /// </summary>
-    bool counts_allocations() noexcept {
+    bool counts_allocations([[maybe_unused]] const void *caller) noexcept {
+        if (sPlacingThread) {
+            return true;
+        }
         if (sThreadOrigin == thread_origin::UNKNOWN) {
-            if (sPlacingThread) {
-                return true;
-            }
             sPlacingThread = true;
             sThreadOrigin = place_thread();
             sPlacingThread = false;
         }
+#if defined(CONJURE_TEST_RUNTIME_LIBRARY)
+        if (sThreadOrigin == thread_origin::BUILD) {
+            sPlacingThread = true;
+            const bool fromRuntime = runtime_caller(caller);
+            sPlacingThread = false;
+            return !fromRuntime;
+        }
+#endif
         return sThreadOrigin != thread_origin::FOREIGN;
     }
 
-    void *allocate_tagged(std::size_t size, std::size_t alignment) noexcept {
+    void *allocate_tagged(std::size_t size, std::size_t alignment, const void *caller) noexcept {
         // As tracked_allocate: an alignment that is not a power of two asserts, then fails.
         const bool validAlignment = conjure::core::memory::is_power_of_two(alignment);
         CONJURE_ASSERT(validAlignment, "alignment {} is not a power of two", alignment);
@@ -364,7 +447,7 @@ namespace {
         if (posix_memalign(&block, actualAlignment, header + std::max<std::size_t>(size, 1)) != 0) {
             return nullptr;
         }
-        const bool counted = counts_allocations();
+        const bool counted = counts_allocations(caller);
         if (counted) {
             conjure::core::memory::record_allocation(size);
         }
@@ -465,7 +548,7 @@ namespace {
 // Routing
 
 namespace {
-    void *allocate(std::size_t size, std::size_t alignment) noexcept {
+    void *allocate(std::size_t size, std::size_t alignment, [[maybe_unused]] const void *caller) noexcept {
 #if CONJURE_PLATFORM_WINDOWS
         void *uncounted = try_allocate_uncounted(size, alignment);
         if (uncounted != nullptr) {
@@ -473,7 +556,7 @@ namespace {
         }
 #endif
 #if CONJURE_PLATFORM_LINUX
-        return allocate_tagged(size, alignment);
+        return allocate_tagged(size, alignment, caller);
 #else
         return conjure::core::memory::tracked_allocate(size, alignment);
 #endif
@@ -494,8 +577,8 @@ namespace {
 #endif
     }
 
-    void *allocate_or_terminate(std::size_t size, std::size_t alignment) noexcept {
-        void *pointer = allocate(size, alignment);
+    void *allocate_or_terminate(std::size_t size, std::size_t alignment, const void *caller) noexcept {
+        void *pointer = allocate(size, alignment, caller);
         if (pointer == nullptr) {
             std::fprintf(stderr, "conjure tests: out of memory (%zu bytes, alignment %zu)\n", size, alignment);
             std::fflush(stderr);
@@ -510,37 +593,47 @@ namespace {
 /*===========================================================================*/
 // Allocation
 
+// Capture the immediate return address in the replacement itself. A helper's caller would
+// be operator new, and looking any further up the stack would also hide engine callbacks.
+#if CONJURE_PLATFORM_LINUX && defined(CONJURE_TEST_RUNTIME_LIBRARY)
+    #define CONJURE_ALLOCATION_CALLER __builtin_extract_return_addr(__builtin_return_address(0))
+#else
+    #define CONJURE_ALLOCATION_CALLER nullptr
+#endif
+
 void *operator new(std::size_t size) {
-    return allocate_or_terminate(size, NEW_ALIGNMENT);
+    return allocate_or_terminate(size, NEW_ALIGNMENT, CONJURE_ALLOCATION_CALLER);
 }
 
 void *operator new[](std::size_t size) {
-    return allocate_or_terminate(size, NEW_ALIGNMENT);
+    return allocate_or_terminate(size, NEW_ALIGNMENT, CONJURE_ALLOCATION_CALLER);
 }
 
 void *operator new(std::size_t size, std::align_val_t alignment) {
-    return allocate_or_terminate(size, static_cast<std::size_t>(alignment));
+    return allocate_or_terminate(size, static_cast<std::size_t>(alignment), CONJURE_ALLOCATION_CALLER);
 }
 
 void *operator new[](std::size_t size, std::align_val_t alignment) {
-    return allocate_or_terminate(size, static_cast<std::size_t>(alignment));
+    return allocate_or_terminate(size, static_cast<std::size_t>(alignment), CONJURE_ALLOCATION_CALLER);
 }
 
 void *operator new(std::size_t size, const std::nothrow_t &) noexcept {
-    return allocate(size, NEW_ALIGNMENT);
+    return allocate(size, NEW_ALIGNMENT, CONJURE_ALLOCATION_CALLER);
 }
 
 void *operator new[](std::size_t size, const std::nothrow_t &) noexcept {
-    return allocate(size, NEW_ALIGNMENT);
+    return allocate(size, NEW_ALIGNMENT, CONJURE_ALLOCATION_CALLER);
 }
 
 void *operator new(std::size_t size, std::align_val_t alignment, const std::nothrow_t &) noexcept {
-    return allocate(size, static_cast<std::size_t>(alignment));
+    return allocate(size, static_cast<std::size_t>(alignment), CONJURE_ALLOCATION_CALLER);
 }
 
 void *operator new[](std::size_t size, std::align_val_t alignment, const std::nothrow_t &) noexcept {
-    return allocate(size, static_cast<std::size_t>(alignment));
+    return allocate(size, static_cast<std::size_t>(alignment), CONJURE_ALLOCATION_CALLER);
 }
+
+#undef CONJURE_ALLOCATION_CALLER
 
 
 /*===========================================================================*/

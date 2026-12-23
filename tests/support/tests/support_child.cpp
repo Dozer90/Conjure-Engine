@@ -20,10 +20,70 @@
 #include <memory>
 #include <vector>
 
+#if defined(CONJURE_SUPPORT_RUNTIME_PATH)
+    #include <dlfcn.h>
+#endif
+
 using namespace conjure;
 using namespace conjure::testing;
 
 namespace {
+#if defined(CONJURE_SUPPORT_RUNTIME_PATH)
+    // Runtime work straddles the baseline. A real engine allocation inside a callback must still
+    // count, even on a thread the runtime starts. Keep the fake runtime loaded like CoreCLR.
+    void check_runtime_blocks(bool leak) {
+        using callback = void (*)(void *);
+        using allocate = void (*)(std::unique_ptr<int[]> *, callback, void *);
+        using run = int (*)(callback, void *);
+        void *library = dlopen(CONJURE_SUPPORT_RUNTIME_PATH, RTLD_NOW | RTLD_LOCAL);
+        REQUIRE(library != nullptr);
+        const auto start = reinterpret_cast<allocate>(dlsym(library, "conjure_runtime_allocate"));
+        const auto worker = reinterpret_cast<run>(dlsym(library, "conjure_foreign_thread_run"));
+        REQUIRE(start != nullptr);
+        REQUIRE(worker != nullptr);
+        void *other = dlopen(CONJURE_SUPPORT_BUILD_THREAD_PATH, RTLD_NOW | RTLD_LOCAL);
+        REQUIRE(other != nullptr);
+        const auto ordinary = reinterpret_cast<allocate>(dlsym(other, "conjure_runtime_allocate"));
+        REQUIRE(ordinary != nullptr);
+
+        struct blocks {
+            std::unique_ptr<int[]> runtime = nullptr;
+            std::unique_ptr<int[]> engine = nullptr;
+        };
+        blocks held = {};
+        const auto acquire = [](void *argument) {
+            static_cast<blocks *>(argument)->engine = std::make_unique<int[]>(16);
+        };
+        // An identical call from another shared library must count both blocks.
+        {
+            blocks reference = {};
+            allocation_scope counted = {};
+            ordinary(&reference.runtime, acquire, &reference);
+            CHECK(counted.allocation_count() == 2);
+        }
+        allocation_scope scope = {};
+        start(&held.runtime, acquire, &held);
+        const u64 allocations = scope.allocation_count();
+        REQUIRE(held.runtime != nullptr);
+        REQUIRE(held.engine != nullptr);
+        CHECK(allocations == 1);
+        held.engine.reset();
+
+        memory_guard guard = {};
+        const auto release = [](void *argument) {
+            static_cast<blocks *>(argument)->runtime.reset();
+        };
+        REQUIRE(worker(release, &held) == 0);
+        CHECK(held.runtime == nullptr);
+        CHECK(guard.live_delta() == 0);
+        if (leak) {
+            REQUIRE(worker(acquire, &held) == 0);
+            REQUIRE(held.engine != nullptr);
+            // This block outlives the guard. Its destructor runs after the expected failure.
+        }
+    }
+#endif
+
     core::result<int> positive(int value) {
         if (value <= 0) {
             return core::make_error(core::error_code::INVALID_ARGUMENT, "{} is not positive", value);
@@ -61,6 +121,16 @@ TEST_SUITE("testing/support_child") {
 
     /*-----------------------------------------------------------------------*/
     // memory_guard
+
+#if defined(CONJURE_SUPPORT_RUNTIME_PATH)
+    TEST_CASE("support_child - release an earlier runtime block") {
+        check_runtime_blocks(false);
+    }
+
+    TEST_CASE("support_child - leak one block in a runtime callback") {
+        check_runtime_blocks(true);
+    }
+#endif
 
     TEST_CASE("support_child - leaked allocation fails the memory guard") {
         // Destroyed after the guard so the guard's destructor sees the live block; then freed.

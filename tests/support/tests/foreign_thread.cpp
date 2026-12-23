@@ -1,12 +1,14 @@
 // A shared library whose threads the self-tests of tracked_global_new.cpp place (test_tracked_global_new.cpp,
 // Linux only, #262). Built twice: outside the executables' directory it stands in for code from outside the
 // build, such as a graphics driver, so a thread it starts is foreign and its allocations are not counted;
-// in a folder below that directory it is the build's own, and they are. It allocates nothing itself; the
-// work it runs is the test's.
+// in a folder below that directory it is the build's own, and they are. The child also uses the first build to
+// model a runtime calling operator new[] itself on the test thread (#378).
 
 #include "conjure/core/platform_detect.h"
 
 #include <pthread.h>
+
+#include <memory>
 
 namespace {
     struct foreign_work {
@@ -36,4 +38,17 @@ extern "C" CONJURE_SYMBOL_EXPORT int conjure_foreign_thread_run(
         return created;
     }
     return pthread_join(thread, nullptr);
+}
+
+/// <summary>
+/// Allocate in the library and call back into the executable on the same thread.
+/// </summary>
+extern "C" CONJURE_SYMBOL_EXPORT void conjure_runtime_allocate(
+  std::unique_ptr<int[]> *storage,
+  void (*callback)(void *),
+  void *argument
+) {
+    // Keep the library on the stack even with sibling-call optimisation.
+    callback(argument);
+    *storage = std::make_unique<int[]>(16);
 }

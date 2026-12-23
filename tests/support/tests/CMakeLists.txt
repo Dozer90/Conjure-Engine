@@ -63,6 +63,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         CONJURE_SUPPORT_BUILD_THREAD_PATH="$<TARGET_FILE:conjure_support_build_thread>"
     )
     target_link_libraries(conjure_support_tests PRIVATE ${CMAKE_DL_LIBS})
+
+    # The isolated child models CoreCLR with the same library. Keep the thread-origin self-tests
+    # in the parent on the ordinary allocation policy.
+    add_dependencies(conjure_support_child conjure_support_foreign_thread conjure_support_build_thread)
+    target_compile_definitions(conjure_support_child PRIVATE
+        CONJURE_TEST_RUNTIME_LIBRARY="$<TARGET_FILE_NAME:conjure_support_foreign_thread>"
+        CONJURE_SUPPORT_RUNTIME_PATH="$<TARGET_FILE:conjure_support_foreign_thread>"
+        CONJURE_SUPPORT_BUILD_THREAD_PATH="$<TARGET_FILE:conjure_support_build_thread>"
+    )
+    target_link_libraries(conjure_support_child PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
 # Self-tests of the engine-level support library (conjure_support_engine_tests); the directory skips

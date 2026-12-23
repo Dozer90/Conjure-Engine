@@ -11,6 +11,12 @@ entry point that reads the `--conjure-*` arguments, keeps the console quiet and 
 `allocation_scope`. A `LINK_ENGINE_SHARED` executable gets `test_main.cpp` only and keeps the C runtime's allocation
 functions, so those two count nothing there.
 
+On Linux, the integration executable treats direct calls to `operator new` from `libcoreclr.so` as runtime
+allocations (#378). Blocks the runtime creates on the main thread may be freed by its workers during another
+case. The allocation tag pairs both operations. Calls from Conjure inside a runtime callback and unidentified
+call sites still count. The support child tests this boundary with a library of its own. Benchmarks and other
+test programs keep the existing thread-origin rule (#262).
+
 The runner returns 3 if an explicit `--test-case` or `-tc` filter matches nothing. This catches a truncated
 CTest name. Listing and counting still allow an empty result, as does a shard whose range starts after the
 matching cases. Diagnostics go to stderr so XML reports stay readable.

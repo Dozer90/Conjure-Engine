@@ -123,6 +123,12 @@ target_compile_definitions(conjure_integration_tests PRIVATE
 )
 
 if(integrationHasEngine)
+    # CoreCLR outlives the case that starts it. Its own Linux operator new calls can otherwise
+    # debit a later case when a runtime worker frees the blocks (#378).
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET conjure::scripting)
+        target_compile_definitions(conjure_integration_tests PRIVATE CONJURE_TEST_RUNTIME_LIBRARY="libcoreclr.so")
+    endif()
+
     # The [scripting] scenarios load the v1 and v2 builds of Conjure.TestScripts.
     if(TARGET conjure_managed_test_scripts_v2 AND CONJURE_MANAGED_TEST_SCRIPTS_DIR)
         add_dependencies(conjure_integration_tests conjure_managed_test_scripts_v2)
