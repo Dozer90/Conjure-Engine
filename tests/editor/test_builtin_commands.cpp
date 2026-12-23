@@ -69,7 +69,7 @@ namespace {
         "entity.get", "entity.find", "entity.bounds",
         "component.add", "component.remove", "component.set", "component.set_many", "component.get", "component.list",
         "asset.import", "asset.list", "asset.info", "asset.create_folder", "asset.delete", "asset.reimport",
-        "asset.create_material", "asset.set", "asset.restore",
+        "asset.create_material", "asset.set", "asset.restore", "asset.unload_unused",
         "prefab.create", "prefab.instantiate", "prefab.apply", "prefab.revert", "prefab.unpack",
         "ui.create", "ui.get", "ui.edit", "ui.generate",
         "script.create", "script.read", "script.write", "script.delete", "script.list", "script.compile",

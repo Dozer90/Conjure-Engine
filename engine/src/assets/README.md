@@ -67,6 +67,12 @@ asset_cooker: scan -> closure -> import stale -> extendRoots -> export inspector
               dedup payloads) -> content.cpak
 ```
 
+`asset_manager::collect()` retires unpinned payloads with no strong references, leaving the slots in place.
+On x86-64 Linux with GCC 15.2 Debug, `sizeof(asset_slot)` is 56 bytes and `sizeof(detail::slot_data)` is 256.
+At 4,096 touched UUIDs, the two arrays, chunk directories, UUID index and table object together take
+1,508,480 bytes (368.28 bytes per UUID). The average varies with capacity. This excludes payloads,
+dynamic storage inside the slots and allocator overhead.
+
 Load states: `UNLOADED -> QUEUED -> LOADING -> FINALISING -> LOADED` (or `FAILED`). A same-type reload goes
 `LOADED -> RELOADING -> LOADED` with the old payload published until the new one finalises; a
 failed reload keeps the old payload and fires `RELOAD_FAILED`. A dependent finalises only once every
@@ -396,6 +402,8 @@ when an edit asked. `hot_reload_controller::update()` holds one for its whole fr
 removes fifty files costs one snapshot write, not fifty-one (a changed file is only noted for the frame's one import).
 `save_snapshot()` itself always writes. A process that dies with a hold open has a snapshot one frame older, which the
 next start's scan reconciles.
+`has_open_batch()` reports a snapshot hold or an import in progress. The editor checks it before
+collecting unused payloads so a multi-frame drop remains protected between imports.
 
 ## Threading
 

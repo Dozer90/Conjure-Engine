@@ -523,6 +523,14 @@ namespace conjure::assets {
             [[nodiscard]] core::result<void> save_snapshot() const;
 
             /// <summary>
+            /// True while importers are running or a caller holds snapshot writes for a batch of edits.
+            /// The hold covers the gaps between files when an import spans several frames. Main thread only.
+            /// </summary>
+            [[nodiscard]] bool has_open_batch() const noexcept {
+                return mSnapshotHolds != 0 || mImporters->imports_in_flight() != 0;
+            }
+
+            /// <summary>
             /// Postpones the snapshot writes of the edits that follow until the matching release_snapshot(), which
             /// then writes once when any edit asked for one. Nests. Main thread. For a caller that makes many
             /// edits in one go (hot reload after a branch switch): the snapshot holds every record, so one write

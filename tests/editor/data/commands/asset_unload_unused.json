@@ -1,0 +1,9 @@
+{
+  "request": {
+    "cmd": "asset.unload_unused",
+    "args": {}
+  },
+  "expect": {
+    "ok": true
+  }
+}

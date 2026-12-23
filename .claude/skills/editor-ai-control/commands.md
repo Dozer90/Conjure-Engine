@@ -13,8 +13,8 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `f8f7e6ad47abd62c`
-- commands: 128
+- schemaHash: `1045db5145c99285`
+- commands: 129
 
 ## `asset.create_folder`
 
@@ -230,6 +230,21 @@ Arguments:
 Result:
 
 (none listed: type `map<string,any>`)
+
+## `asset.unload_unused`
+
+Flags: `requires_project`, `editing_only`, `not_in_batch`
+
+Unloads unused assets and returns the number unloaded. Keeps pinned assets, assets held by handles and assets
+referenced by the edit scene. Stop Play and finish importing first.
+
+Arguments:
+
+(none)
+
+Result:
+
+- `unloaded`: `integer`
 
 ## `component.add`
 

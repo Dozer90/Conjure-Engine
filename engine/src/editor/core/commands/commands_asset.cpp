@@ -8,16 +8,22 @@
 #include "conjure/assets/asset_importer.h"
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_meta.h"
+#include "conjure/assets/asset_ref.h"
 #include "conjure/assets/asset_type_registry.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/jobs/job_system.h"
+#include "conjure/core/json/value.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/core/uuid.h"
 #include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/path_utils.h"
+#include "conjure/ecs/archetype.h"
+#include "conjure/ecs/component.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/entity_archive.h"
+#include "conjure/ecs/world.h"
 #include "conjure/engine/project.h"
 #include "conjure/scene/register.h"
 #include "conjure/scene/scene_serializer.h"
@@ -25,6 +31,13 @@
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/material_asset.h"
+#endif
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/script_class_registry.h"
+    #include "conjure/scripting/script_component.h"
+    #include "conjure/scripting/script_fields.h"
+    #include "conjure/scripting/script_runtime.h"
 #endif
 
 #include <algorithm>
@@ -1251,6 +1264,170 @@ namespace conjure::editor::support {
             return outcome;
         }
 
+        /// <summary>
+        /// The registry includes array elements and nested fields. Read the uuid that leads each asset_ref
+        /// (05_assets.md 2.3) without rebinding missing assets or stamping the component as changed.
+        /// </summary>
+        void collect_column_asset_ids(
+          const ecs::archetype &owner,
+          const ecs::component_info &info,
+          std::unordered_set<assets::asset_id> &ids
+        ) {
+            for (u32 chunk = 0; chunk < owner.chunk_count(); ++chunk) {
+                const auto *column = static_cast<const std::byte *>(owner.chunk_column(chunk, info.id));
+                if (column == nullptr) {
+                    continue;
+                }
+                const u32 count = owner.chunk_entity_count(chunk);
+                for (const u32 offset : info.assetRefFieldOffsets) {
+                    if (offset + sizeof(assets::asset_id) > info.size) {
+                        continue;
+                    }
+                    for (u32 row = 0; row < count; ++row) {
+                        assets::asset_id id = {};
+                        std::memcpy(&id, column + row * info.size + offset, sizeof(id));
+                        if (!id.is_null()) {
+                            ids.insert(id);
+                        }
+                    }
+                }
+            }
+        }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        /// <summary>
+        /// Script fields live outside the reflected column. Use the same schema and defaults as
+        /// write_field_value so a UUID in an ordinary string does not make a texture resident.
+        /// </summary>
+        void collect_script_asset_ids(
+          const scripting::script_entry &entry,
+          const scripting::script_class_registry &classes,
+          std::unordered_set<assets::asset_id> &ids
+        ) {
+            const auto add = [&ids](const core::json::value &value) {
+                const auto id = core::uuid::parse(value.as_string());
+                if (id.has_value() && !id->is_null()) {
+                    ids.insert(*id);
+                }
+            };
+            const auto collect = [&add](const core::json::value &value) {
+                if (value.is_array()) {
+                    for (const core::json::value element : value) {
+                        add(element);
+                    }
+                } else {
+                    add(value);
+                }
+            };
+            const auto *schema = classes.find(entry.classHash);
+            if (schema == nullptr) {
+                // A missing class keeps its source fields. Without a type, preserve possible asset
+                // references in scalar and list fields until the assembly is available again.
+                for (const core::json::member field : entry.fields.root().members()) {
+                    collect(field.item);
+                }
+                return;
+            }
+
+            using kind = scripting::script_field_kind;
+            for (const scripting::script_field_info &field : schema->fields) {
+                if (field.kind != kind::ASSET && !(field.kind == kind::LIST && field.elementKind == kind::ASSET)) {
+                    continue;
+                }
+                auto value = entry.fields.root()[field.name];
+                if (!scripting::is_value_compatible(field.kind, field.elementKind, value)) {
+                    value = field.defaultValue.root();
+                    if (!scripting::is_value_compatible(field.kind, field.elementKind, value)) {
+                        continue;
+                    }
+                }
+                collect(value);
+            }
+        }
+
+        void collect_script_set_assets(
+          const scripting::script_component &component,
+          const scripting::script_runtime &runtime,
+          std::unordered_set<assets::asset_id> &ids
+        ) {
+            const auto *set = runtime.store().find(component.setHandle);
+            if (set != nullptr) {
+                for (const scripting::script_entry &entry : set->entries) {
+                    collect_script_asset_ids(entry, runtime.classes(), ids);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Only the edit world's script components count. The same store also holds copies of
+        /// sets in archives, and an entry in the edit world has no live managed instance.
+        /// </summary>
+        void collect_script_column_asset_ids(
+          const ecs::archetype &owner,
+          const scripting::script_runtime &runtime,
+          std::unordered_set<assets::asset_id> &ids
+        ) {
+            for (u32 chunk = 0; chunk < owner.chunk_count(); ++chunk) {
+                const auto *scripts = static_cast<const scripting::script_component *>(
+                  owner.chunk_column(chunk, runtime.script_component_id())
+                );
+                if (scripts == nullptr) {
+                    continue;
+                }
+                const u32 count = owner.chunk_entity_count(chunk);
+                for (u32 row = 0; row < count; ++row) {
+                    collect_script_set_assets(scripts[row], runtime, ids);
+                }
+            }
+        }
+#endif
+
+        core::result<command_outcome> asset_unload_unused(command_invocation &invocation) {
+            editor_context &context = invocation.context;
+            CONJURE_TRY_ASSIGN(assets::asset_database *database, require_database(context));
+            if (database->has_open_batch()) {
+                return core::make_error(protocol_error_code::BUSY, "Finish importing assets before unloading them.");
+            }
+            assets::asset_manager *manager = context.assets();
+            if (manager == nullptr) {
+                return not_available("the asset manager is not available");
+            }
+
+            // Scene load batches do not own references added later, including a newly created prefab.
+            // Keep those payloads alive for this collection only, leaving existing pins untouched.
+            const ecs::world &world = context.world();
+            std::unordered_set<assets::asset_id> referenced = {};
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            const scripting::script_runtime *runtime = context.scripting();
+#endif
+            for (const ecs::archetype *owner : world.archetypes()) {
+                if (owner->entity_count() == 0) {
+                    continue;
+                }
+                for (const ecs::component_id component : owner->layout().components) {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+                    if (runtime != nullptr && runtime->world() == &world &&
+                        component == runtime->script_component_id()) {
+                        collect_script_column_asset_ids(*owner, *runtime, referenced);
+                        continue;
+                    }
+#endif
+                    const ecs::component_info &info = world.registry().info(component);
+                    if (!info.assetRefFieldOffsets.empty()) {
+                        collect_column_asset_ids(*owner, info, referenced);
+                    }
+                }
+            }
+            std::vector<assets::asset_handle> keepAlive = {};
+            keepAlive.reserve(referenced.size());
+            for (const assets::asset_id &id : referenced) {
+                if (manager->state_of(id) == assets::asset_state::LOADED) {
+                    keepAlive.push_back(manager->make_handle(id));
+                }
+            }
+            return command_outcome{.result = core::json::object({{"unloaded", manager->collect()}})};
+        }
+
         core::result<command_outcome> asset_list(command_invocation &invocation) {
             CONJURE_TRY_ASSIGN(assets::asset_database *database, require_database(invocation.context));
             const std::string_view filter = string_or(invocation.args, "filter", "");
@@ -1334,10 +1511,25 @@ namespace conjure::editor::support {
         /// Read only typed asset_ref fields, including elements of arrays. A name, tag or entity guid
         /// that happens to spell a missing uuid is not a reference to the asset.
         /// </summary>
-        [[nodiscard]] std::unordered_set<assets::asset_id> document_asset_ids(const ecs::entity_archive &archive) {
+        [[nodiscard]] std::unordered_set<assets::asset_id> document_asset_ids(
+          [[maybe_unused]] editor_context &context,
+          const ecs::entity_archive &archive
+        ) {
             std::unordered_set<assets::asset_id> ids = {};
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            const auto *runtime = context.scripting();
+#endif
             for (const auto &entry : archive.entries()) {
                 for (const auto &component : entry.components) {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+                    if (runtime != nullptr && component.id == runtime->script_component_id() &&
+                      component.bytes.size() == sizeof(scripting::script_component)) {
+                        scripting::script_component scripts = {};
+                        std::memcpy(&scripts, component.bytes.data(), sizeof(scripts));
+                        collect_script_set_assets(scripts, *runtime, ids);
+                        continue;
+                    }
+#endif
                     const auto &info = archive.registry().info(component.id);
                     for (const u32 offset : info.assetRefFieldOffsets) {
                         assets::asset_id id = {};
@@ -1359,7 +1551,7 @@ namespace conjure::editor::support {
         /// importing it or touching its cache. For an unreadable file keep the last known dependencies.
         /// </summary>
         [[nodiscard]] std::shared_ptr<const ecs::entity_archive> changed_reference_document(
-          const editor_context &context,
+          editor_context &context,
           const assets::asset_database &database,
           const assets::asset_record &record
         ) {
@@ -1372,15 +1564,27 @@ namespace conjure::editor::support {
             if (!status.has_value() || !status.value().isRegular) {
                 return nullptr;
             }
-            if (record.status == assets::asset_record_status::OK && record.sourceSize == status.value().size &&
+            const bool current = record.status == assets::asset_record_status::OK &&
+              record.sourceSize == status.value().size &&
               record.sourceWriteTime == static_cast<i64>(status.value().writeTimeNanoseconds) &&
-              !database.is_stale(record.id)) {
+              !database.is_stale(record.id);
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            // Script fields are absent from the cooked dependency list (05_assets.md 3.8).
+            if (current && context.scripting() == nullptr) {
+#else
+            if (current) {
+#endif
                 return nullptr;
             }
             const auto text = files.read_text_file(*file);
             if (!text.has_value()) {
                 return nullptr;
             }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            if (current && text.value().find(scripting::SCRIPT_COMPONENT_NAME) == std::string::npos) {
+                return nullptr;
+            }
+#endif
             const auto json = core::json::document::parse(text.value());
             if (!json.has_value()) {
                 return nullptr;
@@ -1398,7 +1602,7 @@ namespace conjure::editor::support {
         /// Replace both added and removed edges for fresh documents before walking the reverse graph.
         /// </summary>
         [[nodiscard]] std::vector<std::string> missing_asset_references(
-          const editor_context &context,
+          editor_context &context,
           const assets::asset_database &database,
           std::span<const assets::asset_record> records,
           std::span<const assets::asset_id> missing,
@@ -1416,7 +1620,7 @@ namespace conjure::editor::support {
                     continue;
                 }
                 changed.insert(record.id);
-                for (const auto &id : document_asset_ids(*archive)) {
+                for (const auto &id : document_asset_ids(context, *archive)) {
                     newUsers[id].push_back(record.id);
                 }
             }
@@ -1470,7 +1674,7 @@ namespace conjure::editor::support {
             if (context.has_scene() && context.scene_dirty() && context.play().is_editing()) {
                 const auto snapshot = scene::capture(context.scene());
                 if (snapshot.has_value()) {
-                    for (const auto &id : document_asset_ids(snapshot.value().archive)) {
+                    for (const auto &id : document_asset_ids(context, snapshot.value().archive)) {
                         if (reached.contains(id)) {
                             note(id, context.scene_path().empty() ?
                               std::string(context.scene().name()) : context.scene_path());
@@ -2374,6 +2578,18 @@ namespace conjure::editor::support {
             ANY_OBJECT_SCHEMA.data(),
             command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::ON_DISK,
             &asset_import
+          )
+        );
+        add_command(
+          registry,
+          make_command(
+            "asset.unload_unused",
+            "Unloads unused assets and returns the number unloaded. Keeps pinned assets, assets held by handles "
+            "and assets referenced by the edit scene. Stop Play and finish importing first.",
+            R"({"type":"object"})",
+            R"({"type":"object","properties":{"unloaded":{"type":"integer"}},"required":["unloaded"]})",
+            command_flags::REQUIRES_PROJECT | command_flags::EDITING_ONLY | command_flags::NOT_IN_BATCH,
+            &asset_unload_unused
           )
         );
         add_command(

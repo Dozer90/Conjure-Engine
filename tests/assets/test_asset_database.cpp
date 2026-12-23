@@ -2257,6 +2257,21 @@ TEST_SUITE("assets/asset_database") {
         CHECK(fixture.database->stale_ids() == std::vector<asset_id>{robot});
     }
 
+    TEST_CASE("asset_database - an import or a snapshot hold keeps the batch open") {
+        pipeline_fixture fixture(PROBED_DATABASE);
+        CHECK_FALSE(fixture.database->has_open_batch());
+        fixture.importers.begin_imports();
+        CHECK(fixture.database->has_open_batch());
+        fixture.database->hold_snapshot();
+        fixture.importers.end_imports();
+        CHECK(fixture.database->has_open_batch());
+        fixture.database->hold_snapshot();
+        CONJURE_REQUIRE_OK(fixture.database->release_snapshot());
+        CHECK(fixture.database->has_open_batch());
+        CONJURE_REQUIRE_OK(fixture.database->release_snapshot());
+        CHECK_FALSE(fixture.database->has_open_batch());
+    }
+
     TEST_CASE("asset_database - a snapshot hold nests and writes only when an edit asked") {
         using operation = probe_file_system::operation;
         pipeline_fixture fixture(PROBED_DATABASE);

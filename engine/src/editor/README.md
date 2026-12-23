@@ -154,6 +154,11 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    Asset writes use the filesystem to resolve each existing name and warn once when its spelling
    differs. On a case-sensitive volume, another spelling still denotes a distinct entry. New material
    and prefab commands also refuse a pre-existing source or orphan sidecar.
+   Missing-source deletion also checks script fields in saved scenes, prefabs and the dirty edit scene.
+   When a class is unavailable, a field holding a possible asset UUID is kept conservatively.
+   With Play stopped and no import in progress, `asset.unload_unused` releases unheld payloads.
+   It temporarily retains loaded references in the edit world, including fields in arrays, prefab
+   instances and script sets, without changing pins or initiating new loads.
    An in-place `asset.import` or `asset.reimport` that assigns or switches an importer, or an in-place
    `asset.import` that changes its settings, records only the before and after `.meta` bytes. Restoring
    an unassigned importer returns the record to `NO_IMPORTER` without a cook. Restoring keeps the exact saved

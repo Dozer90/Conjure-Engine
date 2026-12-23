@@ -34,9 +34,16 @@
 #include "conjure/physics/collision_mesh_asset.h"
 #include "conjure/renderer/mesh_asset.h"
 #include "conjure/renderer/model_asset.h"
+#include "conjure/renderer/texture_asset.h"
 #include "conjure/scene/components.h"
+#include "conjure/scene/prefab.h"
 #include "conjure/scene/register.h"
 #include "editor/core/commands/command_support.h"
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/script_class_registry.h"
+    #include "conjure/scripting/script_runtime.h"
+#endif
 
 #if CONJURE_PLATFORM_WINDOWS
     #include <share.h>
@@ -584,6 +591,312 @@ TEST_SUITE("editor/commands_asset_prefab") {
         );
         CHECK(copied.root()["copied"].as_bool());
         CHECK(editor.context().undo().size() == entries + 1);
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("regression - code sweep F178 a mesh keeps its second material and that material's texture") {
+        editor_test::headless_editor editor = {};
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto folder = editor.project_directory() / "assets";
+
+        // The second primitive uses slot 1. No asset handle for the whole model is kept.
+        auto model = core::json::document::parse(TRIANGLE_GLTF);
+        CONJURE_REQUIRE_OK(model);
+        const auto primitive = core::json::document::from_value(model.value().root()["meshes"][0]["primitives"][0]);
+        const auto parts = core::json::array({primitive, primitive});
+        REQUIRE(model.value().set_pointer("/meshes/0/primitives", parts));
+        write_file(folder / "rack.gltf", model.value().to_string());
+        (void) editor.ok("asset.import", core::json::object({{"source", "rack.gltf"}}));
+        const auto mesh = database.find_by_path("assets://rack.gltf#mesh/0");
+        REQUIRE(mesh.has_value());
+
+        (void) editor_test::write_tiny_png(folder / "fabric.png");
+        const auto image = editor.ok("asset.import", core::json::object({{"source", "fabric.png"}}));
+        const auto texture = core::uuid::parse(image.root()["uuid"].as_string());
+        REQUIRE(texture.has_value());
+        const auto created = editor.ok("asset.create_material", core::json::object({
+          {"path", "fabric"},
+          {"textures", core::json::object({{"albedo", texture->to_string()}})},
+        }));
+        const auto material = core::uuid::parse(created.root()["uuid"].as_string());
+        REQUIRE(material.has_value());
+        const std::string entity = editor.create_entity("Rack");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", entity},
+          {"type", "mesh_renderer"},
+          {"value", core::json::object({{"mesh", mesh->to_string()}})},
+        }));
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", entity},
+          {"path", "mesh_renderer.materials[1]"},
+          {"value", material->to_string()},
+        }));
+        {
+            const auto modelHold = manager.load(*mesh);
+            const auto materialHold = manager.load(*material);
+            manager.flush();
+            REQUIRE(modelHold.state() == assets::asset_state::LOADED);
+            REQUIRE(materialHold.state() == assets::asset_state::LOADED);
+        }
+        REQUIRE(CONJURE_REQUIRE_NOT_NULL(manager.find_slot(*mesh)).strongRefs.load() == 0);
+        REQUIRE(CONJURE_REQUIRE_NOT_NULL(manager.find_slot(*material)).strongRefs.load() == 0);
+        REQUIRE(CONJURE_REQUIRE_NOT_NULL(manager.find_slot(*texture)).strongRefs.load() > 0);
+        REQUIRE(manager.state_of(*texture) == assets::asset_state::LOADED);
+
+        (void) editor.ok("asset.unload_unused");
+        CHECK(manager.state_of(*mesh) == assets::asset_state::LOADED);
+        CHECK(manager.state_of(*material) == assets::asset_state::LOADED);
+        CHECK(manager.state_of(*texture) == assets::asset_state::LOADED);
+
+        (void) editor.ok("component.remove", core::json::object({{"entity", entity}, {"type", "mesh_renderer"}}));
+        (void) editor.ok("asset.unload_unused");
+        CHECK(manager.state_of(*mesh) == assets::asset_state::UNLOADED);
+        CHECK(manager.state_of(*material) == assets::asset_state::UNLOADED);
+        CHECK(manager.state_of(*texture) == assets::asset_state::UNLOADED);
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("regression - #382 a script asset field protects a missing texture in a scene or prefab") {
+        editor_test::headless_editor editor = {};
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        const auto file = editor_test::write_tiny_png(editor.project_directory() / "assets" / "stamp.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "stamp.png"}}));
+        const auto texture = database.find_by_path("assets://stamp.png");
+        REQUIRE(texture.has_value());
+
+        scripting::script_class_info type = {};
+        type.fullName = "Game.Stamp";
+        type.hash = scripting::script_name_hash(type.fullName);
+        scripting::script_field_info image = {};
+        image.name = "image";
+        image.hash = scripting::script_name_hash(image.name);
+        image.kind = scripting::script_field_kind::ASSET;
+        type.fields.push_back(std::move(image));
+        auto &classes = runtime.classes_mutable();
+        classes.begin_staging();
+        CONJURE_REQUIRE_OK(classes.stage_class(std::move(type)));
+        classes.commit_staging();
+
+        (void) editor.ok("scene.save");
+        const auto entity = editor.create_entity("Stamp");
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", entity},
+          {"className", "Game.Stamp"},
+          {"fields", core::json::object({{"image", texture->to_string()}})},
+        }));
+        u64 expected = 1;
+        SUBCASE("only an unsaved edit") {
+            REQUIRE(editor.context().scene_dirty());
+        }
+        SUBCASE("a registered prefab and a closed scene") {
+            (void) editor.ok("prefab.create", core::json::object({{"entity", entity}, {"path", "stamp"}}));
+            (void) editor.ok("scene.save");
+            (void) editor.ok("scene.close");
+            expected = 2;
+        }
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(file, error));
+        CONJURE_REQUIRE_OK(database.mark_source_missing(*texture));
+        const auto reply = editor.send("asset.delete", core::json::object({{"asset", "stamp.png"}}));
+        REQUIRE_FALSE(reply.ok);
+        CHECK(reply.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(reply.errorDetails.root()["count"].as_u64() == expected);
+        CHECK(database.find_by_path("assets://stamp.png") == texture);
+    }
+
+    TEST_CASE("regression - code sweep F178 script asset fields and lists remain resident while attached") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        const auto load = [&](std::string_view path) {
+            (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / path);
+            const auto imported = editor.ok("asset.import", core::json::object({{"source", path}}));
+            const auto id = core::uuid::parse(imported.root()["uuid"].as_string());
+            REQUIRE(id.has_value());
+            const auto held = manager.load(*id);
+            manager.flush();
+            REQUIRE(held.state() == assets::asset_state::LOADED);
+            return *id;
+        };
+        const auto single = load("banner.png");
+        const auto listed = load("alternate.png");
+        const auto fallback = load("default.png");
+        const auto untyped = load("missing-class.png");
+        const auto label = load("text.png");
+
+        scripting::script_class_info type = {};
+        type.fullName = "Game.Banner";
+        type.hash = scripting::script_name_hash(type.fullName);
+        const auto add = [&](std::string_view name, kind fieldKind) {
+            scripting::script_field_info field = {};
+            field.name = std::string(name);
+            field.hash = scripting::script_name_hash(name);
+            field.kind = fieldKind;
+            type.fields.push_back(std::move(field));
+        };
+        add("image", kind::ASSET);
+        add("alternates", kind::LIST);
+        type.fields.back().elementKind = kind::ASSET;
+        add("background", kind::ASSET);
+        type.fields.back().defaultValue = core::json::init_value(fallback.to_string()).to_document();
+        add("label", kind::STRING);
+        auto &classes = runtime.classes_mutable();
+        classes.begin_staging();
+        CONJURE_REQUIRE_OK(classes.stage_class(std::move(type)));
+        classes.commit_staging();
+
+        const std::string entity = editor.create_entity("Banner");
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", entity},
+          {"className", "Game.Banner"},
+          {"fields", core::json::object({
+            {"image", single.to_string()},
+            {"alternates", core::json::array({"", listed.to_string()})},
+            {"label", label.to_string()},
+          })},
+        }));
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", entity},
+          {"className", "Game.Unavailable"},
+          {"fields", core::json::object({{"images", core::json::array({untyped.to_string()})}})},
+        }));
+
+        const std::array referenced = {single, listed, fallback, untyped};
+        for (const auto &id : referenced) {
+            REQUIRE(CONJURE_REQUIRE_NOT_NULL(manager.find_slot(id)).strongRefs.load() == 0);
+        }
+        (void) editor.ok("asset.unload_unused");
+        CHECK(manager.state_of(label) == assets::asset_state::UNLOADED);
+        for (const auto &id : referenced) {
+            CHECK(manager.state_of(id) == assets::asset_state::LOADED);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(manager.find_slot(id)).strongRefs.load() == 0);
+        }
+
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", entity}}));
+        (void) editor.ok("asset.unload_unused");
+        for (const auto &id : referenced) {
+            CHECK(manager.state_of(id) == assets::asset_state::UNLOADED);
+        }
+    }
+#endif
+#endif
+
+    TEST_CASE("regression - code sweep F178 asset.unload_unused protects live sprite and prefab references") {
+        editor_test::headless_editor editor = {};
+        assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        const auto loadTexture = [&](std::string_view path) {
+            (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / path);
+            const auto imported = editor.ok("asset.import", core::json::object({{"source", path}}));
+            const auto id = core::uuid::parse(imported.root()["uuid"].as_string());
+            REQUIRE(id.has_value());
+            const auto held = manager.load(*id);
+            manager.flush();
+            REQUIRE(held.state() == assets::asset_state::LOADED);
+            return held.ref<renderer::texture_asset>();
+        };
+
+        // Both are edits made since the scene opened. No scene load batch owns either payload.
+        const std::string root = editor.create_entity("Cell");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/cell"}}));
+        (void) editor.create_entity("Override", root);
+        const auto guid = core::uuid::parse(root);
+        REQUIRE(guid.has_value());
+        const ecs::entity entity = editor.scene().find_guid(*guid);
+        const auto *instance = editor.context().world().get<const scene::prefab_instance>(entity);
+        const auto prefab = CONJURE_REQUIRE_NOT_NULL(instance).prefab;
+
+        const auto visible = loadTexture("textures/visible.png");
+        const std::string parent = editor.create_entity("Scenery");
+        const std::string child = editor.create_entity("Sprite", parent);
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", child},
+          {"type", "sprite"},
+          {"value", core::json::object({{"texture", visible.id().to_string()}})},
+        }));
+        (void) editor.ok("scene.save");
+        const auto unused = loadTexture("textures/unused.png");
+        const auto pinned = loadTexture("textures/pinned.png");
+        const auto held = manager.make_handle(loadTexture("textures/held.png").id());
+        manager.pin(pinned.id(), true);
+        const auto *spriteBefore = visible.get();
+        const auto *prefabBefore = prefab.get();
+        REQUIRE(spriteBefore != nullptr);
+        REQUIRE(prefabBefore != nullptr);
+        REQUIRE(CONJURE_REQUIRE_NOT_NULL(visible.slot()).strongRefs.load() == 0);
+        REQUIRE(CONJURE_REQUIRE_NOT_NULL(prefab.slot()).strongRefs.load() == 0);
+        REQUIRE(unused.get() != nullptr);
+        REQUIRE_FALSE(editor.context().scene_dirty());
+        const auto revision = editor.context().undo().revision();
+        const u32 loaded = manager.stats().loaded;
+
+        const auto result = editor.ok("asset.unload_unused");
+        CHECK(result.root()["unloaded"].as_u64() == loaded - manager.stats().loaded);
+        CHECK(unused.state() == assets::asset_state::UNLOADED);
+        CHECK(pinned.get() != nullptr);
+        CHECK(held.state() == assets::asset_state::LOADED);
+        CHECK(visible.get() == spriteBefore);
+        CHECK(prefab.get() == prefabBefore);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(visible.slot()).strongRefs.load() == 0);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(prefab.slot()).strongRefs.load() == 0);
+        CHECK(editor.context().undo().revision() == revision);
+        CHECK_FALSE(editor.context().scene_dirty());
+        CHECK(editor.ok("asset.unload_unused").root()["unloaded"].as_i64(-1) == 0);
+
+        manager.pin(pinned.id(), false);
+        CHECK(editor.ok("asset.unload_unused").root()["unloaded"].as_i64() == 1);
+        CHECK(pinned.state() == assets::asset_state::UNLOADED);
+        CHECK(visible.get() == spriteBefore);
+        CHECK(prefab.get() == prefabBefore);
+        const auto reverted = editor.ok("prefab.revert", core::json::object({{"entity", root}}));
+        CHECK(reverted.root()["overrides"].as_i64() == 1);
+        CHECK(member_guids(editor, root).empty());
+
+        // A copied asset_ref is not an owner once the last scene reference goes away.
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", root}}));
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", parent}}));
+        (void) editor.ok("asset.unload_unused");
+        CHECK(visible.state() == assets::asset_state::UNLOADED);
+        CHECK(prefab.state() == assets::asset_state::UNLOADED);
+        CHECK(held.state() == assets::asset_state::LOADED);
+    }
+
+    TEST_CASE("regression - code sweep F178 asset.unload_unused refuses Play, paused Play, imports and batches") {
+        editor_test::headless_editor editor = {};
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        (void) editor.ok("play.start");
+        CHECK(editor.fail("asset.unload_unused") == protocol_error_code::WRONG_PLAY_STATE);
+        (void) editor.ok("play.pause");
+        CHECK(editor.fail("asset.unload_unused") == protocol_error_code::WRONG_PLAY_STATE);
+        (void) editor.ok("play.stop");
+
+        // A dropped folder keeps the hold open between files, even when no importer is on the stack.
+        database.hold_snapshot();
+        const auto refused = editor.send("asset.unload_unused");
+        CONJURE_REQUIRE_OK(database.release_snapshot());
+        CHECK_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::BUSY);
+        const auto request = core::json::object({{"cmd", "asset.unload_unused"}});
+        const auto batch = core::json::object({{"commands", core::json::array({request})}});
+        CHECK(editor.fail("editor.batch", batch) == protocol_error_code::INVALID_ARGS);
+        (void) editor.ok("asset.unload_unused");
+    }
+
+    TEST_CASE("regression - code sweep F178 asset.unload_unused needs a project but can run without a scene") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        SUBCASE("no project") {
+            options.withProject = false;
+            editor_test::headless_editor editor(options);
+            CHECK(editor.fail("asset.unload_unused") == protocol_error_code::PROJECT_NOT_OPEN);
+        }
+        SUBCASE("project with no scene open") {
+            editor_test::headless_editor editor(options);
+            (void) editor.ok("asset.unload_unused");
+            CHECK_FALSE(editor.context().has_scene());
+        }
     }
 
     TEST_CASE("asset.list - lists imported assets and filters by path and type") {

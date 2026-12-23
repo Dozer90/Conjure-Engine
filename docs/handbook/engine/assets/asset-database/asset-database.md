@@ -213,6 +213,12 @@ class CONJURE_API asset_database
 
 <p>Files at these asset paths are gone. The ones that a scan or <code><a href="#function-add-file-1">add_file</a>()</code> had left out as copies are forgotten, so that a file which comes to such a path later is not taken for the copy. The hot reload controller calls it with the sources the watcher reports removed.</p>
 
+#### `has_open_batch` {#function-has-open-batch}
+
+<div class="function-declaration" id="function-has-open-batch-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> has_open_batch() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True while importers are running or a caller holds snapshot writes for a batch of edits. The hold covers the gaps between files when an import spans several frames. Main thread only.</p>
+
 #### `hold_cycle_check` {#function-hold-cycle-check}
 
 <div class="function-declaration" id="function-hold-cycle-check-1"><pre><code><span class="k">void</span> hold_cycle_check() <span class="k">noexcept</span>;</code></pre></div>
