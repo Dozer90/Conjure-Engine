@@ -42,6 +42,19 @@ enum class native_entry_kind : u8 {
 
 What an entry on disk is by itself, a link not followed: <code>list_native_directory</code> reports it.
 
+### `vfs::read_only_files` {#symbol-vfs-read-only-files}
+
+```cpp
+enum class read_only_files : u8 {
+    // The operating system decides: some versions of Windows end the removal there (IO_FAILURE).
+    REFUSE,
+    // The attribute is cleared and the file removed.
+    REMOVE,
+};
+```
+
+What <code>remove_native_entry</code> does about a read-only file.
+
 ## Functions
 
 ### Public
@@ -64,11 +77,23 @@ What an entry on disk is by itself, a link not followed: <code>list_native_direc
 
 <p>The entries directly in the folder at the on-disk path <code>directory</code>, in the order the operating system lists them, without &quot;.&quot; and &quot;..&quot;, each with its own kind: a link is reported as <code>LINK</code> and never followed, so a link to a folder is not listed as a folder. <code>directory</code> itself may be a link to a folder, whose entries are listed. No VFS rule applies: the path is not normalised or confined to a root; the caller owns it. On Windows a path beyond the classic length limit is read in the extended-length form, and the entries still carry the form given. <code>NOT_FOUND</code> when nothing is at <code>directory</code>; <code>IO_FAILURE</code> naming it when it is not a folder or cannot be read. A path that goes through a file (a file where one of its folders should be) is reported as each system reports it: <code>NOT_FOUND</code> on Windows, <code>IO_FAILURE</code> on POSIX.</p>
 
+#### `vfs::move_native_entry` {#function-vfs-move-native-entry}
+
+<div class="function-declaration" id="function-vfs-move-native-entry-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../result/result.html">result</a>&lt;<span class="k">void</span>&gt; move_native_entry( <span class="k">const</span> std::filesystem::path &amp;from, <span class="k">const</span> std::filesystem::path &amp;to );</code></pre></div>
+
+<p>Moves the entry at the on-disk path <code>from</code> (a file, a folder with what is in it, or a link, which moves as a link whether or not it names anything) to <code>to</code> on the same volume, creating the folders above <code>to</code>. Nothing is ever replaced or copied. Windows: a program that has the entry open without sharing deletion prevents the move, and so does one that has anything below a folder open; since a virus scanner or an indexer does that for a moment, the move is tried again for about half a second. No VFS rule applies: the paths are not normalised or confined to a root, and their names not checked; the caller owns them. <code>NOT_FOUND</code> when nothing is at <code>from</code>, <code>ALREADY_EXISTS</code> when anything is at <code>to</code>, a broken link too (another program can still put something there between that look and the move; POSIX then replaces a file), <code>IO_FAILURE</code> for everything else, another volume included. Nothing has moved after an error.</p>
+
+#### `vfs::native_kind_of` {#function-vfs-native-kind-of}
+
+<div class="function-declaration" id="function-vfs-native-kind-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../result/result.html">result</a>&lt;<a href="native-file-system.html#symbol-vfs-native-entry-kind">native_entry_kind</a>&gt; native_kind_of(<span class="k">const</span> std::filesystem::path &amp;path);</code></pre></div>
+
+<p>What is at the on-disk path <code>path</code> itself: a link is reported as <code>LINK</code> and not followed, a broken one too. <code>NOT_FOUND</code> only when the operating system says that nothing is there; whatever keeps it from looking (a drive or a share that does not answer, a folder that refuses it) is <code>IO_FAILURE</code>. No VFS rule applies: the path is not normalised or confined to a root; the caller owns it.</p>
+
 #### `vfs::remove_native_entry` {#function-vfs-remove-native-entry}
 
-<div class="function-declaration" id="function-vfs-remove-native-entry-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../result/result.html">result</a>&lt;<span class="k">void</span>&gt; remove_native_entry(<span class="k">const</span> std::filesystem::path &amp;path);</code></pre></div>
+<div class="function-declaration" id="function-vfs-remove-native-entry-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../result/result.html">result</a>&lt;<span class="k">void</span>&gt; remove_native_entry( <span class="k">const</span> std::filesystem::path &amp;path, <a href="native-file-system.html#symbol-vfs-read-only-files">read_only_files</a> readOnly = read_only_files::REFUSE );</code></pre></div>
 
-<p>Removes the entry at the on-disk path <code>path</code> and, for a folder, everything in it, deepest first. A link (a symbolic link, a junction on Windows, a broken one too) is removed as a link: what it points at stays, and a link met inside a folder is never followed either. Nothing at <code>path</code> is success. The first entry that cannot be removed (on Windows, a file another program holds open without sharing deletion; on POSIX, one in a folder without write permission) ends the removal with <code>IO_FAILURE</code> whose message names that entry and the operating system&#x27;s reason (&quot;remove &#x27;&lt;entry&gt;&#x27;: ...&quot;; &quot;list &#x27;&lt;folder&gt;&#x27;: ...&quot; for a folder that cannot be read); what was removed before it stays removed, nothing after it is touched. Messages name entries in the form given (the path, then the names below it; never the extended-length form), with &#x27;/&#x27; separators. Each link is judged when the walk reaches it, so the removal is not safe against another program that replaces a folder in the tree with a link while it runs: what that link points at would then be removed. No VFS rule applies: the path is not normalised or confined to a root; the caller owns it. <code>INVALID_ARGUMENT</code>, with nothing removed, for a path that names no entry: an empty one, one that ends in a separator, and one whose last part is &quot;.&quot; or &quot;..&quot;.</p>
+<p>Removes the entry at the on-disk path <code>path</code> and, for a folder, everything in it, deepest first. A link (a symbolic link, a junction on Windows, a broken one too) is removed as a link: what it points at stays, and a link met inside a folder is never followed either. Nothing at <code>path</code> is success. The first entry that cannot be removed (on Windows, a file another program holds open without sharing deletion; on POSIX, one in a folder without write permission) ends the removal with <code>IO_FAILURE</code> whose message names that entry and the operating system&#x27;s reason (&quot;remove &#x27;&lt;entry&gt;&#x27;: ...&quot;; &quot;list &#x27;&lt;folder&gt;&#x27;: ...&quot; for a folder that cannot be read); what was removed before it stays removed, nothing after it is touched. Messages name entries in the form given (the path, then the names below it; never the extended-length form), with &#x27;/&#x27; separators. Each link is judged when the walk reaches it, so the removal is not safe against another program that replaces a folder in the tree with a link while it runs: what that link points at would then be removed. No VFS rule applies: the path is not normalised or confined to a root; the caller owns it. <code>INVALID_ARGUMENT</code>, with nothing removed, for a path that names no entry: an empty one, one that ends in a separator, and one whose last part is &quot;.&quot; or &quot;..&quot;. <code>readOnly</code> says what happens to a read-only file on Windows, where some versions refuse to delete one; on POSIX a file&#x27;s own mode never keeps it from being removed.</p>
 
 #### `vfs::write_native_file_atomic` {#function-vfs-write-native-file-atomic}
 

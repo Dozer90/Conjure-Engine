@@ -177,6 +177,16 @@ namespace conjure::core::vfs::internal {
     [[nodiscard]] result<bool> is_file_in_use(const std::filesystem::path &path, std::string_view displayPath);
 
     /// <summary>
+    /// The system's part of vfs::move_native_entry, whose comment has the rule: 'target' was free a moment ago and the
+    /// folder above it exists. 'displayPath' is the source in messages.
+    /// </summary>
+    [[nodiscard]] result<void> move_entry(
+      const std::filesystem::path &source,
+      const std::filesystem::path &target,
+      std::string_view displayPath
+    );
+
+    /// <summary>
     /// True when a flush refused with 'platformError' means the volume or its driver has no flush, not
     /// that the device failed: ERROR_INVALID_FUNCTION and ERROR_NOT_SUPPORTED on Windows, EINVAL and
     /// ENOTSUP on POSIX. write_file_flushed keeps such a file; every other code fails the write.

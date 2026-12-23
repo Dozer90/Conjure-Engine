@@ -582,6 +582,34 @@ result<bool> internal::is_file_in_use(const std::filesystem::path &path, std::st
     return false;
 }
 
+result<void> internal::move_entry(
+  const std::filesystem::path &source,
+  const std::filesystem::path &target,
+  std::string_view displayPath
+) {
+    constexpr u32 ATTEMPT_COUNT = 11;
+    constexpr DWORD PAUSE_MILLISECONDS = 50;
+    for (u32 attempt = 1;; ++attempt) {
+        // No flag: an entry at 'target' is not replaced, and a move to another volume fails instead of copying.
+        if (MoveFileExW(source.c_str(), target.c_str(), 0) != 0) {
+            return result<void>::success();
+        }
+        const DWORD errorCode = GetLastError();
+        if (errorCode == ERROR_FILE_NOT_FOUND || errorCode == ERROR_PATH_NOT_FOUND) {
+            return not_found(displayPath);
+        }
+        if (errorCode == ERROR_ALREADY_EXISTS || errorCode == ERROR_FILE_EXISTS) {
+            return make_error(error_code::ALREADY_EXISTS, std::format("'{}' is already there", path_to_utf8(target)));
+        }
+        // A folder with an open file in it is refused with "access denied", a file held open with a sharing violation.
+        const bool mayPass = errorCode == ERROR_SHARING_VIOLATION || errorCode == ERROR_ACCESS_DENIED;
+        if (!mayPass || attempt == ATTEMPT_COUNT) {
+            return io_failure("move", displayPath, errorCode);
+        }
+        Sleep(PAUSE_MILLISECONDS);
+    }
+}
+
 
 /*===========================================================================*/
 /*===========================================================================*/

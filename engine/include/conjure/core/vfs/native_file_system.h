@@ -165,6 +165,24 @@ namespace conjure::core::vfs {
     );
 
     /// <summary>
+    /// What is at the on-disk path 'path' itself: a link is reported as LINK and not followed, a broken one too.
+    /// NOT_FOUND only when the operating system says that nothing is there; whatever keeps it from looking (a drive or
+    /// a share that does not answer, a folder that refuses it) is IO_FAILURE. No VFS rule applies: the path is not
+    /// normalised or confined to a root; the caller owns it.
+    /// </summary>
+    [[nodiscard]] CONJURE_API result<native_entry_kind> native_kind_of(const std::filesystem::path &path);
+
+    /// <summary>
+    /// What remove_native_entry does about a read-only file.
+    /// </summary>
+    enum class read_only_files : u8 {
+        // The operating system decides: some versions of Windows end the removal there (IO_FAILURE).
+        REFUSE,
+        // The attribute is cleared and the file removed.
+        REMOVE,
+    };
+
+    /// <summary>
     /// Removes the entry at the on-disk path 'path' and, for a folder, everything in it, deepest first. A link
     /// (a symbolic link, a junction on Windows, a broken one too) is removed as a link: what it points at
     /// stays, and a link met inside a folder is never followed either. Nothing at 'path' is success. The first
@@ -178,8 +196,29 @@ namespace conjure::core::vfs {
     /// runs: what that link points at would then be removed. No VFS rule applies: the path is not normalised
     /// or confined to a root; the caller owns it. INVALID_ARGUMENT, with nothing removed, for a path that
     /// names no entry: an empty one, one that ends in a separator, and one whose last part is "." or "..".
+    /// 'readOnly' says what happens to a read-only file on Windows, where some versions refuse to delete one; on POSIX
+    /// a file's own mode never keeps it from being removed.
     /// </summary>
-    [[nodiscard]] CONJURE_API result<void> remove_native_entry(const std::filesystem::path &path);
+    [[nodiscard]] CONJURE_API result<void> remove_native_entry(
+      const std::filesystem::path &path,
+      read_only_files readOnly = read_only_files::REFUSE
+    );
+
+    /// <summary>
+    /// Moves the entry at the on-disk path 'from' (a file, a folder with what is in it, or a link, which moves as a
+    /// link whether or not it names anything) to 'to' on the same volume, creating the folders above 'to'. Nothing is
+    /// ever replaced or copied. Windows: a program that has the entry open without sharing deletion prevents the move,
+    /// and so does one that has anything below a folder open; since a virus scanner or an indexer does that for a
+    /// moment, the move is tried again for about half a second. No VFS rule applies: the paths are not normalised or
+    /// confined to a root, and their names not checked; the caller owns them. NOT_FOUND when nothing is at 'from',
+    /// ALREADY_EXISTS when anything is at 'to', a broken link too (another program can still put something there
+    /// between that look and the move; POSIX then replaces a file), IO_FAILURE for everything else, another volume
+    /// included. Nothing has moved after an error.
+    /// </summary>
+    [[nodiscard]] CONJURE_API result<void> move_native_entry(
+      const std::filesystem::path &from,
+      const std::filesystem::path &to
+    );
 
     /// <summary>
     /// Whether another program, or this one, holds the file at the on-disk path 'path' in a way that keeps it from

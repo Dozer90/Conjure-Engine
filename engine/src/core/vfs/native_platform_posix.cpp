@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
 #include <format>
 #include <limits>
 #include <string>
@@ -290,6 +291,21 @@ result<bool> internal::is_file_in_use(const std::filesystem::path &path, std::st
         return io_failure("inspect", displayPath, errorNumber);
     }
     return false;
+}
+
+result<void> internal::move_entry(
+  const std::filesystem::path &source,
+  const std::filesystem::path &target,
+  std::string_view displayPath
+) {
+    if (::rename(source.c_str(), target.c_str()) != 0) {
+        const int errorNumber = errno;
+        if (errorNumber == ENOENT || errorNumber == ENOTDIR) {
+            return not_found(displayPath);
+        }
+        return io_failure("move", displayPath, errorNumber);
+    }
+    return result<void>::success();
 }
 
 

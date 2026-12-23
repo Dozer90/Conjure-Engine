@@ -8,6 +8,7 @@
 #include "core/vfs/vfs_internal.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <format>
 #include <fstream>
 #include <string>
@@ -606,6 +607,32 @@ namespace {
 #endif
         return native_entry_kind::OTHER;
     }
+
+    // True when looking an entry up failed with 'code' because nothing is there. The library also says "not found" for
+    // a share that does not answer (ERROR_BAD_NETPATH), which says nothing about the entry.
+    bool says_nothing_there(const std::error_code &code) noexcept {
+#if CONJURE_PLATFORM_WINDOWS
+        constexpr int NO_FILE = 2;      // ERROR_FILE_NOT_FOUND
+        constexpr int NO_FOLDER = 3;    // ERROR_PATH_NOT_FOUND
+#else
+        constexpr int NO_FILE = ENOENT;
+        constexpr int NO_FOLDER = ENOTDIR;
+#endif
+        return !code || code.value() == NO_FILE || code.value() == NO_FOLDER;
+    }
+}
+
+result<native_entry_kind> conjure::core::vfs::native_kind_of(const std::filesystem::path &path) {
+    std::error_code code = {};
+    const std::filesystem::file_status status =
+      std::filesystem::symlink_status(internal::extend_native_path(path), code);
+    if (status.type() == std::filesystem::file_type::not_found && says_nothing_there(code)) {
+        return not_found(internal::path_to_utf8(path));
+    }
+    if (status.type() == std::filesystem::file_type::not_found || status.type() == std::filesystem::file_type::none) {
+        return internal::io_error("inspect", internal::path_to_utf8(path), code);
+    }
+    return native_entry_kind_of(status);
 }
 
 result<std::vector<native_entry>> conjure::core::vfs::list_native_directory(const std::filesystem::path &directory) {
@@ -631,7 +658,7 @@ result<std::vector<native_entry>> conjure::core::vfs::list_native_directory(cons
     return entries;
 }
 
-result<void> conjure::core::vfs::remove_native_entry(const std::filesystem::path &path) {
+result<void> conjure::core::vfs::remove_native_entry(const std::filesystem::path &path, read_only_files readOnly) {
     const std::string displayPath = internal::path_to_utf8(path);
     const std::filesystem::path name = path.filename();
     if (name.empty() || name == std::filesystem::path(".") || name == std::filesystem::path("..")) {
@@ -652,16 +679,55 @@ result<void> conjure::core::vfs::remove_native_entry(const std::filesystem::path
     if (status.type() == std::filesystem::file_type::directory) {
         CONJURE_TRY_ASSIGN(const std::vector<native_entry> children, list_native_directory(path));
         for (const native_entry &child : children) {
-            CONJURE_TRY(remove_native_entry(child.path));
+            CONJURE_TRY(remove_native_entry(child.path, readOnly));
         }
     }
     // std::filesystem::remove deletes a link itself (a junction on Windows included), never what it names.
     code.clear();
     std::filesystem::remove(nativePath, code);
+    // Links and junctions are left out: permissions() would change what they name.
+    const bool isPlain = status.type() == std::filesystem::file_type::regular
+      || status.type() == std::filesystem::file_type::directory;
+    if (code && CONJURE_PLATFORM_WINDOWS != 0 && readOnly == read_only_files::REMOVE && isPlain) {
+        std::error_code cleared = {};
+        std::filesystem::permissions(
+          nativePath,
+          std::filesystem::perms::owner_write,
+          std::filesystem::perm_options::add,
+          cleared
+        );
+        if (!cleared) {
+            code.clear();
+            std::filesystem::remove(nativePath, code);
+        }
+    }
     if (code) {
         return internal::io_error("remove", displayPath, code);
     }
     return result<void>::success();
+}
+
+result<void> conjure::core::vfs::move_native_entry(
+  const std::filesystem::path &from,
+  const std::filesystem::path &to
+) {
+    const std::string targetText = internal::path_to_utf8(to);
+    const result<native_entry_kind> present = native_kind_of(to);
+    if (present.has_value()) {
+        return make_error(error_code::ALREADY_EXISTS, std::format("'{}' is already there", targetText));
+    }
+    if (present.get_error().generic_code() != error_code::NOT_FOUND) {
+        return present.get_error();
+    }
+    const std::filesystem::path target = internal::extend_native_path(to);
+    if (target.has_parent_path()) {
+        std::error_code code = {};
+        std::filesystem::create_directories(target.parent_path(), code);
+        if (code) {
+            return internal::io_error("create the parent directories of", targetText, code);
+        }
+    }
+    return internal::move_entry(internal::extend_native_path(from), target, internal::path_to_utf8(from));
 }
 
 

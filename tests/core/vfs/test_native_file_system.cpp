@@ -1574,6 +1574,109 @@ TEST_SUITE("core/native_file_system") {
         CHECK_FALSE(std::filesystem::exists(std::filesystem::symlink_status(tree, error)));
     }
 
+    TEST_CASE("remove_native_entry - removes a tree with a read-only file when told to") {
+        // Whether Windows refuses to delete such a file without being told depends on its version.
+        const testing::temp_directory directory("core_vfs_remove_read_only");
+        CONJURE_REQUIRE_OK(directory.write_text("tree/inner/kept.dll", "kept"));
+        const std::filesystem::path tree = directory.file("tree");
+        const std::filesystem::path file = tree / "inner" / "kept.dll";
+        const scoped_read_only_file readOnly(file);
+        CONJURE_REQUIRE_OK(remove_native_entry(tree, read_only_files::REMOVE));
+        std::error_code ignored = {};
+        CHECK_FALSE(std::filesystem::exists(std::filesystem::symlink_status(tree, ignored)));
+    }
+
+    TEST_CASE("native_kind_of - says what an entry is by itself, and NOT_FOUND only for nothing") {
+        const testing::temp_directory directory("core_vfs_kind");
+        CONJURE_REQUIRE_OK(directory.write_text("folder/file.txt", "file"));
+        const std::filesystem::path link = directory.file("link");
+        const std::string failure = testing::link_folder(directory.file("folder"), link);
+        REQUIRE_MESSAGE(failure.empty(), "cannot link a folder: " << failure);
+        const auto kind = [](const std::filesystem::path &path) {
+            const result<native_entry_kind> asked = native_kind_of(path);
+            CONJURE_REQUIRE_OK(asked);
+            return asked.value();
+        };
+        CHECK(kind(directory.file("folder")) == native_entry_kind::DIRECTORY);
+        CHECK(kind(directory.file("folder") / "file.txt") == native_entry_kind::REGULAR_FILE);
+        CHECK(kind(link) == native_entry_kind::LINK);
+        CONJURE_CHECK_ERROR(native_kind_of(directory.file("missing")), error_code::NOT_FOUND);
+        CONJURE_CHECK_ERROR(native_kind_of(directory.file("missing") / "file.txt"), error_code::NOT_FOUND);
+        CONJURE_CHECK_ERROR(
+          native_kind_of(directory.file("folder") / "file.txt" / "below"),
+          error_code::NOT_FOUND
+        );
+        // Longer than a name can be: no answer about an entry.
+        CONJURE_CHECK_ERROR(native_kind_of(directory.path() / std::string(400, 'n')), error_code::IO_FAILURE);
+
+        std::error_code error = {};
+        std::filesystem::rename(directory.file("folder"), directory.file("elsewhere"), error);
+        REQUIRE_FALSE(error);
+        CHECK(kind(link) == native_entry_kind::LINK);
+    }
+
+    TEST_CASE("move_native_entry - moves a file, a folder and a link as they are and creates the folders above") {
+        const testing::temp_directory directory("core_vfs_move");
+        CONJURE_REQUIRE_OK(directory.write_text("from/file.txt", "file"));
+        CONJURE_REQUIRE_OK(directory.write_text("from/folder/inner.txt", "inner"));
+        CONJURE_REQUIRE_OK(directory.write_text("target/there.txt", "there"));
+        const std::filesystem::path from = directory.file("from");
+        const std::filesystem::path to = directory.file("to") / "deep";
+        const std::string failure = testing::link_folder(directory.file("target"), from / "link");
+        REQUIRE_MESSAGE(failure.empty(), "cannot link a folder: " << failure);
+        const std::string broken = testing::link_folder(directory.file("target"), from / "broken");
+        REQUIRE_MESSAGE(broken.empty(), "cannot link a folder: " << broken);
+
+        CONJURE_REQUIRE_OK(move_native_entry(from / "file.txt", to / "file.txt"));
+        CONJURE_REQUIRE_OK(move_native_entry(from / "folder", to / "folder"));
+        CONJURE_REQUIRE_OK(move_native_entry(from / "link", to / "link"));
+        CHECK(read_native(to / "file.txt") == "file");
+        CHECK(read_native(to / "folder" / "inner.txt") == "inner");
+        CHECK(read_native(to / "link" / "there.txt") == "there");
+        // A link that names nothing any more moves like any other.
+        std::error_code error = {};
+        std::filesystem::rename(directory.file("target"), directory.file("elsewhere"), error);
+        REQUIRE_FALSE(error);
+        CONJURE_REQUIRE_OK(move_native_entry(from / "broken", to / "broken"));
+        CHECK(std::filesystem::exists(std::filesystem::symlink_status(to / "broken", error)));
+        CHECK(std::filesystem::is_empty(from));
+    }
+
+    TEST_CASE("move_native_entry - replaces nothing and says what is missing") {
+        const testing::temp_directory directory("core_vfs_move_refused");
+        CONJURE_REQUIRE_OK(directory.write_text("new.txt", "new"));
+        CONJURE_REQUIRE_OK(directory.write_text("old.txt", "old"));
+        CONJURE_CHECK_ERROR(
+          move_native_entry(directory.file("new.txt"), directory.file("old.txt")),
+          error_code::ALREADY_EXISTS
+        );
+        CHECK(read_native(directory.file("new.txt")) == "new");
+        CHECK(read_native(directory.file("old.txt")) == "old");
+        CONJURE_CHECK_ERROR(
+          move_native_entry(directory.file("missing.txt"), directory.file("free.txt")),
+          error_code::NOT_FOUND
+        );
+    }
+
+#if CONJURE_PLATFORM_WINDOWS
+    TEST_CASE("move_native_entry - a file held open without sharing deletion is named, and stays") {
+        const testing::temp_directory directory("core_vfs_move_held");
+        CONJURE_REQUIRE_OK(directory.write_text("held.bin", "held"));
+        const std::filesystem::path held = directory.file("held.bin");
+        result<void> moved = result<void>::success();
+        {
+            const std::ifstream holder(held, std::ios::binary);
+            REQUIRE(holder.is_open());
+            moved = move_native_entry(held, directory.file("moved.bin"));
+        }
+        CONJURE_CHECK_ERROR(moved, error_code::IO_FAILURE);
+        REQUIRE_FALSE(moved.has_value());
+        CHECK(moved.get_error().message().find("held.bin") != std::string::npos);
+        CHECK(read_native(held) == "held");
+        CONJURE_CHECK_OK(move_native_entry(held, directory.file("moved.bin")));
+    }
+#endif
+
     TEST_CASE("is_file_in_use - a file somebody has open is in use on Windows, and free once it is closed") {
         const testing::temp_directory directory("core_vfs_in_use");
         CONJURE_REQUIRE_OK(directory.write_text("game/content.cpak", "content"));
