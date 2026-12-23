@@ -2,6 +2,8 @@
 
 #include "editor_test_support.h"
 
+#include "conjure/testing/log_capture.h"
+
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_ref.h"
@@ -9,6 +11,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/executable_path.h"
 #include "conjure/core/types.h"
+#include "conjure/core/vfs/file_system.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/protocol/protocol_message.h"
@@ -73,6 +76,30 @@ namespace {
     core::json::document edit_args(std::string_view path, std::string_view revision, core::json::document ops) {
         return core::json::object({{"path", path}, {"expectedRevision", revision}, {"ops", ops}});
     }
+
+    core::json::document add_ui_label(
+      editor_test::headless_editor &editor,
+      std::string_view current,
+      std::string_view requested
+    ) {
+        const auto ops = core::json::document::parse(R"([
+          {"op": "add_node", "parent": "Root", "node": {"type": "label", "name": "ScoreLabel"}}
+        ])");
+        CONJURE_REQUIRE_OK(ops);
+        return edit_args(requested, revision_of(editor, current), ops.value());
+    }
+
+    void move_ui_document(editor_test::headless_editor &editor) {
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto dir = editor.project_directory() / "assets" / "ui";
+        std::error_code error = {};
+        std::filesystem::rename(dir / "hud.ui.json", dir / "moved.ui.json", error);
+        REQUIRE_FALSE(error);
+        std::filesystem::rename(dir / "hud.ui.json.meta", dir / "moved.ui.json.meta", error);
+        REQUIRE_FALSE(error);
+        const auto moved = database.add_file("assets://ui/moved.ui.json");
+        CONJURE_REQUIRE_OK(moved);
+    }
 }
 
 TEST_SUITE("editor/game_ui/commands") {
@@ -128,6 +155,128 @@ TEST_SUITE("editor/game_ui/commands") {
         CHECK(contains(editor_test::read_text_file(file), ENGINE_FONT));
         (void) editor.ok("history.undo");
         CHECK(editor_test::read_text_file(file) == original);
+    }
+
+    TEST_CASE("regression - #379 ui.create and ui.edit leave an externally changed or moved document alone") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        constexpr std::string_view PATH = "assets://ui/hud.ui.json";
+        (void) editor.ok("ui.create", core::json::object({{"path", PATH}, {"kind", "SCREEN"}}));
+        const auto id = database.find_by_path(PATH);
+        REQUIRE(id.has_value());
+        SUBCASE("created then edited outside") {
+            const auto file = editor.project_directory() / "assets" / "ui" / "hud.ui.json";
+            write_file(file, editor_test::read_text_file(file) + "\n");
+        }
+        SUBCASE("created then moved outside") {
+            move_ui_document(editor);
+        }
+        SUBCASE("edited in the editor") {
+            (void) editor.ok("ui.edit", add_ui_label(editor, PATH, PATH));
+            SUBCASE("then edited outside") {
+                const auto file = editor.project_directory() / "assets" / "ui" / "hud.ui.json";
+                write_file(file, editor_test::read_text_file(file) + "\n");
+            }
+            SUBCASE("then moved outside") {
+                move_ui_document(editor);
+            }
+        }
+        const auto path = database.asset_path_of(*id);
+        REQUIRE(path.has_value());
+        const auto before = editor_test::capture_snapshot(editor);
+        const testing::log_capture logs = {};
+        for (std::string_view step : {"history.undo", "history.redo", "history.undo"}) {
+            (void) editor.ok(step);
+            const auto after = editor_test::capture_snapshot(editor);
+            CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+            CHECK(database.asset_path_of(*id) == path);
+            CHECK(editor.context().project()->description().ui.registry == FIRST_REGISTRY);
+        }
+        CHECK(logs.contains(core::log_level::WARN, ".ui.json"));
+        CHECK(logs.count(core::log_level::WARN) == 1);
+    }
+
+    TEST_CASE("regression - #379 ui.create checks the registry and project before undoing the first document") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        const auto project = editor.project_directory() / "project.json";
+        const auto registry = editor.project_directory() / "assets" / "ui" / "project.uiregistry.json";
+        (void) editor.ok("ui.create", core::json::object({{"path", "ui/score"}, {"kind", "SCREEN"}}));
+        SUBCASE("the registry was edited") {
+            write_file(registry, editor_test::read_text_file(registry) + "\n");
+        }
+        SUBCASE("project.json was edited") {
+            write_file(project, editor_test::read_text_file(project) + "\n");
+        }
+        const std::string settings = editor_test::read_text_file(project);
+        const auto before = editor_test::capture_snapshot(editor);
+        const testing::log_capture logs = {};
+        for (std::string_view step : {"history.undo", "history.redo"}) {
+            (void) editor.ok(step);
+            CHECK(editor_test::read_text_file(project) == settings);
+            const auto after = editor_test::capture_snapshot(editor);
+            CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+        }
+        CHECK(logs.count(core::log_level::WARN) == 1);
+    }
+
+    TEST_CASE("regression - #379 ui.create redo checks the restored project before bringing back the files") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        (void) editor.ok("ui.create", core::json::object({{"path", "ui/score"}, {"kind", "SCREEN"}}));
+        (void) editor.ok("history.undo");
+        const auto project = editor.project_directory() / "project.json";
+        const std::string settings = editor_test::read_text_file(project) + "\n";
+        write_file(project, settings);
+        const testing::log_capture logs = {};
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(project) == settings);
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "ui" / "score.ui.json"));
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "ui" / "project.uiregistry.json"));
+        CHECK(logs.count(core::log_level::WARN) == 1);
+    }
+
+    TEST_CASE("regression - F191 ui.create and ui.edit use the spelling of existing folders and documents") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        (void) editor.ok("asset.create_folder", core::json::object({{"path", "ui"}}));
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const bool sameFolder = editor.context().filesystem().exists("assets://UI");
+        constexpr std::string_view PATH = "assets://ui/hud.ui.json";
+        SUBCASE("create") {
+            const testing::log_capture logs = {};
+            const auto created = editor.ok("ui.create", core::json::object({{"path", "UI/hud"}, {"kind", "SCREEN"}}));
+            const std::string_view expected = sameFolder ? PATH : "assets://UI/hud.ui.json";
+            CHECK(created.root()["path"].as_string() == expected);
+            CHECK(logs.contains(core::log_level::WARN, "UI/hud.ui.json") == sameFolder);
+            const auto id = database.find_by_path(expected);
+            REQUIRE(id.has_value());
+            CONJURE_REQUIRE_OK(database.scan());
+            CHECK(database.find_by_path(expected) == id);
+        }
+        SUBCASE("edit") {
+            (void) editor.ok("ui.create", core::json::object({{"path", PATH}, {"kind", "SCREEN"}}));
+            const auto id = database.find_by_path(PATH);
+            REQUIRE(id.has_value());
+            constexpr std::string_view OTHER = "assets://UI/HUD.ui.json";
+            const auto args = add_ui_label(editor, PATH, OTHER);
+            const testing::log_capture logs = {};
+            if (sameFolder) {
+                const auto edited = editor.ok("ui.edit", args);
+                CHECK(edited.root()["path"].as_string() == PATH);
+                CHECK(logs.contains(core::log_level::WARN, OTHER));
+            } else {
+                CHECK(editor.fail("ui.edit", args) == protocol_error_code::PATH_NOT_FOUND);
+            }
+            CONJURE_REQUIRE_OK(database.scan());
+            CHECK(database.find_by_path(PATH) == id);
+            CHECK_FALSE(database.find_by_path(OTHER).has_value());
+        }
     }
 
     TEST_CASE("ui.create - a default font the project already names is kept") {

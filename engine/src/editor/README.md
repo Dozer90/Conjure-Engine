@@ -143,10 +143,16 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    `asset.import` refuses a destination that exists unless `overwrite: true` (D10); the replace keeps the uuid,
    and its undo, like that of an `asset.restore` over an existing file, writes the old bytes and `.meta` back.
    A full restore merges live sub-asset ids for the same primary just like a metadata restore.
-   Copied imports, new materials, full restores, asset edits and prefab applies record the destination,
-   uuid, byte count and content hash.
-   Undo checks the current file and ownership. Redo checks what undo left. A move, different owner or external
-   edit leaves that operation and its paired replay inert, with one warning. Other steps remain available.
+   File history compares the destination, byte count and content hashes before undo and redo.
+   Whole-file asset changes also check the uuid, importer and settings. Recooked sub-asset ids can change.
+   `asset.set` restores the source alone when the .meta still exists. A move or outside edit leaves the
+   affected pair inert with a warning. Undoing prefab creation still unpacks the instance. Script history
+   checks the resolved path and only removes a generated Game.csproj while it holds the original template.
+   UI creation checks the document, registry and project settings together. An unreadable file is retryable
+   until some part of the step has run. A drag merges only continuous edits of the same file and command.
+   History cleans up stale records without asking about references. A folder holding a protected file
+   stays on disk. If a path blocks undo of a selection deletion, the warning names it and counts the files.
+   No member is restored. Free the path, redo and undo again to recover the entire selection.
    Restores and imports running under undo or redo keep their local failure backups. They only build
    history payloads while a batch needs rollback. An invalid import setting still fails the command.
    A group refuses a damaged or duplicate sidecar that would prevent undo from registering its members.

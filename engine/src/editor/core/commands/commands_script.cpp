@@ -174,12 +174,38 @@ namespace conjure::editor::support {
         /// </summary>
         core::result<bool> ensure_csproj(const std::filesystem::path &root) {
             const std::filesystem::path project = root / std::filesystem::path(PROJECT_FILE_NAME);
-            std::error_code ignored = {};
-            if (std::filesystem::exists(core::native_path(project), ignored)) {
+            const auto existing = core::vfs::native_kind_of(project);
+            if (existing.has_value()) {
                 return false;
+            }
+            if (existing.get_error().generic_code() != core::error_code::NOT_FOUND) {
+                return io_error(std::format("cannot check '{}': {}", project.generic_string(),
+                  existing.get_error().message()));
             }
             CONJURE_TRY(write_text(project, detail::GAME_PROJECT_TEMPLATE));
             return true;
+        }
+
+        /// <summary>
+        /// History can take back a generated project only while it still holds the template. The game maker
+        /// may have added references since the script was created, or put a link at the same path.
+        /// </summary>
+        bool remove_generated_project(const std::filesystem::path &project) {
+            const auto kind = core::vfs::native_kind_of(project);
+            if (!kind.has_value() && kind.get_error().generic_code() == core::error_code::NOT_FOUND) {
+                return false;
+            }
+            std::error_code error = {};
+            if (kind.has_value() && kind.value() == core::vfs::native_entry_kind::REGULAR_FILE &&
+              std::filesystem::file_size(core::native_path(project), error) == detail::GAME_PROJECT_TEMPLATE.size() &&
+              !error) {
+                const auto text = read_text(project);
+                if (text.has_value() && text.value() == detail::GAME_PROJECT_TEMPLATE) {
+                    return std::filesystem::remove(core::native_path(project), error);
+                }
+            }
+            CONJURE_LOG_WARN(LOG_EDITOR, "Kept '{}': could not verify the template.", project.generic_string());
+            return false;
         }
 
         /// <summary>
@@ -198,8 +224,7 @@ namespace conjure::editor::support {
         ) {
             core::result<void> written = write_text(file, text);
             if (!written.has_value() && createdProject) {
-                std::error_code ignored = {};
-                std::filesystem::remove(core::native_path(root / std::filesystem::path(PROJECT_FILE_NAME)), ignored);
+                (void) remove_generated_project(root / std::filesystem::path(PROJECT_FILE_NAME));
             }
             return written;
         }
@@ -412,6 +437,7 @@ namespace conjure::editor::support {
               {"project", relative_script_path(root, root / std::filesystem::path(PROJECT_FILE_NAME))},
             });
             outcome.inverse = delete_inverse(relative, createdProject);
+            guard_native_file(*outcome.inverse, file, text);
             return outcome;
         }
 
@@ -447,8 +473,17 @@ namespace conjure::editor::support {
                   {"path", relative},
                   {"source", previous},
                 })};
+                guard_native_file(*outcome.inverse, file, source, previous);
             } else {
                 outcome.inverse = delete_inverse(relative, createdProject);
+                guard_native_file(*outcome.inverse, file, source);
+            }
+            // A link in the caller's path may point elsewhere by redo. Use the file the guard checked.
+            if (relative != pathText) {
+                outcome.replay = command_request{"script.write", core::json::object({
+                  {"path", relative},
+                  {"source", source},
+                })};
             }
             return outcome;
         }
@@ -468,7 +503,8 @@ namespace conjure::editor::support {
             bool projectRemoved = false;
             if (bool_or(invocation.args, "project", false) && scripts_root_empty(root)) {
                 const std::filesystem::path project = root / std::filesystem::path(PROJECT_FILE_NAME);
-                projectRemoved = std::filesystem::remove(core::native_path(project), error);
+                projectRemoved = invocation.takingBack ? remove_generated_project(project) :
+                  std::filesystem::remove(core::native_path(project), error);
             }
             command_outcome outcome = {};
             outcome.label = std::format("Delete '{}'", relative);
@@ -476,6 +512,11 @@ namespace conjure::editor::support {
             outcome.inverse = command_inverse{"script.write", core::json::object({
               {"path", relative},
               {"source", previous},
+            })};
+            guard_native_file(*outcome.inverse, file, previous, std::nullopt, true);
+            outcome.replay = command_request{"script.delete", core::json::object({
+              {"path", relative},
+              {"project", projectRemoved},
             })};
             return outcome;
         }

@@ -501,6 +501,7 @@ namespace conjure::editor::support {
             outcome.label = std::format("Create prefab '{}'", target.path);
             outcome.result = core::json::object({{"uuid", uuid}, {"path", target.path}, {"guid", guid}});
             outcome.inverse = command_inverse{"editor.batch", batch_args(inverses, "Undo prefab")};
+            guard_asset_write(context, *outcome.inverse, target.id, target.path, target.text, std::nullopt, guid);
             command_request replay = {};
             replay.name = "prefab.create";
             replay.args = core::json::object({{"entity", guid}, {"path", target.path}, {"uuid", uuid}});
@@ -732,7 +733,10 @@ namespace conjure::editor::support {
               {"path", *assetPath},
               {"contentBase64", encoded},
             })};
-            guard_replacement(*outcome.inverse, id, *assetPath, previous.value(), bytes);
+            const std::string_view before(
+              reinterpret_cast<const char *>(previous.value().data()), previous.value().size()
+            );
+            guard_asset_write(context, *outcome.inverse, id, *assetPath, text, before);
             if (!context.play().is_editing()) {
                 // The redo runs after play.stop restored the scene (D21): the instance may be gone or hold other
                 // values by then, so it writes the bytes applied here back instead of applying again.

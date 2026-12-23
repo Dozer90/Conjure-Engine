@@ -380,14 +380,19 @@ namespace conjure::editor {
             ++mSuppressRecording;
             for (usize inverseIndex = batch.entry.undo.size(); inverseIndex > 0; --inverseIndex) {
                 const command_inverse &inverse = batch.entry.undo[inverseIndex - 1];
-                if (!support::allow_asset_edit(*mContext, inverse.fileEdit, true)) {
-                    continue;
-                }
                 protocol_request request = {};
                 request.id = null_id();
                 request.command = inverse.name;
                 request.args = inverse.args;
                 request.clientId = clientId;
+                const auto prepared = support::prepare_history_request(*mContext, inverse.fileEdit, true, request);
+                if (!prepared.has_value()) {
+                    CONJURE_LOG_ERROR(LOG_EDITOR, "Rollback failed: {}", prepared.get_error().message());
+                    continue;
+                }
+                if (!prepared.value()) {
+                    continue;
+                }
                 const std::optional<protocol_response> rolledBack = dispatch_internal(request);
                 if (rolledBack.has_value() && !rolledBack->ok) {
                     CONJURE_LOG_ERROR(
@@ -465,14 +470,19 @@ namespace conjure::editor {
         ++mSuppressRecording;
         for (usize index = entry.undo.size(); index > first; --index) {
             const command_inverse &inverse = entry.undo[index - 1];
-            if (!support::allow_asset_edit(*mContext, inverse.fileEdit, true, true)) {
-                continue;
-            }
             protocol_request request = {};
             request.id = null_id();
             request.command = inverse.name;
             request.args = inverse.args;
             request.clientId = entry.clientId;
+            const auto prepared = support::prepare_history_request(*mContext, inverse.fileEdit, true, request);
+            if (!prepared.has_value()) {
+                CONJURE_LOG_ERROR(LOG_EDITOR, "Rollback failed: {}", prepared.get_error().message());
+                continue;
+            }
+            if (!prepared.value()) {
+                continue;
+            }
             const std::optional<protocol_response> rolledBack = dispatch_internal(request);
             // An asset that is gone already (a client deleted it meanwhile) leaves nothing to take back.
             const bool gone = rolledBack.has_value() && !rolledBack->ok && inverse.name == "asset.delete" &&
@@ -497,24 +507,34 @@ namespace conjure::editor {
         ++mSuppressRecording;
         ++mSuppressRevision;
         core::result<void> outcome = core::result<void>::success();
+        bool untouched = true;
         for (usize index = inverses.size(); index > 0; --index) {
             const command_inverse &inverse = inverses[index - 1];
-            if (!support::allow_asset_edit(*mContext, inverse.fileEdit, true)) {
-                continue;
-            }
             protocol_request request = {};
             request.id = null_id();
             request.command = inverse.name;
             request.args = inverse.args;
             request.clientId = clientId;
+            const auto prepared = support::prepare_history_request(*mContext, inverse.fileEdit, true, request);
+            if (!prepared.has_value()) {
+                if (outUnchanged != nullptr) {
+                    *outUnchanged = untouched;
+                }
+                outcome = core::error(prepared.get_error());
+                break;
+            }
+            if (!prepared.value()) {
+                continue;
+            }
             const std::optional<protocol_response> response = dispatch_internal(request);
             if (response.has_value() && !response->ok) {
                 outcome = core::make_error(
-                  history_error(request, *response, index == inverses.size(), outUnchanged),
+                  history_error(request, *response, untouched, outUnchanged),
                   std::format("undo of '{}' failed: {}", inverse.name, response->errorMessage)
                 );
                 break;
             }
+            untouched = false;
         }
         --mSuppressRevision;
         --mSuppressRecording;
@@ -530,14 +550,21 @@ namespace conjure::editor {
         ++mSuppressRevision;
         for (usize index = inverses.size(); index > 0; --index) {
             const command_inverse &inverse = inverses[index - 1];
-            if (!support::allow_asset_edit(*mContext, inverse.fileEdit, true, true)) {
-                continue;
-            }
             protocol_request request = {};
             request.id = null_id();
             request.command = inverse.name;
             request.args = inverse.args;
             request.clientId = clientId;
+            const auto prepared = support::prepare_history_request(
+              *mContext, inverse.fileEdit, true, request, inverses
+            );
+            if (!prepared.has_value()) {
+                stayed.emplace_back(prepared.get_error().message());
+                continue;
+            }
+            if (!prepared.value()) {
+                continue;
+            }
             const std::optional<protocol_response> response = dispatch_internal(request);
             // An asset or a folder that is gone already leaves nothing behind.
             if (response.has_value() && !response->ok && response->errorCode != protocol_error_code::ASSET_NOT_FOUND) {
@@ -560,23 +587,33 @@ namespace conjure::editor {
         ++mSuppressRecording;
         ++mSuppressRevision;
         core::result<void> outcome = core::result<void>::success();
+        bool untouched = true;
         for (const command_request &replay : replays) {
-            if (!support::allow_asset_edit(*mContext, replay.fileEdit, false)) {
-                continue;
-            }
             protocol_request request = {};
             request.id = null_id();
             request.command = replay.name;
             request.args = replay.args;
             request.clientId = clientId;
+            const auto prepared = support::prepare_history_request(*mContext, replay.fileEdit, false, request);
+            if (!prepared.has_value()) {
+                if (outUnchanged != nullptr) {
+                    *outUnchanged = untouched;
+                }
+                outcome = core::error(prepared.get_error());
+                break;
+            }
+            if (!prepared.value()) {
+                continue;
+            }
             const std::optional<protocol_response> response = dispatch_internal(request);
             if (response.has_value() && !response->ok) {
                 outcome = core::make_error(
-                  history_error(request, *response, &replay == replays.data(), outUnchanged),
+                  history_error(request, *response, untouched, outUnchanged),
                   std::format("redo of '{}' failed: {}", replay.name, response->errorMessage)
                 );
                 break;
             }
+            untouched = false;
         }
         --mSuppressRevision;
         --mSuppressRecording;
@@ -857,8 +894,8 @@ namespace conjure::editor {
         }
         replay.fileEdit = outcome.inverse->fileEdit;
         replay.clientId = request.clientId;
-        // A shared coalescing key must not pair the first file's inverse with the last file's replay.
-        const u64 coalesceKey = replay.fileEdit ? 0 : request.coalesceKey;
+        support::name_file_edit(replay.fileEdit, request.command);
+        const u64 coalesceKey = request.coalesceKey;
         replay.coalesceKey = coalesceKey;
         const bool onDisk = has_flag(flags, command_flags::ON_DISK);
         // A running batch always collects its children's inverses, even while playing or while the batch itself

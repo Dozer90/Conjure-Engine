@@ -346,7 +346,7 @@ namespace conjure::editor::support {
             if (!core::str::ends_with(path, ui::UI_DOCUMENT_EXTENSION)) {
                 path += ui::UI_DOCUMENT_EXTENSION;
             }
-            CONJURE_TRY(require_writable(context, path));
+            CONJURE_TRY(prepare_asset_write(context, path, asset_write_target::NEW_SOURCE));
             CONJURE_TRY_ASSIGN(const std::string_view kind, require_string(invocation.args, "kind"));
             if (kind != "SCREEN") {
                 return invalid_args(std::format(
@@ -356,9 +356,6 @@ namespace conjure::editor::support {
             }
             const std::string stemName = pascal_case_stem(path);
             const std::string contract = std::string(string_or(invocation.args, "contract", stemName));
-            if (context.filesystem().exists(path)) {
-                return invalid_args(std::format("'{}' already exists", path));
-            }
             const std::string text = new_document_text(kind, contract);
             std::vector<ui::ui_diagnostic> diagnostics = {};
             const core::result<ui::contract> checked = ui::parse_ui_contract(text, path, diagnostics);
@@ -394,7 +391,7 @@ namespace conjure::editor::support {
             // so no font is cooked.
             const engine::project_description &description = session.project->description();
             const bool firstDocument = description.ui.registry.empty();
-            const std::string registry = firstDocument ? std::string(FIRST_REGISTRY_PATH) : description.ui.registry;
+            std::string registry = firstDocument ? std::string(FIRST_REGISTRY_PATH) : description.ui.registry;
             const bool createRegistry = firstDocument && !context.filesystem().exists(registry);
             const std::string defaultFont = firstDocument && description.ui.defaultFont.empty() ?
               std::string(ENGINE_FONT_PATH) :
@@ -427,15 +424,25 @@ namespace conjure::editor::support {
                 return fail_after(restoreDocument.get_error());
             }
             redo.push_back(std::move(restoreDocument).value());
+            // The document may just have made the registry's folder under another spelling.
+            if (firstDocument) {
+                const auto target = createRegistry ? asset_write_target::NEW_SOURCE : asset_write_target::SOURCE;
+                const auto prepared = prepare_asset_write(context, registry, target);
+                if (!prepared.has_value()) {
+                    return fail_after(prepared.get_error());
+                }
+            }
+            assets::asset_id createdRegistryId = {};
             if (createRegistry) {
                 const core::result<assets::asset_id> registryId =
                   write_source(context, *session.database, registry, registryText, std::nullopt);
                 if (!registryId.has_value()) {
                     return fail_after(registryId.get_error());
                 }
+                createdRegistryId = registryId.value();
                 undo.insert(
                   undo.begin(),
-                  command_inverse{"asset.delete", core::json::object({{"asset", registryId.value().to_string()}})}
+                  command_inverse{"asset.delete", core::json::object({{"asset", createdRegistryId.to_string()}})}
                 );
                 core::result<command_inverse> restoreRegistry = restore_request(context, registry, registryText);
                 if (!restoreRegistry.has_value()) {
@@ -443,12 +450,17 @@ namespace conjure::editor::support {
                 }
                 redo.push_back(std::move(restoreRegistry).value());
             }
+            std::optional<std::string> previousProject = std::nullopt;
             if (changeSettings) {
                 core::result<core::json::document> inverseArgs =
                   save_ui_settings(*session.project, registry, defaultFont);
                 if (!inverseArgs.has_value()) {
                     return fail_after(inverseArgs.get_error());
                 }
+                // project.set_settings restores either the exact old text or the normal pretty-printed settings.
+                const core::json::value before = inverseArgs.value().root();
+                previousProject = before["text"].is_string() ? std::string(before["text"].as_string()) :
+                  core::json::document::from_value(before["settings"]).to_string(true);
                 undo.insert(undo.begin(), command_inverse{"project.set_settings", std::move(inverseArgs).value()});
                 redo.push_back(command_inverse{
                   "project.set_settings",
@@ -467,7 +479,20 @@ namespace conjure::editor::support {
               {"registryCreated", createRegistry},
               {"defaultFont", defaultFont},
             });
+            // Check every file together before the first child of the batch changes anything.
             outcome.inverse = combined(std::move(undo), "Undo create UI document");
+            guard_asset_write(context, *outcome.inverse, id, path, text);
+            if (createRegistry) {
+                guard_asset_write(context, *outcome.inverse, createdRegistryId, registry, registryText);
+            }
+            if (previousProject.has_value()) {
+                guard_native_file(
+                  *outcome.inverse,
+                  session.project->file_path(),
+                  session.project->to_json().to_string(true),
+                  *previousProject
+                );
+            }
             const command_inverse replay = combined(std::move(redo), "Create UI document");
             outcome.replay = request_of(replay);
             return outcome;
@@ -891,8 +916,8 @@ namespace conjure::editor::support {
         core::result<command_outcome> ui_edit(command_invocation &invocation) {
             editor_context &context = invocation.context;
             CONJURE_TRY_ASSIGN(const open_project session, require_open_project(context));
-            CONJURE_TRY_ASSIGN(const std::string path, document_path_argument(invocation.args));
-            CONJURE_TRY(require_writable(context, path));
+            CONJURE_TRY_ASSIGN(std::string path, document_path_argument(invocation.args));
+            CONJURE_TRY(prepare_asset_write(context, path));
             CONJURE_TRY_ASSIGN(const std::string_view expected, require_string(invocation.args, "expectedRevision"));
             const core::json::value ops = invocation.args["ops"];
             if (!ops.is_array() || ops.size() == 0) {
@@ -960,6 +985,7 @@ namespace conjure::editor::support {
               {"contractChanged", contractChanged},
               {"addedNodes", addedNodes},
             });
+            guard_asset_write(context, undo, id, path, edited, text);
             outcome.inverse = std::move(undo);
             outcome.replay = request_of(redo.value());
             return outcome;

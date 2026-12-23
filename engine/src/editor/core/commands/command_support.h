@@ -4,6 +4,7 @@
 #include "conjure/editor/editor_command.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
+#include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/reflection_path.h"
 
 #include "conjure/assets/asset_database.h"
@@ -369,25 +370,42 @@ namespace conjure::editor::support {
     );
 
     /// <summary>
-    /// Pin both versions of a source that an edit replaced, so its undo cannot recreate a moved asset.
+    /// Record both versions of a file. A command that writes several files checks all of them together.
     /// </summary>
-    void guard_replacement(
+    void guard_asset_write(
+      editor_context &context,
       command_inverse &inverse,
       const assets::asset_id &id,
       std::string_view path,
-      std::span<const std::byte> before,
-      std::span<const std::byte> written
+      std::string_view written,
+      std::optional<std::string_view> previous = std::nullopt,
+      std::string_view unpackGuid = {}
+    );
+
+    void guard_native_file(
+      command_inverse &inverse,
+      const std::filesystem::path &file,
+      std::string_view written,
+      std::optional<std::string_view> previous = std::nullopt,
+      bool removal = false
     );
 
     /// <summary>
-    /// Check the file operation attached to an inverse or replay. A refused pair stays inert even when
-    /// history is copied for dispatch or another file later appears at the original path.
+    /// A coalesced drag keeps the first inverse and the final replay. They must still guard the same file.
     /// </summary>
-    [[nodiscard]] bool allow_asset_edit(
+    void name_file_edit(const std::shared_ptr<asset_edit> &edit, std::string_view command);
+    [[nodiscard]] bool merge_file_edits(const command_request &first, command_request &next);
+
+    /// <summary>
+    /// Check every file before dispatch. A conflict leaves the file alone but can still require scene work.
+    /// A read error leaves the caller free to retry the same step.
+    /// </summary>
+    [[nodiscard]] core::result<bool> prepare_history_request(
       editor_context &context,
       const std::shared_ptr<asset_edit> &edit,
       bool undo,
-      bool independent = false
+      protocol_request &request,
+      std::span<const command_inverse> independent = {}
     );
 
     /// <summary>

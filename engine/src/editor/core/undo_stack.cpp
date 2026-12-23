@@ -2,6 +2,7 @@
 
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/log_category.h"
+#include "editor/core/commands/command_support.h"
 
 #include <algorithm>
 #include <format>
@@ -57,7 +58,8 @@ namespace conjure::editor {
             // one per frame.
             if (
               coalesceKey != 0 && !transaction->redo.empty() && transaction->redo.back().coalesceKey == coalesceKey &&
-              transaction->redo.back().name == replay.name
+              transaction->redo.back().name == replay.name &&
+              support::merge_file_edits(transaction->redo.back(), replay)
             ) {
                 transaction->redo.back() = std::move(replay);
                 return;
@@ -74,7 +76,8 @@ namespace conjure::editor {
         if (coalesceKey != 0 && mCursor > 0 && mCursor == mEntries.size()) {
             undo_entry &top = mEntries[mCursor - 1];
             if (
-              top.coalesceKey == coalesceKey && top.clientId == clientId && top.single_command_name() == replay.name
+              top.coalesceKey == coalesceKey && top.clientId == clientId && top.single_command_name() == replay.name &&
+              support::merge_file_edits(top.redo.front(), replay)
             ) {
                 mBytes -= top.byteSize;
                 top.redo.front() = std::move(replay);

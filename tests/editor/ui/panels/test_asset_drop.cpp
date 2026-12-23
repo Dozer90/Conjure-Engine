@@ -8,10 +8,13 @@
 #include "editor/ui/panels/asset_drop.h"
 
 #include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_meta.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/core/uuid.h"
+#include "conjure/core/vfs/file_system.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
 #include "conjure/editor/undo_stack.h"
@@ -769,6 +772,127 @@ TEST_SUITE("editor/ui/panels/asset_drop") {
         CHECK(message.find("assets://One") != std::string_view::npos);
         CHECK(message.find("assets://Two") != std::string_view::npos);
         CHECK(logs.count(core::log_level::WARN) == 2);
+    }
+
+    TEST_CASE("regression - #379 extra drop undo and Cancel protect outside edits and moves") {
+        for (const bool cancel : {false, true}) {
+            for (const bool move : {false, true}) {
+                CAPTURE(cancel);
+                CAPTURE(move);
+                editor_test::headless_editor editor = {};
+                const testing::temp_directory outside("drop");
+                auto &context = editor.context();
+                auto &files = context.filesystem();
+                auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+                std::vector<std::string> paths = {};
+                for (const auto *name : {"a.png", "b.png", "c.png"}) {
+                    paths.push_back(dropped_path(editor_test::write_tiny_png(outside.path() / name)));
+                }
+                auto plan = plan_drop(context, paths, 100);
+                REQUIRE(plan.files.size() == 3);
+                const std::string first = plan.files[0].assetPath;
+                const std::string second = plan.files[1].assetPath;
+                const std::string last = plan.files[2].assetPath;
+                const usize steps = context.undo().size();
+                auto progress = std::make_shared<drop_progress>();
+                core::manual_clock clock = {};
+                drop_import_task task(progress, std::move(plan), 0.0, clock);
+                // Start and copy two files. Leave one pending so Cancel rolls back the first two.
+                for (usize tick = 0; tick < 3; ++tick) {
+                    REQUIRE_FALSE(task.tick(context));
+                }
+                REQUIRE(progress->done == 2);
+                if (!cancel) {
+                    REQUIRE(task.tick(context));
+                    REQUIRE(context.undo().size() == steps + 1);
+                }
+                const auto id = database.find_by_path(first);
+                REQUIRE(id.has_value());
+                const std::string kept = move ? "assets://moved.png" : first;
+                if (move) {
+                    CONJURE_REQUIRE_OK(files.rename(first, kept));
+                    CONJURE_REQUIRE_OK(files.rename(first + ".meta", kept + ".meta"));
+                    CONJURE_REQUIRE_OK(database.add_file(kept));
+                } else {
+                    CONJURE_REQUIRE_OK(files.write_text_file(kept, "outside"));
+                }
+                const auto original = files.read_file(kept);
+                const auto meta = files.read_file(kept + ".meta");
+                CONJURE_REQUIRE_OK(original);
+                CONJURE_REQUIRE_OK(meta);
+                const testing::log_capture logs = {};
+                if (cancel) {
+                    progress->cancelRequested = true;
+                    (void) tick_out(task, context);
+                    CHECK(progress->phase == drop_phase::CANCELLED);
+                    CHECK(context.undo().size() == steps);
+                } else {
+                    (void) editor.ok("history.undo");
+                }
+                for (const auto &removed : {second, last}) {
+                    CHECK_FALSE(files.exists(removed));
+                    CHECK_FALSE(files.exists(removed + ".meta"));
+                    CHECK_FALSE(database.find_by_path(removed).has_value());
+                }
+                const auto check = [&]() {
+                    const auto content = files.read_file(kept);
+                    const auto sidecar = files.read_file(kept + ".meta");
+                    CONJURE_REQUIRE_OK(content);
+                    CONJURE_REQUIRE_OK(sidecar);
+                    CHECK(content.value() == original.value());
+                    CHECK(sidecar.value() == meta.value());
+                    CHECK(database.find_by_path(kept) == id);
+                    if (move) {
+                        CHECK_FALSE(files.exists(first));
+                        CHECK_FALSE(files.exists(first + ".meta"));
+                    }
+                };
+                check();
+                CHECK(logs.contains(core::log_level::WARN, first));
+                if (!cancel) {
+                    (void) editor.ok("history.redo");
+                    CHECK(files.exists(second));
+                    CHECK(files.exists(last));
+                    check();
+                }
+            }
+        }
+    }
+
+    TEST_CASE("regression - #379 extra redo leaves an orphan sidecar edited since the drop was undone") {
+        editor_test::headless_editor editor = {};
+        const testing::temp_directory outside("drop");
+        const auto hero = editor_test::write_tiny_png(outside.path() / "hero.png");
+        auto &context = editor.context();
+        auto &files = context.filesystem();
+        constexpr std::string_view SOURCE = "assets://hero.png";
+        constexpr std::string_view META = "assets://hero.png.meta";
+        assets::asset_meta orphan = {};
+        orphan.id = core::uuid::generate();
+        orphan.importerId = "conjure.renderer.texture";
+        orphan.settings.set("srgb", true);
+        CONJURE_REQUIRE_OK(assets::write_asset_meta(files, META, orphan));
+        const auto plan = plan_drop(context, std::array<std::string, 1>{dropped_path(hero)}, 100);
+        REQUIRE(plan.single);
+        import_single(context, plan.files.front());
+        REQUIRE(record_of(editor, SOURCE).has_value());
+        (void) editor.ok("history.undo");
+        REQUIRE_FALSE(files.exists(SOURCE));
+        REQUIRE_FALSE(record_of(editor, SOURCE).has_value());
+        const auto restored = files.read_text_file(META);
+        CONJURE_REQUIRE_OK(restored);
+        CHECK(restored.value() == assets::serialize_asset_meta(orphan));
+
+        orphan.settings.set("srgb", false);
+        CONJURE_REQUIRE_OK(assets::write_asset_meta(files, META, orphan));
+        const testing::log_capture logs = {};
+        (void) editor.ok("history.redo");
+        CHECK_FALSE(files.exists(SOURCE));
+        CHECK_FALSE(record_of(editor, SOURCE).has_value());
+        const auto after = files.read_text_file(META);
+        CONJURE_REQUIRE_OK(after);
+        CHECK(after.value() == assets::serialize_asset_meta(orphan));
+        CHECK(logs.contains(core::log_level::WARN, SOURCE));
     }
 
     TEST_CASE("regression - an orphan .meta the database has no record of comes back byte for byte") {

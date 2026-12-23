@@ -3,6 +3,7 @@
 #include "editor_test_support.h"
 
 #include "conjure/testing/folder_link.h"
+#include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
 #include "conjure/testing/test_assets.h"
 
@@ -168,6 +169,171 @@ TEST_SUITE("editor/commands_script") {
         // A plain script.delete keeps the project file.
         (void) editor.ok("script.delete", core::json::object({{"path", "CellBehaviour.cs"}}));
         CHECK(std::filesystem::is_regular_file(editor.project_directory() / "scripts" / "Game.csproj"));
+    }
+
+    TEST_CASE("regression - #379 script.create and script.write keep code edited in an IDE") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path scripts = editor.project_directory() / "scripts";
+        const std::filesystem::path file = scripts / "Mover.cs";
+        SUBCASE("a new script from a template") {
+            (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        }
+        SUBCASE("a new script from a client") {
+            (void) editor.ok("script.write", core::json::object({{"path", "Mover.cs"}, {"source", "// new"}}));
+        }
+        SUBCASE("an existing source edited after the write") {
+            write_file(file, "// old");
+            (void) editor.ok("script.write", core::json::object({{"path", "Mover.cs"}, {"source", "// new"}}));
+        }
+        const std::string project = editor_test::read_text_file(scripts / "Game.csproj");
+        write_file(file, "// IDE");
+        const testing::log_capture logs = {};
+        for (std::string_view step : {"history.undo", "history.redo", "history.undo"}) {
+            (void) editor.ok(step);
+            CHECK(editor_test::read_text_file(file) == "// IDE");
+            CHECK(editor_test::read_text_file(scripts / "Game.csproj") == project);
+        }
+        CHECK(logs.contains(core::log_level::WARN, "Mover.cs"));
+        CHECK(logs.count(core::log_level::WARN) == 1);
+    }
+
+    TEST_CASE("regression - #379 script.create undo keeps an IDE edit in a project past MAX_PATH") {
+        editor_test::headless_editor_options options = {};
+        options.projectFolder = [](const testing::temp_directory &directory) { return directory.deep(); };
+        editor_test::headless_editor editor(options);
+        REQUIRE(editor.project_directory().native().size() >= testing::PAST_MAX_PATH);
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        const auto scripts = editor.project_directory() / "scripts";
+        const auto file = scripts / "Mover.cs";
+        const auto projectFile = scripts / "Game.csproj";
+        const auto project = editor_test::read_text_file(projectFile);
+        REQUIRE_FALSE(project.empty());
+
+        // First prove the guard can read the deep file and take it back while it is still unchanged.
+        (void) editor.ok("history.undo");
+        REQUIRE_FALSE(std::filesystem::exists(testing::extended_length_path(file)));
+        REQUIRE_FALSE(std::filesystem::exists(testing::extended_length_path(projectFile)));
+        (void) editor.ok("history.redo");
+        std::string edited = editor_test::read_text_file(file);
+        const auto name = edited.find("Mover");
+        REQUIRE(name != std::string::npos);
+        edited.at(name) = 'R';   // Same size, so undo must open the source and check its contents.
+        write_file(testing::extended_length_path(file), edited);
+
+        const testing::log_capture logs = {};
+        CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        CHECK(editor_test::read_text_file(file) == edited);
+        CHECK(editor_test::read_text_file(projectFile) == project);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.contains(core::log_level::WARN, "Mover.cs"));
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "?"));
+    }
+
+    TEST_CASE("regression - #379 script.write redo keeps later code at both new and restored paths") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path file = editor.project_directory() / "scripts" / "Mover.cs";
+        SUBCASE("a new file appeared") {
+            REQUIRE_FALSE(std::filesystem::exists(file));
+        }
+        SUBCASE("the restored code changed") {
+            write_file(file, "// old");
+        }
+        (void) editor.ok("script.write", core::json::object({{"path", "Mover.cs"}, {"source", "// new"}}));
+        (void) editor.ok("history.undo");
+        write_file(file, "// IDE");
+        const testing::log_capture logs = {};
+        (void) editor.ok("history.redo");
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == "// IDE");
+        CHECK(logs.contains(core::log_level::WARN, "Mover.cs"));
+    }
+
+    TEST_CASE("regression - #379 the last script takes back only an unchanged generated project") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        const std::filesystem::path scripts = editor.project_directory() / "scripts";
+        const std::filesystem::path project = scripts / "Game.csproj";
+        write_file(project, "<Project />");
+        const testing::log_capture logs = {};
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(scripts / "Mover.cs"));
+        CHECK(editor_test::read_text_file(project) == "<Project />");
+        CHECK(logs.contains(core::log_level::WARN, "Game.csproj"));
+        (void) editor.ok("history.redo");
+        CHECK(std::filesystem::exists(scripts / "Mover.cs"));
+        CHECK(editor_test::read_text_file(project) == "<Project />");
+    }
+
+    TEST_CASE("regression - #379 script redo preserves a dangling project link") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        (void) editor.ok("history.undo");
+        const auto scripts = editor.project_directory() / "scripts";
+        const auto project = scripts / "Game.csproj";
+        REQUIRE_FALSE(std::filesystem::exists(project));
+        std::error_code error = {};
+        std::filesystem::create_symlink(scripts / "missing.csproj", project, error);
+        if (error) {
+            MESSAGE("Cannot create a file symlink on this account: " << error.message());
+            return;
+        }
+        (void) editor.ok("history.redo");
+        CHECK(std::filesystem::is_symlink(project));
+        CHECK_FALSE(std::filesystem::exists(scripts / "missing.csproj"));
+        CHECK(std::filesystem::is_regular_file(scripts / "Mover.cs"));
+    }
+
+    TEST_CASE("regression - #379 a blocked script.delete undo can restore the source once the name is free") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path file = editor.project_directory() / "scripts" / "Mover.cs";
+        write_file(file, "// old");
+        (void) editor.ok("script.delete", core::json::object({{"path", "Mover.cs"}}));
+        write_file(file, "// IDE");
+        const testing::log_capture logs = {};
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == "// IDE");
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(file) == "// IDE");
+        CHECK(logs.contains(core::log_level::WARN, "Mover.cs"));
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(file, error));
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == "// old");
+        write_file(file, "// IDE");
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(file) == "// IDE");
+    }
+
+    TEST_CASE("regression - #379 script history follows the resolved path when a link changes target") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path scripts = editor.project_directory() / "scripts";
+        const std::filesystem::path link = scripts / "alias";
+        const std::filesystem::path original = scripts / "first" / "Mover.cs";
+        const std::filesystem::path other = scripts / "second" / "Mover.cs";
+        write_file(original, "// old");
+        write_file(other, "// IDE");
+        const std::string linked = testing::link_folder(original.parent_path(), link);
+        REQUIRE_MESSAGE(linked.empty(), linked);
+        SUBCASE("write") {
+            (void) editor.ok("script.write", core::json::object({{"path", "alias/Mover.cs"}, {"source", "// new"}}));
+        }
+        SUBCASE("delete") {
+            (void) editor.ok("script.delete", core::json::object({{"path", "alias/Mover.cs"}}));
+        }
+        const bool deleted = !std::filesystem::exists(original);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(original) == "// old");
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(link, error));
+        const std::string relinked = testing::link_folder(other.parent_path(), link);
+        REQUIRE_MESSAGE(relinked.empty(), relinked);
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(other) == "// IDE");
+        if (deleted) {
+            CHECK_FALSE(std::filesystem::exists(original));
+        } else {
+            CHECK(editor_test::read_text_file(original) == "// new");
+        }
     }
 
     TEST_CASE("script.create - the generated Game.csproj leaves bin/ and obj/ out of the compile glob") {
