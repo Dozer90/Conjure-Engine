@@ -193,6 +193,14 @@ namespace conjure::editor::support {
             return matches_file(context, edit.path, expectWritten ? edit.written : *edit.previous);
         }
 
+        /// <summary>
+        /// A replayed batch still needs its children's inverses in case a later child fails. Outside a
+        /// batch a command taking a step back needs only the local backups that protect a failed write.
+        /// </summary>
+        [[nodiscard]] bool needs_asset_history(const command_invocation &invocation) {
+            return !invocation.takingBack || invocation.context.dispatcher().in_batch();
+        }
+
         core::result<assets::asset_database *> require_database(editor_context &context) {
             assets::asset_database *database = context.asset_database();
             if (database == nullptr) {
@@ -628,7 +636,8 @@ namespace conjure::editor::support {
           core::vfs::file_system &files,
           std::string_view filePath,
           const core::error &metaFailure,
-          const std::optional<std::vector<std::byte>> &previous
+          const std::optional<std::vector<std::byte>> &previous,
+          bool &unchanged
         ) {
             const core::result<void> putBack = previous.has_value() ? files.write_file_atomic(filePath, *previous)
                                                                     : files.remove(filePath);
@@ -640,6 +649,7 @@ namespace conjure::editor::support {
                   putBack.get_error().message()
                 ));
             }
+            unchanged = true;
             return io_error(std::format("cannot write the .meta of '{}': {}", filePath, metaFailure.message()));
         }
 
@@ -1042,8 +1052,10 @@ namespace conjure::editor::support {
             if (!imported.has_value()) {
                 return roll_back_metadata(context, database, id, metaPath, before.value(), imported.get_error());
             }
-            history.inverse = restore_metadata(*assetPath, before.value());
-            history.replay = command_request{"asset.restore", restore_metadata(*assetPath, after.value()).args};
+            if (!history.skipRecording) {
+                history.inverse = restore_metadata(*assetPath, before.value());
+                history.replay = command_request{"asset.restore", restore_metadata(*assetPath, after.value()).args};
+            }
             return core::result<void>::success();
         }
 
@@ -1115,7 +1127,9 @@ namespace conjure::editor::support {
             }
             CONJURE_TRY_ASSIGN(const std::string content, read_source_file(source));
             CONJURE_TRY_ASSIGN(outBackup, back_up_source(database, filePath));
-            outWritten = stamp(std::as_bytes(std::span(content)));
+            if (needs_asset_history(invocation)) {
+                outWritten = stamp(std::as_bytes(std::span(content)));
+            }
             // The asset is replaced in one step (docs/design/10_core.md C11): a copy that fails part way, or a replace
             // the system refuses, leaves it as it was.
             const core::result<void> written = context.filesystem().write_file_atomic(
@@ -1171,6 +1185,7 @@ namespace conjure::editor::support {
             source_backup backup = {};
             assets::asset_record record = {};
             command_outcome outcome = {};
+            outcome.skipRecording = !needs_asset_history(invocation);
             if (copiedIn) {
                 // A file outside the assets root: copy it in. A relative source that is no asset names a file
                 // under the project root, never one in the editor's working directory (decision D24, code sweep
@@ -1200,7 +1215,7 @@ namespace conjure::editor::support {
                 ));
             }
             const assets::asset_id id = record.id;
-            if (copiedIn) {
+            if (copiedIn && !outcome.skipRecording) {
                 core::result<command_inverse> restore = restore_inverse_for(*database, id);
                 if (!restore.has_value()) {
                     return roll_back_source(context, *database, backup, restore.get_error());
@@ -1668,6 +1683,14 @@ namespace conjure::editor::support {
                     closeScene = true;
                 }
                 const bool gone = absent(context.filesystem(), path);
+                // A group must be able to register every restored member before any import. A scan's
+                // temporary id for damaged or duplicate metadata cannot be registered by add_file.
+                if (group && !gone && (record->status == assets::asset_record_status::META_INVALID ||
+                  record->status == assets::asset_record_status::DUPLICATE_UUID)) {
+                    return invalid_args(std::format(
+                      "Repair the invalid or duplicate .meta of '{}' before deleting this selection.", path
+                    ));
+                }
                 if (gone) {
                     missing.insert(id);
                     missingIds.push_back(id);
@@ -1698,7 +1721,7 @@ namespace conjure::editor::support {
                 ));
             }
             command_inverse restore = {};
-            if (!invocation.takingBack || context.dispatcher().in_batch() || closeScene) {
+            if (needs_asset_history(invocation) || closeScene) {
                 CONJURE_TRY_ASSIGN(restore, deletion_inverse(*database, targets, group));
             }
             if (group) {
@@ -1762,6 +1785,7 @@ namespace conjure::editor::support {
             // Before the importer is switched: a reimport that cannot read its source changes nothing.
             CONJURE_TRY(require_source_file(*database, id));
             command_outcome outcome = {};
+            outcome.skipRecording = !needs_asset_history(invocation);
             CONJURE_TRY(import_existing(context, *database, id, invocation.args, outcome));
             const std::optional<assets::asset_record> record = database->find(id);
             outcome.skipRecording = !outcome.inverse.has_value();
@@ -1835,20 +1859,20 @@ namespace conjure::editor::support {
             }
             const assets::asset_id id = created.value();
             CONJURE_TRY(import_now(context, *database, id));
-            CONJURE_TRY_ASSIGN(command_inverse restore, restore_inverse_for(*database, id));
+            command_outcome outcome = {};
+            outcome.skipRecording = !needs_asset_history(invocation);
+            if (!outcome.skipRecording) {
+                CONJURE_TRY_ASSIGN(command_inverse restore, restore_inverse_for(*database, id));
+                outcome.inverse = command_inverse{"asset.delete", core::json::object({{"asset", id.to_string()}})};
+                guard_file(outcome, id, path, stamp(std::as_bytes(std::span(text))), {});
+                outcome.replay = command_request{std::move(restore.name), std::move(restore.args)};
+            }
             context.events().emit(
               editor_event::ASSET_IMPORTED,
               core::json::object({{"uuid", id.to_string()}, {"path", path}})
             );
-            command_outcome outcome = {};
             outcome.label = std::format("Create material '{}'", path);
             outcome.result = core::json::object({{"uuid", id.to_string()}, {"path", path}});
-            outcome.inverse = command_inverse{"asset.delete", core::json::object({{"asset", id.to_string()}})};
-            guard_file(outcome, id, path, stamp(std::as_bytes(std::span(text))), {});
-            command_request replay = {};
-            replay.name = restore.name;
-            replay.args = std::move(restore.args);
-            outcome.replay = std::move(replay);
             return outcome;
 #else
             (void) invocation;
@@ -1913,8 +1937,12 @@ namespace conjure::editor::support {
                 );
             }
             const core::json::document previous = core::json::document::from_value(previousValue);
-            // The undo puts the file back byte for byte: a re-serialisation would change its formatting.
-            CONJURE_TRY_ASSIGN(command_inverse restore, restore_inverse_for(*database, id));
+            command_outcome outcome = {};
+            outcome.skipRecording = !needs_asset_history(invocation);
+            if (!outcome.skipRecording) {
+                // The undo puts the file back byte for byte. Re-serialising would change its formatting.
+                CONJURE_TRY_ASSIGN(outcome.inverse, restore_inverse_for(*database, id));
+            }
             if (!parsed.value().set_pointer(pointer, value)) {
                 return core::make_error(
                   protocol_error_code::PATH_NOT_FOUND,
@@ -1937,17 +1965,17 @@ namespace conjure::editor::support {
                 return roll_back_source(context, *database, backup, imported.get_error());
             }
             refresh_imported_asset(context, id);
-            command_outcome outcome = {};
             outcome.label = std::format("Set {} on asset", pathText);
             outcome.result = core::json::object({{"uuid", id.to_string()}, {"path", pathText}, {"previous", previous}});
-            guard_replacement(
-              restore,
-              database->find_by_file_path(*filePath).value_or(id),
-              restore.args.root()["path"].as_string(),
-              std::as_bytes(std::span(text.value())),
-              std::as_bytes(std::span(updated))
-            );
-            outcome.inverse = std::move(restore);
+            if (outcome.inverse.has_value()) {
+                guard_replacement(
+                  *outcome.inverse,
+                  database->find_by_file_path(*filePath).value_or(id),
+                  outcome.inverse->args.root()["path"].as_string(),
+                  std::as_bytes(std::span(text.value())),
+                  std::as_bytes(std::span(updated))
+                );
+            }
             return outcome;
         }
 
@@ -1989,13 +2017,14 @@ namespace conjure::editor::support {
         /// Recooks the current source with the supplied metadata. Neither success nor rollback writes the source.
         /// </summary>
         [[nodiscard]] core::result<command_outcome> restore_import_settings(
-          editor_context &context,
+          const command_invocation &invocation,
           assets::asset_database &database,
           const std::string &assetPath,
           const std::string &filePath,
           std::span<const std::byte> meta,
           bool &unchanged
         ) {
+            editor_context &context = invocation.context;
             const auto id = database.find_by_path(assetPath);
             if (!id.has_value()) {
                 return path_not_found(std::format("no registered source at '{}'", assetPath));
@@ -2055,7 +2084,10 @@ namespace conjure::editor::support {
             command_outcome outcome = {};
             outcome.label = std::format("Restore metadata for '{}'", assetPath);
             outcome.result = core::json::object({{"uuid", id->to_string()}, {"path", assetPath}});
-            outcome.inverse = restore_metadata(assetPath, previous.value());
+            outcome.skipRecording = !needs_asset_history(invocation);
+            if (!outcome.skipRecording) {
+                outcome.inverse = restore_metadata(assetPath, previous.value());
+            }
             context.events().emit(editor_event::ASSET_IMPORTED, outcome.result);
             return outcome;
         }
@@ -2100,7 +2132,7 @@ namespace conjure::editor::support {
                 if (!meta.has_value()) {
                     return invalid_args("asset.restore requires contentBase64 or metaBase64");
                 }
-                return restore_import_settings(context, *database, assetPath, filePath, *meta, unchanged);
+                return restore_import_settings(invocation, *database, assetPath, filePath, *meta, unchanged);
             }
             CONJURE_TRY_ASSIGN(const std::string_view contentText, require_string(invocation.args, "contentBase64"));
             CONJURE_TRY_ASSIGN(const std::vector<std::byte> content, base64_decode(contentText));
@@ -2124,6 +2156,7 @@ namespace conjure::editor::support {
             // replace the system refuses, leaves that file as it was.
             const core::result<void> written = database->vfs().write_file_atomic(filePath, content);
             if (!written.has_value()) {
+                unchanged = true;
                 return io_error(std::format("cannot write '{}': {}", filePath, written.get_error().message()));
             }
             if (meta.has_value()) {
@@ -2132,7 +2165,9 @@ namespace conjure::editor::support {
                   *meta
                 );
                 if (!metaWritten.has_value()) {
-                    return refused_meta(database->vfs(), filePath, metaWritten.get_error(), backup.content);
+                    return refused_meta(
+                      database->vfs(), filePath, metaWritten.get_error(), backup.content, unchanged
+                    );
                 }
             }
             if (deferImport) {
@@ -2159,26 +2194,25 @@ namespace conjure::editor::support {
                 return failed_restore(context, *database, backup, imported.get_error());
             }
             const assets::asset_id id = imported.value();
-            // The replay carries the .meta the import wrote, so a redo keeps the uuid.
-            core::result<command_inverse> replayInverse = restore_inverse_for(*database, id);
-            if (!replayInverse.has_value()) {
-                return failed_restore(context, *database, backup, replayInverse.get_error());
+            command_outcome outcome = {};
+            outcome.skipRecording = !needs_asset_history(invocation);
+            if (!outcome.skipRecording) {
+                // The replay carries the .meta the import wrote, so a redo keeps the uuid.
+                auto replay = restore_inverse_for(*database, id);
+                if (!replay.has_value()) {
+                    return failed_restore(context, *database, backup, replay.get_error());
+                }
+                outcome.inverse = backup.content.has_value() ? restore_request_of(backup, assetPath) :
+                  removal_of(backup, id);
+                guard_file(outcome, id, assetPath, stamp(content), backup);
+                outcome.replay = command_request{std::move(replay.value().name), std::move(replay.value().args)};
             }
             context.events().emit(
               editor_event::ASSET_IMPORTED,
               core::json::object({{"uuid", id.to_string()}, {"path", assetPath}})
             );
-            command_outcome outcome = {};
             outcome.label = std::format("Restore '{}'", assetPath);
             outcome.result = core::json::object({{"uuid", id.to_string()}, {"path", assetPath}});
-            // Undone, a restore over a file that was there writes that file back; one over nothing deletes the asset.
-            outcome.inverse = backup.content.has_value() ? restore_request_of(backup, assetPath) :
-              removal_of(backup, id);
-            guard_file(outcome, id, assetPath, stamp(content), backup);
-            command_request replay = {};
-            replay.name = replayInverse.value().name;
-            replay.args = std::move(replayInverse.value().args);
-            outcome.replay = std::move(replay);
             return outcome;
         }
 

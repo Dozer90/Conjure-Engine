@@ -147,6 +147,10 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    uuid, byte count and content hash.
    Undo checks the current file and ownership. Redo checks what undo left. A move, different owner or external
    edit leaves that operation and its paired replay inert, with one warning. Other steps remain available.
+   Restores and imports running under undo or redo keep their local failure backups. They only build
+   history payloads while a batch needs rollback. An invalid import setting still fails the command.
+   A group refuses a damaged or duplicate sidecar that would prevent undo from registering its members.
+   A refused full restore is retryable when the first write failed or a refused sidecar was rolled back.
    Asset writes use the filesystem to resolve each existing name and warn once when its spelling
    differs. On a case-sensitive volume, another spelling still denotes a distinct entry. New material
    and prefab commands also refuse a pre-existing source or orphan sidecar.

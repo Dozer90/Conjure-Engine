@@ -1340,6 +1340,199 @@ TEST_SUITE("editor/commands_asset_prefab") {
         }
     }
 
+    TEST_CASE("regression - F734 a group refuses a sidecar that undo cannot register") {
+        using status = assets::asset_record_status;
+        editor_test::headless_editor editor = {};
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto root = editor.project_directory() / "assets";
+        const auto first = editor.ok("asset.create_material", core::json::object({{"path", "first"}}));
+        (void) editor.ok("asset.create_material", core::json::object({{"path", "owner"}}));
+        const auto source = editor_test::read_text_file(root / "owner.cmat");
+        write_file(root / "copy.cmat", source);
+        status expected = status::META_INVALID;
+        std::string sidecar = {};
+        SUBCASE("invalid metadata") {
+            sidecar = "{";
+        }
+        SUBCASE("duplicate uuid") {
+            sidecar = editor_test::read_text_file(root / "owner.cmat.meta");
+            expected = status::DUPLICATE_UUID;
+        }
+        write_file(root / "copy.cmat.meta", sidecar);
+        editor.log().allow_errors();   // The scan diagnoses the damaged or duplicate sidecar.
+        CONJURE_REQUIRE_OK(database.scan());
+        const auto copy = database.find_by_path("assets://copy.cmat");
+        REQUIRE(copy.has_value());
+        REQUIRE(database.status_of(*copy) == expected);
+        const auto before = editor_test::capture_snapshot(editor);
+        const auto revision = database.revision();
+        const auto cursor = editor.context().undo().cursor();
+        const auto selection = core::json::array({first.root()["uuid"].as_string(), "copy.cmat"});
+        const auto reply = editor.send("asset.delete", core::json::object({{"assets", selection}}));
+        CHECK_FALSE(reply.ok);
+        CHECK(reply.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(reply.errorMessage.find("copy.cmat") != std::string::npos);
+        CHECK(database.revision() == revision);
+        CHECK(editor.context().undo().cursor() == cursor);
+        const auto after = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+    }
+
+    TEST_CASE("regression - #341 a refused full restore keeps its only copy for retry") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory() / "assets" / "materials";
+        const auto file = root / "locked.cmat";
+        const auto meta = root / "locked.cmat.meta";
+        (void) editor.ok("asset.create_material", core::json::object({{"path", "materials/locked"}}));
+        const auto original = editor_test::read_text_file(file);
+        const auto sidecar = editor_test::read_text_file(meta);
+        (void) editor.ok("asset.set", core::json::object({
+          {"asset", "materials/locked.cmat"}, {"path", "metallicFactor"}, {"value", 0.75},
+        }));
+        const auto changed = editor_test::read_text_file(file);
+        REQUIRE(changed != original);
+        const auto cursor = editor.context().undo().cursor();
+        std::filesystem::path blocked = {};
+        SUBCASE("the source write fails") {
+            blocked = file;
+        }
+        SUBCASE("the sidecar cannot be replaced") {
+            blocked = meta;
+        }
+        {
+            const editor_test::replace_blocker blocker(blocked);
+            if (!blocker.active()) {
+                return;
+            }
+            const auto reply = editor.send("history.undo");
+            CHECK_FALSE(reply.ok);
+            CHECK(reply.errorCode == protocol_error_code::IO_ERROR);
+            CHECK(reply.errorDetails.root()["willSkip"].as_bool());
+            CHECK(editor_test::read_text_file(file) == changed);
+            CHECK(editor_test::read_text_file(meta) == sidecar);
+            REQUIRE(editor.context().undo().cursor() == cursor);
+        }
+        CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        CHECK(editor_test::read_text_file(file) == original);
+        CHECK(editor_test::read_text_file(meta) == sidecar);
+    }
+
+    TEST_CASE("regression - F497 F729 an unrecorded asset step makes no inverse or replay") {
+        editor_test::headless_editor editor = {};
+        editor_context &context = editor.context();
+        // Inspect the actual command outcome. An empty stack would not prove the payloads were never built,
+        // because the dispatcher drops the whole pair when replaying a step.
+        const auto takeBack = [&](std::string_view name, const core::json::document &args) {
+            CAPTURE(name);
+            const auto &descriptor = CONJURE_REQUIRE_NOT_NULL(context.registry().find(name));
+            const auto values = args.root();
+            command_invocation invocation{context, values, 0, {}, core::json::document::object(), true};
+            const auto result = descriptor.handler(invocation);
+            CONJURE_REQUIRE_OK(result);
+            CHECK(result.value().skipRecording);
+            CHECK_FALSE(result.value().inverse.has_value());
+            CHECK_FALSE(result.value().replay.has_value());
+        };
+
+        const auto assetsRoot = editor.project_directory() / "assets";
+        write_file(editor.project_directory() / "incoming.gltf", TRIANGLE_GLTF);
+        takeBack("asset.import", core::json::object({{"source", "incoming.gltf"}, {"destination", "model.gltf"}}));
+        CHECK(editor_test::read_text_file(assetsRoot / "model.gltf") == TRIANGLE_GLTF);
+        takeBack("asset.import", core::json::object({{"source", "model.gltf"}}));
+        takeBack("asset.import", core::json::object({
+          {"source", "model.gltf"},
+          {"options", core::json::object({{"scale", 2.5}})},
+        }));
+        const auto meta = editor_test::read_text_file(assetsRoot / "model.gltf.meta");
+        takeBack("asset.reimport", core::json::object({
+          {"asset", "model.gltf"},
+          {"importer", physics::COLLISION_MESH_IMPORTER_ID},
+        }));
+        REQUIRE(editor_test::read_text_file(assetsRoot / "model.gltf.meta") != meta);
+        takeBack("asset.restore", core::json::object({
+          {"path", "model.gltf"},
+          {"metaBase64", support::base64_encode(std::as_bytes(std::span(meta)))},
+        }));
+        const auto info = editor.ok("asset.info", core::json::object({{"asset", "model.gltf"}}));
+        CHECK(info.root()["settings"]["scale"].as_f64() == doctest::Approx(2.5));
+
+        constexpr std::string_view MATERIAL = R"({"name":"stone","metallicFactor":0.25})";
+        takeBack("asset.restore", core::json::object({
+          {"path", "stone.cmat"},
+          {"contentBase64", support::base64_encode(std::as_bytes(std::span(MATERIAL)))},
+        }));
+        CHECK(editor_test::read_text_file(assetsRoot / "stone.cmat") == MATERIAL);
+        takeBack(
+          "asset.set",
+          core::json::object({{"asset", "stone.cmat"}, {"path", "metallicFactor"}, {"value", 0.75}})
+        );
+        CHECK(editor_test::read_text_file(assetsRoot / "stone.cmat").find("0.75") != std::string::npos);
+        takeBack("asset.create_material", core::json::object({{"path", "new.cmat"}}));
+        CHECK(std::filesystem::exists(assetsRoot / "new.cmat"));
+    }
+
+    TEST_CASE("regression - F497 F729 a batch replay still rolls back its completed asset steps") {
+        editor_test::headless_editor editor = {};
+        constexpr std::string_view MATERIAL = R"({"name":"stone","metallicFactor":0.25})";
+        const auto before = editor_test::capture_snapshot(editor);
+        const auto restore = core::json::object({
+          {"path", "stone.cmat"},
+          {"contentBase64", support::base64_encode(std::as_bytes(std::span(MATERIAL)))},
+        });
+        const auto change = core::json::object({{"asset", "stone.cmat"}, {"path", "metallicFactor"}, {"value", 0.75}});
+        const auto commands = core::json::array({
+          core::json::object({{"cmd", "asset.restore"}, {"args", restore}}),
+          core::json::object({{"cmd", "asset.set"}, {"args", change}}),
+          core::json::object({{"cmd", "asset.info"}, {"args", core::json::object({{"asset", "missing.png"}})}}),
+        });
+        const command_request batch{"editor.batch", core::json::object({{"commands", commands}})};
+        const auto replay = editor.context().dispatcher().dispatch_replays(std::span(&batch, 1), 0);
+        REQUIRE_FALSE(replay.has_value());
+        CHECK(replay.get_error().message().find("missing.png") != std::string_view::npos);
+        const auto after = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        CHECK_FALSE(database.find_by_path("assets://stone.cmat").has_value());
+        CHECK(editor.context().undo().size() == 0);
+    }
+
+    TEST_CASE("regression - F639 an invalid import setting reports the error and preserves the replaced asset") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory();
+        write_file(root / "assets" / "model.gltf", TRIANGLE_GLTF);
+        (void) editor.ok("asset.import", core::json::object({
+          {"source", "model.gltf"},
+          {"options", core::json::object({{"scale", 2.5}})},
+        }));
+        write_file(root / "incoming.gltf", std::string(TRIANGLE_GLTF) + "\n");
+        const auto before = editor_test::capture_snapshot(editor);
+        editor.log().allow_errors();   // The importer diagnoses the invalid scale.
+        const auto args = core::json::object({
+          {"source", "incoming.gltf"},
+          {"destination", "model.gltf"},
+          {"overwrite", true},
+          {"options", core::json::object({{"scale", 0.0}})},
+        });
+        SUBCASE("a command") {
+            const auto reply = editor.send("asset.import", args);
+            REQUIRE_FALSE(reply.ok);
+            CHECK(reply.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(reply.errorMessage.find("scale must be a positive number") != std::string::npos);
+        }
+        SUBCASE("a replay that needs a rollback copy but no history pair") {
+            const command_request copy{"asset.import", args};
+            const auto replay = editor.context().dispatcher().dispatch_replays(std::span(&copy, 1), 0);
+            REQUIRE_FALSE(replay.has_value());
+            CHECK(replay.get_error().message().find("scale must be a positive number") != std::string_view::npos);
+        }
+        const auto after = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+        CHECK(editor.context().undo().size() == 0);
+        const auto info = editor.ok("asset.info", core::json::object({{"asset", "model.gltf"}}));
+        CHECK(info.root()["status"].as_string() == "OK");
+        CHECK(info.root()["settings"]["scale"].as_f64() == doctest::Approx(2.5));
+    }
+
     TEST_CASE("regression - #341 in-place options record only real file changes") {
         editor_test::headless_editor editor = {};
         constexpr std::string_view PATH = "models/settings.gltf";
