@@ -140,13 +140,19 @@ always_include 'assets://scenes/bonus.scene.json' is not a known asset
 
 To include a font, list its `.font.json`. A font file such as a `.ttf` is not packed by itself, and a warning says so.
 
-Every file in the content folder of a plugin or module your game uses is packed too, even when nothing in your scenes
-uses it. Fonts and UI documents are the exception: as in your own assets, they are packed only when something uses them,
-and a warning names each one left out. The content of a module made only for the editor stays out.
+Every asset in the content folder of a plugin or module your game uses is packed too, even when nothing in your scenes
+uses it. A warning names each file that is left out:
+
+- **Fonts and UI documents** are packed only when something uses them, as in your own assets.
+- **A file of a kind Conjure can't import**, such as a `.txt` or `.json`, is never packed. Give a file of raw data the
+  extension `.bytes`.
+
+A content folder that is your assets folder, or lies in it, follows the rules for your own assets instead. The content of
+a module made only for the editor stays out.
 
 When the folder lies in your project, Conjure writes a `.meta` file beside each of its files the first time you open
 the project. Keep those with the files, in version control too. A plugin from somewhere else has to come with them:
-the export stops when a file has none, and the **Console** names the file.
+the export stops when an asset has none, and the **Console** names the file.
 
 Fonts and UI documents are packed only when something uses them. Your game's UI joins the pack this way:
 
@@ -247,6 +253,7 @@ export failed: IO_ERROR export step 'cook_assets' failed: UI_NO_FONT: text with 
 | `'.../project.json' belongs to a project, and the export would replace it. ...` | choose another folder |
 | `export output '...' is the project directory; choose a separate folder` | choose another folder, such as `export` inside your project |
 | `export output '...' lies inside the assets root '...'; ...` | choose a folder outside your project's assets folder |
+| `export output '...' lies inside the content folder '...' of module '...'; ...` | choose a folder outside the content folder of that plugin or module |
 | `'.../project.json' can't be read as a project. ...` | repair that file, or choose another folder |
 | `exporting needs at least ... on the drive of '...', ...` | free more space than the message says is missing, or export to another drive. Before the export starts, the number leaves out your packed assets, which come on top |
 | `another export is writing into '...'` | wait until the other export has ended |

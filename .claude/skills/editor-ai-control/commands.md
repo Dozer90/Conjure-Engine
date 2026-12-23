@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `100cb1b53d5226da`
+- schemaHash: `54d8101ada4e8f3c`
 - commands: 128
 
 ## `asset.create_folder`
@@ -2492,7 +2492,7 @@ Result:
 Flags: `requires_project`, `read_only`
 
 Reads a UI document, the engine's included: its JSON tree (form TREE, the default) or its text (form SOURCE), its
-revision for ui.edit's expectedRevision, and readOnly for the engine's content.
+revision for ui.edit's expectedRevision, and readOnly for the engine's content and a module's.
 
 Arguments:
 

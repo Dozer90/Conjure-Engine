@@ -100,7 +100,8 @@ the integration suite runs (C++ guide: [The runtime](../../runtime/guides/index.
 > The pipeline needs a *development* project: a cooked folder has no asset database and `run()` answers
 > `INVALID_STATE`. Run it outside a frame, or advance it over frames, as the editor does for `--export` ([Exporting over
 > several frames](#exporting-over-several-frames)). The output must be a folder of its own: the project directory itself
-> or a folder inside the assets root is `BAD_ARGUMENTS` (`<project>/export` is fine).
+> or a folder inside the assets root or a loaded module's content folder is `BAD_ARGUMENTS` (`<project>/export` is
+> fine).
 
 ### Exporting over several frames
 
@@ -356,9 +357,16 @@ that came or went without a file watcher (a headless editor, hot reload off) cou
 file or licence text, whose type is never packed (`EXCLUDE_FROM_PACK`), is a warning that names the `.font.json` to
 list.
 
-**The content folder of a module** is not part of an export yet: the report warns about each module that ships and has a
-file in one, `The plugin 'extras' has a content folder. Exported games don't include it yet.` A folder that is the
-project's assets folder, lies in it or holds it does not count.
+**The content folder of a module** that step 4 ships is cooked by step 2: every asset below `modules://<name>/` is a root
+(`cook_settings::rootPrefixes`), and no other module's is (`skipPrefixes`). The report warns about:
+
+- each folder after the first that `module.json` lists, and a first one that does not exist;
+- a file no importer reads, also one without a `.meta` in a plugin outside the project, where the scan writes none;
+- a font or UI document that nothing references.
+
+A file an importer reads and that has no usable `.meta` fails the cook. A folder that is the project's assets folder,
+lies in it or holds it is not mounted as `modules://<name>/`: the files of the assets folder follow the rules for
+`assets://`, and the report says nothing about such a folder.
 
 ### The game UI in an export
 

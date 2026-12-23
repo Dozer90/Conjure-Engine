@@ -134,8 +134,9 @@ found outside the project's module folders without a word. The exported `project
 
 A module whose Distribution binary is missing fails with `BINARY_NOT_FOUND` and the message "build the project in
 Distribution first"; a copy error is `EXPORT_FAILED` naming the file. The content folder is not copied: step 2 of
-the export cooks every file in it into the game's pack, except a font or UI document that nothing uses, which is a
-warning. Exporting over the module's own folder is `EXPORT_FAILED` before anything is written. The runtime then runs section 3 over `<out>/modules/`.
+the export cooks every asset in it into the game's pack. A font or UI document that nothing uses and a file no importer
+reads are left out with a warning. Exporting over the module's own folder is `EXPORT_FAILED` before anything is written.
+The runtime then runs section 3 over `<out>/modules/`.
 `tests/modules/test_module_export_layout.cpp` pins every rule here.
 
 <a id="5-versioning-and-compatibility"></a>

@@ -4738,7 +4738,7 @@
         },
         {
             "name": "ui.get",
-            "summary": "Reads a UI document, the engine's included: its JSON tree (form TREE, the default) or its text (form SOURCE), its revision for ui.edit's expectedRevision, and readOnly for the engine's content.",
+            "summary": "Reads a UI document, the engine's included: its JSON tree (form TREE, the default) or its text (form SOURCE), its revision for ui.edit's expectedRevision, and readOnly for the engine's content and a module's.",
             "flags": [
                 "requires_project",
                 "read_only"
@@ -5308,5 +5308,5 @@
         "UI_CONTRACT_NAME_TAKEN",
         "INTERNAL"
     ],
-    "schemaHash": "100cb1b53d5226da"
+    "schemaHash": "54d8101ada4e8f3c"
 }

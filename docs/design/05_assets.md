@@ -180,9 +180,10 @@ project again (amended 2026-12-24, code sweep F034).
 The engine mounts `assets`, `engine` (read-only) and, for a project, `modules`: one file system whose first path segment
 is a module, over the first content folder of every module that is loaded. Its files are `modules://<name>/x` assets. A
 folder inside the project is writable, so a scan writes the missing `.meta` files there; one outside it is read-only,
-and a file without a `.meta` is `META_INVALID`. A folder that is, lies in or holds the project's assets folder is not
-indexed, or one file would be two records with one uuid; neither is one that holds the project. Hot reload does not
-watch the mount, and no editor command writes to it (amended 2026-12-24, code sweep F034).
+and a file without a `.meta` is `META_INVALID` (the cook skips one no importer claims, 3.8). A folder that is, lies in
+or holds the project's assets folder is not indexed, or one file would be two records with one uuid; neither is one that
+holds the project. Hot reload does not watch the mount, and no editor command writes to it (amended 2026-12-24, code
+sweep F034).
 
 ### 2.8 Cooked blob (`cooked_blob.h`)
 
@@ -666,7 +667,9 @@ skipped status on a record that `mRoots` or `mAlwaysInclude` names or that a mem
 asset path prefix a root, with or without `includeAll`, and `skipPrefixes` keeps the records below one from being any.
 The export skips `modules://` and names `modules://<name>/` for each module that ships: a module opens its files by paths
 the cook cannot see, and an editor-only module's files are not the game's. A stray below a root prefix is a warning, as
-above, and so is a `COOK_WHEN_REFERENCED` record (a font, a UI document) there that nothing reaches.
+above, and so is a `COOK_WHEN_REFERENCED` record (a font, a UI document) there that nothing reaches, and a
+`META_INVALID` one with no `.meta` on disk whose name no importer claims: a readme or `.DS_Store` in a plugin outside
+the project.
 
 **What scripts name** (amended 2026-12-23, #267). A scene's or a prefab's dependencies are the asset fields of its
 components. The fields of a script are JSON inside the script component and are no dependencies: loading a scene does
