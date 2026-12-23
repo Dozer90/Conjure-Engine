@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <format>
 #include <memory>
 #include <optional>
 #include <span>
@@ -996,6 +997,88 @@ TEST_SUITE("assets/asset_cooker") {
             CHECK(report.failures[0].assetPath == "modules://alpha/gone.ta");
             CHECK(report.failures[0].message == "record is META_INVALID");
             CHECK_FALSE(fixture.pipeline.fileSystem->exists("export/content.cpak"));
+        }
+    }
+
+    TEST_CASE("asset_cooker - a file no importer reads needs no .meta in a folder that takes none") {
+        // A plugin outside the project: the scan writes no .meta there, and one .DS_Store stopped every export.
+        conjure::testing::log_capture logs = {};
+        constexpr std::array<std::pair<std::string_view, std::string_view>, 1> FILES = {{{"alpha/level.ta", "level"}}};
+        modules_fixture fixture(FILES);
+        cook_settings settings = fixture.settings_for({fixture.leaf});
+        settings.rootPrefixes = {"modules://alpha/"};
+        std::string_view failing = {};
+        SUBCASE("from roots") {}
+        SUBCASE("everything") {
+            settings.includeAll = true;
+        }
+        SUBCASE("a file an importer reads") {
+            failing = "modules://alpha/new.ta";
+            CONJURE_REQUIRE_OK(fixture.modules.write_file("alpha/new.ta", bytes_of("new")));
+        }
+        SUBCASE("a broken .meta of a file no importer reads") {
+            failing = "modules://alpha/notes.xyz";
+            CONJURE_REQUIRE_OK(fixture.modules.write_file("alpha/notes.xyz", bytes_of("notes")));
+            CONJURE_REQUIRE_OK(fixture.modules.write_file("alpha/notes.xyz.meta", bytes_of("not a meta")));
+        }
+        CONJURE_REQUIRE_OK(fixture.modules.write_file("alpha/.DS_Store", bytes_of("finder")));
+        CONJURE_REQUIRE_OK(fixture.modules.write_file("alpha/README", bytes_of("read me")));
+        fixture.modules.set_read_only(true);
+        if (!failing.empty()) {
+            logs.allow_errors();
+        }
+
+        const core::result<cook_report> ran = fixture.cooker.cook(settings);
+        const cook_report &report = fixture.cooker.last_report();
+        CHECK(has_warning(report, "'modules://alpha/.DS_Store' skipped: it has no .meta, and no importer reads it"));
+        CHECK(has_warning(report, "'modules://alpha/README' skipped: it has no .meta, and no importer reads it"));
+        CHECK(report.warnings.size() == 2);
+        CHECK_FALSE(fixture.modules.exists("alpha/README.meta"));
+        if (failing.empty()) {
+            CONJURE_REQUIRE_OK(ran);
+            CHECK(fixture.packed("modules://alpha/level.ta"));
+            return;
+        }
+        CONJURE_CHECK_ERROR(ran, assets_error::IMPORT_FAILED);
+        REQUIRE(report.failures.size() == 1);
+        CHECK(report.failures[0].assetPath == failing);
+        CHECK(report.failures[0].message == "record is META_INVALID");
+    }
+
+    TEST_CASE("asset_cooker - a .meta that lacks a new sub-asset and cannot be written is named as out of date") {
+        // It read "record is MISSING_SOURCE" for a file that is there.
+        conjure::testing::log_capture logs = {};
+        constexpr std::array<std::pair<std::string_view, std::string_view>, 1> FILES = {{
+          {"alpha/robot.ta", "sub arm\nrobot"},
+        }};
+        modules_fixture fixture(FILES);
+        fixture.modules.set_read_only(true);
+        cook_settings settings = fixture.settings_for({fixture.leaf});
+        settings.rootPrefixes = {"modules://alpha/"};
+        CONJURE_REQUIRE_OK(fixture.cooker.cook(settings));
+        CHECK(logs.contains(core::log_level::WARN, "modules://alpha/robot.ta: its .meta is out of date"));
+        const asset_id arm = fixture.id_at("modules://alpha/robot.ta#arm");
+
+        constexpr std::string_view REASON =
+          "the .meta of 'alpha/robot.ta' is out of date: it does not list 'arm'. Import the file again where its .meta "
+          "can be written, and keep the new .meta with it";
+        settings.outputDirectory = "export_again";
+        SUBCASE("nothing needs the sub-asset") {
+            const core::result<cook_report> report = fixture.cooker.cook(settings);
+            CONJURE_REQUIRE_OK(report);
+            CHECK(report.value().warnings.size() == 1);
+            CHECK(has_warning(report.value(), std::format("'modules://alpha/robot.ta#arm' skipped: {}", REASON)));
+        }
+        SUBCASE("an asset needs it") {
+            logs.allow_errors();
+            fixture.pipeline.write_source("user.ta", std::format("dep {}\nuser", arm));
+            settings.includeAll = true;
+            CONJURE_CHECK_ERROR(fixture.cooker.cook(settings), assets_error::IMPORT_FAILED);
+            const cook_report &report = fixture.cooker.last_report();
+            REQUIRE(report.failures.size() == 1);
+            CHECK(report.failures[0].assetPath == "modules://alpha/robot.ta#arm");
+            CHECK(report.failures[0].message == REASON);
+            CHECK(report.warnings.empty());
         }
     }
 

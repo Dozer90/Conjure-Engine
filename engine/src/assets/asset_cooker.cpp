@@ -1,4 +1,6 @@
 #include "conjure/assets/asset_cooker.h"
+#include "conjure/assets/asset_importer.h"
+#include "conjure/assets/asset_meta.h"
 #include "conjure/assets/asset_pack.h"
 #include "conjure/assets/log_category.h"
 
@@ -39,6 +41,39 @@ namespace {
     /// </summary>
     bool is_skippable_stray(asset_record_status status) noexcept {
         return status == asset_record_status::NO_IMPORTER || status == asset_record_status::MISSING_SOURCE;
+    }
+
+    /// <summary>
+    /// True for a record without a .meta whose file no importer claims by its name: a .DS_Store or a readme in a
+    /// folder that takes no .meta (a plugin outside the project). A .meta that is there and broken is no such file.
+    /// </summary>
+    bool is_foreign_file(const asset_database &database, const asset_record &record) {
+        const std::span<const asset_mount> mounts = database.mounts();
+        if (record.status != asset_record_status::META_INVALID || record.mountIndex >= mounts.size()) {
+            return false;
+        }
+        const asset_mount &mount = mounts[record.mountIndex];
+        const std::string file = core::vfs::path_utils::join(mount.rootPath, record.relativePath);
+        return mount.fileSystem != nullptr && database.importers().find_for_path(record.relativePath) == nullptr
+          && !mount.fileSystem->exists(meta_path_of(file));
+    }
+
+    /// <summary>
+    /// Why a record that can never import is not in the pack.
+    /// </summary>
+    std::string failure_text(const asset_database &database, const asset_record &record) {
+        if (record.status == asset_record_status::MISSING_SOURCE && record.is_sub_asset()) {
+            const std::optional<asset_record> source = database.find(record.parentId);
+            if (source.has_value() && can_cook(source->status)) {
+                return std::format(
+                  "the .meta of '{}' is out of date: it does not list '{}'. Import the file again where its .meta can "
+                  "be written, and keep the new .meta with it",
+                  record.relativePath,
+                  record.subPath
+                );
+            }
+        }
+        return std::format("record is {}", to_string(record.status));
     }
 
     /// <summary>
@@ -127,7 +162,9 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
             if (!named && !underRoot && is_under_any(path, settings.skipPrefixes)) {
                 continue;
             }
-            if (is_skippable_stray(record.status) && !named) {
+            const bool isStray =
+              is_skippable_stray(record.status) || (underRoot && is_foreign_file(*mDatabase, record));
+            if (isStray && !named) {
                 skippedStrays.push_back(&record);
                 continue;
             }
@@ -147,7 +184,7 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
             if (is_named(settings, record.id) || !is_under_any(path_of(record), settings.rootPrefixes)) {
                 continue;
             }
-            if (is_skippable_stray(record.status)) {
+            if (is_skippable_stray(record.status) || is_foreign_file(*mDatabase, record)) {
                 skippedStrays.push_back(&record);
                 continue;
             }
@@ -271,7 +308,7 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
             if (!can_cook(record->status)) {
                 const std::optional<std::string> path = mDatabase->asset_path_of(id);
                 memberFailures.push_back(
-                  cook_failure{id, path.value_or(std::string()), std::format("record is {}", to_string(record->status))}
+                  cook_failure{id, path.value_or(std::string()), failure_text(*mDatabase, *record)}
                 );
                 continue;
             }
@@ -378,9 +415,11 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
         }
         const std::optional<std::string> path = mDatabase->asset_path_of(stray->id);
         std::string warning = std::format(
-          "'{}' skipped: record is {}",
+          "'{}' skipped: {}",
           path.value_or(std::string()),
-          to_string(stray->status)
+          stray->status == asset_record_status::META_INVALID
+            ? std::string("it has no .meta, and no importer reads it")
+            : failure_text(*mDatabase, *stray)
         );
         CONJURE_LOG_WARN(LOG_ASSETS, "cook: {}", warning);
         report.warnings.push_back(std::move(warning));

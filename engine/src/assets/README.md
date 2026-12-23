@@ -138,8 +138,8 @@ records that `roots` and `alwaysInclude` do not name are not roots: each one out
 `cook_report::warnings` entry, so a stray or deleted file does not block an export. `rootPrefixes` makes every record
 under an asset path prefix a root, with or without `includeAll`, and `skipPrefixes` keeps the records under one from
 being any, without a warning: the export takes the content of the modules it ships (`modules://<name>/`) and of no
-other. A stray under a root prefix is a warning too, and so is a `COOK_WHEN_REFERENCED` record there that nothing
-reaches.
+other. A stray under a root prefix is a warning too, and so are a `COOK_WHEN_REFERENCED` record there that nothing
+reaches and a file no importer claims that has no `.meta`, in a folder where the scan can write none.
 
 A damaged cached file (A9-6). `asset_cache::read()` checks every field and the payload's hash. `read_header()`, which is
 what a scan asks to decide whether a source is stale, checks the header and that the file has the size the header gives,

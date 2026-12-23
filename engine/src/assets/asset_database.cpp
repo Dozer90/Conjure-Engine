@@ -1615,7 +1615,12 @@ core::result<void> asset_database::apply_import_results(std::vector<source_job> 
           job.meta
         );
         if (!written.has_value()) {
-            CONJURE_LOG_WARN(LOG_ASSETS, "{}", written.get_error().message());
+            CONJURE_LOG_WARN(
+              LOG_ASSETS,
+              "{}: its .meta is out of date, it lacks sub-assets the import produced, and cannot be written: {}",
+              job.assetPath,
+              written.get_error().message()
+            );
         }
     };
     for (source_job &job : sourceJobs) {

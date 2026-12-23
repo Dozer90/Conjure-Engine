@@ -48,7 +48,8 @@ namespace conjure::assets {
         cook_extend_roots extendRoots = {};    // empty: the closure of the roots is the cook
 
         // Asset path prefixes ("modules://alpha/"). Every record under one is a root, as an engine:// record is, except
-        // that a NO_IMPORTER or MISSING_SOURCE one is left out with a warning unless something names or needs it. A
+        // that a NO_IMPORTER or MISSING_SOURCE one is left out with a warning unless something names or needs it, and
+        // so is a file without a .meta that no importer claims by its name (a readme in a folder that takes none). A
         // record of a COOK_WHEN_REFERENCED type that nothing reaches is left out with a warning too.
         std::vector<std::string> rootPrefixes = {};
 
