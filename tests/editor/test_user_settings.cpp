@@ -388,6 +388,36 @@ TEST_SUITE("editor/user_settings") {
         CHECK(logs.count(core::log_level::WARN) == 0);
     }
 
+    TEST_CASE("user settings - assetsView is written once chosen, a view of a newer editor leaves the list (#183)") {
+        testing::log_capture logs = {};
+        editor_user_settings settings = {};
+        CHECK(settings.assetsView == assets_view::LIST);
+        CHECK(serialise_user_settings(settings).find("assetsView") == std::string::npos);
+        settings.assetsView = assets_view::TILES;
+        const std::string text = serialise_user_settings(settings);
+        CHECK(text.find("\"assetsView\": \"tiles\"") != std::string::npos);
+        const core::result<editor_user_settings> parsed = parse_user_settings(text);
+        CONJURE_REQUIRE_OK(parsed);
+        CHECK(parsed.value() == settings);
+        for (const std::string_view other : {"\"gallery\"", "3", "null"}) {
+            CAPTURE(other);
+            const auto unknown = parse_user_settings(std::format("{{\"uiScale\": 125, \"assetsView\": {}}}", other));
+            CONJURE_REQUIRE_OK(unknown);
+            CHECK(unknown.value().assetsView == assets_view::LIST);
+            CHECK(unknown.value().uiScale == 125);
+        }
+        CHECK(to_string(static_cast<assets_view>(9)).empty());
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        // Back to the list: the file says so, rather than keep the old choice.
+        const testing::temp_directory directory = {};
+        for (const assets_view view : {assets_view::TILES, assets_view::LIST}) {
+            CONJURE_REQUIRE_OK(update_user_settings(directory.path(), [view](editor_user_settings &stored) {
+                stored.assetsView = view;
+            }));
+            CHECK(load_user_settings(directory.path()).settings.assetsView == view);
+        }
+    }
+
     TEST_CASE("update_user_settings - two editors keep each other's widths, the last writer wins on a key (#352)") {
         const testing::temp_directory directory = {};
         const auto write = [&directory](std::string_view key, std::optional<f32> width) {

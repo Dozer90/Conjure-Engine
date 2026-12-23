@@ -181,7 +181,7 @@ namespace {
     // editor UX round 2, UPDATE and items 2, 3, 7 and 12: the owner's three icons (space.global, space.local,
     // snap.magnet) and the house icons of the Scene view's options strip and the Inspector's settings button; the
     // owner's review note on item 12: view.shading.occlusion, the Shaded menu's icon while it shows ambient occlusion.
-    constexpr std::array<std::string_view, 46> SPEC_NAMES = {
+    constexpr std::array<std::string_view, 60> SPEC_NAMES = {
         "window.minimise", "window.maximise", "window.close", "tool.select", "tool.move", "tool.rotate", "tool.scale",
         "tool.rect", "snap.grid", "play.play", "play.pause", "play.step", "play.stop", "persist.pin",
         "persist.pin.outline", "history.undo", "history.redo", "chevron.down", "action.add", "action.remove", "search",
@@ -189,7 +189,10 @@ namespace {
         "component.transform", "component.sprite", "component.script", "check.tick",
         "space.global", "space.local", "snap.magnet", "view.orthographic", "view.shading",
         "view.grid", "view.bounds", "view.physics", "view.gizmos", "view.info", "view.focus", "action.more",
-        "view.shading.occlusion", "asset.folder", "asset.folder.empty", "asset.file",
+        "view.shading.occlusion", "asset.folder", "asset.folder.empty", "asset.file", "asset.problem",
+        // The asset tiles' own filled set (#183).
+        "tile.scene", "tile.prefab", "tile.model", "tile.texture", "tile.material", "tile.environment", "tile.sound",
+        "tile.music", "tile.font", "tile.ui", "tile.file", "tile.folder", "tile.folder.empty",
     };
 
     // The owner's icons (editor UX round 2, UPDATE), shipped as his path data until the icon pass of #350.
@@ -1455,6 +1458,32 @@ TEST_SUITE("editor/kit/icons") {
             }
         });
         CHECK(icons.cached_meshes() == builtin_icon_names().size() * 5);
+    }
+
+    TEST_CASE("icon_registry - every built-in of fills alone matches a reference raster at the sizes it is shown at") {
+        // The mesher's own baseline keeps the drawings it was measured on (use_measured_icons); these are the ones that
+        // ship, a hole filled by mistake or a shape left out among them.
+        kit_test::kit_test_frame frame;
+        const icon_registry &icons = frame.kit().icons();
+        usize compared = 0;
+        for (const std::string_view name : builtin_icon_names()) {
+            const icon_definition *icon = icons.find(name);
+            REQUIRE(icon != nullptr);
+            if (!fills_only(*icon)) {
+                continue;
+            }
+            const bool tile = name.starts_with("tile.");
+            const std::array<f32, 2> sizes = tile ? std::array<f32, 2>{58.0f, 87.0f} : std::array<f32, 2>{16.0f, 24.0f};
+            for (const f32 size : sizes) {
+                CAPTURE(name);
+                CAPTURE(size);
+                const icon_check check = check_against_reference(frame, name, *icon, size);
+                CHECK(check.comparison.meanError <= REFERENCE_MAX_MEAN_ERROR);
+                CHECK(check.comparison.worstFarOutside <= REFERENCE_MAX_FAR_OUTSIDE);
+            }
+            ++compared;
+        }
+        CHECK(compared >= 15);
     }
 
     TEST_CASE("icon_registry - a missing icon draws a crossed box in the error colour and warns once") {

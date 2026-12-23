@@ -862,7 +862,13 @@ namespace conjure::editor::kit {
         }
     }
 
-    void painter::image(u64 texture, const rect &area, const math::vec2 &uvMin, const math::vec2 &uvMax) const {
+    void painter::image(
+      u64 texture,
+      const rect &area,
+      const math::vec2 &uvMin,
+      const math::vec2 &uvMax,
+      f32 radius
+    ) const {
         if (!usable() || texture == 0) {
             return;
         }
@@ -870,13 +876,15 @@ namespace conjure::editor::kit {
         if (snapped.empty()) {
             return;
         }
-        mDrawList->AddImage(
+        // Without a radius ImGui draws it as AddImage does.
+        mDrawList->AddImageRounded(
           static_cast<ImTextureID>(texture),
           to_imvec(snapped.min),
           to_imvec(snapped.max),
           to_imvec(uvMin),
           to_imvec(uvMax),
-          IM_COL32_WHITE
+          IM_COL32_WHITE,
+          std::max(0.0f, radius)
         );
     }
 

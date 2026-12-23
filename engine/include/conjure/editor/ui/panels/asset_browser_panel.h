@@ -18,14 +18,19 @@
 #include <utility>
 #include <vector>
 
-// The asset browser (docs/design/04_editor.md 3.14; docs/design/04b_editor_widget_kit.md 3.16.11: a table now, tiles
-// once a thumbnail source exists), drawn with the widget kit: a tree of the project's folders (kit::tree_view) beside
-// what the open one holds (kit::table_view: its folders first, then its primary assets; Name in the code font, Type,
-// Status; Type and Status resizable by the grips before them (their leading edges; Name takes what they leave), a
-// double click on one giving it its width back), a divider between the two that drags (kit::split_view), under a tool
-// strip with the filter, the file to import and Import; all through asset.* and prefab.instantiate, and scenes opened
-// through the workspace (scene.open behind its unsaved-changes question).
+// The asset browser (docs/design/04_editor.md 3.14; docs/design/04b_editor_widget_kit.md 3.16.11), drawn with the
+// widget kit: a tree of the project's folders (kit::tree_view) beside what the open one holds, its folders first, then
+// its primary assets, as a list (kit::table_view: Name in the code font, Type, Status; Type and Status resizable by
+// the grips before them (their leading edges; Name takes what they leave), a double click on one giving it its width
+// back) or as tiles (kit::grid_view), a divider between the two that drags (kit::split_view), under a tool strip with
+// the filter, List and Tiles, the file to import and Import; all through asset.* and prefab.instantiate, and scenes
+// opened through the workspace (scene.open behind its unsaved-changes question).
 //
+// - List and Tiles switch the view; the choice is kept per user (editor_user_settings::assetsView). A tile shows its
+//   file type by a filled icon and a colour band (asset_tile.h) and its name without the ending that says the type,
+//   which a file without a type of its own keeps; while a filter is typed, a second line names the folder it lies in;
+//   an asset with a problem (a missing source) is dimmed and marked. Selection, opening, menu, tooltip and filter are
+//   the list's. A switch brings the selected row into view.
 // - The panel opens on the top of assets://. A click on a folder in the tree, or a double click on one in the list
 //   (or Enter on it), opens it, and so does collapsing a folder above the open one. Every folder under assets://
 //   shows, but links to folders and hidden ones (".git") without an asset in them; its icon is an outline while the
@@ -93,15 +98,18 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// The keys of the panel's kit widgets (tests and automation find them in the frame record): the filter
-            /// and import fields (their edits' ids are kit::field_id of the key), Import, the table, a row's context
-            /// menu (keyed under the row's index in the table's rows), its items, the delete dialog and the empty
-            /// states.
+            /// and import fields (their edits' ids are kit::field_id of the key), the List and Tiles switch, Import,
+            /// the table, the tiles, a row's context menu (keyed under the row's index in the table's rows) and a
+            /// tile's, their items, the delete dialog and the empty states.
             /// </summary>
             static constexpr std::string_view FILTER_KEY = "filter";
             static constexpr std::string_view IMPORT_FIELD_KEY = "import_path";
             static constexpr std::string_view IMPORT_KEY = "import";
             static constexpr std::string_view TABLE_KEY = "asset_rows";
+            static constexpr std::string_view VIEW_KEY = "view";
+            static constexpr std::string_view TILES_KEY = "asset_tiles";
             static constexpr std::string_view MENU_KEY = "asset_menu";
+            static constexpr std::string_view TILE_MENU_KEY = "tile_menu";
             static constexpr std::string_view REIMPORT_ITEM = "reimport";
             static constexpr std::string_view OPEN_SCENE_ITEM = "open_scene";
             static constexpr std::string_view INSTANTIATE_ITEM = "instantiate";
@@ -150,6 +158,8 @@ namespace conjure::editor::ui {
                 std::string status = "";
                 std::string uuid = "";                  // "" for a folder
                 std::string hint = "";                  // the row's tooltip
+                std::string_view tileIcon = {};         // the tile's icon and band, by the type (asset_tile.h)
+                kit::colour_token tileBand = kit::colour_token::CLEAR;
                 bool folder = false;
                 bool empty = false;                     // a folder with no asset in it or below it
                 bool problem = false;                   // its status is one to act on (a missing source)
@@ -205,9 +215,12 @@ namespace conjure::editor::ui {
             std::shared_ptr<drop_progress> mImport = {};    // the running (or just ended) drop import's progress
             std::string mMenuUuid = "";                 // the asset the open row menu was opened on, "" without one
             usize mMenuRow = 0;                         // its row then
+            math::vec2 mTileMenuAt = math::vec2(0.0f, 0.0f);    // where a tile's menu was asked for
+            bool mViewWarned = false;                   // the chosen view could not be saved, and the log says so
             bool mMenuDrawn = false;                    // this draw drew the row menu
             u32 mRowsDrawn = 0;
-            bool mFolderOpened = false;                 // another folder was opened: the list goes to its top
+            bool mFolderOpened = false;                 // another folder was opened: the view goes to its top
+            bool mRevealSelected = false;               // the view was switched: it shows the selected row
             bool mRevealFolder = false;                 // the tree scrolls to the open folder on the next draw
             bool mConfirmOpenRequested = false;         // the confirmation dialog opens on the next draw
             bool mImportQuestionRequested = false;      // the import question opens on the next draw
@@ -324,7 +337,7 @@ namespace conjure::editor::ui {
             void cancel_import() noexcept;
 
             /// <summary>
-            /// The rows the last draw drew (the table's visible rows).
+            /// The rows the last draw drew (the list's or the tiles' visible ones).
             /// </summary>
             [[nodiscard]] u32 rows_drawn() const noexcept {
                 return mRowsDrawn;
@@ -392,8 +405,38 @@ namespace conjure::editor::ui {
             /// The title of a record's status ("Missing source" of MISSING_SOURCE), worded once as a type's is.
             /// </summary>
             [[nodiscard]] std::string_view title_of_status(std::string_view name);
+
+            /// <summary>
+            /// The selected row's index once after the view was switched, for the new view to scroll to.
+            /// </summary>
+            [[nodiscard]] std::optional<usize> row_to_reveal();
             void draw_table(editor_context &context);
+
+            /// <summary>
+            /// The open folder as tiles (#183): the rows of draw_table, with its selection, opening and menu.
+            /// </summary>
+            void draw_tiles(editor_context &context);
             void draw_row_menu(editor_context &context, const asset_row &row, usize index);
+
+            /// <summary>
+            /// The menu asked for on a tile: it stays with its asset, and closes when that is no longer listed.
+            /// </summary>
+            void draw_tile_menu(editor_context &context);
+
+            /// <summary>
+            /// The items of an asset's menu, for its row and its tile.
+            /// </summary>
+            void draw_menu_items(editor_context &context, const asset_row &row);
+
+            /// <summary>
+            /// Opens what a double click or Enter chose: a folder in the panel, an asset through open_asset.
+            /// </summary>
+            void open_row(editor_context &context, usize index);
+
+            /// <summary>
+            /// Shows the open folder in another view and keeps the choice in the user settings.
+            /// </summary>
+            void choose_view(editor_context &context, assets_view view);
             void draw_delete_confirmation(editor_context &context);
             void draw_import_question(editor_context &context);
             void draw_import_progress();

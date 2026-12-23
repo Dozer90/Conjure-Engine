@@ -13,12 +13,12 @@
 #include <vector>
 
 // Per-user editor preferences (docs/design/04_editor.md D12, 3.14, 3.15, 04b_editor_widget_kit.md 3.16.2): the active
-// theme, the recent projects, the UI scale, the code ligatures switch and the dragged column widths, kept in
-// <user config>/editor_settings.json, never in a project. The file is UTF-8 JSON:
+// theme, the recent projects, the UI scale, the code ligatures switch, the dragged column widths and the Assets panel's
+// view, kept in <user config>/editor_settings.json, never in a project. The file is UTF-8 JSON:
 //
 //   {"schema_version": 1, "activeTheme": "Midnight", "uiScale": 100, "codeLigatures": true,
 //    "recentProjects": [{"root": "C:/Users/Jo/Games/Grid Sweeper", "name": "Grid Sweeper"}],
-//    "columnWidths": {"inspector:Transform": 120, "table:assets/Type": 210}}
+//    "columnWidths": {"inspector:Transform": 120, "table:assets/Type": 210}, "assetsView": "tiles"}
 //
 // Several editors may run at once and share the file, so every change is a read-modify-write of the file at the
 // moment it is made (update_user_settings), never a write-back of what one editor loaded at startup. Writes are
@@ -81,6 +81,19 @@ namespace conjure::editor {
     };
 
     /// <summary>
+    /// How the Assets panel shows the open folder (#183).
+    /// </summary>
+    enum class assets_view : u8 {
+        LIST = 0,       // a table: name, type, status
+        TILES           // a grid of tiles with a picture or an icon each
+    };
+
+    /// <summary>
+    /// "list", "tiles" (the settings file's spelling); "" outside the enumeration.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string_view to_string(assets_view view) noexcept;
+
+    /// <summary>
     /// The per-user preferences of the editor.
     /// </summary>
     struct editor_user_settings {
@@ -90,6 +103,7 @@ namespace conjure::editor {
         bool codeLigatures = true;                                  // the code font's ligatures (04b 3.16.2)
         std::map<std::string, f32, std::less<>> columnWidths = {};  // dragged widths in pixels at 100 % by the key of
                                                                     // a panel's section or column (kit::width_store)
+        assets_view assetsView = assets_view::LIST;                 // the Assets panel's view, as last chosen
 
         [[nodiscard]] bool operator==(const editor_user_settings &) const = default;
     };
@@ -160,7 +174,8 @@ namespace conjure::editor {
     /// USER_SETTINGS_SCHEMA_VERSION, activeTheme is not a non-empty string, uiScale is not an integer from
     /// MIN_UI_SCALE to MAX_UI_SCALE, codeLigatures is not a boolean, recentProjects is not an array, or an entry is not
     /// an object with a string root naming an absolute folder and a string name. A columnWidths member that is not an
-    /// object, and each entry of it set_column_width would not keep, is dropped on its own without a message.
+    /// object, each entry of it set_column_width would not keep, and an assetsView that names no view are dropped on
+    /// their own without a message.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<editor_user_settings> parse_user_settings(std::string_view text);
 

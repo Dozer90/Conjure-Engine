@@ -3,12 +3,14 @@
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_drop.h"
 #include "editor/ui/panels/asset_folders.h"
+#include "editor/ui/panels/asset_tile.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
 
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/play_controller.h"
+#include "conjure/editor/user_settings.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_meta.h"
@@ -21,6 +23,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <format>
 #include <map>
 #include <memory>
@@ -41,11 +44,20 @@ namespace conjure::editor::ui {
         constexpr std::string_view FOLDER_ICON = "asset.folder";
         constexpr std::string_view EMPTY_FOLDER_ICON = "asset.folder.empty";
         constexpr std::string_view FILE_ICON = "asset.file";
+        constexpr std::string_view FOLDER_TILE_ICON = "tile.folder";
+        constexpr std::string_view EMPTY_FOLDER_TILE_ICON = "tile.folder.empty";
+        constexpr std::string_view PROBLEM_ICON = "asset.problem";
         constexpr std::string_view SCENE_SUFFIX = ".scene.json";
         constexpr std::string_view PREFAB_SUFFIX = ".prefab.json";
 
-        // The filter's width in the strip, in pixels at 100 % (the old panel's 200).
+        // The filter's width in the strip, in pixels at 100 % (the old panel's 200). In a narrow panel it gives way,
+        // down to its least width, before the import field is narrower than its own and Import leaves the panel.
         constexpr f32 FILTER_WIDTH = 200.0f;
+        constexpr f32 FILTER_LEAST_WIDTH = 100.0f;
+        constexpr f32 IMPORT_FIELD_LEAST_WIDTH = 100.0f;
+
+        // The view switch, by assets_view.
+        constexpr std::array<kit::segment_item, 2> VIEWS = {{{.label = "List"}, {.label = "Tiles"}}};
 
         // Name takes what Type and Status leave (3.16.5's column template, "1fr 180 110"); Type and Status widen by the
         // grips before them (their leading edges) for a long type name or importer id, as the stock table's columns
@@ -340,7 +352,11 @@ namespace conjure::editor::ui {
             }
             return;
         }
-        draw_table(context);
+        if (context.user_settings().assetsView == assets_view::TILES) {
+            draw_tiles(context);
+        } else {
+            draw_table(context);
+        }
     }
 
     /*===========================================================================*/
@@ -352,8 +368,26 @@ namespace conjure::editor::ui {
         kit::toolbar_strip strip(STRIP_KEY, kit::strip_size::TOOL);
         const f32 fieldHeight = tokens.px(kit::metric::ROW);
 
+        // What the filter and the import field share: the strip without the view switch, Import, the three gaps
+        // between the four and the padding at both ends.
+        const kit::text_metrics &metrics = kit::require_kit().metrics();
+        const kit::segmented_props views = {
+          .items = VIEWS,
+          .selected = static_cast<usize>(context.user_settings().assetsView),
+          .size = kit::icon_button_size::HEADER,
+        };
+        const math::vec2 viewsSize = kit::measure(views, metrics, tokens);
+        const kit::button_props importButton = {.label = "Import", .height = kit::control_height::TINY};
+        const f32 shared = strip.bounds().width() - viewsSize.x - kit::measure(importButton, metrics, tokens).x -
+          tokens.px(kit::metric::GAP_HEADER) * 3.0f - tokens.px(kit::metric::PAD_CONTROL) * 2.0f;
+
         // The filter narrows the rows as it is typed.
-        const kit::rect filterSlot = strip.slot(kit::view_px(FILTER_WIDTH, tokens));
+        const f32 filterWidth = std::clamp(
+          std::floor(shared - kit::view_px(IMPORT_FIELD_LEAST_WIDTH, tokens)),
+          kit::view_px(FILTER_LEAST_WIDTH, tokens),
+          kit::view_px(FILTER_WIDTH, tokens)
+        );
+        const kit::rect filterSlot = strip.slot(filterWidth);
         const kit::search_field_props filter = {
           .placeholder = "Filter",
           .height = kit::field_height::SMALL,
@@ -361,9 +395,16 @@ namespace conjure::editor::ui {
         };
         (void) kit::search_field(FILTER_KEY, mFilter, filter, centred_field(filterSlot, fieldHeight));
 
-        // The file to import takes the room the filter and Import leave; Enter in it imports, as Import does. Live, so
-        // Import is enabled as soon as a path is typed. Its "..." picks any file (the importers are engine-internal;
-        // import refuses a file none reads, with its reason) and only fills the field: Import or Enter imports it.
+        // The open folder as a list or as tiles.
+        const kit::rect viewsSlot = centred_field(strip.slot(viewsSize.x), viewsSize.y);
+        if (const std::optional<usize> chosen = kit::segmented(VIEW_KEY, views, viewsSlot); chosen.has_value()) {
+            choose_view(context, static_cast<assets_view>(*chosen));
+        }
+
+        // The file to import takes the room the filter, the views and Import leave; Enter in it imports, as Import
+        // does. Live, so Import is enabled as soon as a path is typed. Its "..." picks any file (the importers are
+        // engine-internal; import refuses a file none reads, with its reason) and only fills the field: Import or
+        // Enter imports it.
         const kit::rect importSlot = strip.spacer();
         const kit::path_field_props path = {
           .placeholder = "File to import (absolute, or relative to assets://)",
@@ -378,7 +419,7 @@ namespace conjure::editor::ui {
         bool import = typed.submitted;
         {
             const kit::disabled_scope empty(mImportPath.empty());
-            import = kit::button(IMPORT_KEY, {.label = "Import", .height = kit::control_height::TINY}) || import;
+            import = kit::button(IMPORT_KEY, importButton) || import;
         }
         (void) kit::tooltip("Imports the file into the project's assets");
         // A path copied from a file manager often has quotes around it, here as in the dialogs' fields.
@@ -449,6 +490,8 @@ namespace conjure::editor::ui {
                 row.uuid.clear();
                 row.hint = row.path;
                 row.folder = true;
+                row.tileIcon = folder.empty ? EMPTY_FOLDER_TILE_ICON : FOLDER_TILE_ICON;
+                row.tileBand = kit::colour_token::CLEAR;
                 row.empty = folder.empty;
                 row.problem = false;
             }
@@ -480,6 +523,9 @@ namespace conjure::editor::ui {
             const std::string_view typeName = type != nullptr ? std::string_view(type->name) :
               std::string_view(record.importerId);
             row.type.assign(title_of_type(typeName));
+            const asset_tile_look look = look_of_asset(typeName);
+            row.tileIcon = look.icon;
+            row.tileBand = look.band;
             row.status.assign(title_of_status(assets::to_string(record.status)));
             row.uuid = record.id.to_string();
             row.hint = std::format("{}\n{}", row.path, row.uuid);
@@ -663,17 +709,31 @@ namespace conjure::editor::ui {
         return mStatusTitles.back().title;
     }
 
+    std::optional<usize> asset_browser_panel::row_to_reveal() {
+        if (!std::exchange(mRevealSelected, false) || mSelectedPath.empty()) {
+            return std::nullopt;
+        }
+        const auto row = std::find_if(mRows.begin(), mRows.end(), [this](const asset_row &entry) {
+            return entry.path == mSelectedPath;
+        });
+        return row == mRows.end() ? std::nullopt : std::optional<usize>(static_cast<usize>(row - mRows.begin()));
+    }
+
     void asset_browser_panel::draw_table(editor_context &context) {
         // A double click on a row, or Enter on the row the keyboard is on, opens it. Rows are not dragged out: no
         // drop target takes an asset yet.
+        const std::optional<usize> shown = row_to_reveal();
         const kit::table_view_props props = {
           .columns = COLUMNS,
           .rows = mRows.size(),
           .selectable = true,
           .persistScope = "table:assets",
-          .toTop = std::exchange(mFolderOpened, false),
+          .toTop = std::exchange(mFolderOpened, false) && !shown.has_value(),
         };
         kit::table_view table(TABLE_KEY, props);
+        if (shown.has_value()) {
+            table.reveal(*shown);
+        }
         mMenuDrawn = false;
         std::optional<usize> opened = std::nullopt;
         while (table.step()) {
@@ -708,14 +768,123 @@ namespace conjure::editor::ui {
         if (!mMenuDrawn) {
             mMenuUuid.clear();
         }
-        if (opened.has_value() && *opened < mRows.size()) {
-            const asset_row &entry = mRows[*opened];
-            mSelectedPath = entry.path;
-            if (entry.folder) {
-                open_folder(entry.path.substr(ASSET_PATH_SCHEME.size()), true);
-            } else {
-                (void) open_asset(context, entry.path, entry.uuid);
+        if (opened.has_value()) {
+            open_row(context, *opened);
+        }
+    }
+
+    void asset_browser_panel::draw_tiles(editor_context &context) {
+        kit::grid_view_events events = {};
+        // A filter lists assets of many folders: a second line says which.
+        const bool notes = !mFilter.empty();
+        const std::optional<usize> shown = row_to_reveal();
+        {
+            const kit::grid_view_props props = {
+              .tiles = mRows.size(),
+              .keyed = true,
+              .bands = true,
+              .notes = notes,
+              .toTop = std::exchange(mFolderOpened, false) && !shown.has_value(),
+            };
+            kit::grid_view grid(TILES_KEY, props);
+            if (shown.has_value()) {
+                grid.reveal(*shown);
             }
+            while (grid.step()) {
+                for (usize index = grid.first(); index < grid.last(); ++index) {
+                    const asset_row &entry = mRows[index];
+                    // What is wrong leads the tooltip: the list says it in its Status column.
+                    const std::string problem = entry.problem ? std::format("{}: {}", entry.status, entry.hint) :
+                      std::string();
+                    grid.tile(index, {
+                      .caption = entry.folder ? std::string_view(entry.name) :
+                        asset_tile_caption(entry.name, entry.tileIcon),
+                      .note = notes ? asset_tile_folder(entry.name) : std::string_view(),
+                      .icon = entry.tileIcon,
+                      .hint = entry.problem ? problem : entry.hint,
+                      .key = core::hash::fnv1a64(entry.path),
+                      .band = entry.tileBand,
+                      .mark = entry.problem ? PROBLEM_ICON : std::string_view(),
+                      .selected = entry.path == mSelectedPath,
+                      .dimmed = entry.problem,
+                    });
+                    ++mRowsDrawn;
+                }
+            }
+            events = grid.events();
+        }
+        if (events.select.has_value()) {
+            const usize row = events.select->row;
+            mSelectedPath = row < mRows.size() ? mRows[row].path : std::string();
+        }
+        if (events.context.has_value() && *events.context < mRows.size()) {
+            // The menu acts on its tile, which it selects. A folder has none, as in the list.
+            const asset_row &entry = mRows[*events.context];
+            mSelectedPath = entry.path;
+            if (!entry.folder) {
+                mMenuUuid = entry.uuid;
+                mTileMenuAt = events.contextAt;
+                kit::open_popup(TILE_MENU_KEY);
+            }
+        }
+        draw_tile_menu(context);
+        if (events.activate.has_value()) {
+            open_row(context, *events.activate);
+        }
+    }
+
+    void asset_browser_panel::draw_tile_menu(editor_context &context) {
+        const kit::popup_menu menu(TILE_MENU_KEY, {.anchor = kit::rect{mTileMenuAt, mTileMenuAt}});
+        if (!menu.open()) {
+            return;
+        }
+        const auto row = std::find_if(mRows.begin(), mRows.end(), [this](const asset_row &entry) {
+            return !entry.folder && entry.uuid == mMenuUuid;
+        });
+        if (row == mRows.end()) {
+            kit::close_current_popup();
+            return;
+        }
+        draw_menu_items(context, *row);
+    }
+
+    void asset_browser_panel::open_row(editor_context &context, usize index) {
+        if (index >= mRows.size()) {
+            return;
+        }
+        const asset_row &entry = mRows[index];
+        mSelectedPath = entry.path;
+        if (entry.folder) {
+            open_folder(entry.path.substr(ASSET_PATH_SCHEME.size()), true);
+        } else {
+            (void) open_asset(context, entry.path, entry.uuid);
+        }
+    }
+
+    void asset_browser_panel::choose_view(editor_context &context, assets_view view) {
+        if (context.user_settings().assetsView == view) {
+            return;
+        }
+        context.user_settings().assetsView = view;
+        // The other view was last drawn before this one, maybe in another folder: it goes to the selected row, or to
+        // its top without one.
+        mRevealSelected = true;
+        mFolderOpened = true;
+        if (!context.keeps_column_widths()) {
+            return;
+        }
+        const core::result<editor_user_settings> written = update_user_settings(
+          context.user_config_directory(),
+          [view](editor_user_settings &settings) {
+              settings.assetsView = view;
+          }
+        );
+        if (!written.has_value() && !context.user_config_directory().empty() && !std::exchange(mViewWarned, true)) {
+            CONJURE_LOG_WARN(
+              LOG_EDITOR,
+              "the Assets panel's view could not be saved ({}): it lasts this session",
+              written.get_error().to_string()
+            );
         }
     }
 
@@ -735,6 +904,10 @@ namespace conjure::editor::ui {
         mMenuDrawn = true;
         // The menu acts on its row, which it selects.
         mSelectedPath = row.path;
+        draw_menu_items(context, row);
+    }
+
+    void asset_browser_panel::draw_menu_items(editor_context &context, const asset_row &row) {
         if (kit::menu_item(REIMPORT_ITEM, {.label = "Reimport"})) {
             support::fire_command(context, "asset.reimport", core::json::object({{"asset", row.uuid}}));
         }

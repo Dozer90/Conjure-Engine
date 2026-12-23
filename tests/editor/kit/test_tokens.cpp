@@ -582,6 +582,8 @@ TEST_SUITE("editor/kit/tokens") {
         CHECK(to_string(colour_token::DIMMED_TEXT) == "dimmedText");
         CHECK(to_string(colour_token::DROP_LINE) == "dropLine");
         CHECK(to_string(colour_token::SUNKEN_HELD) == "sunkenHeld");
+        CHECK(to_string(colour_token::BAND_SCENE) == "bandScene");
+        CHECK(to_string(colour_token::BAND_FILE) == "bandFile");
         CHECK(to_string(colour_token::COUNT).empty());
         CHECK(to_string(static_cast<colour_token>(200)).empty());
         CHECK_FALSE(find_colour_token("Text").has_value());
@@ -2543,5 +2545,40 @@ TEST_SUITE("editor/kit/tokens") {
         const theme_colour dark = make_token_set(value).colour(colour_token::DROP_LINE);
         CHECK(lighter(value.colours.accent, dark));
         CHECK(theme_contrast_ratio(dark, value.colours.panel) >= MIN_DROP_LINE_CONTRAST);
+    }
+
+    TEST_CASE("make_token_set - an asset tile's bands keep their colour in every theme and read on its surfaces") {
+        constexpr usize FIRST = static_cast<usize>(colour_token::BAND_SCENE);
+        const auto band = [](const token_set &tokens, usize index) {
+            return tokens.colour(static_cast<colour_token>(FIRST + index));
+        };
+        CHECK(static_cast<usize>(colour_token::BAND_FILE) == FIRST + BAND_COLOURS.size() - 1);
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
+            CAPTURE(name);
+            const theme &value = builtin(name);
+            const token_set tokens = make_token_set(value);
+            for (usize index = 0; index < BAND_COLOURS.size(); ++index) {
+                CAPTURE(index);
+                CHECK(theme_contrast_ratio(band(tokens, index), value.colours.panel) >= MIN_ICON_CONTRAST);
+                CHECK(theme_contrast_ratio(band(tokens, index), value.colours.sunken) >= MIN_ICON_CONTRAST);
+                // The same colour to the eye, at most a step lighter.
+                CHECK(theme_colour_difference(band(tokens, index), BAND_COLOURS[index]) < 6.0);
+                for (usize other = 0; other < index; ++other) {
+                    CAPTURE(other);
+                    CHECK(theme_colour_difference(band(tokens, index), band(tokens, other)) > 15.0);
+                }
+            }
+        }
+        // Midnight, which they were chosen on, shows them as they are.
+        for (usize index = 0; index < BAND_COLOURS.size(); ++index) {
+            CHECK(band(make_token_set(builtin("Midnight")), index) == BAND_COLOURS[index]);
+        }
+        // A light user theme darkens those that would vanish.
+        theme light = builtin("Midnight");
+        light.colours.panel = colour("#f4f4f4");
+        light.colours.sunken = colour("#ffffff");
+        const theme_colour yellow = make_token_set(light).colour(colour_token::BAND_ENVIRONMENT);
+        CHECK(lighter(BAND_COLOURS[5], yellow));
+        CHECK(theme_contrast_ratio(yellow, light.colours.panel) >= MIN_ICON_CONTRAST);
     }
 }

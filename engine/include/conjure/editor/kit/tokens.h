@@ -90,6 +90,16 @@ namespace conjure::editor::kit {
         DROP_LINE,              // derived: accent where it shows on a row (a tree's drop marker off a selected row)
         SUNKEN_HELD,            // derived: a sunken box pressed (a clear checkbox's box, a FIELD dropdown), away from
                                 // its text (the ghost's press at that pole)
+        BAND_SCENE,             // derived: the bands of the asset tiles, one colour for each file type
+        BAND_PREFAB,
+        BAND_MODEL,
+        BAND_TEXTURE,
+        BAND_MATERIAL,
+        BAND_ENVIRONMENT,
+        BAND_SOUND,
+        BAND_FONT,
+        BAND_UI,
+        BAND_FILE,
         AXIS_X,                 // fixed constants
         AXIS_Y,
         AXIS_Z,
@@ -112,6 +122,27 @@ namespace conjure::editor::kit {
     inline constexpr theme_colour AXIS_TEXT_COLOUR = {0x11, 0x13, 0x18, 0xff};
     inline constexpr theme_colour AXIS_WIDGET_TEXT_COLOUR = {0x1a, 0x1c, 0x21, 0xff};
     inline constexpr theme_colour ONLINE_COLOUR = {0x4f, 0xcf, 0x6a, 0xff};
+
+    /// <summary>
+    /// The bands of the asset tiles (#183), in the order of the BAND_ tokens: scene, prefab, model, texture, material,
+    /// environment, sound, font, UI document, any other file. A type has the same colour in every theme, so it is
+    /// learnt once. The ten were searched for distance: any two of them, and any one and Midnight's accent, lie at
+    /// least 0.15 apart in OKLab, and 0.08 as someone with red or green blindness sees them. A theme's token is the
+    /// colour itself where it keeps MIN_ICON_CONTRAST on panel and sunken, else moved towards the pole further from
+    /// sunken until it does.
+    /// </summary>
+    inline constexpr std::array<theme_colour, 10> BAND_COLOURS = {{
+        {0xdc, 0x18, 0x16, 0xff},
+        {0x29, 0xdc, 0xfd, 0xff},
+        {0xf2, 0x88, 0x29, 0xff},
+        {0x71, 0xda, 0x80, 0xff},
+        {0xe5, 0x49, 0xdc, 0xff},
+        {0xf9, 0xdb, 0x2b, 0xff},
+        {0x8d, 0x53, 0xb1, 0xff},
+        {0x80, 0x66, 0x51, 0xff},
+        {0xec, 0xb2, 0xcb, 0xff},
+        {0x94, 0x99, 0x9d, 0xff},
+    }};
 
     /// <summary>
     /// The contrast an icon keeps on the fill it is drawn on (WCAG 2.1's non-text contrast); text keeps
@@ -681,8 +712,9 @@ namespace conjure::editor::kit {
     /// SUNKEN_HELD_MIX says), the accent
     /// fill family from derive_accent_fill, the disabled text and edge dimmed towards panel as far as they stay
     /// legible and visible, the popup surface, its edge and the shade as SHADE_MIN_OPACITY says, the dimmed text and
-    /// the drop line as MIN_DIM_CONTRAST and MIN_DROP_LINE_CONTRAST say, FOCUS_RING is accent and the constants are
-    /// fixed. A ghost and disabled content sit on the popup surface, not on the theme's menu.
+    /// the drop line as MIN_DIM_CONTRAST and MIN_DROP_LINE_CONTRAST say, the tiles' bands as BAND_COLOURS says,
+    /// FOCUS_RING is accent and the constants are fixed. A ghost and disabled content sit on the popup surface, not on
+    /// the theme's menu.
     /// </summary>
     [[nodiscard]] CONJURE_API token_set make_token_set(const theme &value, f32 uiScale = 1.0f);
 }

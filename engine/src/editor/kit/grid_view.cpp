@@ -15,6 +15,8 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <string>
+#include <string_view>
 
 // The grid view (views.h, docs/design/04b_editor_widget_kit.md 3.16.5): virtualised rows of thumbnail tiles, their
 // keyboard, selection and drag.
@@ -55,10 +57,35 @@ namespace conjure::editor::kit {
 
         /// <summary>
         /// A key of the grid, claimed from ImGui's navigation while the view's window has the keyboard (a Shortcut
-        /// route, honoured from the frame after it is first claimed), repeating while held.
+        /// route, honoured from the frame after it is first claimed); a key that moves repeats while held.
         /// </summary>
-        [[nodiscard]] bool grid_key(ImGuiKeyChord chord) {
-            return ImGui::Shortcut(chord, ImGuiInputFlags_Repeat | ImGuiInputFlags_RouteFocused);
+        [[nodiscard]] bool grid_key(ImGuiKeyChord chord, bool repeats = true) {
+            const ImGuiInputFlags repeat = repeats ? ImGuiInputFlags_Repeat : ImGuiInputFlags_None;
+            return ImGui::Shortcut(chord, repeat | ImGuiInputFlags_RouteFocused);
+        }
+
+        /// <summary>
+        /// A tile's note as it is drawn 'width' pixels wide: whole where it fits, else without its first folders and
+        /// with an ellipsis for them ("\xE2\x80\xA6/ui"), since a path's end tells more than its start; the last folder
+        /// alone where even that is too wide, which the painter then cuts. 'buffer' holds a shortened one.
+        /// </summary>
+        [[nodiscard]] std::string_view fitted_note(
+          std::string_view note,
+          f32 width,
+          const text_metrics &metrics,
+          std::string &buffer
+        ) {
+            if (metrics.measure(type_role::CAPTION, note).x <= width) {
+                return note;
+            }
+            for (usize slash = note.find('/'); slash != std::string_view::npos; slash = note.find('/', slash + 1)) {
+                buffer.assign(detail::LOG_ELLIPSIS);
+                buffer.append(note.substr(slash));
+                if (metrics.measure(type_role::CAPTION, buffer).x <= width) {
+                    return buffer;
+                }
+            }
+            return note.substr(note.rfind('/') + 1);
         }
 
         /// <summary>
@@ -83,28 +110,43 @@ namespace conjure::editor::kit {
     /*===========================================================================*/
     // Pure layout
 
-    math::vec2 grid_tile_size(const text_metrics &metrics, const token_set &tokens) {
+    math::vec2 grid_tile_size(const text_metrics &metrics, const token_set &tokens, bool bands, bool notes) {
         const f32 padding = grid_view_px(GRID_TILE_PADDING, tokens);
         const f32 caption = metrics.measure(type_role::CAPTION, "Ag").y;
         return math::vec2(
           tokens.px(metric::CAPTION_WIDTH) + padding * 2.0f,
-          padding + tokens.px(metric::THUMBNAIL) + tokens.px(metric::GAP_ICON_TEXT) + caption + padding
+          padding + tokens.px(metric::THUMBNAIL) + (bands ? grid_view_px(GRID_BAND, tokens) : 0.0f) +
+            tokens.px(metric::GAP_ICON_TEXT) + caption * (notes ? 2.0f : 1.0f) + padding
         );
     }
 
-    grid_tile_parts arrange_grid_tile(const rect &tile, const text_metrics &metrics, const token_set &tokens) {
+    grid_tile_parts arrange_grid_tile(
+      const rect &tile,
+      const text_metrics &metrics,
+      const token_set &tokens,
+      bool bands,
+      bool notes
+    ) {
         grid_tile_parts parts = {};
         parts.fill = tile;
         const f32 padding = grid_view_px(GRID_TILE_PADDING, tokens);
         const f32 thumbnail = tokens.px(metric::THUMBNAIL);
         const f32 left = tile.min.x + std::floor((tile.width() - thumbnail) * 0.5f);
         parts.thumbnail = rect::at(math::vec2(left, tile.min.y + padding), math::vec2(thumbnail, thumbnail));
+        f32 bottom = parts.thumbnail.max.y;
+        if (bands) {
+            bottom += grid_view_px(GRID_BAND, tokens);
+            parts.band = rect{math::vec2(left, parts.thumbnail.max.y), math::vec2(parts.thumbnail.max.x, bottom)};
+        }
         const f32 caption = metrics.measure(type_role::CAPTION, "Ag").y;
-        const f32 top = parts.thumbnail.max.y + tokens.px(metric::GAP_ICON_TEXT);
+        const f32 top = bottom + tokens.px(metric::GAP_ICON_TEXT);
         parts.caption = rect{
           math::vec2(tile.min.x + padding, top),
           math::vec2(std::max(tile.min.x + padding, tile.max.x - padding), top + caption),
         };
+        if (notes) {
+            parts.note = rect::at(math::vec2(parts.caption.min.x, parts.caption.max.y), parts.caption.size());
+        }
         return parts;
     }
 
@@ -124,10 +166,12 @@ namespace conjure::editor::kit {
       usize columns,
       const math::vec2 &origin,
       const text_metrics &metrics,
-      const token_set &tokens
+      const token_set &tokens,
+      bool bands,
+      bool notes
     ) {
         const usize across = std::max<usize>(1, columns);
-        const math::vec2 size = grid_tile_size(metrics, tokens);
+        const math::vec2 size = grid_tile_size(metrics, tokens, bands, notes);
         const f32 gap = tokens.px(metric::GAP_ROW);
         const f32 column = static_cast<f32>(index % across);
         const f32 row = static_cast<f32>(index / across);
@@ -149,7 +193,7 @@ namespace conjure::editor::kit {
         kit_context &kit = require_kit();
         const token_set &tokens = kit.tokens();
         mDisabled = is_disabled();
-        const math::vec2 tileSize = grid_tile_size(kit.metrics(), tokens);
+        const math::vec2 tileSize = grid_tile_size(kit.metrics(), tokens, props.bands, props.notes);
         // The columns from the width the view gets less its scrollbar's: the overlay scrollbar (the tree's, the v12
         // images: ImGui's own took the pointer only in its middle 2 px at a panel's edge) lies over that room, never
         // over a tile, and the columns stay put whether the tiles scroll or not. Known before the clipper needs the
@@ -159,7 +203,12 @@ namespace conjure::editor::kit {
         mColumns = grid_columns(width - ImGui::GetStyle().ScrollbarSize, kit.metrics(), tokens);
         mRows = rows_of(props.tiles, mColumns);
         const f32 pitch = tileSize.y + tokens.px(metric::GAP_ROW);
-        (void) detail::open_view(*mFrame, key, props.size, colour_token::CLEAR, pitch, mRows);
+        const bool shows = detail::open_view(*mFrame, key, props.size, colour_token::CLEAR, pitch, mRows);
+        if (shows && props.toTop) {
+            ImGui::SetScrollY(0.0f);
+            // The keyboard starts over too: its tile was one of the others.
+            detail::write_state(*mFrame, CURSOR_STATE, -1);
+        }
         const bool ours = detail::read_state(*mFrame, DRAG_STATE, 0) != 0;
         if (mFrame->visible && props.dragSource && !mDisabled && ours && tile_dragged()) {
             // A tile of this view is being carried: drawn at rest wherever it is drawn now (by its key or index), and
@@ -235,8 +284,21 @@ namespace conjure::editor::kit {
         const usize row = index / mColumns;
         const f32 pitch = mFrame->rowHeight;
         const math::vec2 origin(mLeft, mRunTop + static_cast<f32>(row - mRunRow) * pitch);
-        const rect bounds = grid_tile_rect(index % mColumns, mColumns, origin, kit.metrics(), tokens);
-        const grid_tile_parts parts = arrange_grid_tile(bounds, kit.metrics(), tokens);
+        const rect bounds = grid_tile_rect(
+          index % mColumns,
+          mColumns,
+          origin,
+          kit.metrics(),
+          tokens,
+          mProps.bands,
+          mProps.notes
+        );
+        grid_tile_parts parts = arrange_grid_tile(bounds, kit.metrics(), tokens, mProps.bands, mProps.notes);
+        const bool banded = mProps.bands && tile.band != colour_token::CLEAR;
+        if (mProps.bands && !banded) {
+            // A tile without a band (a folder): its square reaches down over the strip.
+            parts.thumbnail.max.y = parts.band.max.y;
+        }
         const u64 identity = mProps.keyed ? tile.key : static_cast<u64>(index);
         const id_scope scope(identity);
         const u32 tileId = widget_id(TILE_KEY);
@@ -300,16 +362,24 @@ namespace conjure::editor::kit {
         }
         // The thumbnail's square keeps its well and edge on any fill; the type icon lies in it where no thumbnail does.
         const bool disabled = item.disabled();
+        if (banded) {
+            // From where the square's bottom corners begin to turn: the square, painted over it, leaves the strip and
+            // the two corners, so the band follows them.
+            const rect strip{math::vec2(parts.band.min.x, parts.band.min.y - std::ceil(radius)), parts.band.max};
+            paint.fill(strip, disabled ? colour_token::DISABLED_LINE : tile.band, radius, corner_flags::BOTTOM);
+        }
         paint.fill(parts.thumbnail, colour_token::SUNKEN, radius);
         if (tile.thumbnail != 0) {
-            paint.image(tile.thumbnail, parts.thumbnail.inset(1.0f), tile.uvMin, tile.uvMax);
+            const rect picture = parts.thumbnail.inset(1.0f);
+            paint.image(tile.thumbnail, picture, tile.uvMin, tile.uvMax, std::max(0.0f, radius - 1.0f));
         } else if (!tile.icon.empty()) {
-            const f32 size = grid_view_px(GRID_ICON, tokens);
+            const f32 size = grid_view_px(mProps.bands ? GRID_ASSET_ICON : GRID_ICON, tokens);
             const math::vec2 corner(
               centre_in(parts.thumbnail.min.x, parts.thumbnail.width(), size),
               centre_in(parts.thumbnail.min.y, parts.thumbnail.height(), size)
             );
-            colour_token iconInk = tile.dimmed ? colour_token::DIMMED_TEXT : colour_token::MUTED;
+            const colour_token rest = mProps.bands ? colour_token::STRONG : colour_token::MUTED;
+            colour_token iconInk = tile.dimmed ? colour_token::DIMMED_TEXT : rest;
             if (disabled) {
                 iconInk = colour_token::DISABLED_TEXT;
             }
@@ -329,7 +399,19 @@ namespace conjure::editor::kit {
             }
         }
         paint.stroke(parts.thumbnail, disabled ? colour_token::DISABLED_LINE : colour_token::LINE, radius);
+        if (!tile.mark.empty()) {
+            const f32 size = grid_view_px(GRID_MARK, tokens);
+            const f32 inset = tokens.px(metric::GAP_ICON_TEXT);
+            const math::vec2 corner(parts.thumbnail.max.x - inset - size, parts.thumbnail.min.y + inset);
+            paint.icon(tile.mark, corner, size, disabled ? colour_token::DISABLED_TEXT : tile.markColour);
+        }
         paint.text_in(type_role::CAPTION, parts.caption, caption, tile.caption, text_align::CENTRE);
+        if (mProps.notes && !tile.note.empty()) {
+            std::string shortened = {};
+            const std::string_view note = fitted_note(tile.note, parts.note.width(), kit.metrics(), shortened);
+            const colour_token ink = look.ink(tile.dimmed ? colour_token::DIMMED_TEXT : colour_token::MUTED);
+            paint.text_in(type_role::CAPTION, parts.note, ink, note, text_align::CENTRE);
+        }
         detail::focus_ring(paint, shown, parts.fill, radius);
     }
 
@@ -408,8 +490,9 @@ namespace conjure::editor::kit {
         const bool pageUpShift = grid_key(ImGuiMod_Shift | ImGuiKey_PageUp);
         const bool pageDown = grid_key(ImGuiKey_PageDown);
         const bool pageDownShift = grid_key(ImGuiMod_Shift | ImGuiKey_PageDown);
-        const bool enterMain = grid_key(ImGuiKey_Enter);
-        const bool enterKeypad = grid_key(ImGuiKey_KeypadEnter);
+        // Enter opens a tile once however long it is held, as a table's row: opening may add to the scene.
+        const bool enterMain = grid_key(ImGuiKey_Enter, false);
+        const bool enterKeypad = grid_key(ImGuiKey_KeypadEnter, false);
         const bool enter = enterMain || enterKeypad;
         const usize tiles = mProps.tiles;
         if (tiles == 0) {
@@ -483,6 +566,11 @@ namespace conjure::editor::kit {
             item.bounds().contains(math::vec2(rightDown.x, rightDown.y))) {
             mEvents.context = index;
             mEvents.contextAt = math::vec2(io.MousePos.x, io.MousePos.y);
+            // The keyboard goes to the tile too, as a left click takes it there: what the caller selects for the
+            // menu and what Enter opens after it are one tile.
+            mCursor = index;
+            ImGui::FocusWindow(mFrame->window);
+            ImGui::SetFocusID(item.id(), mFrame->window);
         }
     }
 

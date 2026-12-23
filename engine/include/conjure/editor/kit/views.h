@@ -524,6 +524,14 @@ namespace conjure::editor::kit {
     inline constexpr f32 GRID_ICON = 32.0f;
 
     /// <summary>
+    /// A banded grid's tiles (grid_view_props::bands), in pixels at 100 %: the band's height under the thumbnail
+    /// square, the size of its filled asset icons and of the mark in the square's top right corner.
+    /// </summary>
+    inline constexpr f32 GRID_BAND = 4.0f;
+    inline constexpr f32 GRID_ASSET_ICON = 58.0f;
+    inline constexpr f32 GRID_MARK = 16.0f;
+
+    /// <summary>
     /// The ImGui payload type a tile dragged from a grid view, or a row dragged from a table view, carries: its payload
     /// text (grid_tile::payload, table_row_props::payload: an asset's path or guid).
     /// </summary>
@@ -535,9 +543,17 @@ namespace conjure::editor::kit {
     /// and its caption under it (CAPTION_WIDTH wide, CAPTION, one line with an ellipsis), on the tile's fill. A tile is
     /// a ghost as a tree row is: clear at rest, GHOST_HOVERED and GHOST_HELD; selected, ACCENT_SOFT and its steps with
     /// the caption in ACCENT_TEXT. A dimmed tile draws its caption and icon in DIMMED_TEXT.
+    ///
+    /// In a banded grid (grid_view_props::bands) the square stands on a GRID_BAND strip in the tile's band colour that
+    /// follows its rounded corners (a tile without one: its square reaches down over the strip), and its icon is an
+    /// asset icon, filled and large (GRID_ASSET_ICON, strong). A mark lies in the square's top right corner.
+    ///
+    /// In a grid with notes (grid_view_props::notes) a second line under the caption, in CAPTION muted, says where the
+    /// tile's asset lies: a path too long for it loses its first folders to an ellipsis, not its last.
     /// </summary>
     struct grid_tile {
         std::string_view caption = {};
+        std::string_view note = {};             // the line under the caption in a grid with notes (its folder)
         std::string_view icon = {};             // the asset type icon, shown without a thumbnail; empty: none
         std::string_view hint = {};             // a tooltip while the pointer rests on the tile (the asset's path)
         std::string_view payload = {};          // what a drag of the tile carries (GRID_DRAG_PAYLOAD); empty: it is
@@ -546,26 +562,39 @@ namespace conjure::editor::kit {
         math::vec2 uvMin = math::vec2(0.0f, 0.0f);
         math::vec2 uvMax = math::vec2(1.0f, 1.0f);
         u64 key = 0;                            // a keyed grid's identity of the tile (grid_view_props::keyed)
+        colour_token band = colour_token::CLEAR;    // a banded grid's band under the square (BAND_SCENE); CLEAR: none
+        std::string_view mark = {};             // an icon in the square's top right corner ("asset.problem"); empty:
+                                                // none
+        colour_token markColour = colour_token::WARNING;
         bool selected = false;
         bool dimmed = false;
     };
 
     /// <summary>
-    /// Where a grid tile's parts land in its rectangle: its fill (the whole tile), the thumbnail square, the caption.
+    /// Where a grid tile's parts land in its rectangle: its fill (the whole tile), the thumbnail square, the band's
+    /// strip under it (empty in a grid without bands), the caption and the note under that (empty without notes).
     /// </summary>
     struct grid_tile_parts {
         rect fill = {};
         rect thumbnail = {};
+        rect band = {};
         rect caption = {};
+        rect note = {};
 
         [[nodiscard]] bool operator==(const grid_tile_parts &) const = default;
     };
 
     /// <summary>
     /// A grid tile's size: CAPTION_WIDTH and GRID_TILE_PADDING on each side across; GRID_TILE_PADDING, THUMBNAIL,
-    /// GAP_ICON_TEXT, the caption's line and GRID_TILE_PADDING down (84 x 100 at 100 %). Pure.
+    /// GAP_ICON_TEXT, the caption's line and GRID_TILE_PADDING down (84 x 100 at 100 %), GRID_BAND more in a banded
+    /// grid and another line in one with notes. Pure.
     /// </summary>
-    [[nodiscard]] CONJURE_API math::vec2 grid_tile_size(const text_metrics &metrics, const token_set &tokens);
+    [[nodiscard]] CONJURE_API math::vec2 grid_tile_size(
+      const text_metrics &metrics,
+      const token_set &tokens,
+      bool bands = false,
+      bool notes = false
+    );
 
     /// <summary>
     /// Places a tile's parts in its rectangle: the thumbnail centred across at the padding's depth, the caption under
@@ -574,7 +603,9 @@ namespace conjure::editor::kit {
     [[nodiscard]] CONJURE_API grid_tile_parts arrange_grid_tile(
       const rect &tile,
       const text_metrics &metrics,
-      const token_set &tokens
+      const token_set &tokens,
+      bool bands = false,
+      bool notes = false
     );
 
     /// <summary>
@@ -592,7 +623,9 @@ namespace conjure::editor::kit {
       usize columns,
       const math::vec2 &origin,
       const text_metrics &metrics,
-      const token_set &tokens
+      const token_set &tokens,
+      bool bands = false,
+      bool notes = false
     );
 
     /// <summary>
@@ -617,19 +650,25 @@ namespace conjure::editor::kit {
         bool dragSource = false;                // a tile with a payload is dragged out of the view (onto a drop target)
         bool keyed = false;                     // each tile's grid_tile::key is its identity: its ImGui id and the
                                                 // keyboard's tile follow it when tiles before it come or go
+        bool bands = false;                     // tiles of assets: a band under each square, filled icons (grid_tile)
+        bool notes = false;                     // a second line under each caption (grid_tile::note)
+        bool toTop = false;                     // the tiles go back to their top: they are other tiles than the last
+                                                // frame's (another folder's)
     };
 
     /// <summary>
-    /// A virtualised grid of tiles (3.16.5, the Assets panel's view when thumbnails exist): rows of as many tiles as
+    /// A virtualised grid of tiles (3.16.5, the Assets panel's Tiles): rows of as many tiles as
     /// fit (grid_columns), GAP_ROW apart, through ImGui's list clipper over the rows, so the cost of a frame does not
     /// grow with the tiles outside the view. The caller draws the tiles the view asks for, by index, in the loop of
     /// tree_view.
     ///
     /// - The pointer: a click selects (Ctrl toggles, Shift asks for a range, with multiSelect), a double click
-    ///   activates, the right button opens the caller's menu (events().context), a click below the tiles clears.
-    /// - The keyboard, while the view has it: Left and Right move to the tile before or after, Up and Down a row,
-    ///   Home and End to the first and last tile, Page Up and Page Down a page of rows (each selecting the tile, or
-    ///   extending the range with Shift); Enter activates. The view claims these keys from ImGui's navigation.
+    ///   activates, the right button opens the caller's menu (events().context) and takes the keyboard to its tile,
+    ///   a click below the tiles clears.
+    /// - The keyboard, while the view has it: Left and Right move to the tile before or after, Up and Down a row, Home
+    ///   and End to the first and last tile, Page Up and Page Down a page of rows (each selecting the tile, or
+    ///   extending the range with Shift); Enter activates, once however long it is held. The view claims these keys
+    ///   from ImGui's navigation.
     /// - Drag (dragSource): a tile with a payload dragged out carries it as GRID_DRAG_PAYLOAD, a kit tooltip showing
     ///   its caption at the pointer; the dragged tile keeps its look at rest while it is carried. dragged_tile() reads
     ///   it at a drop target.
@@ -1105,6 +1144,12 @@ namespace conjure::editor::kit {
             table_view &operator=(table_view &&) = delete;
 
         public:
+            /// <summary>
+            /// Scrolls the rows so row 'row' shows (centred when it was outside). Before the first step(); nothing for
+            /// a row past the end.
+            /// </summary>
+            void reveal(usize row);
+
             /// <summary>
             /// The next run of rows to draw (tree_view::step).
             /// </summary>

@@ -164,9 +164,10 @@ class CONJURE_API painter final
     <a href="../../../../engine/core/types.html#symbol-u64">u64</a> texture,
     <span class="k">const</span> <a href="../layout/kit-rect.html">rect</a> &amp;area,
     <span class="k">const</span> <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;uvMin = <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a>(<span class="mi">0.0</span>f, <span class="mi">0.0</span>f),
-    <span class="k">const</span> <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;uvMax = <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a>(<span class="mi">1.0</span>f, <span class="mi">1.0</span>f)) <span class="k">const</span>;</code></pre></div>
+    <span class="k">const</span> <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;uvMax = <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a>(<span class="mi">1.0</span>f, <span class="mi">1.0</span>f),
+    <a href="../../../../engine/core/types.html#symbol-f32">f32</a> radius = <span class="mi">0.0</span>f) <span class="k">const</span>;</code></pre></div>
 
-<p>A texture of the ImGui renderer (an ImTextureID, such as a scene picture&#x27;s render target) stretched over the rectangle (snapped), from <code>uvMin</code> to <code>uvMax</code> of the texture, untinted. Pictures are data: no token colours them. Nothing for texture 0 or an empty rectangle.</p>
+<p>A texture of the ImGui renderer (an ImTextureID, such as a scene picture&#x27;s render target) stretched over the rectangle (snapped), from <code>uvMin</code> to <code>uvMax</code> of the texture, untinted, its corners rounded by <code>radius</code> pixels. Pictures are data: no token colours them. Nothing for texture 0 or an empty rectangle.</p>
 
 #### `kit` {#function-kit}
 

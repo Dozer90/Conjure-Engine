@@ -456,8 +456,9 @@ namespace conjure::editor::kit {
             {"rename", "The rename field's edit (started, changed, committed, cancelled)."},
         }};
 
-        constexpr std::array<prop_desc, 10> GRID_TILE_PROPS = {{
+        constexpr std::array<prop_desc, 14> GRID_TILE_PROPS = {{
             {"caption", STRING, "", {}, BOUND, "The caption under the thumbnail, cut to one line."},
+            {"note", STRING, "", {}, BOUND, "The line under the caption in a grid with notes."},
             {"icon", ICON, "", {}, BOUND, "The type icon shown without a thumbnail."},
             {"hint", STRING, "", {}, BOUND, "A tooltip while the pointer rests on the tile."},
             {"payload", STRING, "", {}, BOUND, "What a drag of the tile carries; empty: it is not dragged."},
@@ -465,6 +466,9 @@ namespace conjure::editor::kit {
             {"uvMin", VECTOR, "(0, 0)", {}, FIXED, "The thumbnail's top left texture coordinate."},
             {"uvMax", VECTOR, "(1, 1)", {}, FIXED, "The thumbnail's bottom right texture coordinate."},
             {"key", INTEGER, "0", {}, BOUND, "A keyed grid's identity of the tile."},
+            {"band", COLOUR_TOKEN, "clear", {}, BOUND, "A banded grid's band under the square; clear: none."},
+            {"mark", ICON, "", {}, BOUND, "An icon in the square's top right corner."},
+            {"markColour", COLOUR_TOKEN, "warning", {}, FIXED, "The mark's colour."},
             {"selected", BOOL, "false", {}, TWO_WAY, "The selected look."},
             {"dimmed", BOOL, "false", {}, BOUND, "Drawn dimmed."},
         }};
@@ -473,12 +477,15 @@ namespace conjure::editor::kit {
             {"grid_tile", GRID_TILE_PROPS, "One tile: a thumbnail or an icon over a caption."},
         }};
 
-        constexpr std::array<prop_desc, 5> GRID_VIEW_PROPS = {{
+        constexpr std::array<prop_desc, 8> GRID_VIEW_PROPS = {{
             {"tiles", INTEGER, "0", {}, BOUND, "How many tiles it lists; only the visible rows are drawn."},
             {"size", VECTOR, "(0, 0)", {}, FIXED, "Its size; 0 takes what is left of the region."},
             {"multiSelect", BOOL, "false", {}, FIXED, "Ctrl and Shift toggle and extend the selection."},
             {"dragSource", BOOL, "false", {}, FIXED, "A tile with a payload is dragged out of the view."},
             {"keyed", BOOL, "false", {}, FIXED, "Each tile's key is its identity."},
+            {"bands", BOOL, "false", {}, FIXED, "Tiles of assets: a colour band under each, filled icons."},
+            {"notes", BOOL, "false", {}, FIXED, "A second line under each caption."},
+            {"toTop", BOOL, "false", {}, FIXED, "The tiles go back to their top: they are other tiles."},
         }};
 
         constexpr std::array<event_desc, 4> GRID_VIEW_EVENTS = {{

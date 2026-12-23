@@ -86,6 +86,13 @@ class CONJURE_API table_view final
 
 <p>One past the last row of the current run.</p>
 
+#### `reveal` {#function-reveal}
+
+<div class="function-declaration" id="function-reveal-1"><pre><code><span class="k">void</span> reveal(
+    <a href="../../../../engine/core/types.html#symbol-usize">usize</a> row);</code></pre></div>
+
+<p>Scrolls the rows so row <code>row</code> shows (centred when it was outside). Before the first <code><a href="#function-step-1">step</a>()</code>; nothing for a row past the end.</p>
+
 #### `sort` {#function-sort}
 
 <div class="function-declaration" id="function-sort-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="kit-table-sort.html">table_sort</a> &amp;sort() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>

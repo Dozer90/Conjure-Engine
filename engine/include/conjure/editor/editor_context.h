@@ -464,8 +464,8 @@ namespace conjure::editor {
             void set_user_settings(editor_user_settings settings);
 
             /// <summary>
-            /// Whether the UI keeps dragged column widths in the user settings (#352, user_width_store); false until
-            /// editor_application sets it (editor_application::keeps_column_widths).
+            /// Whether the UI keeps dragged column widths (#352, user_width_store) and the Assets panel's view in the
+            /// user settings; false until editor_application sets it (editor_application::keeps_column_widths).
             /// </summary>
             [[nodiscard]] bool keeps_column_widths() const noexcept {
                 return mKeepsColumnWidths;

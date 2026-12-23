@@ -27,7 +27,9 @@ namespace conjure::editor::kit {
             "selectedHovered", "focusRing", "selectedHeld", "accentHovered", "accentHeld", "playHovered", "playHeld",
             "persistHovered", "persistHeld", "disabledText", "disabledLine", "accentFillText", "accentFill",
             "ghostHeld", "alertHovered", "alertHeld", "popup", "popupLine", "shade", "dimmedText", "dropLine",
-            "sunkenHeld", "axisX", "axisY", "axisZ", "axisText", "axisWidgetText", "online", "clear",
+            "sunkenHeld", "bandScene", "bandPrefab", "bandModel", "bandTexture", "bandMaterial", "bandEnvironment",
+            "bandSound", "bandFont", "bandUi", "bandFile", "axisX", "axisY", "axisZ", "axisText", "axisWidgetText",
+            "online", "clear",
         };
 
         // The theme role each role token copies (nullptr: the token is derived, fixed, or comes from the chrome).
@@ -1064,35 +1066,35 @@ namespace conjure::editor::kit {
         }
 
         /// <summary>
-        /// DROP_LINE (tokens.h, MIN_DROP_LINE_CONTRAST): accent where it keeps the contrast on panel, 'ghostHovered'
-        /// and 'ghostHeld' (the fills of a row that is not selected); else accent moved towards the pole further from
-        /// panel in steps of 1 / ACCENT_FILL_STEPS until it does, or the step whose weakest contrast is highest.
+        /// 'colour' where it keeps 'minimum' contrast on every one of 'fills'; else moved towards the pole further from
+        /// the first fill in steps of 1 / ACCENT_FILL_STEPS until it does, or the step whose weakest contrast is
+        /// highest.
         /// </summary>
-        [[nodiscard]] theme_colour derive_drop_line(
-          const theme_colours &roles,
-          const theme_colour &ghostHovered,
-          const theme_colour &ghostHeld
+        [[nodiscard]] theme_colour lift_to_contrast(
+          const theme_colour &colour,
+          std::span<const theme_colour> fills,
+          f64 minimum
         ) noexcept {
-            const std::array<theme_colour, 3> fills = {roles.panel, ghostHovered, ghostHeld};
-            const auto weakest = [&fills](const theme_colour &line) noexcept {
+            const auto weakest = [fills](const theme_colour &line) noexcept {
                 f64 lowest = std::numeric_limits<f64>::infinity();
                 for (const theme_colour &fill : fills) {
                     lowest = std::min(lowest, theme_contrast_ratio(line, fill));
                 }
                 return lowest;
             };
-            theme_colour best = roles.accent;
-            f64 bestContrast = weakest(roles.accent);
-            if (bestContrast >= MIN_DROP_LINE_CONTRAST) {
-                return roles.accent;
+            theme_colour best = colour;
+            f64 bestContrast = weakest(colour);
+            if (bestContrast >= minimum || fills.empty()) {
+                return colour;
             }
+            const theme_colour &surface = fills.front();
             const theme_colour pole =
-              theme_contrast_ratio(roles.panel, WHITE) >= theme_contrast_ratio(roles.panel, BLACK) ? WHITE : BLACK;
+              theme_contrast_ratio(surface, WHITE) >= theme_contrast_ratio(surface, BLACK) ? WHITE : BLACK;
             for (u32 step = 1; step <= ACCENT_FILL_STEPS; ++step) {
                 const f32 amount = static_cast<f32>(step) / static_cast<f32>(ACCENT_FILL_STEPS);
-                const theme_colour moved = mix_theme_colours(roles.accent, pole, amount);
+                const theme_colour moved = mix_theme_colours(colour, pole, amount);
                 const f64 contrast = weakest(moved);
-                if (contrast >= MIN_DROP_LINE_CONTRAST) {
+                if (contrast >= minimum) {
                     return moved;
                 }
                 if (contrast > bestContrast) {
@@ -1101,6 +1103,19 @@ namespace conjure::editor::kit {
                 }
             }
             return best;
+        }
+
+        /// <summary>
+        /// DROP_LINE (tokens.h, MIN_DROP_LINE_CONTRAST): accent as it shows on panel, 'ghostHovered' and 'ghostHeld'
+        /// (the fills of a row that is not selected).
+        /// </summary>
+        [[nodiscard]] theme_colour derive_drop_line(
+          const theme_colours &roles,
+          const theme_colour &ghostHovered,
+          const theme_colour &ghostHeld
+        ) noexcept {
+            const std::array<theme_colour, 3> fills = {roles.panel, ghostHovered, ghostHeld};
+            return lift_to_contrast(roles.accent, fills, MIN_DROP_LINE_CONTRAST);
         }
     }
 
@@ -1364,6 +1379,11 @@ namespace conjure::editor::kit {
         tokens.colours[index_of(colour_token::DIMMED_TEXT)] = derive_dimmed_text(roles);
         tokens.colours[index_of(colour_token::DROP_LINE)] =
           derive_drop_line(roles, ghostHovered, tokens.colours[index_of(colour_token::GHOST_HELD)]);
+        const std::array<theme_colour, 2> bandFills = {roles.sunken, roles.panel};
+        for (usize band = 0; band < BAND_COLOURS.size(); ++band) {
+            tokens.colours[index_of(colour_token::BAND_SCENE) + band] =
+              lift_to_contrast(BAND_COLOURS[band], bandFills, MIN_ICON_CONTRAST);
+        }
         tokens.colours[index_of(colour_token::AXIS_X)] = AXIS_X_COLOUR;
         tokens.colours[index_of(colour_token::AXIS_Y)] = AXIS_Y_COLOUR;
         tokens.colours[index_of(colour_token::AXIS_Z)] = AXIS_Z_COLOUR;

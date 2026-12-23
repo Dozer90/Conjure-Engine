@@ -5080,6 +5080,139 @@ TEST_SUITE("editor/kit/views") {
         frame.kit().set_metrics(nullptr);
     }
 
+    TEST_CASE("grid layout - a banded grid's tiles are taller by the band, which lies between square and caption") {
+        const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
+        const fixed_text_metrics metrics;
+        CHECK(grid_tile_size(metrics, tokens, true) == math::vec2(84.0f, 104.0f));
+        const rect tile = rect::at(math::vec2(10.0f, 20.0f), math::vec2(84.0f, 104.0f));
+        const grid_tile_parts parts = arrange_grid_tile(tile, metrics, tokens, true);
+        CHECK(parts.thumbnail == rect::at(math::vec2(16.0f, 24.0f), math::vec2(72.0f, 72.0f)));
+        CHECK(parts.band == rect::at(math::vec2(16.0f, 96.0f), math::vec2(72.0f, 4.0f)));
+        CHECK(parts.caption == rect::at(math::vec2(14.0f, 104.0f), math::vec2(76.0f, 16.0f)));
+        CHECK(grid_tile_rect(3, 3, math::vec2(0.0f), metrics, tokens, true).min.y == 6.0f + 110.0f);
+        // Without bands there is no strip.
+        CHECK(arrange_grid_tile(tile, metrics, tokens).band == rect{});
+    }
+
+    TEST_CASE("grid_view - a banded tile shows its band under the square, a large strong icon and its corner mark") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        const std::function<void()> body = [&] {
+            grid_view grid("grid", {.tiles = 3, .size = math::vec2(300.0f, 200.0f), .bands = true});
+            while (grid.step()) {
+                for (usize index = grid.first(); index < grid.last(); ++index) {
+                    // A scene, a folder (no band), and a texture whose file is gone.
+                    constexpr std::array<std::string_view, 3> ICONS = {"tile.scene", "tile.folder", "tile.texture"};
+                    constexpr std::array<colour_token, 3> BANDS = {
+                        colour_token::BAND_SCENE, colour_token::CLEAR, colour_token::BAND_TEXTURE,
+                    };
+                    grid.tile(index, {
+                      .caption = "tile",
+                      .icon = ICONS[index],
+                      .band = BANDS[index],
+                      .mark = index == 2 ? "asset.problem" : "",
+                      .dimmed = index == 2,
+                    });
+                }
+            }
+        };
+        frames(frame, body, 2);
+        const std::vector<record_item> tiles = tiles_of(frame);
+        REQUIRE(tiles.size() == 3);
+        const ImDrawList &list = *view_window(frame, "grid")->DrawList;
+        const token_set &tokens = frame.kit().tokens();
+        const auto parts_of = [&](usize index) {
+            return arrange_grid_tile(tiles[index].bounds, metrics, tokens, true);
+        };
+        const auto drawn_in = [&](colour_token colour, const rect &area) {
+            return vertices_in(list, colour_of(frame, colour), area);
+        };
+        // The band reaches the strip's bottom edge, in its type's colour, on its own tile alone.
+        const rect scene = parts_of(0).band;
+        CHECK(drawn_in(colour_token::BAND_SCENE, scene) > 0);
+        const rect drawn = kit_test::vertex_bounds(list, colour_of(frame, colour_token::BAND_SCENE));
+        // An anti-aliased edge's solid vertices lie half a pixel inside it.
+        CHECK(drawn.max.y == doctest::Approx(scene.max.y - 0.5f));
+        CHECK(drawn.min.x == doctest::Approx(scene.min.x + 0.5f));
+        CHECK(drawn.max.x == doctest::Approx(scene.max.x - 0.5f));
+        CHECK(drawn_in(colour_token::BAND_TEXTURE, parts_of(2).band) > 0);
+        // A tile without a band: its square reaches down over the strip.
+        CHECK(drawn_in(colour_token::SUNKEN, parts_of(1).band) > 0);
+        CHECK(drawn_in(colour_token::SUNKEN, parts_of(0).band) == 0);
+        // The icon is large and strong; a dimmed tile's is dimmed, and its mark stays in the warning colour.
+        CHECK(drawn_in(colour_token::STRONG, parts_of(0).thumbnail) > 0);
+        CHECK(drawn_in(colour_token::STRONG, parts_of(2).thumbnail) == 0);
+        CHECK(drawn_in(colour_token::DIMMED_TEXT, parts_of(2).thumbnail) > 0);
+        const rect square = parts_of(2).thumbnail;
+        const math::vec2 middle = square.centre();
+        const rect corner = rect{math::vec2(middle.x, square.min.y), math::vec2(square.max.x, middle.y)};
+        const usize marks = kit_test::count_vertices(list, colour_of(frame, colour_token::WARNING));
+        CHECK(marks > 0);
+        CHECK(drawn_in(colour_token::WARNING, corner) == marks);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("grid_view - a grid with notes has a second line, whose path loses its first folders where it is long") {
+        const token_set plain = make_token_set(kit_test::builtin("Midnight"));
+        const fixed_text_metrics metrics;
+        CHECK(grid_tile_size(metrics, plain, true, true) == math::vec2(84.0f, 120.0f));
+        const rect tile = rect::at(math::vec2(10.0f, 20.0f), math::vec2(84.0f, 120.0f));
+        const grid_tile_parts parts = arrange_grid_tile(tile, metrics, plain, true, true);
+        CHECK(parts.note == rect::at(math::vec2(14.0f, 120.0f), math::vec2(76.0f, 16.0f)));
+        CHECK(arrange_grid_tile(tile, metrics, plain, true).note == rect{});
+        CHECK(grid_tile_rect(3, 3, math::vec2(0.0f), metrics, plain, true, true).min.y == 6.0f + 126.0f);
+
+        kit_test::kit_test_frame frame;
+        frame.kit().set_metrics(&metrics);
+        const std::function<void()> body = [&] {
+            constexpr std::array<std::string_view, 4> NOTES = {
+                "", "ui", "levels/forest/ui", "levels/a_folder_with_a_long_name",
+            };
+            grid_view grid("grid", {.tiles = 4, .size = math::vec2(400.0f, 200.0f), .bands = true, .notes = true});
+            while (grid.step()) {
+                for (usize index = grid.first(); index < grid.last(); ++index) {
+                    grid.tile(index, {.caption = "cell", .note = NOTES[index], .icon = "tile.texture"});
+                }
+            }
+        };
+        frames(frame, body, 2);
+        const std::vector<record_item> tiles = tiles_of(frame);
+        REQUIRE(tiles.size() == 4);
+        const auto text = [&](usize index) {
+            return std::string(frame.kit().record().text_of(tiles[index]));
+        };
+        CHECK(text(0) == "cell");
+        CHECK(text(1) == "cell ui");
+        CHECK(text(2) == "cell \xE2\x80\xA6/forest/ui");
+        CHECK(text(3) == "cell a_folder_with_a_long_name");
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("grid_view - toTop brings other tiles to their top and the keyboard starts over") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        grid_fixture grid;
+        grid.props.tiles = 1000;
+        grid.props.size = math::vec2(560.0f, 400.0f);
+        const std::function<void()> body = [&] {
+            grid.draw();
+        };
+        frames(frame, body, 2);
+        grid.reveal = 900;
+        frames(frame, body, 3);
+        REQUIRE(view_window(frame, "grid")->Scroll.y > 0.0f);
+        REQUIRE(grid.cursor == 900);
+        grid.props.toTop = true;
+        frames(frame, body, 1);
+        grid.props.toTop = false;
+        frames(frame, body, 1);
+        CHECK(view_window(frame, "grid")->Scroll.y == 0.0f);
+        CHECK(grid.cursor == NO_VIEW_ROW);
+        frame.kit().set_metrics(nullptr);
+    }
+
     TEST_CASE("grid_view - a click selects (Ctrl toggles, Shift a range), a double click activates, below clears") {
         kit_test::kit_test_frame frame;
         const fixed_text_metrics metrics;
@@ -5210,6 +5343,54 @@ TEST_SUITE("editor/kit/views") {
         kit_test::key(ImGuiKey_KeypadEnter, false);
         frames(frame, body, 2);
         CHECK(grid.activates == std::vector<usize>{4, 4});
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("grid_view - Enter held activates once, and after a right click it is the clicked tile's") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        enable_keyboard();
+        grid_fixture grid;
+        grid.props.tiles = 20;
+        grid.props.size = math::vec2(560.0f, 400.0f);
+        const std::function<void()> body = [&] {
+            grid.draw();
+        };
+        frames(frame, body, 2);
+        click(frame, tiles_of(frame)[4].bounds.centre(), body);
+        REQUIRE(grid.keyboard);
+        grid.activates.clear();
+        // Two seconds and more of frames: an arrow held as long moves on, Enter opens once.
+        const ImGuiIO &io = ImGui::GetIO();
+        const int held = static_cast<int>(2.0f / io.DeltaTime);
+        for (const ImGuiKey key : {ImGuiKey_Enter, ImGuiKey_KeypadEnter}) {
+            kit_test::key(key, true);
+            frames(frame, body, held);
+            kit_test::key(key, false);
+            frames(frame, body, 2);
+        }
+        CHECK(grid.activates == std::vector<usize>{4, 4});
+        kit_test::key(ImGuiKey_RightArrow, true);
+        frames(frame, body, held);
+        kit_test::key(ImGuiKey_RightArrow, false);
+        frames(frame, body, 2);
+        CHECK(grid.cursor > 6);
+
+        click(frame, tiles_of(frame)[4].bounds.centre(), body);
+        grid.activates.clear();
+        grid.contexts.clear();
+        const math::vec2 other = tiles_of(frame)[9].bounds.centre();
+        ImGui::GetIO().AddMousePosEvent(other.x, other.y);
+        frames(frame, body);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        frames(frame, body);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        frames(frame, body, 2);
+        REQUIRE(grid.contexts == std::vector<usize>{9});
+        CHECK(grid.cursor == 9);
+        press(frame, ImGuiKey_Enter, body);
+        CHECK(grid.activates == std::vector<usize>{9});
         frame.kit().set_metrics(nullptr);
     }
 

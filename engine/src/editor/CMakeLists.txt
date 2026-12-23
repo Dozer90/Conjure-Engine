@@ -465,6 +465,7 @@ set(CONJURE_EDITOR_ICON_FILES
     ${CONJURE_EDITOR_ICON_DIR}/asset.file.svg
     ${CONJURE_EDITOR_ICON_DIR}/asset.folder.empty.svg
     ${CONJURE_EDITOR_ICON_DIR}/asset.folder.svg
+    ${CONJURE_EDITOR_ICON_DIR}/asset.problem.svg
     ${CONJURE_EDITOR_ICON_DIR}/check.tick.svg
     ${CONJURE_EDITOR_ICON_DIR}/chevron.down.svg
     ${CONJURE_EDITOR_ICON_DIR}/component.script.svg
@@ -488,6 +489,19 @@ set(CONJURE_EDITOR_ICON_FILES
     ${CONJURE_EDITOR_ICON_DIR}/snap.magnet.svg
     ${CONJURE_EDITOR_ICON_DIR}/space.global.svg
     ${CONJURE_EDITOR_ICON_DIR}/space.local.svg
+    ${CONJURE_EDITOR_ICON_DIR}/tile.environment.svg
+    ${CONJURE_EDITOR_ICON_DIR}/tile.file.svg
+    ${CONJURE_EDITOR_ICON_DIR}/tile.folder.empty.svg
+    ${CONJURE_EDITOR_ICON_DIR}/tile.folder.svg
+    ${CONJURE_EDITOR_ICON_DIR}/tile.font.svg
+    ${CONJURE_EDITOR_ICON_DIR}/tile.material.svg
+    ${CONJURE_EDITOR_ICON_DIR}/tile.model.svg
+    ${CONJURE_EDITOR_ICON_DIR}/tile.music.svg
+    ${CONJURE_EDITOR_ICON_DIR}/tile.prefab.svg
+    ${CONJURE_EDITOR_ICON_DIR}/tile.scene.svg
+    ${CONJURE_EDITOR_ICON_DIR}/tile.sound.svg
+    ${CONJURE_EDITOR_ICON_DIR}/tile.texture.svg
+    ${CONJURE_EDITOR_ICON_DIR}/tile.ui.svg
     ${CONJURE_EDITOR_ICON_DIR}/tool.move.svg
     ${CONJURE_EDITOR_ICON_DIR}/tool.rect.svg
     ${CONJURE_EDITOR_ICON_DIR}/tool.rotate.svg
@@ -595,6 +609,7 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/panels/asset_drop.cpp
     ui/panels/asset_folders.cpp
     ui/panels/asset_drop.h
+    ui/panels/asset_tile.h
     ui/panels/console_panel.cpp
     ui/panels/export_dialog.cpp
     ui/panels/game_panel.cpp

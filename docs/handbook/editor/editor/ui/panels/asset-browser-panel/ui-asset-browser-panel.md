@@ -52,7 +52,7 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <tr><td>public</td><td><code class="signature">DELETE_<wbr>DIALOG_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"delete_<wbr>open_<wbr>scene"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">DELETE_ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"delete"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">EMPTY_<wbr>FOLDER_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"empty_folder"</span></code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">FILTER_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"filter"</span></code></td><td>The keys of the panel&#x27;s kit widgets (tests and automation find them in the frame record): the filter and import fields (their edits&#x27; ids are <code>kit::field_id</code> of the key), Import, the table, a row&#x27;s context menu (keyed under the row&#x27;s index in the table&#x27;s rows), its items, the delete dialog and the empty states.</td></tr>
+<tr><td>public</td><td><code class="signature">FILTER_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"filter"</span></code></td><td>The keys of the panel&#x27;s kit widgets (tests and automation find them in the frame record): the filter and import fields (their edits&#x27; ids are <code>kit::field_id</code> of the key), the List and Tiles switch, Import, the table, the tiles, a row&#x27;s context menu (keyed under the row&#x27;s index in the table&#x27;s rows) and a tile&#x27;s, their items, the delete dialog and the empty states.</td></tr>
 <tr><td>public</td><td><code class="signature">FOLDERS_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"tree"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">IMPORT_<wbr>COUNT_<wbr>CAP</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">10000</span></code></td><td>A drop stops listing past this many files, so a dropped drive root cannot hold the editor up: the question then has no Import and asks for smaller folders.</td></tr>
 <tr><td>public</td><td><code class="signature">IMPORT_<wbr>DIALOG_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"import_many"</span></code></td><td></td></tr>
@@ -91,13 +91,16 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mPendingPlan</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../asset-browser-panel.html">drop_<wbr>plan</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Progress<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Reveal<wbr>Folder</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Reveal<wbr>Selected</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRows</code></td><td><code class="signature">std::vector&lt;<a href="ui-asset-browser-panel-asset-row.html">asset_row</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRowsBuilt</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRowsDrawn</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Selected<wbr>Path</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Shown<wbr>Folders</code></td><td><code class="signature">std::vector&lt;<a href="../../../../../engine/core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Status<wbr>Titles</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="ui-asset-browser-panel-worded-title.html">worded_<wbr>title</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mTileMenuAt</code></td><td><code class="signature"><a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a></code></td><td><code class="signature"><a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::<wbr>vec2</a>(<span class="mi">0.0</span>f,<wbr> <span class="mi">0.0</span>f)</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTypeTitles</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="ui-asset-browser-panel-worded-title.html">worded_<wbr>title</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mViewWarned</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">NO_<wbr>ASSETS_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"no_assets"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">NO_<wbr>DATABASE_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"no_database"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">NO_MATCH_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"no_match"</span></code></td><td></td></tr>
@@ -106,6 +109,9 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <tr><td>public</td><td><code class="signature">REGISTRY_<wbr>NAME</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <span class="k">const</span> <span class="k">char</span> *</code></td><td><code class="signature"><span class="s">"assets"</span></code></td><td>The panel&#x27;s registry name (the workspace&#x27;s Window menu and layout key).</td></tr>
 <tr><td>public</td><td><code class="signature">REIMPORT_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"reimport"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">TABLE_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"asset_rows"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">TILE_<wbr>MENU_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"tile_menu"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">TILES_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"asset_tiles"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">VIEW_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"view"</span></code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -226,7 +232,7 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 
 <div class="function-declaration" id="function-rows-drawn-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u32">u32</a> rows_drawn() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The rows the last draw drew (the table&#x27;s visible rows).</p>
+<p>The rows the last draw drew (the list&#x27;s or the tiles&#x27; visible ones).</p>
 
 #### `selected_path` {#function-selected-path}
 
@@ -251,6 +257,14 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 #### `cancel_pending_import` {#function-cancel-pending-import}
 
 <div class="function-declaration" id="function-cancel-pending-import-1"><pre><code><span class="k">void</span> cancel_pending_import() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `choose_view` {#function-choose-view}
+
+<div class="function-declaration" id="function-choose-view-1"><pre><code><span class="k">void</span> choose_view(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../user-settings.html#symbol-assets-view">assets_view</a> view);</code></pre></div>
+
+<p>Shows the open folder in another view and keeps the choice in the user settings.</p>
 
 #### `collect_folders` {#function-collect-folders}
 
@@ -288,6 +302,14 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <div class="function-declaration" id="function-draw-import-question-1"><pre><code><span class="k">void</span> draw_import_question(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
+#### `draw_menu_items` {#function-draw-menu-items}
+
+<div class="function-declaration" id="function-draw-menu-items-1"><pre><code><span class="k">void</span> draw_menu_items(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="ui-asset-browser-panel-asset-row.html">asset_row</a> &amp;row);</code></pre></div>
+
+<p>The items of an asset&#x27;s menu, for its row and its tile.</p>
+
 #### `draw_row_menu` {#function-draw-row-menu}
 
 <div class="function-declaration" id="function-draw-row-menu-1"><pre><code><span class="k">void</span> draw_row_menu(
@@ -305,6 +327,20 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <div class="function-declaration" id="function-draw-table-1"><pre><code><span class="k">void</span> draw_table(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
+#### `draw_tile_menu` {#function-draw-tile-menu}
+
+<div class="function-declaration" id="function-draw-tile-menu-1"><pre><code><span class="k">void</span> draw_tile_menu(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>The menu asked for on a tile: it stays with its asset, and closes when that is no longer listed.</p>
+
+#### `draw_tiles` {#function-draw-tiles}
+
+<div class="function-declaration" id="function-draw-tiles-1"><pre><code><span class="k">void</span> draw_tiles(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>The open folder as tiles (#183): the rows of <code>draw_table</code>, with its selection, opening and menu.</p>
+
 #### `open_folder` {#function-open-folder}
 
 <div class="function-declaration" id="function-open-folder-1"><pre><code><span class="k">void</span> open_folder(
@@ -312,6 +348,20 @@ class CONJURE_API asset_browser_panel final : public editor_panel
     <span class="k">bool</span> reveal);</code></pre></div>
 
 <p>Opens a folder under assets:// (&quot;&quot; for its top). <code>reveal</code> also opens the tree down to it.</p>
+
+#### `open_row` {#function-open-row}
+
+<div class="function-declaration" id="function-open-row-1"><pre><code><span class="k">void</span> open_row(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../../../engine/core/types.html#symbol-usize">usize</a> index);</code></pre></div>
+
+<p>Opens what a double click or Enter chose: a folder in the panel, an asset through <code>open_asset</code>.</p>
+
+#### `row_to_reveal` {#function-row-to-reveal}
+
+<div class="function-declaration" id="function-row-to-reveal-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../../../../../engine/core/types.html#symbol-usize">usize</a>&gt; row_to_reveal();</code></pre></div>
+
+<p>The selected row&#x27;s index once after the view was switched, for the new view to scroll to.</p>
 
 #### `shows_disk_folders` {#function-shows-disk-folders}
 

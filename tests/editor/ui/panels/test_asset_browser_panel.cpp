@@ -11,6 +11,8 @@
 #include "ui/draw_test_support.h"
 #include "ui/panel_test_support.h"
 
+#include "editor/ui/panels/asset_tile.h"
+
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_type_registry.h"
@@ -21,6 +23,7 @@
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/editor/editor_error.h"
+#include "conjure/editor/kit/icons.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/record.h"
 #include "conjure/editor/kit/views.h"
@@ -30,6 +33,9 @@
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
 #include "conjure/editor/undo_stack.h"
+#include "conjure/editor/user_settings.h"
+#include "conjure/scene/register.h"
+#include "conjure/scene/scene_serializer.h"
 #include "conjure/ui/register.h"
 
 #include <imgui.h>
@@ -44,6 +50,7 @@
 #include <fstream>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -531,6 +538,23 @@ namespace {
         const std::optional<usize> row = listed_row(name);
         REQUIRE(row.has_value());
         return *row;
+    }
+
+    /// <summary>
+    /// The vertices of a colour token's solid colour that the panel's windows drew inside 'area' in the last frame.
+    /// </summary>
+    [[nodiscard]] usize vertices_of(kit::colour_token token, const kit::rect &area) {
+        const theme_colour colour = kit::require_kit().tokens().colour(token);
+        const ImU32 packed = IM_COL32(colour.r, colour.g, colour.b, colour.a);
+        usize count = 0;
+        for (const ImDrawList *list : ImGui::GetDrawData()->CmdLists) {
+            for (const ImDrawVert &vertex : list->VtxBuffer) {
+                if (vertex.col == packed && area.contains(math::vec2(vertex.pos.x, vertex.pos.y))) {
+                    ++count;
+                }
+            }
+        }
+        return count;
     }
 
     /// <summary>
@@ -1026,6 +1050,21 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         draw_at(190.0f);
         CHECK(tree_names().empty());
         CHECK(panel.rows_drawn() == 2);
+        // The strip keeps List, Tiles and Import inside the panel down to a narrow side column: the filter gives way.
+        const auto strip_end = [] {
+            return record().find(asset_browser_panel::IMPORT_KEY)->bounds.max.x;
+        };
+        const auto filter_width = [] {
+            return items_of(kit::widget_kind::SEARCH_FIELD).front().bounds.width();
+        };
+        draw_at(900.0f);
+        CHECK(strip_end() <= 900.0f);
+        const f32 wide = filter_width();
+        CHECK(wide == doctest::Approx(200.0f));
+        draw_at(330.0f);
+        CHECK(strip_end() <= 330.0f);
+        CHECK(filter_width() < wide);
+        CHECK(filter_width() >= 100.0f);
         draw_at(900.0f);
         CHECK(tree_names().size() == folders);
         const kit::rect tree = items_of(kit::widget_kind::TREE_ROW)[0].bounds;
@@ -1223,6 +1262,12 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         assets::asset_database *database = editor.context().asset_database();
         REQUIRE(database != nullptr);
         CONJURE_REQUIRE_OK(database->scan());
+        SUBCASE("as a list") {
+            editor.context().user_settings().assetsView = assets_view::LIST;
+        }
+        SUBCASE("as tiles") {
+            editor.context().user_settings().assetsView = assets_view::TILES;
+        }
         asset_browser_panel panel = {};
         imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
         editor_test::ui_kit uiKit;
@@ -2296,6 +2341,361 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         const testing::log_capture logs;
         click_asset_menu(editor, panel, scope, scene, asset_browser_panel::REIMPORT_ITEM);
         CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("asset tiles - each file type has its icon and band, a caption leaves out the ending") {
+        // Every look's icon is a built-in, and the types an editor lists have one of their own. A font's licence, which
+        // only a .meta that names its importer reaches, is a file like any other.
+        const std::span<const std::string_view> icons = kit::builtin_icon_names();
+        for (const std::string_view type : {
+               scene::SCENE_ASSET_TYPE_NAME, scene::PREFAB_ASSET_TYPE_NAME, std::string_view("conjure.renderer.model"),
+               std::string_view("conjure.renderer.mesh"), std::string_view("conjure.renderer.texture"),
+               std::string_view("conjure.renderer.material"), std::string_view("conjure.renderer.environment"),
+               std::string_view("conjure.audio.clip"), std::string_view("conjure.text.font"),
+               std::string_view("conjure.text.font_file"), conjure::ui::UI_DOCUMENT_TYPE_NAME,
+               conjure::ui::UI_REGISTRY_TYPE_NAME, std::string_view("conjure.physics.collision_mesh"),
+             }) {
+            CAPTURE(type);
+            const asset_tile_look look = look_of_asset(type);
+            CHECK(look != asset_tile_look{});
+            CHECK(std::find(icons.begin(), icons.end(), look.icon) != icons.end());
+        }
+        // Scanned and not imported yet, a record has its importer's id alone: the look is the type's already.
+        CHECK(look_of_asset(scene::SCENE_IMPORTER_ID) == look_of_asset(scene::SCENE_ASSET_TYPE_NAME));
+        CHECK(look_of_asset(scene::PREFAB_IMPORTER_ID) == look_of_asset(scene::PREFAB_ASSET_TYPE_NAME));
+        CHECK(look_of_asset("conjure.renderer.gltf") == look_of_asset("conjure.renderer.model"));
+        CHECK(look_of_asset("conjure.text.font_file_importer") == look_of_asset("conjure.text.font_file"));
+        CHECK(look_of_asset(conjure::ui::UI_DOCUMENT_IMPORTER_ID) ==
+          look_of_asset(conjure::ui::UI_DOCUMENT_TYPE_NAME));
+        CHECK(look_of_asset(conjure::ui::UI_REGISTRY_IMPORTER_ID) ==
+          look_of_asset(conjure::ui::UI_REGISTRY_TYPE_NAME));
+        CHECK(look_of_asset("game.quest") == asset_tile_look{});
+        CHECK(look_of_asset("conjure.text.font_licence") == asset_tile_look{});
+        CHECK(look_of_asset("") == asset_tile_look{});
+        CHECK(std::find(icons.begin(), icons.end(), asset_tile_look{}.icon) != icons.end());
+        CHECK(asset_tile_caption("title_scene.scene.json", "tile.texture") == "title_scene");
+        CHECK(asset_tile_caption("levels/forest/camp.prefab.json", "tile.texture") == "camp");
+        CHECK(asset_tile_caption("hud.ui.json", "tile.texture") == "hud");
+        CHECK(asset_tile_caption("grass.png", "tile.texture") == "grass");
+        CHECK(asset_tile_caption("notes.v2.txt", "tile.texture") == "notes.v2");
+        CHECK(asset_tile_caption("LICENSE", "tile.texture") == "LICENSE");
+        CHECK(asset_tile_caption(".gitkeep", "tile.texture") == ".gitkeep");
+        CHECK(asset_tile_caption(".scene.json", "tile.texture") == ".scene");
+        // The general file icon says no type, so the ending stays.
+        CHECK(asset_tile_caption("docs/notes.txt", asset_tile_look{}.icon) == "notes.txt");
+        CHECK(asset_tile_folder("textures/ui/cell.png") == "textures/ui");
+        CHECK(asset_tile_folder("cell.png").empty());
+    }
+
+    TEST_CASE("asset_browser_panel - Tiles shows the open folder as tiles, which select, open and have the menu of "
+      "the list's rows") {
+        editor_test::headless_editor editor = {};
+        make_prefab(editor);
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "one.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "one.png"}}));
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "two.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "two.png"}}));
+        (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/other"}}));
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        // A list until the switch is pressed; the choice is the user's settings'.
+        CHECK(items_of(kit::widget_kind::GRID_TILE).empty());
+        const auto press_view = [&](std::string_view label) {
+            for (const kit::record_item &item : items_of(kit::widget_kind::TOGGLE)) {
+                if (record().text_of(item) == label) {
+                    ImGui::ActivateItemByID(item.id);
+                    frames(scope, panel, editor, 2);
+                    return;
+                }
+            }
+            FAIL("no switch named " << label);
+        };
+        press_view("Tiles");
+        CHECK(editor.context().user_settings().assetsView == assets_view::TILES);
+        CHECK(items_of(kit::widget_kind::TABLE_ROW).empty());
+        const auto captions = [] {
+            std::vector<std::string> names = {};
+            for (const kit::record_item &tile : items_of(kit::widget_kind::GRID_TILE)) {
+                names.emplace_back(record().text_of(tile));
+            }
+            return names;
+        };
+        CHECK(captions() == std::vector<std::string>{"prefabs", "scenes", "one", "two"});
+        CHECK(panel.rows_drawn() == 4);
+        const auto tile_at = [&](std::string_view caption) {
+            for (const kit::record_item &tile : items_of(kit::widget_kind::GRID_TILE)) {
+                if (record().text_of(tile) == caption) {
+                    return tile;
+                }
+            }
+            FAIL("no tile named " << caption);
+            return kit::record_item{};
+        };
+        const auto click_tile = [&](std::string_view caption, int clicks) {
+            const math::vec2 at = tile_at(caption).bounds.centre();
+            scope.set_mouse(at, false);
+            draw_frame(scope, panel, editor);
+            for (int index = 0; index < clicks; ++index) {
+                scope.set_mouse(at, true);
+                draw_frame(scope, panel, editor);
+                scope.set_mouse(at, false);
+                draw_frame(scope, panel, editor);
+            }
+            frames(scope, panel, editor, 30);
+        };
+        // A click selects.
+        click_tile("one", 1);
+        CHECK(panel.selected_path() == "assets://one.png");
+        scope.set_mouse(math::vec2(1200.0f, 700.0f), false);
+        frames(scope, panel, editor, 2);
+        CHECK(tile_at("one").fill == kit::colour_token::ACCENT_SOFT);
+        CHECK(tile_at("two").fill == kit::colour_token::CLEAR);
+        // The menu is the list's, and it is the clicked asset's.
+        right_click_at(editor, panel, scope, tile_at("two").bounds.centre());
+        CHECK(panel.selected_path() == "assets://two.png");
+        CHECK(menu_labels() == std::vector<std::string>{"Reimport", "Copy UUID", "Delete"});
+        ImGui::ActivateItemByID(record().find(asset_browser_panel::COPY_UUID_ITEM)->id);
+        frames(scope, panel, editor, 2);
+        CHECK(std::string_view(ImGui::GetClipboardText()) == uuid_of(editor, "two.png"));
+        // A folder has no menu.
+        right_click_at(editor, panel, scope, tile_at("scenes").bounds.centre());
+        CHECK(menu_labels().empty());
+        // A double click opens a folder, then a scene (asked of the workspace) in it.
+        click_tile("scenes", 2);
+        CHECK(captions() == std::vector<std::string>{"other", "test"});
+        click_tile("test", 2);
+        CHECK(panel.take_open_scene_request() == std::optional<std::string>(std::string(TEST_SCENE)));
+        // Enter opens the tile the keyboard is on.
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
+        draw_frame(scope, panel, editor);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
+        frames(scope, panel, editor, 2);
+        CHECK(panel.take_open_scene_request() == std::optional<std::string>(std::string(TEST_SCENE)));
+        press_view("List");
+        CHECK(items_of(kit::widget_kind::GRID_TILE).empty());
+        CHECK(listed_row("test.scene.json").has_value());
+    }
+
+    TEST_CASE("asset_browser_panel - a tile's menu closes when its asset goes, and never acts on another") {
+        editor_test::headless_editor editor = {};
+        for (const std::string_view name : {"a.png", "b.png"}) {
+            (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / name);
+            (void) editor.ok("asset.import", core::json::object({{"source", name}}));
+        }
+        editor.context().user_settings().assetsView = assets_view::TILES;
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const auto tile_point = [](std::string_view caption) {
+            for (const kit::record_item &tile : items_of(kit::widget_kind::GRID_TILE)) {
+                if (record().text_of(tile) == caption) {
+                    return tile.bounds.centre();
+                }
+            }
+            FAIL("no tile named " << caption);
+            return math::vec2(0.0f);
+        };
+        right_click_at(editor, panel, scope, tile_point("b"));
+        REQUIRE_FALSE(menu_labels().empty());
+        // A tile before it goes: the menu stays with b.
+        (void) editor.ok("asset.delete", core::json::object({{"asset", uuid_of(editor, "a.png")}}));
+        frames(scope, panel, editor, 2);
+        REQUIRE_FALSE(menu_labels().empty());
+        const std::string uuid = uuid_of(editor, "b.png");
+        ImGui::ActivateItemByID(record().find(asset_browser_panel::COPY_UUID_ITEM)->id);
+        frames(scope, panel, editor, 2);
+        CHECK(std::string_view(ImGui::GetClipboardText()) == uuid);
+        right_click_at(editor, panel, scope, tile_point("b"));
+        REQUIRE_FALSE(menu_labels().empty());
+        (void) editor.ok("asset.delete", core::json::object({{"asset", uuid}}));
+        frames(scope, panel, editor, 2);
+        CHECK(menu_labels().empty());
+    }
+
+    TEST_CASE("asset_browser_panel - a tile has its type's band and large icon, a folder no band") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "one.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "one.png"}}));
+        editor.context().user_settings().assetsView = assets_view::TILES;
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        scope.set_mouse(math::vec2(1200.0f, 700.0f), false);
+        frames(scope, panel, editor, 2);
+        const auto bounds_of = [](std::string_view caption) {
+            for (const kit::record_item &item : items_of(kit::widget_kind::GRID_TILE)) {
+                if (record().text_of(item) == caption) {
+                    return item.bounds;
+                }
+            }
+            FAIL("no tile named " << caption);
+            return kit::rect{};
+        };
+        CHECK(vertices_of(kit::colour_token::BAND_TEXTURE, bounds_of("one")) > 0);
+        CHECK(vertices_of(kit::colour_token::STRONG, bounds_of("one")) > 0);
+        CHECK(vertices_of(kit::colour_token::WARNING, bounds_of("one")) == 0);
+        CHECK(vertices_of(kit::colour_token::BAND_TEXTURE, bounds_of("scenes")) == 0);
+        CHECK(vertices_of(kit::colour_token::STRONG, bounds_of("scenes")) > 0);
+    }
+
+    TEST_CASE("asset_browser_panel - a filter's tiles say which folder each lies in, and only then") {
+        editor_test::headless_editor editor = {};
+        for (const std::string_view path : {"cell.png", "textures/cell.png", "textures/ui/cell.png"}) {
+            (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / std::filesystem::path(path));
+            (void) editor.ok("asset.import", core::json::object({{"source", path}}));
+        }
+        editor.context().user_settings().assetsView = assets_view::TILES;
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const auto texts = [] {
+            std::vector<std::string> found = {};
+            for (const kit::record_item &item : items_of(kit::widget_kind::GRID_TILE)) {
+                found.emplace_back(record().text_of(item));
+            }
+            return found;
+        };
+        const f32 plain = items_of(kit::widget_kind::GRID_TILE).front().bounds.height();
+        CHECK(texts().back() == "cell");
+        type_filter(editor, panel, scope, "cell");
+        CHECK(texts() == std::vector<std::string>{"cell", "cell textures", "cell textures/ui"});
+        CHECK(items_of(kit::widget_kind::GRID_TILE).front().bounds.height() > plain);
+    }
+
+    TEST_CASE("asset_browser_panel - a switch of the view brings the selected row into view, or goes to the top") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        for (int index = 0; index < 120; ++index) {
+            (void) editor_test::write_tiny_png(assets / "many" / std::format("a{:03}.png", index));
+            (void) editor_test::write_tiny_png(assets / "other" / std::format("b{:03}.png", index));
+        }
+        CONJURE_REQUIRE_OK(editor.context().asset_database()->scan());
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const auto press_view = [&](std::string_view label) {
+            for (const kit::record_item &item : items_of(kit::widget_kind::TOGGLE)) {
+                if (record().text_of(item) == label) {
+                    ImGui::ActivateItemByID(item.id);
+                    frames(scope, panel, editor, 4);
+                    return;
+                }
+            }
+            FAIL("no switch named " << label);
+        };
+        const auto open_folder = [&](std::string_view name) {
+            for (const kit::record_item &item : items_of(kit::widget_kind::TREE_ROW)) {
+                if (record().text_of(item) == name) {
+                    const math::vec2 at = item.bounds.centre();
+                    for (const bool down : {false, true, false}) {
+                        scope.set_mouse(at, down);
+                        draw_frame(scope, panel, editor);
+                    }
+                    frames(scope, panel, editor, 2);
+                    return;
+                }
+            }
+            FAIL("no folder named " << name);
+        };
+        const auto shows = [](kit::widget_kind kind, std::string_view text) {
+            const std::vector<kit::record_item> items = items_of(kind);
+            return std::any_of(items.begin(), items.end(), [text](const kit::record_item &item) {
+                return record().text_of(item).starts_with(text) && item.bounds.min.y > 50.0f &&
+                  item.bounds.max.y <= 500.0f;
+            });
+        };
+        const auto wheel = [&](f32 lines) {
+            scope.set_mouse(math::vec2(600.0f, 300.0f), false);
+            draw_frame(scope, panel, editor);
+            ImGui::GetIO().AddMouseWheelEvent(0.0f, lines);
+            frames(scope, panel, editor, 30);
+        };
+        open_folder("many");
+        press_view("Tiles");
+        REQUIRE(shows(kit::widget_kind::GRID_TILE, "a000"));
+        // Far down in the tiles, then another folder in the list: the tiles come back at its top.
+        wheel(-200.0f);
+        REQUIRE(shows(kit::widget_kind::GRID_TILE, "a119"));
+        press_view("List");
+        open_folder("other");
+        press_view("Tiles");
+        CHECK(shows(kit::widget_kind::GRID_TILE, "b000"));
+        // A tile chosen at the end is there in the list too, and back again.
+        wheel(-200.0f);
+        const std::vector<kit::record_item> tiles = items_of(kit::widget_kind::GRID_TILE);
+        const auto last = std::find_if(tiles.begin(), tiles.end(), [](const kit::record_item &item) {
+            return record().text_of(item) == "b119";
+        });
+        REQUIRE(last != tiles.end());
+        const math::vec2 at = last->bounds.centre();
+        for (const bool down : {false, true, false}) {
+            scope.set_mouse(at, down);
+            draw_frame(scope, panel, editor);
+        }
+        REQUIRE(panel.selected_path() == "assets://other/b119.png");
+        press_view("List");
+        CHECK(shows(kit::widget_kind::TABLE_ROW, "b119.png"));
+        wheel(200.0f);
+        REQUIRE_FALSE(shows(kit::widget_kind::TABLE_ROW, "b119.png"));
+        press_view("Tiles");
+        CHECK(shows(kit::widget_kind::GRID_TILE, "b119"));
+    }
+
+    TEST_CASE("asset_browser_panel - a tile whose file is gone is dimmed, marked and says so in its tooltip") {
+        editor_test::headless_editor editor = {};
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "gone.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "gone.png"}}));
+        std::error_code failure = {};
+        REQUIRE(std::filesystem::remove(editor.project_directory() / "assets" / "gone.png", failure));
+        CONJURE_REQUIRE_OK(editor.context().asset_database()->scan());
+        editor.context().user_settings().assetsView = assets_view::TILES;
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const std::vector<kit::record_item> tiles = items_of(kit::widget_kind::GRID_TILE);
+        const auto tile = std::find_if(tiles.begin(), tiles.end(), [](const kit::record_item &item) {
+            return record().text_of(item) == "gone";
+        });
+        REQUIRE(tile != tiles.end());
+        CHECK(tile->text == kit::colour_token::DIMMED_TEXT);
+        CHECK(vertices_of(kit::colour_token::WARNING, tile->bounds) > 0);
+        scope.set_mouse(tile->bounds.centre(), false);
+        frames(scope, panel, editor, 40);
+        CHECK(label_holds("Missing source: assets://gone.png"));
+    }
+
+    TEST_CASE("asset_browser_panel - the chosen view goes to the user settings file only when the context keeps the "
+      "UI's state") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const auto press_view = [&](std::string_view label) {
+            for (const kit::record_item &item : items_of(kit::widget_kind::TOGGLE)) {
+                if (record().text_of(item) == label) {
+                    ImGui::ActivateItemByID(item.id);
+                    frames(scope, panel, editor, 2);
+                    return;
+                }
+            }
+            FAIL("no switch named " << label);
+        };
+        const std::filesystem::path &config = editor.context().user_config_directory();
+        press_view("Tiles");
+        CHECK(load_user_settings(config).settings.assetsView == assets_view::LIST);
+        press_view("List");
+        editor.context().set_keeps_column_widths(true);
+        press_view("Tiles");
+        CHECK(load_user_settings(config).settings.assetsView == assets_view::TILES);
     }
 
     TEST_CASE("regression - phase4a panels-9 a row is not dragged out while no drop target takes an asset") {

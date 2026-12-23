@@ -291,7 +291,7 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-keeps-column-widths-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> keeps_column_widths() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Whether the UI keeps dragged column widths in the user settings (#352, <code>user_width_store</code>); <code>false</code> until <code><a href="../editor-application/editor-application.html">editor_application</a></code> sets it (<code>editor_application::keeps_column_widths</code>).</p>
+<p>Whether the UI keeps dragged column widths (#352, <code>user_width_store</code>) and the Assets panel&#x27;s view in the user settings; <code>false</code> until <code><a href="../editor-application/editor-application.html">editor_application</a></code> sets it (<code>editor_application::keeps_column_widths</code>).</p>
 
 #### `last_script_configuration` {#function-last-script-configuration}
 

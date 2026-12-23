@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/user_settings.h` |
 | C++ guides | [Fonts and code ligatures](guides/fonts.md), [Headless mode and the command model](guides/headless-and-commands.md), [The editor](guides/index.md), [Themes](guides/themes.md) |
 
-<p>Per-user editor preferences: the active theme, the recent projects, the UI scale, the code ligatures switch and the dragged column widths, kept in &lt;user config&gt;/editor_settings.json, never in a project. The file is UTF-8 JSON:</p>
+<p>Per-user editor preferences: the active theme, the recent projects, the UI scale, the code ligatures switch, the dragged column widths and the Assets panel&#x27;s view, kept in &lt;user config&gt;/editor_settings.json, never in a project. The file is UTF-8 JSON:</p>
 
 ## Structs
 
@@ -22,6 +22,17 @@ kind: header
 | [`user_settings_load`](user-settings/user-settings-load.md) | The result of <code>load_user_settings</code>: the settings to use and where they came from. |
 
 ## Enumerations
+
+### `assets_view` {#symbol-assets-view}
+
+```cpp
+enum class assets_view : u8 {
+    LIST = 0,       // a table: name, type, status
+    TILES           // a grid of tiles with a picture or an icon each
+};
+```
+
+How the Assets panel shows the open folder (#183).
 
 ### `user_settings_state` {#symbol-user-settings-state}
 
@@ -93,7 +104,7 @@ Changes the settings in place (<code>update_user_settings</code> hands them to i
 <div class="function-declaration" id="function-parse-user-settings-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../engine/core/result/result.html">core::result</a>&lt;<a href="user-settings/editor-user-settings.html">editor_user_settings</a>&gt; parse_user_settings(
     std::string_view text);</code></pre></div>
 
-<p>Reads settings from the text of a settings file. Members may be missing (their defaults apply) and unknown members are ignored; the recent list is put in canonical form (normalised roots, entries spelled like a more recent one dropped, cut to <code>MAX_RECENT_PROJECTS</code>) without touching the disk. <code>PARSE_FAILURE</code> when the text is not JSON; <code>INVALID_ARGUMENT</code> naming the member when the root is not an object, <code>schema_version</code> is not <code>USER_SETTINGS_SCHEMA_VERSION</code>, <code>activeTheme</code> is not a non-empty string, <code>uiScale</code> is not an integer from <code>MIN_UI_SCALE</code> to <code>MAX_UI_SCALE</code>, <code>codeLigatures</code> is not a boolean, <code>recentProjects</code> is not an array, or an entry is not an object with a string root naming an absolute folder and a string name. A <code>columnWidths</code> member that is not an object, and each entry of it <code>set_column_width</code> would not keep, is dropped on its own without a message.</p>
+<p>Reads settings from the text of a settings file. Members may be missing (their defaults apply) and unknown members are ignored; the recent list is put in canonical form (normalised roots, entries spelled like a more recent one dropped, cut to <code>MAX_RECENT_PROJECTS</code>) without touching the disk. <code>PARSE_FAILURE</code> when the text is not JSON; <code>INVALID_ARGUMENT</code> naming the member when the root is not an object, <code>schema_version</code> is not <code>USER_SETTINGS_SCHEMA_VERSION</code>, <code>activeTheme</code> is not a non-empty string, <code>uiScale</code> is not an integer from <code>MIN_UI_SCALE</code> to <code>MAX_UI_SCALE</code>, <code>codeLigatures</code> is not a boolean, <code>recentProjects</code> is not an array, or an entry is not an object with a string root naming an absolute folder and a string name. A <code>columnWidths</code> member that is not an object, each entry of it <code>set_column_width</code> would not keep, and an <code>assetsView</code> that names no view are dropped on their own without a message.</p>
 
 #### `record_recent_project` {#function-record-recent-project}
 
@@ -135,6 +146,13 @@ Changes the settings in place (<code>update_user_settings</code> hands them to i
     std::optional&lt;<a href="../../engine/core/types.html#symbol-f32">f32</a>&gt; width);</code></pre></div>
 
 <p>Keeps a dragged column width for <code>key</code> (pixels at 100 %), or forgets the key for nullopt (a double click put the column back). A key that is empty or longer than <code>MAX_COLUMN_WIDTH_KEY</code>, or a width that is not finite, not above 0 or above <code>MAX_COLUMN_WIDTH</code>, forgets it too.</p>
+
+#### `to_string` {#function-to-string}
+
+<div class="function-declaration" id="function-to-string-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string_view to_string(
+    <a href="user-settings.html#symbol-assets-view">assets_view</a> view) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>&quot;list&quot;, &quot;tiles&quot; (the settings file&#x27;s spelling); &quot;&quot; outside the enumeration.</p>
 
 #### `update_user_settings` {#function-update-user-settings}
 

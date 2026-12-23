@@ -340,14 +340,15 @@ namespace conjure::editor::kit {
 
             /// <summary>
             /// A texture of the ImGui renderer (an ImTextureID, such as a scene picture's render target) stretched over
-            /// the rectangle (snapped), from 'uvMin' to 'uvMax' of the texture, untinted. Pictures are data: no token
-            /// colours them. Nothing for texture 0 or an empty rectangle.
+            /// the rectangle (snapped), from 'uvMin' to 'uvMax' of the texture, untinted, its corners rounded by
+            /// 'radius' pixels. Pictures are data: no token colours them. Nothing for texture 0 or an empty rectangle.
             /// </summary>
             void image(
               u64 texture,
               const rect &area,
               const math::vec2 &uvMin = math::vec2(0.0f, 0.0f),
-              const math::vec2 &uvMax = math::vec2(1.0f, 1.0f)
+              const math::vec2 &uvMax = math::vec2(1.0f, 1.0f),
+              f32 radius = 0.0f
             ) const;
 
             /// <summary>

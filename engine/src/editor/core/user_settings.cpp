@@ -156,6 +156,12 @@ namespace conjure::editor {
                     settings.columnWidths.emplace(std::string(entry.key), entry.item.as_f32());
                 }
             }
+            // A view this version does not know leaves the default, for the same reason.
+            for (const assets_view view : {assets_view::LIST, assets_view::TILES}) {
+                if (root["assetsView"].is_string() && root["assetsView"].as_string() == to_string(view)) {
+                    settings.assetsView = view;
+                }
+            }
             if (!root.contains("recentProjects")) {
                 return settings;
             }
@@ -216,6 +222,10 @@ namespace conjure::editor {
             }
             if (!settings.columnWidths.empty() || document.root().contains("columnWidths")) {
                 document.set("columnWidths", widths);
+            }
+            // Written once a person chose another view than the default, and from then on.
+            if (settings.assetsView != assets_view::LIST || document.root().contains("assetsView")) {
+                document.set("assetsView", to_string(settings.assetsView));
             }
         }
 
@@ -352,6 +362,16 @@ namespace conjure::editor {
       std::string_view name
     ) {
         return put_recent_project(settings, root, name, root_comparison::FOLDER);
+    }
+
+    std::string_view to_string(assets_view view) noexcept {
+        switch (view) {
+            case assets_view::LIST:
+                return "list";
+            case assets_view::TILES:
+                return "tiles";
+        }
+        return {};
     }
 
     void set_column_width(editor_user_settings &settings, std::string_view key, std::optional<f32> width) {

@@ -279,6 +279,15 @@ namespace conjure::editor::kit {
         detail::release_view_frame(mFrame);
     }
 
+    void table_view::reveal(usize row) {
+        CONJURE_ASSERT(mFrame == nullptr || !mFrame->clipping, "table_view::reveal comes before the first step()");
+        if (mFrame == nullptr || mFinished || mFrame->clipping || row >= mProps.rows) {
+            return;
+        }
+        detail::include_row(*mFrame, row);
+        detail::scroll_to_row(*mFrame, row);
+    }
+
     bool table_view::step() {
         if (mFrame == nullptr || mFinished) {
             return false;

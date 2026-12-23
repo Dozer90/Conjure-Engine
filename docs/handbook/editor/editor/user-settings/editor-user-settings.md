@@ -32,6 +32,7 @@ struct editor_user_settings
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature">activeTheme</code></td><td><code class="signature">std::string</code></td><td><code class="signature">std::<wbr>string(DEFAULT_<wbr>THEME_<wbr>NAME)</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">assetsView</code></td><td><code class="signature"><a href="../user-settings.html#symbol-assets-view">assets_view</a></code></td><td><code class="signature">assets_<wbr>view::<wbr>LIST</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">code<wbr>Ligatures</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">columnWidths</code></td><td><code class="signature">std::<wbr>map&lt;<wbr>std::<wbr>string,<wbr> f32,<wbr> std::<wbr>less&lt;<wbr>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">recent<wbr>Projects</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="recent-project.html">recent_<wbr>project</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
