@@ -1090,6 +1090,7 @@ namespace conjure::editor::support {
                 return io_error(std::format("cannot create '{}': {}", path, created.get_error().message()));
             }
             command_outcome outcome = {};
+            context.note_asset_folders_changed();
             outcome.label = std::format("Create folder '{}'", path);
             outcome.result = core::json::object({{"path", path}});
             outcome.inverse = command_inverse{"asset.delete", core::json::object({{"asset", path}})};
@@ -1114,6 +1115,7 @@ namespace conjure::editor::support {
                     return io_error(std::format("cannot remove '{}': {}", path, removed.get_error().message()));
                 }
                 command_outcome outcome = {};
+                context.note_asset_folders_changed();
                 outcome.label = std::format("Delete folder '{}'", path);
                 outcome.result = core::json::object({{"path", path}, {"folder", true}});
                 outcome.inverse = command_inverse{"asset.create_folder", core::json::object({{"path", path}})};

@@ -15,6 +15,7 @@
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_type_registry.h"
 #include "conjure/assets/asset_types.h"
+#include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
@@ -36,6 +37,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <filesystem>
 #include <format>
@@ -45,6 +47,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 // asset_browser_panel.h: the asset database as a kit table (04b 3.16.11 phase 4: a table now), its filter and import
@@ -99,9 +102,40 @@ namespace {
         scope.end_frame();
     }
 
+    /// <summary>
+    /// True once the panel lists the folders on the disk, which a job lists: every project here has assets/prefabs,
+    /// with no asset in it unless the case made one. True as well where the panel draws no tree.
+    /// </summary>
+    [[nodiscard]] bool lists_disk_folders(editor_test::headless_editor &editor) {
+        if (kit::current() == nullptr || !std::filesystem::exists(editor.project_directory() / "assets" / "prefabs")) {
+            return true;
+        }
+        const kit::frame_record &drawn = kit::current()->record();
+        bool tree = drawn.find(asset_browser_panel::NO_ASSETS_KEY) != nullptr;
+        for (const kit::record_item &item : drawn.items()) {
+            if (item.kind == kit::widget_kind::TREE_ROW) {
+                tree = true;
+                if (drawn.text_of(item) == "prefabs") {
+                    return true;
+                }
+            }
+        }
+        return !tree;
+    }
+
+    /// <summary>
+    /// Draws 'n' frames, and more until the panel lists the folders on the disk, so no row appears later in the case.
+    /// </summary>
     void frames(imgui_frame_scope &scope, asset_browser_panel &panel, editor_test::headless_editor &editor, int n) {
         for (int frame = 0; frame < n; ++frame) {
             draw_frame(scope, panel, editor);
+        }
+        if (!lists_disk_folders(editor)) {
+            REQUIRE(editor_test::step_until([&] {
+                draw_frame(scope, panel, editor);
+            }, [&] {
+                return lists_disk_folders(editor);
+            }));
         }
     }
 
@@ -225,27 +259,6 @@ namespace {
     }
 
     /// <summary>
-    /// The table row the panel draws the asset whose path ends in 'suffix' in: the primary assets sorted by path, as
-    /// the panel lists them without a filter. REQUIREd to be listed.
-    /// </summary>
-    [[nodiscard]] usize row_of(editor_test::headless_editor &editor, std::string_view suffix) {
-        const assets::asset_database *database = editor.context().asset_database();
-        REQUIRE(database != nullptr);
-        std::vector<std::string> paths = {};
-        for (const assets::asset_record &entry : database->records()) {
-            if (!entry.is_sub_asset()) {
-                paths.push_back(database->asset_path_of(entry.id).value_or(entry.relativePath));
-            }
-        }
-        std::sort(paths.begin(), paths.end());
-        const auto found = std::find_if(paths.begin(), paths.end(), [suffix](const std::string &path) {
-            return path.ends_with(suffix);
-        });
-        REQUIRE(found != paths.end());
-        return static_cast<usize>(found - paths.begin());
-    }
-
-    /// <summary>
     /// A point on a row of the last frame's table, on its Type cell (away from the path's text).
     /// </summary>
     [[nodiscard]] math::vec2 row_point(usize row) {
@@ -346,6 +359,199 @@ namespace {
     }
 
     /// <summary>
+    /// The names in the last frame's folder tree, top to bottom.
+    /// </summary>
+    [[nodiscard]] std::vector<std::string> tree_names() {
+        std::vector<std::string> names = {};
+        for (const kit::record_item &item : items_of(kit::widget_kind::TREE_ROW)) {
+            names.emplace_back(record().text_of(item));
+        }
+        return names;
+    }
+
+    /// <summary>
+    /// Draws until the tree lists 'names' (the folders on the disk are listed by a job, once a second); whether it did.
+    /// </summary>
+    [[nodiscard]] bool tree_comes_to(
+      editor_test::headless_editor &editor,
+      asset_browser_panel &panel,
+      imgui_frame_scope &scope,
+      const std::vector<std::string> &names
+    ) {
+        return editor_test::step_until([&] {
+            draw_frame(scope, panel, editor);
+        }, [&] {
+            return tree_names() == names;
+        });
+    }
+
+    /// <summary>
+    /// Holds every worker of the editor's job system until it goes, so no job (the listing of the disk's folders) runs
+    /// meanwhile and an allocation counted is the draw's own. REQUIREs that each was caught.
+    /// </summary>
+    class held_workers {
+        private:
+            core::jobs::job_system *mJobs = nullptr;
+            std::atomic<bool> mOpen = false;
+            std::atomic<u32> mEntered = 0;
+            std::vector<core::jobs::job_handle> mHandles = {};
+
+        public:
+            explicit held_workers(editor_test::headless_editor &editor) :
+                mJobs(editor.context().engine_context().jobs) {
+                REQUIRE(mJobs != nullptr);
+                const u32 workers = mJobs->worker_count();
+                REQUIRE(workers > 0);
+                for (u32 index = 0; index < workers; ++index) {
+                    mHandles.push_back(mJobs->schedule([this] {
+                        mEntered.fetch_add(1, std::memory_order_acq_rel);
+                        while (!mOpen.load(std::memory_order_acquire)) {
+                            std::this_thread::yield();
+                        }
+                    }));
+                }
+                const bool held = editor_test::step_until([] { std::this_thread::yield(); }, [this, workers] {
+                    return mEntered.load(std::memory_order_acquire) == workers;
+                });
+                if (!held) {
+                    let_go();
+                }
+                REQUIRE(held);
+            }
+
+            ~held_workers() {
+                let_go();
+            }
+
+            held_workers(const held_workers &) = delete;
+            held_workers &operator=(const held_workers &) = delete;
+
+        private:
+            void let_go() {
+                mOpen.store(true, std::memory_order_release);
+                for (const core::jobs::job_handle &handle : mHandles) {
+                    mJobs->wait(handle);
+                }
+                mHandles.clear();
+            }
+    };
+
+    /// <summary>
+    /// How many vertices the last frame drew in the icon of the tree's row 'name', at 'depth': the filled folder and
+    /// the outlined one differ.
+    /// </summary>
+    [[nodiscard]] usize folder_icon_vertices(std::string_view name, u16 depth) {
+        for (const kit::record_item &item : items_of(kit::widget_kind::TREE_ROW)) {
+            if (record().text_of(item) != name) {
+                continue;
+            }
+            const kit::kit_context &kit = *kit::current();
+            const kit::tree_row row = {.name = name, .icon = "asset.folder", .depth = depth};
+            const kit::rect icon = kit::arrange_tree_row(row, item.bounds, kit.metrics(), kit.tokens()).icon;
+            usize count = 0;
+            for (const ImGuiWindow *window : ImGui::GetCurrentContext()->Windows) {
+                if (!window->WasActive || window->DrawList == nullptr) {
+                    continue;
+                }
+                for (const ImDrawVert &vertex : window->DrawList->VtxBuffer) {
+                    count += icon.inset(-0.5f).contains(math::vec2(vertex.pos.x, vertex.pos.y)) ? 1u : 0u;
+                }
+            }
+            return count;
+        }
+        FAIL("the tree shows no folder named " << name);
+        return 0;
+    }
+
+    /// <summary>
+    /// The row of the last frame's table that lists 'name' (a file's or a folder's), if one does.
+    /// </summary>
+    [[nodiscard]] std::optional<usize> listed_row(std::string_view name) {
+        const std::vector<kit::record_item> rows = items_of(kit::widget_kind::TABLE_ROW);
+        for (usize index = 0; index < rows.size(); ++index) {
+            if (record().text_of(rows[index]).starts_with(name)) {
+                return index;
+            }
+        }
+        return std::nullopt;
+    }
+
+    /// <summary>
+    /// A left click at 'point', then enough frames that the next click is a single one.
+    /// </summary>
+    void click_at(
+      editor_test::headless_editor &editor,
+      asset_browser_panel &panel,
+      imgui_frame_scope &scope,
+      const math::vec2 &point
+    ) {
+        for (const bool down : {false, true, false}) {
+            scope.set_mouse(point, down);
+            draw_frame(scope, panel, editor);
+        }
+        frames(scope, panel, editor, 30);
+    }
+
+    /// <summary>
+    /// Clicks the folder named 'name' in the tree, which opens it. REQUIREd to show there.
+    /// </summary>
+    void open_folder(
+      editor_test::headless_editor &editor,
+      asset_browser_panel &panel,
+      imgui_frame_scope &scope,
+      std::string_view name
+    ) {
+        for (const kit::record_item &item : items_of(kit::widget_kind::TREE_ROW)) {
+            if (record().text_of(item) == name) {
+                click_at(editor, panel, scope, item.bounds.centre());
+                return;
+            }
+        }
+        FAIL("the tree shows no folder named " << name);
+    }
+
+    /// <summary>
+    /// The table row of the asset at 'path' ("scenes/test.scene.json", with or without assets://), its folder (at most
+    /// one level down) opened first when the table does not list it. REQUIREd to be listed then.
+    /// </summary>
+    [[nodiscard]] usize row_of(
+      editor_test::headless_editor &editor,
+      asset_browser_panel &panel,
+      imgui_frame_scope &scope,
+      std::string_view path
+    ) {
+        if (path.starts_with("assets://")) {
+            path.remove_prefix(std::string_view("assets://").size());
+        }
+        const usize slash = path.find('/');
+        const std::string_view name = slash == std::string_view::npos ? path : path.substr(slash + 1);
+        if (!listed_row(name).has_value()) {
+            open_folder(editor, panel, scope, slash == std::string_view::npos ? "assets" : path.substr(0, slash));
+        }
+        const std::optional<usize> row = listed_row(name);
+        REQUIRE(row.has_value());
+        return *row;
+    }
+
+    /// <summary>
+    /// Types into the filter, as a person does: the field stays active.
+    /// </summary>
+    void type_filter(
+      editor_test::headless_editor &editor,
+      asset_browser_panel &panel,
+      imgui_frame_scope &scope,
+      const char *text
+    ) {
+        const kit::record_item *filter = record().find("##" + std::string(asset_browser_panel::FILTER_KEY));
+        REQUIRE(filter != nullptr);
+        ImGui::ActivateItemByID(filter->id);
+        frames(scope, panel, editor, 2);
+        ImGui::GetIO().AddInputCharactersUTF8(text);
+        frames(scope, panel, editor, 2);
+        REQUIRE(panel.filter() == text);
+    }
+
+    /// <summary>
     /// The widths of the glyphs drawn in 'colour' inside 'area', over every window of the frame: quads of four
     /// vertices of the colour that sample the font atlas (not its white pixel), top edge first.
     /// </summary>
@@ -400,7 +606,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(panel.pending_delete_path().empty());
     }
 
-    TEST_CASE("asset_browser_panel - draws one row per primary asset, sorted by path, with its type and status") {
+    TEST_CASE("asset_browser_panel - draws one row per primary asset of the open folder, with its type and status") {
         editor_test::headless_editor editor = {};
         (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "one.png");
         (void) editor.ok("asset.import", core::json::object({{"source", "one.png"}}));
@@ -409,20 +615,37 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
         editor_test::ui_kit uiKit;
         frames(scope, panel, editor, 2);
-        CHECK(panel.rows_drawn() == 2);
-        const std::vector<kit::record_item> rows = items_of(kit::widget_kind::TABLE_ROW);
-        REQUIRE(rows.size() == 2);
-        // The path, the type and the status, in that order; one.png sorts before scenes/.
-        CHECK(record().text_of(rows[0]).starts_with("assets://one.png"));
-        CHECK(record().text_of(rows[1]).starts_with(TEST_SCENE));
-        // The type and the status as people read them, never their ids (the v10 images: "conjure.renderer.material").
-        CHECK(record().text_of(rows[0]).find("Texture") != std::string_view::npos);
-        CHECK(record().text_of(rows[1]).find("Scene") != std::string_view::npos);
-        for (const kit::record_item &row : rows) {
+        // The top: its folders first (a new project's two, prefabs still empty), then its asset.
+        CHECK(panel.rows_drawn() == 3);
+        std::vector<kit::record_item> rows = items_of(kit::widget_kind::TABLE_ROW);
+        REQUIRE(rows.size() == 3);
+        CHECK(record().text_of(rows[0]).starts_with("prefabs"));
+        CHECK(record().text_of(rows[1]).starts_with("scenes"));
+        CHECK(record().text_of(rows[0]).ends_with("Folder"));
+        CHECK(record().text_of(rows[1]).ends_with("Folder"));
+        const auto check_asset = [&](const kit::record_item &row, std::string_view name, std::string_view type) {
+            // The name, the type and the status, in that order; the type and the status as people read them, never
+            // their ids (the v10 images: "conjure.renderer.material").
+            CHECK(record().text_of(row).starts_with(name));
+            CHECK(record().text_of(row).find(type) != std::string_view::npos);
             CHECK(record().text_of(row).find("conjure.") == std::string_view::npos);
             CHECK(record().text_of(row).ends_with("OK"));
-        }
-        // The header: Path, Type and Status (the grips before Type and Status are header items keyed "resize").
+        };
+        check_asset(rows[2], "one.png", "Texture");
+        // The whole path is the row's tooltip, with the uuid.
+        scope.set_mouse(row_point(2), false);
+        frames(scope, panel, editor, 40);
+        CHECK(label_holds("assets://one.png"));
+        CHECK(label_holds(uuid_of(editor, "one.png")));
+        // The folder's own asset once it is open.
+        open_folder(editor, panel, scope, "scenes");
+        rows = items_of(kit::widget_kind::TABLE_ROW);
+        REQUIRE(rows.size() == 1);
+        check_asset(rows[0], "test.scene.json", "Scene");
+        scope.set_mouse(row_point(0), false);
+        frames(scope, panel, editor, 40);
+        CHECK(label_holds(TEST_SCENE));
+        // The header: Name, Type and Status (the grips before Type and Status are header items keyed "resize").
         std::vector<kit::record_item> headers = {};
         for (const kit::record_item &item : items_of(kit::widget_kind::TABLE_HEADER)) {
             if (record().key_of(item) != "resize") {
@@ -430,7 +653,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             }
         }
         REQUIRE(headers.size() == 3);
-        CHECK(record().text_of(headers[0]) == "Path");
+        CHECK(record().text_of(headers[0]) == "Name");
         CHECK(record().text_of(headers[1]) == "Type");
         CHECK(record().text_of(headers[2]) == "Status");
     }
@@ -457,14 +680,19 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
         editor_test::ui_kit uiKit;
         frames(scope, panel, editor, 2);
-        CHECK(panel.rows_drawn() == 2);
-        for (const kit::record_item &row : items_of(kit::widget_kind::TABLE_ROW)) {
-            CHECK(record().text_of(row).starts_with("assets://"));
-            CHECK(record().text_of(row).find("packs://") == std::string_view::npos);
-        }
+        // The project's folders and file alone, in the list and in the tree.
+        CHECK(panel.rows_drawn() == 3);
+        CHECK(listed_row("scenes").has_value());
+        CHECK(listed_row("one.png").has_value());
+        CHECK_FALSE(listed_row("extra.png").has_value());
+        CHECK(tree_names() == std::vector<std::string>{"assets", "prefabs", "scenes"});
+        // Nor does the filter, which looks in every folder, find it.
+        type_filter(editor, panel, scope, "png");
+        CHECK(panel.rows_drawn() == 1);
+        CHECK(listed_row("one.png").has_value());
     }
 
-    TEST_CASE("asset_browser_panel - paths are drawn in the code font, the other columns in the UI font") {
+    TEST_CASE("asset_browser_panel - names are drawn in the code font, the other columns in the UI font") {
         editor_test::headless_editor editor = {};
         testing::temp_directory directory = {};
         (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "one.png");
@@ -554,7 +782,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
         editor_test::ui_kit uiKit;
         frames(scope, panel, editor, 2);
-        REQUIRE(panel.rows_drawn() == 1);
+        REQUIRE(panel.rows_drawn() == 2);
         const kit::record_item *filter = record().find("##" + std::string(asset_browser_panel::FILTER_KEY));
         REQUIRE(filter != nullptr);
         ImGui::ActivateItemByID(filter->id);
@@ -570,7 +798,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         ImGui::ActivateItemByID(record().find("action")->id);
         frames(scope, panel, editor, 2);
         CHECK(panel.filter().empty());
-        CHECK(panel.rows_drawn() == 1);
+        CHECK(panel.rows_drawn() == 2);
     }
 
     TEST_CASE("asset_browser_panel - the filter narrows the rows as it is typed") {
@@ -582,7 +810,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
         editor_test::ui_kit uiKit;
         frames(scope, panel, editor, 2);
-        REQUIRE(panel.rows_drawn() == 2);
+        REQUIRE(panel.rows_drawn() == 3);
         const kit::record_item *filter = record().find("##" + std::string(asset_browser_panel::FILTER_KEY));
         REQUIRE(filter != nullptr);
         CHECK(filter->kind == kit::widget_kind::SEARCH_FIELD);
@@ -593,7 +821,351 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         // Before the edit ends: the rows are narrowed already.
         CHECK(panel.filter() == "one");
         CHECK(panel.rows_drawn() == 1);
-        CHECK(record().text_of(items_of(kit::widget_kind::TABLE_ROW)[0]).starts_with("assets://one.png"));
+        CHECK(record().text_of(items_of(kit::widget_kind::TABLE_ROW)[0]).starts_with("one.png"));
+    }
+
+    TEST_CASE("asset_browser_panel - the tree shows the folders assets lie in, and a click opens one") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        for (const std::string_view path : {"textures/cell.png", "textures/ui/icon.png", "textures-old/gone.png"}) {
+            (void) editor_test::write_tiny_png(assets / path);
+            (void) editor.ok("asset.import", core::json::object({{"source", path}}));
+        }
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        // The top's folders, textures (which holds one) still closed.
+        CHECK(tree_names() == std::vector<std::string>{"assets", "prefabs", "scenes", "textures", "textures-old"});
+        CHECK(panel.rows_drawn() == 4);
+        CHECK(panel.import_folder(editor.context()).empty());
+        // A click opens a folder: its own folders first, then its files by name.
+        open_folder(editor, panel, scope, "textures");
+        CHECK(panel.import_folder(editor.context()) == "textures");
+        CHECK(panel.rows_drawn() == 2);
+        CHECK(listed_row("ui") == std::optional<usize>(0));
+        CHECK(listed_row("cell.png") == std::optional<usize>(1));
+        CHECK(tree_names().size() == 5);
+        // A double click on a folder's row goes in, and the tree opens down to it.
+        double_click(editor, panel, scope, 0);
+        CHECK(panel.import_folder(editor.context()) == "textures/ui");
+        CHECK(panel.rows_drawn() == 1);
+        CHECK(listed_row("icon.png").has_value());
+        CHECK(tree_names() ==
+              std::vector<std::string>{"assets", "prefabs", "scenes", "textures", "ui", "textures-old"});
+        // The open folder is the tree's selected row.
+        for (const kit::record_item &item : items_of(kit::widget_kind::TREE_ROW)) {
+            CHECK((item.text == kit::colour_token::ACCENT_TEXT) == (record().text_of(item) == "ui"));
+        }
+        // Its last asset deleted: the folder is still there, and says it is empty.
+        (void) editor.ok("asset.delete", core::json::object({{"asset", "textures/ui/icon.png"}}));
+        frames(scope, panel, editor, 2);
+        CHECK(panel.import_folder(editor.context()) == "textures/ui");
+        CHECK(panel.rows_drawn() == 0);
+        const kit::record_item *empty = record().find(asset_browser_panel::EMPTY_FOLDER_KEY);
+        REQUIRE(empty != nullptr);
+        CHECK(record().text_of(*empty) == "This folder is empty");
+        CHECK(tree_names().size() == 6);
+        // The folder itself removed outside the editor: the nearest one that is still there is shown.
+        std::error_code removed = {};
+        REQUIRE(std::filesystem::remove(assets / "textures" / "ui", removed));
+        REQUIRE(tree_comes_to(editor, panel, scope, {"assets", "prefabs", "scenes", "textures", "textures-old"}));
+        CHECK(panel.import_folder(editor.context()) == "textures");
+        CHECK(panel.rows_drawn() == 1);
+        CHECK(listed_row("cell.png").has_value());
+    }
+
+    TEST_CASE("asset_browser_panel - empty folders show, by an outlined icon until an asset lies in or below them") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        (void) editor_test::write_tiny_png(assets / "cells" / "cell.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "cells/cell.png"}}));
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        REQUIRE(tree_comes_to(editor, panel, scope, {"assets", "cells", "prefabs", "scenes"}));
+        // One made by the command, one outside the editor with only a folder in it; a hidden one stays out.
+        (void) editor.ok("asset.create_folder", core::json::object({{"path", "blank"}}));
+        std::filesystem::create_directories(assets / "music" / "loops");
+        std::filesystem::create_directories(assets / ".git" / "objects");
+        REQUIRE(tree_comes_to(editor, panel, scope, {"assets", "blank", "cells", "music", "prefabs", "scenes"}));
+        CHECK(listed_row("blank") == std::optional<usize>(0));
+        CHECK(listed_row("music") == std::optional<usize>(2));
+        const usize filled = folder_icon_vertices("cells", 1);
+        const usize outlined = folder_icon_vertices("blank", 1);
+        REQUIRE(filled != 0);
+        REQUIRE(outlined != 0);
+        REQUIRE(filled != outlined);
+        CHECK(folder_icon_vertices("music", 1) == outlined);
+        // The first asset below it fills it and the folder above, the last one gone empties both.
+        (void) editor_test::write_tiny_png(assets / "music" / "loops" / "cover.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "music/loops/cover.png"}}));
+        frames(scope, panel, editor, 1);
+        CHECK(folder_icon_vertices("music", 1) == filled);
+        CHECK(folder_icon_vertices("blank", 1) == outlined);
+        (void) editor.ok("asset.delete", core::json::object({{"asset", "music/loops/cover.png"}}));
+        frames(scope, panel, editor, 1);
+        CHECK(folder_icon_vertices("music", 1) == outlined);
+        // Undo of the folder the command made: it goes from the tree.
+        (void) editor.ok("history.undo");
+        frames(scope, panel, editor, 1);
+        CHECK(folder_icon_vertices("music", 1) == filled);
+        (void) editor.ok("history.redo");
+        (void) editor.ok("asset.create_folder", core::json::object({{"path", "zebra"}}));
+        REQUIRE(tree_comes_to(
+          editor,
+          panel,
+          scope,
+          {"assets", "blank", "cells", "music", "prefabs", "scenes", "zebra"}
+        ));
+        (void) editor.ok("history.undo");
+        REQUIRE(tree_comes_to(editor, panel, scope, {"assets", "blank", "cells", "music", "prefabs", "scenes"}));
+    }
+
+    TEST_CASE("regression - an open row menu never acts on the asset that a new row puts in its place") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        for (const std::string_view path : {"a.png", "b.png"}) {
+            (void) editor_test::write_tiny_png(assets / path);
+            (void) editor.ok("asset.import", core::json::object({{"source", path}}));
+        }
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        right_click(editor, panel, scope, row_of(editor, panel, scope, "b.png"));
+        REQUIRE(menu_labels().size() == 3);
+        CHECK(panel.selected_path() == "assets://b.png");
+        const kit::record_item *item = record().find(asset_browser_panel::DELETE_ITEM);
+        REQUIRE(item != nullptr);
+        const u32 deleteId = item->id;
+        // A folder made meanwhile (by an AI client) comes before the files: a.png is where b.png was.
+        (void) editor.ok("asset.create_folder", core::json::object({{"path", "audio"}}));
+        REQUIRE(editor_test::step_until([&] {
+            draw_frame(scope, panel, editor);
+        }, [&] {
+            return listed_row("audio").has_value();
+        }));
+        draw_frame(scope, panel, editor);
+        CHECK(panel.selected_path() == "assets://b.png");
+        CHECK(menu_labels().empty());
+        ImGui::ActivateItemByID(deleteId);
+        frames(scope, panel, editor, 3);
+        CHECK(std::filesystem::is_regular_file(assets / "a.png"));
+        // Opened again, it is b.png's.
+        right_click(editor, panel, scope, row_of(editor, panel, scope, "b.png"));
+        CHECK(menu_labels().size() == 3);
+        ImGui::ActivateItemByID(record().find(asset_browser_panel::DELETE_ITEM)->id);
+        frames(scope, panel, editor, 3);
+        CHECK_FALSE(std::filesystem::exists(assets / "b.png"));
+        CHECK(std::filesystem::is_regular_file(assets / "a.png"));
+    }
+
+    TEST_CASE("asset_browser_panel - collapsing a folder above the open one opens it") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        std::filesystem::create_directories(assets / "art" / "ui");
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        REQUIRE(tree_comes_to(editor, panel, scope, {"assets", "art", "prefabs", "scenes"}));
+        open_folder(editor, panel, scope, "art");
+        double_click(editor, panel, scope, *listed_row("ui"));
+        REQUIRE(panel.import_folder(editor.context()) == "art/ui");
+        REQUIRE(tree_names().size() == 5);
+        const auto click_chevron = [&](std::string_view name, u16 depth) {
+            for (const kit::record_item &item : items_of(kit::widget_kind::TREE_ROW)) {
+                if (record().text_of(item) == name) {
+                    const kit::kit_context &kit = *kit::current();
+                    const kit::tree_row row = {
+                      .name = name,
+                      .icon = "asset.folder",
+                      .depth = depth,
+                      .hasChildren = true,
+                    };
+                    const kit::tree_row_parts parts =
+                      kit::arrange_tree_row(row, item.bounds, kit.metrics(), kit.tokens());
+                    click_at(editor, panel, scope, parts.chevron.centre());
+                    return;
+                }
+            }
+            FAIL("the tree shows no folder named " << name);
+        };
+        click_chevron("art", 1);
+        CHECK(tree_names().size() == 4);
+        CHECK(panel.import_folder(editor.context()) == "art");
+        CHECK(listed_row("ui").has_value());
+        // Expanded again, nothing else is opened.
+        click_chevron("art", 1);
+        CHECK(tree_names().size() == 5);
+        CHECK(panel.import_folder(editor.context()) == "art");
+    }
+
+    TEST_CASE("asset_browser_panel - a panel too narrow for the tree shows the list alone") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const auto draw_at = [&](f32 width) {
+            for (int frame = 0; frame < 3; ++frame) {
+                panel.update(editor.context());
+                scope.begin_frame();
+                {
+                    const editor_test::kit_frame kitFrame(editor.context());
+                    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                    ImGui::SetNextWindowSize(ImVec2(width, 500.0f), ImGuiCond_Always);
+                    panel.draw(editor.context());
+                }
+                scope.end_frame();
+            }
+        };
+        const usize folders = tree_names().size();
+        draw_at(190.0f);
+        CHECK(tree_names().empty());
+        CHECK(panel.rows_drawn() == 2);
+        draw_at(900.0f);
+        CHECK(tree_names().size() == folders);
+        const kit::rect tree = items_of(kit::widget_kind::TREE_ROW)[0].bounds;
+        CHECK(tree.max.x <= items_of(kit::widget_kind::TABLE_ROW)[0].bounds.min.x);
+    }
+
+    TEST_CASE("asset_browser_panel - the import field spells a folder typed in another letter case as the disk does") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        (void) editor_test::write_tiny_png(assets / "textures" / "cell.png");
+        if (!std::filesystem::exists(assets / "Textures")) {
+            MESSAGE("this disk tells letter case apart: nothing to check");
+            return;
+        }
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const kit::record_item *field = record().find("##" + std::string(asset_browser_panel::IMPORT_FIELD_KEY));
+        REQUIRE(field != nullptr);
+        ImGui::ActivateItemByID(field->id);
+        frames(scope, panel, editor, 2);
+        ImGui::GetIO().AddInputCharactersUTF8("Textures/Cell.png");
+        frames(scope, panel, editor, 2);
+        ImGui::ActivateItemByID(record().find(asset_browser_panel::IMPORT_KEY)->id);
+        frames(scope, panel, editor, 3);
+        CHECK(tree_names() == std::vector<std::string>{"assets", "prefabs", "scenes", "textures"});
+        CHECK_FALSE(uuid_of(editor, "textures/cell.png").empty());
+    }
+
+    TEST_CASE("asset_browser_panel - a project with folders and no asset yet shows them") {
+        editor_test::headless_editor editor = {};
+        std::filesystem::create_directories(editor.project_directory() / "assets" / "art" / "ui");
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        REQUIRE(tree_comes_to(editor, panel, scope, {"assets", "art", "prefabs", "scenes"}));
+        CHECK(record().find(asset_browser_panel::NO_ASSETS_KEY) == nullptr);
+        REQUIRE(listed_row("art") == std::optional<usize>(0));
+        double_click(editor, panel, scope, 0);
+        CHECK(listed_row("ui") == std::optional<usize>(0));
+        double_click(editor, panel, scope, 0);
+        CHECK(panel.import_folder(editor.context()) == "art/ui");
+        CHECK(record().find(asset_browser_panel::EMPTY_FOLDER_KEY) != nullptr);
+    }
+
+    TEST_CASE("asset_browser_panel - a dropped folder brings its empty subfolders, one undo step for all") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const testing::temp_directory outside("drop");
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        (void) editor_test::write_tiny_png(outside.path() / "Level" / "art" / "tile.png");
+        std::filesystem::create_directories(outside.path() / "Level" / "sounds" / "steps");
+        std::filesystem::create_directories(outside.path() / "Level" / ".cache");
+        std::filesystem::create_directories(outside.path() / "Later");
+        asset_browser_panel panel = {};
+        const usize steps = editor.context().undo().size();
+        SUBCASE("beside files") {
+            const std::array<std::string, 1> drop = {dropped_path(outside.path() / "Level")};
+            panel.import_files(editor.context(), drop);
+            finish_import(editor, panel);
+            CHECK(std::filesystem::is_regular_file(assets / "Level" / "art" / "tile.png"));
+            CHECK(std::filesystem::is_directory(assets / "Level" / "sounds" / "steps"));
+            CHECK_FALSE(std::filesystem::exists(assets / "Level" / ".cache"));
+            REQUIRE(editor.context().undo().size() == steps + 1);
+            CHECK(editor.context().undo().entries().back()->label == "Import 1 file");
+            (void) editor.ok("history.undo");
+            CHECK_FALSE(std::filesystem::exists(assets / "Level"));
+            (void) editor.ok("history.redo");
+            CHECK(std::filesystem::is_directory(assets / "Level" / "sounds" / "steps"));
+        }
+        SUBCASE("an empty folder alone is made") {
+            const std::array<std::string, 1> drop = {dropped_path(outside.path() / "Later")};
+            panel.import_files(editor.context(), drop);
+            REQUIRE(panel.importing());
+            finish_import(editor, panel);
+            CHECK(std::filesystem::is_directory(assets / "Later"));
+            REQUIRE(editor.context().undo().size() == steps + 1);
+            CHECK(editor.context().undo().entries().back()->label == "Create folder 'assets://Later'");
+            (void) editor.ok("history.undo");
+            CHECK_FALSE(std::filesystem::exists(assets / "Later"));
+        }
+    }
+
+    TEST_CASE("asset_browser_panel - a folder's row has no asset menu, and Enter on it goes in") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const std::optional<usize> scenes = listed_row("scenes");
+        REQUIRE(scenes.has_value());
+        right_click(editor, panel, scope, *scenes);
+        CHECK(menu_labels().empty());
+        click(editor, panel, scope, *scenes);
+        CHECK(panel.selected_path() == "assets://scenes");
+        CHECK(panel.import_folder(editor.context()).empty());
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
+        draw_frame(scope, panel, editor);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
+        frames(scope, panel, editor, 2);
+        CHECK(panel.import_folder(editor.context()) == "scenes");
+        CHECK(listed_row("test.scene.json").has_value());
+    }
+
+    TEST_CASE("asset_browser_panel - the filter searches the open folder and everything below it") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        for (const std::string_view path : {"cell.png", "textures/cell.png", "textures/ui/cell.png"}) {
+            (void) editor_test::write_tiny_png(assets / path);
+            (void) editor.ok("asset.import", core::json::object({{"source", path}}));
+        }
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        // From the top: every one, by its path, and no folders.
+        type_filter(editor, panel, scope, "cell");
+        CHECK(panel.rows_drawn() == 3);
+        CHECK(listed_row("cell.png").has_value());
+        CHECK(listed_row("textures/cell.png").has_value());
+        CHECK(listed_row("textures/ui/cell.png").has_value());
+        // With a folder open: those in it and below it, by their paths from there.
+        open_folder(editor, panel, scope, "textures");
+        CHECK(panel.filter() == "cell");
+        CHECK(panel.rows_drawn() == 2);
+        CHECK(listed_row("cell.png").has_value());
+        CHECK(listed_row("ui/cell.png").has_value());
+        // The folder's own path is not searched: it is the same for every row.
+        ImGui::ClearActiveID();
+        frames(scope, panel, editor, 2);
+        type_filter(editor, panel, scope, "textures");
+        CHECK(panel.rows_drawn() == 0);
+        // The empty state stands beside the tree.
+        REQUIRE(record().find(asset_browser_panel::NO_MATCH_KEY) != nullptr);
+        CHECK(record().text_of(*record().find(asset_browser_panel::NO_MATCH_KEY)) ==
+              "No assets in textures match the filter");
+        CHECK(tree_names() == std::vector<std::string>{"assets", "prefabs", "scenes", "textures"});
     }
 
     TEST_CASE("regression - code sweep F531 the filter ignores case: \"player\" finds Player.prefab.json") {
@@ -620,7 +1192,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             CHECK(panel.filter() == "player");
             REQUIRE(panel.rows_drawn() == 1);
             CHECK(record().text_of(items_of(kit::widget_kind::TABLE_ROW)[0]).starts_with(
-              "assets://prefabs/Player.prefab.json"
+              "prefabs/Player.prefab.json"
             ));
             // Upper case in the filter finds the lower case of the path as well.
             ImGui::GetIO().AddInputCharactersUTF8(".PREFAB");
@@ -634,7 +1206,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             CHECK(panel.filter() == "\xC3\xA9" "cran");
             REQUIRE(panel.rows_drawn() == 1);
             CHECK(record().text_of(items_of(kit::widget_kind::TABLE_ROW)[0]).starts_with(
-              "assets://\xC3\x89" "cran.png"
+              "\xC3\x89" "cran.png"
             ));
         }
     }
@@ -658,27 +1230,35 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         scope.set_mouse(math::vec2(1100.0f, 700.0f), false);
         frames(scope, panel, editor, 3);
         REQUIRE(panel.rows_drawn() > 0);
-        const testing::allocation_scope steady = {};
-        draw_frame(scope, panel, editor);
-        const u64 allocations = steady.allocation_count();
-        CHECK(allocations < ASSET_COUNT);
-        // The control, in the same run: a record moved, so the next draw builds the rows (at least one allocation
-        // per asset: records() copies each path), and the draw after it is steady again.
-        const std::optional<assets::asset_id> moved =
-          database->find_by_path("assets://a_folder_of_textures/a_name_past_the_small_string_00.png");
-        REQUIRE(moved.has_value());
-        CONJURE_REQUIRE_OK(database->move_asset(*moved, "assets://a_folder_of_textures/moved.png"));
-        u64 rebuilt = 0;
-        {
-            const testing::allocation_scope rebuild = {};
+        const auto allocations_of_a_draw = [&] {
+            const testing::allocation_scope counted = {};
             draw_frame(scope, panel, editor);
-            rebuilt = rebuild.allocation_count();
+            return counted.allocation_count();
+        };
+        core::jobs::job_system *jobs = editor.context().engine_context().jobs;
+        REQUIRE(jobs != nullptr);
+        {
+            // The counter counts every thread, so the listing of the disk's folders is held (asset_folders.h).
+            const held_workers held(editor);
+            draw_frame(scope, panel, editor);
+            CHECK(allocations_of_a_draw() < ASSET_COUNT);
+            // The control, in the same run: a record moved, so the next draw builds the rows (at least one allocation
+            // per asset: records() copies each path), and the draw after it is steady again.
+            const std::optional<assets::asset_id> moved =
+              database->find_by_path("assets://a_folder_of_textures/a_name_past_the_small_string_00.png");
+            REQUIRE(moved.has_value());
+            CONJURE_REQUIRE_OK(database->move_asset(*moved, "assets://a_folder_of_textures/moved.png"));
+            CHECK(allocations_of_a_draw() >= ASSET_COUNT);
+            CHECK(allocations_of_a_draw() < ASSET_COUNT);
         }
-        CHECK(rebuilt >= ASSET_COUNT);
-        const testing::allocation_scope settled = {};
+        // A draw that takes over a listing with the same folders builds nothing either.
+        jobs->wait_idle();
         draw_frame(scope, panel, editor);
-        const u64 afterwards = settled.allocation_count();
-        CHECK(afterwards < ASSET_COUNT);
+        editor.context().note_asset_folders_changed();
+        draw_frame(scope, panel, editor);
+        jobs->wait_idle();
+        const held_workers held(editor);
+        CHECK(allocations_of_a_draw() < ASSET_COUNT);
     }
 
     TEST_CASE("asset_browser_panel - an import, a move, a delete, its undo and a lost source show on the next draw") {
@@ -688,17 +1268,18 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
         editor_test::ui_kit uiKit;
         frames(scope, panel, editor, 2);
-        REQUIRE(panel.rows_drawn() == 1);
-        const auto first_row = [] {
+        REQUIRE(panel.rows_drawn() == 2);
+        // The top's assets come after its folders, prefabs and scenes.
+        const auto last_row = [] {
             const std::vector<kit::record_item> rows = items_of(kit::widget_kind::TABLE_ROW);
             REQUIRE_FALSE(rows.empty());
-            return std::string(record().text_of(rows.front()));
+            return std::string(record().text_of(rows.back()));
         };
         (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "one.png");
         (void) editor.ok("asset.import", core::json::object({{"source", "one.png"}}));
         draw_frame(scope, panel, editor);
-        CHECK(panel.rows_drawn() == 2);
-        CHECK(first_row().starts_with("assets://one.png"));
+        CHECK(panel.rows_drawn() == 3);
+        CHECK(last_row().starts_with("one.png"));
         // Moved by the database, as hot reload rebinds a source moved outside the editor.
         assets::asset_database *database = editor.context().asset_database();
         REQUIRE(database != nullptr);
@@ -707,23 +1288,23 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         REQUIRE(id.has_value());
         CONJURE_REQUIRE_OK(database->move_asset(*id, "assets://renamed.png"));
         draw_frame(scope, panel, editor);
-        CHECK(first_row().starts_with("assets://renamed.png"));
+        CHECK(last_row().starts_with("renamed.png"));
         (void) editor.ok("asset.delete", core::json::object({{"asset", uuid}}));
         draw_frame(scope, panel, editor);
-        CHECK(panel.rows_drawn() == 1);
-        CHECK(first_row().starts_with(TEST_SCENE));
+        CHECK(panel.rows_drawn() == 2);
+        CHECK(last_row().starts_with("scenes"));
         (void) editor.ok("history.undo");
         draw_frame(scope, panel, editor);
-        CHECK(panel.rows_drawn() == 2);
-        CHECK(first_row().starts_with("assets://renamed.png"));
-        CHECK(first_row().ends_with("OK"));
+        CHECK(panel.rows_drawn() == 3);
+        CHECK(last_row().starts_with("renamed.png"));
+        CHECK(last_row().ends_with("OK"));
         // The source deleted behind the editor's back, and a scan: its status changes.
         std::error_code removed = {};
         REQUIRE(std::filesystem::remove(editor.project_directory() / "assets" / "renamed.png", removed));
         CONJURE_REQUIRE_OK(database->scan());
         draw_frame(scope, panel, editor);
-        CHECK(first_row().starts_with("assets://renamed.png"));
-        CHECK(first_row().ends_with("Missing source"));
+        CHECK(last_row().starts_with("renamed.png"));
+        CHECK(last_row().ends_with("Missing source"));
     }
 
     TEST_CASE("asset_browser_panel - a type removed or registered without a record change shows on the next draw") {
@@ -746,7 +1327,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
         editor_test::ui_kit uiKit;
         frames(scope, panel, editor, 2);
-        const usize row = row_of(editor, "blank.ui.json");
+        const usize row = row_of(editor, panel, scope, "blank.ui.json");
         const auto row_text = [row] {
             const std::vector<kit::record_item> rows = items_of(kit::widget_kind::TABLE_ROW);
             REQUIRE(row < rows.size());
@@ -891,7 +1472,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(std::filesystem::is_regular_file(assets / "dropped here.png"));
         CHECK(editor.ok("asset.info", core::json::object({{"asset", "dropped here.png"}})).root()["uuid"].is_string());
         frames(scope, panel, editor, 2);
-        CHECK(panel.rows_drawn() == 2);
+        CHECK(panel.rows_drawn() == 3);
     }
 
     TEST_CASE("asset_browser_panel - a dropped folder imports its files under its name as one undo step") {
@@ -1110,11 +1691,16 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
     TEST_CASE("asset_browser_panel - a drop with nothing to import says so once, at INFO") {
         editor_test::headless_editor editor = {};
         const testing::temp_directory outside("drop");
-        REQUIRE(outside.write_text("Empty/.hidden", "x").has_value());
+        // Two hidden files: neither a file nor a folder of the drop is taken.
+        REQUIRE(outside.write_text(".hidden", "x").has_value());
+        REQUIRE(outside.write_text("Thumbs.db", "x").has_value());
         asset_browser_panel panel = {};
         const editor_test::info_log_scope infoLines = {};
         const testing::log_capture logs;
-        const std::array<std::string, 1> drop = {dropped_path(outside.path() / "Empty")};
+        const std::array<std::string, 2> drop = {
+          dropped_path(outside.path() / ".hidden"),
+          dropped_path(outside.path() / "Thumbs.db"),
+        };
         panel.import_files(editor.context(), drop);
         CHECK_FALSE(panel.importing());
         CHECK(logs.contains(core::log_level::INFO, "The drop holds no files to import."));
@@ -1234,7 +1820,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         panel.import_files(editor.context(), drop);
         REQUIRE(panel.has_pending_import());
         frames(scope, panel, editor, 2);
-        CHECK(label_holds("This drop holds more than 10,000 files. Drop smaller folders, a few at a time."));
+        CHECK(label_holds("This drop holds more than 10,000 files or folders. Drop smaller folders, a few at a time."));
         CHECK_FALSE(label_holds("One undo removes"));
         CHECK(record().find("confirm") == nullptr);
         const kit::record_item *close = record().find("cancel");
@@ -1444,6 +2030,115 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(std::filesystem::is_regular_file(editor.project_directory() / "assets" / "hero.png"));
     }
 
+    TEST_CASE("asset_browser_panel - a drop lands in the open folder, also while a filter is typed, and undo takes it "
+      "back") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        (void) editor_test::write_tiny_png(assets / "textures" / "cell.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "textures/cell.png"}}));
+        (void) editor.ok("scene.save");
+        const testing::temp_directory outside("drop");
+        const std::filesystem::path hero = editor_test::write_tiny_png(outside.path() / "hero.png");
+        const std::filesystem::path other = editor_test::write_tiny_png(outside.path() / "other.png");
+        (void) editor_test::write_tiny_png(outside.path() / "Sprites" / "slime.png");
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        open_folder(editor, panel, scope, "textures");
+        const usize steps = editor.context().undo().size();
+        const auto drop_here = [&](std::span<const std::string> paths) {
+            panel.offer_drop(paths);
+            draw_frame(scope, panel, editor);
+            REQUIRE(panel.withdraw_drop());
+            finish_import(editor, panel);
+            frames(scope, panel, editor, 2);
+        };
+        SUBCASE("one file") {
+            // The pointer over another folder of the tree changes nothing.
+            for (const kit::record_item &item : items_of(kit::widget_kind::TREE_ROW)) {
+                if (record().text_of(item) == "scenes") {
+                    scope.set_mouse(item.bounds.centre(), false);
+                }
+            }
+            drop_here(std::array<std::string, 1>{dropped_path(hero)});
+            CHECK(std::filesystem::is_regular_file(assets / "textures" / "hero.png"));
+            CHECK_FALSE(std::filesystem::exists(assets / "hero.png"));
+            CHECK(listed_row("hero.png").has_value());
+            REQUIRE(editor.context().undo().size() == steps + 1);
+            (void) editor.ok("history.undo");
+            CHECK_FALSE(std::filesystem::exists(assets / "textures" / "hero.png"));
+        }
+        SUBCASE("one file, a filter typed that does not match it") {
+            type_filter(editor, panel, scope, "cell");
+            drop_here(std::array<std::string, 1>{dropped_path(hero)});
+            CHECK(std::filesystem::is_regular_file(assets / "textures" / "hero.png"));
+            CHECK_FALSE(std::filesystem::exists(assets / "hero.png"));
+            CHECK(panel.filter() == "cell");
+            REQUIRE(editor.context().undo().size() == steps + 1);
+            (void) editor.ok("history.undo");
+            CHECK_FALSE(std::filesystem::exists(assets / "textures" / "hero.png"));
+        }
+        SUBCASE("a folder and a file together") {
+            drop_here(std::array<std::string, 2>{dropped_path(outside.path() / "Sprites"), dropped_path(other)});
+            CHECK(std::filesystem::is_regular_file(assets / "textures" / "Sprites" / "slime.png"));
+            CHECK(std::filesystem::is_regular_file(assets / "textures" / "other.png"));
+            CHECK_FALSE(std::filesystem::exists(assets / "Sprites"));
+            CHECK(listed_row("Sprites").has_value());
+            REQUIRE(editor.context().undo().size() == steps + 1);
+            (void) editor.ok("history.undo");
+            CHECK_FALSE(std::filesystem::exists(assets / "textures" / "Sprites"));
+            CHECK_FALSE(std::filesystem::exists(assets / "textures" / "other.png"));
+            CHECK(std::filesystem::is_regular_file(assets / "textures" / "cell.png"));
+        }
+        SUBCASE("a folder already in the project's assets imports where it is") {
+            (void) editor_test::write_tiny_png(assets / "Kept" / "kept.png");
+            drop_here(std::array<std::string, 1>{dropped_path(assets / "Kept")});
+            CHECK_FALSE(uuid_of(editor, "Kept/kept.png").empty());
+            CHECK_FALSE(std::filesystem::exists(assets / "textures" / "Kept"));
+        }
+        SUBCASE("the open folder gone from the disk: the nearest one above it") {
+            std::filesystem::remove_all(assets / "textures");
+            drop_here(std::array<std::string, 1>{dropped_path(hero)});
+            CHECK(std::filesystem::is_regular_file(assets / "hero.png"));
+            CHECK_FALSE(std::filesystem::exists(assets / "textures"));
+        }
+    }
+
+    TEST_CASE("asset_browser_panel - the import field puts a file from outside into the open folder") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        (void) editor_test::write_tiny_png(assets / "textures" / "cell.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "textures/cell.png"}}));
+        (void) editor_test::write_tiny_png(assets / "here.png");
+        const testing::temp_directory outside("import");
+        const std::filesystem::path hero = editor_test::write_tiny_png(outside.path() / "hero.png");
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        open_folder(editor, panel, scope, "textures");
+        const auto import = [&](const std::string &path) {
+            const kit::record_item *field = record().find("##" + std::string(asset_browser_panel::IMPORT_FIELD_KEY));
+            REQUIRE(field != nullptr);
+            ImGui::ActivateItemByID(field->id);
+            frames(scope, panel, editor, 2);
+            ImGui::GetIO().AddInputCharactersUTF8(path.c_str());
+            frames(scope, panel, editor, 2);
+            ImGui::ActivateItemByID(record().find(asset_browser_panel::IMPORT_KEY)->id);
+            frames(scope, panel, editor, 2);
+        };
+        import(dropped_path(hero));
+        CHECK(std::filesystem::is_regular_file(assets / "textures" / "hero.png"));
+        CHECK_FALSE(std::filesystem::exists(assets / "hero.png"));
+        // A file that is an asset's already, by either way of naming it, imports where it is.
+        import("here.png");
+        CHECK_FALSE(uuid_of(editor, "here.png").empty());
+        CHECK_FALSE(std::filesystem::exists(assets / "textures" / "here.png"));
+        import(dropped_path(assets / "here.png"));
+        CHECK_FALSE(std::filesystem::exists(assets / "textures" / "here.png"));
+    }
+
     TEST_CASE("asset_browser_panel - a drop with a row's context menu open is not taken") {
         editor_test::headless_editor editor = {};
         (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "one.png");
@@ -1455,7 +2150,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
         editor_test::ui_kit uiKit;
         frames(scope, panel, editor, 2);
-        right_click(editor, panel, scope, row_of(editor, "one.png"));
+        right_click(editor, panel, scope, row_of(editor, panel, scope, "one.png"));
         REQUIRE_FALSE(menu_labels().empty());
         // The pointer over the panel, away from the menu.
         scope.set_mouse(math::vec2(800.0f, 450.0f), false);
@@ -1497,22 +2192,22 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
         editor_test::ui_kit uiKit;
         frames(scope, panel, editor, 2);
-        click(editor, panel, scope, row_of(editor, "scenes/test.scene.json"));
+        click(editor, panel, scope, row_of(editor, panel, scope, "scenes/test.scene.json"));
         CHECK(panel.selected_path() == TEST_SCENE);
         CHECK(editor.context().scene_path() == "assets://scenes/other.scene.json");
         // The selected look: everything on the row in accentText.
-        CHECK(items_of(kit::widget_kind::TABLE_ROW)[row_of(editor, "scenes/test.scene.json")].text ==
+        CHECK(items_of(kit::widget_kind::TABLE_ROW)[row_of(editor, panel, scope, "scenes/test.scene.json")].text ==
           kit::colour_token::ACCENT_TEXT);
         // A double click asks the workspace to open the scene (behind its unsaved-changes question): the panel sends
         // no scene.open itself.
         CHECK_FALSE(panel.take_open_scene_request().has_value());
-        double_click(editor, panel, scope, row_of(editor, "scenes/test.scene.json"));
+        double_click(editor, panel, scope, row_of(editor, panel, scope, "scenes/test.scene.json"));
         CHECK(panel.take_open_scene_request() == std::optional<std::string>(std::string(TEST_SCENE)));
         CHECK_FALSE(panel.take_open_scene_request().has_value());
         CHECK(editor.context().scene_path() == "assets://scenes/other.scene.json");
         // On the prefab: an instance of it in the open scene, one undo step.
         const usize undoSteps = editor.context().undo().size();
-        double_click(editor, panel, scope, row_of(editor, "prefabs/cell.prefab.json"));
+        double_click(editor, panel, scope, row_of(editor, panel, scope, "prefabs/cell.prefab.json"));
         CHECK(panel.selected_path().ends_with("prefabs/cell.prefab.json"));
         CHECK(editor.context().undo().size() == undoSteps + 1);
     }
@@ -1525,7 +2220,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
         editor_test::ui_kit uiKit;
         frames(scope, panel, editor, 2);
-        click(editor, panel, scope, row_of(editor, "scenes/test.scene.json"));
+        click(editor, panel, scope, row_of(editor, panel, scope, "scenes/test.scene.json"));
         REQUIRE(panel.selected_path() == TEST_SCENE);
         REQUIRE(editor.context().scene_path() == "assets://scenes/other.scene.json");
         ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
@@ -1564,7 +2259,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         frames(scope, panel, editor, 2);
 
         // On a scene: Open scene, and the right click selected the row.
-        right_click(editor, panel, scope, row_of(editor, "scenes/test.scene.json"));
+        right_click(editor, panel, scope, row_of(editor, panel, scope, "scenes/test.scene.json"));
         CHECK(panel.selected_path() == TEST_SCENE);
         CHECK(menu_labels() == std::vector<std::string>{"Reimport", "Open scene", "Copy UUID", "Delete"});
         // Delete is the error tone's: a destructive action.
@@ -1577,7 +2272,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(editor.context().scene_path() == "assets://scenes/other.scene.json");
 
         // On a prefab: Instantiate instead.
-        right_click(editor, panel, scope, row_of(editor, "prefabs/cell.prefab.json"));
+        right_click(editor, panel, scope, row_of(editor, panel, scope, "prefabs/cell.prefab.json"));
         CHECK(menu_labels() == std::vector<std::string>{"Reimport", "Instantiate", "Copy UUID", "Delete"});
         frames(scope, panel, editor, 1);
 
@@ -1590,7 +2285,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(menu_labels().empty());
 
         // Copy UUID puts the asset's uuid on the clipboard.
-        const usize scene = row_of(editor, "scenes/test.scene.json");
+        const usize scene = row_of(editor, panel, scope, "scenes/test.scene.json");
         click_asset_menu(editor, panel, scope, scene, asset_browser_panel::COPY_UUID_ITEM);
         CHECK(std::string_view(ImGui::GetClipboardText()) == uuid_of(editor, TEST_SCENE));
 
@@ -1607,7 +2302,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
         editor_test::ui_kit uiKit;
         frames(scope, panel, editor, 2);
-        const math::vec2 from = row_point(row_of(editor, "scenes/test.scene.json"));
+        const math::vec2 from = row_point(row_of(editor, panel, scope, "scenes/test.scene.json"));
         scope.set_mouse(from, false);
         draw_frame(scope, panel, editor);
         scope.set_mouse(from, true);
@@ -1767,7 +2462,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         editor_test::ui_kit uiKit;
         capture_clipboard();
         frames(scope, panel, editor, 2);
-        const usize scene = row_of(editor, "scenes/test.scene.json");
+        const usize scene = row_of(editor, panel, scope, "scenes/test.scene.json");
         const std::string uuid = uuid_of(editor, TEST_SCENE);
         std::vector<kit::record_item> grips = {};
         for (const kit::record_item &item : items_of(kit::widget_kind::TABLE_HEADER)) {
@@ -1902,7 +2597,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         frames(scope, panel, editor, 2);
         // The row's Delete raises it.
         (void) editor.create_entity("Unsaved");
-        const usize scene = row_of(editor, "scenes/test.scene.json");
+        const usize scene = row_of(editor, panel, scope, "scenes/test.scene.json");
         click_asset_menu(editor, panel, scope, scene, asset_browser_panel::DELETE_ITEM);
         REQUIRE(panel.has_pending_delete());
         frames(scope, panel, editor, 2);
@@ -2031,7 +2726,8 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         // With a scene the activation reaches Instantiate: the prefab is instantiated.
         u64 revision = editor.context().revision();
         const usize undoSteps = editor.context().undo().size();
-        click_asset_menu(editor, panel, scope, row_of(editor, "prefabs/cell.prefab.json"), "instantiate");
+        const usize prefab = row_of(editor, panel, scope, "prefabs/cell.prefab.json");
+        click_asset_menu(editor, panel, scope, prefab, "instantiate");
         CHECK(editor.context().revision() != revision);
         CHECK(editor.context().undo().size() == undoSteps + 1);
 
@@ -2041,7 +2737,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         revision = editor.context().revision();
         {
             const testing::log_capture logs;
-            click_asset_menu(editor, panel, scope, row_of(editor, "prefabs/cell.prefab.json"), "instantiate");
+            click_asset_menu(editor, panel, scope, prefab, "instantiate");
             CHECK(logs.count(core::log_level::WARN) == 0);
         }
         CHECK(editor.context().revision() == revision);
@@ -2070,7 +2766,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
         editor_test::ui_kit uiKit;
         frames(scope, panel, editor, 2);
-        click(editor, panel, scope, row_of(editor, "one.png"));
+        click(editor, panel, scope, row_of(editor, panel, scope, "one.png"));
         kit_test::kit_probe_scope probe;
         const auto sweep = [&](std::string_view what) {
             for (const std::string_view name : kit_test::builtin_theme_names()) {
@@ -2095,7 +2791,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         };
         sweep("the table");
         // A row's context menu open over it.
-        right_click(editor, panel, scope, row_of(editor, "prefabs/cell.prefab.json"));
+        right_click(editor, panel, scope, row_of(editor, panel, scope, "prefabs/cell.prefab.json"));
         REQUIRE_FALSE(menu_labels().empty());
         sweep("the context menu");
         // The delete dialog up.

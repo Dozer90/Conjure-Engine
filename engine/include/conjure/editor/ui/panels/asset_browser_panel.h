@@ -8,8 +8,10 @@
 #include "conjure/core/api.h"
 #include "conjure/core/types.h"
 
+#include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -17,57 +19,68 @@
 #include <vector>
 
 // The asset browser (docs/design/04_editor.md 3.14; docs/design/04b_editor_widget_kit.md 3.16.11: a table now, tiles
-// once a thumbnail source exists), drawn with the widget kit: the database's primary assets in a kit::table_view sorted
-// by path (Path in the code font, Type, Status; Type and Status resizable by the grips before them (their leading
-// edges; Path takes what they leave), a double click on one giving it its width back), under a tool strip with the
-// filter, the file to import and Import; all through asset.* and prefab.instantiate, and scenes opened through the
-// workspace (scene.open behind its unsaved-changes question).
+// once a thumbnail source exists), drawn with the widget kit: a tree of the project's folders (kit::tree_view) beside
+// what the open one holds (kit::table_view: its folders first, then its primary assets; Name in the code font, Type,
+// Status; Type and Status resizable by the grips before them (their leading edges; Name takes what they leave), a
+// double click on one giving it its width back), a divider between the two that drags (kit::split_view), under a tool
+// strip with the filter, the file to import and Import; all through asset.* and prefab.instantiate, and scenes opened
+// through the workspace (scene.open behind its unsaved-changes question).
 //
-// - The filter narrows the rows to the paths that hold its text, as it is typed, ignoring case for every letter that
-//   has one (Unicode simple case folding, core::str::icontains_unicode): "player" finds Player.prefab.json and "écran"
-//   finds Écran.png. No locale rules and no folds to several letters: "STRASSE" does not find straße. The import
-//   field takes a file (absolute, or relative to assets://); Enter in it, or Import, sends asset.import and clears it.
-//   Import is disabled while the field is empty.
+// - The panel opens on the top of assets://. A click on a folder in the tree, or a double click on one in the list
+//   (or Enter on it), opens it, and so does collapsing a folder above the open one. Every folder under assets://
+//   shows, but links to folders and hidden ones (".git") without an asset in them; its icon is an outline while the
+//   panel shows no asset in it or below it, and filled otherwise. A folder made or removed outside the editor shows
+//   within a second or two (asset_folders.h). An open folder that goes gives way to the nearest one above it that is
+//   still there; one that holds nothing says so.
+// - The filter searches the open folder at every depth, as it is typed: it lists each asset whose path below that
+//   folder holds its text, by that path, ignoring case for every letter that has one (Unicode simple case folding,
+//   core::str::icontains_unicode): "player" finds Player.prefab.json and "écran" finds Écran.png. No locale rules
+//   and no folds to several letters: "STRASSE" does not find straße.
+// - What is imported from here, by the field, by a drop or by Assets > Import..., lands in the open folder
+//   (import_folder), also while a filter is typed. The import field takes a file (absolute, or relative to assets://);
+//   Enter in it, or Import, sends asset.import and clears it. Import is disabled while the field is empty.
 // - The rows are kept between draws and built again only when the database's records (asset_database::revision),
-//   the registered asset types (a module loaded or unloaded) or the filter change (code sweep F530).
-// - A click selects a row (the selection is the panel's); the pointer resting on a row shows its uuid. A double click
-//   on a row, or Enter on the row the keyboard is on (kit::table_row::activated), opens its asset: a scene is asked of
-//   the workspace (take_open_scene_request), which opens it as File > Open scene does, asking first while the open
-//   scene has unsaved changes; a prefab is instantiated into the open scene (prefab.instantiate); other assets have no
-//   opening.
+//   the registered asset types (a module loaded or unloaded), the open folder or the filter change (code sweep F530).
+// - A click selects a row (the selection is the panel's); the pointer resting on a row shows its whole path and, for
+//   an asset, its uuid. A double click on a row, or Enter on the row the keyboard is on (kit::table_row::activated),
+//   opens its asset: a scene is asked of the workspace (take_open_scene_request), which opens it as File > Open scene
+//   does, asking first while the open scene has unsaved changes; a prefab is instantiated into the open scene
+//   (prefab.instantiate); other assets have no opening.
 // - A row's context menu (the right button released over it, which also selects it), in sentence case: Reimport, Open
 //   scene (a scene, as a double click opens it), Instantiate (a prefab; disabled without an open scene), Copy UUID,
-//   then Delete.
+//   then Delete. It closes when rows that come or go would put another asset in its place.
 // - Rows are not dragged out: nothing in the editor takes an asset dropped on it yet (04b 3.16.12).
 // - Deleting the file behind the open scene asks first: a dialog, "Delete open scene", whose Close and delete closes
 //   the scene and deletes its file (code sweep F656; disabled while playing, as the command refuses it then; a press
 //   of it alone confirms, never Enter, as it destroys); every other asset is deleted at once and comes back with
 //   undo.
-// - Without an asset database (no project, or a cooked one), or without an asset in it, the panel says so; a filter
-//   that matches nothing shows an empty state whose Clear filter brings the rows back.
+// - Without an asset database (no project, or a cooked one), or without an asset or a folder, the panel says so; a
+//   filter that matches nothing shows an empty state whose Clear filter brings the rows back.
 // - Files dropped on the editor window from the system (the workspace hands them over, offer_drop) are imported when
 //   they were dropped on this panel: the pointer over its window as the panel next draws (kit::window_takes_drop: a
 //   text field still being edited does not stop a drop, an open menu or dialog does). A drop anywhere else is left
 //   for the workspace, which says so in the Console.
 // - One dropped file is one asset.import, as a typed path is: a file no importer reads is refused with its reason. A
 //   dropped folder brings its files at every level (not its sidecar .meta files, hidden names such as .git, Thumbs.db
-//   or desktop.ini) under a folder of its name, as the system's file manager would copy it: Sprites/hero/idle.png
-//   becomes assets://Sprites/hero/idle.png, and a file no importer reads (a glTF's .bin) is kept as a record with no
-//   importer; several loose files dropped together do the same at the root. A folder inside the project's assets
-//   imports its files where they are (recording nothing to undo). A destination name already taken is left out (a
-//   drop never overwrites); destination folders keep the spelling the disk has for them; subfolders that cannot be
-//   read and links to folders are left out and named in a WARN. Files that read others by asset path import after
-//   them: .gltf, .glb and .font.json after the rest, .ui.json after those, .uiregistry.json last.
+//   or desktop.ini) under a folder of its name in the open one, as the system's file manager would copy it: with
+//   textures open, Sprites/idle.png becomes assets://textures/Sprites/idle.png, and a file no importer reads (a
+//   glTF's .bin) is kept as a record with no importer; several loose files dropped together land in the open folder.
+//   A folder inside the project's assets imports its files where they are (recording nothing to undo). A destination
+//   name already taken is left out (a drop never overwrites); destination folders keep the spelling the disk has for
+//   them; subfolders that cannot be read and links to folders are left out and named in a WARN. Files that read
+//   others by asset path import after them: .gltf, .glb and .font.json after the rest, .ui.json after those,
+//   .uiregistry.json last.
 // - The files are copied and imported over several frames (IMPORT_FRAME_BUDGET_SECONDS a frame), under a progress
 //   dialog ("n of N") whose Cancel takes back everything the drop did; meanwhile the workspace's global shortcuts
 //   wait. The drop is one undo step, "Import N files", that removes the files it copied and the folders it made. A
 //   quit or a project open during the import cancels it.
 // - More than IMPORT_QUESTION_THRESHOLD files or IMPORT_QUESTION_BYTES ask once, with the count and the size, before
-//   anything is copied; so does a drop the disk has no room for (no Import then). Past IMPORT_COUNT_CAP files the
-//   listing stops and the question asks for smaller folders instead.
+//   anything is copied; so does a drop the disk has no room for (no Import then). Past IMPORT_COUNT_CAP files or
+//   folders the listing stops and the question asks for smaller folders instead.
 
 namespace conjure::editor::ui {
 
+    class asset_folder_list;
     struct drop_plan;
     struct drop_progress;
 
@@ -87,7 +100,7 @@ namespace conjure::editor::ui {
             static constexpr std::string_view FILTER_KEY = "filter";
             static constexpr std::string_view IMPORT_FIELD_KEY = "import_path";
             static constexpr std::string_view IMPORT_KEY = "import";
-            static constexpr std::string_view TABLE_KEY = "assets";
+            static constexpr std::string_view TABLE_KEY = "asset_rows";
             static constexpr std::string_view MENU_KEY = "asset_menu";
             static constexpr std::string_view REIMPORT_ITEM = "reimport";
             static constexpr std::string_view OPEN_SCENE_ITEM = "open_scene";
@@ -96,8 +109,10 @@ namespace conjure::editor::ui {
             static constexpr std::string_view DELETE_ITEM = "delete";
             static constexpr std::string_view DELETE_DIALOG_KEY = "delete_open_scene";
             static constexpr std::string_view NO_DATABASE_KEY = "no_database";
+            static constexpr std::string_view FOLDERS_KEY = "tree";
             static constexpr std::string_view NO_ASSETS_KEY = "no_assets";
             static constexpr std::string_view NO_MATCH_KEY = "no_match";
+            static constexpr std::string_view EMPTY_FOLDER_KEY = "empty_folder";
             static constexpr std::string_view IMPORT_DIALOG_KEY = "import_many";
             static constexpr std::string_view PROGRESS_DIALOG_KEY = "import_progress";
 
@@ -126,13 +141,30 @@ namespace conjure::editor::ui {
 
         private:
             /// <summary>
-            /// One row of the table: a primary asset of the database.
+            /// One row of the table: a primary asset of the database, or a folder in the open one.
             /// </summary>
             struct asset_row {
-                std::string path = "";
+                std::string path = "";                  // the whole path ("assets://textures/cell.png")
+                std::string name = "";                  // as listed: its path below the open folder
                 std::string type = "";
                 std::string status = "";
-                std::string uuid = "";
+                std::string uuid = "";                  // "" for a folder
+                std::string hint = "";                  // the row's tooltip
+                bool folder = false;
+                bool empty = false;                     // a folder with no asset in it or below it
+                bool problem = false;                   // its status is one to act on (a missing source)
+            };
+
+            /// <summary>
+            /// One folder of the tree.
+            /// </summary>
+            struct folder_row {
+                std::string path = "";                  // under assets:// ("textures/ui"), "" for its top
+                std::string name = "";
+                usize parent = 0;                       // its index in mFolders (the top's own: 0)
+                u16 depth = 0;
+                bool hasChildren = false;
+                bool empty = true;                      // no asset in it or below it
             };
 
             /// <summary>
@@ -144,7 +176,14 @@ namespace conjure::editor::ui {
                 std::string title = "";
             };
 
-            std::vector<asset_row> mRows = {};          // the rows, sorted by path, kept between draws (collect_rows)
+            std::vector<asset_row> mRows = {};          // folders, then assets, each by path, kept between draws
+                                                        // (collect_rows)
+            std::vector<folder_row> mFolders = {};      // the tree: the top first, each folder before those in it
+            std::vector<usize> mShownFolders = {};      // the tree's rows this frame: indices into mFolders
+            std::vector<usize> mFolderRows = {};        // each folder's row in mShownFolders (NO_VIEW_ROW: hidden)
+            std::set<std::string, std::less<>> mExpanded = {""};    // the folders whose folders the tree shows
+            std::string mFolder = "";                   // the open folder, "" for the top of assets://
+            std::unique_ptr<asset_folder_list> mDiskFolders{};  // the folders on the disk, empty ones included
             std::vector<worded_title> mTypeTitles = {};     // each type's title, worded once (a project has few)
             std::vector<worded_title> mStatusTitles = {};   // each status's title, worded once
             // What mRows was built from: the next draw builds them again only when one of these differs.
@@ -153,6 +192,7 @@ namespace conjure::editor::ui {
             u64 mBuiltTypes = 0;                        // the registered asset types' key
             u64 mBuiltScene = 0;                        // editor_context::scene_generation()
             std::string mBuiltFilter = "";              // mFilter at the build
+            std::string mBuiltFolder = "";              // mFolder at the build
             bool mRowsBuilt = false;                    // false before a build, and after a draw with no database
             std::string mFilter = "";
             std::string mImportPath = "";
@@ -163,7 +203,12 @@ namespace conjure::editor::ui {
             std::vector<std::string> mDropOffer = {};   // the paths dropped on the window, for the next draw
             std::unique_ptr<drop_plan> mPendingPlan{};      // a drop that asks first, kept for its answer
             std::shared_ptr<drop_progress> mImport = {};    // the running (or just ended) drop import's progress
+            std::string mMenuUuid = "";                 // the asset the open row menu was opened on, "" without one
+            usize mMenuRow = 0;                         // its row then
+            bool mMenuDrawn = false;                    // this draw drew the row menu
             u32 mRowsDrawn = 0;
+            bool mFolderOpened = false;                 // another folder was opened: the list goes to its top
+            bool mRevealFolder = false;                 // the tree scrolls to the open folder on the next draw
             bool mConfirmOpenRequested = false;         // the confirmation dialog opens on the next draw
             bool mImportQuestionRequested = false;      // the import question opens on the next draw
             bool mProgressRequested = false;            // the progress dialog opens on the next draw
@@ -293,8 +338,14 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
-            /// The filter's text: a row is listed when its path holds it, ignoring case by Unicode simple case folding
-            /// ("écran" finds Écran.png; no locale rules).
+            /// The folder under assets:// an import from the editor goes to ("textures/ui", "" for the top): the open
+            /// one, or the nearest above it that is still on the disk.
+            /// </summary>
+            [[nodiscard]] std::string import_folder(editor_context &context) const;
+
+            /// <summary>
+            /// The filter's text: an asset is listed when its path below the open folder holds it, ignoring case by
+            /// Unicode simple case folding ("écran" finds Écran.png; no locale rules).
             /// </summary>
             [[nodiscard]] const std::string &filter() const noexcept {
                 return mFilter;
@@ -305,10 +356,31 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// Builds the rows again when the database (its address, or the engine bound since: scene_generation), its
-            /// records (asset_database::revision), the registered asset types or the filter changed since the last
-            /// build, and keeps them otherwise (code sweep F530).
+            /// records (asset_database::revision), the registered asset types, the open folder or the filter changed
+            /// since the last build, and keeps them otherwise (code sweep F530). An open folder that is gone gives way
+            /// to the nearest one above it.
             /// </summary>
             void collect_rows(const editor_context &context, const assets::asset_database &database);
+
+            /// <summary>
+            /// Builds mFolders from the folders the listed paths (relative to assets://) lie in and those on the disk.
+            /// </summary>
+            void collect_folders(std::span<const std::pair<std::string, usize>> listed);
+
+            /// <summary>
+            /// True when mFolders holds the disk's folders as they are now: each of them, and no empty one that went.
+            /// </summary>
+            [[nodiscard]] bool shows_disk_folders() const;
+
+            /// <summary>
+            /// Opens a folder under assets:// ("" for its top). 'reveal' also opens the tree down to it.
+            /// </summary>
+            void open_folder(std::string folder, bool reveal);
+
+            /// <summary>
+            /// The tree of folders, 'width' wide, and what a click or a key in it asks for.
+            /// </summary>
+            void draw_folders(f32 width);
 
             /// <summary>
             /// The title of a type's registered name (or an importer's id), worded the first time it is asked for and
@@ -321,7 +393,7 @@ namespace conjure::editor::ui {
             /// </summary>
             [[nodiscard]] std::string_view title_of_status(std::string_view name);
             void draw_table(editor_context &context);
-            void draw_row_menu(editor_context &context, const asset_row &row);
+            void draw_row_menu(editor_context &context, const asset_row &row, usize index);
             void draw_delete_confirmation(editor_context &context);
             void draw_import_question(editor_context &context);
             void draw_import_progress();

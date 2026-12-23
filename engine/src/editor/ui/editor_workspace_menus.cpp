@@ -1,6 +1,7 @@
 #include "conjure/editor/ui/editor_workspace.h"
 
 #include "editor/ui/display_text.h"
+#include "editor/ui/panels/asset_drop.h"
 #include "editor/ui/project_flow.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
@@ -70,6 +71,21 @@ namespace conjure::editor::ui {
         };
 
         constexpr dialog_text SAVE_AS_DIALOG = {.key = "save_scene_as", .title = "Save scene as"};
+
+        /// <summary>
+        /// A path typed for a new folder or material: below the Assets panel's open folder, or below the top of
+        /// assets:// when it starts with '/'. One with a scheme ("assets://...") stays as it is.
+        /// </summary>
+        [[nodiscard]] std::string below_open_folder(std::string_view folder, std::string_view path) {
+            if (folder.empty() || path.find("://") != std::string_view::npos) {
+                return std::string(path);
+            }
+            if (path.starts_with('/')) {
+                path.remove_prefix(std::min(path.find_first_not_of('/'), path.size()));
+                return std::string(path);
+            }
+            return std::format("{}/{}", folder, path);
+        }
 
         // By dialog_kind: NONE, OPEN_PROJECT, NEW_PROJECT, OPEN_SCENE, IMPORT_ASSET, CREATE_FOLDER, CREATE_MATERIAL,
         // NEW_SCRIPT, SCRIPT_ERRORS, ATTACH_SCRIPT, CREATE_PREFAB, UNSAVED_CHANGES, ABOUT, MESSAGE (draw_dialogs
@@ -515,6 +531,12 @@ namespace conjure::editor::ui {
         editor_panel *found = find_panel(asset_browser_panel::REGISTRY_NAME);
         const asset_browser_panel *assets = dynamic_cast<const asset_browser_panel *>(found);
         return assets != nullptr && assets->importing();
+    }
+
+    std::string editor_workspace::open_assets_folder(editor_context &context) {
+        const asset_browser_panel *assets =
+          dynamic_cast<const asset_browser_panel *>(find_panel(asset_browser_panel::REGISTRY_NAME));
+        return assets != nullptr ? assets->import_folder(context) : std::string();
     }
 
     void editor_workspace::request_new_scene(editor_context &context) {
@@ -1175,7 +1197,11 @@ namespace conjure::editor::ui {
             case dialog_kind::IMPORT_ASSET: {
                 const std::string_view fileHint = "file to import (full path, or relative to assets://)";
                 path_field(FILE_FIELD, "File", mDialogField, fileHint, appearing);
-                path_field(INTO_FIELD, "Into", mDialogSecondField, "folder under assets:// (optional)");
+                // Left empty, the file goes to the Assets panel's open folder, which the hint names.
+                const std::string openFolder = open_assets_folder(context);
+                const std::string intoHint = openFolder.empty() ? std::string("folder under assets:// (optional)") :
+                  std::format("{} (the open folder); / for the top of assets", openFolder);
+                path_field(INTO_FIELD, "Into", mDialogSecondField, intoHint);
                 support::problem_line(mDialogProblem);
                 const kit::dialog_choice choice = dialog.buttons({.confirm = "Import", .cancel = "Cancel"});
                 if (choice != kit::dialog_choice::CONFIRM) {
@@ -1187,15 +1213,22 @@ namespace conjure::editor::ui {
                     mDialogProblem = "Enter the file to import.";
                     break;
                 }
-                core::json::document args = core::json::object({{"source", source}});
+                const std::string spelledSource = spelled_asset_path(context, source);
+                core::json::document args = core::json::object({{"source", std::string_view(spelledSource)}});
                 std::string_view folder = support::trim_path_text(mDialogSecondField);
+                const bool folderTyped = !folder.empty();
                 while (!folder.empty() && (folder.back() == '/' || folder.back() == '\\')) {
                     folder.remove_suffix(1);
                 }
                 if (!folder.empty()) {
                     // asset.import's destination is the copied file's own path: the file keeps its name there.
                     const std::string name = support::utf8_from_path(support::path_from_utf8(source).filename());
-                    args.set("destination", std::format("{}/{}", folder, name));
+                    args.set("destination", spelled_asset_path(context, std::format("{}/{}", folder, name)));
+                } else if (!folderTyped) {
+                    const std::optional<std::string> to = import_destination(context, source, openFolder);
+                    if (to.has_value()) {
+                        args.set("destination", std::string_view(*to));
+                    }
                 }
                 const core::result<void> imported = support::run_status(context, "asset.import", std::move(args));
                 close = support::succeeded(imported, mDialogProblem);
@@ -1207,6 +1240,12 @@ namespace conjure::editor::ui {
                 const std::string_view hint = folder ? "folder under assets://, such as textures/ui" :
                   "materials/stone.cmat";
                 path_field(PATH_FIELD, "Path", mDialogField, hint, appearing);
+                const std::string openFolder = open_assets_folder(context);
+                if (!openFolder.empty()) {
+                    support::hint_line(
+                      std::format("In {}, the open folder. Start with / for the top of assets.", openFolder)
+                    );
+                }
                 support::problem_line(mDialogProblem);
                 const kit::dialog_choice choice = dialog.buttons({.confirm = "Create", .cancel = "Cancel"});
                 if (choice != kit::dialog_choice::CONFIRM) {
@@ -1219,7 +1258,8 @@ namespace conjure::editor::ui {
                     break;
                 }
                 const std::string_view command = folder ? "asset.create_folder" : "asset.create_material";
-                core::json::document args = core::json::object({{"path", path}});
+                const std::string target = spelled_asset_path(context, below_open_folder(openFolder, path));
+                core::json::document args = core::json::object({{"path", std::string_view(target)}});
                 const core::result<void> created = support::run_status(context, command, std::move(args));
                 close = support::succeeded(created, mDialogProblem);
                 break;

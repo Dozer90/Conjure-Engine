@@ -11,13 +11,14 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/panels/asset_browser_panel.h` |
 | C++ guides | [The editor](../../guides/index.md), [The workspace UI](../../guides/workspace-ui.md) |
 
-<p>The asset browser (a table now, tiles once a thumbnail source exists), drawn with the widget kit: the database&#x27;s primary assets in a <code><a href="../../kit/views/kit-table-view.html">kit::table_view</a></code> sorted by path (Path in the code font, Type, Status; Type and Status resizable by the grips before them (their leading edges; Path takes what they leave), a double click on one giving it its width back), under a tool strip with the filter, the file to import and Import; all through asset.* and <code>prefab.instantiate</code>, and scenes opened through the workspace (<code>scene.open</code> behind its unsaved-changes question).</p>
+<p>The asset browser (a table now, tiles once a thumbnail source exists), drawn with the widget kit: a tree of the project&#x27;s folders (<code><a href="../../kit/views/kit-tree-view.html">kit::tree_view</a></code>) beside what the open one holds (<code><a href="../../kit/views/kit-table-view.html">kit::table_view</a></code>: its folders first, then its primary assets; Name in the code font, Type, Status; Type and Status resizable by the grips before them (their leading edges; Name takes what they leave), a double click on one giving it its width back), a divider between the two that drags (<code><a href="../../kit/views/kit-split-view.html">kit::split_view</a></code>), under a tool strip with the filter, the file to import and Import; all through asset.* and <code>prefab.instantiate</code>, and scenes opened through the workspace (<code>scene.open</code> behind its unsaved-changes question).</p>
 
 ## Structs
 
 | File | Description |
 |---|---|
-| [`ui::asset_browser_panel::asset_row`](asset-browser-panel/ui-asset-browser-panel-asset-row.md) | One row of the table: a primary asset of the database. |
+| [`ui::asset_browser_panel::asset_row`](asset-browser-panel/ui-asset-browser-panel-asset-row.md) | One row of the table: a primary asset of the database, or a folder in the open one. |
+| [`ui::asset_browser_panel::folder_row`](asset-browser-panel/ui-asset-browser-panel-folder-row.md) | One folder of the tree. |
 | [`ui::asset_browser_panel::worded_title`](asset-browser-panel/ui-asset-browser-panel-worded-title.md) | A type&#x27;s registered name or a status&#x27;s name and its title as the Type or Status column shows it (<code>display::asset_type_title</code>, <code>display::asset_status_title</code>). |
 
 ## Classes
@@ -27,6 +28,12 @@ kind: header
 | [`ui::asset_browser_panel`](asset-browser-panel/ui-asset-browser-panel.md) |  |
 
 ## Forward Declarations
+
+### `ui::asset_folder_list` {#symbol-ui-asset-folder-list}
+
+```cpp
+class asset_folder_list;
+```
 
 ### `ui::drop_plan` {#symbol-ui-drop-plan}
 

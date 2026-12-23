@@ -532,7 +532,7 @@ namespace conjure::editor::kit {
             {"table_column", TABLE_COLUMN_PROPS, "One column: a header and a width; rows are table_row widgets."},
         }};
 
-        constexpr std::array<prop_desc, 7> TABLE_VIEW_PROPS = {{
+        constexpr std::array<prop_desc, 8> TABLE_VIEW_PROPS = {{
             {"columns", LIST, "[]", {}, BOUND, "The columns (table_column)."},
             {"rows", INTEGER, "0", {}, BOUND, "How many rows it lists; only the visible ones are drawn."},
             {"sort", RECORD, "{}", {}, TWO_WAY, "The column it is sorted by and the direction."},
@@ -540,6 +540,18 @@ namespace conjure::editor::kit {
             {"selectable", BOOL, "false", {}, FIXED, "Rows hover and press."},
             {"dragSource", BOOL, "false", {}, FIXED, "A selectable row with a payload is dragged out of the view."},
             {"persistScope", STRING, "", {}, FIXED, "Keeps dragged widths per user under this scope; empty: none."},
+            {"toTop", BOOL, "false", {}, BOUND, "The rows are other ones than before: back to their top."},
+        }};
+
+        constexpr std::array<prop_desc, 4> SPLIT_VIEW_PROPS = {{
+            {"width", NUMBER, "190", {}, FIXED, "The first pane's width at 100 % until its divider is dragged."},
+            {"least", NUMBER, "100", {}, FIXED, "The least the first pane keeps, at 100 %."},
+            {"leastSecond", NUMBER, "200", {}, FIXED, "The least the second pane keeps, at 100 %."},
+            {"persistScope", STRING, "", {}, FIXED, "Keeps the dragged width per user under this scope; empty: none."},
+        }};
+
+        constexpr std::array<event_desc, 1> SPLIT_VIEW_EVENTS = {{
+            {"resized", "The divider dragged."},
         }};
 
         constexpr std::array<event_desc, 2> TABLE_VIEW_EVENTS = {{
@@ -727,7 +739,7 @@ namespace conjure::editor::kit {
         constexpr children_kind WIDGETS = children_kind::WIDGETS;
         constexpr children_kind ITEMS = children_kind::ITEMS;
 
-        constexpr std::array<widget_desc, 54> CATALOGUE = {{
+        constexpr std::array<widget_desc, 55> CATALOGUE = {{
             {"button", 1, widget_kind::BUTTON, {}, CONTROLS_H, "button_props", BUTTON_PROPS, PRESSED, NO_CHILDREN, {},
               "A button: an optional icon, the label, a muted detail, a shortcut hint and a chevron.",
               "if (kit::button(\"layout\", {.label = \"Layout\", .detail = \"Default\", .dropdown = true})) { ... }"},
@@ -851,6 +863,9 @@ namespace conjure::editor::kit {
             {"table_row", 1, widget_kind::TABLE_ROW, {}, VIEWS_H, "table_row_props", TABLE_ROW_PROPS,
               TABLE_ROW_EVENTS, WIDGETS, {}, "A table's row; its children are the widgets of its cells.",
               "kit::table_row row(table, index, {.selected = chosen}); kit::label({...}, row.cell(0));"},
+            {"split_view", 1, widget_kind::SEPARATOR, {}, VIEWS_H, "split_view_props", SPLIT_VIEW_PROPS,
+              SPLIT_VIEW_EVENTS, WIDGETS, {}, "Two panes side by side with a divider that drags.",
+              "kit::split_view split(\"folders\"); /* first pane */ split.second(); /* second pane */"},
             {"empty_state", 1, widget_kind::EMPTY_STATE, {}, VIEWS_H, "empty_state_props", EMPTY_STATE_PROPS, PRESSED,
               NO_CHILDREN, {}, "A view's empty state: an icon, a line and an action.",
               "if (kit::empty_state(\"no_match\", {.text = \"No match\", .action = \"Clear filter\"})) { ... }"},

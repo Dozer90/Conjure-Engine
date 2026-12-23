@@ -249,6 +249,13 @@ class CONJURE_API editor_workspace
 
 <p>Offers the paths to the Assets panel (<code>asset_browser_panel::offer_drop</code>): <code><a href="#function-draw-1">draw</a>()</code> offers the files dropped since the last draw before the panels draw (once the pointer&#x27;s position is known or the wait is over), then withdraws them (<code>withdraw_dropped_files</code>). False when there is no Assets panel to offer them to.</p>
 
+#### `open_assets_folder` {#function-open-assets-folder}
+
+<div class="function-declaration" id="function-open-assets-folder-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string open_assets_folder(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>The Assets panel&#x27;s open folder, where Import..., New folder... and New material... put what they make (<code>asset_browser_panel::import_folder</code>); &quot;&quot; for the top of assets://, or without the panel.</p>
+
 #### `open_panel` {#function-open-panel}
 
 <div class="function-declaration" id="function-open-panel-1"><pre><code><span class="k">bool</span> open_panel(

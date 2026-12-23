@@ -2575,6 +2575,143 @@ TEST_SUITE("editor/kit/views") {
         CHECK(asked.size() == 2);
     }
 
+    TEST_CASE("split_view - the divider drags the first pane's width, a double click resets it, the store keeps it") {
+        kit_test::kit_test_frame frame(TABLE_DISPLAY);
+        std::vector<std::pair<std::string, std::optional<f32>>> told = {};
+        frame.kit().set_widths({
+          .find = [](std::string_view key) {
+              return key == "split:test/panes" ? std::optional<f32>(220.0f) : std::nullopt;
+          },
+          .remember = [&told](std::string_view key, std::optional<f32> width) {
+              told.emplace_back(key, width);
+          },
+        });
+        table_fixture table;
+        f32 first = 0.0f;
+        math::vec2 second = math::vec2(0.0f, 0.0f);
+        math::vec2 start = math::vec2(0.0f, 0.0f);
+        const std::function<void()> body = [&] {
+            start = save_layout_state().cursor;
+            split_view split("panes", {.width = 180.0f, .persistScope = "split:test"});
+            first = split.first_width();
+            split.second();
+            second = save_layout_state().cursor;
+            table.draw();
+        };
+        const auto divider = [&] {
+            const record_item *item = frame.kit().record().find("divider");
+            REQUIRE(item != nullptr);
+            return item->bounds;
+        };
+        frames(frame, body, 2);
+        // The width the store keeps, then the strip, then the second pane: its header and its rows both start there.
+        CHECK(first == 220.0f);
+        CHECK(divider().min.x == start.x + 220.0f);
+        CHECK(second.x == divider().max.x);
+        CHECK(second.y == start.y);
+        REQUIRE_FALSE(items_of(frame, widget_kind::TABLE_ROW).empty());
+        CHECK(items_of(frame, widget_kind::TABLE_ROW)[0].bounds.min.x == second.x);
+        CHECK(items_of(frame, widget_kind::TABLE_HEADER)[0].bounds.min.x >= second.x);
+        // Under the pointer: the resize pointer.
+        frame.set_mouse(divider().centre(), false);
+        frames(frame, body, 2);
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+        drag_by(frame, divider().centre(), math::vec2(30.0f, 0.0f), body);
+        CHECK(first == 250.0f);
+        REQUIRE(told.size() == 1);
+        CHECK(told[0] == std::pair<std::string, std::optional<f32>>("split:test/panes", 250.0f));
+        // Never under its least, nor past what leaves the second pane its least.
+        wait(frame, body);
+        drag_by(frame, divider().centre(), math::vec2(-900.0f, 0.0f), body);
+        CHECK(first == 100.0f);
+        wait(frame, body);
+        const math::vec2 back = divider().centre();
+        click(frame, back, body);
+        click(frame, back, body);
+        frames(frame, body, 2);
+        CHECK(first == 180.0f);
+        CHECK_FALSE(told.back().second.has_value());
+        // A click is no drag.
+        const usize before = told.size();
+        wait(frame, body);
+        click(frame, divider().centre(), body);
+        CHECK(told.size() == before);
+        CHECK(first == 180.0f);
+    }
+
+    TEST_CASE("split_view - in a narrow window the second pane keeps its least, and the first gets its width back") {
+        kit_test::kit_test_frame frame(TABLE_DISPLAY);
+        f32 width = 900.0f;
+        f32 first = 0.0f;
+        f32 second = 0.0f;
+        const std::function<void()> body = [&] {
+            // The view fills a child window of the width the case gives.
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+            ImGui::BeginChild("host", ImVec2(width, 200.0f));
+            ImGui::PopStyleVar();
+            {
+                split_view split("panes", {.width = 180.0f});
+                first = split.first_width();
+                split.second();
+                second = ImGui::GetContentRegionAvail().x;
+            }
+            ImGui::EndChild();
+        };
+        frames(frame, body, 2);
+        CHECK(first == 180.0f);
+        // The first pane gives way so the second keeps its 200.
+        width = 300.0f;
+        frames(frame, body, 2);
+        CHECK(first < 100.0f);
+        CHECK(first > 0.0f);
+        CHECK(second >= 200.0f);
+        CHECK(second < 202.0f);
+        // Too narrow for both: no first pane at all, never a negative width.
+        width = 190.0f;
+        frames(frame, body, 2);
+        CHECK(first == 0.0f);
+        CHECK(second > 0.0f);
+        width = 900.0f;
+        frames(frame, body, 2);
+        CHECK(first == 180.0f);
+    }
+
+    TEST_CASE("table_view - toTop puts other rows at their top, icon_text draws an icon and the text beside it") {
+        kit_test::kit_test_frame frame(TABLE_DISPLAY);
+        bool toTop = false;
+        usize firstShown = 0;
+        const std::array<table_column, 1> columns = {{{.header = "Name", .track = {.kind = slot_kind::FILL}}}};
+        const std::function<void()> body = [&] {
+            table_view table("files", {
+              .columns = columns,
+              .rows = 200,
+              .size = math::vec2(400.0f, 300.0f),
+              .toTop = std::exchange(toTop, false),
+            });
+            bool first = true;
+            while (table.step()) {
+                for (usize index = table.first(); index < table.last(); ++index) {
+                    if (std::exchange(first, false)) {
+                        firstShown = index;
+                    }
+                    const table_row row(table, index);
+                    row.icon_text(0, "asset.folder", "textures");
+                }
+            }
+        };
+        frames(frame, body, 2);
+        REQUIRE_FALSE(items_of(frame, widget_kind::TABLE_ROW).empty());
+        CHECK(frame.kit().record().text_of(items_of(frame, widget_kind::TABLE_ROW)[0]) == "textures");
+        frame.set_mouse(items_of(frame, widget_kind::TABLE_ROW)[2].bounds.centre(), false);
+        frames(frame, body, 2);
+        ImGui::GetIO().AddMouseWheelEvent(0.0f, -20.0f);
+        frames(frame, body, 3);
+        CHECK(firstShown > 10);
+        toTop = true;
+        frames(frame, body, 2);
+        CHECK(firstShown == 0);
+    }
+
     TEST_CASE("table_view - a column after the FILL one drags by its leading edge, which follows the pointer") {
         // #327: the FILL column takes what the others leave, so a column after it keeps its trailing edge; its grip is
         // the boundary that moves (before it), and a drag moves that boundary with the pointer.

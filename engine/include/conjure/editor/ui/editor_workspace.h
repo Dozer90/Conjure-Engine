@@ -614,6 +614,12 @@ namespace conjure::editor::ui {
             [[nodiscard]] bool assets_importing() noexcept;
 
             /// <summary>
+            /// The Assets panel's open folder, where Import..., New folder... and New material... put what they make
+            /// (asset_browser_panel::import_folder); "" for the top of assets://, or without the panel.
+            /// </summary>
+            [[nodiscard]] std::string open_assets_folder(editor_context &context);
+
+            /// <summary>
             /// File > Quit: editor.quit, or first the unsaved-changes prompt (also while playing or paused).
             /// </summary>
             void request_quit(editor_context &context);

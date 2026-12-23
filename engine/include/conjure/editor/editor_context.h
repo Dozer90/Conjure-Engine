@@ -252,6 +252,7 @@ namespace conjure::editor {
             f32 mViewportAspect = DEFAULT_VIEWPORT_ASPECT;
             u64 mRevision = 0;
             u64 mSceneGeneration = 0;                       // see scene_generation()
+            u64 mAssetFolderRevision = 0;                   // see asset_folder_revision()
             u64 mLastLogSeq = 0;
             usize mRequestsPerFrame = protocol_server::DEFAULT_REQUESTS_PER_FRAME;
             bool mSceneOpen = false;
@@ -635,6 +636,22 @@ namespace conjure::editor {
             /// </summary>
             [[nodiscard]] u64 scene_generation() const noexcept {
                 return mSceneGeneration;
+            }
+
+            /// <summary>
+            /// Advances whenever a command makes or removes a folder under assets:// (asset.create_folder, asset.delete
+            /// of a folder, their undo and redo), so the Assets panel lists the folders again at once: a folder without
+            /// an asset is no record of the asset database. A folder made outside the editor does not move it.
+            /// </summary>
+            [[nodiscard]] u64 asset_folder_revision() const noexcept {
+                return mAssetFolderRevision;
+            }
+
+            /// <summary>
+            /// Advances asset_folder_revision().
+            /// </summary>
+            void note_asset_folders_changed() noexcept {
+                ++mAssetFolderRevision;
             }
 
             /// <summary>

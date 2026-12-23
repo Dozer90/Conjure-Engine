@@ -182,7 +182,8 @@ TEST_SUITE("editor/ui/panels/asset_drop") {
         CHECK(capped.needed);
         CHECK_FALSE(capped.canImport);
         REQUIRE(capped.lines.size() == 1);
-        CHECK(capped.lines.front() == "This drop holds more than 10,000 files. Drop smaller folders, a few at a time.");
+        CHECK(capped.lines.front() ==
+              "This drop holds more than 10,000 files or folders. Drop smaller folders, a few at a time.");
         CHECK(capped.hint.empty());
 
         drop_plan full = made_up_plan(3, 4096);
@@ -238,6 +239,83 @@ TEST_SUITE("editor/ui/panels/asset_drop") {
         REQUIRE(single.files.size() == 1);
         CHECK(single.files.front().assetPath == "assets://notes.txt");
         CHECK(single.bytes == 7);
+    }
+
+    TEST_CASE("plan_drop - into a folder: every copy and new folder under it, and the question names it") {
+        editor_test::headless_editor editor = {};
+        const testing::temp_directory outside("drop");
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        (void) editor_test::write_tiny_png(assets / "art" / "there.png");
+        const std::array<std::string, 1> paths = {dropped_path(write_pack(outside))};
+        drop_plan plan = plan_drop(editor.context(), paths, 100, "art");
+        REQUIRE_FALSE(plan.files.empty());
+        for (const drop_file &file : plan.files) {
+            CHECK(file.assetPath.starts_with("assets://art/Pack/"));
+        }
+        REQUIRE_FALSE(plan.newFolders.empty());
+        CHECK(plan.newFolders.front() == "assets://art/Pack");
+        CHECK(question_for(plan, 100).lines.front().ends_with(" into assets/art?"));
+        plan.folder.clear();
+        CHECK(question_for(plan, 100).lines.front().ends_with(" into the project's assets?"));
+        // A lone file whose name is taken there, not at the top.
+        const std::array<std::string, 1> taken = {
+          dropped_path(editor_test::write_tiny_png(outside.path() / "there.png")),
+        };
+        CHECK(plan_drop(editor.context(), taken, 100, "art").taken == 1);
+        CHECK(plan_drop(editor.context(), taken, 100).taken == 0);
+    }
+
+    TEST_CASE("regression - a drop into an open folder with '#' in its name says why nothing is copied") {
+        editor_test::headless_editor editor = {};
+        const testing::temp_directory outside("drop");
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        std::filesystem::create_directories(assets / "C# art");
+        (void) editor_test::write_tiny_png(assets / "Here" / "here.png");
+        const std::array<std::string, 3> paths = {
+          dropped_path(editor_test::write_tiny_png(outside.path() / "a.png")),
+          dropped_path(write_pack(outside)),
+          dropped_path(assets / "Here"),
+        };
+        const testing::log_capture logs;
+        const drop_plan plan = plan_drop(editor.context(), paths, 100, "C# art");
+        // What is in the project already imports where it is, whatever folder is open.
+        REQUIRE(plan.files.size() == 1);
+        CHECK(plan.files.front().assetPath == "assets://Here/here.png");
+        CHECK(plan.newFolders.empty());
+        CHECK(plan.reported);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.contains(core::log_level::WARN, "nothing is copied into 'C# art', the open folder"));
+    }
+
+    TEST_CASE("spelled_asset_path - the part that exists as the disk spells it, everything else as typed") {
+        editor_test::headless_editor editor = {};
+        editor_context &context = editor.context();
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        std::filesystem::create_directories(assets / "textures" / "ui");
+        CHECK(spelled_asset_path(context, "textures/new.png") == "textures/new.png");
+        CHECK(spelled_asset_path(context, "Brand/New") == "Brand/New");
+        CHECK(spelled_asset_path(context, "") == "");
+        CHECK(spelled_asset_path(context, "../outside") == "../outside");
+        const std::string full = dropped_path(assets / "textures");
+        CHECK(spelled_asset_path(context, full) == full);
+        if (std::filesystem::exists(assets / "Textures")) {
+            CHECK(spelled_asset_path(context, "Textures/UI/New.png") == "textures/ui/New.png");
+            CHECK(spelled_asset_path(context, "assets://TEXTURES/stone.cmat") == "assets://textures/stone.cmat");
+        }
+    }
+
+    TEST_CASE("import_destination - into the folder under the file's name, none where import's own choice is right") {
+        editor_test::headless_editor editor = {};
+        const testing::temp_directory outside("import");
+        const std::string file = dropped_path(editor_test::write_tiny_png(outside.path() / "hero.png"));
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        const std::string inside = dropped_path(editor_test::write_tiny_png(assets / "here.png"));
+        editor_context &context = editor.context();
+        CHECK(import_destination(context, file, "art/ui") == std::optional<std::string>("art/ui/hero.png"));
+        CHECK_FALSE(import_destination(context, file, "").has_value());
+        CHECK_FALSE(import_destination(context, inside, "art").has_value());
+        CHECK_FALSE(import_destination(context, "here.png", "art").has_value());
+        CHECK_FALSE(import_destination(context, "assets://here.png", "art").has_value());
     }
 
     TEST_CASE("drop_import_task - one file a tick at budget 0, n of N, and one undo step only at the end") {
@@ -372,7 +450,7 @@ TEST_SUITE("editor/ui/panels/asset_drop") {
         CHECK(progress->done == 4);
     }
 
-    TEST_CASE("drop_import_task - nothing copied (the names taken) pushes no step and takes its folders back") {
+    TEST_CASE("drop_import_task - nothing copied and no folder made pushes no step, a folder made is one") {
         editor_test::headless_editor editor = {};
         const testing::temp_directory outside("drop");
         const std::array<std::string, 1> paths = {dropped_path(write_pack(outside))};
@@ -393,7 +471,7 @@ TEST_SUITE("editor/ui/panels/asset_drop") {
         CHECK(logs.contains(core::log_level::WARN, "already exist"));
         CHECK(question_for(again, 100).hint.empty());
         CHECK_FALSE(question_for(again, 100).canImport);
-        // A plan whose copies are all refused when they run (the names taken since): no step either.
+        // A plan whose copies are all refused when they run (the names taken since) still makes its folders: a step.
         drop_plan stale = made_up_plan(0, 0);
         stale.files.push_back({.source = dropped_path(outside.path() / "Pack" / "notes.txt"),
                                .assetPath = "assets://Pack/notes.txt",
@@ -405,7 +483,10 @@ TEST_SUITE("editor/ui/panels/asset_drop") {
         (void) tick_out(task, editor.context());
         CHECK(progress->phase == drop_phase::DONE);
         CHECK(progress->copied == 0);
-        CHECK(editor.context().undo().size() == steps);
+        REQUIRE(editor.context().undo().size() == steps + 1);
+        CHECK(editor.context().undo().entries().back()->label == "Create folder 'assets://Fresh'");
+        CHECK(std::filesystem::is_directory(editor.project_directory() / "assets" / "Fresh"));
+        (void) editor.ok("history.undo");
         CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "Fresh"));
     }
 
@@ -763,7 +844,7 @@ TEST_SUITE("editor/ui/panels/asset_drop") {
         CHECK(plan.newFolders == std::vector<std::string>{"assets://Pack"});
         CHECK(plan.unnamable.size() == 2);
         CHECK(logs.contains(core::log_level::WARN, "Pack/a#1.png"));
-        CHECK(logs.contains(core::log_level::WARN, "C# art/c.png"));
+        CHECK(logs.contains(core::log_level::WARN, "'C# art'"));
         auto progress = std::make_shared<drop_progress>();
         core::manual_clock clock = {};
         drop_import_task task(progress, std::move(plan), 0.0, clock);

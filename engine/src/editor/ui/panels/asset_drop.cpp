@@ -116,6 +116,13 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
+        /// 'name' in 'folder' ("" for the top of assets://).
+        /// </summary>
+        [[nodiscard]] std::string in_folder(std::string_view folder, std::string_view name) {
+            return folder.empty() ? std::string(name) : std::format("{}/{}", folder, name);
+        }
+
+        /// <summary>
         /// "a/b/c.png" -> "c.png".
         /// </summary>
         [[nodiscard]] std::string_view leaf_of(std::string_view relative) noexcept {
@@ -240,7 +247,8 @@ namespace conjure::editor::ui {
 
         /// <summary>
         /// Walks the dropped folder 'folder' (one listing at a time, links not followed) into 'out', each file under
-        /// 'prefix' ("" for the root of assets://). Stops once 'found' passes 'fileCap'.
+        /// 'prefix' ("" for the root of assets://), and each folder it could list into 'outFolders'. Stops once
+        /// 'found', or the folders, pass 'fileCap'.
         /// </summary>
         void walk_folder(
           const std::filesystem::path &folder,
@@ -249,7 +257,8 @@ namespace conjure::editor::ui {
           usize fileCap,
           usize &found,
           drop_plan &plan,
-          std::vector<found_file> &out
+          std::vector<found_file> &out,
+          std::vector<std::string> &outFolders
         ) {
             // Reads go through a read-only file system rooted at the folder: its paths take the extended-length form
             // where a long path needs it.
@@ -270,6 +279,14 @@ namespace conjure::editor::ui {
                     plan.unreadable.push_back(std::format("{}: {}", shown, listed.get_error().message()));
                     plan.reported = true;
                     continue;
+                }
+                if (const std::string made = relative.empty() ? prefix : in_folder(prefix, relative);
+                    !inPlace && !made.empty()) {
+                    outFolders.push_back(made);
+                    if (outFolders.size() > fileCap) {
+                        plan.stopped = true;
+                        break;
+                    }
                 }
                 std::vector<core::vfs::native_entry> entries = std::move(listed).value();
                 // A steady order, whatever order the system lists the folder in.
@@ -341,8 +358,54 @@ namespace conjure::editor::ui {
         return std::format("Import {} file{}", count, count == 1 ? "" : "s");
     }
 
-    drop_plan plan_drop(editor_context &context, std::span<const std::string> paths, usize fileCap) {
+    std::string folders_label(std::span<const std::string> folders) {
+        return folders.size() == 1 ? std::format("Create folder '{}'", folders.front()) :
+          std::format("Create {} folders", folders.size());
+    }
+
+    std::string spelled_asset_path(editor_context &context, std::string_view path) {
+        const std::string_view scheme = path.starts_with(ASSETS_SCHEME) ? ASSETS_SCHEME : std::string_view();
+        path.remove_prefix(scheme.size());
+        const std::filesystem::path typed = support::path_from_utf8(path);
+        if (path.empty() || context.project() == nullptr || path.find("://") != std::string_view::npos ||
+            typed.is_absolute() || typed.has_root_name()) {
+            return std::string(scheme) + std::string(path);
+        }
+        return std::string(scheme) + on_disk_spelling(canonical_assets(context), support::utf8_from_path(typed));
+    }
+
+    std::optional<std::string> import_destination(
+      editor_context &context,
+      std::string_view source,
+      std::string_view folder
+    ) {
+        if (folder.empty() || context.project() == nullptr || source.find("://") != std::string_view::npos) {
+            return std::nullopt;
+        }
+        const std::filesystem::path path = support::path_from_utf8(source);
+        const std::string name = support::utf8_from_path(path.filename());
+        if (name.empty()) {
+            return std::nullopt;
+        }
+        if (path.is_absolute()) {
+            const std::optional<std::string> inside = inside_assets(canonical_assets(context), path);
+            if (inside.has_value() && !inside->empty()) {
+                return std::nullopt;
+            }
+        } else if (context.filesystem().exists(std::string(ASSETS_SCHEME) + support::utf8_from_path(path))) {
+            return std::nullopt;
+        }
+        return in_folder(folder, name);
+    }
+
+    drop_plan plan_drop(
+      editor_context &context,
+      std::span<const std::string> paths,
+      usize fileCap,
+      std::string_view folder
+    ) {
         drop_plan plan = {};
+        plan.folder = std::string(folder);
         if (context.project() == nullptr) {
             return plan;
         }
@@ -366,7 +429,7 @@ namespace conjure::editor::ui {
                 const std::optional<std::string> inside = inside_assets(assets, path);
                 file.inPlace = inside.has_value() && !inside->empty();
                 file.assetPath = std::string(ASSETS_SCHEME) +
-                  (file.inPlace ? *inside : support::utf8_from_path(path.filename()));
+                  (file.inPlace ? *inside : in_folder(folder, support::utf8_from_path(path.filename())));
                 if (!file.inPlace && context.filesystem().exists(file.assetPath)) {
                     // A taken name is left out, as in a folder: nothing to copy, no question, no hint, no space.
                     plan.taken = 1;
@@ -388,6 +451,7 @@ namespace conjure::editor::ui {
         }
 
         std::vector<found_file> found = {};
+        std::vector<std::string> foundFolders = {};
         usize count = 0;
         for (const std::string &dropped : paths) {
             if (plan.stopped) {
@@ -397,10 +461,14 @@ namespace conjure::editor::ui {
             std::error_code error = {};
             if (std::filesystem::is_directory(path, error)) {
                 // A dropped drive root has no name: its files keep only their layout.
-                const std::filesystem::path folder = path.has_filename() ? path : path.parent_path();
-                const std::optional<std::string> inside = inside_assets(assets, folder);
-                const std::string prefix = inside.has_value() ? *inside : support::utf8_from_path(folder.filename());
-                walk_folder(folder, prefix, inside.has_value(), fileCap, count, plan, found);
+                const std::filesystem::path source = path.has_filename() ? path : path.parent_path();
+                const std::optional<std::string> inside = inside_assets(assets, source);
+                std::string prefix = inside.value_or(std::string(folder));
+                if (const std::string name = support::utf8_from_path(source.filename());
+                    !inside.has_value() && !name.empty()) {
+                    prefix = in_folder(folder, name);
+                }
+                walk_folder(source, prefix, inside.has_value(), fileCap, count, plan, found, foundFolders);
                 continue;
             }
             if (!std::filesystem::is_regular_file(path, error)) {
@@ -417,13 +485,13 @@ namespace conjure::editor::ui {
                 plan.stopped = true;
                 break;
             }
-            // Loose files dropped together land at the root of assets://, as one alone does.
+            // Loose files dropped together land in the open folder, as one alone does.
             found_file file = {};
             file.disk = path;
             file.source = dropped;
             const std::optional<std::string> inside = inside_assets(assets, path);
             file.inPlace = inside.has_value() && !inside->empty();
-            file.relative = file.inPlace ? *inside : name;
+            file.relative = file.inPlace ? *inside : in_folder(folder, name);
             found.push_back(std::move(file));
         }
 
@@ -432,7 +500,42 @@ namespace conjure::editor::ui {
         std::set<std::string> knownFolders = {};
         std::set<std::string> destinations = {};
         std::string firstTaken = "";
+        const auto spelled_folder = [&](const std::string &folderPath) -> const std::string & {
+            auto spelled = spelledFolders.find(folderPath);
+            if (spelled == spelledFolders.end()) {
+                spelled = spelledFolders.emplace(folderPath, on_disk_spelling(assets, folderPath)).first;
+            }
+            return spelled->second;
+        };
+        // A folder that is not there yet, and those above it, outermost first.
+        const auto need_folder = [&](const std::string &spelled) {
+            std::string level = "";
+            for (const std::string_view part : core::str::split(spelled, '/', false)) {
+                level = level.empty() ? std::string(part) : std::format("{}/{}", level, part);
+                const std::string levelPath = std::string(ASSETS_SCHEME) + level;
+                if (knownFolders.insert(levelPath).second && !context.filesystem().exists(levelPath)) {
+                    plan.newFolders.push_back(levelPath);
+                }
+            }
+        };
+        const auto leave_unnamable = [&plan](std::string path) {
+            // '#' starts a sub-asset's name in an asset path: a file there could be copied, never registered.
+            CONJURE_LOG_WARN(
+              LOG_EDITOR,
+              "ui: the dropped '{}' is left out: an asset's path cannot hold '#', so rename it",
+              path
+            );
+            plan.unnamable.push_back(std::move(path));
+            plan.reported = true;
+        };
+        // Nothing can be copied into an open folder with a '#' in its path; what is in the project already imports.
+        const bool folderTakesFiles = folder.find('#') == std::string_view::npos;
+        bool refusedByFolder = false;
         for (found_file &file : found) {
+            if (!file.inPlace && !folderTakesFiles) {
+                refusedByFolder = true;
+                continue;
+            }
             drop_file planned = {};
             planned.source = std::move(file.source);
             planned.size = size_of(file.disk);
@@ -440,24 +543,14 @@ namespace conjure::editor::ui {
             if (file.inPlace) {
                 planned.assetPath = std::string(ASSETS_SCHEME) + file.relative;
             } else if (file.relative.find('#') != std::string::npos) {
-                // '#' starts a sub-asset's name in an asset path: such a file could be copied, never registered.
-                CONJURE_LOG_WARN(
-                  LOG_EDITOR,
-                  "ui: the dropped file '{}' is left out: an asset's path cannot hold '#', so rename it",
-                  file.relative
-                );
-                plan.unnamable.push_back(std::move(file.relative));
-                plan.reported = true;
+                // One in a folder of such a name is left out with it: the folder is named, below, not each file.
+                if (parent_of(file.relative).find('#') == std::string::npos) {
+                    leave_unnamable(std::move(file.relative));
+                }
                 continue;
             } else {
-                const std::string folder = parent_of(file.relative);
-                auto spelled = spelledFolders.find(folder);
-                if (spelled == spelledFolders.end()) {
-                    spelled = spelledFolders.emplace(folder, on_disk_spelling(assets, folder)).first;
-                }
-                const std::string_view leaf = leaf_of(file.relative);
-                const std::string relative = spelled->second.empty() ? std::string(leaf) :
-                  std::format("{}/{}", spelled->second, leaf);
+                const std::string &parent = spelled_folder(parent_of(file.relative));
+                const std::string relative = in_folder(parent, leaf_of(file.relative));
                 planned.assetPath = std::string(ASSETS_SCHEME) + relative;
                 // A taken name is left out, never overwritten; so is a second file of the drop for the same place.
                 if (context.filesystem().exists(planned.assetPath) || !destinations.insert(planned.assetPath).second) {
@@ -467,15 +560,7 @@ namespace conjure::editor::ui {
                     ++plan.taken;
                     continue;
                 }
-                // The folders the copy needs that are not there yet, outermost first.
-                std::string level = "";
-                for (const std::string_view part : core::str::split(spelled->second, '/', false)) {
-                    level = level.empty() ? std::string(part) : std::format("{}/{}", level, part);
-                    const std::string levelPath = std::string(ASSETS_SCHEME) + level;
-                    if (knownFolders.insert(levelPath).second && !context.filesystem().exists(levelPath)) {
-                        plan.newFolders.push_back(levelPath);
-                    }
-                }
+                need_folder(parent);
                 ++plan.copied;
                 plan.copiedBytes += planned.size;
             }
@@ -486,6 +571,26 @@ namespace conjure::editor::ui {
         if (plan.taken != 0) {
             plan.reported = true;
             log_taken(plan.taken, firstTaken);
+        }
+        // The dropped folders themselves, those that hold nothing too: a structure made first and filled later.
+        for (std::string &made : foundFolders) {
+            if (!folderTakesFiles) {
+                refusedByFolder = true;
+            } else if (made.find('#') == std::string::npos) {
+                need_folder(spelled_folder(made));
+            } else if (parent_of(made).find('#') == std::string::npos) {
+                // Said once, for the folder whose name it is.
+                leave_unnamable(std::move(made));
+            }
+        }
+        if (refusedByFolder) {
+            CONJURE_LOG_WARN(
+              LOG_EDITOR,
+              "ui: nothing is copied into '{}', the open folder: an asset's path cannot hold '#', so rename the folder "
+              "or open another one",
+              folder
+            );
+            plan.reported = true;
         }
         // Files that read others by their asset paths come after those (import_rank); path order inside a rank.
         std::stable_sort(plan.files.begin(), plan.files.end(), [](const drop_file &left, const drop_file &right) {
@@ -510,7 +615,7 @@ namespace conjure::editor::ui {
           plan.bytes > asset_browser_panel::IMPORT_QUESTION_BYTES;
         if (plan.stopped) {
             question.lines.push_back(std::format(
-              "This drop holds more than {} files. Drop smaller folders, a few at a time.",
+              "This drop holds more than {} files or folders. Drop smaller folders, a few at a time.",
               grouped(fileCap)
             ));
             question.canImport = false;
@@ -523,10 +628,11 @@ namespace conjure::editor::ui {
               plural(plan.files.size(), "file", "files"),
               core::str::format_bytes(plan.bytes)
             );
+            const std::string where = plan.folder.empty() ? "the project's assets" : "assets/" + plan.folder;
             question.lines.push_back(
               plan.copied == 0 && !plan.files.empty() ?
                 std::format("Import {} already in the project's assets?", what) :
-                std::format("Import {} into the project's assets?", what)
+                std::format("Import {} into {}?", what, where)
             );
         }
         if (plan.taken != 0) {
@@ -539,7 +645,7 @@ namespace conjure::editor::ui {
         if (!plan.unnamable.empty()) {
             question.lines.push_back(std::format(
               "{} left out: an asset's path cannot hold '#'.",
-              plural(plan.unnamable.size(), "file is", "files are")
+              plural(plan.unnamable.size(), "name is", "names are")
             ));
         }
         if (!plan.unreadable.empty()) {
@@ -564,7 +670,7 @@ namespace conjure::editor::ui {
             question.canImport = false;
             return question;
         }
-        question.canImport = !plan.files.empty();
+        question.canImport = !plan.files.empty() || !plan.newFolders.empty();
         if (question.canImport && plan.copied != 0) {
             question.hint = "One undo removes the files it copies.";
         }
@@ -576,6 +682,9 @@ namespace conjure::editor::ui {
         command_request request = {};
         request.name = "asset.import";
         request.args = core::json::object({{"source", file.source}});
+        if (!file.inPlace) {
+            request.args.set("destination", std::string_view(file.assetPath).substr(ASSETS_SCHEME.size()));
+        }
         const core::result<core::json::document> imported = context.dispatcher().run_step(request, entry);
         if (!imported.has_value()) {
             CONJURE_LOG_WARN(LOG_EDITOR, "ui: {} failed: {}", request.name, imported.get_error().message());
@@ -608,7 +717,7 @@ namespace conjure::editor::ui {
         mProgress->total = mPlan.files.size();
         mProgress->done = 0;
         mProgress->copied = 0;
-        mProgress->copies = mPlan.copied != 0;
+        mProgress->copies = mPlan.copied != 0 || !mPlan.newFolders.empty();
         // The editor's own step: its inverses run as client 0 when a cancel takes them back before the push.
         mEntry.clientId = 0;
     }
@@ -728,13 +837,11 @@ namespace conjure::editor::ui {
     void drop_import_task::finish(editor_context &context) {
         release_snapshot();
         mProgress->phase = drop_phase::DONE;
-        if (mProgress->copied == 0) {
-            // Nothing copied (every name taken, every copy refused, or only files already in place): the folders made
-            // for them go again, and there is no step to undo.
-            context.dispatcher().rollback_steps(mEntry, 0);
+        if (mEntry.undo.empty()) {
+            // Nothing copied and no folder made (every name taken, or only files already in place): no step to undo.
             return;
         }
-        mEntry.label = import_label(mProgress->copied);
+        mEntry.label = mProgress->copied != 0 ? import_label(mProgress->copied) : folders_label(mPlan.newFolders);
         push_import(context, std::move(mEntry));
         mEntry = {};
     }

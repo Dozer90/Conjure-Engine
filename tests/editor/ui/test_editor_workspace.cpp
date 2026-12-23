@@ -2512,6 +2512,89 @@ TEST_SUITE("editor/ui/editor_workspace") {
         }
     }
 
+    TEST_CASE("editor_workspace - Import, New folder and New material go to the Assets panel's open folder, / the "
+      "top") {
+        constexpr const char *IMPORT_DIALOG = "import_asset";
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        (void) editor_test::write_tiny_png(assets / "textures" / "cell.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "textures/cell.png"}}));
+        const std::filesystem::path source = editor_test::write_tiny_png(
+          editor.project_directory() / "incoming" / "hero.png"
+        );
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        for (int frame = 0; frame < 4; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        REQUIRE(shown_in_node("assets"));
+        // The folder opened by a click in the panel's tree.
+        std::optional<math::vec2> folder = std::nullopt;
+        for (const kit::record_item &item : kit::current()->record().items()) {
+            if (item.kind == kit::widget_kind::TREE_ROW && kit::current()->record().text_of(item) == "textures") {
+                folder = item.bounds.centre();
+            }
+        }
+        REQUIRE(folder.has_value());
+        for (const bool down : {false, true, false}) {
+            scope.set_mouse(*folder, down);
+            draw_frame(editor, workspace, scope);
+        }
+        scope.set_mouse(math::vec2(-100000.0f, -100000.0f), false);
+        draw_frame(editor, workspace, scope);
+        const auto import_into = [&](const char *into) {
+            click_menu(editor, workspace, scope, "Assets", "Import...");
+            type_into_dialog(editor, workspace, scope, IMPORT_DIALOG, "file", source.generic_string().c_str(), false);
+            if (*into != '\0') {
+                type_into_dialog(editor, workspace, scope, IMPORT_DIALOG, "into", into, false);
+            }
+            click_dialog_button(editor, workspace, scope, IMPORT_DIALOG, "confirm");
+            CHECK(workspace.dialog_problem().empty());
+        };
+        import_into("");
+        CHECK(std::filesystem::is_regular_file(assets / "textures" / "hero.png"));
+        CHECK_FALSE(std::filesystem::exists(assets / "hero.png"));
+        import_into("/");
+        CHECK(std::filesystem::is_regular_file(assets / "hero.png"));
+
+        // New folder... and New material... start there too.
+        const auto create = [&](const char *item, const char *dialog, const char *path) {
+            click_menu(editor, workspace, scope, "Assets", item);
+            type_into_dialog(editor, workspace, scope, dialog, "path", path, true);
+            CHECK(workspace.dialog_problem().empty());
+            CHECK_FALSE(popup_open(editor, workspace, scope, dialog));
+        };
+        create("New folder...", "new_folder", "ui");
+        CHECK(std::filesystem::is_directory(assets / "textures" / "ui"));
+        create("New folder...", "new_folder", "/music/loops");
+        CHECK(std::filesystem::is_directory(assets / "music" / "loops"));
+        CHECK_FALSE(std::filesystem::exists(assets / "textures" / "music"));
+        create("New material...", "new_material", "stone.cmat");
+        CHECK(std::filesystem::is_regular_file(assets / "textures" / "stone.cmat"));
+        if (std::filesystem::exists(assets / "Textures")) {
+            // A disk that ignores letter case: a path typed in another one is the folder that is there.
+            create("New material...", "new_material", "/Textures/UI/brick.cmat");
+            CHECK(editor.ok("asset.info", core::json::object({{"asset", "textures/ui/brick.cmat"}}))
+                    .root()["path"].as_string() == "assets://textures/ui/brick.cmat");
+        }
+        // The new folder shows without a restart: the tree lists it under the open one once that is open there.
+        const auto tree_shows = [](std::string_view name) {
+            for (const kit::record_item &item : kit::current()->record().items()) {
+                if (item.kind == kit::widget_kind::TREE_ROW && kit::current()->record().text_of(item) == name) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        CHECK(editor_test::step_until([&] {
+            draw_frame(editor, workspace, scope);
+        }, [&] {
+            return tree_shows("music");
+        }));
+    }
+
     TEST_CASE("editor_workspace - New project's dialog creates the project named under Name inside Folder") {
         constexpr const char *PROJECT_DIALOG = "new_project";
         editor_test::headless_editor editor = {};
@@ -6975,6 +7058,116 @@ TEST_SUITE("editor/ui/editor_workspace") {
             return !panel->importing();
         }));
         CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "Pack"));
+    }
+
+    // The Assets panel with its folder tree (the owner's pick A, 2026-12-23), a folder open and a file selected, drawn
+    // by the workspace in Midnight at 100 % with the bundled fonts, cropped to the panel and compared with
+    // tests/editor/data/kit_golden/panels/assets/<variant>.jxl under the kit's limits (kit_golden.h). Folders that hold
+    // an asset are filled, empty ones outlined; panels/assets_empty_folder shows one of those open.
+    TEST_CASE("editor_workspace - the Assets panel's folder tree in Midnight at 100 % matches [kit_visual]") {
+        const std::filesystem::path fonts = editor_test::bundled_font_folder();
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        for (const std::string_view path : {
+               "backgrounds/sky.png", "textures/cell.png", "textures/cell_glow.png", "textures/flag.png",
+               "textures/sprites.png", "textures/ui/icon.png",
+             }) {
+            (void) editor_test::write_tiny_png(assets / path);
+            (void) editor.ok("asset.import", core::json::object({{"source", path}}));
+        }
+        std::filesystem::create_directories(assets / "music" / "loops");
+        std::filesystem::create_directories(assets / "textures" / "tiles");
+        std::error_code failure = {};
+        REQUIRE(std::filesystem::remove(assets / "textures" / "cell_glow.png", failure));
+        CONJURE_REQUIRE_OK(editor.context().asset_database()->scan());
+        imgui_frame_scope scope{};
+        kit::kit_context kit;
+        const kit::current_kit_scope current(kit);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        constexpr f32 SCALE = 1.0f;
+        scope.set_display_size(math::vec2(1600.0f, 1000.0f));
+        kit_test::show_builtin_theme(editor, kit, "Midnight", SCALE, fonts);
+        for (int frame = 0; frame < 4; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        REQUIRE(shown_in_node("assets"));
+        const auto shows_text = [&](kit::widget_kind kind, std::string_view text) {
+            for (const kit::record_item &item : kit.record().items()) {
+                if (item.kind == kind && kit.record().text_of(item).starts_with(text)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        // The folders on the disk are listed by a job.
+        REQUIRE(editor_test::step_until([&] {
+            draw_frame(editor, workspace, scope);
+        }, [&] {
+            return shows_text(kit::widget_kind::TREE_ROW, "music");
+        }));
+        const auto click_text = [&](kit::widget_kind kind, std::string_view text) {
+            std::optional<math::vec2> at = std::nullopt;
+            for (const kit::record_item &item : kit.record().items()) {
+                if (item.kind == kind && kit.record().text_of(item).starts_with(text)) {
+                    at = item.bounds.centre();
+                }
+            }
+            REQUIRE(at.has_value());
+            for (const bool down : {false, true, false}) {
+                scope.set_mouse(*at, down);
+                draw_frame(editor, workspace, scope);
+            }
+            for (int frame = 0; frame < 30; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+        };
+        const auto check_picture = [&](std::string_view name) {
+            // The pointer away: no hover, no tooltip, and time for the scrollbars to fade.
+            scope.set_mouse(math::vec2(-100000.0f, -100000.0f), false);
+            for (int frame = 0; frame < 120; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+            const kit_test::frame_capture capture =
+              kit_test::capture_frame(kit.tokens().colour(kit::colour_token::PANEL));
+            CHECK(capture.stats.unknownTextures == 0);
+            const ImGuiWindow *window = panel_window("assets");
+            REQUIRE(window != nullptr);
+            const ImRect bounds = window->Rect();
+            const core::image picture = kit_test::crop(
+              capture.image,
+              kit::rect{math::vec2(bounds.Min.x, bounds.Min.y), math::vec2(bounds.Max.x, bounds.Max.y)}
+            );
+            REQUIRE_FALSE(picture.is_empty());
+            const std::string variant = kit_test::golden_variant("midnight", SCALE);
+            const std::filesystem::path folder = kit_test::golden_output_root() / name / variant;
+            std::filesystem::create_directories(folder, failure);
+            REQUIRE_MESSAGE(!failure, failure.message());
+            CONJURE_CHECK_OK(picture.save_png(folder / "review.png"));
+            const kit_test::golden_check check = kit_test::check_golden(name, variant, picture);
+            CHECK_MESSAGE(check.passed, check.message);
+        };
+        click_text(kit::widget_kind::TREE_ROW, "textures");
+        click_text(kit::widget_kind::TABLE_ROW, "cell.png");
+        check_picture("panels/assets");
+        // An empty folder open.
+        click_text(kit::widget_kind::TREE_ROW, "music");
+        const auto double_click_text = [&](std::string_view text) {
+            for (const kit::record_item &item : kit.record().items()) {
+                if (item.kind == kit::widget_kind::TABLE_ROW && kit.record().text_of(item).starts_with(text)) {
+                    const math::vec2 at = item.bounds.centre();
+                    for (const bool down : {false, true, false, true, false}) {
+                        scope.set_mouse(at, down);
+                        draw_frame(editor, workspace, scope);
+                    }
+                    return;
+                }
+            }
+            FAIL("no row " << text);
+        };
+        double_click_text("loops");
+        check_picture("panels/assets_empty_folder");
     }
 #endif
 }

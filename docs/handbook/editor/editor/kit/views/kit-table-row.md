@@ -95,6 +95,17 @@ class CONJURE_API table_row final
 
 <p>Shows <code>text</code> in a tooltip while the pointer rests on cell <code>column</code> (the whole of what the cell cuts with an ellipsis: a skipped pin&#x27;s message): a passive item keyed &quot;hint&quot; under the column, over the cell, after which a widget in the cell takes the pointer again. Nothing for an empty text or past the last column.</p>
 
+#### `icon_text` {#function-icon-text}
+
+<div class="function-declaration" id="function-icon-text-1"><pre><code><span class="k">void</span> icon_text(
+    <a href="../../../../engine/core/types.html#symbol-usize">usize</a> column,
+    std::string_view icon,
+    std::string_view text,
+    <a href="../tokens.html#symbol-kit-type-role">type_role</a> role = type_role::BODY,
+    <a href="../tokens.html#symbol-kit-colour-token">colour_token</a> colour = colour_token::BODY_TEXT) <span class="k">const</span>;</code></pre></div>
+
+<p>An icon (<code>ICON</code>, in <code>MUTED</code>, dimmed and selected as <code><a href="#function-text-1">text</a>()</code> is) at the left of cell <code>column</code>, then <code>text</code> <code>GAP_ROW</code> after it, as <code><a href="#function-text-1">text</a>()</code> draws it: a file&#x27;s or a folder&#x27;s row.</p>
+
 #### `pressed` {#function-pressed}
 
 <div class="function-declaration" id="function-pressed-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> pressed() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>

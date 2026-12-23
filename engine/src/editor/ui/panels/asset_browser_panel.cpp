@@ -2,6 +2,7 @@
 
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_drop.h"
+#include "editor/ui/panels/asset_folders.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
 
@@ -21,10 +22,13 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -32,17 +36,22 @@ namespace conjure::editor::ui {
 
     namespace {
         constexpr std::string_view STRIP_KEY = "tools";
+        constexpr std::string_view SPLIT_KEY = "folders";
+        constexpr std::string_view ASSET_PATH_SCHEME = "assets://";
+        constexpr std::string_view FOLDER_ICON = "asset.folder";
+        constexpr std::string_view EMPTY_FOLDER_ICON = "asset.folder.empty";
+        constexpr std::string_view FILE_ICON = "asset.file";
         constexpr std::string_view SCENE_SUFFIX = ".scene.json";
         constexpr std::string_view PREFAB_SUFFIX = ".prefab.json";
 
         // The filter's width in the strip, in pixels at 100 % (the old panel's 200).
         constexpr f32 FILTER_WIDTH = 200.0f;
 
-        // Path takes what Type and Status leave (3.16.5's column template, "1fr 180 110"); Type and Status widen by the
+        // Name takes what Type and Status leave (3.16.5's column template, "1fr 180 110"); Type and Status widen by the
         // grips before them (their leading edges) for a long type name or importer id, as the stock table's columns
-        // did, never past what leaves Path TABLE_MIN_COLUMN.
+        // did, never past what leaves Name TABLE_MIN_COLUMN.
         constexpr std::array<kit::table_column, 3> COLUMNS = {{
-            {.header = "Path", .track = {kit::slot_kind::FILL, 0.0f, 1.0f}},
+            {.header = "Name", .track = {kit::slot_kind::FILL, 0.0f, 1.0f}},
             {.header = "Type", .track = {kit::slot_kind::FIXED, 180.0f}, .resizable = true},
             {.header = "Status", .track = {kit::slot_kind::FIXED, 110.0f}, .resizable = true},
         }};
@@ -67,6 +76,40 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
+        /// "textures/ui" -> "textures"; "textures" -> "" (the top of assets://).
+        /// </summary>
+        [[nodiscard]] std::string_view parent_folder(std::string_view path) noexcept {
+            const usize slash = path.rfind('/');
+            return slash == std::string_view::npos ? std::string_view() : path.substr(0, slash);
+        }
+
+        /// <summary>
+        /// The order of folders in the tree: each right before what lies in it, so '/' comes before every other
+        /// character ("ui/icons" before "ui-old").
+        /// </summary>
+        struct folder_order {
+            [[nodiscard]] bool operator()(const std::string &left, const std::string &right) const noexcept {
+                return std::ranges::lexicographical_compare(left, right, {}, rank, rank);
+            }
+
+            [[nodiscard]] static u32 rank(char character) noexcept {
+                return character == '/' ? 0u : static_cast<u32>(static_cast<unsigned char>(character)) + 1u;
+            }
+        };
+
+        /// <summary>
+        /// Sends asset.import for one file, into 'folder' unless it lies in the project's assets already.
+        /// </summary>
+        void import_file(editor_context &context, std::string_view source, std::string_view folder) {
+            const std::string spelled = spelled_asset_path(context, source);
+            core::json::document args = core::json::object({{"source", std::string_view(spelled)}});
+            if (const std::optional<std::string> to = import_destination(context, source, folder); to.has_value()) {
+                args.set("destination", std::string_view(*to));
+            }
+            support::fire_command(context, "asset.import", std::move(args));
+        }
+
+        /// <summary>
         /// A key of the registered asset types: their ids in registration order. A row's Type is its type's title
         /// while the type is registered and its importer's otherwise, and a module that loads or unloads registers or
         /// removes types without changing a record, so the rows follow this key beside the database's revision. A
@@ -82,7 +125,8 @@ namespace conjure::editor::ui {
     }
 
     asset_browser_panel::asset_browser_panel() :
-        editor_panel("Assets") {}
+        editor_panel("Assets"),
+        mDiskFolders(std::make_unique<asset_folder_list>()) {}
 
     asset_browser_panel::~asset_browser_panel() = default;
 
@@ -155,7 +199,7 @@ namespace conjure::editor::ui {
             CONJURE_LOG_WARN(LOG_EDITOR, "ui: the dropped files are not imported: another drop is being imported");
             return;
         }
-        drop_plan plan = plan_drop(context, paths, IMPORT_COUNT_CAP);
+        drop_plan plan = plan_drop(context, paths, IMPORT_COUNT_CAP, import_folder(context));
         if (question_for(plan, IMPORT_COUNT_CAP).needed) {
             // Asked once for the whole drop; nothing is copied before the answer, which imports this plan.
             mPendingPlan = std::make_unique<drop_plan>(std::move(plan));
@@ -170,7 +214,7 @@ namespace conjure::editor::ui {
             import_single(context, plan.files.front());
             return;
         }
-        if (plan.files.empty()) {
+        if (plan.files.empty() && plan.newFolders.empty()) {
             if (!plan.reported) {
                 CONJURE_LOG_INFO(LOG_EDITOR, "The drop holds no files to import.");
             }
@@ -207,6 +251,14 @@ namespace conjure::editor::ui {
     void asset_browser_panel::cancel_pending_import() noexcept {
         mPendingPlan.reset();
         mImportQuestionRequested = false;
+    }
+
+    std::string asset_browser_panel::import_folder(editor_context &context) const {
+        std::string folder = mFolder;
+        while (!folder.empty() && !context.filesystem().exists(std::string(ASSET_PATH_SCHEME) + folder)) {
+            folder = std::string(parent_folder(folder));
+        }
+        return folder;
     }
 
     void asset_browser_panel::decorate(editor_context &context, kit::panel_shell &shell) {
@@ -252,20 +304,35 @@ namespace conjure::editor::ui {
         draw_delete_confirmation(context);
         draw_import_question(context);
         draw_import_progress();
+        if (mDiskFolders->update(context) && !shows_disk_folders()) {
+            mRowsBuilt = false;
+        }
         collect_rows(context, *database);
         if (!shell.begin_content()) {
             return;
         }
+        if (mRows.empty() && mFilter.empty() && mFolders.size() == 1) {
+            const kit::empty_state_props props = {.text = "No assets yet: import a file to add one"};
+            (void) kit::empty_state(NO_ASSETS_KEY, props);
+            return;
+        }
+        kit::split_view split(SPLIT_KEY, {.persistScope = "split:assets"});
+        // In a panel too narrow for both, the list alone: a tree 0 wide would take the whole width (tree_view_props).
+        if (split.first_width() >= 1.0f) {
+            draw_folders(split.first_width());
+        }
+        split.second();
+        if (mRows.empty() && mFilter.empty()) {
+            (void) kit::empty_state(EMPTY_FOLDER_KEY, {.text = "This folder is empty"});
+            return;
+        }
         if (mRows.empty()) {
-            if (mFilter.empty()) {
-                const kit::empty_state_props props = {.text = "No assets yet: import a file to add one"};
-                (void) kit::empty_state(NO_ASSETS_KEY, props);
-                return;
-            }
-            // The filter hides every asset: one action brings them back.
+            // The filter hides every asset: one action brings them back. Below the top it searched one folder only.
+            const std::string text = mFolder.empty() ? std::string("No assets match the filter") :
+              std::format("No assets in {} match the filter", mFolder);
             const kit::empty_state_props props = {
               .icon = "search",
-              .text = "No assets match the filter",
+              .text = text,
               .action = "Clear filter",
             };
             if (kit::empty_state(NO_MATCH_KEY, props)) {
@@ -315,7 +382,7 @@ namespace conjure::editor::ui {
         }
         (void) kit::tooltip("Imports the file into the project's assets");
         if (import && !mImportPath.empty()) {
-            support::fire_command(context, "asset.import", core::json::object({{"source", mImportPath}}));
+            import_file(context, mImportPath, import_folder(context));
             mImportPath.clear();
         }
     }
@@ -330,7 +397,7 @@ namespace conjure::editor::ui {
         const u64 types = registered_types_key(database.types());
         const u64 scene = context.scene_generation();
         if (mRowsBuilt && mBuiltDatabase == &database && mBuiltRevision == revision && mBuiltTypes == types &&
-            mBuiltScene == scene && mBuiltFilter == mFilter) {
+            mBuiltScene == scene && mBuiltFilter == mFilter && mBuiltFolder == mFolder) {
             return;
         }
         mRowsBuilt = true;
@@ -339,10 +406,12 @@ namespace conjure::editor::ui {
         mBuiltTypes = types;
         mBuiltScene = scene;
         mBuiltFilter = mFilter;
-        // The rows, in the vector of the last build (its strings' memory reused where it suffices).
-        usize count = 0;
+        // The project's primary assets: each path below assets:// and its record.
         const std::span<const assets::asset_mount> mounts = database.mounts();
-        for (const assets::asset_record &record : database.records()) {
+        const std::vector<assets::asset_record> records = database.records();
+        std::vector<std::pair<std::string, usize>> listed = {};
+        for (usize index = 0; index < records.size(); ++index) {
+            const assets::asset_record &record = records[index];
             if (record.is_sub_asset()) {
                 continue;
             }
@@ -351,19 +420,58 @@ namespace conjure::editor::ui {
             if (record.mountIndex >= mounts.size() || mounts[record.mountIndex].name != "assets") {
                 continue;
             }
-            const std::optional<std::string> assetPath = database.asset_path_of(record.id);
-            const std::string_view path = assetPath.has_value() ? std::string_view(*assetPath) :
-              std::string_view(record.relativePath);
-            // Case is ignored for every letter that has one: "player" finds Player.prefab.json (code sweep F531),
-            // "écran" finds Écran.png.
-            if (!mFilter.empty() && !core::str::icontains_unicode(path, mFilter)) {
-                continue;
-            }
+            listed.emplace_back(record.relativePath, index);
+        }
+        collect_folders(listed);
+        mBuiltFolder = mFolder;
+        // The rows, in the vector of the last build (its strings' memory reused where it suffices). The open folder's
+        // own folders first; a filter lists assets alone, at every depth.
+        usize count = 0;
+        const auto next_row = [this, &count]() -> asset_row & {
             if (count == mRows.size()) {
                 mRows.emplace_back();
             }
-            asset_row &row = mRows[count];
-            row.path.assign(path);
+            return mRows[count++];
+        };
+        if (mFilter.empty()) {
+            for (usize index = 1; index < mFolders.size(); ++index) {
+                const folder_row &folder = mFolders[index];
+                if (mFolders[folder.parent].path != mFolder) {
+                    continue;
+                }
+                asset_row &row = next_row();
+                row.path = std::format("{}{}", ASSET_PATH_SCHEME, folder.path);
+                row.name = folder.name;
+                row.type = "Folder";
+                row.status.clear();
+                row.uuid.clear();
+                row.hint = row.path;
+                row.folder = true;
+                row.empty = folder.empty;
+                row.problem = false;
+            }
+        }
+        const usize folderCount = count;
+        const std::string below = mFolder.empty() ? std::string() : mFolder + "/";
+        for (const auto &[path, recordIndex] : listed) {
+            if (!path.starts_with(below)) {
+                continue;
+            }
+            const std::string_view name = std::string_view(path).substr(below.size());
+            // Case is ignored for every letter that has one: "player" finds Player.prefab.json (code sweep F531),
+            // "écran" finds Écran.png.
+            const bool lists = mFilter.empty() ? name.find('/') == std::string_view::npos :
+              core::str::icontains_unicode(name, mFilter);
+            if (!lists) {
+                continue;
+            }
+            const assets::asset_record &record = records[recordIndex];
+            asset_row &row = next_row();
+            row.path = std::format("{}{}", ASSET_PATH_SCHEME, path);
+            row.name.assign(name);
+            row.folder = false;
+            row.problem = record.status != assets::asset_record_status::OK &&
+              record.status != assets::asset_record_status::NO_IMPORTER;
             // The type and the status as people read them ("Material", not "conjure.renderer.material"; "Missing
             // source", not MISSING_SOURCE); the importer's id where the type is not registered.
             const assets::asset_type_desc *type = database.types().find(record.type);
@@ -372,12 +480,165 @@ namespace conjure::editor::ui {
             row.type.assign(title_of_type(typeName));
             row.status.assign(title_of_status(assets::to_string(record.status)));
             row.uuid = record.id.to_string();
-            ++count;
+            row.hint = std::format("{}\n{}", row.path, row.uuid);
         }
         mRows.resize(count);
-        std::sort(mRows.begin(), mRows.end(), [](const asset_row &left, const asset_row &right) {
-            return left.path < right.path;
-        });
+        std::sort(
+          mRows.begin() + static_cast<std::ptrdiff_t>(folderCount),
+          mRows.end(),
+          [](const asset_row &left, const asset_row &right) {
+              return left.path < right.path;
+          }
+        );
+    }
+
+    void asset_browser_panel::collect_folders(std::span<const std::pair<std::string, usize>> listed) {
+        // Each folder, and whether an asset lies in it or below it.
+        std::map<std::string, bool, folder_order> paths = {};
+        for (const std::string &path : mDiskFolders->folders()) {
+            for (std::string_view folder = path; !folder.empty(); folder = parent_folder(folder)) {
+                paths.try_emplace(std::string(folder), false);
+            }
+        }
+        for (const std::pair<std::string, usize> &asset : listed) {
+            // The folders above one already marked were marked with it.
+            std::string_view folder = parent_folder(asset.first);
+            for (; !folder.empty(); folder = parent_folder(folder)) {
+                bool &holdsAsset = paths[std::string(folder)];
+                if (holdsAsset) {
+                    break;
+                }
+                holdsAsset = true;
+            }
+        }
+        while (!mFolder.empty() && !paths.contains(mFolder)) {
+            mFolder = std::string(parent_folder(mFolder));
+        }
+        mFolders.clear();
+        mFolders.push_back({.name = "assets", .empty = listed.empty()});
+        for (const auto &[path, holdsAsset] : paths) {
+            // The folder it lies in is the last one added, or one of those above it.
+            const std::string_view above = parent_folder(path);
+            usize parent = mFolders.size() - 1;
+            while (parent != 0 && mFolders[parent].path != above) {
+                parent = mFolders[parent].parent;
+            }
+            mFolders[parent].hasChildren = true;
+            mFolders.push_back({
+              .path = path,
+              .name = path.substr(above.empty() ? 0 : above.size() + 1),
+              .parent = parent,
+              .depth = static_cast<u16>(mFolders[parent].depth + 1),
+              .empty = !holdsAsset,
+            });
+        }
+    }
+
+    bool asset_browser_panel::shows_disk_folders() const {
+        std::map<std::string_view, bool> shown = {};     // each folder, and whether it is empty
+        usize emptyShown = 0;
+        for (usize index = 1; index < mFolders.size(); ++index) {
+            shown.emplace(mFolders[index].path, mFolders[index].empty);
+            emptyShown += mFolders[index].empty ? 1u : 0u;
+        }
+        usize emptyOnDisk = 0;
+        for (const std::string &path : mDiskFolders->folders()) {
+            const auto found = shown.find(path);
+            if (found == shown.end()) {
+                return false;
+            }
+            emptyOnDisk += found->second ? 1u : 0u;
+        }
+        return emptyOnDisk == emptyShown;
+    }
+
+    void asset_browser_panel::open_folder(std::string folder, bool reveal) {
+        mFolder = std::move(folder);
+        mFolderOpened = true;
+        if (!reveal) {
+            return;
+        }
+        for (std::string_view above = mFolder; !above.empty();) {
+            above = parent_folder(above);
+            mExpanded.emplace(above);
+        }
+        mRevealFolder = true;
+    }
+
+    void asset_browser_panel::draw_folders(f32 width) {
+        // The rows that show: a folder whose folders are closed hides everything below it.
+        mShownFolders.clear();
+        mFolderRows.assign(mFolders.size(), kit::NO_VIEW_ROW);
+        std::optional<u16> closed = std::nullopt;
+        usize openRow = kit::NO_VIEW_ROW;
+        for (usize index = 0; index < mFolders.size(); ++index) {
+            const folder_row &folder = mFolders[index];
+            if (closed.has_value() && folder.depth > *closed) {
+                continue;
+            }
+            closed.reset();
+            if (!mExpanded.contains(folder.path)) {
+                closed = folder.depth;
+            }
+            mFolderRows[index] = mShownFolders.size();
+            if (folder.path == mFolder) {
+                openRow = mShownFolders.size();
+            }
+            mShownFolders.push_back(index);
+        }
+        kit::tree_view_events events = {};
+        {
+            const kit::tree_view_props props = {
+              .rows = mShownFolders.size(),
+              .size = math::vec2(width, 0.0f),
+              .keyed = true,
+            };
+            kit::tree_view tree(FOLDERS_KEY, props);
+            if (std::exchange(mRevealFolder, false)) {
+                tree.reveal(openRow);
+            }
+            while (tree.step()) {
+                for (usize shown = tree.first(); shown < tree.last(); ++shown) {
+                    const usize index = mShownFolders[shown];
+                    const folder_row &folder = mFolders[index];
+                    tree.row(shown, {
+                      .name = folder.name,
+                      .icon = folder.empty ? EMPTY_FOLDER_ICON : FOLDER_ICON,
+                      .key = core::hash::fnv1a64(folder.path),
+                      .parent = index == 0 ? kit::NO_VIEW_ROW : mFolderRows[folder.parent],
+                      .depth = folder.depth,
+                      .hasChildren = folder.hasChildren,
+                      .expanded = folder.hasChildren && mExpanded.contains(folder.path),
+                      .selected = shown == openRow,
+                    });
+                }
+            }
+            events = tree.events();
+        }
+        const auto path_of = [this](usize row) -> const std::string & {
+            return mFolders[mShownFolders[row]].path;
+        };
+        if (events.select.has_value() && events.select->row < mShownFolders.size()) {
+            // The list shows it from the next draw. A click below the rows opens nothing.
+            open_folder(path_of(events.select->row), false);
+        }
+        std::optional<kit::tree_toggle> toggle = events.toggle;
+        if (!toggle.has_value() && events.activate.has_value() && *events.activate < mShownFolders.size()) {
+            // A double click, or Enter, turns the row over, as its chevron does.
+            toggle = kit::tree_toggle{*events.activate, !mExpanded.contains(path_of(*events.activate))};
+        }
+        if (toggle.has_value() && toggle->row < mShownFolders.size()) {
+            if (toggle->expand) {
+                mExpanded.insert(path_of(toggle->row));
+            } else {
+                const std::string path = path_of(toggle->row);
+                mExpanded.erase(path);
+                if (path.empty() ? !mFolder.empty() : mFolder.starts_with(path + "/")) {
+                    // It would hide the open folder: the one collapsed is opened, so the tree always shows which is.
+                    open_folder(path, false);
+                }
+            }
+        }
     }
 
     std::string_view asset_browser_panel::title_of_type(std::string_view name) {
@@ -408,8 +669,10 @@ namespace conjure::editor::ui {
           .rows = mRows.size(),
           .selectable = true,
           .persistScope = "table:assets",
+          .toTop = std::exchange(mFolderOpened, false),
         };
         kit::table_view table(TABLE_KEY, props);
+        mMenuDrawn = false;
         std::optional<usize> opened = std::nullopt;
         while (table.step()) {
             for (usize index = table.first(); index < table.last(); ++index) {
@@ -421,30 +684,53 @@ namespace conjure::editor::ui {
                 }
                 // The row is the item submitted last for each of these (a popup's or tooltip's window gives the item
                 // back as it ends).
-                draw_row_menu(context, entry);
-                (void) kit::tooltip(entry.uuid);
+                if (!entry.folder) {
+                    draw_row_menu(context, entry, index);
+                }
+                (void) kit::tooltip(entry.hint);
                 if (row.pressed()) {
                     mSelectedPath = entry.path;
                 }
-                // Paths in the code font (3.16.2: MONO for values and paths); the other columns in the UI font.
-                row.text(0, entry.path, kit::type_role::MONO);
+                // File names in the code font (3.16.2: MONO for values and paths); the rest in the UI font.
+                if (entry.folder) {
+                    row.icon_text(0, entry.empty ? EMPTY_FOLDER_ICON : FOLDER_ICON, entry.name);
+                } else {
+                    row.icon_text(0, FILE_ICON, entry.name, kit::type_role::MONO);
+                }
                 row.text(1, entry.type);
-                row.text(2, entry.status, kit::type_role::BODY, kit::colour_token::MUTED);
+                const kit::colour_token status = entry.problem ? kit::colour_token::WARNING : kit::colour_token::MUTED;
+                row.text(2, entry.status, kit::type_role::BODY, status);
                 ++mRowsDrawn;
             }
+        }
+        if (!mMenuDrawn) {
+            mMenuUuid.clear();
         }
         if (opened.has_value() && *opened < mRows.size()) {
             const asset_row &entry = mRows[*opened];
             mSelectedPath = entry.path;
-            (void) open_asset(context, entry.path, entry.uuid);
+            if (entry.folder) {
+                open_folder(entry.path.substr(ASSET_PATH_SCHEME.size()), true);
+            } else {
+                (void) open_asset(context, entry.path, entry.uuid);
+            }
         }
     }
 
-    void asset_browser_panel::draw_row_menu(editor_context &context, const asset_row &row) {
+    void asset_browser_panel::draw_row_menu(editor_context &context, const asset_row &row, usize index) {
         const kit::context_menu menu(MENU_KEY);
         if (!menu.open()) {
             return;
         }
+        // The popup belongs to the row's place in the list. Rows that come or go above it (a folder made meanwhile) put
+        // another asset there: the menu closes, rather than act on an asset it was not opened on.
+        if (!mMenuUuid.empty() && mMenuRow == index && mMenuUuid != row.uuid) {
+            kit::close_current_popup();
+            return;
+        }
+        mMenuUuid = row.uuid;
+        mMenuRow = index;
+        mMenuDrawn = true;
         // The menu acts on its row, which it selects.
         mSelectedPath = row.path;
         if (kit::menu_item(REIMPORT_ITEM, {.label = "Reimport"})) {

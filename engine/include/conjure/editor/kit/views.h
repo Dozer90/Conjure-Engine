@@ -1034,6 +1034,8 @@ namespace conjure::editor::kit {
                                                 // (onto a drop target), carrying GRID_DRAG_PAYLOAD as a tile does
         std::string_view persistScope = {};     // the width store keeps dragged widths as "<scope>/<header>" (#352;
                                                 // a renamed header loses its width); empty: the session only
+        bool toTop = false;                     // the rows go back to their top: they are other rows than the last
+                                                // frame's (another folder's)
     };
 
     /// <summary>
@@ -1221,6 +1223,18 @@ namespace conjure::editor::kit {
             ) const;
 
             /// <summary>
+            /// An icon (ICON, in MUTED, dimmed and selected as text() is) at the left of cell 'column', then
+            /// 'text' GAP_ROW after it, as text() draws it: a file's or a folder's row.
+            /// </summary>
+            void icon_text(
+              usize column,
+              std::string_view icon,
+              std::string_view text,
+              type_role role = type_role::BODY,
+              colour_token colour = colour_token::BODY_TEXT
+            ) const;
+
+            /// <summary>
             /// Runs of text one after another in cell 'column' in one role, from its left edge; the run that reaches
             /// the cell's end ends in an ellipsis and the rest are not drawn (each run's colour follows text()'s
             /// rules).
@@ -1296,6 +1310,74 @@ namespace conjure::editor::kit {
       const text_metrics &metrics,
       const token_set &tokens
     );
+
+    /*-----------------------------------------------------------------------*/
+    // Split view
+
+    /// <summary>
+    /// Two panes side by side. Widths in pixels at 100 %.
+    /// </summary>
+    struct split_view_props {
+        f32 width = 190.0f;                     // the first pane's, until its divider is dragged
+        f32 least = 100.0f;                     // the least the first pane keeps
+        f32 leastSecond = 200.0f;               // the least the second pane keeps; where both do not fit, the first
+                                                // gives way
+        std::string_view persistScope = {};     // the width store keeps the dragged width as "<scope>/<key>" (#352);
+                                                // empty: the session only
+    };
+
+    /// <summary>
+    /// Two panes side by side over the space left in the window from the layout cursor (at a line's start), with a
+    /// divider between them: one unbroken line2 line from top to bottom (the tables' divider, 3.16.12), whose strip
+    /// drags the first pane's width under the resize pointer and gives it its default back on a double click. The
+    /// caller draws the first pane first_width() wide, calls second(), and draws the second pane in the space left:
+    ///
+    ///   kit::split_view split("folders", {.persistScope = "split:assets"});
+    ///   kit::tree_view tree("tree", {.rows = count, .size = {split.first_width(), 0.0f}}); ...
+    ///   split.second();
+    ///   kit::table_view table("files", props); ...
+    ///
+    /// The strip lies between the panes, over neither. A drag takes effect from the next frame. The dragged width is
+    /// kept while a narrow window shows less of it. In a window too narrow for both panes first_width() is 0: draw no
+    /// first pane then, as a view 0 wide takes all the width there is. Cannot be copied or moved.
+    /// </summary>
+    class CONJURE_API split_view final {
+        private:
+            layout_state mStart = {};               // the layout as the view opened
+            f32 mHeight = 0.0f;
+            f32 mFirst = 0.0f;                      // the first pane's width
+            f32 mOffset = 0.0f;                     // from the first pane's left to the second's
+            bool mSecond = false;                   // second() was called
+
+        public:
+            /// <summary>
+            /// Takes the space left, draws the divider and reads its drag. Asserts without a key.
+            /// </summary>
+            explicit split_view(std::string_view key, const split_view_props &props = {});
+
+            /// <summary>
+            /// Puts the layout cursor under both panes.
+            /// </summary>
+            ~split_view();
+
+            split_view(const split_view &) = delete;
+            split_view &operator=(const split_view &) = delete;
+            split_view(split_view &&) = delete;
+            split_view &operator=(split_view &&) = delete;
+
+        public:
+            /// <summary>
+            /// The first pane's width this frame, in screen pixels.
+            /// </summary>
+            [[nodiscard]] f32 first_width() const noexcept {
+                return mFirst;
+            }
+
+            /// <summary>
+            /// Moves the layout to the second pane's top left; its lines start there until the view ends. Once.
+            /// </summary>
+            void second();
+    };
 
     /// <summary>
     /// The size of an empty state's line in an area 'width' wide: its natural size where it fits (or the width is not

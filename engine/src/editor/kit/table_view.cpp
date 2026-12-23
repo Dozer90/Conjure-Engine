@@ -256,6 +256,9 @@ namespace conjure::editor::kit {
             mColumns = arrange_columns(mProps.columns, mHeader.min.x, mHeader.width(), tokens, dragged);
             return;
         }
+        if (props.toTop) {
+            ImGui::SetScrollY(0.0f);
+        }
         const ImGuiWindow &window = *mFrame->window;
         const f32 left = window.WorkRect.Min.x;
         const f32 width = std::max(0.0f, window.WorkRect.Max.x - left);
@@ -644,6 +647,30 @@ namespace conjure::editor::kit {
         }
         const painter paint = painter::window(mRecordItem);
         paint.text_in(role, area, ink(colour), text, mTable->mProps.columns[column].align);
+    }
+
+    void table_row::icon_text(
+      usize column,
+      std::string_view icon,
+      std::string_view text,
+      type_role role,
+      colour_token colour
+    ) const {
+        const rect area = cell(column);
+        if (!mOpen || area.empty()) {
+            return;
+        }
+        const token_set &tokens = require_kit().tokens();
+        const f32 size = tokens.px(metric::ICON);
+        const painter paint = painter::window(mRecordItem);
+        if (area.width() >= size) {
+            const math::vec2 corner(area.min.x, centre_in(area.min.y, area.height(), size));
+            paint.icon(icon, corner, size, ink(colour_token::MUTED));
+        }
+        const f32 left = area.min.x + size + tokens.px(metric::GAP_ROW);
+        if (left < area.max.x) {
+            paint.text_in(role, rect{math::vec2(left, area.min.y), area.max}, ink(colour), text);
+        }
     }
 
     void table_row::runs(usize column, std::span<const text_run> runs, type_role role) const {

@@ -51,6 +51,7 @@ class CONJURE_API editor_context
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature">DEFAULT_<wbr>VIEWPORT_<wbr>ASPECT</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">16.0</span>f / <span class="mi">9.0</span>f</code></td><td>The width / height a view command assumes until a viewport panel reports its own (headless sessions keep it).</td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Asset<wbr>Folder<wbr>Revision</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Bootstrap<wbr>Project</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mCamera</code></td><td><code class="signature"><a href="../editor-camera/editor-camera.html">editor_camera</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mConsole</code></td><td><code class="signature"><a href="../console-buffer/console-buffer.html">console_buffer</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -120,6 +121,12 @@ class CONJURE_API editor_context
 #### `asset_database` {#function-asset-database}
 
 <div class="function-declaration" id="function-asset-database-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/assets/asset-database/asset-database.html">assets::asset_database</a> *asset_database() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `asset_folder_revision` {#function-asset-folder-revision}
+
+<div class="function-declaration" id="function-asset-folder-revision-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u64">u64</a> asset_folder_revision() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Advances whenever a command makes or removes a folder under assets:// (<code>asset.create_folder</code>, <code>asset.delete</code> of a folder, their undo and redo), so the Assets panel lists the folders again at once: a folder without an asset is no record of the asset database. A folder made outside the editor does not move it.</p>
 
 #### `assets` {#function-assets}
 
@@ -314,6 +321,12 @@ class CONJURE_API editor_context
     std::string_view path);</code></pre></div>
 
 <p>Resolves a scene argument to the canonical asset path the database registers: a &quot;scheme://&quot; path keeps its scheme, anything else is relative to assets://; the relative part gets forward slashes and loses empty, &quot;.&quot; and resolvable &quot;..&quot; segments and any leading separator; &quot;.<code>scene.json</code>&quot; is appended when missing (compared without case; a bare &quot;.json&quot; is replaced). &quot;&quot; for a blank path and for one that leaves its mount (&quot;..&quot;, &quot;../x&quot;, a drive-letter path).</p>
+
+#### `note_asset_folders_changed` {#function-note-asset-folders-changed}
+
+<div class="function-declaration" id="function-note-asset-folders-changed-1"><pre><code><span class="k">void</span> note_asset_folders_changed() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Advances <code><a href="#function-asset-folder-revision-1">asset_folder_revision</a>()</code>.</p>
 
 #### `offscreen` {#function-offscreen}
 

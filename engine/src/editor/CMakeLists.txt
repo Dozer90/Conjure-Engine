@@ -404,6 +404,7 @@ set(CONJURE_EDITOR_KIT_SOURCES
     kit/shaded_line.cpp
     kit/shaded_line.h
     kit/stock_style.cpp
+    kit/split_view.cpp
     kit/table_view.cpp
     kit/tokens.cpp
     kit/tree_view.cpp
@@ -461,6 +462,9 @@ set(CONJURE_EDITOR_ICON_FILES
     ${CONJURE_EDITOR_ICON_DIR}/action.add.svg
     ${CONJURE_EDITOR_ICON_DIR}/action.more.svg
     ${CONJURE_EDITOR_ICON_DIR}/action.remove.svg
+    ${CONJURE_EDITOR_ICON_DIR}/asset.file.svg
+    ${CONJURE_EDITOR_ICON_DIR}/asset.folder.empty.svg
+    ${CONJURE_EDITOR_ICON_DIR}/asset.folder.svg
     ${CONJURE_EDITOR_ICON_DIR}/check.tick.svg
     ${CONJURE_EDITOR_ICON_DIR}/chevron.down.svg
     ${CONJURE_EDITOR_ICON_DIR}/component.script.svg
@@ -592,6 +596,7 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/panels/ai_session_panel.cpp
     ui/panels/asset_browser_panel.cpp
     ui/panels/asset_drop.cpp
+    ui/panels/asset_folders.cpp
     ui/panels/asset_drop.h
     ui/panels/console_panel.cpp
     ui/panels/export_dialog.cpp

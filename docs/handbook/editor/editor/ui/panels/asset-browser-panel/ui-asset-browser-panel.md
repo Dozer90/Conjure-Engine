@@ -51,7 +51,9 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <tr><td>public</td><td><code class="signature">COPY_<wbr>UUID_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"copy_uuid"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">DELETE_<wbr>DIALOG_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"delete_<wbr>open_<wbr>scene"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">DELETE_ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"delete"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">EMPTY_<wbr>FOLDER_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"empty_folder"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">FILTER_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"filter"</span></code></td><td>The keys of the panel&#x27;s kit widgets (tests and automation find them in the frame record): the filter and import fields (their edits&#x27; ids are <code>kit::field_id</code> of the key), Import, the table, a row&#x27;s context menu (keyed under the row&#x27;s index in the table&#x27;s rows), its items, the delete dialog and the empty states.</td></tr>
+<tr><td>public</td><td><code class="signature">FOLDERS_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"tree"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">IMPORT_<wbr>COUNT_<wbr>CAP</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">10000</span></code></td><td>A drop stops listing past this many files, so a dropped drive root cannot hold the editor up: the question then has no Import and asks for smaller folders.</td></tr>
 <tr><td>public</td><td><code class="signature">IMPORT_<wbr>DIALOG_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"import_many"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">IMPORT_<wbr>FIELD_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"import_path"</span></code></td><td></td></tr>
@@ -62,26 +64,38 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <tr><td>public</td><td><code class="signature">INSTANTIATE_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"instantiate"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Built<wbr>Database</code></td><td><code class="signature"><span class="k">const</span> <a href="../../../../../engine/assets/asset-database/asset-database.html">assets::<wbr>asset_<wbr>database</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mBuiltFilter</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mBuiltFolder</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Built<wbr>Revision</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mBuiltScene</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mBuiltTypes</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Confirm<wbr>Open<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mDiskFolders</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../asset-browser-panel.html">asset_<wbr>folder_<wbr>list</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDropOffer</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDropTaken</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">MENU_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"asset_menu"</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mExpanded</code></td><td><code class="signature">std::<wbr>set&lt;<wbr>std::<wbr>string,<wbr> std::<wbr>less&lt;<wbr>&gt;&gt;</code></td><td><code class="signature">{<span class="s">""</span>}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFilter</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mFolder</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Folder<wbr>Opened</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mFolderRows</code></td><td><code class="signature">std::vector&lt;<a href="../../../../../engine/core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mFolders</code></td><td><code class="signature">std::vector&lt;<a href="ui-asset-browser-panel-folder-row.html">folder_row</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mImport</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="../asset-browser-panel.html">drop_<wbr>progress</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mImportPath</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Import<wbr>Question<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mMenuDrawn</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mMenuRow</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mMenuUuid</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Open<wbr>Scene<wbr>Request</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr>std::<wbr>string&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Delete<wbr>Path</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Delete<wbr>Uuid</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPendingPlan</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../asset-browser-panel.html">drop_<wbr>plan</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Progress<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Reveal<wbr>Folder</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRows</code></td><td><code class="signature">std::vector&lt;<a href="ui-asset-browser-panel-asset-row.html">asset_row</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRowsBuilt</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRowsDrawn</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Selected<wbr>Path</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Shown<wbr>Folders</code></td><td><code class="signature">std::vector&lt;<a href="../../../../../engine/core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Status<wbr>Titles</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="ui-asset-browser-panel-worded-title.html">worded_<wbr>title</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTypeTitles</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="ui-asset-browser-panel-worded-title.html">worded_<wbr>title</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">NO_<wbr>ASSETS_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"no_assets"</span></code></td><td></td></tr>
@@ -91,7 +105,7 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <tr><td>public</td><td><code class="signature">PROGRESS_<wbr>DIALOG_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"import_<wbr>progress"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">REGISTRY_<wbr>NAME</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <span class="k">const</span> <span class="k">char</span> *</code></td><td><code class="signature"><span class="s">"assets"</span></code></td><td>The panel&#x27;s registry name (the workspace&#x27;s Window menu and layout key).</td></tr>
 <tr><td>public</td><td><code class="signature">REIMPORT_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"reimport"</span></code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">TABLE_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"assets"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">TABLE_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"asset_rows"</span></code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -136,7 +150,7 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 
 <div class="function-declaration" id="function-filter-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;filter() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The filter&#x27;s text: a row is listed when its path holds it, ignoring case by Unicode simple case folding (&quot;écran&quot; finds Écran.png; no locale rules).</p>
+<p>The filter&#x27;s text: an asset is listed when its path below the open folder holds it, ignoring case by Unicode simple case folding (&quot;écran&quot; finds Écran.png; no locale rules).</p>
 
 #### `has_pending_delete` {#function-has-pending-delete}
 
@@ -157,6 +171,13 @@ class CONJURE_API asset_browser_panel final : public editor_panel
     std::span&lt;<span class="k">const</span> std::string&gt; paths);</code></pre></div>
 
 <p>Imports dropped paths (see the header comment). The drop is planned first (<code>plan_drop</code>: every file listed, counted and sized before anything is copied). A single file is one <code>asset.import</code>; anything else starts the import over several frames, whose progress dialog the next draw opens. A drop past <code>IMPORT_QUESTION_THRESHOLD</code> files or <code>IMPORT_QUESTION_BYTES</code>, past <code>IMPORT_COUNT_CAP</code>, or larger than the free disk space waits instead for the question the next draw opens, with its plan kept for the answer; a drop while one waits replaces it. Refused (a <code>WARN</code>) while an import runs.</p>
+
+#### `import_folder` {#function-import-folder}
+
+<div class="function-declaration" id="function-import-folder-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string import_folder(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context) <span class="k">const</span>;</code></pre></div>
+
+<p>The folder under assets:// an import from the editor goes to (&quot;textures/ui&quot;, &quot;&quot; for the top): the open one, or the nearest above it that is still on the disk.</p>
 
 #### `import_progress` {#function-import-progress}
 
@@ -231,18 +252,32 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 
 <div class="function-declaration" id="function-cancel-pending-import-1"><pre><code><span class="k">void</span> cancel_pending_import() <span class="k">noexcept</span>;</code></pre></div>
 
+#### `collect_folders` {#function-collect-folders}
+
+<div class="function-declaration" id="function-collect-folders-1"><pre><code><span class="k">void</span> collect_folders(
+    std::span&lt;<span class="k">const</span> std::pair&lt;std::string, <a href="../../../../../engine/core/types.html#symbol-usize">usize</a>&gt;&gt; listed);</code></pre></div>
+
+<p>Builds <code>mFolders</code> from the folders the listed paths (relative to assets://) lie in and those on the disk.</p>
+
 #### `collect_rows` {#function-collect-rows}
 
 <div class="function-declaration" id="function-collect-rows-1"><pre><code><span class="k">void</span> collect_rows(
     <span class="k">const</span> <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> <a href="../../../../../engine/assets/asset-database/asset-database.html">assets::asset_database</a> &amp;database);</code></pre></div>
 
-<p>Builds the rows again when the database (its address, or the engine bound since: <code>scene_generation</code>), its records (<code>asset_database::revision</code>), the registered asset types or the filter changed since the last build, and keeps them otherwise.</p>
+<p>Builds the rows again when the database (its address, or the engine bound since: <code>scene_generation</code>), its records (<code>asset_database::revision</code>), the registered asset types, the open folder or the filter changed since the last build, and keeps them otherwise. An open folder that is gone gives way to the nearest one above it.</p>
 
 #### `draw_delete_confirmation` {#function-draw-delete-confirmation}
 
 <div class="function-declaration" id="function-draw-delete-confirmation-1"><pre><code><span class="k">void</span> draw_delete_confirmation(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `draw_folders` {#function-draw-folders}
+
+<div class="function-declaration" id="function-draw-folders-1"><pre><code><span class="k">void</span> draw_folders(
+    <a href="../../../../../engine/core/types.html#symbol-f32">f32</a> width);</code></pre></div>
+
+<p>The tree of folders, <code>width</code> wide, and what a click or a key in it asks for.</p>
 
 #### `draw_import_progress` {#function-draw-import-progress}
 
@@ -257,7 +292,8 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 
 <div class="function-declaration" id="function-draw-row-menu-1"><pre><code><span class="k">void</span> draw_row_menu(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
-    <span class="k">const</span> <a href="ui-asset-browser-panel-asset-row.html">asset_row</a> &amp;row);</code></pre></div>
+    <span class="k">const</span> <a href="ui-asset-browser-panel-asset-row.html">asset_row</a> &amp;row,
+    <a href="../../../../../engine/core/types.html#symbol-usize">usize</a> index);</code></pre></div>
 
 #### `draw_strip` {#function-draw-strip}
 
@@ -268,6 +304,20 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 
 <div class="function-declaration" id="function-draw-table-1"><pre><code><span class="k">void</span> draw_table(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `open_folder` {#function-open-folder}
+
+<div class="function-declaration" id="function-open-folder-1"><pre><code><span class="k">void</span> open_folder(
+    std::string folder,
+    <span class="k">bool</span> reveal);</code></pre></div>
+
+<p>Opens a folder under assets:// (&quot;&quot; for its top). <code>reveal</code> also opens the tree down to it.</p>
+
+#### `shows_disk_folders` {#function-shows-disk-folders}
+
+<div class="function-declaration" id="function-shows-disk-folders-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> shows_disk_folders() <span class="k">const</span>;</code></pre></div>
+
+<p>True when <code>mFolders</code> holds the disk&#x27;s folders as they are now: each of them, and no empty one that went.</p>
 
 #### `start_import` {#function-start-import}
 

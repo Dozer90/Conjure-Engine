@@ -37,14 +37,16 @@ namespace conjure::editor::ui {
     /// <summary>
     /// What a drop will do, worked out before anything is written. A folder brings its files at every level under a
     /// folder of its name (sidecar .meta files, names starting with ".", Thumbs.db and desktop.ini left out); a folder
-    /// inside the project's assets imports its files where they are; loose files land at the root of assets://.
+    /// inside the project's assets imports its files where they are; loose files land in the open folder.
     /// </summary>
     struct drop_plan {
+        std::string folder = "";                    // where it copies to, under assets:// ("textures/ui", "" the top)
         std::vector<drop_file> files = {};          // to import: by rank, by asset path inside a rank
-        std::vector<std::string> newFolders = {};   // asset paths of the folders the copies need, outermost first
+        std::vector<std::string> newFolders = {};   // asset paths of the folders to make, outermost first: those the
+                                                    // copies need and the dropped folders that hold nothing
         std::vector<std::string> unreadable = {};   // folders that cannot be listed: "path: reason"
         std::vector<std::string> folderLinks = {};  // links to folders, left out (never followed)
-        std::vector<std::string> unnamable = {};    // files left out because '#' is in their path
+        std::vector<std::string> unnamable = {};    // files and folders left out because '#' is in their path
         bool reported = false;                      // something of the drop was left out, and a WARN said so
         usize taken = 0;                            // files left out because their destination name is taken
         usize copied = 0;                           // files of 'files' copied in (not in place)
@@ -68,9 +70,34 @@ namespace conjure::editor::ui {
     /// left out and logged (WARN) with the reason, a link to a folder is left out and named. Each copied file's
     /// destination keeps the on-disk spelling of the project folders it lands in; a destination that is taken is left
     /// out (a drop never overwrites) and counted. Stops listing once more than 'fileCap' files are found (stopped).
-    /// Without a project the plan is empty.
+    /// Without a project the plan is empty. What is copied goes into 'folder' under assets:// ("" for its top): the
+    /// panel's open folder.
     /// </summary>
-    [[nodiscard]] drop_plan plan_drop(editor_context &context, std::span<const std::string> paths, usize fileCap);
+    [[nodiscard]] drop_plan plan_drop(
+      editor_context &context,
+      std::span<const std::string> paths,
+      usize fileCap,
+      std::string_view folder = {}
+    );
+
+    /// <summary>
+    /// A path under assets:// as a person typed it (with or without the scheme), with the part of it that exists
+    /// spelled as the disk spells it: "textures/stone.cmat" for "Textures/stone.cmat" where assets/textures is there
+    /// and the disk ignores letter case. An asset registered under another spelling would show in a folder of its own.
+    /// A full path, or one with another scheme, is given back as it is.
+    /// </summary>
+    [[nodiscard]] std::string spelled_asset_path(editor_context &context, std::string_view path);
+
+    /// <summary>
+    /// The asset.import destination that puts 'source' (a path as a person types it: full, or relative to assets://)
+    /// into 'folder' under its own name; nullopt where import's own choice is right: 'folder' is the top of assets://,
+    /// or the source is in the project's assets already and imports where it is.
+    /// </summary>
+    [[nodiscard]] std::optional<std::string> import_destination(
+      editor_context &context,
+      std::string_view source,
+      std::string_view folder
+    );
 
     /// <summary>
     /// False when the free space is known and the copies need more of it.
@@ -150,11 +177,11 @@ namespace conjure::editor::ui {
     /// importer is skipped quietly). Every step is gathered into one undo entry (command_dispatcher::run_step) pushed
     /// once at the end, "Import N files" for the N files copied; while playing the pairs go to the play controller's
     /// file edits. Once the replays pass a quarter of the undo budget they are let go, and those of later files as
-    /// they come: the entry is then not redoable (undo_entry::redoable). Nothing copied: the folders are taken back
-    /// and nothing is pushed. A cancel (drop_progress::cancelRequested) takes back every step within the same time a
-    /// tick, newest first: the files, then the folders, deepest first. Its first tick only turns to CANCELLING, so
-    /// the dialog can say so. release_engine while running takes back what is left at once; after the end it only
-    /// lets go of what it holds.
+    /// they come: the entry is then not redoable (undo_entry::redoable). A drop that copied nothing but made folders
+    /// is a step of its own (folders_label); one that did neither pushes nothing. A cancel
+    /// (drop_progress::cancelRequested) takes back every step within the same time a tick, newest first: the files,
+    /// then the folders, deepest first. Its first tick only turns to CANCELLING, so the dialog can say so.
+    /// release_engine while running takes back what is left at once; after the end it only lets go of what it holds.
     /// </summary>
     class drop_import_task final : public frame_task {
         private:
@@ -193,4 +220,9 @@ namespace conjure::editor::ui {
     /// "Import 1 file", "Import 12 files": the label of a drop's undo step.
     /// </summary>
     [[nodiscard]] std::string import_label(usize count);
+
+    /// <summary>
+    /// "Create folder 'assets://art'", "Create 3 folders": the label of a drop that made folders and copied no file.
+    /// </summary>
+    [[nodiscard]] std::string folders_label(std::span<const std::string> folders);
 }

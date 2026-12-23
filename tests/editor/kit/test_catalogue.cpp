@@ -452,6 +452,7 @@ namespace {
             checked<table_view_props>("table_view_props"),
             checked<table_column>("table_column"),
             checked<table_row_props>("table_row_props"),
+            checked<split_view_props>("split_view_props"),
             checked<empty_state_props>("empty_state_props"),
             checked<screen_props>("screen_props"),
             checked<status_segment>("status_segment"),
@@ -523,7 +524,7 @@ namespace {
         {.header = "Type", .track = {.kind = slot_kind::FIXED, .size = 80.0f}},
     }};
 
-    const std::array<drawing, 54> DRAWINGS = {{
+    const std::array<drawing, 55> DRAWINGS = {{
         {"button", [](kit_test::kit_test_frame &frame) {
             frames(frame, [] { (void) button("button", {.label = "Layout"}); }, 2);
         }},
@@ -731,6 +732,14 @@ namespace {
                         label({.text = "scenes/main.scene.json"}, row.cell(0));
                     }
                 }
+            }, 2);
+        }},
+        {"split_view", [](kit_test::kit_test_frame &frame) {
+            frames(frame, [] {
+                split_view split("split");
+                label({.text = "Folders"});
+                split.second();
+                label({.text = "Files"});
             }, 2);
         }},
         {"table_row", [](kit_test::kit_test_frame &frame) {

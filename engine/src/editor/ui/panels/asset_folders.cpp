@@ -1,0 +1,105 @@
+#include "editor/ui/panels/asset_folders.h"
+
+#include "editor/ui/ui_common.h"
+
+#include "conjure/editor/editor_context.h"
+
+#include "conjure/core/clock.h"
+#include "conjure/core/jobs/job_system.h"
+#include "conjure/core/vfs/native_file_system.h"
+#include "conjure/engine/project.h"
+
+#include <algorithm>
+#include <atomic>
+#include <filesystem>
+#include <format>
+#include <mutex>
+#include <optional>
+#include <utility>
+
+namespace conjure::editor::ui {
+
+    namespace {
+        // How long after a pass began the next may, when nothing in the editor asked for one.
+        constexpr f64 FOLDER_PASS_SECONDS = 1.0;
+
+        /// <summary>
+        /// Every folder below 'root', sorted; nullopt when the root itself cannot be listed. A folder below it that
+        /// cannot be listed is there without what it holds.
+        /// </summary>
+        [[nodiscard]] std::optional<std::vector<std::string>> folders_below(const std::filesystem::path &root) {
+            std::vector<std::string> found = {};
+            std::vector<std::pair<std::filesystem::path, std::string>> pending = {{root, std::string()}};
+            while (!pending.empty()) {
+                const auto [directory, relative] = std::move(pending.back());
+                pending.pop_back();
+                const core::result<std::vector<core::vfs::native_entry>> listed =
+                  core::vfs::list_native_directory(directory);
+                if (!listed.has_value()) {
+                    if (relative.empty()) {
+                        return std::nullopt;
+                    }
+                    continue;
+                }
+                for (const core::vfs::native_entry &entry : listed.value()) {
+                    if (entry.kind != core::vfs::native_entry_kind::DIRECTORY) {
+                        continue;
+                    }
+                    const std::string name = support::utf8_from_path(entry.path.filename());
+                    if (name.starts_with('.')) {
+                        continue;
+                    }
+                    std::string path = relative.empty() ? name : std::format("{}/{}", relative, name);
+                    pending.emplace_back(entry.path, path);
+                    found.push_back(std::move(path));
+                }
+            }
+            std::sort(found.begin(), found.end());
+            return found;
+        }
+    }
+
+    struct asset_folder_list::pass {
+        std::mutex mutex = {};
+        std::optional<std::vector<std::string>> found = std::nullopt;   // a finished pass's folders, until taken over
+        std::atomic<bool> running = false;
+    };
+
+    asset_folder_list::asset_folder_list() :
+        mPass(std::make_shared<pass>()) {}
+
+    asset_folder_list::~asset_folder_list() = default;
+
+    bool asset_folder_list::update(editor_context &context) {
+        bool changed = false;
+        {
+            const std::scoped_lock lock(mPass->mutex);
+            if (mPass->found.has_value()) {
+                changed = *mPass->found != mFolders;
+                mFolders = std::move(*mPass->found);
+                mPass->found.reset();
+            }
+        }
+        const f64 now = core::default_clock().now_seconds();
+        const u64 revision = context.asset_folder_revision();
+        const bool due = !mStarted || revision != mPassRevision || now - mPassStart >= FOLDER_PASS_SECONDS;
+        core::jobs::job_system *jobs = context.engine_context().jobs;
+        if (!due || jobs == nullptr || context.project() == nullptr || mPass->running.load(std::memory_order_acquire)) {
+            return changed;
+        }
+        mStarted = true;
+        mPassStart = now;
+        mPassRevision = revision;
+        mPass->running.store(true, std::memory_order_release);
+        // LOW, as the file watcher's: a main-thread wait never runs it inside a frame.
+        (void) jobs->schedule([shared = mPass, root = context.project()->assets_directory()]() {
+            std::optional<std::vector<std::string>> found = folders_below(root);
+            if (found.has_value()) {
+                const std::scoped_lock lock(shared->mutex);
+                shared->found = std::move(found);
+            }
+            shared->running.store(false, std::memory_order_release);
+        }, core::jobs::job_priority::LOW);
+        return changed;
+    }
+}

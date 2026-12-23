@@ -86,10 +86,11 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// The catalogued widgets no section shows: the frames the gallery is drawn in (panel_shell) or around (the
-            /// workspace's menu_bar and viewport_bar, the start screen's screen).
+            /// workspace's menu_bar and viewport_bar, the start screen's screen, the split_view a panel puts its panes
+            /// in).
             /// </summary>
-            static constexpr std::array<std::string_view, 4> FRAME_WIDGETS = {
-                "menu_bar", "viewport_bar", "screen", "panel_shell",
+            static constexpr std::array<std::string_view, 5> FRAME_WIDGETS = {
+                "menu_bar", "viewport_bar", "screen", "panel_shell", "split_view",
             };
 
         private:
