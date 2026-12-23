@@ -42,9 +42,13 @@ needs the operating system directly for a few of its modes.
 ### process
 
 - Arguments are passed as an array. On Windows they are quoted following the MSVCRT rules so the
-  child's `argv` is identical to `process_desc::arguments`; `argv[0]` is the quoted executable and
-  `CreateProcessW` resolves bare names through the parent's directory and `PATH` (appending
-  `.exe`). On POSIX `posix_spawnp` searches `PATH` for a bare name; an executable containing a
+  child's `argv` is identical to `process_desc::arguments`. Both Windows launch APIs resolve a bare
+  name beside the parent executable, then in absolute entries of its inherited `PATH`. A bare
+  name without an extension gets `.exe`. An implicit search in the current project directory
+  could pick up a project file in place of a build tool. To use one there, give its path
+  explicitly. An explicit path names the file as given if it exists. Otherwise Windows also
+  tries that path with `.exe` appended, even for a dotted name such as `tool-1.2`.
+  On POSIX `posix_spawnp` searches `PATH` for a bare name. An executable containing a
   `/` is made absolute before the spawn, because the `chdir` file action runs in the child before
   `exec` and would otherwise resolve it against `workingDirectory` instead of the parent's current
   directory as the header promises. `argv[0]` stays as the caller wrote it.
@@ -77,21 +81,24 @@ needs the operating system directly for a few of its modes.
 - POSIX children start with an empty signal mask and default dispositions
   (`POSIX_SPAWN_SETSIGMASK` / `POSIX_SPAWN_SETSIGDEF`), whatever the spawning thread blocks or
   the engine ignores.
-- `kill()` and the timeout terminate the whole tree: a job object with
-  `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` on Windows (the tree also dies if the engine process does),
-  `kill(-pid, SIGKILL)` on a child placed in its own process group on POSIX. Both still reach
-  descendants after the child itself exited. A killed child reports `process::KILLED_EXIT_CODE`
-  (-1); a POSIX child killed by another signal reports `-signal`.
+- `kill()` and the timeout target the child and its reachable descendants. Windows uses a job
+  object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` so its members also die if the engine exits.
+  If the job cannot be created or assigned, only the child can be killed. POSIX starts the child
+  in its own process group and uses `kill(-pid, SIGKILL)`. Both mechanisms reach remaining
+  members even after the child exits. A killed child reports `process::KILLED_EXIT_CODE` (-1).
+  A POSIX child killed by another signal reports `-signal`.
 - `wait()` returns the output not yet consumed by `read_output()` / `read_error()`, so incremental
   readers can concatenate without duplicates. `wait()` may be called once; `INVALID_STATE` after.
-- `wait()` joins the readers, which finish when the last writer closes. A grandchild that
-  inherited the pipe and outlives the child therefore delays `wait()` only until the timeout: past
-  the deadline the tree is killed, `timedOut` is set and the child's own exit code is kept.
-  Without a timeout `wait()` blocks until the descendant closes the pipe (or `kill()` is called
-  from another thread). A descendant that escaped the group with `setsid()` on POSIX is out of
-  reach; Windows jobs do not allow breakaway.
-- Destroying (or move-assigning over) a `process` that was not waited for kills the whole tree
-  first, so the destructor never waits on a descendant either.
+- `wait()` joins the readers, which normally finish when the last writer closes. If a grandchild
+  keeps the pipe open past the deadline, `wait()` terminates reachable descendants, sets
+  `timedOut` and keeps the child's own exit code. On Windows the readers then have up to 250 ms
+  to drain buffered output before the engine cancels pending reads. A writer outside the job
+  can survive, and the caller receives only bytes captured before cancellation. Without a
+  timeout `wait()` waits for the last writer to close the pipe.
+- Destroying (or move-assigning over) a `process` that was not waited for terminates the child
+  and reachable descendants before joining its readers. Windows cancels pending reads immediately.
+  On Linux and macOS a descendant that leaves the process group with `setsid()` can delay both
+  destruction and `wait()` until it closes its copy of the output pipe, even after a timeout.
 - Error codes: `INVALID_ARGUMENT` for an inconsistent description, `NOT_FOUND` for the executable
   or working directory, `PERMISSION_DENIED` / `BACKEND_FAILURE` from the OS with its message text.
   A non-zero exit code is a result, not an error.
@@ -184,11 +191,10 @@ needs the operating system directly for a few of its modes.
   at the latch when it returns. The threads are named for debuggers and profilers:
   `process-stdout` and `process-stderr` on Windows (one blocking `ReadFile` loop per pipe),
   `process-pipes` on POSIX (one `poll()` loop for both); each name fits the 15 bytes Linux keeps.
-  A reader ignores its stop token, because a blocking read cannot be interrupted: it ends when
-  the last writer of its pipe is gone. The destructor therefore kills the tree before it joins,
-  and `wait()` does so once its timeout has passed; without a timeout `wait()` waits for the last
-  writer to go. When the operating system refuses the thread the process ends, like every
-  `dedicated_thread` (`docs/CONVENTIONS.md` section 3).
+  A stop token alone cannot interrupt a blocking read. Windows sets a stop flag and repeats
+  `CancelIoEx` until the readers finish, covering a read started just after the flag was checked.
+  POSIX waits for the last writer to close the pipe. If the operating system refuses to start
+  a reader, the process ends as for any `dedicated_thread` (`docs/CONVENTIONS.md` section 3).
 - `runtime_loading`: the window and the enforcement flag are atomics; the listing is replaced whole under
   a mutex, and `admit()` copies the entries it needs before it hashes a file outside the lock.
 - `dynamic_library`: no shared state; the OS loader serialises loading. One instance is not meant

@@ -14,6 +14,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -218,6 +219,97 @@ namespace {
         return equals_ascii_ignore_case(extension, "bat") || equals_ascii_ignore_case(extension, "cmd");
     }
 
+    bool is_existing_file(const wchar_t *path) noexcept {
+        const DWORD attributes = GetFileAttributesW(path);
+        return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+    }
+
+    // Pass CreateProcessW an application name. Its default search also consults the current
+    // directory, which may be a project folder the user has just opened.
+    result<std::wstring> application_name(std::string_view executable) {
+        if (is_batch_file(executable)) {
+            return make_error(
+              error_code::INVALID_ARGUMENT,
+              "cannot start '{}': batch files run through cmd.exe, which re-parses the arguments; start cmd.exe "
+              "explicitly instead",
+              executable
+            );
+        }
+        std::wstring name = detail::to_wide(executable);
+        if (name.find_first_of(L"/\\:") != std::wstring::npos) {
+            // With an explicit application name CreateProcessW no longer tries the .exe suffix.
+            // Prefer an exact match and keep the original path for the OS error if neither exists.
+            if (!is_existing_file(name.c_str())) {
+                std::wstring withExtension = name + L".exe";
+                if (is_existing_file(withExtension.c_str())) {
+                    return withExtension;
+                }
+            }
+            return name;
+        }
+        if (name.find(L'.') == std::wstring::npos) {
+            name.append(L".exe");
+        }
+
+        // An absolute parent directory comes first, even when the child gets a different PATH.
+        const auto candidate = [&name](const std::filesystem::path &directory) -> std::wstring {
+            if (!directory.is_absolute()) {
+                return {};
+            }
+            const std::filesystem::path path = directory / name;
+            if (!is_existing_file(path.c_str())) {
+                return {};
+            }
+            return path.native();
+        };
+        constexpr DWORD MAX_PATH_CHARS = 32768;
+        std::wstring buffer(MAX_PATH_CHARS, L'\0');
+        const DWORD length = GetModuleFileNameW(nullptr, buffer.data(), MAX_PATH_CHARS);
+        if (length == 0 || length >= MAX_PATH_CHARS) {
+            return last_error("cannot locate the parent program");
+        }
+        const std::filesystem::path parent(std::wstring_view(buffer.data(), length));
+        std::wstring found = candidate(parent.parent_path());
+        if (!found.empty()) {
+            return found;
+        }
+
+        const DWORD size = GetEnvironmentVariableW(L"PATH", buffer.data(), MAX_PATH_CHARS);
+        if (size >= MAX_PATH_CHARS) {
+            return error(error_code::INVALID_ARGUMENT, "the inherited PATH exceeds the Windows limit");
+        }
+        // Quotes around an entry may protect a semicolon. Never turn an empty or relative
+        // entry into an implicit search in the current directory.
+        std::wstring_view path(buffer.data(), size);
+        while (!path.empty()) {
+            bool quoted = false;
+            std::size_t end = 0;
+            for (; end < path.size(); ++end) {
+                if (path[end] == L'"') {
+                    quoted = !quoted;
+                } else if (!quoted && path[end] == L';') {
+                    break;
+                }
+            }
+            std::wstring_view entry = path.substr(0, end);
+            path.remove_prefix(end < path.size() ? end + 1 : end);
+            if (entry.size() >= 2 && entry.front() == L'"' && entry.back() == L'"') {
+                entry.remove_prefix(1);
+                entry.remove_suffix(1);
+            }
+            found = candidate(std::filesystem::path(entry));
+            if (!found.empty()) {
+                return found;
+            }
+        }
+        return make_error(
+          error_code::NOT_FOUND,
+          "cannot start '{}': searched beside the parent program and in absolute PATH entries. "
+          "Pass an explicit path to use a tool in the current directory.",
+          executable
+        );
+    }
+
     std::wstring build_command_line(const process_desc &desc) {
         // argv[0] follows simpler rules than the other arguments (no backslash escaping), so it is
         // just wrapped in quotes, which also lets CreateProcessW find a path containing spaces.
@@ -343,14 +435,18 @@ namespace {
 // Pipe reader
 
 namespace {
-    // Runs on its own thread until every writer of the pipe has gone away.
-    void drain_pipe(HANDLE pipe, detail::process_output *output, bool isStandardError) {
+    void drain_pipe(
+      HANDLE pipe,
+      detail::process_output *output,
+      bool isStandardError,
+      const std::atomic<bool> &stop
+    ) {
         std::array<char, 16 * 1024> chunk = {};
-        for (;;) {
+        while (!stop.load()) {
             DWORD bytesRead = 0;
             const BOOL ok = ReadFile(pipe, chunk.data(), static_cast<DWORD>(chunk.size()), &bytesRead, nullptr);
             if (!ok) {
-                // ERROR_BROKEN_PIPE: the child and everything that inherited the handle exited.
+                // ERROR_BROKEN_PIPE after the last writer, ERROR_OPERATION_ABORTED on cancellation.
                 return;
             }
             if (bytesRead == 0) {
@@ -390,6 +486,7 @@ class process::state {
         unique_handle mStandardErrorRead = {};
         detail::process_output mOutput = {};
         detail::completion_latch mReadersDone = {};
+        std::atomic<bool> mStopReaders = false;
         // Named jobs::dedicated_threads (docs/design/10_core.md C4). Declared after the buffers
         // and the latch they write to, so those outlive a reader that is still being joined.
         detail::pipe_reader mStandardOutputReader = {};
@@ -416,6 +513,7 @@ class process::state {
 
     private:
         void start_reader(detail::pipe_reader &reader, std::string_view name, HANDLE pipe, bool isStandardError);
+        void cancel_readers();
         void join_readers();
 };
 
@@ -436,11 +534,10 @@ process::state::state(launch &&launched) :
 }
 
 process::state::~state() {
-    // Destruction means the owner wants nothing more from the child: take the whole tree down
-    // first, because the readers only finish once every holder of the pipes is gone.
     if (mProcessHandle.is_valid() && !mFinished.load()) {
         terminate();
         WaitForSingleObject(mProcessHandle.get(), INFINITE);
+        cancel_readers();
     }
     join_readers();
 }
@@ -492,12 +589,17 @@ result<process_result> process::state::wait() {
         return last_error("process::wait: waiting for the process failed");
     }
 
-    // The readers end when the last writer closes, which includes anything the child spawned
-    // and handed the pipe to. The timeout bounds that too: past the deadline the tree is killed.
+    // A descendant can keep a pipe open after the child has exited.
     if (hasDeadline) {
         if (!mReadersDone.wait_until(deadline)) {
             timedOut = true;
             terminate();
+            // Give the readers a chance to drain bytes already in the pipes after termination.
+            // A writer outside the job can still hold either pipe open indefinitely.
+            constexpr auto DRAIN_GRACE = std::chrono::milliseconds(250);
+            if (!mReadersDone.wait_until(steady_clock::now() + DRAIN_GRACE)) {
+                cancel_readers();
+            }
         }
     } else {
         mReadersDone.wait();
@@ -541,8 +643,26 @@ void process::state::start_reader(
   bool isStandardError
 ) {
     reader.start(name, mReadersDone, [this, pipe, isStandardError] {
-        drain_pipe(pipe, &mOutput, isStandardError);
+        drain_pipe(pipe, &mOutput, isStandardError, mStopReaders);
     });
+}
+
+void process::state::cancel_readers() {
+    // A writer outside the job can outlive even a successful TerminateJobObject. A reader may
+    // already be between its stop check and ReadFile, so repeat cancellation until both readers
+    // acknowledge completion. Their read handles stay open until after the join.
+    mStopReaders.store(true);
+    while (!mReadersDone.is_complete()) {
+        if (mStandardOutputRead.is_valid()) {
+            CancelIoEx(mStandardOutputRead.get(), nullptr);
+        }
+        if (mStandardErrorRead.is_valid()) {
+            CancelIoEx(mStandardErrorRead.get(), nullptr);
+        }
+        if (mReadersDone.wait_until(steady_clock::now() + std::chrono::milliseconds(1))) {
+            return;
+        }
+    }
 }
 
 void process::state::join_readers() {
@@ -578,13 +698,9 @@ process &process::operator=(process &&other) noexcept {
 
 result<process> process::start(const process_desc &desc) {
     CONJURE_TRY(detail::validate_process_desc(desc));
-    if (is_batch_file(desc.executable)) {
-        return make_error(
-          error_code::INVALID_ARGUMENT,
-          "cannot start '{}': batch files run through cmd.exe, which re-parses the arguments; start cmd.exe "
-          "explicitly instead",
-          desc.executable
-        );
+    const auto application = application_name(desc.executable);
+    if (!application.has_value()) {
+        return application.get_error();
     }
 
     // Handles the child inherits. Standard error may alias standard output when merged, so it is
@@ -666,7 +782,7 @@ result<process> process::start(const process_desc &desc) {
       | CREATE_NO_WINDOW;
     PROCESS_INFORMATION processInfo = {};
     const BOOL created = CreateProcessW(
-      nullptr,
+      application->c_str(),
       commandLine.data(),
       nullptr,
       nullptr,
@@ -741,13 +857,9 @@ result<conjure::u32> process::start_detached(const process_detached_desc &desc) 
       .captureStderr = false,
     };
     CONJURE_TRY(detail::validate_process_desc(fullDesc));
-    if (is_batch_file(fullDesc.executable)) {
-        return make_error(
-          error_code::INVALID_ARGUMENT,
-          "cannot start '{}': batch files run through cmd.exe, which re-parses the arguments; start cmd.exe "
-          "explicitly instead",
-          desc.executable
-        );
+    const auto application = application_name(desc.executable);
+    if (!application.has_value()) {
+        return application.get_error();
     }
 
     STARTUPINFOW startupInfo = {};
@@ -766,7 +878,7 @@ result<conjure::u32> process::start_detached(const process_detached_desc &desc) 
     DWORD creationFlags = CREATE_UNICODE_ENVIRONMENT | CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW;
     PROCESS_INFORMATION processInfo = {};
     BOOL created = CreateProcessW(
-      nullptr,
+      application->c_str(),
       commandLine.data(),
       nullptr,
       nullptr,
@@ -784,7 +896,7 @@ result<conjure::u32> process::start_detached(const process_detached_desc &desc) 
             // child then stays in this process's job. Retry without the flag.
             creationFlags &= ~CREATE_BREAKAWAY_FROM_JOB;
             created = CreateProcessW(
-              nullptr,
+              application->c_str(),
               commandLine.data(),
               nullptr,
               nullptr,

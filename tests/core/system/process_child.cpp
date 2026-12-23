@@ -19,6 +19,8 @@
 //   zero-write             print "before", perform a zero-length write to stdout, print "after"
 //   spawn-sleeper <ms>     start this program in "sleep <ms>" mode with inherited standard
 //                          streams, print "spawned" and exit at once, leaving the grandchild
+//   hold-writers <mode>    keep a child's pipe writers open through wait or destruction (Windows)
+//   share-writers <pid>    give hold-writers copies of both output handles, then exit (Windows)
 //   fds                    print how many descriptors from 3 to 1023 are open (POSIX); print 0
 //                          on Windows, where inheritance is limited to the standard handles
 //   wait-for <path>        poll every 5 ms until <path> exists, then exit 0; exit 4 after 60 s
@@ -56,6 +58,7 @@
 
 #include "conjure/core/file_lock.h"
 #include "conjure/core/platform_detect.h"
+#include "conjure/core/process.h"
 
 #if CONJURE_PLATFORM_WINDOWS
     #include <Windows.h>
@@ -72,6 +75,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iostream>
 #include <string>
 #include <string_view>
@@ -311,6 +315,72 @@ namespace {
         std::cout.flush();
         return 0;
     }
+
+#if CONJURE_PLATFORM_WINDOWS
+    constexpr int SHARED_WRITERS_EXIT_CODE = 17;
+
+    // The copies belong to the outer helper for its entire lifetime. Its exit releases them even
+    // when the test's outer timeout has to stop it. Killing this inner job cannot close them.
+    int share_writers(DWORD parentId) {
+        HANDLE parent = OpenProcess(PROCESS_DUP_HANDLE, FALSE, parentId);
+        if (parent == nullptr) {
+            return REPORT_ERROR_EXIT_CODE;
+        }
+        for (const DWORD stream : {STD_OUTPUT_HANDLE, STD_ERROR_HANDLE}) {
+            HANDLE copy = nullptr;
+            const BOOL copied = DuplicateHandle(
+              GetCurrentProcess(),
+              GetStdHandle(stream),
+              parent,
+              &copy,
+              0,
+              FALSE,
+              DUPLICATE_SAME_ACCESS
+            );
+            if (!copied) {
+                CloseHandle(parent);
+                return REPORT_ERROR_EXIT_CODE;
+            }
+        }
+        CloseHandle(parent);
+        std::cout << "out" << std::flush;
+        std::cerr << "err" << std::flush;
+        return SHARED_WRITERS_EXIT_CODE;
+    }
+
+    int hold_writers(const char *self, std::string_view mode) {
+        conjure::core::process_desc desc = {};
+        desc.executable = self;
+        desc.arguments = {"share-writers", std::to_string(GetCurrentProcessId())};
+        if (mode == "wait") {
+            desc.timeoutSeconds = 1.0;
+            const auto finished = conjure::core::process::run(desc);
+            if (!finished.has_value() || !finished->timedOut || finished->exitCode != SHARED_WRITERS_EXIT_CODE) {
+                return REPORT_ERROR_EXIT_CODE;
+            }
+            std::cout << finished->standardOutput;
+            std::cerr << finished->standardError;
+            return 0;
+        }
+        if (mode != "destroy") {
+            return usage(mode);
+        }
+
+        // Observe the child's exit separately so the process destructor still owns both readers.
+        const auto started = conjure::core::process::start(desc);
+        if (!started.has_value()) {
+            return REPORT_ERROR_EXIT_CODE;
+        }
+        HANDLE child = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, started->process_id());
+        if (child == nullptr) {
+            return REPORT_ERROR_EXIT_CODE;
+        }
+        DWORD code = 0;
+        const bool exited = WaitForSingleObject(child, INFINITE) == WAIT_OBJECT_0 && GetExitCodeProcess(child, &code);
+        CloseHandle(child);
+        return exited && code == static_cast<DWORD>(SHARED_WRITERS_EXIT_CODE) ? 0 : REPORT_ERROR_EXIT_CODE;
+    }
+#endif
 
     // Descriptors beyond the standard three that this process inherited (nothing here opens any).
     int count_open_descriptors() {
@@ -561,6 +631,14 @@ int main(int argc, char **argv) {
     if (mode == "spawn-sleeper") {
         return spawn_sleeper(argv[0], rest.empty() ? "60000" : rest.front());
     }
+#if CONJURE_PLATFORM_WINDOWS
+    if (mode == "share-writers") {
+        return rest.empty() ? usage(mode) : share_writers(static_cast<DWORD>(parse_number(rest.front())));
+    }
+    if (mode == "hold-writers") {
+        return rest.empty() ? usage(mode) : hold_writers(argv[0], rest.front());
+    }
+#endif
     if (mode == "fds") {
         return count_open_descriptors();
     }

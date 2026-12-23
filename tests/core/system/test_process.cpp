@@ -372,6 +372,108 @@ TEST_SUITE("core/process") {
         CHECK(finished.get_error().message().find("working directory") != std::string::npos);
     }
 
+#if CONJURE_PLATFORM_WINDOWS
+    TEST_CASE("process - F749 a bare tool in the current directory requires an explicit path on Windows") {
+        const testing::temp_directory directory("core_process_bare");
+        constexpr std::string_view TOOL = "conjure_cwd_only_tool";
+        const auto copy = testing::replaying_copy(directory, child_path(), TOOL, "exit 0\n");
+        CONJURE_REQUIRE_OK(copy);
+        const scoped_current_path here(directory.path());
+
+        process_desc desc = child({"exit", "0"});
+        desc.executable = TOOL;
+        const auto ran = process::run(desc);
+        process_detached_desc detached = detached_child(desc.arguments);
+        detached.executable = TOOL;
+        detached_child_guard guard(directory.file("release"));
+        const auto started = process::start_detached(detached);
+        if (started.has_value()) {
+            guard.adopt(started.value());
+        }
+
+        CHECK_FALSE(started.has_value());
+        REQUIRE_FALSE(ran.has_value());
+        CHECK(ran.get_error().generic_code() == error_code::NOT_FOUND);
+        const std::string &message = ran.get_error().message();
+        CHECK(message.find(TOOL) != std::string::npos);
+        CHECK(message.find("parent") != std::string::npos);
+        CHECK(message.find("PATH") != std::string::npos);
+        REQUIRE_FALSE(started.has_value());
+        CHECK(started.get_error().generic_code() == error_code::NOT_FOUND);
+        CHECK(started.get_error().message() == message);
+
+        desc.executable = "./" + copy->filename().generic_string();
+        CONJURE_REQUIRE_OK(process::run(desc));
+    }
+
+    TEST_CASE("regression - F749 Windows accepts an explicit program path without its exe extension") {
+        std::filesystem::path executable = child_path();
+        REQUIRE(executable.is_absolute());
+        executable.replace_extension();
+
+        SUBCASE("run") {
+            process_desc desc = child({"exit", "21"});
+            desc.executable = utf8_of(executable);
+            const auto finished = process::run(desc);
+            CONJURE_REQUIRE_OK(finished);
+            CHECK(finished->exitCode == 21);
+        }
+        SUBCASE("start_detached") {
+            const testing::temp_directory directory("core_process_without_extension");
+            const auto report = directory.file("report.txt");
+            detached_child_guard guard(directory.file("release"));
+            process_detached_desc desc = detached_child({"report", utf8_of(report), guard.release_argument()});
+            desc.executable = utf8_of(executable);
+            const auto started = process::start_detached(desc);
+            CONJURE_REQUIRE_OK(started);
+            guard.adopt(started.value());
+            const auto fields = wait_for_report(report);
+            REQUIRE(fields.contains("pid"));
+            CHECK(fields.at("pid") == std::to_string(started.value()));
+        }
+    }
+
+    TEST_CASE("process - F749 Windows searches beside the parent and in absolute inherited PATH entries") {
+        const testing::temp_directory directory("core_process_search");
+        const testing::temp_directory programs("core_process_programs");
+        // A wrong search order picks a text file and fails to start the requested program.
+        CONJURE_REQUIRE_OK(directory.write_text("conjure_path_tool.exe", "current directory decoy"));
+        CONJURE_REQUIRE_OK(programs.write_text(child_path().filename().generic_string(), "PATH decoy"));
+        const auto copy = testing::replaying_copy(programs, child_path(), "conjure_path_tool", "exit 21\n");
+        CONJURE_REQUIRE_OK(copy);
+        const scoped_current_path here(directory.path());
+
+        // Restrict the inherited PATH for this case. A bare name must never pick up a relative entry.
+        struct restore_path {
+            std::wstring previous = {};
+            ~restore_path() {
+                SetEnvironmentVariableW(L"PATH", previous.empty() ? nullptr : previous.c_str());
+            }
+        };
+        restore_path restore = {};
+        const DWORD size = GetEnvironmentVariableW(L"PATH", nullptr, 0);
+        if (size > 0) {
+            restore.previous.resize(size);
+            const DWORD read = GetEnvironmentVariableW(L"PATH", restore.previous.data(), size);
+            REQUIRE(read < size);
+            restore.previous.resize(read);
+        }
+        const std::wstring search = L";.;\"" + programs.path().wstring() + L"\"";
+        REQUIRE(SetEnvironmentVariableW(L"PATH", search.c_str()) != FALSE);
+        process_desc desc = child({"exit", "21"});
+        desc.executable = "conjure_path_tool";
+        desc.environment = {{"PATH", ""}};
+        const auto fromPath = process::run(desc);
+        CONJURE_REQUIRE_OK(fromPath);
+        CHECK(fromPath->exitCode == 21);
+
+        desc.executable = child_path().stem().generic_string();
+        const auto sibling = process::run(desc);
+        CONJURE_REQUIRE_OK(sibling);
+        CHECK(sibling->exitCode == 21);
+    }
+#endif
+
     TEST_CASE("process - a missing executable is NOT_FOUND with the operating system's message") {
         const testing::temp_directory directory("core_process_missing");
         process_desc desc = {};
@@ -1220,6 +1322,30 @@ TEST_SUITE("core/process") {
         CHECK(finished->exitCode == 0);
         CHECK(without_carriage_returns(finished->standardOutput) == "default\n");
     }
+
+#if CONJURE_PLATFORM_WINDOWS
+    // The helper holds both writers outside its child's job. Our separate timeout bounds even a
+    // regression in which that helper joins blocked readers forever.
+    TEST_CASE("regression - code sweep F235 a timeout returns with pipe writers outside the job") {
+        process_desc desc = child({"hold-writers", "wait"});
+        desc.timeoutSeconds = 10.0;
+        const auto finished = process::run(desc);
+        CONJURE_REQUIRE_OK(finished);
+        CHECK_FALSE(finished->timedOut);
+        CHECK(finished->exitCode == 0);
+        CHECK(finished->standardOutput == "out");
+        CHECK(finished->standardError == "err");
+    }
+
+    TEST_CASE("regression - code sweep F235 destruction returns with pipe writers outside the job") {
+        process_desc desc = child({"hold-writers", "destroy"});
+        desc.timeoutSeconds = 10.0;
+        const auto finished = process::run(desc);
+        CONJURE_REQUIRE_OK(finished);
+        CHECK_FALSE(finished->timedOut);
+        CHECK(finished->exitCode == 0);
+    }
+#endif
 
     TEST_CASE("process - a grandchild holding the output does not stall wait past the timeout") {
         process_desc desc = child({"spawn-sleeper", "60000"});

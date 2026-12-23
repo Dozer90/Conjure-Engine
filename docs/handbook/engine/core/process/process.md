@@ -69,7 +69,7 @@ class CONJURE_API process
 
 <div class="function-declaration" id="function-kill-1"><pre><code><span class="k">void</span> kill() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Kills the child and every <code><a href="process.html">process</a></code> it spawned, including descendants that outlived the child itself. No-op once <code><a href="#function-wait-1">wait</a>()</code> returned. <code><a href="#function-wait-1">wait</a>()</code> still has to be called to collect the result.</p>
+<p>Kills the child and reachable descendants, including those that outlived the child itself. No-op once <code><a href="#function-wait-1">wait</a>()</code> returned. <code><a href="#function-wait-1">wait</a>()</code> still has to be called to collect the result.</p>
 
 #### `process_id` {#function-process-id}
 
@@ -116,7 +116,7 @@ class CONJURE_API process
 
 <div class="function-declaration" id="function-wait-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../result/result.html">result</a>&lt;<a href="process-result.html">process_result</a>&gt; wait();</code></pre></div>
 
-<p>Blocks until the child exits and its captured output is drained (killing the whole tree when the description&#x27;s timeout elapses first), then returns its exit code and the output not yet consumed by <code><a href="#function-read-output-1">read_output</a>()</code> / <code><a href="#function-read-error-1">read_error</a>()</code>. Without a timeout a descendant that inherited the output pipe delays the return until it closes it. Fails with <code>INVALID_STATE</code> when the <code><a href="process.html">process</a></code> was never started or <code><a href="#function-wait-1">wait</a>()</code> was already called.</p>
+<p>Blocks until the child exits and its captured output is drained, or the timeout stops the child and reachable descendants. Returns the child&#x27;s exit code and the output not yet consumed by <code><a href="#function-read-output-1">read_output</a>()</code> / <code><a href="#function-read-error-1">read_error</a>()</code>. Without a timeout a descendant that inherited the output pipe delays the return until it closes it. On Linux and macOS the same delay applies even with a timeout if that descendant left the <code><a href="process.html">process</a></code> group with <code>setsid()</code>. Fails with <code>INVALID_STATE</code> when the <code><a href="process.html">process</a></code> was never started or <code><a href="#function-wait-1">wait</a>()</code> was already called.</p>
 
 ## Operator Overloads
 

@@ -34,9 +34,12 @@ namespace conjure::core {
     /// </summary>
     struct process_desc {
         /// <summary>
-        /// Path of the program, or a bare name searched in the inherited PATH (and, on Windows,
-        /// the parent's directory). A relative path is resolved against the parent's current
-        /// directory, not against workingDirectory. On Windows a .bat or .cmd file (any case, also
+        /// An explicit program path, or a bare name. Windows searches beside the parent program,
+        /// then absolute entries in its inherited PATH for a bare name. For an explicit path
+        /// Windows tries the named file first, then the same path with .exe appended.
+        /// POSIX searches the inherited PATH for a bare name.
+        /// A relative path is resolved against the parent's current directory, not against
+        /// workingDirectory. On Windows a .bat or .cmd file (any case, also
         /// spelt with trailing dots or spaces) is INVALID_ARGUMENT because cmd.exe would re-parse
         /// the arguments; a NUL character is INVALID_ARGUMENT everywhere.
         /// </summary>
@@ -79,10 +82,13 @@ namespace conjure::core {
         bool mergeStderr = false;
 
         /// <summary>
-        /// Wall-clock limit for the whole run, including the time the child's descendants keep
-        /// its captured output open. When exceeded the child (and every process it spawned) is
-        /// killed and process_result::timedOut is set. 0 means no limit. Must be finite and not
-        /// negative; values above process::MAX_TIMEOUT_SECONDS behave like that maximum.
+        /// Wall-clock deadline for the child to exit and its captured output to close. At the
+        /// deadline the child and reachable descendants are killed and process_result::timedOut
+        /// is set. Windows allows up to 250 ms more to drain the pipes before cancelling reads.
+        /// On Linux and macOS a descendant that leaves the process group with setsid() can
+        /// delay the return past the deadline until it closes its copy of the output pipe.
+        /// Zero means no limit. The value must be finite and non-negative. Values above
+        /// process::MAX_TIMEOUT_SECONDS are clamped.
         /// </summary>
         f64 timeoutSeconds = 0;
     };
@@ -93,9 +99,12 @@ namespace conjure::core {
     /// </summary>
     struct process_detached_desc {
         /// <summary>
-        /// Path of the program, or a bare name searched in the inherited PATH (and, on Windows,
-        /// the parent's directory). A relative path is resolved against the parent's current
-        /// directory, not against workingDirectory. On Windows a .bat or .cmd file (any case, also
+        /// An explicit program path, or a bare name. Windows searches beside the parent program,
+        /// then absolute entries in its inherited PATH for a bare name. For an explicit path
+        /// Windows tries the named file first, then the same path with .exe appended.
+        /// POSIX searches the inherited PATH for a bare name.
+        /// A relative path is resolved against the parent's current directory, not against
+        /// workingDirectory. On Windows a .bat or .cmd file (any case, also
         /// spelt with trailing dots or spaces) is INVALID_ARGUMENT because cmd.exe would re-parse
         /// the arguments; a NUL character is INVALID_ARGUMENT everywhere. On Windows a bare name
         /// resolves to name.exe only, so a launcher that PATH offers as a script is refused: Visual
@@ -148,7 +157,7 @@ namespace conjure::core {
         std::string standardError = {};
 
         /// <summary>
-        /// True when the child was killed because process_desc::timeoutSeconds elapsed.
+        /// True if the deadline elapsed waiting for the child or for its output pipes to close.
         /// </summary>
         bool timedOut = false;
 
@@ -160,8 +169,10 @@ namespace conjure::core {
 
     /// <summary>
     /// A child process started by start(), or run to completion by run(). Move-only. Destroying a
-    /// process that was not waited for kills the child and its process tree first, so an engine
-    /// never leaks a tool it launched and never blocks on a grandchild that kept the output open.
+    /// process that was not waited for terminates the child and its reachable descendants.
+    /// On Windows it also stops capture if a process outside the job keeps the output open.
+    /// On Linux and macOS a descendant that leaves the process group with setsid() can
+    /// delay destruction until it closes its copy of the output pipe.
     ///
     /// Threading: read_output(), read_error(), is_running() and kill() may be called from any
     /// thread, including while another thread blocks in wait(). start(), wait() and destruction
@@ -236,18 +247,20 @@ namespace conjure::core {
             [[nodiscard]] bool is_running() const noexcept;
 
             /// <summary>
-            /// Blocks until the child exits and its captured output is drained (killing the whole
-            /// tree when the description's timeout elapses first), then returns its exit code and
+            /// Blocks until the child exits and its captured output is drained, or the timeout
+            /// stops the child and reachable descendants. Returns the child's exit code and
             /// the output not yet consumed by read_output() / read_error(). Without a timeout a
             /// descendant that inherited the output pipe delays the return until it closes it.
+            /// On Linux and macOS the same delay applies even with a timeout if that descendant
+            /// left the process group with setsid().
             /// Fails with INVALID_STATE when the process was never started or wait() was already
             /// called.
             /// </summary>
             [[nodiscard]] result<process_result> wait();
 
             /// <summary>
-            /// Kills the child and every process it spawned, including descendants that outlived
-            /// the child itself. No-op once wait() returned. wait() still has to be called to
+            /// Kills the child and reachable descendants, including those that outlived the
+            /// child itself. No-op once wait() returned. wait() still has to be called to
             /// collect the result.
             /// </summary>
             void kill() noexcept;
