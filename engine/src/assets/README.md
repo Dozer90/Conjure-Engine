@@ -150,6 +150,12 @@ like every other source, with a WARN naming it) and builds the closure again, wh
 that still cannot be read after that is the member's failure. A run without hot reload (a headless run, CI) repairs
 nothing while it runs: the next cook does, or a change to the source.
 
+The size and write time in a record are those the source file had when the record's hash was taken: by a scan, by
+`add_file()`, by a move, or by an import, which takes them before it reads the bytes. A scan does not read a source
+that still has both (one with side files is always read) and keeps the record's hash. An import used to set the hash
+alone, which left the size and time of the last scan beside it: a file put back as it was at that scan, with its old
+write time (a copy keeps it), was then taken for the version that had been imported.
+
 Mounts (`asset_mount`) address a root directory as `<name>://`. A mount added over another file system reads its
 sources, metas and side files there, while the cache and the snapshot stay in the database's: the engine's content is
 mounted that way as `engine://`, read-only, so its metas are committed, every edit of its assets is refused with

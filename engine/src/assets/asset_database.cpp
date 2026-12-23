@@ -256,9 +256,21 @@ struct asset_database::source_job {
     std::vector<std::string> sideFiles = {};
     std::vector<std::string> warnings = {};
     std::optional<core::error> failure = std::nullopt;
+    std::optional<core::vfs::file_stat> sourceStat = std::nullopt;   // the file before its bytes were read
     u64 sourceHash = 0;                // 0 until the importer has finished
     u32 importerVersion = 0;
     bool partlyCommitted = false;      // some cached files were replaced before the failure
+
+    /// <summary>
+    /// Gives 'record' the size and write time that go with sourceHash. A scan and hot reload take a record whose
+    /// size and write time are the file's at its word, so the three have to describe the same bytes.
+    /// </summary>
+    void give_source_stat(asset_record &record) const {
+        if (sourceStat.has_value()) {
+            record.sourceSize = sourceStat->size;
+            record.sourceWriteTime = static_cast<i64>(sourceStat->writeTimeNanoseconds);
+        }
+    }
 };
 
 /*===========================================================================*/
@@ -1278,6 +1290,12 @@ core::result<import_report> asset_database::import(std::span<const asset_id> ids
         // The source and the side files it reads beside it come from its mount's file system; the blobs go to
         // the cache in the database's.
         core::vfs::file_system &sourceFileSystem = file_system_of(job.mountIndex);
+        // The size and write time are taken before the bytes. A write in between then leaves a record that
+        // disagrees with the file, which costs the next scan one hash. The other order could leave a record that
+        // agrees with a file it was not made from.
+        if (core::result<core::vfs::file_stat> stat = sourceFileSystem.stat(job.filePath); stat.has_value()) {
+            job.sourceStat = stat.value();
+        }
         core::result<std::vector<std::byte>> bytes = sourceFileSystem.read_file(job.filePath);
         if (!bytes.has_value()) {
             job.failure = io_error("read source", job.filePath, bytes.get_error());
@@ -1526,6 +1544,7 @@ core::result<void> asset_database::apply_import_results(std::vector<source_job> 
             const bool cacheRefused = job.sourceHash != 0;
             if (cacheRefused) {
                 primary.record.sourceHash = job.sourceHash;
+                job.give_source_stat(primary.record);
                 primary.record.settingsHash = canonical_settings_hash(job.meta.settings.root());
             } else if (job.importer != nullptr) {
                 primary.importerSwitched = false;   // the switch was tried; IMPORT_FAILED waits for a change
@@ -1536,6 +1555,8 @@ core::result<void> asset_database::apply_import_results(std::vector<source_job> 
                 mEntries[child].record.importerId = primary.record.importerId;
                 mEntries[child].record.importerVersion = primary.record.importerVersion;
                 if (cacheRefused) {
+                    mEntries[child].record.sourceSize = primary.record.sourceSize;
+                    mEntries[child].record.sourceWriteTime = primary.record.sourceWriteTime;
                     mEntries[child].record.sourceHash = primary.record.sourceHash;
                     mEntries[child].record.settingsHash = primary.record.settingsHash;
                 }
@@ -1571,6 +1592,7 @@ core::result<void> asset_database::apply_import_results(std::vector<source_job> 
         {
             entry &primary = mEntries[job.entryIndex];
             primary.record.sourceHash = job.sourceHash;
+            job.give_source_stat(primary.record);
             primary.record.importerId = job.meta.importerId;
             primary.record.importerVersion = job.importerVersion;
             primary.record.settingsHash = canonical_settings_hash(job.meta.settings.root());

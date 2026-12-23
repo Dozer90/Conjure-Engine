@@ -62,8 +62,8 @@ namespace conjure::assets {
         std::string importerId = {};
         std::string displayName = {};
         u32 importerVersion = 0;
-        u64 sourceSize = 0;
-        i64 sourceWriteTime = 0;                       // fast-path hint only
+        u64 sourceSize = 0;                            // of the source file when sourceHash was taken
+        i64 sourceWriteTime = 0;                       // likewise: a file that still has both is not read again
         u64 sourceHash = 0;                            // source bytes + side files, sorted by path
         u64 settingsHash = 0;
         u64 payloadHash = 0;                           // of the last blob produced; 0 when never imported

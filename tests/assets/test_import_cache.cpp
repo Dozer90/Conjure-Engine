@@ -429,6 +429,56 @@ TEST_SUITE("assets/import_cache") {
         CHECK(text_of(fixture.cache().read(id).value().payload) == "A");
     }
 
+    TEST_CASE("regression - an import gives the record the size and write time of the bytes it read") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        fixture.write_source("prop.ta", "first");
+        fixture.write_source("robot.ta", "sub Body\nrobot");
+        fixture.scan_and_import();
+        const asset_id prop = fixture.id_of("prop.ta");
+        const asset_id robot = fixture.id_of("robot.ta");
+        const auto matches_file = [&fixture](const asset_id &id, std::string_view filePath) {
+            const core::result<core::vfs::file_stat> stat = fixture.fileSystem->stat(filePath);
+            const std::optional<asset_record> record = fixture.database->find(id);
+            return stat.has_value() && record.has_value() && record->sourceSize == stat.value().size &&
+              record->sourceWriteTime == static_cast<i64>(stat.value().writeTimeNanoseconds);
+        };
+        REQUIRE(matches_file(prop, "assets/prop.ta"));
+
+        // The sources are saved again and imported without a scan, as hot reload and the editor's import do.
+        fixture.write_source("prop.ta", "second, and longer");
+        fixture.write_source("robot.ta", "sub Body\nanother robot");
+        const std::vector<asset_id> asked = {prop, robot};
+        core::result<import_report> report = fixture.database->import(asked, fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        REQUIRE(report.value().sourcesImported == 2);
+        CHECK(matches_file(prop, "assets/prop.ta"));
+        CHECK(matches_file(robot, "assets/robot.ta"));
+        const std::optional<asset_id> body = fixture.database->find_by_path("assets://robot.ta#Body");
+        REQUIRE(body.has_value());
+        CHECK(matches_file(*body, "assets/robot.ta"));
+
+        SUBCASE("the next scan takes the records at their word and reads neither source again") {
+            fixture.probe.reset_counts();
+            CONJURE_REQUIRE_OK(fixture.database->scan());
+            CHECK(fixture.probe.count(operation::READ_FILE, "assets/prop.ta") == 0);
+            CHECK(fixture.probe.count(operation::READ_FILE, "assets/robot.ta") == 0);
+            CHECK(fixture.database->stale_ids().empty());
+        }
+        SUBCASE("an import whose cached files could not be written records them too") {
+            fixture.write_source("robot.ta", "sub Body\na third robot");
+            fixture.probe.fail_call(operation::WRITE_FILE, ".cab.tmp", 1);
+            conjure::testing::log_capture logs = {};
+            logs.allow_errors();
+            report = fixture.database->import(std::span<const asset_id>(&robot, 1), fixture.jobs);
+            CONJURE_REQUIRE_OK(report);
+            REQUIRE(report.value().sourcesFailed == 1);
+            CHECK(matches_file(robot, "assets/robot.ta"));
+            CHECK(matches_file(*body, "assets/robot.ta"));
+            CHECK(fixture.database->stale_ids() == std::vector<asset_id>{robot});   // the import is still owed
+        }
+    }
+
     TEST_CASE("regression - A9-6 a cached blob cut short is stale at the next scan and re-imported") {
         pipeline_fixture fixture = {};
         fixture.write_source("a.ta", "A");
