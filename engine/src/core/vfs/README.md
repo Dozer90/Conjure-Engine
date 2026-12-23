@@ -92,8 +92,9 @@ Windows: a file another program holds open without sharing deletion is not repla
   `write_file_atomic` calls it with the resolved path and `write_native_file_atomic` with the caller's
   path (a bare file name placed in the working directory); both pass through `core::native_path`, so
   Windows gets the extended-length form where the path needs it. Its messages name the path as the
-  caller wrote it, except a refused rename's, which names the target and the temporary in the form
-  handed to the system. Every failure removes the temporary, with a WARN when that removal fails too.
+  caller wrote it, except a refused rename's, which names the target and the temporary in full. No
+  message shows the extended-length form. Every failure removes the temporary, with a WARN when that
+  removal fails too.
 - The body writes its temporary through `internal::write_file_flushed`
   (`native_platform.h`): `CreateFileW(CREATE_ALWAYS)`, `WriteFile` in pieces of at most 1 GiB and
   `FlushFileBuffers` on Windows; `open(O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC)`, `write` and `fsync`

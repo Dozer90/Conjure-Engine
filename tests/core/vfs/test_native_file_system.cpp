@@ -1342,6 +1342,40 @@ TEST_SUITE("core/native_file_system") {
         CHECK(entries == expected);
     }
 
+    TEST_CASE("regression - code sweep F190 a refused save in a folder past MAX_PATH names its files in the usual "
+      "form") {
+        const testing::temp_directory directory("core_vfs_native");
+        const std::filesystem::path deep = directory.deep();
+        const std::string relative = deep.lexically_relative(directory.path()).generic_string();
+        CONJURE_REQUIRE_OK(directory.write_text(relative + "/save.bin", "the kept contents"));
+        const std::filesystem::path target = deep / "save.bin";
+        const scoped_read_only_file readOnly(testing::extended_length_path(target));
+        result<void> refused = result<void>::success();
+
+        SUBCASE("write_file_atomic") {
+            native_file_system fileSystem(deep);
+            refused = fileSystem.write_file_atomic("save.bin", to_bytes("replaced"));
+        }
+        SUBCASE("write_native_file_atomic") {
+            refused = write_native_file_atomic(target, to_bytes("replaced"));
+        }
+        SUBCASE("write_private_file") {
+            if (!private_files_supported(directory.path())) {
+                return;
+            }
+            refused = write_private_file(target, to_bytes("replaced"));
+        }
+
+        CONJURE_CHECK_ERROR(refused, error_code::IO_FAILURE);
+        REQUIRE_FALSE(refused.has_value());
+        const std::string message = refused.get_error().message();
+        CAPTURE(message);
+        CHECK(message.find("read-only") != std::string::npos);
+        CHECK(message.find(vfs::internal::path_to_utf8(target)) != std::string::npos);
+        CHECK(message.find('?') == std::string::npos);
+        CHECK(read_native(testing::extended_length_path(target)) == "the kept contents");
+    }
+
     TEST_CASE("replace_file - any write bit lets a file be replaced, only a file with none is read-only") {
         const testing::temp_directory directory("core_vfs_native");
         const std::filesystem::path target = directory.write_file("target.bin", "old");

@@ -225,7 +225,11 @@ result<void> internal::replace_native_file_durably(
         ignored.clear();
         std::filesystem::remove(temporary, ignored);
         if (ignored) {
-            CONJURE_LOG_WARN(LOG_CORE, "vfs: could not remove temporary file '{}'", internal::path_to_utf8(temporary));
+            CONJURE_LOG_WARN(
+              LOG_CORE,
+              "vfs: could not remove temporary file '{}'",
+              internal::path_to_utf8(display_path(temporary))
+            );
         }
     }
     return replaced;
@@ -781,7 +785,11 @@ result<void> conjure::core::vfs::write_private_file(
         ignored.clear();
         std::filesystem::remove(temporary, ignored);
         if (ignored) {
-            CONJURE_LOG_WARN(LOG_CORE, "vfs: could not remove temporary file '{}'", internal::path_to_utf8(temporary));
+            CONJURE_LOG_WARN(
+              LOG_CORE,
+              "vfs: could not remove temporary file '{}'",
+              internal::path_to_utf8(display_path(temporary))
+            );
         }
     }
     return replaced;

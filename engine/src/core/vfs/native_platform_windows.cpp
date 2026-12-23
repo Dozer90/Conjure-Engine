@@ -2,6 +2,8 @@
 
 #include "core/vfs/vfs_internal.h"
 
+#include "conjure/core/native_path.h"
+
 #include <Windows.h>
 
 #include <AclAPI.h>
@@ -637,7 +639,10 @@ result<void> internal::move_entry(
             return not_found(displayPath);
         }
         if (errorCode == ERROR_ALREADY_EXISTS || errorCode == ERROR_FILE_EXISTS) {
-            return make_error(error_code::ALREADY_EXISTS, std::format("'{}' is already there", path_to_utf8(target)));
+            return make_error(
+              error_code::ALREADY_EXISTS,
+              std::format("'{}' is already there", path_to_utf8(display_path(target)))
+            );
         }
         // A folder with an open file in it is refused with "access denied", a file held open with a sharing violation.
         const bool mayPass = errorCode == ERROR_SHARING_VIOLATION || errorCode == ERROR_ACCESS_DENIED;
@@ -662,7 +667,11 @@ result<void> internal::replace_file(const std::filesystem::path &source, const s
         && (attributes & skipped) == 0) {
         return make_error(
           error_code::IO_FAILURE,
-          std::format("replace '{}' with '{}': the file is read-only", path_to_utf8(target), path_to_utf8(source))
+          std::format(
+            "replace '{}' with '{}': the file is read-only",
+            path_to_utf8(display_path(target)),
+            path_to_utf8(display_path(source))
+          )
         );
     }
     DWORD errorCode = rename_posix(source, target);
@@ -683,7 +692,12 @@ result<void> internal::replace_file(const std::filesystem::path &source, const s
 
     return make_error(
       error_code::IO_FAILURE,
-      std::format("replace '{}' with '{}': {}", path_to_utf8(target), path_to_utf8(source), last_error_text(errorCode))
+      std::format(
+        "replace '{}' with '{}': {}",
+        path_to_utf8(display_path(target)),
+        path_to_utf8(display_path(source)),
+        last_error_text(errorCode)
+      )
     );
 }
 
