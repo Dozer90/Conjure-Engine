@@ -275,8 +275,9 @@ namespace {
         return popup;
     }
 
-    // What Attach script says in a project without a script.
-    constexpr std::string_view NO_SCRIPT_YET = "This project has no script yet: Assets > Create > Script makes one.";
+    // What Attach script says in a project without a script (a build without scripting has no such case).
+    [[maybe_unused]] constexpr std::string_view NO_SCRIPT_YET =
+      "This project has no script yet: Assets > Create > Script makes one.";
 
     /// <summary>
     /// Opens the submenus that 'path' names before its last part ("Create > Audio > Music...") in the open menu
