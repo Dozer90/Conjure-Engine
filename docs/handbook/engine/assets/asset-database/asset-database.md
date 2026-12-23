@@ -158,6 +158,13 @@ class CONJURE_API asset_database
 
 <p>Deletes the source, its .meta, its blobs and its records.</p>
 
+#### `delete_assets` {#function-delete-assets}
+
+<div class="function-declaration" id="function-delete-assets-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; delete_assets(
+    std::span&lt;<span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; ids);</code></pre></div>
+
+<p>Deletes distinct primary assets together. An empty list, a repeated or unknown id, a sub-asset or a read-only mount fails before any removal. A file failure rolls back the group and reports any failed recovery. Success rebuilds the indexes once and requests a single snapshot.</p>
+
 #### `dependencies_of` {#function-dependencies-of}
 
 <div class="function-declaration" id="function-dependencies-of-1"><pre><code>[[<span class="na">nodiscard</span>]] std::vector&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; dependencies_of(

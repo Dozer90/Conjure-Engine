@@ -453,6 +453,13 @@ namespace conjure::assets {
             [[nodiscard]] core::result<void> delete_asset(const asset_id &id);
 
             /// <summary>
+            /// Deletes distinct primary assets together. An empty list, a repeated or unknown id, a sub-asset
+            /// or a read-only mount fails before any removal. A file failure rolls back the group and reports
+            /// any failed recovery. Success rebuilds the indexes once and requests a single snapshot.
+            /// </summary>
+            [[nodiscard]] core::result<void> delete_assets(std::span<const asset_id> ids);
+
+            /// <summary>
             /// Marks a primary (and its sub-assets) MISSING_SOURCE without a full scan: the hot
             /// reload controller calls it when the watcher reports the source file removed, so
             /// later loads fail with NOT_FOUND while an already loaded payload stays loaded.

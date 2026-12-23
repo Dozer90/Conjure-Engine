@@ -116,7 +116,7 @@
         },
         {
             "name": "asset.delete",
-            "summary": "For a missing source, removes its record and remaining .meta. If scenes or prefabs reference it, requires force and reports missingSource, path, count and up to 20 paths in references on refusal. Deletes an asset (source, .meta and cooked blobs) or an empty folder; undo restores it with the same uuid. The file behind the open scene is refused unless closeOpenScene is true, which also closes the scene (unsaved changes are dropped and the undo history cleared; undoing the delete restores the file without reopening it). Deleting the project's startup scene succeeds and emits warning {code: \"STARTUP_SCENE_DELETED\"}. previous is what an import's undo passes: the .meta (metaBase64) and the record (registered) that were there before the file came, which are left as they were.",
+            "summary": "Pass one asset, or a non-empty assets array of distinct primary assets for a single atomic delete. For a missing source, removes its record and remaining .meta. If scenes or prefabs reference it, requires force and reports missingSource, path, count and up to 20 paths in references on refusal. Deletes an asset (source, .meta and cooked blobs) or an empty folder; undo restores it with the same uuid. The file behind the open scene is refused unless closeOpenScene is true, which also closes the scene (unsaved changes are dropped and the undo history cleared; undoing the delete restores the file without reopening it). Deleting the project's startup scene succeeds and emits warning {code: \"STARTUP_SCENE_DELETED\"}. previous is what an import's undo passes: the .meta (metaBase64) and the record (registered) that were there before the file came, which are left as they were.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -132,6 +132,12 @@
                     "closeOpenScene": {
                         "type": "boolean"
                     },
+                    "assets": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
                     "force": {
                         "type": "boolean"
                     },
@@ -146,10 +152,7 @@
                             }
                         }
                     }
-                },
-                "required": [
-                    "asset"
-                ]
+                }
             },
             "result": {
                 "type": "object",
@@ -285,7 +288,7 @@
         },
         {
             "name": "asset.restore",
-            "summary": "History alone may restore a missing record via missingUuid and missingBase64. Other requests require contentBase64 or metaBase64 or both. Metadata alone restores only the .meta of a registered asset with the same uuid. It keeps current sub-asset ids and restores old paths only if their ids are unused in this .meta. It overwrites external changes to the importer and settings and imports the current source unless the saved importer is empty. A failed metadata restore reports unchanged when it preserved the previous settings. With content, replaces the source and optionally its .meta. A failed import restores previous files or keeps a new file marked failed for another attempt. Undo restores the replaced bytes or deletes a new asset. Refreshes it and changed sub-assets, retrying failed loads. Restoring a different importer can change the slot's type.",
+            "summary": "History alone may restore a deleted group via deleted or a missing record via missingUuid and missingBase64. Other requests require contentBase64 or metaBase64 or both. Metadata alone restores only the .meta of a registered asset with the same uuid. It keeps current sub-asset ids and restores old paths only if their ids are unused in this .meta. It overwrites external changes to the importer and settings and imports the current source unless the saved importer is empty. A failed metadata restore reports unchanged when it preserved the previous settings. With content, replaces the source and optionally its .meta. A failed import restores previous files or keeps a new file marked failed for another attempt. Undo restores the replaced bytes or deletes a new asset. Refreshes it and changed sub-assets, retrying failed loads. Restoring a different importer can change the slot's type.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -300,6 +303,15 @@
                     },
                     "contentBase64": {
                         "type": "string"
+                    },
+                    "deleted": {
+                        "type": "array",
+                        "items": {
+                            "type": "object"
+                        }
+                    },
+                    "deferImport": {
+                        "type": "boolean"
                     },
                     "missingBase64": {
                         "type": "string"
@@ -5317,5 +5329,5 @@
         "UI_CONTRACT_NAME_TAKEN",
         "INTERNAL"
     ],
-    "schemaHash": "e310a4c0a4dc9e67"
+    "schemaHash": "f8f7e6ad47abd62c"
 }

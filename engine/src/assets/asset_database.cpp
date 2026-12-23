@@ -2832,41 +2832,53 @@ core::result<void> asset_database::move_asset(const asset_id &id, std::string_vi
 }
 
 core::result<void> asset_database::delete_asset(const asset_id &id) {
-    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::delete_asset is main-thread only");
+    return delete_assets(std::span<const asset_id>(&id, 1));
+}
+
+core::result<void> asset_database::delete_assets(std::span<const asset_id> ids) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::delete_assets is main-thread only");
     CONJURE_TRY(ensure_open());
+    if (ids.empty()) {
+        return core::error(core::error_code::INVALID_ARGUMENT, "select at least one asset to delete");
+    }
 
-    std::optional<asset_record> record = find(id);
-    if (!record.has_value()) {
-        return core::make_error(assets_error::NOT_FOUND, std::format("asset {} is unknown", id));
-    }
-    if (record->is_sub_asset()) {
-        return core::error(core::error_code::INVALID_ARGUMENT, "sub-assets are deleted with their primary");
-    }
-    CONJURE_TRY(ensure_writable(record->mountIndex, record->relativePath));
-
-    const std::string path = make_asset_path(mMounts[record->mountIndex].name, record->relativePath);
-    if (find_by_path(path) != id) {
-        return core::make_error(assets_error::IO_ERROR, "'{}' now names another asset", path);
-    }
+    core::flat_hash_set<asset_id> primaries = {};
     std::vector<asset_delete_file> pending = {};
-    CONJURE_TRY(prepare_asset_delete(
-      file_system_of(record->mountIndex),
-      *record,
-      file_path_for(record->mountIndex, record->relativePath),
-      pending
-    ));
+    for (const asset_id &id : ids) {
+        if (!primaries.insert(id).second) {
+            return core::error(core::error_code::INVALID_ARGUMENT, std::format("asset {} occurs twice", id));
+        }
+        const auto record = find(id);
+        if (!record.has_value()) {
+            return core::make_error(assets_error::NOT_FOUND, std::format("asset {} is unknown", id));
+        }
+        if (record->is_sub_asset()) {
+            return core::error(core::error_code::INVALID_ARGUMENT, "sub-assets are deleted with their primary");
+        }
+        CONJURE_TRY(ensure_writable(record->mountIndex, record->relativePath));
+        const std::string path = make_asset_path(mMounts[record->mountIndex].name, record->relativePath);
+        if (find_by_path(path) != id) {
+            return core::make_error(assets_error::IO_ERROR, "'{}' now names another asset", path);
+        }
+        CONJURE_TRY(prepare_asset_delete(
+          file_system_of(record->mountIndex),
+          *record,
+          file_path_for(record->mountIndex, record->relativePath),
+          pending
+        ));
+    }
     CONJURE_TRY(remove_asset_files(std::move(pending)));
 
     std::vector<asset_id> blobs = {};
     {
         const std::unique_lock lock(mMutex);
-        for (const entry &candidate : mEntries) {
-            if (candidate.record.id == id || candidate.record.parentId == id) {
-                blobs.push_back(candidate.record.id);
-            }
-        }
         std::erase_if(mEntries, [&](const entry &candidate) {
-            return candidate.record.id == id || candidate.record.parentId == id;
+            const asset_record &record = candidate.record;
+            if (!primaries.contains(record.is_sub_asset() ? record.parentId : record.id)) {
+                return false;
+            }
+            blobs.push_back(record.id);
+            return true;
         });
         rebuild_indexes_locked();
         rebuild_graphs_locked();

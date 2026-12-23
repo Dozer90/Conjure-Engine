@@ -1284,6 +1284,85 @@ TEST_SUITE("assets/asset_database") {
         }
     }
 
+    TEST_CASE("regression - code sweep F734 deleting many assets rebuilds and saves once") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        constexpr usize COUNT = 32;
+        for (usize index = 0; index < COUNT; ++index) {
+            CAPTURE(index);
+            fixture.write_source(std::format("props/{}.ta", index), "sub Part\nbase");
+        }
+        fixture.write_source("keep.ta", "kept");
+        fixture.scan_and_import();
+        const asset_id kept = fixture.id_of("keep.ta");
+        std::vector<asset_id> primaries = {};
+        std::vector<asset_id> children = {};
+        for (usize index = 0; index < COUNT; ++index) {
+            CAPTURE(index);
+            primaries.push_back(fixture.id_of(std::format("props/{}.ta", index)));
+            children.push_back(fixture.id_of(std::format("props/{}.ta#Part", index)));
+        }
+        const u64 revision = fixture.database->revision();
+        fixture.probe.reset_counts();
+        CONJURE_REQUIRE_OK(fixture.database->delete_assets(primaries));
+        CHECK(fixture.database->revision() == revision + 1);
+        CHECK(fixture.probe.count(operation::WRITE_FILE_ATOMIC, "db.bin") == 1);
+        CHECK(fixture.database->record_count() == 1);
+        CHECK(fixture.database->find_by_path("assets://keep.ta") == kept);
+        CHECK(fixture.cache().contains(kept));
+        for (usize index = 0; index < COUNT; ++index) {
+            CAPTURE(index);
+            const std::string path = std::format("assets/props/{}.ta", index);
+            CHECK_FALSE(fixture.fileSystem->exists(path));
+            CHECK_FALSE(fixture.fileSystem->exists(meta_path_of(path)));
+            CHECK_FALSE(fixture.cache().contains(primaries[index]));
+            CHECK_FALSE(fixture.cache().contains(children[index]));
+        }
+    }
+
+    TEST_CASE("regression - code sweep F734 a refused batch leaves even its first asset untouched") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        fixture.write_source("one.ta", std::string(32 * 1024, 'x'));
+        fixture.write_source("two.ta", "sub Part\nsecond");
+        fixture.scan_and_import();
+        std::vector<asset_id> primaries = {fixture.id_of("one.ta"), fixture.id_of("two.ta")};
+        const auto before = file_contents(*fixture.fileSystem);
+        const u64 revision = fixture.database->revision();
+        fixture.probe.reset_counts();
+        SUBCASE("the last id is unknown") {
+            primaries.push_back(test_id(912));
+        }
+        SUBCASE("the last id is a sub-asset") {
+            primaries.push_back(fixture.id_of("two.ta#Part"));
+        }
+        SUBCASE("the first id occurs twice") {
+            primaries.push_back(primaries.front());
+        }
+        SUBCASE("empty selection") {
+            primaries.clear();
+        }
+        SUBCASE("the last file cannot be opened for rollback") {
+            fixture.probe.fail_call(operation::OPEN_READ, "", 4);
+        }
+        SUBCASE("the last file cannot be staged") {
+            fixture.probe.fail_call(operation::RENAME, "", 4);
+        }
+        SUBCASE("the last file cannot be removed") {
+            fixture.probe.fail_call(operation::REMOVE, "", 4);
+        }
+        SUBCASE("reinstating the first source also fails once") {
+            fixture.probe.fail_call(operation::REMOVE, "", 4);
+            fixture.probe.fail_call(operation::WRITE_FILE_ATOMIC, "", 2);
+        }
+        const auto refused = fixture.database->delete_assets(primaries);
+        CHECK_FALSE(refused.has_value());
+        CHECK(fixture.database->revision() == revision);
+        CHECK(fixture.probe.count(operation::WRITE_FILE_ATOMIC, "db.bin") == 0);
+        CHECK(fixture.database->record_count() == 3);
+        CHECK(file_contents(*fixture.fileSystem) == before);
+    }
+
     TEST_CASE("asset_database - add_file, create_asset and delete_asset") {
         pipeline_fixture fixture = {};
         CONJURE_REQUIRE_OK(fixture.database->scan());

@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `e310a4c0a4dc9e67`
+- schemaHash: `f8f7e6ad47abd62c`
 - commands: 128
 
 ## `asset.create_folder`
@@ -65,20 +65,22 @@ Result:
 
 Flags: `mutates`, `requires_project`, `on_disk`
 
-For a missing source, removes its record and remaining .meta. If scenes or prefabs reference it, requires force and
-reports missingSource, path, count and up to 20 paths in references on refusal. Deletes an asset (source, .meta and
-cooked blobs) or an empty folder; undo restores it with the same uuid. The file behind the open scene is refused
-unless closeOpenScene is true, which also closes the scene (unsaved changes are dropped and the undo history
-cleared; undoing the delete restores the file without reopening it). Deleting the project's startup scene succeeds
-and emits warning {code: "STARTUP_SCENE_DELETED"}. previous is what an import's undo passes: the .meta (metaBase64)
-and the record (registered) that were there before the file came, which are left as they were.
+Pass one asset, or a non-empty assets array of distinct primary assets for a single atomic delete. For a missing
+source, removes its record and remaining .meta. If scenes or prefabs reference it, requires force and reports
+missingSource, path, count and up to 20 paths in references on refusal. Deletes an asset (source, .meta and cooked
+blobs) or an empty folder; undo restores it with the same uuid. The file behind the open scene is refused unless
+closeOpenScene is true, which also closes the scene (unsaved changes are dropped and the undo history cleared;
+undoing the delete restores the file without reopening it). Deleting the project's startup scene succeeds and emits
+warning {code: "STARTUP_SCENE_DELETED"}. previous is what an import's undo passes: the .meta (metaBase64) and the
+record (registered) that were there before the file came, which are left as they were.
 
 Arguments:
 
 | Argument | Type | Required | Notes |
 |---|---|---|---|
-| `asset` | `string` | yes | |
+| `asset` | `string` | no | |
 | `closeOpenScene` | `boolean` | no | |
+| `assets` | `array<string>` | no | |
 | `force` | `boolean` | no | |
 | `previous` | `object` | no | |
 | `previous.metaBase64` | `string` | no | |
@@ -182,14 +184,14 @@ Result:
 
 Flags: `mutates`, `requires_project`, `on_disk`
 
-History alone may restore a missing record via missingUuid and missingBase64. Other requests require contentBase64
-or metaBase64 or both. Metadata alone restores only the .meta of a registered asset with the same uuid. It keeps
-current sub-asset ids and restores old paths only if their ids are unused in this .meta. It overwrites external
-changes to the importer and settings and imports the current source unless the saved importer is empty. A failed
-metadata restore reports unchanged when it preserved the previous settings. With content, replaces the source and
-optionally its .meta. A failed import restores previous files or keeps a new file marked failed for another attempt.
-Undo restores the replaced bytes or deletes a new asset. Refreshes it and changed sub-assets, retrying failed loads.
-Restoring a different importer can change the slot's type.
+History alone may restore a deleted group via deleted or a missing record via missingUuid and missingBase64. Other
+requests require contentBase64 or metaBase64 or both. Metadata alone restores only the .meta of a registered asset
+with the same uuid. It keeps current sub-asset ids and restores old paths only if their ids are unused in this
+.meta. It overwrites external changes to the importer and settings and imports the current source unless the saved
+importer is empty. A failed metadata restore reports unchanged when it preserved the previous settings. With
+content, replaces the source and optionally its .meta. A failed import restores previous files or keeps a new file
+marked failed for another attempt. Undo restores the replaced bytes or deletes a new asset. Refreshes it and changed
+sub-assets, retrying failed loads. Restoring a different importer can change the slot's type.
 
 Arguments:
 
@@ -197,6 +199,8 @@ Arguments:
 |---|---|---|---|
 | `path` | `string` | yes | |
 | `contentBase64` | `string` | no | |
+| `deleted` | `array<object>` | no | |
+| `deferImport` | `boolean` | no | |
 | `missingBase64` | `string` | no | |
 | `missingUuid` | `string` | no | |
 | `metaBase64` | `string` | no | |

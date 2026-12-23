@@ -111,6 +111,8 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    For a numeric enum edit, the editor checks the reflected names and accepts combinations covered by a flag
    enum's declared bits. The check includes nested fields and arrays. Files can still load older numeric
    values. The Inspector may send them back unchanged with another edit, and undo can restore them.
+   An `assets` array selects distinct primary assets for one database removal. The group shares one
+   history entry and one preflight of all destinations. Its restores run as an atomic batch.
    If its source is gone, `asset.delete` can forget a record and any surviving sidecar. References in
    scenes or prefabs require `force`. A refusal reports the full count with up to 20 sorted paths.
    Undo restores the family and sidecar while leaving its source missing. Redo checks for a returned

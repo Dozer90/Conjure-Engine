@@ -4118,6 +4118,176 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK_FALSE(editor.context().has_scene());
     }
 
+    TEST_CASE("regression - F734 an unavailable importer cannot lose the other files in a group on undo") {
+        editor_test::headless_editor editor = {};
+        editor.log().allow_errors();
+        const auto root = editor.project_directory() / "assets";
+        std::vector<std::string> ids = {};
+        std::vector<std::string> contents = {};
+        const std::array<std::string, 3> names = {"first.cmat", "second.cmat", "last.cmat"};
+        for (const auto &name : names) {
+            const auto material = editor.ok("asset.create_material", core::json::object({{"path", name}}));
+            ids.emplace_back(material.root()["uuid"].as_string());
+            contents.push_back(editor_test::read_text_file(root / name));
+        }
+        const auto changed = root / "second.cmat.meta";
+        auto meta = core::json::document::parse(editor_test::read_text_file(changed));
+        CONJURE_REQUIRE_OK(meta);
+        meta.value().set("importer", "conjure.test.not_loaded");
+        write_file(changed, meta.value().to_string(true));
+        (void) editor.ok("asset.delete", core::json::object({{"assets", support::string_array(ids)}}));
+        const auto undone = editor.send("history.undo");
+        CHECK_FALSE(undone.ok);
+        CHECK(undone.errorMessage.find("conjure.test.not_loaded") != std::string::npos);
+        for (usize index = 0; index < names.size(); ++index) {
+            CAPTURE(names[index]);
+            REQUIRE(std::filesystem::exists(root / names[index]));
+            CHECK(editor_test::read_text_file(root / names[index]) == contents[index]);
+            const auto before = editor_test::read_text_file(root / (names[index] + ".meta"));
+            CHECK(before.find(ids[index]) != std::string::npos);
+        }
+    }
+
+    TEST_CASE("regression - F734 a refusal names the missing member that has a reference") {
+        editor_test::headless_editor editor = {};
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto root = editor.project_directory() / "assets";
+        constexpr std::string_view UNUSED = "assets://unused.png";
+        constexpr std::string_view USED = "assets://used.png";
+        const auto next = editor_test::write_tiny_png(root / "used.png");
+        const auto first = editor_test::write_tiny_png(root / "unused.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", UNUSED}}));
+        (void) editor.ok("asset.import", core::json::object({{"source", USED}}));
+        const auto texture = database.find_by_path(USED);
+        REQUIRE(texture.has_value());
+        const auto sprite = core::json::object({{"texture", texture->to_string()}});
+        const auto components = core::json::object({{"conjure.renderer.sprite", sprite}});
+        (void) editor.ok("entity.create", core::json::object({{"name", "Sky"}, {"components", components}}));
+        (void) editor.ok("scene.save");
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(first, error));
+        REQUIRE(std::filesystem::remove(next, error));
+        const auto selection = core::json::array({UNUSED, USED});
+        const auto refused = editor.send("asset.delete", core::json::object({{"assets", selection}}));
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(refused.errorDetails.root()["path"].as_string() == USED);
+        CHECK(refused.errorDetails.root()["count"].as_u64() == 1);
+        CHECK(refused.errorDetails.root()["references"][0].as_string() == TEST_SCENE);
+        CHECK(database.find_by_path(UNUSED).has_value());
+        CHECK(database.contains(*texture));
+    }
+
+    TEST_CASE("regression - F734 a deletion validates every asset before changing any file") {
+        editor_test::headless_editor editor = {};
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto root = editor.project_directory() / "assets";
+        const auto one = editor.ok("asset.create_material", core::json::object({{"path", "one"}}));
+        const auto two = editor.ok("asset.create_material", core::json::object({{"path", "two"}}));
+        const auto first = one.root()["uuid"].as_string();
+        const auto second = two.root()["uuid"].as_string();
+        const auto before = editor.context().undo().size();
+        const auto revision = database.revision();
+        const auto refused = [&](const core::json::document &args, protocol_error_code error) {
+            CHECK(editor.fail("asset.delete", args) == error);
+            CHECK(database.revision() == revision);
+            CHECK(editor.context().undo().size() == before);
+            CHECK(std::filesystem::exists(root / "one.cmat"));
+            CHECK(std::filesystem::exists(root / "two.cmat"));
+            CHECK(std::filesystem::exists(root / "one.cmat.meta"));
+            CHECK(std::filesystem::exists(root / "two.cmat.meta"));
+        };
+        const auto invalid = protocol_error_code::INVALID_ARGS;
+        refused(core::json::object({{"assets", core::json::document::array()}}), invalid);
+        refused(core::json::object({{"asset", first}, {"assets", core::json::array({second})}}), invalid);
+        refused(core::json::object({{"assets", core::json::array({first, "one.cmat"})}}), invalid);
+        refused(core::json::object({{"assets", core::json::array({first, 4})}}), invalid);
+        refused(
+          core::json::object({{"assets", core::json::array({first, "no.cmat"})}}),
+          protocol_error_code::ASSET_NOT_FOUND
+        );
+        (void) editor.ok("scene.save");
+        const auto args = core::json::object({{"assets", core::json::array({first, TEST_SCENE})}});
+        CHECK(editor.fail("asset.delete", args) == invalid);
+        CHECK(std::filesystem::exists(root / "one.cmat"));
+        REQUIRE(editor.context().has_scene());
+        auto close = args;
+        close.set("closeOpenScene", true);
+        (void) editor.ok("asset.delete", close);
+        CHECK_FALSE(editor.context().has_scene());
+        CHECK_FALSE(std::filesystem::exists(root / "one.cmat"));
+        CHECK_FALSE(std::filesystem::exists(test_scene_file(editor)));
+        (void) editor.ok("history.undo");
+        CHECK(std::filesystem::exists(root / "one.cmat"));
+        CHECK(std::filesystem::exists(test_scene_file(editor)));
+        CHECK_FALSE(editor.context().has_scene());
+    }
+
+    TEST_CASE("regression - F734 removing a group is one guarded history entry and one database revision") {
+        editor_test::headless_editor editor = {};
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto root = editor.project_directory() / "assets";
+        const auto one = editor.ok("asset.create_material", core::json::object({{"path", "one"}}));
+        const auto two = editor.ok("asset.create_material", core::json::object({{"path", "two"}}));
+        const auto first = core::uuid::parse(one.root()["uuid"].as_string());
+        const auto second = core::uuid::parse(two.root()["uuid"].as_string());
+        REQUIRE(first.has_value());
+        REQUIRE(second.has_value());
+        const auto path = root / "two.cmat";
+        const auto sidecar = editor_test::read_text_file(root / "two.cmat.meta");
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(path, error));
+        const auto before = editor.context().undo().size();
+        const auto revision = database.revision();
+        const auto names = core::json::array({first->to_string(), "two.cmat"});
+        const auto removed = editor.ok("asset.delete", core::json::object({{"assets", names}}));
+        CHECK(removed.root()["count"].as_u64() == 2);
+        CHECK(editor.context().undo().size() == before + 1);
+        CHECK(database.revision() == revision + 1);
+        CHECK_FALSE(database.contains(*first));
+        CHECK_FALSE(database.contains(*second));
+        CHECK_FALSE(std::filesystem::exists(root / "one.cmat"));
+        CHECK_FALSE(std::filesystem::exists(root / "two.cmat.meta"));
+        testing::log_capture logs = {};
+        SUBCASE("normal round trip") {
+            (void) editor.ok("history.undo");
+            CHECK(database.contains(*first));
+            CHECK(database.contains(*second));
+            CHECK(std::filesystem::exists(root / "one.cmat"));
+            CHECK_FALSE(std::filesystem::exists(path));
+            CHECK(editor_test::read_text_file(root / "two.cmat.meta") == sidecar);
+            const auto restoredRevision = database.revision();
+            (void) editor.ok("history.redo");
+            CHECK(database.revision() == restoredRevision + 1);
+            CHECK_FALSE(database.contains(*first));
+            CHECK_FALSE(database.contains(*second));
+            CHECK_FALSE(std::filesystem::exists(root / "two.cmat.meta"));
+        }
+        SUBCASE("an occupied second destination stops both restores") {
+            write_file(path, "outside");
+            (void) editor.ok("history.undo");
+            (void) editor.ok("history.redo");
+            CHECK(editor_test::read_text_file(path) == "outside");
+            CHECK_FALSE(std::filesystem::exists(root / "one.cmat"));
+            CHECK_FALSE(database.contains(*first));
+            CHECK_FALSE(database.contains(*second));
+            CHECK(logs.contains(core::log_level::WARN, "two.cmat"));
+            CHECK(logs.count(core::log_level::WARN) == 1);
+        }
+        SUBCASE("a changed second member keeps both on redo") {
+            (void) editor.ok("history.undo");
+            write_file(path, "outside");
+            (void) editor.ok("history.redo");
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::read_text_file(path) == "outside");
+            CHECK(std::filesystem::exists(root / "one.cmat"));
+            CHECK(database.contains(*first));
+            CHECK(database.contains(*second));
+            CHECK(logs.contains(core::log_level::WARN, "two.cmat"));
+            CHECK(logs.count(core::log_level::WARN) == 1);
+        }
+    }
+
     TEST_CASE("regression - #382 a missing model is still used by a prefab and a resaved scene through its mesh") {
         editor_test::headless_editor editor = {};
         auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());

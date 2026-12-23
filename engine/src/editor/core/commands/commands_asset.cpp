@@ -67,6 +67,7 @@ namespace conjure::editor {
         std::optional<file_stamp> previousMeta = std::nullopt;
         std::optional<file_stamp> restoredMeta = std::nullopt;
         bool registered = false;
+        std::vector<asset_edit> together = {};
         bool removal = false;
         bool missing = false;
         bool kept = false;
@@ -1385,7 +1386,9 @@ namespace conjure::editor::support {
           const editor_context &context,
           const assets::asset_database &database,
           std::span<const assets::asset_record> records,
-          std::span<const assets::asset_id> missing
+          std::span<const assets::asset_id> missing,
+          const std::unordered_set<assets::asset_id> &selected,
+          std::string &outSource
         ) {
             std::unordered_set<assets::asset_id> changed = {};
             std::unordered_map<assets::asset_id, std::vector<assets::asset_id>> newUsers = {};
@@ -1404,18 +1407,24 @@ namespace conjure::editor::support {
             }
 
             std::vector<assets::asset_id> pending(missing.begin(), missing.end());
-            std::unordered_set<assets::asset_id> reached(missing.begin(), missing.end());
+            // Remember which missing primary led to each user. The first selected file may be unused.
+            std::unordered_map<assets::asset_id, assets::asset_id> reached = {};
+            for (const auto &id : missing) {
+                const auto record = database.find(id);
+                reached.emplace(id, record.has_value() && record->is_sub_asset() ? record->parentId : id);
+            }
             for (usize index = 0; index < pending.size(); ++index) {
                 const auto target = pending[index];
+                const auto source = reached.find(target)->second;
                 for (const auto &user : database.dependents_of(target)) {
-                    if (!changed.contains(user) && reached.insert(user).second) {
+                    if (!changed.contains(user) && reached.try_emplace(user, source).second) {
                         pending.push_back(user);
                     }
                 }
                 const auto fresh = newUsers.find(target);
                 if (fresh != newUsers.end()) {
                     for (const auto &user : fresh->second) {
-                        if (reached.insert(user).second) {
+                        if (reached.try_emplace(user, source).second) {
                             pending.push_back(user);
                         }
                     }
@@ -1423,11 +1432,22 @@ namespace conjure::editor::support {
             }
 
             std::vector<std::string> paths = {};
+            const auto note = [&](const assets::asset_id &id, std::string name) {
+                const auto user = database.find_by_path(name);
+                if (user.has_value() && selected.contains(*user)) {
+                    return;
+                }
+                if (paths.empty()) {
+                    const auto source = reached.find(id)->second;
+                    outSource = database.asset_path_of(source).value_or(source.to_string());
+                }
+                paths.push_back(std::move(name));
+            };
             for (usize index = missing.size(); index < pending.size(); ++index) {
                 const auto record = database.find(pending[index]);
                 if (record.has_value() && is_reference_document(*record)) {
                     if (auto path = database.asset_path_of(record->id); path.has_value()) {
-                        paths.push_back(std::move(*path));
+                        note(record->id, std::move(*path));
                     }
                 }
             }
@@ -1437,7 +1457,7 @@ namespace conjure::editor::support {
                 if (snapshot.has_value()) {
                     for (const auto &id : document_asset_ids(snapshot.value().archive)) {
                         if (reached.contains(id)) {
-                            paths.push_back(context.scene_path().empty() ?
+                            note(id, context.scene_path().empty() ?
                               std::string(context.scene().name()) : context.scene_path());
                             break;
                         }
@@ -1454,12 +1474,13 @@ namespace conjure::editor::support {
           const assets::asset_database &database,
           std::span<const assets::asset_record> records,
           std::span<const assets::asset_id> ids,
-          std::string_view path
+          const std::unordered_set<assets::asset_id> &selected
         ) {
             if (bool_or(invocation.args, "force", false)) {
                 return core::result<void>::success();
             }
-            auto references = missing_asset_references(invocation.context, database, records, ids);
+            std::string path = {};
+            auto references = missing_asset_references(invocation.context, database, records, ids, selected, path);
             if (references.empty()) {
                 return core::result<void>::success();
             }
@@ -1500,111 +1521,227 @@ namespace conjure::editor::support {
             return inverse;
         }
 
+        core::result<command_outcome> delete_folder(
+          editor_context &context,
+          std::string_view reference,
+          const core::error &reason
+        ) {
+            // Not an asset: an empty folder inside the mount may be deleted.
+            CONJURE_TRY_ASSIGN(const std::string path, checked_asset_path(reference));
+            CONJURE_TRY(require_writable(context, path));
+            const core::result<core::vfs::file_stat> stat = context.filesystem().stat(path);
+            if (!stat.has_value() || !stat.value().isDirectory) {
+                return core::error(reason);
+            }
+            const core::result<void> removed = context.filesystem().remove(path);
+            if (!removed.has_value()) {
+                return io_error(std::format("cannot remove '{}': {}", path, removed.get_error().message()));
+            }
+            command_outcome outcome = {};
+            context.note_asset_folders_changed();
+            outcome.label = std::format("Delete folder '{}'", path);
+            outcome.result = core::json::object({{"path", path}, {"folder", true}});
+            outcome.inverse = command_inverse{"asset.create_folder", core::json::object({{"path", path}})};
+            return outcome;
+        }
+
+        void warn_deleted_startup(editor_context &context, std::string_view shownPath) {
+            // Allowed, because the project may be about to get another startup scene, but never silent: the
+            // next start of the project finds no scene to load. The event reaches protocol clients, and the
+            // same words at WARN reach the Console, where someone who deleted the file in the window looks.
+            const std::string message = std::format(
+              "'{}' was the project's startup scene: project.json still names it, so the project starts "
+              "without a scene until project.set_settings names another or the file is restored",
+              shownPath
+            );
+            CONJURE_LOG_WARN(LOG_EDITOR, "{}", message);
+            context.events().emit(
+              editor_event::WARNING,
+              core::json::object({
+                {"code", "STARTUP_SCENE_DELETED"},
+                {"message", message},
+                {"path", shownPath},
+              })
+            );
+        }
+
+        struct delete_target {
+            assets::asset_id id = {};
+            std::string path = {};
+            bool missing = false;
+            bool open = false;
+            bool startup = false;
+            std::vector<assets::sub_asset_entry> children = {};
+        };
+
+        /// <summary>
+        /// Build every inverse before any removal. One history guard checks all destinations together.
+        /// </summary>
+        [[nodiscard]] core::result<command_inverse> deletion_inverse(
+          assets::asset_database &database,
+          std::span<const delete_target> targets,
+          bool group
+        ) {
+            std::vector<command_inverse> restores = {};
+            restores.reserve(targets.size());
+            for (const delete_target &target : targets) {
+                auto restore = target.missing ? missing_inverse(database, target.id, target.path) :
+                  restore_inverse_for(database, target.id, true, target.children);
+                if (!restore.has_value()) {
+                    return core::error(restore.get_error());
+                }
+                restores.push_back(std::move(restore).value());
+            }
+            if (!group) {
+                return std::move(restores.front());
+            }
+            command_inverse inverse = {};
+            inverse.name = "asset.restore";
+            inverse.fileEdit = std::move(restores.front().fileEdit);
+            auto members = core::json::document::array();
+            for (auto &restore : restores) {
+                if (restore.fileEdit) {
+                    inverse.fileEdit->together.push_back(std::move(*restore.fileEdit));
+                }
+                if (restore.args.root().contains("contentBase64")) {
+                    restore.args.set("deferImport", true);
+                }
+                members.push_back(core::json::object({{"cmd", restore.name}, {"args", restore.args}}));
+            }
+            inverse.args = core::json::object({{"path", targets.front().path}, {"deleted", members}});
+            return inverse;
+        }
+
         core::result<command_outcome> asset_delete(command_invocation &invocation) {
             editor_context &context = invocation.context;
             CONJURE_TRY_ASSIGN(assets::asset_database *database, require_database(context));
             if (!invocation.takingBack && invocation.args.contains("previous")) {
                 return invalid_args("only history may supply previous file state");
             }
-            CONJURE_TRY_ASSIGN(const std::string_view reference, require_string(invocation.args, "asset"));
-            const core::result<assets::asset_id> resolved = resolve_asset(*database, reference);
-            if (!resolved.has_value()) {
-                // Not an asset: an empty folder inside the mount may be deleted.
-                CONJURE_TRY_ASSIGN(const std::string path, checked_asset_path(reference));
+            const bool group = invocation.args.contains("assets");
+            std::vector<std::string_view> references = {};
+            if (group) {
+                const auto listed = invocation.args["assets"];
+                if (invocation.args.contains("asset") || invocation.args.contains("previous") ||
+                  !listed.is_array() || listed.size() == 0) {
+                    return invalid_args("provide either one asset or a non-empty assets array");
+                }
+                for (const auto member : listed) {
+                    if (!member.is_string() || member.as_string().empty()) {
+                        return invalid_args("assets must be non-empty asset references");
+                    }
+                    references.push_back(member.as_string());
+                }
+            } else {
+                CONJURE_TRY_ASSIGN(const auto name, require_string(invocation.args, "asset"));
+                references.push_back(name);
+            }
+
+            std::vector<delete_target> targets = {};
+            std::vector<assets::asset_id> ids = {};
+            std::unordered_set<assets::asset_id> selected = {};
+            std::unordered_set<assets::asset_id> missing = {};
+            const std::string startup = startup_scene_asset_path(context);
+            std::vector<assets::asset_id> missingIds = {};
+            bool closeScene = false;
+            for (std::string_view reference : references) {
+                const auto resolved = resolve_asset(*database, reference);
+                if (!resolved.has_value()) {
+                    if (group) {
+                        return core::error(resolved.get_error());
+                    }
+                    return delete_folder(context, reference, resolved.get_error());
+                }
+                const auto id = resolved.value();
+                if (!selected.insert(id).second) {
+                    return invalid_args("each asset may occur only once");
+                }
+                const auto record = database->find(id);
+                if (!record.has_value() || record->is_sub_asset()) {
+                    return invalid_args("only primary assets can be deleted");
+                }
+                const auto path = database->asset_path_of(id).value_or(id.to_string());
                 CONJURE_TRY(require_writable(context, path));
-                const core::result<core::vfs::file_stat> stat = context.filesystem().stat(path);
-                if (!stat.has_value() || !stat.value().isDirectory) {
-                    return core::error(resolved.get_error());
+                const bool open = context.is_open_scene(id);
+                if (open) {
+                    CONJURE_TRY(check_open_scene_delete(invocation, path));
+                    closeScene = true;
                 }
-                const core::result<void> removed = context.filesystem().remove(path);
-                if (!removed.has_value()) {
-                    return io_error(std::format("cannot remove '{}': {}", path, removed.get_error().message()));
+                const bool gone = absent(context.filesystem(), path);
+                if (gone) {
+                    missing.insert(id);
+                    missingIds.push_back(id);
                 }
-                command_outcome outcome = {};
-                context.note_asset_folders_changed();
-                outcome.label = std::format("Delete folder '{}'", path);
-                outcome.result = core::json::object({{"path", path}, {"folder", true}});
-                outcome.inverse = command_inverse{"asset.create_folder", core::json::object({{"path", path}})};
-                return outcome;
+                ids.push_back(id);
+                targets.push_back({id, path, gone, open, context.names_asset(startup, id)});
             }
-            const assets::asset_id id = resolved.value();
-            const std::optional<assets::asset_record> record = database->find(id);
-            if (!record.has_value() || record->is_sub_asset()) {
-                return invalid_args("only primary assets can be deleted");
-            }
-            const std::optional<std::string> assetPath = database->asset_path_of(id);
-            const std::string shownPath = assetPath.value_or(id.to_string());
-            CONJURE_TRY(require_writable(context, shownPath));
-            const bool openScene = context.is_open_scene(id);
-            if (openScene) {
-                CONJURE_TRY(check_open_scene_delete(invocation, shownPath));
-            }
-            const bool startupScene = context.names_asset(startup_scene_asset_path(context), id);
-            // A watcher pass may still be pending. Only NOT_FOUND means there is no source to back up.
-            const bool missing = absent(context.filesystem(), shownPath);
+            // Share the one record snapshot between cancellation and all reference checks.
             const auto records = database->records();
-            std::vector<assets::asset_id> removedIds = {id};
-            std::vector<assets::sub_asset_entry> children = {};
-            for (const assets::asset_record &candidate : records) {
-                if (candidate.parentId == id) {
+            std::unordered_map<assets::asset_id, usize> targetIndex = {};
+            for (usize index = 0; index < targets.size(); ++index) {
+                targetIndex.emplace(targets[index].id, index);
+            }
+            std::vector<assets::asset_id> removedIds = ids;
+            for (const auto &candidate : records) {
+                const auto parent = targetIndex.find(candidate.parentId);
+                if (parent != targetIndex.end()) {
+                    targets[parent->second].children.push_back({candidate.subPath, candidate.id});
                     removedIds.push_back(candidate.id);
-                    children.push_back({candidate.subPath, candidate.id});
+                    if (missing.contains(candidate.parentId)) {
+                        missingIds.push_back(candidate.id);
+                    }
                 }
             }
-            if (missing && !invocation.args.contains("previous")) {
-                CONJURE_TRY(check_missing_references(invocation, *database, records, removedIds, shownPath));
+            if (!missing.empty() && !invocation.args.contains("previous")) {
+                CONJURE_TRY(check_missing_references(
+                  invocation, *database, records, missingIds, selected
+                ));
             }
-            // A replay already owns the backup. A batch still needs its own for rollback on failure.
             command_inverse restore = {};
-            if (!invocation.takingBack || context.dispatcher().in_batch() || openScene) {
-                if (missing) {
-                    CONJURE_TRY_ASSIGN(restore, missing_inverse(*database, id, shownPath));
-                } else {
-                    CONJURE_TRY_ASSIGN(restore, restore_inverse_for(*database, id, true, children));
-                }
+            if (!invocation.takingBack || context.dispatcher().in_batch() || closeScene) {
+                CONJURE_TRY_ASSIGN(restore, deletion_inverse(*database, targets, group));
             }
-            // The delete comes before the close: removing a file can fail (a locked or read-only file, a denied
-            // access), and a scene closed for a delete that then failed would have lost its unsaved changes and
-            // its history for nothing (D4).
-            CONJURE_TRY(remove_asset(invocation, *database, id));
-            // A load of a removed blob that nothing waits for (an abandoned prefab command's) is given up: its job
-            // would otherwise log an ERROR for an asset the user deleted on purpose (code sweep FT10). A load a
-            // handle still waits for goes on and fails, as its holder must learn.
+            if (group) {
+                const auto deleted = database->delete_assets(ids);
+                if (!deleted.has_value()) {
+                    return wrap(deleted.get_error());
+                }
+            } else {
+                CONJURE_TRY(remove_asset(invocation, *database, ids.front()));
+            }
             if (context.assets() != nullptr) {
-                for (const assets::asset_id &removed : removedIds) {
+                for (const auto &removed : removedIds) {
                     context.assets()->cancel_load(removed);
                 }
             }
-            if (openScene) {
+            // A refused file removal must never cost an open scene its unsaved changes (D4).
+            if (closeScene) {
                 CONJURE_TRY(close_deleted_scene(invocation, restore));
             }
-            if (startupScene) {
-                // Allowed, because the project may be about to get another startup scene, but never silent: the
-                // next start of the project finds no scene to load. The event reaches protocol clients, and the
-                // same words at WARN reach the Console, where someone who deleted the file in the window looks.
-                const std::string message = std::format(
-                  "'{}' was the project's startup scene: project.json still names it, so the project starts "
-                  "without a scene until project.set_settings names another or the file is restored",
-                  shownPath
-                );
-                CONJURE_LOG_WARN(LOG_EDITOR, "{}", message);
-                context.events().emit(
-                  editor_event::WARNING,
-                  core::json::object({
-                    {"code", "STARTUP_SCENE_DELETED"},
-                    {"message", message},
-                    {"path", shownPath},
-                  })
-                );
-            }
             command_outcome outcome = {};
-            outcome.label = std::format("Delete '{}'", shownPath);
-            outcome.result = core::json::object({
-              {"uuid", id.to_string()},
-              {"path", assetPath.value_or("")},
-              {"closedScene", openScene},
-              {"startupScene", startupScene},
-            });
+            auto results = core::json::document::array();
+            for (const auto &target : targets) {
+                if (target.startup) {
+                    warn_deleted_startup(context, target.path);
+                }
+                auto result = core::json::object({
+                  {"uuid", target.id.to_string()},
+                  {"path", target.path},
+                  {"closedScene", target.open},
+                  {"startupScene", target.startup},
+                });
+                if (group) {
+                    results.push_back(result);
+                } else {
+                    outcome.result = std::move(result);
+                }
+            }
+            if (group) {
+                outcome.label = std::format("Delete {} assets", targets.size());
+                outcome.result = core::json::object({{"assets", results}, {"count", targets.size()}});
+            } else {
+                outcome.label = std::format("Delete '{}'", targets.front().path);
+            }
             if (restore.name.empty()) {
                 outcome.skipRecording = true;
             } else {
@@ -1950,6 +2087,10 @@ namespace conjure::editor::support {
                 };
                 return outcome;
             }
+            const bool deferImport = bool_or(invocation.args, "deferImport", false);
+            if (deferImport && (!invocation.takingBack || !context.dispatcher().in_batch())) {
+                return invalid_args("only a history batch may defer import");
+            }
             // Both payloads are decoded before anything is written, so a malformed .meta changes no file.
             std::optional<std::vector<std::byte>> meta = std::nullopt;
             if (invocation.args.contains("metaBase64")) {
@@ -1994,6 +2135,25 @@ namespace conjure::editor::support {
                     return refused_meta(database->vfs(), filePath, metaWritten.get_error(), backup.content);
                 }
             }
+            if (deferImport) {
+                // F090. Restore every selected file before cooking any of them. If a cook fails,
+                // the files remain available even when the history step has to be dropped.
+                const auto added = database->add_file(assetPath);
+                if (!added.has_value()) {
+                    const auto rolledBack = put_back_source(database->vfs(), backup);
+                    if (!rolledBack.has_value()) {
+                        return io_error(std::format(
+                          "cannot undo registration of '{}': {}", assetPath, rolledBack.get_error().message()
+                        ));
+                    }
+                    return wrap(added.get_error());
+                }
+                command_outcome staged = {};
+                staged.result = core::json::object({{"uuid", added.value().to_string()}, {"path", assetPath}});
+                staged.inverse = removal_of(backup, added.value());
+                guard_file(staged, added.value(), assetPath, stamp(content), backup);
+                return staged;
+            }
             const core::result<assets::asset_id> imported = register_and_import(context, *database, assetPath);
             if (!imported.has_value()) {
                 return failed_restore(context, *database, backup, imported.get_error());
@@ -2022,7 +2182,75 @@ namespace conjure::editor::support {
             return outcome;
         }
 
+        /// <summary>
+        /// The shared guard checked every destination before dispatch. Run the restores as an atomic batch
+        /// so a later refusal rolls earlier members back. Keep the backups for retry on an unchanged failure.
+        /// </summary>
+        [[nodiscard]] core::result<command_outcome> restore_deleted(command_invocation &invocation) {
+            const auto members = invocation.args["deleted"];
+            if (!invocation.takingBack || !members.is_array() || members.size() == 0) {
+                return invalid_args("only history can restore a deleted group");
+            }
+            for (const auto member : members) {
+                const auto args = member["args"];
+                if (member["cmd"].as_string() != "asset.restore" || !args["path"].is_string() ||
+                  args.contains("deleted") || (!args.contains("missingBase64") && !args.contains("contentBase64"))) {
+                    return invalid_args("expected a deleted asset");
+                }
+            }
+            auto &context = invocation.context;
+            CONJURE_TRY_ASSIGN(auto *database, require_database(context));
+            const auto restored = context.dispatcher().run_batch(
+              members,
+              "Restore deleted assets",
+              true,
+              invocation.clientId,
+              invocation.errorDetails
+            );
+            if (!restored.has_value()) {
+                bool unchanged = true;
+                for (const auto member : members) {
+                    const auto path = member["args"]["path"].as_string();
+                    if (database->find_by_path(path).has_value() || !absent(context.filesystem(), path) ||
+                      !absent(context.filesystem(), assets::meta_path_of(path))) {
+                        unchanged = false;
+                        break;
+                    }
+                }
+                invocation.errorDetails.set("unchanged", unchanged);
+                return core::error(restored.get_error());
+            }
+            std::optional<core::error> firstFailure = {};
+            for (const auto member : members) {
+                const auto args = member["args"];
+                if (args.contains("missingBase64")) {
+                    continue;
+                }
+                const std::string path(args["path"].as_string());
+                const auto cooked = register_and_import(context, *database, path);
+                if (cooked.has_value()) {
+                    context.events().emit(
+                      editor_event::ASSET_IMPORTED,
+                      core::json::object({{"uuid", cooked.value().to_string()}, {"path", path}})
+                    );
+                } else if (!firstFailure.has_value()) {
+                    firstFailure = cooked.get_error();
+                }
+            }
+            if (firstFailure.has_value()) {
+                return core::error(*firstFailure);
+            }
+            command_outcome outcome = {};
+            outcome.label = "Restore deleted assets";
+            outcome.result = core::json::object({{"count", members.size()}});
+            outcome.skipRecording = true;
+            return outcome;
+        }
+
         core::result<command_outcome> asset_restore(command_invocation &invocation) {
+            if (invocation.args.contains("deleted")) {
+                return restore_deleted(invocation);
+            }
             // Metadata preflight and failed atomic writes leave the file intact. After a write, only
             // rollback can confirm the previous settings. Full content restores have a different contract.
             bool unchanged = invocation.args.contains("metaBase64") && !invocation.args.contains("contentBase64");
@@ -2062,18 +2290,25 @@ namespace conjure::editor::support {
         if (edit->kept) {
             return false;
         }
+        const asset_edit *conflict = edit.get();
         if (matches_edit(context, *edit, undo, independent)) {
-            return true;
+            const auto found = std::ranges::find_if(edit->together, [&](const asset_edit &member) {
+                return !matches_edit(context, member, undo, independent);
+            });
+            if (found == edit->together.end()) {
+                return true;
+            }
+            conflict = &*found;
         }
         edit->kept = true;
         const auto *database = context.asset_database();
-        const auto current = database != nullptr ? database->asset_path_of(edit->id) : std::nullopt;
+        const auto current = database != nullptr ? database->asset_path_of(conflict->id) : std::nullopt;
         CONJURE_LOG_WARN(
           LOG_EDITOR,
           "{} left '{}' alone. The file from '{}' moved, changed or could not be verified.",
           undo ? "Undo" : "Redo",
-          current.value_or(edit->path),
-          edit->path
+          current.value_or(conflict->path),
+          conflict->path
         );
         return false;
     }
@@ -2145,6 +2380,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "asset.delete",
+            "Pass one asset, or a non-empty assets array of distinct primary assets for a single atomic delete. "
             "For a missing source, removes its record and remaining .meta. If scenes or prefabs reference it, "
             "requires force and reports missingSource, path, count and up to 20 paths in references on refusal. "
             "Deletes an asset (source, .meta and cooked blobs) or an empty folder; undo restores it with the same "
@@ -2154,9 +2390,9 @@ namespace conjure::editor::support {
             "{code: \"STARTUP_SCENE_DELETED\"}. previous is what an import's undo passes: the .meta (metaBase64) and "
             "the record (registered) that were there before the file came, which are left as they were.",
             R"({"type":"object","properties":{"asset":{"type":"string"},"closeOpenScene":{"type":"boolean"},)"
-            R"("force":{"type":"boolean"},)"
+            R"("assets":{"type":"array","items":{"type":"string"}},"force":{"type":"boolean"},)"
             R"("previous":{"type":"object","properties":{"metaBase64":{"type":"string"},)"
-            R"("registered":{"type":"boolean"}}}},"required":["asset"]})",
+            R"("registered":{"type":"boolean"}}}}})",
             ANY_OBJECT_SCHEMA.data(),
             command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::ON_DISK,
             &asset_delete
@@ -2216,7 +2452,8 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "asset.restore",
-            "History alone may restore a missing record via missingUuid and missingBase64. Other requests "
+            "History alone may restore a deleted group via deleted or a missing record via missingUuid and "
+            "missingBase64. Other requests "
             "require contentBase64 or metaBase64 or both. Metadata alone restores only the .meta of a registered "
             "asset with the same uuid. It keeps current sub-asset ids and restores old paths only if their ids "
             "are unused in this .meta. It overwrites external changes to the importer and settings and imports "
@@ -2227,6 +2464,7 @@ namespace conjure::editor::support {
             "a new asset. Refreshes it and changed sub-assets, retrying failed loads. "
             "Restoring a different importer can change the slot's type.",
             R"({"type":"object","properties":{"path":{"type":"string"},"contentBase64":{"type":"string"},)"
+            R"("deleted":{"type":"array","items":{"type":"object"}},"deferImport":{"type":"boolean"},)"
             R"("missingBase64":{"type":"string"},"missingUuid":{"type":"string"},)"
             R"("metaBase64":{"type":"string"}},"required":["path"]})",
             R"({"type":"object","properties":{"uuid":{"type":"string"},"path":{"type":"string"},)"
