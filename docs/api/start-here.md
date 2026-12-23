@@ -44,7 +44,7 @@ You will make a project, give its first scene a camera and a picture, move the c
 and save it. Have one picture file of your own ready: a PNG, JPEG, TGA, BMP or JPEG XL image.
 
 > [!TIP]
-> The editor has no file browser. Wherever it asks for a file or a folder, type or paste its full path. A path that
+> Wherever the editor asks for a file or a folder, press **...** to pick it, or type its full path. A path that
 > your file manager copied with quotes around it works too.
 
 ### Start the editor

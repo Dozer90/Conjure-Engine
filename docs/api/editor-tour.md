@@ -248,21 +248,26 @@ panel, the mouse pointer is the editor's again.
 <!-- screenshot: editor-tour/assets: the Assets panel with scenes/feature typed in Filter and the assets://scenes/feature_test.scene.json row selected; feature_test sample project open, editing; Midnight theme, 100 % scale -->
 ![The Assets panel filtered to scenes/feature, with the scene file's row selected](images/editor-tour/assets.jxl)
 
-The **Assets** panel lists your project's assets in a table with three columns: **Path**, **Type** and **Status**.
-Each path starts with `assets://`, which stands for your project's `assets` folder: `assets://scenes/main.scene.json`
-is the file `assets/scenes/main.scene.json`. Hover over a row to see the asset's UUID. Conjure's own content, such as
-the engine font, is not listed: you name it by its `engine://` path ([Fonts](fonts.md#the-engine-font)). To resize
-**Type** or **Status**, drag the line just before its name; **Path** takes the rest of the width.
+The **Assets** panel shows your project's `assets` folder. The tree on the left has all its folders, and the table
+beside it shows what the open folder holds: its folders first, then its files, each with its **Type** and **Status**.
+Hover over a file to see its whole path and its UUID. A path starts with `assets://`, which stands for the `assets`
+folder: `assets://scenes/main.scene.json` is the file `assets/scenes/main.scene.json`. Conjure's own content, such as
+the engine font, is not listed: you name it by its `engine://` path ([Fonts](fonts.md#the-engine-font)).
 
-- **Filter** narrows the table to the paths that contain what you type. Letter case does not matter, for accented
-  letters too: `écran` finds `Écran.png`. The accent itself does: `ecran` does not find it.
-- The wide field beside it takes a file to import, as a full path or one relative to `assets://`. Type it, or press
-  **...** at its end to choose the file in your system's file dialog. Choosing a file only fills the field: press
-  **Import** to copy it into the project, or Enter while you are typing in the field.
-- Double-click a row, or press Enter on it, to open it. A scene opens in place of the current one, and a prefab is
+- Click a folder in the tree to open it, or double-click one in the table. A filled folder icon means that there is an
+  asset in the folder or below it, an outlined one that there is none.
+- **Filter** searches the open folder and everything below it for what you type. Letter case does not matter, for
+  accented letters too: `écran` finds `Écran.png`. The accent itself does: `ecran` does not find it.
+- The wide field beside it takes a file to import. Type its path, or press **...** at its end to choose the file in your
+  system's file dialog. Choosing a file only fills the field: press **Import** to copy it into the open folder, or Enter
+  while you are typing in the field.
+- Double-click a file, or press Enter on it, to open it. A scene opens in place of the current one, and a prefab is
   added to the scene.
+- To give the tree more room, drag the line between it and the table; a double click on that line gives the tree its
+  width back. To resize **Type** or **Status**, drag the line just before its name. In a narrow panel the tree is
+  hidden.
 
-Right-click a row for its menu:
+Right-click a file for its menu:
 
 | Item | What it does |
 |---|---|
@@ -279,8 +284,52 @@ open scene while the game plays.
 <!-- screenshot: editor-tour/assets-menu: the Assets panel's row menu open over a prefab row, pointer on Instantiate; feature_test sample project with scenes/feature_test.scene.json open, editing; Midnight theme, 100 % scale -->
 ![The Assets panel's row menu open over a prefab, with Instantiate highlighted](images/editor-tour/assets-menu.jxl)
 
-The table is flat: it has no folder tree and no thumbnails, and you cannot drag an asset out of it. To make folders,
-materials and scripts, use the **Assets** menu ([The menus](#the-menus)).
+The panel has no thumbnails, and you cannot drag an asset out of it. To make folders, materials and scripts, use the
+**Assets** menu ([The menus](#the-menus)). New folders and materials start in the open folder.
+
+#### Dropping files into the project
+
+Drag files or whole folders from your file manager onto the Assets panel to copy them into the open folder. A folder
+brings its subfolders, the empty ones too.
+
+- **Many files at once.** The editor asks first when you drop more than 200 files or 100 MiB. While it copies and
+  imports them, a dialog counts them, and **Cancel** takes everything back.
+- **One undo.** **Undo** takes back the whole drop. After a drop of more than about 48 MiB there is no **Redo**: drop
+  the files again.
+- **What stays behind.** A file whose name is taken is left out; nothing is ever overwritten. Links to folders and names
+  with a `#` are left out too. The Console says so; of several taken names it gives the first and how many there were.
+  In a folder you drop, everything whose name starts with a dot, `Thumbs.db`, `desktop.ini` and `.meta` files are
+  skipped without a word.
+- **Files Conjure cannot import** come along in a folder or among several files, because a model may need them. A single
+  one is refused.
+
+#### Moving files outside the editor
+
+Beside every asset lies a file with the same name and `.meta` at the end. It holds the asset's UUID, by which your
+scenes find it. When you move or rename an asset in your file manager, or with a tool such as git, take its `.meta`
+along. The editor follows within a moment, or at its next start, and your scenes keep the asset.
+
+- **A copy made with its `.meta`** is not a second asset. Conjure leaves it out, and the Console says which file it
+  uses. To make the copy an asset of its own, delete the copy's `.meta`.
+- **When the original goes,** its copy becomes the asset. So copying first and deleting later is a move as well.
+- **Some of this waits for the next start.** If the copy was already there when you started the editor, or if you delete
+  the original in the editor, start the editor again to make the copy the asset.
+- **Switching to another git branch and back** keeps your scenes on the right files. An asset that returns to its old
+  place takes over again from a copy that stood in for it, and a warning names both files.
+- **A file you delete outside the editor** stays in the list with the status **Missing source**, also after a restart.
+  If the file comes back, so does the asset. **Delete** does not work on such a row yet.
+
+In four cases Conjure cannot tell the original from a copy, and may use the wrong one:
+
+- The asset comes back to another folder than the one it left.
+- The asset was already gone when you started the editor, and the copy was new then. That looks just like a move.
+- You put an old version of an asset back at its old place while a copy is in use. The old version becomes the asset
+  again. Only a copy that you went on changing after a later start of the editor keeps its place, from the start after
+  that.
+- You renamed the folder above both while the editor was closed. The file with the shorter path becomes the asset.
+
+Look in the Console: it names the file that was left out and the one your project uses. To keep the other one, close the
+editor, move the file you don't want out of the project together with its `.meta`, and start the editor again.
 
 ### Console
 
@@ -293,7 +342,8 @@ level or the category to resize that column; the message takes the rest.
 
 - The level dropdown on the left lists the lines at that level and above: **All levels**, **Debug**, **Info** (the
   starting choice), **Warning**, **Error** or **Fatal**.
-- **Filter by category** shows only the lines of one category. Type its whole name, such as `scripting`.
+- **Filter by category** shows only the lines whose category contains what you type, in any letter case: `script` finds
+  `scripting`.
 - **Auto-scroll** keeps the list at its newest line while you are at the bottom.
 - **Clear** empties the console. The count at the right says how many entries it holds.
 
@@ -613,14 +663,15 @@ For example, a pin on an entity destroyed during play is skipped. Pins are clear
 ![The Help menu](images/editor-tour/menu-help.jxl)
 
 An item that cannot be used right now is greyed. A menu whose items are all greyed has a greyed title. Items whose
-names end in "..." open a dialog first. The dialogs from these menus that need a file or folder take a typed or pasted
-path, and check it before anything happens.
+names end in "..." open a dialog first. The dialogs from these menus that need a file or folder check the path before
+anything happens.
 
-Some path fields have a **...** button at their end: the folder fields of the start screen, the import field of the
-[Assets](#assets) panel, the Export dialog's **Output directory**, and the **Import** and **Export** rows of the
-**Themes** panel. It opens your system's file or folder dialog, and the path you choose fills the field. Nothing else
-happens until you press the button that goes with the field. In the start screen's fields and the Assets import field,
-Enter does the same while you are typing in the field. You can still type the path instead.
+Some path fields have a **...** button at their end: the folder fields of the start screen, of **New project...** and of
+**Open project...**, the file field of **Assets > Import...**, the import field of the [Assets](#assets) panel, the
+Export dialog's **Output directory**, and the **Import** and **Export** rows of the **Themes** panel. It opens your
+system's file or folder dialog, and the path you choose fills the field. Nothing else happens until you press the button
+that goes with the field. Enter does the same while you are typing in the field, except in the Export dialog and the
+Themes panel. You can still type the path instead.
 
 > [!NOTE]
 > While the system's dialog is open, the editor stands still until you close it: a game in Play mode does not move, and
@@ -633,7 +684,7 @@ Enter does the same while you are typing in the field. You can still type the pa
 |---|---|
 | **File** | **New project...**, **Open project...**, **Recent projects**; **New scene**, **Open scene...**, **Save scene** (Ctrl+S), **Save scene as...**, **Save project** (writes `project.json`); **Export...**; **Quit** |
 | **Edit** | **Undo** (Ctrl+Z), **Redo** (Ctrl+Y); **Create entity**, **Delete selection** (Del); **Preferences** with **Themes...** and **Code ligatures** (see [Make it yours](make-it-yours.md)) |
-| **Assets** | **Import...** (a file and the folder to copy it into), **New folder...**, **New material...**; **New script...** and **Compile scripts** (see [Your first C# script](first-csharp-script.md)) |
+| **Assets** | **Import...** (a file and the folder to copy it into; with **Into** empty, the folder open in the Assets panel), **New folder...**, **New material...**; **New script...** and **Compile scripts** (see [Your first C# script](first-csharp-script.md)) |
 | **Entity** | **Create empty** (a root entity), **Create child** (under the selected entity), **Duplicate**, **Delete** (Del); **Attach script...** and **Create prefab...** for the selected entity; **Focus** |
 | **Play** | **Play** (F5), **Pause**, **Resume**, **Step**, **Stop** (Shift+F5) |
 | **Window** | every panel, with a check mark beside the open ones: click one to open or close it; then **Reset layout** |

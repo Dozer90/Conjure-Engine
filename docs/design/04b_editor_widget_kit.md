@@ -1001,7 +1001,8 @@ All containers are RAII scope objects and cannot be copied.
 | `property_grid`, `property_section`, `property_row` | section header 28: chevron, icon, title, then a trailing pin, checkbox or mono tag; the header's pin shows only while pins can exist (`property_grid_props::pinColumn`, play; since 2026-12-09 it reserves no row slot). Body padding 8 10 10, row gap 5. Row slots `[status 11][label 78][values...]`, gap 6, since 2026-12-09 (`property_row_slots {status, label, values}`; they were `[change 6][label 78][values...][pin 20]`): the status column shows the row's pin while anything in it is pinned, else its play change dot, so a label starts at the same x on every row; a pinnable row is pinned by an Alt + left click, which its values never see, and its label then takes `persist`. `row_marks {changedByPlay, persisted, pinnable, pinned}` replaces `property_field_hooks`; `note()` adds an inline `CAPTION` note. As built, `property_row_props` holds `label`, `hint` (the row's tooltip), `marks`, `pinLabel`, `changeLabel`, `lines`, `readOnly`, `mixed` and `wrapLabel`: a label its slot would cut wraps between words onto lines of its own, the row as tall as its lines need (3.16.12, Project settings). Since 2026-12-22 (#327) each open section of a resizable grid has its own label width, kept by `property_section_props::widthKey`, and its own `line2` divider (3.16.12) |
 | `tree_view` | `ImGuiListClipper`, 22 px rows, indent 6 + 16 per depth, chevron, type icon, name, trailing badge, count or dot (since 2026-12-09 a pin and a dot in marker columns of their own, `tree_row::pinned` and `tree_row::markers`, placed at `tree_row_parts::pin` and `dot`); selected row `accentSoft` with radius 4; drag and drop with an insert line; inline rename |
 | `list_view` | log rows (time, level, category, message columns) and history rows. Since 2026-12-22 (#327) a `LOG` list with `list_view_props::resizable` drags its time, level and category columns, one unbroken 1 px `line2` line down each gap (3.16.12) |
-| `table_view` | column template such as `150 170 1fr 150 26` with gap 10; header 24 in `faint`; rows 30; `line` rules; ImGui's resize and sort kept under kit header cells (as built the kit resizes and sorts, 3.16.12). Since 2026-12-22 (#327) a resizable column shows one unbroken 1 px `line2` line from the header's top through every row, and one after the `1fr` column is dragged by its leading edge |
+| `split_view` | since 2026-12-23 (code sweep F531): two panes and the divider between them. A drag resizes the first pane, a double click gives it its width back, and the width is kept per user; when both do not fit, the first gives way, down to nothing. The Assets panel's tree and table |
+| `table_view` | column template such as `150 170 1fr 150 26` with gap 10; header 24 in `faint`; rows 30; `line` rules; ImGui's resize and sort kept under kit header cells (as built the kit resizes and sorts, 3.16.12). Since 2026-12-22 (#327) a resizable column shows one unbroken 1 px `line2` line from the header's top through every row, and one after the `1fr` column is dragged by its leading edge. Since 2026-12-23 (code sweep F531) `table_row::icon_text` puts an icon before a cell's text, and `table_view_props::toTop` scrolls the list to its top |
 | `grid_view` | 72 px thumbnails with 76 px captions |
 | `status_strip` | 24 px; segments measured in the same frame; gap 16; no separators; gradient fill |
 | `overlay_card`, `banner` | overlay card: corner-anchored, `overlay` fill, radius 5 or 6. Banner: prefab tone (`prefabSoft`, `prefabLine`) or play tone (`playSoft`, `playText`) |
@@ -1066,7 +1067,8 @@ All containers are RAII scope objects and cannot be copied.
   (Snap; `snap.grid` stays for the gallery), and house icons in the same style: `view.2d`, `view.orthographic`,
   `view.shading`, `view.shading.occlusion` (Shaded while Ambient occlusion is on), `view.grid`, `view.bounds`,
   `view.physics`, `view.gizmos`, `view.info` and `view.focus` (the Scene view's options strip) and `action.more` (the
-  inspector's settings button).
+  inspector's settings button). Since 2026-12-23 (code sweep F531) `asset.folder`, `asset.folder.empty` (outlined: no
+  asset in it or below it) and `asset.file` serve the Assets panel.
 - **Rendering:** each icon is flattened once per (icon, pixel size) at 0.25 px tolerance and cached; the cache is
   dropped when the atlas or the scale changes. A draw copies the cached mesh with an offset and the token colour.
 - **Fills (since 2026-12-09):** `fill-rule`, `nonzero` or `evenodd`, on any element, inherited as SVG inherits it. A
@@ -2222,8 +2224,9 @@ date below, and since then the approved editor, not the mockup, is the reference
     "Clear all" could read as clearing values); the last stop's skipped pins are a table (Entity, Value, Reason), a
     cut message whole in a tooltip (`table_row::hint`);
   - the console's level dropdown names the least level shown ("All levels", Debug, Info, Warning, Error, Fatal); its
-    category filter matches exactly, applied as it is typed; the entry count ends the strip; every matching line
-    the ring holds is listed (the stock panel's newest 5000), read by number (`console_buffer::match`, `read_one`);
+    category filter finds a part of the name in any letter case, applied as it is typed (since 2026-12-23, code sweep
+    F531; `console.read` still matches a whole name); the entry count ends the strip; every matching line the ring holds
+    is listed (the stock panel's newest 5000), read by number (`console_buffer::match`, `read_one`);
   - a tree's drop marker takes the ink of the row it lies over: `ACCENT_TEXT` on a selected row's fill (High contrast's
     accent is its `accentSoft`), `DROP_LINE` (accent, lifted to 3:1 on a row's other fills) elsewhere, half in each;
   - one dim rule: a dimmed row's name and every paint of its icon take `DIMMED_TEXT` (faint stepped away from text to

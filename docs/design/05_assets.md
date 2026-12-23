@@ -171,7 +171,9 @@ Indexes: `uuid -> record`, `"mount://path#sub" -> uuid`, forward and reverse dep
 CSR arrays (`mFirstEdge`/`mEdgeCount` per record, rebuilt after each import batch), and
 `side file path -> owners`. One `std::shared_mutex`: lookups anywhere, mutations main thread only.
 A snapshot is persisted to `.conjure/cache/db.bin` (records, string table, edges, versioned header)
-so start-up does not hash every source; it is purely a cache, rebuilt if missing or stale.
+so start-up does not hash every source; it is purely a cache, rebuilt if missing or stale. Since 2026-12-23 (format
+version 2; version 1 is still read) it also keeps the records of copies that were left out, and which paths lost their
+uuid to a copy (3.7).
 
 ### 2.8 Cooked blob (`cooked_blob.h`)
 
@@ -442,7 +444,7 @@ asset_database::scan()                                                      [mai
     start from the records in memory (open() loaded them from db.bin)
     for each mount, walk in claim order (below); every regular non-.meta file not at or below the cache root:
         meta = read or create <file>.meta (new uuid, importer by extension; NO_IMPORTER keeps a uuid)
-        a uuid two metas name -> its owner keeps it (claim order below); a repeated primary uuid makes the
+        a uuid two metas name -> its owner keeps it (below and 3.7); a repeated primary uuid makes the
             other source DUPLICATE_UUID; a taken sub-asset uuid gets no record for the other source
         if (size, mtime) unchanged vs snapshot: keep hashes; else hash source + side files on a job
     stale = blob header missing, or any of sourceHash/settingsHash/importerVersion/typeVersion/
@@ -476,11 +478,11 @@ there (also at a new path, moved with its meta) and its meta still lists the uui
 source does not produce now (a scan does not ask it); and only then the first source in claim order (a fresh clone, a
 lost snapshot, or two sources of one import): read-only mounts, then the mount mounted first, then the shorter path,
 then the path that sorts first. A copy nearly always has the longer name (`robot - Copy.ta`, `robot (1).ta`), so the
-original keeps its uuids also where no snapshot exists. A repeated primary uuid follows the same claim order. A meta
-whose top uuid was edited by hand gives nothing away: the uuid in memory is kept. A meta that is there but cannot be
-read (the markers of a merge conflict) claims nothing itself, but no asset with another top uuid takes a sub-asset uuid
-it has a record for, at a scan or an import; a copy whose meta repeats its top uuid does take that uuid, and those
-sub-asset uuids with it, until the meta can be read again, and a uuid it keeps for a dropped sub-asset is not protected.
+original keeps its uuids also where no snapshot exists. A repeated primary uuid stays with the asset that had it, and
+follows this claim order only after that (3.7). A meta whose top uuid was edited by hand gives nothing away: the uuid in
+memory is kept. A meta that is there but cannot be read (the markers of a merge conflict) claims nothing itself, but no
+asset with another top uuid takes a sub-asset uuid it has a record for, at a scan or an import; and a copy whose meta
+repeats its top uuid is left out as `DUPLICATE_UUID` (3.7). A uuid it keeps for a dropped sub-asset is not protected.
 The record of a sub-asset whose source is missing counts for nobody, and the source that produces it takes the record
 over (a restored `.meta`). The same entry twice in one meta (one sub path, one uuid: a merge that kept both sides)
 counts once. The other source keeps its primary record but gets no record under the uuid, at scan and at `add_file()`
@@ -513,6 +515,21 @@ asset types changed (a fingerprint of both registries is kept with each full che
 it touched, and an import also the ids of its outputs, so an edit costs the same in a project of any size. Damage to the
 cached file of an asset an edit did not touch is found by the next scan or by the load that needs the file.
 
+Amended 2026-12-23 (A9-6, #83). A damaged cached file is imported again. `read_header()` also compares the file's size
+with the size its header gives, so a file that was cut short is stale at the next scan. Damage inside a file of the
+right size is found by a full read: a load, which fails with `CACHE_CORRUPT`, or a cook. Hot reload then imports the
+source once and asks the load again; until the slot has loaded or its source changes, it does not import for it a second
+time. A cook reads the cached files of its members when the closure is complete, imports the source of each that is
+missing or damaged, once, with a WARN, and builds the closure again. Without hot reload (a headless run) the next cook
+repairs it.
+
+Also amended 2026-12-23 (#83). The size and write time in a record are those the source had when its hash was taken, and
+an import takes them before it reads the bytes. A source without a `.meta` that has a name which is not portable in its
+path gets none: `scan()` warns and says what to rename, and `add_file()` answers `INVALID_ARGUMENT`. A sub-asset of a
+source that a scan marks for an import gets a record without a type when it has neither a record nor a cached file, so
+an export that names only the sub-asset still reaches its source. A marked source whose importer is not registered holds
+no snapshot back.
+
 ### 3.7 Hot reload
 
 ```
@@ -526,7 +543,8 @@ hot_reload_controller::update()                                             [mai
     classify: .meta MODIFIED -> re-read, settings/importer change marks the owner dirty;
               source MODIFIED -> dirty; side file MODIFIED -> dirty every owner;
               ADDED -> database.add_file(); REMOVED -> MISSING_SOURCE (loaded payload stays loaded)
-    dirty += slots currently FAILED(CACHE_MISS)
+              (REMOVED first, ADDED last; a source as it was imported is skipped)
+    dirty += slots currently FAILED(CACHE_MISS), once FAILED(CACHE_CORRUPT)
     database.import(dirty)                      // synchronous, small set
     changed = produced blobs whose payloadHash or type differs from before (+ newly produced)
     changed += FAILED(CACHE_MISS) slots whose record is OK now
@@ -555,6 +573,45 @@ the last release writes it once, when an edit asked. Holds nest; a write that fa
 error. `save_snapshot()` always writes. A process that dies with a hold open has a snapshot one frame older, which the
 next start's scan reconciles. For a changed `.meta` the controller asks `is_stale(id)` of its owner instead of searching
 the stale list.
+
+Amended 2026-12-23 (code sweep F299, #83): assets that are moved, copied or brought back outside the editor. The `.meta`
+is the identity, so a file whose meta carries the uuid of an asset is either that asset, moved, or a copy of it.
+
+- **A move.** `add_file()` of a file whose uuid belongs to an asset whose own source is gone re-points the record and
+  its sub-assets to the new path. Uuid, cached files, payload and dependencies stay, and nothing is imported while bytes
+  and settings are the same. A source whose side files moved too, whose last import had failed, or that lost a sub-asset
+  uuid meanwhile, is imported once, and sub-assets the records know and the moved meta lacks are written into it. A
+  read-only mount on either side makes the file a copy.
+- **A copy.** While the asset's source is at its path and its meta declares the uuid, or is there and cannot be read,
+  the other file is `DUPLICATE_UUID`, at a scan too and whichever name is asked first. The refusal names the file that
+  has the uuid and says what to do (a scan's WARN names the file only). Without a record of the asset (a fresh clone)
+  the claim order of 3.6 decides.
+- **The order within an update.** Removed sources come first, so a rename is recognised whichever name is reported
+  first; added sources come last, those at a path with a record before the others. Of several files with one uuid, the
+  one whose path differs from the asset's in the fewest names is asked first, then one with the record's size and write
+  time, then the claim order.
+- **A copy that `add_file()` refused** is asked again one watcher pass after a file was removed
+  (`file_watcher::pass_count()`), and becomes the asset when the original is gone. One that a scan left out waits for
+  the next scan. It waits while the asset's `.meta` is still at its path, and while the uuid has no record: then the
+  editor deleted the asset, and an undo needs the uuid free, so the copy is taken up at the next start.
+- **An asset that returns** to its path takes its uuid back from the copy, with a WARN that names both, and is imported
+  once. The database remembers up to 8 such paths per asset and saves them in `db.bin`, so this holds over a restart.
+  The memory ends when the asset is back, when the editor moves it, when a scan finds no record of the uuid, and when a
+  later scan finds other content in the copy with the asset still away: people work on the copy then.
+- **A scan** asks a copy it left out before after a file it did not know, so an old backup does not become the asset
+  when the original was moved. When a path's meta names a new uuid and another file, not a known copy, declares the old
+  one, the asset has moved and the file at the old path is a new asset.
+- **Limits.** An asset that comes back to another path is the one left out. So is one that was away at a start where the
+  copy was new to the scan. An old version put back at the old path becomes the asset again until the memory has ended.
+  And a parent folder renamed while the editor is closed goes by the claim order.
+
+Also amended 2026-12-23 (#83). An added or changed source is skipped when no import is owed and the file has the
+record's size and write time, since every file the editor wrote and imported itself is reported a moment later. The
+sources that read it as a side file are still told, and a side file that changed or went imports its owners also when it
+has a record of its own. The watcher takes its first look before the start-up scan (code sweep F314), so a file saved
+while the engine starts is imported; the metas that the scan and the import wrote ask for nothing. A load that was in
+flight when its source came back, or whose asset changed during the load, is retried once when it fails.
+`hold_cycle_check()` lets a renamed folder cost one check for dependency cycles, not one per file.
 
 The stat pass is scheduled at `LOW` priority because it stats every file under the roots, which can take long. A
 thread outside the job pool never runs a `LOW` job it does not wait for, so a main-thread wait (a frame's stage
@@ -957,16 +1014,19 @@ namespace conjure::assets {
 ```
 
 Further `asset_database` members: `create_asset(assetPath, importerId, initialBytes)`, `save_snapshot()`, `records()`,
-`read_meta(id)`, `write_meta(id, meta)`, `is_stale(id)` (3.6), `hold_snapshot()` / `release_snapshot()` (3.7) and
-`is_cache_path(filePath)` (2.9). `asset_cache(fileSystem, cacheRoot, platform)`: `read_header(id)`, `read(id)`
-(validates every field), `write(blob)` (tmp + rename), `write_staged(blob)` / `commit_staged(id)` / `discard_staged(id)`
-(3.6), `is_valid(header, cache_expectation)`, `remove(id)`, `remove_temporaries()`, `clear()`. `pack_writer`: `add(blob,
-assetPath)`, `write(fileSystem, packPath) -> result<pack_stats>` (sorts, dedups, tmp + rename),
-`write_manifest(fileSystem, path)`. `pack_reader`: `open(fileSystem, packPath)` (validates header and content hash,
-keeps the tables only; 2.10), `find_by_name(assetPath)` (binary search over the name index), `find(id) -> const
-pack_toc_entry *` (binary search), `read(entry) -> result<cooked_blob>` (positional read), `toc()`, `name_of(entry)`,
-`content_hash()`. `cache_asset_source(cache, database)`, `pack_asset_source(reader)`, `memory_asset_source` (tests add
-blobs directly) and `composite_asset_source` (resolves in insertion order) implement `asset_source`.
+`read_meta(id)`, `write_meta(id, meta)`, `is_stale(id)` (3.6), `hold_snapshot()` / `release_snapshot()`,
+`hold_cycle_check()` / `release_cycle_check()`, `remember_taken_uuid()`, `was_uuid_taken_from()` and
+`forget_left_out()` (3.7), `revision()` (a number that is new after every change to the records; staleness and the
+type registry are not part of it) and `is_cache_path(filePath)` (2.9). `asset_cache(fileSystem, cacheRoot, platform)`:
+`read_header(id)`, `read(id)` (validates every field), `write(blob)` (tmp + rename), `write_staged(blob)` /
+`commit_staged(id)` / `discard_staged(id)` (3.6), `is_valid(header, cache_expectation)`, `remove(id)`,
+`remove_temporaries()`, `clear()`. `pack_writer`: `add(blob, assetPath)`,
+`write(fileSystem, packPath) -> result<pack_stats>` (sorts, dedups, tmp + rename), `write_manifest(fileSystem, path)`.
+`pack_reader`: `open(fileSystem, packPath)` (validates header and content hash, keeps the tables only; 2.10),
+`find_by_name(assetPath)` (binary search over the name index), `find(id) -> const pack_toc_entry *` (binary search),
+`read(entry) -> result<cooked_blob>` (positional read), `toc()`, `name_of(entry)`, `content_hash()`.
+`cache_asset_source(cache, database)`, `pack_asset_source(reader)`, `memory_asset_source` (tests add blobs directly) and
+`composite_asset_source` (resolves in insertion order) implement `asset_source`.
 
 ### 4.7 `file_watcher.h`, `hot_reload.h`, `asset_cooker.h`
 
@@ -1043,12 +1103,14 @@ total strong refs == 0; release: log and continue). Slots are owned by the manag
 | Unknown uuid | `load()` returns a handle whose slot is FAILED(`NOT_FOUND`); ERROR once per uuid per session |
 | No importer for extension | Record exists (browsable); loads FAIL with `NO_IMPORTER` |
 | `.meta` corrupt | Never overwritten; record `META_INVALID`; editor shows it; loads FAIL |
-| Duplicate primary uuid | The owner keeps it in claim order (3.6: read-only mounts, then the mount, the shorter path, the sorted path); the other `DUPLICATE_UUID`, excluded, never auto-rewritten (editor command "regenerate uuid") (amended 2026-12-23, A9-4) |
+| Duplicate primary uuid | A read-only mount's source keeps it, then the asset that had it, then the first in claim order (3.6, 3.7); the other `DUPLICATE_UUID`, excluded, never auto-rewritten (an editor command "regenerate uuid" is planned) (amended 2026-12-23, A9-4) |
 | A meta that names another asset's sub-asset uuid (a copied `.meta`) | The owner keeps the uuid, whatever the path order (3.6); the copy gets no record under it (WARN), and its import is refused with `DUPLICATE_UUID` once its importer produced that sub-asset, before anything is staged, naming the owner and the repair (amended 2026-12-23, A9-4) |
-| A meta that is there but cannot be read (merge markers) | `META_INVALID`; the sub-asset uuids it has records for go to no asset with another top uuid, at a scan or an import; a copy that repeats its top uuid takes that uuid until the meta can be read again (amended 2026-12-23, A9-4) |
+| A meta that is there but cannot be read (merge markers) | `META_INVALID`; the sub-asset uuids it has records for go to no asset with another top uuid, at a scan or an import, and a copy that repeats its top uuid is `DUPLICATE_UUID`; without a record of the asset (a fresh clone) the copy takes the uuid and keeps it (amended 2026-12-23, A9-4, F299) |
 | Importer error | Record `IMPORT_FAILED`, message in `import_log.txt` and console; previous blob kept; running assets untouched |
 | A cached file of an import cannot be written (a full disk) | Nothing replaced: every previous file kept, the staged ones removed, "nothing was replaced"; a source that had changed stays stale (amended 2026-12-23, A9-5) |
 | A rename fails after an earlier one of the same import | The failure says how many cached files were replaced and asks for a reimport; new sub-asset uuids are in the meta, so the next import writes the same files (amended 2026-12-23, A9-5) |
+| Blob damaged at load (editor) | FAILED(`CACHE_CORRUPT`); the hot reload controller imports the source once and reloads; a cook imports it too (3.6; amended 2026-12-23, A9-6) |
+| A source without a `.meta` and with a name that is not portable | No meta written; a WARN says whether to rename the file or its folder; `add_file` answers `INVALID_ARGUMENT` (amended 2026-12-23) |
 | Blob missing at load (editor) | FAILED(`CACHE_MISS`); the hot reload controller re-imports on its next update and reloads |
 | Blob corrupt / hash mismatch | Cache: treated as stale, re-imported, WARN. Pack: `pack_reader::open` fails `PACK_CORRUPT`; runtime refuses to start |
 | Pack header with non-zero `flags` or padding | `pack_reader::open` fails `PACK_CORRUPT` (2.10) (amended 2026-12-11, code sweep F185) |

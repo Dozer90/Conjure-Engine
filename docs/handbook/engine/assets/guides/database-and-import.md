@@ -110,6 +110,9 @@ during `scan()`); then `add_mount()` the roots (`"assets"`, `"engine"`), `open()
 | `result<void> set_importer(id, importerId)` | "import as": the `.meta` names another registered importer and takes its default settings, the uuid is kept and the asset is stale; `NO_IMPORTER` for an unknown id. For an importer that reads a format without claiming its extension (a `.glb` as `conjure.physics.collision_mesh_importer`). A loaded asset keeps its slot, its handles and its pin; the reload after the import re-types it in place (C++ guide: [Changing an asset's type](referencing-and-loading.md#changing-an-assets-type)) |
 | `result<void> save_snapshot()` | persists `db.bin` (a cache; `scan()` saves it too) |
 | `void hold_snapshot()` / `result<void> release_snapshot()` | many edits, one snapshot write ([Many edits in one go](#many-edits-in-one-go)) |
+| `u64 revision()` | a number that is new after every change to the records, for a list built from `records()`: equal numbers mean equal records. Staleness and the type registry are not part of it. Any thread |
+| `void hold_cycle_check()` / `void release_cycle_check()` | many `add_file()` calls for moved sources, one check for dependency cycles |
+| `void remember_taken_uuid(id, originalPath)` / `bool was_uuid_taken_from(id, assetPath)` / `void forget_left_out(assetPaths)` | what hot reload notes about copies ([Moving and copying files](#moving-and-copying-files)) |
 | `bool is_cache_path(filePath)` | whether a path of the database's own file system lies in the cache, which is never a source ([Mounts](#mounts)) |
 | `vector<asset_record> records()` / `usize record_count()` / `optional<asset_record> find(id)` | browse |
 | `bool contains(id)` / `optional<asset_type_id> type_of(id)` / `optional<asset_record_status> status_of(id)` | allocation-free lookups |
@@ -120,7 +123,9 @@ during `scan()`); then `add_mount()` the roots (`"assets"`, `"engine"`), `open()
 `add_file`, `create_asset` and `move_asset` refuse a path that leaves its mount (`"assets://../x"`,
 `"assets:///abs"`, `"assets://C:/abs"`) with `INVALID_ARGUMENT`, before touching any file. `create_asset` and
 `move_asset` refuse the same way a path one of whose names is not portable (`"assets://rock."`,
-`"assets://what?.png"`; `core::vfs::path_utils::is_portable_name`, see [Files](../../core/guides/files.md)).
+`"assets://what?.png"`; `core::vfs::path_utils::is_portable_name`, see [Files](../../core/guides/files.md)), and so does
+`add_file` for a source without a `.meta`. A scan that finds such a source writes it no `.meta` and warns that the file,
+or its folder, has to be renamed.
 
 An import stages every cached file of a source before it replaces any: only when all of them are on disk are they put in
 place, sub-assets first and the primary last. A write that fails, a full disk for one, keeps the previous version of
@@ -135,9 +140,10 @@ uuid of its meta is contested; a start runs a scan.
 
 Whether a source needs an import is kept on its record. `scan()`, a start (a loaded snapshot) and the first edit after
 the registered importers or asset types changed look at every source's cached files; any other edit looks only at the
-source it touched. So a cached file that is missing or whose header is damaged is found by the next scan or start, and a
-damaged payload by the load that reads it; neither is found by an edit of another asset. An `import()` with nothing to
-import changes nothing: `import_log.txt` keeps the last real run.
+source it touched. So a cached file that is missing, cut short or whose header is damaged is found by the next scan or
+start, and a damaged payload by the load or the export that reads it; neither is found by an edit of another asset. Hot
+reload and an export then import its source once. An `import()` with nothing to import changes nothing: `import_log.txt`
+keeps the last real run.
 
 Lookups take a shared lock and are safe from any thread; every mutating call is main-thread only.
 
@@ -150,7 +156,7 @@ An `asset_record` carries `id`, `parentId` (the primary of a sub-asset), `type` 
 | `OK` | loadable |
 | `MISSING_SOURCE` | the file is gone; a loaded payload stays loaded, new loads fail `NOT_FOUND` |
 | `META_INVALID` | the sidecar does not parse (never overwritten, fix it by hand) or could not be created (read-only file or folder; the next `scan()` tries again) |
-| `DUPLICATE_UUID` | another source owns the asset's uuid, first in claim order ([A copied `.meta`](#a-copied-meta)); this one is excluded |
+| `DUPLICATE_UUID` | another source has the asset's uuid ([Moving and copying files](#moving-and-copying-files)); this one is excluded |
 | `IMPORT_FAILED` | the last import failed; the previous cached files are kept (unless the message says that some were replaced) and `import_log.txt` has the message |
 | `NO_IMPORTER` | no importer for the extension |
 | `CYCLIC_DEPENDENCY` | part of a dependency cycle; every member is flagged |
@@ -159,16 +165,44 @@ Asset paths are `"mount://relative/path#sub/path"`; `split_asset_path()` and `ma
 
 > [!WARNING]
 > Copying a source together with its `.meta` repeats the asset's uuid, and the database never rewrites a `.meta` to fix
-> it. The source first in claim order keeps the uuid (a read-only mount, then the earlier mount, then the shorter path,
-> then the path that sorts first, so the original keeps it over `robot - Copy.ta`) and the other is flagged
-> `DUPLICATE_UUID`. Delete the copied `.meta` so the copy gets a fresh identity. A copy whose top uuid alone was changed
-> still repeats its sub-assets' uuids: see [A copied `.meta`](#a-copied-meta).
+> it. The asset that had the uuid keeps it, and the copy is flagged `DUPLICATE_UUID`. Delete the copy's `.meta` so that
+> it gets an identity of its own. A copy whose top uuid alone was changed still repeats its sub-assets' uuids: see [A
+> copied `.meta`](#a-copied-meta).
 
 The `.meta` is the identity. A uuid edited by hand in an existing `.meta` is refused by `scan()` (ERROR; the
 record keeps its uuid), but two changes at a known path are not edits: a source re-created there without its
 `.meta` gets a fresh uuid and starts over (the previous asset becomes `MISSING_SOURCE`, references to it break,
 and a WARN names both uuids), and a source moved there together with its `.meta` from a place it has left keeps
 its own uuid. Restore a `.meta` lost through version control before the next scan to keep its asset.
+
+### Moving and copying files
+
+People move, rename and copy sources in a file manager or with git, with the editor open or closed. The `.meta` that
+travels with a file says which asset it is:
+
+- **Moved or renamed with its `.meta`:** the same asset. Its uuid, sub-assets, cached files and loaded payloads stay,
+  and nothing is imported while bytes and settings are the same. A model whose side files moved along is imported once.
+- **Copied with its `.meta`:** a copy, left out while the original is there. The WARN names the file that has the uuid;
+  that of the running editor also says what to do. When the original goes, a copy the running editor refused becomes the
+  asset one watcher pass later. A copy that a scan left out waits for the next scan, and so does every copy after a
+  delete in the editor, so that undo finds the uuid free.
+- **Back at its old path** after a copy took over, as when a branch is switched and switched back: the asset takes its
+  uuid back, with a WARN that names both files, also after a restart.
+- **A `.meta` that cannot be read** (the markers of a merge conflict): the asset keeps its uuid from any copy until the
+  `.meta` is repaired and a scan has read it.
+- **Another file at the old path** (a pull moves an asset and puts a new one where it was): the moved file keeps the
+  uuid, and the file at the old path is a new asset.
+
+Of several files that could be the asset, the running editor takes the one whose path differs from the old one in the
+fewest names, then one with the recorded size and write time. A scan takes a file it did not know as a copy before one
+it did. After that, and on a machine that has no record of the asset, the claim order decides: the earlier mount, then
+the shorter path, then the path that sorts first (`robot - Copy.ta` comes after `robot.ta`). A read-only mount always
+comes first.
+
+Four cases are not told apart. An asset that comes back to another path is the one left out, and so is one that was away
+at a start where the copy was new to the scan. An old version put back at the old path becomes the asset again, until a
+scan has seen the copy change while the asset was away. And when a parent folder is renamed while the editor is closed,
+the shorter path wins.
 
 ### A copied `.meta`
 
@@ -178,10 +212,9 @@ keeps it, whatever the path order, while its source is there and its meta still 
 meta while the editor was closed is found at its new path. When nobody is known to have had it (a fresh clone, a lost
 snapshot, or two new sources of one import), the earlier mount keeps it, then the shorter path, then the path that sorts
 first. A meta that is there but cannot be read (the markers of a merge conflict) claims nothing, but no asset with
-another top uuid takes a sub-asset uuid it has a record for; a copy whose meta repeats its top uuid takes that uuid, and
-those sub-asset uuids with it, until the meta can be read again. The record of a sub-asset whose source is missing
-counts for nobody (the source that produces it takes it over, as after a restored `.meta`), and the same entry twice in
-one meta counts once.
+another top uuid takes a sub-asset uuid it has a record for; and a copy whose meta repeats its top uuid is left out. The
+record of a sub-asset whose source is missing counts for nobody (the source that produces it takes it over, as after a
+restored `.meta`), and the same entry twice in one meta counts once.
 
 The copy gets no record under the uuid (a WARN names the owner), so deleting the copy removes nothing of the original's.
 Its import is refused once its importer has produced that sub-asset, before any cached file is staged: the record
@@ -481,14 +514,16 @@ class editor_reload {
 
 What one `update()` does: a modified source, `.meta` (settings or importer change) or side file marks its owners
 dirty; a `.meta` written by the database itself (a new source's, or sub-asset uuids appended by an import) does
-not; an added file is registered; a removed one becomes `MISSING_SOURCE` (its payload stays loaded) and is
-restored when it comes back. Loads that failed `NOT_FOUND` while it was missing are retried once after it is
-re-imported, for the asset and each sub-asset that survives the import, even when the new blobs hash the same as the
-old ones; a sub-asset the import dropped stays failed. Only a re-import of their own source retries them, so an edit
-elsewhere never does. Dirty sources plus slots `FAILED` with `CACHE_MISS` whose record is `OK` are
-re-imported synchronously (a source whose import failed waits for a change to it, its `.meta` or a side file),
-then every changed asset and every `RELOAD_WITH_DEPENDENCIES` dependent is reloaded in dependency order, each
-once. `last_report()` says what happened (`changesSeen`, `sourcesReimported`, `reloaded`, `deferred`).
+not; an added file is registered, or recognised as an asset that moved; a removed one becomes `MISSING_SOURCE` (its
+payload stays loaded) and is restored when it comes back. A source that is as it was imported (no import owed, the
+recorded size and write time) is skipped, so what the editor copies in and imports is not imported again. Loads that
+failed `NOT_FOUND` while it was missing are retried once after it is re-imported, for the asset and each sub-asset that
+survives the import, even when the new blobs hash the same as the old ones; a sub-asset the import dropped stays failed.
+Only a re-import of their own source retries them, so an edit elsewhere never does. Dirty sources plus slots `FAILED`
+with `CACHE_MISS`, or once with `CACHE_CORRUPT`, whose record is `OK` are re-imported synchronously (a source whose
+import failed waits for a change to it, its `.meta` or a side file), then every changed asset and every
+`RELOAD_WITH_DEPENDENCIES` dependent is reloaded in dependency order, each once. `last_report()` says what happened
+(`changesSeen`, `sourcesReimported`, `reloaded`, `deferred`).
 
 > [!WARNING]
 > A reload swaps the pointer and bumps `version()`; unflagged dependents keep their payload and only see the new
@@ -502,10 +537,11 @@ The controller sees only the mounts on the database's own file system, the one t
 not picked up while the editor runs, and a change under a project folder never re-imports such a mount, even when
 the two root paths are the same.
 
-`file_watcher` is an interface (`add_root`, `snapshot`, `poll(outChanges)`), so a native watcher can replace the
-polling one later. `scan_now()` runs one pass synchronously for tests and tools. A pass that keeps failing (a
-watched root was deleted) logs one WARN, again only when the failure changes, and one INFO when passes succeed
-again.
+`file_watcher` is an interface (`add_root`, `snapshot`, `poll(outChanges)`, `pass_count`), so a native watcher can
+replace the polling one later. `pass_count()` says how many looks `poll()` has handed out; the controller waits for one
+more after a removal. Call `snapshot()` before the start-up `scan()`, so that a file saved in between counts as a
+change. `scan_now()` runs one pass synchronously for tests and tools. A pass that keeps failing (a watched root was
+deleted) logs one WARN, again only when the failure changes, and one INFO when passes succeed again.
 
 ### Many edits in one go
 
