@@ -2041,6 +2041,33 @@ TEST_SUITE("editor/kit/popups") {
         CHECK(dialog.choices[1] == dialog_choice::CANCEL);
     }
 
+    TEST_CASE("modal_dialog - a destructive dialog opened by Enter takes the next Enter as Cancel") {
+        kit_test::kit_test_frame frame;
+        enable_keyboard();
+        dialog_fixture dialog;
+        dialog.closeOnChoice = false;
+        dialog.buttonRow.destructive = true;
+        const std::function<void()> body = [&] {
+            dialog.draw();
+        };
+        frames(frame, body, 2);
+        const ImGuiContext &context = *ImGui::GetCurrentContext();
+        const u32 opener = find(frame, "open")->id;
+        for (i32 tab = 0; tab < 3 && !(context.NavId == opener && context.NavCursorVisible); ++tab) {
+            press(frame, ImGuiKey_Tab, body);
+        }
+        REQUIRE(context.NavId == opener);
+        REQUIRE(context.NavCursorVisible);
+        press(frame, ImGuiKey_Enter, body);
+        frames(frame, body, 12);
+        REQUIRE(dialog.dialogOpen);
+        REQUIRE(dialog.choices.empty());
+        REQUIRE(context.NavCursorVisible);
+        press(frame, ImGuiKey_Enter, body);
+        REQUIRE(dialog.choices.size() == 1);
+        CHECK(dialog.choices[0] == dialog_choice::CANCEL);
+    }
+
     TEST_CASE("modal_dialog - Enter on another button the keyboard focused presses that one, not the default") {
         kit_test::kit_test_frame frame;
         enable_keyboard();

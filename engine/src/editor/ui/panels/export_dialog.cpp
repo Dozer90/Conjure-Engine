@@ -159,7 +159,8 @@ namespace conjure::editor::ui {
           kit::type_role::BODY,
           kit::colour_token::BODY_TEXT
         );
-        // Destructive: only a press of the button replaces the game, never an Enter meant for something else.
+        // Destructive: only a press of the button replaces the game. An Enter meant for something else does nothing, or
+        // cancels when the keyboard opened the question.
         switch (dialog.buttons({.confirm = "Replace", .cancel = "Cancel", .destructive = true})) {
             case kit::dialog_choice::CONFIRM:
                 mReplaceFolder.clear();

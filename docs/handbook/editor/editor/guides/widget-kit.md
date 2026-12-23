@@ -408,7 +408,8 @@ hover-open submenus, a click outside closing them, Escape closing the top one. T
   the nearest enabled row (the earlier one when two are as near), so Enter right after opening chooses that row.
 - **Dialogs.** `modal_dialog(key, props)` dims what is behind it and opens centred. Its `buttons(row)` draws the
   confirm, alternative, and cancel buttons and returns the `dialog_choice`. Escape cancels; Enter confirms unless the
-  confirm button is disabled or `destructive`. The dialog stays open until the caller calls `close()`.
+  confirm button is disabled or `destructive`. In a `destructive` row the keyboard focus starts on the cancel button, so
+  a second Enter cancels. The dialog stays open until the caller calls `close()`.
 - **Tooltips.** `tooltip(text)` shows a tooltip for the widget submitted last, also when it is disabled, so it can
   say why it cannot be used. `show_tooltip(text)` shows one at the pointer now, for a widget that knows its own
   hover; ask `tooltip_due()` first. A long text wraps at `TOOLTIP_MAX_WIDTH` (480 px at 100 %).

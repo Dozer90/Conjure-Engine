@@ -646,7 +646,8 @@ namespace conjure::editor::kit {
         std::string_view cancel = {};           // "Cancel", which Escape presses
         bool confirmEnabled = true;             // false: the default button is disabled and Enter does nothing
         bool destructive = false;               // the default button destroys something ("Close and delete"): only
-                                                // its press confirms, Enter does nothing (Escape still cancels)
+                                                // its press confirms, Enter does nothing (Escape still cancels), and
+                                                // the keyboard starts on Cancel
     };
 
     /// <summary>

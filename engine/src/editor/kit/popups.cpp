@@ -1915,6 +1915,11 @@ namespace conjure::editor::kit {
                 if (kit::button(button.key, button.props, bounds) && choice == dialog_choice::NONE) {
                     choice = button.choice;
                 }
+                if (row.destructive && button.choice == dialog_choice::CANCEL) {
+                    // ImGui gives an opening popup's keyboard focus to its first item, which is the destructive button:
+                    // the Enter that opened the dialog, pressed twice, would have pressed that too.
+                    ImGui::SetItemDefaultFocus();
+                }
             }
             keep_natural_reach(before, area.min.x, natural.x);
         }

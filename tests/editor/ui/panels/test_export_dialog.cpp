@@ -479,6 +479,17 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK_FALSE(dialog.is_running());
         CHECK(std::filesystem::is_regular_file(mark));
 
+        // With the editor's keyboard navigation, and the focus shown as after a key: the Enter that pressed Export,
+        // pressed twice, cancels.
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        ask();
+        ImGui::SetNavCursorVisible(true);
+        press(ImGuiKey_Enter);
+        frames(3);
+        CHECK_FALSE(dialog.asks_to_replace());
+        CHECK_FALSE(dialog.is_running());
+        CHECK(std::filesystem::is_regular_file(mark));
+
         // Replace exports again into the same folder, and the question goes.
         ask();
         ImGui::ActivateItemByID(recorded("confirm").id);
