@@ -32,6 +32,7 @@ namespace conjure::assets::detail {
     struct snapshot_taken_uuid {
         asset_id id = {};
         std::string originalPath = {};
+        u64 standInHash = 0;   // asset_database::taken_uuid
     };
 
     /// <summary>

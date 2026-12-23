@@ -432,6 +432,10 @@ core::result<scan_report> asset_database::scan() {
     // out like any copy. Its import is owed, since what is cached, and the side files the record lists, are the
     // copy's. Nothing is given back where the path holds another asset now, or where another asset had it at
     // the last scan and may be the one that is still meant.
+    core::flat_hash_map<asset_id, std::string> takenHeldAt = {};   // where the copies had the uuids until now
+    for (const taken_uuid &item : mTaken) {
+        takenHeldAt.try_emplace(item.id, asset_path_of(item.id).value_or(std::string()));
+    }
     for (const taken_uuid &item : std::vector<taken_uuid>(mTaken)) {
         if (!was_uuid_taken_from(item.id, item.originalPath)) {
             continue;   // forgotten in this loop: an asset that lost the uuid earlier has it back
@@ -460,13 +464,26 @@ core::result<scan_report> asset_database::scan() {
         if (another || !meta.has_value() || meta.value().id != item.id) {
             continue;
         }
-        CONJURE_LOG_INFO(
-          LOG_ASSETS,
-          "{} is back and is asset {} again, which was at {} meanwhile",
-          item.originalPath,
-          item.id,
-          make_asset_path(mMounts[holder->record.mountIndex].name, holder->record.relativePath)
-        );
+        // The copy can have been renamed since: the first file that carries the uuid is named, if there is one.
+        std::string copyPath = {};
+        for (const scanned_source &source : sources) {
+            std::string path = make_asset_path(mMounts[source.mountIndex].name, source.relativePath);
+            if (path == item.originalPath) {
+                continue;
+            }
+            const std::string filePath = file_path_for(source.mountIndex, source.relativePath);
+            const core::result<asset_meta> other =
+              read_asset_meta(file_system_of(source.mountIndex), meta_path_of(filePath));
+            if (other.has_value() && other.value().id == item.id) {
+                copyPath = std::move(path);
+                break;
+            }
+        }
+        if (copyPath.empty()) {
+            CONJURE_LOG_INFO(LOG_ASSETS, "{} is back and is asset {} again", item.originalPath, item.id);
+        } else {
+            CONJURE_LOG_WARN(LOG_ASSETS, "{}", detail::given_back_message(item.originalPath, item.id, copyPath));
+        }
         holder->lostSubAsset = true;
         holder->record.sourceHash = 0;   // the copy's
         for (entry &candidate : previous) {
@@ -564,15 +581,29 @@ core::result<scan_report> asset_database::scan() {
           read_asset_meta(file_system_of(mountIndex), meta_path_of(file_path_for(mountIndex, relativePath)));
         return declared.has_value() ? std::optional<asset_meta>(std::move(declared).value()) : std::nullopt;
     };
-    // True for a file the scan before this one left out as a copy (its record is saved in the snapshot), or that
-    // add_file() has refused as one since.
-    auto known_copy = [&](const std::string &assetPath) -> bool {
-        if (mLeftOut.contains(assetPath)) {
-            return true;
+    // True for a file the scan before this one left out as a copy of 'uuid' (its record is saved in the snapshot),
+    // or that add_file() has refused as one since. The asset can have been moved to the place of that copy, which
+    // nobody has seen go: then the file there is not the one that was left out, but the one the asset's record
+    // was imported from. (A copy that was saved, or written anew by a branch switch, is a copy still.)
+    auto known_copy = [&](const scanned_source &source, const asset_id &uuid) -> bool {
+        const std::string assetPath = make_asset_path(mMounts[source.mountIndex].name, source.relativePath);
+        std::optional<left_out_file> leftOut = std::nullopt;
+        if (const auto refused = mLeftOut.find(assetPath); refused != mLeftOut.end()) {
+            leftOut = refused->second;
+        } else if (const auto before = previousByPath.find(assetPath); before != previousByPath.end() &&
+                   previous[before->second].record.status == asset_record_status::DUPLICATE_UUID) {
+            const asset_record &record = previous[before->second].record;
+            leftOut = left_out_file{record.sourceSize, record.sourceWriteTime};
         }
-        const auto before = previousByPath.find(assetPath);
-        return before != previousByPath.end() &&
-          previous[before->second].record.status == asset_record_status::DUPLICATE_UUID;
+        if (!leftOut.has_value()) {
+            return false;
+        }
+        const u64 size = source.stat.size;
+        const i64 writeTime = static_cast<i64>(source.stat.writeTimeNanoseconds);
+        const auto asset = previousById.find(uuid);
+        const bool isAsset = asset != previousById.end() && previous[asset->second].record.sourceSize == size &&
+          previous[asset->second].record.sourceWriteTime == writeTime;
+        return !isAsset || (leftOut->size == size && leftOut->writeTime == writeTime);
     };
     // Where every primary uuid is declared now, for an owner that left its old path (moved with its meta while
     // the editor was closed). Of several files that declare one uuid, a file that was not known as a copy comes
@@ -590,7 +621,7 @@ core::result<scan_report> asset_database::scan() {
                 continue;
             }
             declared_meta declared = declared_meta{source.mountIndex, source.relativePath, std::move(meta->subAssets)};
-            declared.knownCopy = known_copy(make_asset_path(mMounts[source.mountIndex].name, source.relativePath));
+            declared.knownCopy = known_copy(source, meta->id);
             const auto first = declaredNow->find(meta->id);
             if (first == declaredNow->end()) {
                 declaredNow->try_emplace(meta->id, std::move(declared));
@@ -818,7 +849,7 @@ core::result<scan_report> asset_database::scan() {
             if (!sameFile && !gone && std::none_of(replaced.begin(), replaced.end(), renewed)) {
                 keptAt = previous_owner(meta->id, asset_id(), assetPath);
                 owner = keptAt.has_value() ? &*keptAt : nullptr;
-            } else if (gone && known_copy(assetPath)) {
+            } else if (gone && known_copy(source, meta->id)) {
                 const auto first = declared_now().find(meta->id);
                 if (first != declared_now().end() && !first->second.knownCopy) {
                     keptAt = make_asset_path(mMounts[first->second.mountIndex].name, first->second.relativePath);
@@ -844,7 +875,7 @@ core::result<scan_report> asset_database::scan() {
             continue;
         }
         claimed.try_emplace(meta->id, assetPath);
-        if (prior != previousById.end() && known_copy(assetPath)) {
+        if (prior != previousById.end() && known_copy(source, meta->id)) {
             // A known copy is the asset now, because the asset's own file is away. It is noted, as the hot reload
             // controller notes it, so that the asset takes its uuid back when it returns to its path.
             const asset_record &before = previous[prior->second].record;
@@ -1130,6 +1161,7 @@ core::result<scan_report> asset_database::scan() {
             forget_taken_uuid(item.id, item.originalPath);
         }
     }
+    end_taken_uuids(takenHeldAt);
     recompute_stale();
     report.stale = stale_ids();
 
@@ -1893,7 +1925,37 @@ void asset_database::note_taken_uuid(const asset_id &id, std::string_view origin
     if (std::count_if(mTaken.begin(), mTaken.end(), same) >= static_cast<std::ptrdiff_t>(MAX_TAKEN_PATHS)) {
         mTaken.erase(std::find_if(mTaken.begin(), mTaken.end(), same));
     }
-    mTaken.push_back(taken_uuid{id, std::string(originalPath)});
+    mTaken.push_back(taken_uuid{id, std::string(originalPath), 0});
+}
+
+u64 asset_database::stand_in_hash(const asset_id &id) const {
+    const std::optional<asset_record> record = find(id);
+    if (!record.has_value() || record->is_sub_asset() || !source_declares(*record)) {
+        return 0;
+    }
+    return hash_source(record->mountIndex, record->relativePath, {});
+}
+
+void asset_database::end_taken_uuids(const core::flat_hash_map<asset_id, std::string> &heldAt) {
+    // A branch is switched, the copy is edited there, and the branch is switched back: the asset still wants its
+    // uuid. A copy whose content changes in a later run is the file people work on now, and an old version of
+    // the asset that turns up at the old path must not take the uuid from it.
+    core::flat_hash_map<asset_id, u64> contents = {};
+    for (const taken_uuid &item : mTaken) {
+        if (!contents.contains(item.id)) {
+            contents.try_emplace(item.id, stand_in_hash(item.id));
+        }
+    }
+    std::erase_if(mTaken, [&](const taken_uuid &item) {
+        const u64 content = contents.find(item.id)->second;
+        const auto before = heldAt.find(item.id);
+        const bool sameFile = before != heldAt.end() && asset_path_of(item.id) == before->second;
+        return sameFile && content != 0 && item.standInHash != 0 && item.standInHash != content;
+    });
+    for (taken_uuid &item : mTaken) {
+        const u64 content = contents.find(item.id)->second;
+        item.standInHash = content != 0 ? content : item.standInHash;
+    }
 }
 
 void asset_database::forget_left_out(std::span<const std::string> assetPaths) {
@@ -2145,9 +2207,25 @@ core::result<asset_id> asset_database::register_source(
                       )
                     );
                 }
+                mLeftOut.insert_or_assign(
+                  make_asset_path(mMounts[mountIndex].name, relativePath),
+                  left_out_file{stat.value().size, static_cast<i64>(stat.value().writeTimeNanoseconds)}
+                );
+                if (existing->is_sub_asset() || mMounts[existing->mountIndex].readOnly) {
+                    // The engine's own font, copied with its .meta to change it, or another asset's source.
+                    return core::make_error(
+                      assets_error::DUPLICATE_UUID,
+                      std::format(
+                        "'{}' is left out: its .meta carries uuid {}, which {} has. Delete the .meta beside this "
+                        "file to make it an asset of its own",
+                        filePath,
+                        meta.id,
+                        holder
+                      )
+                    );
+                }
                 // Either file can be the one to keep: a copy that took the uuid while the asset was away has it now,
                 // and the asset may be this file, back at another path.
-                mLeftOut.insert(make_asset_path(mMounts[mountIndex].name, relativePath));
                 return core::make_error(
                   assets_error::DUPLICATE_UUID,
                   std::format(
@@ -2382,6 +2460,12 @@ core::result<asset_id> asset_database::rebind_source(
             detect_cycles_locked();
         }
     }
+    // Another file has a taken uuid now, unless it is the same one, renamed: the next scan looks at it anew.
+    for (taken_uuid &item : mTaken) {
+        if (item.id == id && item.standInHash != 0 && item.standInHash != hash_source(mountIndex, relativePath, {})) {
+            item.standInHash = 0;
+        }
+    }
     if (completed.subAssets.size() != meta.subAssets.size()) {
         const std::string metaPath = meta_path_of(file_path_for(mountIndex, relativePath));
         const core::result<void> written = write_asset_meta(file_system_of(mountIndex), metaPath, completed);
@@ -2506,7 +2590,8 @@ core::result<void> asset_database::move_asset(const asset_id &id, std::string_vi
         }
         rebuild_indexes_locked();
     }
-    forget_taken_uuid(id, make_asset_path(mMounts[*mountIndex].name, newRelative));
+    // Whoever moves the asset in the editor works on it: no file at an old path of it takes the uuid any more.
+    std::erase_if(mTaken, [&id](const taken_uuid &item) { return item.id == id; });
     core::result<void> saved = persist_snapshot();
     if (!saved.has_value()) {
         CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
@@ -2721,7 +2806,7 @@ core::result<void> asset_database::save_snapshot() const {
         }
     }
     for (const taken_uuid &item : mTaken) {
-        snapshot.taken.push_back(detail::snapshot_taken_uuid{item.id, item.originalPath});
+        snapshot.taken.push_back(detail::snapshot_taken_uuid{item.id, item.originalPath, item.standInHash});
     }
     const std::string path = path_utils::join(mCacheRoot, SNAPSHOT_FILE);
     core::result<void> written = mFileSystem->write_file_atomic(path, detail::write_database_snapshot(snapshot));
@@ -2814,7 +2899,7 @@ core::result<void> asset_database::load_snapshot() {
     }
     mTaken.clear();
     for (const detail::snapshot_taken_uuid &item : snapshot.taken) {
-        mTaken.push_back(taken_uuid{item.id, item.originalPath});
+        mTaken.push_back(taken_uuid{item.id, item.originalPath, item.standInHash});
     }
     recompute_stale();
     return core::status::success();

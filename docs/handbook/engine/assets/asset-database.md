@@ -18,6 +18,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`asset_database::entry`](asset-database/asset-database-entry.md) |  |
+| [`asset_database::left_out_file`](asset-database/asset-database-left-out-file.md) | Size and write time of a file that <code>add_file()</code> refused as a copy. |
 | [`asset_database::sub_asset_claim`](asset-database/asset-database-sub-asset-claim.md) | A sub-asset uuid that a meta holds for a sub-asset its source does not produce now, so no record says whose it is: the primary whose meta the scan read first. Its meta says under which sub path. |
 | [`asset_database::sub_asset_owner`](asset-database/asset-database-sub-asset-owner.md) | The sub-asset that a uuid belongs to, when a meta of another asset names that uuid. |
 | [`asset_database::taken_uuid`](asset-database/asset-database-taken-uuid.md) | A uuid that a copy was given after the asset&#x27;s own source and meta had gone, and the asset path the asset had. The asset takes it back when it returns there, wherever the copy is by then. |

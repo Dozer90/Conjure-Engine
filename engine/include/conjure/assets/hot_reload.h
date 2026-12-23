@@ -85,9 +85,10 @@ namespace conjure::assets {
             /// its meta outside the editor keeps its identity whichever of its two names sorts first,
             /// and it is not imported again while its cached files are current. Of the added ones, a
             /// file at a path that has a record comes first, then the others in the order a scan asks
-            /// them (the shorter path first). Of several that carry the uuid of one asset, the one that
-            /// kept the most names of the asset's path comes first, then one with the size and write
-            /// time of its record, so an asset that arrives together with a leftover copy keeps its uuid. A
+            /// them (the shorter path first). Of several that carry the uuid of one asset, the one whose
+            /// path differs from the asset's in the fewest names comes first, then one with the size and
+            /// write time of its record. An asset that arrives together with a leftover copy mostly keeps
+            /// its uuid so; nothing tells the two apart for certain. A
             /// file refused as a copy (its meta carries the uuid of an asset that is still there) is
             /// asked again one watcher pass after a file was removed, so copying first and deleting the
             /// original later is a move too; several are asked in that same order. The copy waits while

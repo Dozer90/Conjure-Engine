@@ -306,9 +306,8 @@ old name one pass before its new one, and the file that was really renamed has t
 is offered the uuid. So copying first and deleting the original later ends as a move too, and of several
 copies the likeliest takes the uuid, in the order given next. Added sources are handled last: first
 a file at a path that has a record, then the others in the claim order. Of several files with the uuid of one asset,
-the one that kept the most names of the asset's path, at its end or its start, is asked first, then one with the size
-and write time
-of the record: when `art` is renamed to `stage`, `stage/props/robot.gltf` is the asset and not the backup
+the one whose path differs from the asset's in the fewest names is asked first, then one with the size and write
+time of the record: when `art` is renamed to `stage`, `stage/props/robot.gltf` is the asset and not the backup
 `stage/old/robot.gltf`. The refused copies are asked in that order too. (A scan has the claim order alone: the same
 rename while the editor is closed gives the uuid to the shorter path.) Two things make a copy wait. While
 the asset's `.meta` is still at its path with the uuid, the asset is not gone (a tool that writes a file anew deletes
@@ -319,16 +318,23 @@ next start. An asset that comes back to the path it had after a copy took its uu
 switched back) takes the uuid back, and the copy is a refused copy again. It is imported once, since its record
 lists the side files the copy read. The database remembers which path lost its uuid to a copy
 (`remember_taken_uuid()`) and saves that in `db.bin`, so an asset that comes back while the editor is closed gets
-the uuid back too, from the next scan. The memory ends when the asset is at its path again, and at the first
-scan that finds no record of the uuid. A scan that gives the uuid to a file it knows
-for a copy remembers the same (an export scans in the middle of a session). Two limits: an asset that comes back to
-another path is the one left out, and so is one that was away at a start where the copy was new to the scan, since
-that looks like a move. A copy that goes, or is renamed, is forgotten at its old path (`forget_left_out()`), so an
-asset that is moved there later is not taken for it. `add_file()` also asks a file again
+the uuid back too, from the next scan. The memory ends when the asset is at its path again, when the editor moves the
+asset, and at the first scan that finds no record of the uuid. It also ends when the copy has become the file people
+work on: a scan notes what the copy holds, and a later scan that finds other content there, with the asset still away,
+ends it. A give-back is a WARN that names both files and says how to keep the other one. A scan that gives the uuid to
+a file it knows for a copy remembers the same (an export scans in the middle of a session). Three limits: an asset that
+comes back to another path is the one left out; so is one that was away at a start where the copy was new to the scan,
+since that looks like a move; and until work on the copy in a later run of the editor has ended the memory, an old
+version of the asset that somebody puts back at the old path becomes the asset again, however long ago it left. A copy
+that goes, or is renamed, is forgotten at its old path (`forget_left_out()`), and with the editor closed a file with
+the size and write time of the asset's record is not taken for the copy that was there, so an asset can be moved to the
+place of a copy. `add_file()` also asks a file again
 that a scan had left out as a copy (an export scans in the middle of a session), and that record ends when the
 file is registered. The refusal names the file that has the uuid, which the project uses, and what to do for
 each of the two: a copy is deleted, or its `.meta` is, which makes it an asset of its own; if the refused file is the
-one to keep, the other is removed. (Where a copy took the uuid, the refused file can be the asset.)
+one to keep, the other is removed. (Where a copy took the uuid, the refused file can be the asset.) When the uuid is
+with a read-only mount's file (the engine's own font) or with a sub-asset, it only says to delete the `.meta` beside
+the refused file.
 When another file has taken the asset's path (numbered files that a rename shifts by one), the refused file may be
 the asset itself: the refusal says to keep both files and restart, and the next scan tells them apart. A move repairs nothing: a source whose import had failed, or whose
 meta lists a sub-asset uuid that another asset took while it was away, is imported once at its new place, which

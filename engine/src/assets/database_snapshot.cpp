@@ -69,6 +69,7 @@ std::vector<std::byte> conjure::assets::detail::write_database_snapshot(const da
     for (const snapshot_taken_uuid &item : snapshot.taken) {
         out.uuid_value(item.id);
         out.string_value(item.originalPath);
+        out.u64_value(item.standInHash);
     }
     return bytes;
 }
@@ -169,7 +170,7 @@ core::result<database_snapshot> conjure::assets::detail::parse_database_snapshot
         }
         for (u32 index = 0; index < takenCount; ++index) {
             snapshot_taken_uuid item = {};
-            if (!in.uuid_value(item.id) || !in.string_value(item.originalPath)) {
+            if (!in.uuid_value(item.id) || !in.string_value(item.originalPath) || !in.u64_value(item.standInHash)) {
                 return corrupt("snapshot list of taken uuids is truncated");
             }
             snapshot.taken.push_back(std::move(item));

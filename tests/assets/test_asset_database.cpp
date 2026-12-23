@@ -1091,11 +1091,11 @@ TEST_SUITE("assets/asset_database") {
         CHECK_FALSE(reopened.was_uuid_taken_from(b, "assets://before/b.ta"));
         CHECK(reopened.was_uuid_taken_from(a, "assets://before/11.ta"));
 
-        // The asset is at one of the paths again: that one and the later ones end.
-        CONJURE_REQUIRE_OK(reopened.move_asset(a, "assets://before/9.ta"));
-        CHECK(reopened.was_uuid_taken_from(a, "assets://before/8.ta"));
-        CHECK_FALSE(reopened.was_uuid_taken_from(a, "assets://before/9.ta"));
-        CHECK_FALSE(reopened.was_uuid_taken_from(a, "assets://before/10.ta"));
+        // The asset is moved in the editor: no old path of it takes the uuid any more.
+        CONJURE_REQUIRE_OK(reopened.move_asset(a, "assets://elsewhere/a.ta"));
+        for (u32 number = 0; number < 12; ++number) {
+            CHECK_FALSE(reopened.was_uuid_taken_from(a, std::format("assets://before/{}.ta", number)));
+        }
     }
 
     TEST_CASE("asset_database - add_file, create_asset and delete_asset") {
@@ -2764,6 +2764,46 @@ TEST_SUITE("assets/asset_database") {
         CHECK(message.find(robot.to_string()) != std::string::npos);
         CHECK(message.find("which assets://props/robot.ta has") != std::string::npos);
         CHECK(message.find("delete its .meta") != std::string::npos);
+    }
+
+    TEST_CASE("regression - the refusal of a copy does not say to remove a file that nobody should remove") {
+        pipeline_fixture fixture = {};
+        core::vfs::file_system &files = *fixture.fileSystem;
+        std::string holder = {};
+        asset_meta meta = {};
+        SUBCASE("the engine's own file, copied with its .meta to change it") {
+            asset_database &database = *fixture.database;
+            CONJURE_REQUIRE_OK(files.write_file("content/font.ta", bytes_of("font")));
+            meta.id = test_id(77);
+            meta.importerId = "conjure.test.text";
+            CONJURE_REQUIRE_OK(write_asset_meta(files, "content/font.ta.meta", meta));
+            CONJURE_REQUIRE_OK(database.add_mount("shipped", "content", files, true));
+            CONJURE_REQUIRE_OK(database.scan());
+            holder = "shipped://font.ta";
+        }
+        SUBCASE("another asset's source, one of whose sub-assets has the uuid") {
+            fixture.write_source("robot.ta", "sub Body\nrobot");
+            fixture.scan_and_import();
+            const std::optional<asset_id> body = fixture.database->find_by_path("assets://robot.ta#Body");
+            REQUIRE(body.has_value());
+            meta.id = *body;
+            meta.importerId = "conjure.test.text";
+            holder = "assets://robot.ta#Body";
+        }
+        fixture.write_source("mine.ta", "mine");
+        CONJURE_REQUIRE_OK(write_asset_meta(files, "assets/mine.ta.meta", meta));
+        const core::result<asset_id> added = fixture.database->add_file("assets://mine.ta");
+        CONJURE_CHECK_ERROR(added, assets_error::DUPLICATE_UUID);
+        const std::string message = added.has_value() ? std::string() : std::string(added.get_error().message());
+        CAPTURE(message);
+        CHECK(message.find("which " + holder + " has") != std::string::npos);
+        CHECK(message.find("Delete the .meta beside this file to make it an asset of its own") != std::string::npos);
+        CHECK(message.find("remove the other file") == std::string::npos);
+        CHECK(message.find("delete it,") == std::string::npos);
+
+        // Doing that makes it one.
+        CONJURE_REQUIRE_OK(files.remove("assets/mine.ta.meta"));
+        CONJURE_CHECK_OK(fixture.database->add_file("assets://mine.ta"));
     }
 
     TEST_CASE("regression - a file is not said to be a copy to delete while another file has its asset's path") {

@@ -45,13 +45,16 @@
 //   - A file with the uuid arrived while the asset's file was away, and it is not the copy that had taken the
 //     uuid. That looks like the asset moved (a copy made and the original deleted is how a move across drives
 //     arrives), so the file may keep the uuid when the first file returns.
+//   - A copy that has the uuid was saved after a scan had seen it with the uuid. The next scan makes it the asset
+//     for good, unless the asset's file is back by then.
 //   - Once a copy has become the asset for good: it moved, and another file with the uuid is asked before it; or
 //     a file came back to a path that had the uuid before, which may be remembered.
 // While the asset's file is away, a uuid without a file in service is accepted although a copy is there: a copy
 // waits for the next start when the editor saw nothing go. Unit cases say when it does.
 // What the operations never do, because the result is a known limit and not a fault:
-//   - Put a file at a path that another file had, or has kept for its return (a file moved onto a path that
-//     has a record).
+//   - Put a file at a path that another file had, or has kept for its return, or that an asset had until this pass
+//     (a file moved onto a path that has a record). A file with the uuid at the asset's path is the asset,
+//     whatever was there before.
 //   - Give a copy a path that the scan's claim order asks before the path of the asset it was copied from
 //     (shorter, or as long and sorting first). File managers give copies longer names ("x - Copy").
 //   - Move a source without its .meta, or damage a .meta.
@@ -121,6 +124,7 @@ namespace {
         bool open = false;           // who the asset is is left to the engine until the next check
         bool adopted = false;        // the owner is one the engine chose, not the file the uuid was made for
         std::vector<std::string> heldAt = {};   // every path the uuid was in service at
+        std::string standInText = {};           // what a copy that has the uuid held after the last scan; empty = none
     };
 
     struct sequence_model {
@@ -225,6 +229,7 @@ namespace {
             sequence_model mModel = {};
             std::vector<file_action> mActions = {};   // of the operation that is being drawn
             std::vector<usize> mArrivals = {};        // files that came to a new path with their .meta in this pass
+            bool mScanned = false;                    // a scan ran since the truths were last checked
             std::vector<std::string> mSteps = {};
             std::string mViolation = {};
 
@@ -330,6 +335,7 @@ namespace {
             /// left out, the scan has decided which file is the asset.
             /// </summary>
             void scanned() {
+                mScanned = true;
                 for (model_uuid &entry : mModel.uuids) {
                     const bool copyHadIt = entry.holder != NOT_A_FILE && entry.holder != entry.owner;
                     if (present(entry.owner) || copyHadIt) {
@@ -803,13 +809,14 @@ namespace {
                         file.uuid = meta.value().id;
                         file.hasMeta = true;
                         mModel.uuids.push_back(
-                          model_uuid{file.uuid, index, NOT_A_FILE, file.path, {}, false, false, {}}
+                          model_uuid{file.uuid, index, NOT_A_FILE, file.path, {}, false, false, {}, {}}
                         );
                     } else if (meta.value().id != file.uuid) {
                         return fail(std::format("the uuid in the .meta of {} was changed", file.path));
                     }
                 }
                 check_uuids();
+                mScanned = false;
                 check_files();
                 check_records();
             }
@@ -839,6 +846,15 @@ namespace {
                     }
                     if (entry.holder == entry.owner) {
                         entry.path = mModel.files[entry.owner].path;
+                        entry.standInText.clear();
+                    } else if (entry.holder != NOT_A_FILE && mScanned) {
+                        const std::string &text = mModel.files[entry.holder].text;
+                        if (!entry.standInText.empty() && entry.standInText != text) {
+                            entry.adopted = true;
+                            entry.owner = entry.holder;   // people went on working on the copy
+                            entry.path = mModel.files[entry.owner].path;
+                        }
+                        entry.standInText = text;
                     }
                     entry.recordAt = entry.holder != NOT_A_FILE ? mModel.files[entry.holder].path : std::string();
                     if (entry.holder != NOT_A_FILE) {

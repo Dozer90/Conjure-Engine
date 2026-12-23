@@ -63,7 +63,7 @@ class CONJURE_API asset_database
 <tr><td>private</td><td><code class="signature">mIndexById</code></td><td><code class="signature"><a href="../../core/containers/flat-hash-map/flat-hash-map.html">core::<wbr>flat_<wbr>hash_<wbr>map</a>&lt;<wbr>asset_<wbr>id,<wbr> <a href="../../core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mIndexByPath</code></td><td><code class="signature"><a href="../../core/containers/flat-hash-map/flat-hash-map.html">core::<wbr>flat_<wbr>hash_<wbr>map</a>&lt;<wbr>std::<wbr>string,<wbr> <a href="../../core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mJobs</code></td><td><code class="signature"><a href="../../core/jobs/job-system/jobs-job-system.html">core::jobs::job_system</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mLeftOut</code></td><td><code class="signature"><a href="../../core/containers/flat-hash-map/flat-hash-set.html">core::<wbr>flat_<wbr>hash_<wbr>set</a>&lt;<wbr>std::<wbr>string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLeftOut</code></td><td><code class="signature"><a href="../../core/containers/flat-hash-map/flat-hash-map.html">core::<wbr>flat_<wbr>hash_<wbr>map</a>&lt;<wbr>std::<wbr>string,<wbr> <a href="asset-database-left-out-file.html">left_<wbr>out_<wbr>file</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMounts</code></td><td><code class="signature">std::vector&lt;<a href="asset-mount.html">asset_mount</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMutex</code></td><td><code class="signature"><span class="k">mutable</span> std::<wbr>shared_<wbr>mutex</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPlatform</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -89,7 +89,7 @@ class CONJURE_API asset_database
 <div class="function-declaration" id="function-add-file-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; add_file(
     std::string_view assetPath);</code></pre></div>
 
-<p>Registers a source that exists on disk but was not scanned yet, creating its .meta. <code>NOT_FOUND</code> when the file is missing, <code>ALREADY_EXISTS</code> when it is known, <code>INVALID_ARGUMENT</code> when the path leaves its mount (&quot;assets://../x&quot;, an absolute path), is inside the cache, or has no .meta and a name that is not portable (the answer <code>create_asset</code> and <code>move_asset</code> give). A sub-asset whose uuid in an existing .meta is already taken gets no record (<code>WARN</code>). A file whose .meta carries the uuid of an asset whose own source is gone is that asset, moved or renamed with its meta outside the editor: its record and sub-assets are re-pointed to the new path and its uuid is returned. Sub-assets the records know and the moved meta lacks are written into it. A move repairs nothing: a source whose import had failed, or whose meta lists a sub-asset uuid that another asset has now, is stale and is imported once more. <code>DUPLICATE_UUID</code> when the uuid&#x27;s source is still there (a copy), when the uuid is a sub-asset&#x27;s, or when either mount is read-only; the message names the asset that has the uuid and what to do. Either of the two files can be the one to keep, and the message says how to keep each. When another file has taken the asset&#x27;s path, this file may be the asset: the message says to keep both and restart, since the next <code><a href="#function-scan-1">scan</a>()</code> tells them apart. A source whose .meta a scan could not read is still there, also once the .meta is repaired. A file that a scan left out as a copy counts as not known here, and is asked again.</p>
+<p>Registers a source that exists on disk but was not scanned yet, creating its .meta. <code>NOT_FOUND</code> when the file is missing, <code>ALREADY_EXISTS</code> when it is known, <code>INVALID_ARGUMENT</code> when the path leaves its mount (&quot;assets://../x&quot;, an absolute path), is inside the cache, or has no .meta and a name that is not portable (the answer <code>create_asset</code> and <code>move_asset</code> give). A sub-asset whose uuid in an existing .meta is already taken gets no record (<code>WARN</code>). A file whose .meta carries the uuid of an asset whose own source is gone is that asset, moved or renamed with its meta outside the editor: its record and sub-assets are re-pointed to the new path and its uuid is returned. Sub-assets the records know and the moved meta lacks are written into it. A move repairs nothing: a source whose import had failed, or whose meta lists a sub-asset uuid that another asset has now, is stale and is imported once more. <code>DUPLICATE_UUID</code> when the uuid&#x27;s source is still there (a copy), when the uuid is a sub-asset&#x27;s, or when either mount is read-only; the message names the asset that has the uuid and what to do. Either of the two files can be the one to keep, and the message says how to keep each, except that the file of a read-only mount or of a sub-asset is not for removing: this file&#x27;s .meta is. When another file has taken the asset&#x27;s path, this file may be the asset: the message says to keep both and restart, since the next <code><a href="#function-scan-1">scan</a>()</code> tells them apart. A source whose .meta a scan could not read is still there, also once the .meta is repaired. A file that a scan left out as a copy counts as not known here, and is asked again.</p>
 
 #### `add_mount` {#function-add-mount}
 
@@ -326,7 +326,7 @@ class CONJURE_API asset_database
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id,
     std::string_view originalPath);</code></pre></div>
 
-<p>Remembers that a copy took over the uuid of a primary whose own source, at <code>originalPath</code> (an asset path), and its .meta had gone. The hot reload controller calls it; a <code><a href="#function-scan-1">scan</a>()</code> that gives a uuid to a file it knows for a copy remembers the same. The snapshot saves it, so the source gets the uuid back when it returns to that path with its own .meta: from the hot reload controller while the editor is open, else from the next <code><a href="#function-scan-1">scan</a>()</code>. It ends when the asset is at that path again, however it came there, and at the first <code><a href="#function-scan-1">scan</a>()</code> that finds no record of the uuid (the asset was deleted, and the delete was not undone). An asset keeps the last 8 such paths.</p>
+<p>Remembers that a copy took over the uuid of a primary whose own source, at <code>originalPath</code> (an asset path), and its .meta had gone. The hot reload controller calls it; a <code><a href="#function-scan-1">scan</a>()</code> that gives a uuid to a file it knows for a copy remembers the same. The snapshot saves it, so the source gets the uuid back when it returns to that path with its own .meta: from the hot reload controller while the editor is open, else from the next <code><a href="#function-scan-1">scan</a>()</code>. It ends when the asset is at that path again, however it came there, when <code><a href="#function-move-asset-1">move_asset</a>()</code> moves it, and at the first <code><a href="#function-scan-1">scan</a>()</code> that finds no record of the uuid (the asset was deleted, and the delete was not undone). It also ends once the copy is the file people work on: a <code><a href="#function-scan-1">scan</a>()</code> notes what the copy holds, and a later one that finds other content there, and the source still away, ends it. An asset keeps the last 8 such paths.</p>
 
 #### `revision` {#function-revision}
 
@@ -412,6 +412,11 @@ class CONJURE_API asset_database
 #### `detect_cycles_locked` {#function-detect-cycles-locked}
 
 <div class="function-declaration" id="function-detect-cycles-locked-1"><pre><code><span class="k">void</span> detect_cycles_locked();</code></pre></div>
+
+#### `end_taken_uuids` {#function-end-taken-uuids}
+
+<div class="function-declaration" id="function-end-taken-uuids-1"><pre><code><span class="k">void</span> end_taken_uuids(
+    <span class="k">const</span> <a href="../../core/containers/flat-hash-map/flat-hash-map.html">core::flat_hash_map</a>&lt;asset_id, std::string&gt; &amp;heldAt);</code></pre></div>
 
 #### `ensure_open` {#function-ensure-open}
 
@@ -553,6 +558,11 @@ class CONJURE_API asset_database
     <span class="k">const</span> <a href="asset-record.html">asset_record</a> &amp;record) <span class="k">const</span>;</code></pre></div>
 
 <p>Whether the record&#x27;s asset still has its own files: a source at the record&#x27;s path, and a .meta beside it that names the record&#x27;s uuid. Reads both, and takes no lock.</p>
+
+#### `stand_in_hash` {#function-stand-in-hash}
+
+<div class="function-declaration" id="function-stand-in-hash-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u64">u64</a> stand_in_hash(
+    <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id) <span class="k">const</span>;</code></pre></div>
 
 #### `sub_asset_owner_locked` {#function-sub-asset-owner-locked}
 

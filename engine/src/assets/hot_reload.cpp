@@ -146,10 +146,15 @@ namespace {
     }
 
     /// <summary>
-    /// How many names of 'before' the path 'now' has kept, at its end and at its start: 2 for "b/props/robot.ta"
-    /// (the folder above was renamed) and for "a/props/hero.ta" (the file was), when it was "a/props/robot.ta".
+    /// How many names of a path differ between 'before' and 'now', beside those it kept at its end and at its
+    /// start: 1 for "b/props/robot.ta" (the folder above was renamed), for "a/props/hero.ta" (the file was) and for
+    /// "backup/a/props/robot.ta", when it was "a/props/robot.ta".
     /// </summary>
-    usize kept_names(std::string_view before, std::string_view now) noexcept {
+    usize changed_names(std::string_view before, std::string_view now) noexcept {
+        const auto names_in = [](std::string_view path) {
+            return path.empty() ? 0 : static_cast<usize>(std::count(path.begin(), path.end(), '/')) + 1;
+        };
+        const usize names = std::max(names_in(before), names_in(now));
         usize kept = 0;
         while (!before.empty() && core::vfs::path_utils::filename(before) == core::vfs::path_utils::filename(now)) {
             ++kept;
@@ -166,7 +171,7 @@ namespace {
             before.remove_prefix(std::min(nameBefore + 1, before.size()));
             now.remove_prefix(std::min(nameNow + 1, now.size()));
         }
-        return kept;
+        return names - kept;
     }
 
     /// <summary>
@@ -180,13 +185,13 @@ namespace {
     /// <summary>
     /// The order in which files are asked, as indices into 'candidates': the scan's claim order, but of the
     /// files that carry the uuid of one known asset the likeliest to be that asset is asked first. That is the
-    /// file that kept the most names of the asset's path (when the folder above was renamed, a backup in a
-    /// sibling folder has another folder name), then one with the size and write time of the record.
+    /// file whose path differs from the asset's in the fewest names (when the folder above was renamed, a backup
+    /// in a sibling folder has another folder name too), then one with the size and write time of the record.
     /// </summary>
     std::vector<usize> asking_order(const asset_database &database, std::span<const uuid_candidate> candidates) {
         struct place {
             usize index = 0;
-            usize kept = 0;
+            usize changed = 0;
             bool sameFile = false;
         };
         std::vector<place> places = {};
@@ -215,13 +220,13 @@ namespace {
                 place &candidate = places[position];
                 const std::string_view filePath = candidates[candidate.index].filePath;
                 const core::result<core::vfs::file_stat> stat = database.vfs().stat(filePath);
-                candidate.kept = kept_names(before, filePath);
+                candidate.changed = changed_names(before, filePath);
                 candidate.sameFile = stat.has_value() && stat.value().size == record->sourceSize &&
                   static_cast<i64>(stat.value().writeTimeNanoseconds) == record->sourceWriteTime;
                 group.push_back(candidate);
             }
             std::stable_sort(group.begin(), group.end(), [](const place &left, const place &right) {
-                return left.kept != right.kept ? left.kept > right.kept : left.sameFile && !right.sameFile;
+                return left.changed != right.changed ? left.changed < right.changed : left.sameFile && !right.sameFile;
             });
             for (usize member = 0; member < group.size(); ++member) {
                 places[positions[member]] = group[member];
@@ -869,13 +874,11 @@ bool hot_reload_controller::give_back(
         }
         return false;
     }
-    CONJURE_LOG_INFO(
-      LOG_ASSETS,
-      "{} is back and is asset {} again; its copy {} is left out again",
-      assetPath,
-      uuid,
-      *holder
-    );
+    if (mDatabase->vfs().exists(*holderFile)) {
+        CONJURE_LOG_WARN(LOG_ASSETS, "{}", detail::given_back_message(assetPath, uuid, *holder));
+    } else {
+        CONJURE_LOG_INFO(LOG_ASSETS, "{} is back and is asset {} again", assetPath, uuid);
+    }
     note_added(*mDatabase, returned.value(), outDirty, outCurrent);
     // Imported, whatever its cached files say: they were made from the copy, and the record lists the side
     // files the copy read. Hashed with those, a model that came back beside its own would pass for imported

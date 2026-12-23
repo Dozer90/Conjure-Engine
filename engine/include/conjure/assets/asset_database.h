@@ -190,6 +190,15 @@ namespace conjure::assets {
             struct taken_uuid {
                 asset_id id = {};
                 std::string originalPath = {};
+                u64 standInHash = 0;   // what the copy held when a scan first saw it with the uuid; 0 = none did
+            };
+
+            /// <summary>
+            /// Size and write time of a file that add_file() refused as a copy.
+            /// </summary>
+            struct left_out_file {
+                u64 size = 0;
+                i64 writeTime = 0;
             };
 
             struct source_job;
@@ -216,7 +225,7 @@ namespace conjure::assets {
             core::flat_hash_map<asset_id, sub_asset_claim> mSubAssetClaims = {};   // by sub-asset uuid; main thread
             u64 mStaleFingerprint = 0;   // the importers and types the last full stale pass saw; main thread
             std::vector<taken_uuid> mTaken = {};   // of one uuid in the order it was taken; saved; main thread
-            core::flat_hash_set<std::string> mLeftOut = {};   // copies add_file() refused since the scan; main thread
+            core::flat_hash_map<std::string, left_out_file> mLeftOut = {};   // refused since the scan; main thread
             u32 mSnapshotHolds = 0;      // open hold_snapshot() calls; main thread
             bool mSnapshotDue = false;   // an edit asked for the snapshot while a hold was open; main thread
             core::flat_hash_set<std::string> mSharedPaths = {};   // paths of two records or more; with mMutex
@@ -384,7 +393,8 @@ namespace conjure::assets {
             /// a sub-asset uuid that another asset has now, is stale and is imported once more. DUPLICATE_UUID
             /// when the uuid's source is still there (a copy), when the uuid is a sub-asset's, or when either
             /// mount is read-only; the message names the asset that has the uuid and what to do. Either
-            /// of the two files can be the one to keep, and the message says how to keep each. When another file
+            /// of the two files can be the one to keep, and the message says how to keep each, except that the
+            /// file of a read-only mount or of a sub-asset is not for removing: this file's .meta is. When another file
             /// has taken the asset's path, this file may be the asset: the message says to keep both and restart,
             /// since the next scan() tells them apart. A source whose .meta a scan could not read is still
             /// there, also once the .meta is repaired. A file that a scan left out as a copy counts as not
@@ -417,8 +427,10 @@ namespace conjure::assets {
             /// uuid to a file it knows for a copy remembers the same. The snapshot saves it, so the source
             /// gets the uuid back when it returns to that path with its own .meta: from the hot reload controller
             /// while the editor is open, else from the next scan(). It ends when the asset is at that path again,
-            /// however it came there, and at the first scan() that finds no record of the uuid (the asset was
-            /// deleted, and the delete was not undone). An asset keeps the last 8 such paths.
+            /// however it came there, when move_asset() moves it, and at the first scan() that finds no record of
+            /// the uuid (the asset was deleted, and the delete was not undone). It also ends once the copy is the
+            /// file people work on: a scan() notes what the copy holds, and a later one that finds other content
+            /// there, and the source still away, ends it. An asset keeps the last 8 such paths.
             /// </summary>
             void remember_taken_uuid(const asset_id &id, std::string_view originalPath);
 
@@ -646,6 +658,10 @@ namespace conjure::assets {
             [[nodiscard]] core::result<void> persist_snapshot();
             // remember_taken_uuid() without saving.
             void note_taken_uuid(const asset_id &id, std::string_view originalPath);
+            // What the file that has the uuid holds, 0 when it cannot be read there or does not carry the uuid.
+            [[nodiscard]] u64 stand_in_hash(const asset_id &id) const;
+            // A scan's look at the copies that have a taken uuid; 'heldAt' is where each had it before the scan.
+            void end_taken_uuids(const core::flat_hash_map<asset_id, std::string> &heldAt);
             // The asset is at 'assetPath' again: ends what was remembered of that path and of later ones.
             void forget_taken_uuid(const asset_id &id, std::string_view assetPath);
             [[nodiscard]] core::result<void> set_source_status(const asset_id &id, bool present);

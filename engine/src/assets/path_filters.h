@@ -1,15 +1,19 @@
 #pragma once
 
+#include "conjure/assets/asset_types.h"
+
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/path_utils.h"
 
+#include <format>
+#include <string>
 #include <string_view>
 
 // Paths the scan, the watcher and hot reload must never treat as sources (docs/design/05_assets.md
 // section 6: "*.tmp ignored"). Atomic writes name their temporaries "<file>.tmp" (the cache, the
 // pack) or "<file>.tmp-<uuid>" (core::vfs::write_file_atomic, used for every .meta), so a crash
 // mid-write can leave either form next to a source. And the order in which the scan and hot reload ask
-// sources for the uuids their metas name.
+// sources for the uuids their metas name, with the line both log when an asset takes its uuid back.
 
 namespace conjure::assets::detail {
 
@@ -31,5 +35,24 @@ namespace conjure::assets::detail {
     /// </summary>
     [[nodiscard]] inline bool claims_before(std::string_view left, std::string_view right) noexcept {
         return left.size() != right.size() ? left.size() < right.size() : left < right;
+    }
+
+    /// <summary>
+    /// The WARN for an asset that is back at 'assetPath' and has its uuid back from the copy at 'copyPath', from a
+    /// scan and from the hot reload controller. It names both files and says how to keep the copy instead.
+    /// </summary>
+    [[nodiscard]] inline std::string given_back_message(
+      std::string_view assetPath,
+      const asset_id &uuid,
+      std::string_view copyPath
+    ) {
+        return std::format(
+          "{} is back and is asset {} again, so the project uses it and leaves out {}, which had the uuid meanwhile. "
+          "To keep that file instead, remove {} and its .meta, and restart the editor",
+          assetPath,
+          uuid,
+          copyPath,
+          assetPath
+        );
     }
 }

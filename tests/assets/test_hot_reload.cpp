@@ -2068,7 +2068,13 @@ TEST_SUITE("assets/hot_reload") {
         CHECK(pipeline.database->status_of(prop) == asset_record_status::OK);
         CHECK(handle.state() == asset_state::LOADED);
         CHECK(CONJURE_REQUIRE_NOT_NULL(handle.get<test_asset>()).content == "prop");
-        CHECK(logs.count(core::log_level::WARN) == 1);   // the copy's first refusal, and nothing since
+        // The copy's first refusal, and the line that says which of the two files the project uses now.
+        CHECK(logs.count(core::log_level::WARN) == 2);
+        CHECK(logs.contains(
+          core::log_level::WARN,
+          "assets://prop.ta is back and is asset " + prop.to_string() +
+            " again, so the project uses it and leaves out assets://kept/prop.ta"
+        ));
 
         // The copy is a refused copy again: it is offered the uuid the next time the asset goes.
         fixture.tick();
@@ -2262,7 +2268,8 @@ TEST_SUITE("assets/hot_reload") {
             const std::optional<asset_id> copy = reopened.find_by_path(copyAt);
             REQUIRE(copy.has_value());
             CHECK(reopened.status_of(*copy) == asset_record_status::DUPLICATE_UUID);
-            CHECK(logs.count(core::log_level::WARN) == warnings + 1);
+            CHECK(logs.count(core::log_level::WARN) == warnings + 2);
+            CHECK(logs.contains(core::log_level::WARN, "so the project uses it and leaves out " + copyAt));
             CHECK(logs.contains(core::log_level::WARN, "already owned by assets://prop.ta; excluded"));
         }
 
@@ -2479,6 +2486,34 @@ TEST_SUITE("assets/hot_reload") {
         CHECK(text_of(pipeline.cache().read(robot).value().payload) == "robot");
     }
 
+    TEST_CASE("regression - an asset copied to a new folder keeps its uuid against a mirrored backup") {
+        // The backup has the old path below its own folder, the folder the asset is copied to has another name.
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        pipeline_fixture &pipeline = fixture.pipeline;
+        core::vfs::file_system &files = *pipeline.fileSystem;
+        const auto settle = [&fixture] {
+            for (u32 update = 0; update < 3; ++update) {
+                fixture.tick();
+            }
+        };
+        pipeline.write_source("art/robot.ta", "robot");
+        pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const asset_id robot = pipeline.id_of("art/robot.ta");
+        copy_outside_editor(files, "assets/art/robot.ta", "assets/backup/art/robot.ta");
+        settle();
+        pipeline.write_source("art/robot.ta", "the robot, painted");
+        settle();
+        copy_outside_editor(files, "assets/art/robot.ta", "assets/stage/robot.ta");
+        settle();
+        CONJURE_REQUIRE_OK(files.remove_all("assets/art"));
+        settle();
+        CHECK(pipeline.database->find_by_path("assets://stage/robot.ta") == std::optional<asset_id>(robot));
+        CHECK_FALSE(pipeline.database->find_by_path("assets://backup/art/robot.ta").has_value());
+        CHECK(text_of(pipeline.cache().read(robot).value().payload) == "the robot, painted");
+    }
+
     TEST_CASE("regression - an asset renamed in the update that copies its folder keeps its uuid") {
         // The copy kept the asset's file name and the asset kept its folder: the size and write time decide.
         reload_fixture fixture = {};
@@ -2567,6 +2602,149 @@ TEST_SUITE("assets/hot_reload") {
         CONJURE_REQUIRE_OK(reopened.scan());
         CHECK(reopened.find_by_path("assets://copy/n1.ta") == std::optional<asset_id>(robot));
         CHECK(reopened.status_of(robot) == asset_record_status::OK);
+    }
+
+    TEST_CASE("regression - an asset moved to where a copy is, with the editor closed, is not taken for the copy") {
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        pipeline_fixture &pipeline = fixture.pipeline;
+        core::vfs::file_system &files = *pipeline.fileSystem;
+        pipeline.write_source("a/n1.ta", "robot");
+        pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const asset_id robot = pipeline.id_of("a/n1.ta");
+        copy_outside_editor(files, "assets/a/n1.ta", "assets/copy/n1.ta");
+        SUBCASE("a scan had left the copy out") {
+            CONJURE_REQUIRE_OK(pipeline.database->scan());
+            move_outside_editor(files, "assets/copy/n1.ta", "assets/copy/n2.ta");
+            move_outside_editor(files, "assets/a/n1.ta", "assets/copy/n1.ta");
+        }
+        SUBCASE("the copy was refused in the session, and an export scans before the watcher looks") {
+            fixture.tick();
+            move_outside_editor(files, "assets/copy/n1.ta", "assets/copy/n2.ta");
+            move_outside_editor(files, "assets/a/n1.ta", "assets/copy/n1.ta");
+            CONJURE_REQUIRE_OK(pipeline.database->scan());
+        }
+        asset_database reopened(files, pipeline.importers, pipeline.manager->types(), &pipeline.jobs);
+        CONJURE_REQUIRE_OK(reopened.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(reopened.add_mount("engine", "engine"));
+        CONJURE_REQUIRE_OK(reopened.open(".conjure/cache", "test"));
+        CONJURE_REQUIRE_OK(reopened.scan());
+        CHECK(reopened.find_by_path("assets://copy/n1.ta") == std::optional<asset_id>(robot));
+        CHECK(reopened.status_of(robot) == asset_record_status::OK);
+    }
+
+    TEST_CASE("hot_reload - a copy that is saved while the editor is closed is still known for a copy") {
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        pipeline_fixture &pipeline = fixture.pipeline;
+        core::vfs::file_system &files = *pipeline.fileSystem;
+        pipeline.write_source("robot.ta", "robot");
+        pipeline.scan_and_import();
+        const asset_id robot = pipeline.id_of("robot.ta");
+        copy_outside_editor(files, "assets/robot.ta", "assets/robot - Copy.ta");
+        CONJURE_REQUIRE_OK(pipeline.database->scan());
+
+        // The copy has the shorter path of the two that carry the uuid at the next start.
+        pipeline.write_source("robot - Copy.ta", "the copy, saved");
+        move_outside_editor(files, "assets/robot.ta", "assets/characters/heroes/robot.ta");
+        asset_database reopened(files, pipeline.importers, pipeline.manager->types(), &pipeline.jobs);
+        CONJURE_REQUIRE_OK(reopened.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(reopened.add_mount("engine", "engine"));
+        CONJURE_REQUIRE_OK(reopened.open(".conjure/cache", "test"));
+        CONJURE_REQUIRE_OK(reopened.scan());
+        CHECK(reopened.find_by_path("assets://characters/heroes/robot.ta") == std::optional<asset_id>(robot));
+        CHECK(reopened.status_of(robot) == asset_record_status::OK);
+    }
+
+    TEST_CASE("regression - a file at the old path takes nothing from a copy that people went on working on") {
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        pipeline_fixture &pipeline = fixture.pipeline;
+        core::vfs::file_system &files = *pipeline.fileSystem;
+        const auto settle = [&fixture] {
+            for (u32 update = 0; update < 3; ++update) {
+                fixture.tick();
+            }
+        };
+        pipeline.write_source("chars/robot.ta", "robot");
+        pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const asset_id robot = pipeline.id_of("chars/robot.ta");
+
+        // Moved by a copy and a delete, which gives the uuid to the copy. The old version is kept outside.
+        copy_outside_editor(files, "assets/chars/robot.ta", "assets/models/robot.ta");
+        settle();
+        CONJURE_REQUIRE_OK(files.rename("assets/chars", "kept"));
+        settle();
+        REQUIRE(pipeline.database->find_by_path("assets://models/robot.ta") == std::optional<asset_id>(robot));
+        REQUIRE(pipeline.database->was_uuid_taken_from(robot, "assets://chars/robot.ta"));
+        std::string at = "assets://models/robot.ta";
+        bool remembered = false;
+
+        SUBCASE("it is saved in a later run") {
+            CONJURE_REQUIRE_OK(pipeline.database->scan());
+            pipeline.write_source("models/robot.ta", "the robot, painted");
+            settle();
+        }
+        SUBCASE("it is saved in the run of the move, with one start in between: a visit to another branch") {
+            pipeline.write_source("models/robot.ta", "the robot, painted");
+            settle();
+            remembered = true;
+        }
+        SUBCASE("it is not saved") {
+            CONJURE_REQUIRE_OK(pipeline.database->scan());
+            settle();
+            remembered = true;
+        }
+        SUBCASE("it goes in a later run, and another copy with other content takes the uuid") {
+            copy_outside_editor(files, "assets/models/robot.ta", "assets/older/robot.ta");
+            pipeline.write_source("older/robot.ta", "an old robot");
+            CONJURE_REQUIRE_OK(pipeline.database->scan());
+            settle();
+            CONJURE_REQUIRE_OK(files.remove_all("assets/models"));
+            settle();
+            at = "assets://older/robot.ta";
+            remembered = true;
+        }
+        SUBCASE("it is moved in the editor") {
+            CONJURE_REQUIRE_OK(pipeline.database->move_asset(robot, "assets://models/hero.ta"));
+            settle();
+            at = "assets://models/hero.ta";
+        }
+        const auto start = [&pipeline](asset_database &database) {
+            CONJURE_REQUIRE_OK(database.add_mount("assets", "assets"));
+            CONJURE_REQUIRE_OK(database.add_mount("engine", "engine"));
+            CONJURE_REQUIRE_OK(database.open(".conjure/cache", "test"));
+            CONJURE_REQUIRE_OK(database.scan());
+            CONJURE_REQUIRE_OK(database.import_stale(pipeline.jobs));
+        };
+        asset_database later(files, pipeline.importers, pipeline.manager->types(), &pipeline.jobs);
+        start(later);
+        CHECK(later.was_uuid_taken_from(robot, "assets://chars/robot.ta") == remembered);
+        CHECK(later.find_by_path(at) == std::optional<asset_id>(robot));
+
+        CONJURE_REQUIRE_OK(files.rename("kept", "assets/chars"));
+        if (!remembered) {
+            const core::result<asset_id> refused = later.add_file("assets://chars/robot.ta");
+            CONJURE_CHECK_ERROR(refused, assets_error::DUPLICATE_UUID);
+            const std::string message = refused.has_value() ? std::string() : refused.get_error().to_string();
+            CAPTURE(message);
+            CHECK(message.find("which " + at + " has, so the project uses that file") != std::string::npos);
+        }
+        const usize warnings = logs.count(core::log_level::WARN);
+        asset_database last(files, pipeline.importers, pipeline.manager->types(), &pipeline.jobs);
+        start(last);
+        const std::string expected = remembered ? "assets://chars/robot.ta" : at;
+        CHECK(last.find_by_path(expected) == std::optional<asset_id>(robot));
+        CHECK(last.status_of(robot) == asset_record_status::OK);
+        const bool said = logs.contains(
+          core::log_level::WARN,
+          "leaves out " + at + ", which had the uuid meanwhile. To keep that file instead, remove "
+            "assets://chars/robot.ta and its .meta"
+        );
+        CHECK(said == remembered);
+        CHECK(logs.count(core::log_level::WARN) == warnings + (remembered ? 2 : 1));   // and the file left out
     }
 
     TEST_CASE("regression - an asset takes its uuid back from a copy that a scan gave it to") {
