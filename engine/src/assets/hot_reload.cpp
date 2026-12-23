@@ -460,10 +460,15 @@ void hot_reload_controller::reload_deferred() {
             ++mLastReport.reloads;
         } else if (is_in_flight(state)) {
             stillPending.push_back(id);
+        } else if (state == asset_state::FAILED && has_ok_record(*mDatabase, id)) {
+            // The load that was in flight failed, and it may have read what was cached before the import. What
+            // is cached now is newer, and nothing else would try the slot: load() queues only an UNLOADED one.
+            // It is tried once, since it leaves the list here.
+            mManager->retry_failed(id);
+            mLastReport.reloaded.push_back(id);
+            ++mLastReport.reloads;
         }
-        // UNLOADED: nothing resident is out of date, and the next load() reads the new blob. FAILED stays
-        // failed, because load() queues only an UNLOADED slot: update() retries it when an import replaces its
-        // cached file, and retry_missed() when it missed a source that came back.
+        // UNLOADED: nothing resident is out of date, and the next load() reads the new blob.
     }
     mDeferred.swap(stillPending);
 }

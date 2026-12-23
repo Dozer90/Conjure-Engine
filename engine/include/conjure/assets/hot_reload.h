@@ -72,7 +72,8 @@ namespace conjure::assets {
             /// still in flight when its source comes back is retried once if it then fails for the
             /// source it missed. A changed UNLOADED slot gets its new type without loading. A type
             /// switch supersedes an in-flight load. First discoveries and same-type changes wait for
-            /// LOADED.
+            /// LOADED; when the load they wait for fails instead, the slot is loaded once more, from
+            /// what is cached by then.
             /// </summary>
             void update();
 

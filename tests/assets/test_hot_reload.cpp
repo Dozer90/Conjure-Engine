@@ -618,6 +618,84 @@ TEST_SUITE("assets/hot_reload") {
         CHECK(controller.reloads_this_frame() == 0);
     }
 
+    TEST_CASE("regression - a source changed while its slot is LOADING is loaded again when that load fails "
+              "[parallel]") {
+        pipeline_fixture pipeline(4, asset_type_flags::NONE);
+        polling_file_watcher watcher(*pipeline.fileSystem, pipeline.jobs, 0.0);
+        hot_reload_controller controller(*pipeline.database, *pipeline.manager, watcher, pipeline.jobs);
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        pipeline.write_source("slow.ta", "v1");
+        pipeline.scan_and_import();
+        const asset_id slow = pipeline.id_of("slow.ta");
+        watcher.add_root("assets");
+        CONJURE_REQUIRE_OK(watcher.snapshot());
+        const auto frame = [&watcher, &controller] {
+            CONJURE_REQUIRE_OK(watcher.scan_now());
+            CONJURE_REQUIRE_OK(watcher.scan_now());
+            controller.update();
+        };
+
+        // The load job parks in load_cpu with the v1 payload; the source then changes and is imported.
+        controls().blockLoadCpu = true;
+        asset_handle handle = pipeline.manager->load(slow);
+        pipeline.manager->update();
+        REQUIRE(conjure::testing::spin_until_polls([] {
+            return controls().loadCpuCalls.load() != 0;
+        }));
+        REQUIRE(handle.state() == asset_state::LOADING);
+        pipeline.write_source("slow.ta", "v2");
+        frame();
+        REQUIRE(controller.deferred_count() == 1);
+
+        bool sourceGone = false;
+        bool newerLoads = true;
+        SUBCASE("what is cached now loads") {}
+        SUBCASE("what is cached now fails too: it was tried once") {
+            newerLoads = false;
+        }
+        SUBCASE("the source is gone by then: there is nothing newer to try") {
+            CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/slow.ta"));
+            CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/slow.ta.meta"));
+            frame();
+            REQUIRE(pipeline.database->status_of(slow) == std::optional(asset_record_status::MISSING_SOURCE));
+            sourceGone = true;
+        }
+        CAPTURE(sourceGone);
+        CAPTURE(newerLoads);
+
+        // The load that was in flight fails for what it read before the change.
+        controls().failLoadCpu = true;
+        controls().blockLoadCpu = false;
+        pipeline.manager->flush();
+        controls().failLoadCpu = !newerLoads;
+        REQUIRE(handle.state() == asset_state::FAILED);
+        const u32 loadsBefore = controls().loadCpuCalls.load();
+
+        const std::vector<asset_id> retried = sourceGone ? std::vector<asset_id>{} : std::vector<asset_id>{slow};
+        frame();
+        CHECK(controller.reloads_this_frame() == retried.size());
+        CHECK(controller.last_report().reloaded == retried);
+        CHECK(controller.deferred_count() == 0);
+        pipeline.manager->flush();
+        CHECK(controls().loadCpuCalls.load() == loadsBefore + (sourceGone ? 0u : 1u));
+        if (!sourceGone && newerLoads) {
+            REQUIRE(handle.state() == asset_state::LOADED);
+            CHECK(handle.get<test_asset>()->content == "v2");
+        } else {
+            CHECK(handle.state() == asset_state::FAILED);
+        }
+
+        // Tried once: nothing more happens to it in the frames that follow.
+        for (u32 later = 0; later < 3; ++later) {
+            CAPTURE(later);
+            frame();
+            CHECK(controller.reloads_this_frame() == 0);
+            pipeline.manager->flush();
+        }
+        CHECK(controls().loadCpuCalls.load() == loadsBefore + (sourceGone ? 0u : 1u));
+    }
+
     TEST_CASE("regression - a load that reads a missing source just before it returns is retried once it fails "
               "[parallel]") {
         enum class comes_back : u8 { AS_IT_WAS, BROKEN, MOVED };

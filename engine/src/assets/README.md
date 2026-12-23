@@ -51,7 +51,8 @@ in a file's `.meta` with its default settings (code sweep F137).
 Deviations from `05_assets.md` worth knowing: `asset_type_registry::types()` returns
 `std::span<const asset_type_desc *const>` (descriptions live in their own heap blocks so a `find()`
 pointer survives the removal of any other type, as the header promises); `hot_reload_controller`
-defers a same-type reload of an asset still in flight until it is LOADED. The database offers
+defers a same-type reload of an asset still in flight until it is LOADED, and when that load fails instead
+it loads the slot once more, from what is cached by then. The database offers
 `mark_source_missing` / `mark_source_present` so a removed file becomes `MISSING_SOURCE` in a running
 session, and `contains` / `type_of` / `status_of` as allocation-free lookups for the load path.
 
