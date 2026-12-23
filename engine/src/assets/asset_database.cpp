@@ -60,8 +60,9 @@ namespace {
     }
 
     /// <summary>
-    /// A uuid that is never written anywhere: records without a usable uuid (invalid or duplicate
-    /// metas) need an index key for the lifetime of the database.
+    /// A uuid that no file of the project carries: records without a usable uuid (invalid or duplicate
+    /// metas) need an index key for the lifetime of the database. The snapshot stores the record of a copy
+    /// that was left out, and load_snapshot() gives that record a new one.
     /// </summary>
     asset_id transient_id() {
         return asset_id::generate();
@@ -82,7 +83,7 @@ namespace {
     }
 
     /// <summary>
-    /// Records whose uuid is a transient one (never persisted).
+    /// Records whose uuid is a transient one (never the same in two runs).
     /// </summary>
     bool is_transient(asset_record_status status) noexcept {
         return status == asset_record_status::META_INVALID || status == asset_record_status::DUPLICATE_UUID;
@@ -501,15 +502,51 @@ core::result<scan_report> asset_database::scan() {
         std::string relativePath = {};
         std::vector<sub_asset_entry> subAssets = {};
         bool unreadable = false;   // the meta is there but cannot be read: what the records say still holds
+        bool knownCopy = false;    // the last scan left this file out as a copy
     };
     auto declared_by = [&](u32 mountIndex, const std::string &relativePath) -> std::optional<asset_meta> {
         core::result<asset_meta> declared =
           read_asset_meta(file_system_of(mountIndex), meta_path_of(file_path_for(mountIndex, relativePath)));
         return declared.has_value() ? std::optional<asset_meta>(std::move(declared).value()) : std::nullopt;
     };
+    // True for a file the scan before this one left out as a copy (its record is saved in the snapshot).
+    auto known_copy = [&](const std::string &assetPath) -> bool {
+        const auto before = previousByPath.find(assetPath);
+        return before != previousByPath.end() &&
+          previous[before->second].record.status == asset_record_status::DUPLICATE_UUID;
+    };
     // Where every primary uuid is declared now, for an owner that left its old path (moved with its meta while
-    // the editor was closed). Built on first use, because it reads every meta once more.
+    // the editor was closed). Of several files that declare one uuid, a file that was not known as a copy comes
+    // before one that was, and the claim order decides among equals. Built on first use, because it reads every
+    // meta once more.
     std::optional<core::flat_hash_map<asset_id, declared_meta>> declaredNow = std::nullopt;
+    auto declared_now = [&]() -> const core::flat_hash_map<asset_id, declared_meta> & {
+        if (declaredNow.has_value()) {
+            return *declaredNow;
+        }
+        declaredNow.emplace();
+        for (const scanned_source &source : sources) {
+            std::optional<asset_meta> meta = declared_by(source.mountIndex, source.relativePath);
+            if (!meta.has_value()) {
+                continue;
+            }
+            declared_meta declared = declared_meta{source.mountIndex, source.relativePath, std::move(meta->subAssets)};
+            declared.knownCopy = known_copy(make_asset_path(mMounts[source.mountIndex].name, source.relativePath));
+            const auto first = declaredNow->find(meta->id);
+            if (first == declaredNow->end()) {
+                declaredNow->try_emplace(meta->id, std::move(declared));
+            } else if (first->second.knownCopy && !declared.knownCopy) {
+                first->second = std::move(declared);
+            }
+        }
+        return *declaredNow;
+    };
+    // True when a file that was not known as a copy declares 'id' as its own now. Asked for a uuid whose path
+    // holds a meta that declares another: the asset was moved with its meta, and something else is at its path.
+    auto moved_elsewhere = [&](const asset_id &id) -> bool {
+        const auto found = declared_now().find(id);
+        return found != declared_now().end() && !found->second.knownCopy;
+    };
     core::flat_hash_map<asset_id, std::optional<declared_meta>> ownersNow = {};   // by primary uuid, on demand
     auto owner_now = [&](const asset_record &owner) -> const declared_meta * {
         auto known = ownersNow.find(owner.id);
@@ -531,26 +568,15 @@ core::result<scan_report> asset_database::scan() {
                 }
             } else if (meta.value().id == owner.id ||
                        (owner.status != asset_record_status::MISSING_SOURCE &&
-                        !moved_here(meta.value().id, ownerPath))) {
-                // (A top uuid edited by hand is refused by the walk, which keeps the asset's own.)
+                        !moved_here(meta.value().id, ownerPath) && !moved_elsewhere(owner.id))) {
+                // (A top uuid edited by hand is refused by the walk, which keeps the asset's own, unless
+                // another file declares that uuid: then the asset moved, and a new one is at its path.)
                 now = declared_meta{owner.mountIndex, owner.relativePath, std::move(meta.value().subAssets)};
             }
         }
         if (!now.has_value()) {
-            if (!declaredNow.has_value()) {
-                declaredNow.emplace();
-                for (const scanned_source &source : sources) {
-                    std::optional<asset_meta> meta = declared_by(source.mountIndex, source.relativePath);
-                    if (meta.has_value()) {
-                        declaredNow->try_emplace(
-                          meta->id,
-                          declared_meta{source.mountIndex, source.relativePath, std::move(meta->subAssets)}
-                        );
-                    }
-                }
-            }
-            const auto moved = declaredNow->find(owner.id);
-            if (moved != declaredNow->end()) {
+            const auto moved = declared_now().find(owner.id);
+            if (moved != declared_now().end()) {
                 now = moved->second;
             }
         }
@@ -664,24 +690,31 @@ core::result<scan_report> asset_database::scan() {
         }
 
         // A uuid edited by hand in an existing meta would orphan every reference: the in-memory
-        // uuid is kept and the file is left alone for the user to fix. Two cases are not edits
-        // (D1, the meta is the identity): a meta this scan created is a new asset, and the uuid of
-        // a known asset whose source or meta left its old place is that asset moved here.
+        // uuid is kept and the file is left alone for the user to fix. Three cases are not edits
+        // (D1, the meta is the identity): a meta this scan created is a new asset, the uuid of
+        // a known asset whose source or meta left its old place is that asset moved here, and a
+        // path whose asset is declared by another file now holds a new asset. The last is what
+        // a pull leaves that moved an asset and put a different file, with its own meta, where
+        // it was: the old asset keeps its uuid at its new place, and this one inherits nothing.
         const auto previousAtPath = previousByPath.find(assetPath);
+        bool replacesMoved = false;
         if (previousAtPath != previousByPath.end() && !metaCreated) {
             const asset_record &oldRecord = previous[previousAtPath->second].record;
             const bool persistedId = !is_transient(oldRecord.status) &&
               oldRecord.status != asset_record_status::MISSING_SOURCE;
             if (persistedId && oldRecord.id != meta->id && !moved_here(meta->id, assetPath)) {
-                CONJURE_LOG_ERROR(
-                  LOG_ASSETS,
-                  "{}: meta uuid changed from {} to {}; keeping {}",
-                  assetPath,
-                  oldRecord.id,
-                  meta->id,
-                  oldRecord.id
-                );
-                meta->id = oldRecord.id;
+                replacesMoved = moved_elsewhere(oldRecord.id);
+                if (!replacesMoved) {
+                    CONJURE_LOG_ERROR(
+                      LOG_ASSETS,
+                      "{}: meta uuid changed from {} to {}; keeping {}",
+                      assetPath,
+                      oldRecord.id,
+                      meta->id,
+                      oldRecord.id
+                    );
+                    meta->id = oldRecord.id;
+                }
             }
         }
 
@@ -690,8 +723,10 @@ core::result<scan_report> asset_database::scan() {
         // asset it was copied from. The asset that had the uuid before this scan keeps it while a source is at
         // its path and its meta still declares it, whichever of the two is asked first: what refers to the
         // original keeps resolving, and the copy is the one excluded. An asset whose source has left its path
-        // keeps nothing: the file that carries its uuid now is that asset, moved, and the claim order decides
-        // between two such files. Nor does a path whose meta this scan had to write: what is there is a new
+        // keeps nothing: the file that carries its uuid now is that asset, moved. Of two such files, one that
+        // the last scan left out as a copy loses against one it did not know (an old backup copy would
+        // otherwise become the asset because its name is the shorter one), and the claim order decides between
+        // equals. Nor does a path whose meta this scan had to write keep anything: what is there is a new
         // asset (D1). A read-only mount's source is not asked: its uuids come first whoever had them. The
         // owner's meta is read only for a uuid known at another path.
         std::optional<std::string> keptAt = std::nullopt;
@@ -711,6 +746,12 @@ core::result<scan_report> asset_database::scan() {
             if (!sameFile && !gone && std::none_of(replaced.begin(), replaced.end(), renewed)) {
                 keptAt = previous_owner(meta->id, asset_id(), assetPath);
                 owner = keptAt.has_value() ? &*keptAt : nullptr;
+            } else if (gone && known_copy(assetPath)) {
+                const auto first = declared_now().find(meta->id);
+                if (first != declared_now().end() && !first->second.knownCopy) {
+                    keptAt = make_asset_path(mMounts[first->second.mountIndex].name, first->second.relativePath);
+                    owner = &*keptAt;
+                }
             }
         }
         if (owner != nullptr) {
@@ -781,7 +822,7 @@ core::result<scan_report> asset_database::scan() {
         }
 
         // A new asset at a reused path inherits nothing from the asset that used the path before.
-        const entry *old = metaCreated ? nullptr : previous_for(meta->id, assetPath);
+        const entry *old = metaCreated || replacesMoved ? nullptr : previous_for(meta->id, assetPath);
         const bool primaryImported = old != nullptr && old->record.type != asset_type_id::INVALID;
         bool needsHash = true;
         if (old != nullptr) {
@@ -880,7 +921,8 @@ core::result<scan_report> asset_database::scan() {
             // at its last import has neither a record nor a blob, and gets neither back until an
             // import produces it again. A fresh clone (no previous primary) creates every one.
             // Its uuid is still this asset's: without a record to say so, the claim is kept for import().
-            const entry *oldSub = previous_for(sub.id, subAssetPath);
+            // (A new asset at the path of one that moved takes nothing from the sub-assets that were there.)
+            const entry *oldSub = replacesMoved ? nullptr : previous_for(sub.id, subAssetPath);
             if (oldSub == nullptr && primaryImported && !mCache->contains(sub.id)) {
                 if (subAssetClaims.try_emplace(sub.id, sub_asset_claim{meta->id}).second) {
                     claimedOnly.push_back(&sub);
@@ -2442,9 +2484,11 @@ core::result<void> asset_database::save_snapshot() const {
             snapshot.mountNames.push_back(mount.name);
         }
         for (const entry &item : mEntries) {
-            if (is_transient(item.record.status)) {
-                continue;   // transient ids must not outlive the process
+            if (item.record.status == asset_record_status::META_INVALID) {
+                continue;   // rebuilt from the files that exist
             }
+            // A copy that was left out is kept: the next start has to know it for one when the asset it was
+            // copied from has moved meanwhile. load_snapshot() gives it a new transient id.
             detail::snapshot_record persisted = {};
             persisted.record = item.record;
             persisted.dependencies = item.dependencies;
@@ -2527,6 +2571,9 @@ core::result<void> asset_database::load_snapshot() {
     for (const detail::snapshot_record &persisted : snapshot.records) {
         entry item = {};
         item.record = persisted.record;
+        if (is_transient(item.record.status)) {
+            item.record.id = transient_id();   // transient ids do not outlive the process
+        }
         item.dependencies = persisted.dependencies;
         item.sideFiles = persisted.sideFiles;
         entries.push_back(std::move(item));

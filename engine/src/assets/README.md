@@ -191,9 +191,11 @@ is a binary search over an index of the named entries built at open, ordered by 
 several entries with one name still answer with the first in uuid order; the index holds TOC positions, not views of
 the string table, so a moved reader stays valid.
 
-Records without a usable uuid (corrupt, duplicate or unwritable meta) carry a transient uuid that is
-never persisted, so they are browsable (`records()`, `find_by_path`) and loads of them fail with
-`META_INVALID` / `DUPLICATE_UUID`. A sub-asset uuid belongs to one asset. When the meta of another source
+Records without a usable uuid (corrupt, duplicate or unwritable meta) carry a transient uuid that lasts for
+one run, so they are browsable (`records()`, `find_by_path`) and loads of them fail with
+`META_INVALID` / `DUPLICATE_UUID`. The record of a copy that was left out is saved in the snapshot, so the next
+start knows the file for a copy; it gets a new transient uuid there. A sub-asset uuid belongs to one asset. When
+the meta of another source
 names it (a copied `.meta` whose top uuid alone was changed), that source keeps its primary record but gets no record
 under the uuid, at scan and at `add_file()` (WARN naming the owner), and its import is refused when its importer
 produces that sub-asset, before any cached file is staged: the record becomes `IMPORT_FAILED` and the error
@@ -240,11 +242,17 @@ the uuid before the scan keeps it while its source is at its path and its meta s
 is `DUPLICATE_UUID`, whichever of the two names is asked first. So does a meta whose top uuid is another
 asset's sub-asset. An asset whose source has left its path keeps nothing (the file that carries its uuid is
 that asset, moved), nor does a path whose meta the scan had to write (a new asset), and a read-only mount's
-uuids still come first. With no such asset (a fresh clone, or the original gone) the first source in the claim
-order keeps the uuid. A uuid edited in an existing
+uuids still come first. Of two files that carry the uuid of an asset that left its path, one that the last
+scan left out as a copy comes after one it did not know: an old backup copy does not become the asset because
+its name is asked first, and the original that was moved does. (A copy that hot reload refused and no scan has
+seen has no record, so the next start does not know it for a copy.) With no such asset (a fresh clone, or the
+original gone) the first source in the claim order keeps the uuid. A uuid edited in an existing
 `.meta` is refused at scan (ERROR,
-in-memory uuid kept), except for a meta the scan itself created and for the uuid of a known asset
-that left its old place (moved here). Removed sources become `MISSING_SOURCE` (at scan, or at once
+in-memory uuid kept), except for a meta the scan itself created, for the uuid of a known asset
+that left its old place (moved here), and where another file that was not known as a copy declares the old
+uuid now. That last case is an asset moved with its meta while another file, with a meta of its own, took its
+place (a pull does this): the moved file keeps the uuid, its sub-assets and its cached files, and the file at
+the old path is a new asset under its own uuid, which inherits nothing. Removed sources become `MISSING_SOURCE` (at scan, or at once
 through the hot reload controller); loaded payloads stay loaded and fresh loads fail `NOT_FOUND`
 until the file is back. Hot reload then retries the loads that failed for it. A load that was still in flight
 at that moment may have read the record just before: the controller looks at it again when it has ended and

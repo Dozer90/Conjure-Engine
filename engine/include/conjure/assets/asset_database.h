@@ -37,6 +37,7 @@ namespace conjure::assets {
         MISSING_SOURCE,         // the source file disappeared; a loaded payload stays loaded
         META_INVALID,           // the sidecar is corrupt; never overwritten
         DUPLICATE_UUID,         // another source owns this uuid: the asset that had it, else the one asked first
+                                // (of two files that both could be the asset moved, a known copy is asked last)
         IMPORT_FAILED,          // the last import failed; the previous blob, if any, is kept
         NO_IMPORTER,            // no importer for the extension; browsable, never loadable
         CYCLIC_DEPENDENCY       // member of a dependency cycle found at import
@@ -300,7 +301,11 @@ namespace conjure::assets {
             /// scan while its source is at its path and its meta still declares it (so a copy made
             /// with its meta is the one excluded), then with the one asked first: by mount, then the
             /// shorter path, then the path that sorts first (a copy nearly always has the longer
-            /// name). The records keep their path order. A scan that finds a source owed an import
+            /// name). When the asset's source has left its path, a file that the last scan left out
+            /// as a copy is asked after one it did not know (the snapshot keeps those records). A
+            /// path whose asset another file declares now, while its own meta declares another
+            /// uuid, holds a new asset that inherits nothing: the asset was moved with its meta.
+            /// The records keep their path order. A scan that finds a source owed an import
             /// for a sub-asset it lost leaves the snapshot to that import. A .meta
             /// that cannot be written leaves its record META_INVALID (retried by the next scan)
             /// instead of failing the scan. INVALID_STATE before open().
