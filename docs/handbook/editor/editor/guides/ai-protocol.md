@@ -843,14 +843,14 @@ again](../../../engine/engine/guides/export-and-diagnostics.md#exporting-into-th
 game that still runs from the folder answers `IO_ERROR` naming the file in use.
 
 The export runs over many frames, one step or part of a step in each, and answers when it ends, without a time limit.
-Each step's `progress` event (`operation` `project.export`, `message` the step, `fraction`) comes in the frame before
-the step's work. The editor goes on drawing and answering while cmake or dotnet builds. It stands still while the
+Each step has a `progress` event (`operation` `project.export`, `message` the step, `fraction`), which from the second
+step on comes in the frame before the step's work. The editor goes on drawing and answering while cmake or dotnet builds. It stands still while the
 assets are cooked, while files are copied, and for a moment before the scripts are built, while it asks dotnet for its
-version; a headless `--exec` or `--export` run stands still through the builds too. A game that was started from the
-folder meanwhile holds the finished export up: a `progress` event with `waitingFor`, a sentence that names the file,
-says what to close, and the export ends by itself after that. With `--exec` or `--export`, or once the client of a
-headless session has left or its standard input has ended, nobody would close it: the export then fails after about two
-seconds with `IO_ERROR`.
+version; a headless `--exec` or `--export` run stands still through the builds too. On Windows, a game that was started
+from the folder meanwhile holds the finished export up: a `progress` event with `waitingFor`, a sentence that names the
+file, says what to close, and the export ends by itself after that. With `--exec` or `--export`, or once the client of a
+headless session has left or its standard input has ended (also when it sent the export in an `editor.exec_file`),
+nobody would close it: the export then fails after about two seconds with `IO_ERROR`.
 
 The scripts are built after the assets were packed. When a script file was saved, added or deleted in between,
 `warnings` says to export again.
@@ -861,9 +861,14 @@ as it was before.
 
 An `editor.quit` or `project.open` that a client sends while an export runs is held until the export has ended, and so
 is everything the client sends after it, except `project.cancel_export`: a script may send the export and the quit at
-once, and leave. In the editor window, a person who quits or opens another project meanwhile is asked "An export is
-running. Stop it?". When they stop it, another project's opening answers the export's request with `CANCELLED`; a quit
-closes the connection without an answer.
+once, and leave. The audit log has the held request once, as accepted (`"async": true`); when it is refused after all,
+the log has a WARN with the reason. `discard: true` in a held request drops only the unsaved changes that were there when
+it was sent: when the scene was changed while the request waited, it answers `INVALID_ARGS`. The same holds for the
+requests of an `editor.exec_file` behind its `project.export`.
+
+In the editor window, a person who quits or opens another project meanwhile is asked "An export is running. Stop it?".
+When they stop it, another project's opening answers the export's request with `CANCELLED`; a quit closes the
+connection without an answer.
 
 A client that disconnects leaves its export running, and the Console and the log have the result. A headless
 `--ai-stdio` session ends only after that. While the export runs,

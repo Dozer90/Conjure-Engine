@@ -495,14 +495,18 @@ is answered at once, and the task calls `export_run::advance(POLL)` once a frame
 `BUSY`. The export goes on when the client that asked for it has gone; the task then logs a failure, which nobody is
 answered, and the warnings; the pipeline logs a success itself. While `waiting_for()` names a file in use the task
 polls, unless nobody could close the program (`editor_context::is_unattended`, or a headless session whose client has
-left or can send nothing more, `protocol_server::input_ended`): then it advances with `BLOCK`, which fails after a
+left or can send nothing more, `protocol_server::input_ended` of `editor_context::issuer_of` the client, which leads
+from the private client of an `editor.exec_file` to the one that sent it): then it advances with `BLOCK`, which fails after a
 moment. A headless unattended run uses `BLOCK` throughout: nothing paces its frames, and `POLL` would take a core from
 the build. `export_progress` turns the pipeline's callback and `waiting_for()` into `progress` events, which
-`export_dialog` also shows for an export it did not start.
+`export_dialog` also shows for an export it did not start; the last one stays in `editor_context::last_export_status()`
+for a dialog that begins to look in the middle.
 
 A client's `editor.quit` or `project.open` waits in `editor_context::mHeldForExport` meanwhile (`hold_for_export`), with
 what the client sends after it; its token is checked and the audit log written as it is held, because the client may
-have left when it runs. The window asks instead: `editor_workspace::guard_action` puts "An export is running. Stop it?"
+have left when it runs. `protocol_request::waited` then keeps the dispatcher from a second audit line and has it log a
+refusal. When `scene_edits()` moved meanwhile, `protocol_request::changedScene` names the scene, and
+`require_current_discard` refuses a `discard: true`: the person's newer changes are not the client's to drop. The window asks instead: `editor_workspace::guard_action` puts "An export is running. Stop it?"
 before a quit or a project switch, ahead of the question about unsaved changes. The answer cancels nothing: the export
 ends with the engine (`export_task::release_engine`), so taking the action back keeps it.
 

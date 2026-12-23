@@ -56,6 +56,7 @@ class CONJURE_API export_dialog final : public editor_panel
 <tr><td>private</td><td><code class="signature">mFailed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFollows</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mProgress</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mRefused</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Replace<wbr>Directory</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Replace<wbr>Folder</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRunning</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -83,7 +84,7 @@ class CONJURE_API export_dialog final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <a href="../../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell) <span class="k">override</span>;</code></pre></div>
 
-<p>The directory field (<code>DIRECTORY_KEY</code>) and Export (<code>EXPORT_KEY</code>), both disabled while an export runs, then Cancel (<code>CANCEL_KEY</code>), the progress and what the export does or, in the warning colour, waits for; after it the status of the last one with each of its warnings under it (in the warning colour); without a project, a hint alone. While <code><a href="#function-asks-to-replace-1">asks_to_replace</a>()</code>, the question over it all: Replace exports again and replaces the game, Cancel and Escape leave everything as it is. Drawn with the kit alone: nothing without a current kit context.</p>
+<p>The directory field (<code>DIRECTORY_KEY</code>) and Export (<code>EXPORT_KEY</code>), both disabled while an export runs, then Cancel (<code>CANCEL_KEY</code>), the progress and what the export does or, in the warning colour, waits for, and under that, in the error colour, that the person&#x27;s own export did not start because of it; after it the status of the last one with each of its warnings under it (in the warning colour); without a project, a hint alone. While <code><a href="#function-asks-to-replace-1">asks_to_replace</a>()</code>, the question over it all: Replace exports again and replaces the game, Cancel and Escape leave everything as it is. Drawn with the kit alone: nothing without a current kit context.</p>
 
 #### `failed` {#function-failed}
 
@@ -139,7 +140,7 @@ class CONJURE_API export_dialog final : public editor_panel
 <div class="function-declaration" id="function-follow-export-1"><pre><code><span class="k">void</span> follow_export(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>Shows an export that something else started: its answer goes there, so the dialog reads the progress events and sees the end in <code>editor_context::export_cancel_flag()</code>.</p>
+<p>Shows an export that something else started, from the step it has reached: its answer goes there, so the dialog reads the progress events and sees the end in <code>editor_context::export_cancel_flag()</code>.</p>
 
 #### `release_callbacks` {#function-release-callbacks}
 

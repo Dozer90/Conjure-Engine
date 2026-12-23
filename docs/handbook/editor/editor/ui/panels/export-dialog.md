@@ -40,8 +40,11 @@ waits for. **Cancel** sends `project.cancel_export`, and an answer of `CANCELLED
 Closing the panel stops nothing.
 
 An export that a client of the AI protocol started is shown the same way, from the frame in which `update` finds
-`editor_context::export_cancel_flag()` set. Its answer goes to that client, so the dialog tells from the last step
-whether it worked, and names neither its folder nor its warnings.
+`editor_context::export_cancel_flag()` set. The dialog begins at `editor_context::last_export_status()`, because the
+export may have run its first step, or told what it waits for, before the dialog listened. Its answer goes to that
+client, so the dialog tells from the last step whether it worked, and names neither its folder nor its warnings. A
+**Replace** pressed after such an export has begun starts nothing, and a line in the error colour says that another
+export is running, until that one has ended.
 
 When the dialog's own export finishes, the dialog lists each of its warnings under the status line, in the warning colour: a runtime that was
 not copied, for example, or a game folder that cannot start as it is. The next export clears them.

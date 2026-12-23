@@ -98,9 +98,9 @@ the integration suite runs (C++ guide: [The runtime](../../runtime/guides/index.
 
 > [!IMPORTANT]
 > The pipeline needs a *development* project: a cooked folder has no asset database and `run()` answers
-> `INVALID_STATE`. Run it outside a frame (the editor runs `--export` before its first frame). The output must be
-> a folder of its own: the project directory itself or a folder inside the assets root is `BAD_ARGUMENTS`
-> (`<project>/export` is fine).
+> `INVALID_STATE`. Run it outside a frame, or advance it over frames, as the editor does for `--export` ([Exporting over
+> several frames](#exporting-over-several-frames)). The output must be a folder of its own: the project directory itself
+> or a folder inside the assets root is `BAD_ARGUMENTS` (`<project>/export` is fine).
 
 ### Exporting over several frames
 

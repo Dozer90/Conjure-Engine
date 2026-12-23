@@ -1757,7 +1757,10 @@ nav:
                   - handbook/editor/editor/editor-context.md
                   - "editor_context": handbook/editor/editor/editor-context/editor-context.md
                   - "editor_context::debug_draw_flags": handbook/editor/editor/editor-context/editor-context-debug-draw-flags.md
+                  - "editor_context::held_request": handbook/editor/editor/editor-context/editor-context-held-request.md
+                  - "editor_context::sink_entry": handbook/editor/editor/editor-context/editor-context-sink-entry.md
                   - "editor_host": handbook/editor/editor/editor-context/editor-host.md
+                  - "export_status": handbook/editor/editor/editor-context/export-status.md
                   - "frame_task": handbook/editor/editor/editor-context/frame-task.md
               - "editor_error.h": handbook/editor/editor/editor-error.md
               - "editor_module_consumer.h":

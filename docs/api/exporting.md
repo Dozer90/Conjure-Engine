@@ -37,11 +37,11 @@ older scenes. The panel then says "Scripts changed while the export ran. Export 
 or close the editor while an export runs, the editor asks first: **Keep going** leaves the export alone, **Stop
 export** ends it as the editor closes or the other project opens.
 
-An AI agent that works in your editor can export too. The panel shows its export like your own, and **Cancel** stops
-it.
+An AI agent that works in your editor can export too. The panel shows that it runs and whether it finished, and
+**Cancel** stops it. The agent gets the result and the warnings.
 
-If you started the earlier game from that folder while the export ran, the export waits, and the line tells you which
-file to free. Close the game, and the export finishes by itself.
+On Windows, if you started the earlier game from that folder while the export ran, the export waits, and the line
+tells you which file to free. Close the game, and the export finishes by itself.
 
 When it ends, the status line says how many assets it packed, how many bytes they take and where the game went:
 

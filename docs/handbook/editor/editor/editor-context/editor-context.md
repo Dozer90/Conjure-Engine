@@ -64,8 +64,9 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">mEngine</code></td><td><code class="signature"><a href="../../../engine/engine/application/application.html">engine::application</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEvents</code></td><td><code class="signature"><a href="../event-broadcaster/event-broadcaster.html">event_broadcaster</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Export<wbr>Cancel</code></td><td><code class="signature">std::weak_ptr&lt;<span class="k">bool</span>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Export<wbr>Status</code></td><td><code class="signature"><a href="export-status.html">export_status</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrameTasks</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="frame-task.html">frame_<wbr>task</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">m<wbr>Held<wbr>For<wbr>Export</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../protocol/protocol-message/protocol-request.html">protocol_<wbr>request</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Held<wbr>For<wbr>Export</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="editor-context-held-request.html">held_<wbr>request</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mHost</code></td><td><code class="signature"><a href="editor-host.html">editor_host</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mInbound</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../protocol/protocol-message/protocol-request.html">protocol_<wbr>request</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Keeps<wbr>Column<wbr>Widths</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -80,9 +81,10 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">mRegistry</code></td><td><code class="signature"><a href="../command-registry/command-registry.html">command_registry</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Requests<wbr>Per<wbr>Frame</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature">protocol_<wbr>server::<wbr>DEFAULT_<wbr>REQUESTS_<wbr>PER_<wbr>FRAME</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mResponses</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../protocol/protocol-message/protocol-response.html">protocol_<wbr>response</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">m<wbr>Response<wbr>Sinks</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>pair&lt;<wbr>u32,<wbr> <a href="../editor-context.html#symbol-editor-context-response-sink">response_<wbr>sink</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Response<wbr>Sinks</code></td><td><code class="signature">std::vector&lt;<a href="editor-context-sink-entry.html">sink_entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRevision</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSceneDirty</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSceneEdits</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Scene<wbr>Generation</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSceneOpen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mScenePath</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
@@ -300,11 +302,24 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-is-unattended-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_unattended() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `issuer_of` {#function-issuer-of}
+
+<div class="function-declaration" id="function-issuer-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u32">u32</a> issuer_of(
+    <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The client on whose behalf <code>clientId</code> sends its requests, through any number of files; itself for a client that sends its own.</p>
+
 #### `keeps_column_widths` {#function-keeps-column-widths}
 
 <div class="function-declaration" id="function-keeps-column-widths-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> keeps_column_widths() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Whether the UI keeps dragged column widths (#352, <code>user_width_store</code>) and the Assets panel&#x27;s view in the user settings; <code>false</code> until <code><a href="../editor-application/editor-application.html">editor_application</a></code> sets it (<code>editor_application::keeps_column_widths</code>).</p>
+
+#### `last_export_status` {#function-last-export-status}
+
+<div class="function-declaration" id="function-last-export-status-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="export-status.html">export_status</a> &amp;last_export_status() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>How far the running <code>project.export</code> is, or how far the last one came.</p>
 
 #### `last_script_configuration` {#function-last-script-configuration}
 
@@ -395,9 +410,10 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-register-response-sink-1"><pre><code><span class="k">void</span> register_response_sink(
     <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId,
-    <a href="../editor-context.html#symbol-editor-context-response-sink">response_sink</a> sink);</code></pre></div>
+    <a href="../editor-context.html#symbol-editor-context-response-sink">response_sink</a> sink,
+    <a href="../../../engine/core/types.html#symbol-u32">u32</a> issuer = <span class="mi">0</span>);</code></pre></div>
 
-<p>Routes the responses of a client to an in-process sink instead of the server (the headless runner registers its exec client here). A later registration for the same id replaces it.</p>
+<p>Routes the responses of a client to an in-process sink instead of the server (the headless runner registers its exec client here). A later registration for the same id replaces it. <code>issuer</code> is the client whose request the in-process one carries out (<code>editor.exec_file</code>); 0: nobody&#x27;s.</p>
 
 #### `registry` {#function-registry}
 
@@ -436,6 +452,12 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-scene-dirty-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> scene_dirty() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True when the open scene differs from its file. A successful undoable mutation that is not <code>ON_DISK</code> marks it dirty (an <code>ON_DISK</code> command changes the project&#x27;s files, not the scene); <code>history.undo</code> and <code>history.redo</code> do so through the commands they dispatch; <code>NO_UNDO</code> commands (<code>scene.save</code>, <code>scene.new</code>, ...) manage the flag themselves; <code>play.stop</code> puts back the flag of before play, or sets it after a failed restore or when pinned values were applied.</p>
+
+#### `scene_edits` {#function-scene-edits}
+
+<div class="function-declaration" id="function-scene-edits-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u64">u64</a> scene_edits() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Advances whenever the scene is marked dirty, also when it was dirty before: a request that waits compares it to tell whether the unsaved changes are still the ones its client knew of.</p>
 
 #### `scene_generation` {#function-scene-generation}
 
@@ -507,6 +529,11 @@ class CONJURE_API editor_context
     <span class="k">const</span> std::shared_ptr&lt;<span class="k">bool</span>&gt; &amp;flag) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Registers the flag the running <code>project.export</code> task owns (see <code>export_cancel_flag</code>).</p>
+
+#### `set_export_status` {#function-set-export-status}
+
+<div class="function-declaration" id="function-set-export-status-1"><pre><code><span class="k">void</span> set_export_status(
+    <a href="export-status.html">export_status</a> status);</code></pre></div>
 
 #### `set_keeps_column_widths` {#function-set-keeps-column-widths}
 
@@ -742,6 +769,12 @@ class CONJURE_API editor_context
     <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True while something of the client is still with the editor: a request held back behind a <code>project.open</code> or for an export, one that is pending, or an answer not sent yet.</p>
+
+#### `release_held_requests` {#function-release-held-requests}
+
+<div class="function-declaration" id="function-release-held-requests-1"><pre><code><span class="k">void</span> release_held_requests();</code></pre></div>
+
+<p>The export has ended: hands what waited for it to the frame&#x27;s requests, ahead of the others.</p>
 
 #### `report_modules_failed_before` {#function-report-modules-failed-before}
 

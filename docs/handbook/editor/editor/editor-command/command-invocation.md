@@ -35,6 +35,7 @@ struct command_invocation
 <tr><td>public</td><td><code class="signature">clientId</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">context</code></td><td><code class="signature"><a href="../editor-context/editor-context.html">editor_context</a> &amp;</code></td><td>—</td><td></td></tr>
 <tr><td>public</td><td><code class="signature">errorDetails</code></td><td><code class="signature"><a href="../../../engine/core/json/document/json-document.html">core::json::document</a></code></td><td><code class="signature">core::<wbr>json::<wbr>document::<wbr>object()</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">mayDiscard</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">reply</code></td><td><code class="signature"><a href="async-reply.html">async_reply</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">takingBack</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 </tbody>

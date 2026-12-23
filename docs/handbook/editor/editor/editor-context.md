@@ -18,6 +18,9 @@ kind: header
 | File | Description |
 |---|---|
 | [`editor_context::debug_draw_flags`](editor-context/editor-context-debug-draw-flags.md) | What the Scene view draws besides the scene (<code>view.<a href="../../engine/renderer/debug-draw/debug-draw.html">debug_draw</a></code>, the options strip&#x27;s icon toggles): the colliders&#x27; shapes, each entity&#x27;s bounds, the grid (on by default), its gizmos (the transform gizmo and the game camera&#x27;s frame; the selection outline shows either way) and its info readouts (off by default). The editor&#x27;s own overlays: the Scene panel paints them, never the renderer&#x27;s debug draw, so no game view shows them. Kept in memory only, never on disk. |
+| [`editor_context::held_request`](editor-context/editor-context-held-request.md) | A request that waits for a running export, and <code>scene_edits()</code> of when it began to. |
+| [`editor_context::sink_entry`](editor-context/editor-context-sink-entry.md) |  |
+| [`export_status`](editor-context/export-status.md) | How far a <code>project.export</code> is, as its last progress event said. |
 
 ## Classes
 

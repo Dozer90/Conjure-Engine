@@ -316,7 +316,8 @@ mode below), `read_only` (the command changes nothing, so an inspect-only sessio
   exported game is `INVALID_ARGS` unless you pass `"overwrite":true`: ask the person first. The earlier game stays
   whole until the new one is complete, and one that still runs on Windows refuses the export (`IO_ERROR`). An
   `editor.quit` or `project.open` you send meanwhile waits until the export has ended, with everything you send after
-  it but `project.cancel_export`; disconnecting does not stop it either.
+  it but `project.cancel_export`; disconnecting does not stop it either. Its `"discard":true` is refused
+  (`INVALID_ARGS`) when somebody changed the scene while it waited: ask the person before you send it again.
   A `progress` event with `waitingFor` means a person has to close the game first. A second export meanwhile is
   `BUSY`; `project.cancel_export` stops the running one (`CANCELLED`, the directory as it was before).
 - **Replacing an asset**: `asset.import` onto a file that already exists is refused unless you pass
