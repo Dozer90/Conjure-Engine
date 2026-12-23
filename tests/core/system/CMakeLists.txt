@@ -54,16 +54,23 @@ elseif(NOT WIN32)
     set_target_properties(conjure_test_dependent_library PROPERTIES BUILD_RPATH_USE_ORIGIN TRUE)
 endif()
 
+# ole32: test_com_scope.cpp reads and sets the COM mode of its own threads.
+set(CONJURE_CORE_SYSTEM_TESTS_DEPS conjure::thirdparty::stb)
+if(WIN32)
+    list(APPEND CONJURE_CORE_SYSTEM_TESTS_DEPS ole32)
+endif()
+
 conjure_add_test_module(core_system
     SOURCES
         system_test_support.h
+        test_com_scope.cpp
         test_dynamic_library.cpp
         test_file_lock.cpp
         test_image.cpp
         test_process.cpp
         test_runtime_loading.cpp
     DEPS
-        conjure::thirdparty::stb
+        ${CONJURE_CORE_SYSTEM_TESTS_DEPS}
 )
 
 add_dependencies(conjure_core_system_tests

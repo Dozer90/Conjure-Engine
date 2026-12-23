@@ -542,6 +542,9 @@ nav:
                   - "manual_clock": handbook/engine/core/clock/manual-clock.md
                   - "steady_clock": handbook/engine/core/clock/steady-clock.md
                   - "stopwatch": handbook/engine/core/clock/stopwatch.md
+              - "com_scope.h":
+                  - handbook/engine/core/com-scope.md
+                  - "com_scope": handbook/engine/core/com-scope/com-scope.md
               - "containers.h": handbook/engine/core/containers/containers.md
               - "dedicated_thread.h":
                   - handbook/engine/core/jobs/dedicated-thread.md

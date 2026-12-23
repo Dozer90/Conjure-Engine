@@ -133,7 +133,7 @@ files that include `miniaudio.h`), one `.cpp` per public header.
   one is under way, and `select_device()`, `enumerate_devices()` and the destructor wait for it
   first. The job is `LOW`, so a main thread that waits for other jobs of the frame never picks it up.
   Without a job system it runs inside `update()`. On Windows the miniaudio `start()` sets up
-  COM for its own thread while it opens the device, since a job worker has none.
+  COM for its own thread (`core::com_scope`) while it opens the device, since a job worker has none.
   A move alone does not count as running (`device_notification.h`): WASAPI reports it before it
   starts the device again, and nothing more when that start fails, so the state stays LOST until the
   device really runs and the restart still follows.

@@ -45,6 +45,7 @@ See `engine/src/core/README.md` for additional implementation notes.
 | [assert.h](core/assert.md) | Assertions. | [`assert_info`](core/assert/assert-info.md) |
 | [bit_vector.h](core/bit-vector.md) | A dynamically sized set of bits packed into 64-bit words. | [`bit_vector`](core/bit-vector/bit-vector.md)<br>[`bit_vector::set_bit_iterator`](core/bit-vector/bit-vector-set-bit-iterator.md)<br>[`bit_vector::set_bit_range`](core/bit-vector/bit-vector-set-bit-range.md) |
 | [clock.h](core/clock.md) | A monotonic time source measured in seconds. | [`clock`](core/clock/clock.md)<br>[`manual_clock`](core/clock/manual-clock.md)<br>[`steady_clock`](core/clock/steady-clock.md)<br>[`stopwatch`](core/clock/stopwatch.md) |
+| [com_scope.h](core/com-scope.md) | Sets up COM on the calling thread, multithreaded, and takes it back when the scope ends. | [`com_scope`](core/com-scope/com-scope.md) |
 | [containers.h](core/containers/containers.md) | Umbrella header for the core containers area. |  |
 | [dedicated_thread.h](core/jobs/dedicated-thread.md) | Declarations for <code><a href="core/jobs/dedicated-thread/jobs-dedicated-thread.html">dedicated_thread</a>.h</code>. | [`jobs::dedicated_thread`](core/jobs/dedicated-thread/jobs-dedicated-thread.md) |
 | [delegate.h](core/delegate.md) | Single-target callbacks without allocation. | [`delegate<Return(Args...)>`](core/delegate/delegate-return-args.md) |

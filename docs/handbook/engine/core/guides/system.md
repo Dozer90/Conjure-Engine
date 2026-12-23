@@ -6,14 +6,14 @@
 |---|---|
 | Name | Processes, libraries and images |
 | Module | Core |
-| `#include` | `conjure/core/dynamic_library.h`, `conjure/core/file_lock.h`, `conjure/core/image.h`, `conjure/core/process.h`, `conjure/core/runtime_loading.h` |
+| `#include` | `conjure/core/com_scope.h`, `conjure/core/dynamic_library.h`, `conjure/core/file_lock.h`, `conjure/core/image.h`, `conjure/core/process.h`, `conjure/core/runtime_loading.h` |
 | Overview | [Core](../../core.md) |
 
 <!-- doc-content:purpose:start -->
-Four small operating-system services, all in `conjure::core`: run external tools, or start a program and let it
+Small operating-system services, all in `conjure::core`: run external tools, or start a program and let it
 go, with `conjure/core/process.h`, load plugins and modules at runtime with `conjure/core/dynamic_library.h`, and
 load, inspect and save PNG images with `conjure/core/image.h`. `conjure/core/file_lock.h` holds a file locked
-against other processes. Nothing here needs a window, a GPU or a shell.
+against other processes, and `conjure/core/com_scope.h` sets up COM on a thread for a scope (Windows). Nothing here needs a window, a GPU or a shell.
 <!-- doc-content:purpose:end -->
 
 ## Syntax

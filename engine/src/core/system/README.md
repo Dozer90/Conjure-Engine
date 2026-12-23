@@ -13,6 +13,7 @@ reader threads), `conjure::core_vfs` (the gate reads a component's bytes through
 | `conjure/core/dynamic_library.h` | `dynamic_library` | RAII `LoadLibraryExW` / `dlopen(RTLD_NOW \| RTLD_LOCAL)`, `symbol()` / `symbol_as<Fn>()`, `contains(address)` (is this address inside the library's image), `leak()`, `decorate_name("conjure_foo")` -> platform file name. |
 | `conjure/core/runtime_loading.h` | `runtime_component`, `runtime_component_listing`, `runtime_loading::` | The allowlist gate of runtime-loaded components (#222): the startup window, the export's listing (`set_listing`), the identity of a listed file (`file_identity`, FNV-1a 64 of its bytes) and `admit()`, which every loading site asks before it opens a component. Enforced by default in Distribution only. |
 | `conjure/core/image.h` | `image`, `rgba8` | Row-major RGBA8 pixels, `load_png` / `load_file` / `encode_png` / `save_png` (stb_image, stb_image_write), `flip_vertical`, `compare` (mean absolute difference for golden tests). |
+| `conjure/core/com_scope.h` | `com_scope` | COM on the calling thread for a scope (multithreaded; a thread that has the other mode keeps it). Empty outside Windows. The audio backend opens its device inside one, because a job worker has no COM. |
 
 ## Layout
 
@@ -23,6 +24,8 @@ process_posix.cpp            posix_spawnp, pipes, own process group, one poll() 
 dynamic_library.cpp          construction, moves, decorate_name
 dynamic_library_windows.cpp  LoadLibraryExW / LoadLibraryW / GetProcAddress / FreeLibrary
 dynamic_library_posix.cpp    dlopen / dlsym / dlclose
+com_scope_windows.cpp        CoInitializeEx / CoUninitialize
+com_scope_posix.cpp          does nothing
 runtime_loading.cpp          startup window, listing, identity, admit()
 image.cpp                    pixel access and the PNG codec
 system_internal.{h,cpp}      description validation, timeout clamping, thread-safe output buffers,

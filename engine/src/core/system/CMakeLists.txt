@@ -1,5 +1,5 @@
-# core/system - child processes, shared libraries, the runtime-loading gate, cross-process file locks and RGBA8
-# images (PNG through stb).
+# core/system - child processes, shared libraries, the runtime-loading gate, cross-process file locks, COM set-up
+# and RGBA8 images (PNG through stb).
 #
 # Links core/jobs privately: the pipe readers of a child process are jobs::dedicated_threads, so this
 # area creates no std::thread of its own (docs/design/10_core.md C2 and C4). Links core/vfs privately: the
@@ -21,6 +21,7 @@ set(CONJURE_CORE_SYSTEM_SOURCES
 
 if(WIN32)
     list(APPEND CONJURE_CORE_SYSTEM_SOURCES
+        com_scope_windows.cpp
         dynamic_library_windows.cpp
         file_lock_windows.cpp
         process_windows.cpp
@@ -29,6 +30,7 @@ if(WIN32)
     )
 else()
     list(APPEND CONJURE_CORE_SYSTEM_SOURCES
+        com_scope_posix.cpp
         dynamic_library_posix.cpp
         file_lock_posix.cpp
         posix_utils.cpp
@@ -37,8 +39,19 @@ else()
     )
 endif()
 
+# ole32: com_scope_windows.cpp (CoInitializeEx).
+set(CONJURE_CORE_SYSTEM_PRIVATE_DEPS
+    conjure::core_jobs
+    conjure::core_vfs
+    conjure::thirdparty::stb
+)
+if(WIN32)
+    list(APPEND CONJURE_CORE_SYSTEM_PRIVATE_DEPS ole32)
+endif()
+
 conjure_add_core_area(system
     PUBLIC_HEADERS
+        ${PROJECT_SOURCE_DIR}/engine/include/conjure/core/com_scope.h
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/core/dynamic_library.h
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/core/file_lock.h
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/core/image.h
@@ -49,15 +62,13 @@ conjure_add_core_area(system
     PUBLIC_DEPS
         conjure::core_foundation
     PRIVATE_DEPS
-        conjure::core_jobs
-        conjure::core_vfs
-        conjure::thirdparty::stb
+        ${CONJURE_CORE_SYSTEM_PRIVATE_DEPS}
 )
 
 # A unity build compiles these sources alone: they include <windows.h> (see
 # conjure_apply_build_speed_options).
 set_source_files_properties(
-    dynamic_library_windows.cpp file_lock_windows.cpp process_windows.cpp win32_utils.cpp
+    com_scope_windows.cpp dynamic_library_windows.cpp file_lock_windows.cpp process_windows.cpp win32_utils.cpp
     PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
 )
 
