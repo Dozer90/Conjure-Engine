@@ -6284,11 +6284,13 @@ namespace {
     /// <summary>
     /// Writes a project whose startup scene holds one script with the members 'script', and the assets that script
     /// may name: two data files, a prefab whose own script names a third, one that only a field for entities holds
-    /// and one that nothing names. Returns what the export of its content answered.
+    /// and one that nothing names. 'settings' are further members of project.json. Returns what the export of its
+    /// content answered.
     /// </summary>
     [[nodiscard]] core::result<export_report> export_script_scene(
       const temp_directory &directory,
-      std::string_view script
+      std::string_view script,
+      std::string_view settings = {}
     ) {
         constexpr std::string_view BYTES = "conjure.assets.binary";
         write_script_asset(directory, "data/single.bytes", BYTES, SCRIPT_ASSET_SINGLE, "single");
@@ -6314,8 +6316,9 @@ namespace {
             script_archive("Spawn point", script)
           )
         ));
-        const project loaded =
-          engine_test::write_project(directory.path() / "project", "script_fields", "scenes/start.scene.json");
+        const project loaded = engine_test::write_project(
+          directory.path() / "project", "script_fields", "scenes/start.scene.json", settings
+        );
         return export_content(loaded, directory.path() / "out");
     }
 
@@ -6409,5 +6412,58 @@ TEST_SUITE("engine/export_script_assets") {
           ran.value(),
           "field 'Sound' of script 'Game.Spawner' on 'Spawn point' in 'assets://scenes/start.scene.json'"
         ) == 1);
+    }
+
+    TEST_CASE("regression - #242 an export holds the assets that project.json assets.always_include lists") {
+        // An asset that only code names, by its path, could not be exported from the editor: only the engine's own
+        // export_settings had a list, which project.export never filled.
+        log_capture logs = {};
+        const temp_directory directory("engine_export_always_include");
+        const core::result<export_report> ran = export_script_scene(
+          directory,
+          R"("fields": {})",
+          R"("assets": {"always_include": ["assets://prefabs/chest.prefab.json", "assets://data/absent.bytes"]})"
+        );
+        CONJURE_REQUIRE_OK(ran);
+        // The prefab brings what it uses, as every other root does.
+        CHECK(exported_project_assets(directory) ==
+          "data/nested.bytes, prefabs/chest.prefab.json, scenes/start.scene.json");
+        CHECK(count_warnings(ran.value(), "always_include 'assets://data/absent.bytes' is not a known asset") == 1);
+        CHECK(count_warnings(ran.value(), "always_include") == 1);
+    }
+
+    TEST_CASE("export_pipeline - a listed or named asset deleted while the project is open is a warning") {
+        // The database keeps the record of a deleted file while the project is open.
+        log_capture logs = {};
+        const temp_directory directory("engine_export_deleted_open");
+        const std::string script = std::format(R"("fields": {{"Sound": "{}"}})", SCRIPT_ASSET_SINGLE);
+        CONJURE_REQUIRE_OK(export_script_scene(directory, script));
+        const project loaded = engine_test::write_project(
+          directory.path() / "project",
+          "script_fields",
+          "scenes/start.scene.json",
+          R"("assets": {"always_include": ["assets://data/listed.bytes"]})"
+        );
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        for (const std::string_view name : {"single.bytes", "listed.bytes"}) {
+            std::error_code failure = {};
+            CHECK(std::filesystem::remove(loaded.assets_directory() / "data" / name, failure));
+        }
+        // What the file watcher of an open project does about it.
+        REQUIRE(app.context().assetDatabase != nullptr);
+        CONJURE_REQUIRE_OK(app.context().assetDatabase->scan());
+        export_settings settings = {};
+        settings.outputDirectory = directory.path() / "out";
+        settings.replaceEarlierExport = true;
+        settings.buildNativeModule = false;
+        settings.publishManaged = false;
+        settings.copyRuntime = false;
+        const core::result<export_report> ran = export_pipeline(app.context()).run(settings);
+        CONJURE_REQUIRE_OK(ran);
+        app.shutdown();
+        CHECK(exported_project_assets(directory) == "scenes/start.scene.json");
+        CHECK(count_warnings(ran.value(), "always_include 'assets://data/listed.bytes' is not a known asset") == 1);
+        CHECK(count_warnings(ran.value(), SCRIPT_ASSET_SINGLE) == 1);
     }
 }

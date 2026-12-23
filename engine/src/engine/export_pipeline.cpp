@@ -2513,9 +2513,13 @@ core::result<void> export_run::state::cook() {
             report.warnings.push_back(std::format("startup scene '{}' is not a known asset", scenePath));
         }
     }
-    for (const std::string &path : settings.alwaysInclude) {
+    std::vector<std::string> included = loaded.description().alwaysInclude;
+    included.insert(included.end(), settings.alwaysInclude.begin(), settings.alwaysInclude.end());
+    for (const std::string &path : included) {
+        // The record of a file deleted while the project is open stays, marked as missing.
         const std::optional<assets::asset_id> id = database.find_by_path(path);
-        if (id.has_value()) {
+        const std::optional<assets::asset_record> record = id.has_value() ? database.find(*id) : std::nullopt;
+        if (record.has_value() && record->status != assets::asset_record_status::MISSING_SOURCE) {
             cook.alwaysInclude.push_back(*id);
         } else {
             report.warnings.push_back(std::format("always_include '{}' is not a known asset", path));

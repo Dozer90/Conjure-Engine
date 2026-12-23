@@ -182,7 +182,6 @@ It skips (exit 77) only without the downloaded assets. It is built wherever scri
 `Game.dll` target and the sample plugin are, and a missing .NET runtime or `Game.dll` fails it. Run it with the other
 downloaded tests: `ctest --test-dir <build> -L downloaded --no-tests=error`.
 
-`tests/downloaded/test_export_roundtrip.cpp` exports the staged sample too (without `Game.dll` and the plugin), names
-`assets://scenes/sub_scene.scene.json` in `alwaysInclude` because only `SceneLoader` names it, checks that both roots
-were cooked and boots the result with `conjure_runtime --headless --frames 60`. The CI export smoke exports a copy
+`tests/downloaded/test_export_roundtrip.cpp` exports the staged sample too (without `Game.dll` and the plugin), checks
+that the pack holds the startup scene, `sub_scene` and the prefabs that only script fields name, and boots the result with `conjure_runtime --headless --frames 60`. The CI export smoke exports a copy
 with the editor and boots it with `--headless --scripting --frames 120`.

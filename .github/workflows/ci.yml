@@ -185,10 +185,9 @@ jobs:
       # publishes the sample's scripts into managed/Game.dll through dotnet. It is given no distribution directory,
       # so the build tree's conjure_runtime runs the export; it has no trust question, and --scripting turns on what a
       # headless run leaves off, so the 120 frames run the exported Game.dll on the CLR, not the scene alone. The
-      # step gates on the two exit codes only: the editor's export names no alwaysInclude, so sub_scene, which only
-      # SceneLoader names, is not cooked and its load logs an ERROR without changing the runtime's exit code. The
-      # export runs through conjure_editor_cli.exe, the editor's console twin: PowerShell waits for a console program
-      # and sets $LASTEXITCODE, where it returns at once from conjure_editor.exe, a GUI program (04_editor.md D29).
+      # step gates on the two exit codes only. The export runs through conjure_editor_cli.exe, the editor's console
+      # twin: PowerShell waits for a console program and sets $LASTEXITCODE, where it returns at once from
+      # conjure_editor.exe, a GUI program (04_editor.md D29).
       - name: Export smoke
         if: matrix.export-smoke
         shell: powershell

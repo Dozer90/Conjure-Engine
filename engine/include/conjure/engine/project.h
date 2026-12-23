@@ -79,6 +79,10 @@ namespace conjure::engine {
         rendering_settings rendering = {};
         audio_config audio = {};
         assets_settings assets = {};                // the "assets" section: hot_reload
+        // "assets"/"always_include": asset paths ("assets://scenes/bonus.scene.json") that every export cooks, for the
+        // assets that only code names. parse() refuses a path without a scheme or outside its mount, and does not
+        // look for the file; an export warns about one that names no asset.
+        std::vector<std::string> alwaysInclude = {};
         scripting_settings scripting = {};
         ui_project_settings ui = {};                // the "ui" section: registry, default_font, text
         std::vector<std::string> layers = {};       // scene layer names, index order (at most 32)

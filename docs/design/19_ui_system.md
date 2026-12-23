@@ -7550,7 +7550,7 @@ written `ui.default_font`; nothing is built yet.
 |---|---|---|---|
 | `ui.default_font` | A font document's path | Empty: no implicit value | The family that text with no font of its own uses, after the node's family and its style's type role. `ui.create`, when it makes the project's first UI registry, sets it to the engine font if it is empty |
 | `ui.engine_font_fallback` | `true` or `false` | `false` | When true, the engine font joins the end of every font's fallback chain (12.1.16), and the export cooks it whenever it cooks any other font |
-| `assets.always_include` | A list of asset paths | `[]` | Assets that only code names, cooked into every export: a font that C# writes into a bound family, for example. The export adds them to `export_settings::alwaysInclude` (`main:engine/include/conjure/engine/export.h:119`), which `project.export` never fills today (`main:engine/src/editor/core/commands/commands_project.cpp:441-475`) |
+| `assets.always_include` | A list of asset paths | `[]` | Assets that only code names, cooked into every export: a font that C# writes into a bound family, for example. The export cooks them beside `export_settings::alwaysInclude`; one that names no asset is a warning. As built (amended 2026-12-23, #242): each entry is `scheme://path` inside its mount, and any other value is refused when the project opens |
 
 `project::to_json` writes every member it knows with its value, so once U1 makes `ui` a known section the Project
 settings panel shows these keys with the rows it already has: a checkbox for the flag, a text field for the path,

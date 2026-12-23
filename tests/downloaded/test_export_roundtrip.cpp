@@ -24,6 +24,7 @@
 #include "conjure/engine/project.h"
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -54,12 +55,15 @@ namespace {
     constexpr u32 RUNTIME_FRAMES = 60;
 
     /// <summary>
-    /// The two roots of the cook: the sample's startup scene, and the sub-scene only a script names (SceneLoader
-    /// loads it by path), which the export therefore names in alwaysInclude.
+    /// What the cook has to find by itself: the sample's startup scene; the sub-scene, which SceneLoader loads by its
+    /// path and the sample's project.json lists in assets.always_include (#242); and what only script fields name
+    /// (#267): the prefabs of the spawners, with the material that only the particle prefab uses.
     /// </summary>
-    constexpr std::string_view STARTUP_SCENE_ASSET = "assets://scenes/feature_test.scene.json";
-    constexpr std::string_view SUB_SCENE_ASSET = "assets://scenes/sub_scene.scene.json";
-    constexpr u32 COOKED_ROOT_COUNT = 2;
+    constexpr std::array<std::string_view, 6> EXPECTED_ASSETS = {
+        "assets://scenes/feature_test.scene.json", "assets://scenes/sub_scene.scene.json",
+        "assets://prefabs/coin.prefab.json",       "assets://prefabs/particle.prefab.json",
+        "assets://prefabs/sprite_cell.prefab.json", "assets://materials/particle.cmat",
+    };
 
     /// <summary>
     /// Entities carrying one component type, keyed by the type's name hash (stable across two applications,
@@ -120,7 +124,6 @@ namespace {
         settings.publishManaged = false;         // its scripts do not run here (the runtime below runs headless)
         settings.copyRuntime = true;
         settings.copyShaders = false;            // the runtime below runs headless on the null device
-        settings.alwaysInclude = {std::string(SUB_SCENE_ASSET)};
         core::result<engine::export_report> ran = pipeline.run(settings);
         CONJURE_REQUIRE_OK(ran);
         app.shutdown();
@@ -197,7 +200,7 @@ TEST_SUITE("downloaded/export_roundtrip") {
         const std::filesystem::path outputDirectory = directory.file("export");
 
         const engine::export_report report = export_project(projectDirectory, outputDirectory);
-        CHECK(report.assetCount >= COOKED_ROOT_COUNT);
+        CHECK(report.assetCount >= EXPECTED_ASSETS.size());
         CHECK(report.packBytes > 0);
         CHECK_FALSE(report.nativeModuleBuilt);
         CHECK_FALSE(report.managedPublished);
@@ -207,12 +210,11 @@ TEST_SUITE("downloaded/export_roundtrip") {
         REQUIRE(std::filesystem::is_regular_file(outputDirectory / "project.json"));
         REQUIRE(std::filesystem::is_regular_file(outputDirectory / "cooked" / "content.cpak"));
         REQUIRE(std::filesystem::is_regular_file(outputDirectory / "cooked" / "manifest.json"));
-        // Both roots are in the pack: the startup scene, and the sub-scene only alwaysInclude reaches.
         const std::vector<std::string> cooked = manifest_names(outputDirectory / "cooked" / "manifest.json");
         CHECK(cooked.size() == report.assetCount);
-        for (const std::string_view root : {STARTUP_SCENE_ASSET, SUB_SCENE_ASSET}) {
-            CAPTURE(root);
-            CHECK(std::find(cooked.begin(), cooked.end(), root) != cooked.end());
+        for (const std::string_view asset : EXPECTED_ASSETS) {
+            CAPTURE(asset);
+            CHECK(std::find(cooked.begin(), cooked.end(), asset) != cooked.end());
         }
         const std::filesystem::path exportedRuntime =
           outputDirectory / integration_test::runtime_executable().filename();

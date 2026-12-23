@@ -356,6 +356,43 @@ TEST_SUITE("engine/project") {
         CHECK_FALSE(written.root()["extensions"]["cache_dir"].is_valid());
     }
 
+    TEST_CASE("project - assets.always_include is a list of asset paths that survives a save") {
+        const auto parse_list = [](std::string_view list) {
+            const std::string text =
+              std::format(R"({{"schema_version": 1, "name": "x", "assets": {{"always_include": {}}}}})", list);
+            return project::parse(text, std::filesystem::path("."));
+        };
+        const core::result<project> bare =
+          project::parse(R"({"schema_version": 1, "name": "bare"})", std::filesystem::path("."));
+        CONJURE_REQUIRE_OK(bare);
+        CHECK(bare.value().description().alwaysInclude.empty());
+        // Written also when it is empty, so that Project settings shows the row.
+        const core::json::document empty = bare.value().to_json();
+        CHECK(empty.root()["assets"]["always_include"].is_array());
+        CHECK(empty.root()["assets"]["always_include"].size() == 0);
+
+        const core::result<project> listed =
+          parse_list(R"(["assets://scenes/bonus.scene.json", "engine://fonts//inter/./inter.font.json"])");
+        CONJURE_REQUIRE_OK(listed);
+        const std::vector<std::string> expected = {
+          "assets://scenes/bonus.scene.json", "engine://fonts/inter/inter.font.json"
+        };
+        CHECK(listed.value().description().alwaysInclude == expected);
+        const core::result<project> reread = reparse(listed.value());
+        CONJURE_REQUIRE_OK(reread);
+        CHECK(reread.value().description().alwaysInclude == expected);
+
+        for (const std::string_view refused : {
+               R"("assets://scenes/bonus.scene.json")", R"([7])", R"([""])", R"(["scenes/bonus.scene.json"])",
+               R"(["assets://"])", R"(["assets://../secret.txt"])", R"(["assets:///etc/hosts"])"
+             }) {
+            CAPTURE(refused);
+            const core::result<project> parsed = parse_list(refused);
+            CONJURE_CHECK_ERROR(parsed, engine_error::PROJECT_INVALID);
+            CHECK(parsed.get_error().message().find("assets/always_include") != std::string::npos);
+        }
+    }
+
     TEST_CASE("project - apply_to copies the project settings and honours headless") {
         core::result<project> parsed = project::parse(FULL_PROJECT, std::filesystem::path("."));
         CONJURE_REQUIRE_OK(parsed);

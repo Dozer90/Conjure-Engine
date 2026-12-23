@@ -217,7 +217,9 @@ namespace conjure::engine {
         // nethost.dll and the release Visual C++ runtime DLLs), and each runtime component's library with its
         // THIRD_PARTY_NOTICES.<id>.txt.
         std::filesystem::path distributionDirectory = {};
-        std::vector<std::string> alwaysInclude = {};            // asset paths ("assets://...") cooked with the closure
+        // Asset paths ("assets://...") cooked with the closure, added to the project's own list (project.json
+        // assets.always_include, project_description::alwaysInclude).
+        std::vector<std::string> alwaysInclude = {};
         bool buildNativeModule = true;                          // step 1 (skipped without a native game module)
         std::string cmakeExecutable = "cmake";
         // Step 3. With scripting disabled in the engine's configuration it publishes nothing, and run() refuses the

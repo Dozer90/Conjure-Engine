@@ -559,12 +559,57 @@ namespace {
         return core::result<void>::success();
     }
 
-    [[nodiscard]] core::result<void> read_assets(const value &root, assets_settings &settings) {
+    /// <summary>
+    /// "scheme://path" with the part after the scheme made lexically normal, or nullopt when 'given' has no scheme or
+    /// names no file inside its mount. The file is not looked up.
+    /// </summary>
+    [[nodiscard]] std::optional<std::string> asset_path_text(std::string_view given) {
+        using split_result = std::pair<std::string_view, std::string_view>;
+        const core::result<split_result> parts = core::vfs::mount_table::split(given);
+        if (!parts.has_value()) {
+            return std::nullopt;
+        }
+        // The rest is read by the file system's own rules, the same on every platform: backslashes are separators,
+        // a drive letter or a leading separator is a root, and the text is never converted from UTF-8.
+        const std::string rest = core::vfs::path_utils::normalize(parts.value().second);
+        if (rest.empty() || rest == ".." || rest.starts_with("../")
+            || core::vfs::path_utils::is_absolute(rest)) {
+            return std::nullopt;
+        }
+        return std::format("{}://{}", parts.value().first, rest);
+    }
+
+    [[nodiscard]] core::result<void> read_assets(const value &root, project_description &description) {
         CONJURE_TRY_ASSIGN(const value section, read_object(root, "assets"));
         if (!section.is_valid()) {
             return core::result<void>::success();
         }
-        CONJURE_TRY(read_bool(section, "hot_reload", settings.hotReload));
+        CONJURE_TRY(read_bool(section, "hot_reload", description.assets.hotReload));
+        const value listed = section["always_include"];
+        if (!listed.is_valid()) {
+            return core::result<void>::success();
+        }
+        constexpr std::string_view POINTER = "assets/always_include";
+        if (!listed.is_array()) {
+            return invalid(POINTER, "expected an array of asset paths");
+        }
+        std::vector<std::string> paths = {};
+        for (const value item : listed) {
+            if (!item.is_string()) {
+                return invalid(POINTER, "expected an array of asset paths");
+            }
+            std::optional<std::string> path = asset_path_text(item.as_string());
+            if (!path.has_value()) {
+                return invalid(
+                  POINTER,
+                  std::format(
+                    "'{}' is no asset path (expected one such as assets://scenes/name.scene.json)", item.as_string()
+                  )
+                );
+            }
+            paths.push_back(std::move(*path));
+        }
+        description.alwaysInclude = std::move(paths);
         return core::result<void>::success();
     }
 
@@ -620,7 +665,6 @@ namespace {
       std::string_view kind,
       std::string &target
     ) {
-        using split_result = std::pair<std::string_view, std::string_view>;
         const value member = section[key];
         if (!member.is_valid()) {
             return core::result<void>::success();
@@ -633,20 +677,15 @@ namespace {
             target.clear();
             return core::result<void>::success();
         }
-        const core::result<split_result> parts = core::vfs::mount_table::split(given);
-        // The rest is read by the file system's own rules, the same on every platform: backslashes are separators,
-        // a drive letter or a leading separator is a root, and the text is never converted from UTF-8.
-        const std::string rest = parts.has_value() ? core::vfs::path_utils::normalize(parts.value().second) : "";
-        const std::string_view name = core::vfs::path_utils::filename(rest);
-        const bool inside = !rest.empty() && !core::vfs::path_utils::is_absolute(rest) && rest != ".."
-          && !rest.starts_with("../");
-        if (!parts.has_value() || !inside || name.size() <= suffix.size() || !core::str::iends_with(name, suffix)) {
+        std::optional<std::string> path = asset_path_text(given);
+        const std::string_view name = path.has_value() ? core::vfs::path_utils::filename(*path) : std::string_view();
+        if (name.size() <= suffix.size() || !core::str::iends_with(name, suffix)) {
             return invalid(
               pointer,
               std::format("'{}' names no {} (expected an asset path such as assets://ui/name{})", given, kind, suffix)
             );
         }
-        target = std::format("{}://{}", parts.value().first, rest);
+        target = std::move(*path);
         return core::result<void>::success();
     }
 
@@ -826,7 +865,7 @@ core::result<project> project::parse(
     CONJURE_TRY(read_physics(root, description));
     CONJURE_TRY(read_rendering(root, description, warnings));
     CONJURE_TRY(read_audio(root, description.audio));
-    CONJURE_TRY(read_assets(root, description.assets));
+    CONJURE_TRY(read_assets(root, description));
     CONJURE_TRY(read_scripting(root, description.scripting));
     CONJURE_TRY(read_ui(root, description.ui));
     CONJURE_TRY(read_strings(root, "layers", description.layers));
@@ -976,6 +1015,11 @@ core::json::document project::to_json() const {
 
     core::json::document assets = core::json::document::object();
     assets.set("hot_reload", desc.assets.hotReload);
+    core::json::document alwaysInclude = core::json::document::array();
+    for (const std::string &path : desc.alwaysInclude) {
+        alwaysInclude.push_back(path);
+    }
+    assets.set("always_include", alwaysInclude);
     root.set("assets", assets);
 
     core::json::document scripting = core::json::document::object();

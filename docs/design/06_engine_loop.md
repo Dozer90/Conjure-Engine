@@ -647,7 +647,7 @@ std::filesystem::path &directory)`, `core::result<void> save() const`, `descript
   "rendering": { "backend": "auto" },
   "audio": { "backend": "auto", "sample_rate": 48000, "device": "", "master_gain": 1.0, "doppler_factor": 0.0,
              "speed_of_sound": 343.0, "groups": [{ "name": "Music", "parent": "", "gain": 0.8 }] },
-  "assets": { "hot_reload": true },
+  "assets": { "hot_reload": true, "always_include": [] },
   "scripting": { "assembly": "bin/FeatureTest.Game.dll", "hot_reload": true,
                  "export_mode": "framework-dependent", "debug_symbols": false },
   "extensions": { "physics_layers": { }, "editor": { } }
@@ -1064,7 +1064,9 @@ code sweep F490; amended 2026-12-23, #360).
    through `core::process` (CMake preset named in `project.json` `extensions.build`), else skip.
 2. `assets::asset_cooker::cook` with roots = startup scene + `always_include` -> `<dir>/cooked/content.cpak`
    + `manifest.json` (`05_assets.md` 3.8). The assets that script fields name join them (05 3.8; amended 2026-12-23,
-   #267).
+   #267). `always_include` is project.json's `assets.always_include`, the asset paths that only code names, followed by
+   `export_settings::alwaysInclude`; a path that names no asset is a warning (`19_ui_system.md` 12.8; amended
+   2026-12-23, #242).
 3. When scripting is enabled: `dotnet publish managed/Conjure.Bootstrap -c Release -r <rid>
    --self-contained <export_mode == self-contained>` and `dotnet build <project>/Scripts -c Release` into
    `<dir>/managed` (`03_scripting.md` 3.11).
@@ -1098,13 +1100,12 @@ report when it did not (D14). It carries the licence notices of the engine binar
 directory held `THIRD_PARTY_NOTICES.txt`, as the bin folder of every build does, and the report warns when it did
 not (D15). `tests/downloaded/test_export_roundtrip.cpp` (label `downloaded`, its case tagged `[slow]`) stages
 `samples/feature_test` with its downloaded assets (no `Game.dll`, no sample plugin), exports it through
-`export_pipeline` with `sub_scene` in `alwaysInclude`, checks that both roots (the startup scene and `sub_scene`,
-which only a script names) are in the cooked manifest, runs the exported `conjure_runtime` headless as a process for
+`export_pipeline`, checks that the startup scene, `sub_scene` (which the sample's `assets.always_include` lists) and
+the prefabs that only script fields name are in the cooked manifest, runs the exported `conjure_runtime` headless as a process for
 60 frames (exit 0), and loads the exported folder into the same component counts as the development project. The CI
 `windows-msvc-dev` export smoke exports the same sample with `conjure_editor_cli --export` (the editor's console
 twin, 04_editor.md D29) and boots the result with `--headless --scripting` for 120 frames, so the exported
-`Game.dll` runs on the CLR; the editor's export names no `alwaysInclude`, so `sub_scene` is not cooked there and
-only the two exit codes gate the step.
+`Game.dll` runs on the CLR; only the two exit codes gate the step.
 
 ---
 

@@ -107,6 +107,14 @@ field 'Sound' of script 'Game.Spawner' on 'Spawn point' in 'assets://scenes/star
 
 Pick another asset for the field, or clear it, and export again.
 
+The export cannot see an asset that only your code names, such as `Scene.Load("assets://scenes/bonus.scene.json")`.
+Either give the script a field for it, or list its path in [Always include](project-settings.md#assets), and every
+export packs it with everything it uses. A listed path that names no file is a warning:
+
+```text
+always_include 'assets://scenes/bonus.scene.json' is not a known asset
+```
+
 Fonts and UI documents are packed only when something uses them. Your game's UI joins the pack this way:
 
 - **The UI registry is always packed** when `ui.registry` names one ([UI registry](ui-registry.md)). This includes

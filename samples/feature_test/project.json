@@ -8,6 +8,9 @@
     "search_paths": ["modules"],
     "required": []
   },
+  "assets": {
+    "always_include": ["assets://scenes/sub_scene.scene.json"]
+  },
   "scripting": {
     "enabled": true,
     "assembly": "managed/Game.dll"

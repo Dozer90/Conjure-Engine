@@ -1308,7 +1308,8 @@ through the null RHI; glTF -> model/mesh/material/texture sub-assets with extern
 images; texture reload propagates to material version), `test_assets_scene.cpp` (scene load acquires
 handles, unload + `collect()` releases the whole tree). The engine-level export round trip,
 `tests/downloaded/test_export_roundtrip.cpp` (`08_testing.md` 6.1), exports the staged `samples/feature_test` and
-checks that both roots, the startup scene and the `alwaysInclude` sub-scene, were cooked.
+checks that the startup scene, the sub-scene that `assets.always_include` lists and the prefabs that only script
+fields name were cooked.
 Re-typing in place is also covered outside this module (amended 2026-12-22, #83):
 `tests/bindings/test_asset_bindings.cpp` (a script's hold checks the new type after an in-place re-import, and a script
 loads the new type after the watcher re-types an unloaded slot) and `tests/editor/test_commands_asset_prefab.cpp`

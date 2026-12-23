@@ -231,8 +231,8 @@ The test files:
   standard error; a failed startup -> 1; `--log-file` holds the engine's failed step and the runtime's summary.
 
 `tests/downloaded/test_export_roundtrip.cpp` (label `downloaded`, so `ctest -L downloaded` runs it) exports a staged
-copy of `samples/feature_test` with its downloaded assets, names in `alwaysInclude` the sub-scene that only a script
-loads, checks that both roots were cooked, and boots the result the same way, headless for 60 frames
+copy of `samples/feature_test` with its downloaded assets, checks that the startup scene, the sub-scene that the
+sample's `assets.always_include` lists and the prefabs that only script fields name were cooked, and boots the result the same way, headless for 60 frames
 (🛠 Handbook: [Downloaded-asset tests](../development/testing-and-benchmarks.md#downloaded-asset-tests)). The CI
 export smoke exports the same sample with the editor and boots it with `--headless --scripting --frames 120`. The
 runtime has no public headers, so there is no header-mirroring test file.

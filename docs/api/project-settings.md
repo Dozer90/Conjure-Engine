@@ -161,6 +161,19 @@ and the game keeps running meanwhile.
 | Row | What it is | At first |
 |---|---|---|
 | **Hot reload** | imports a file again when it changes on disk, while the project is open | on |
+| **Always include** | the assets that every export packs, because only your code names them ([Exporting](exporting.md#what-goes-into-the-pack)) | none |
+
+**Always include** is shown read only. Close the project and list the asset paths in `project.json`, or ask an AI agent
+to change the setting:
+
+```json
+"assets": {
+  "always_include": ["assets://scenes/bonus.scene.json"]
+}
+```
+
+Each entry is a full asset path such as `assets://...` or `engine://...`. The project does not open with any other
+value.
 
 ## Scripting
 

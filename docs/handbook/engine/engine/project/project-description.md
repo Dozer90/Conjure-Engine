@@ -31,6 +31,7 @@ struct project_description
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">always<wbr>Include</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">assets</code></td><td><code class="signature"><a href="../engine-config/assets-settings.html">assets_settings</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">assetsRoot</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">std::<wbr>filesystem::<wbr>path(<span class="s">"assets"</span>)</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">audio</code></td><td><code class="signature"><a href="../engine-config/audio-config.html">audio_config</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
