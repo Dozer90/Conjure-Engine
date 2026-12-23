@@ -39,6 +39,8 @@ namespace conjure::assets {
             core::jobs::job_system *mJobs = nullptr;
             std::vector<file_change> mChanges = {};
             std::vector<asset_id> mDeferred = {};   // first discoveries and same-type changes still in flight
+            std::vector<asset_id> mReturned = {};   // owners whose source came back in the running update
+            std::vector<asset_id> mRacing = {};     // loads that were in flight when their source came back
             std::vector<std::string> mRefused = {};   // asset paths add_file refused as copies, each once
             hot_reload_report mLastReport = {};
 
@@ -66,9 +68,11 @@ namespace conjure::assets {
             /// removed, so copying first and deleting the original later is a move too. Then it
             /// re-imports dirty sources (plus slots FAILED with CACHE_MISS whose record is OK: a
             /// source whose import failed waits for a change) and reloads changed assets and flagged
-            /// dependents. Restored sources retry NOT_FOUND loads, including sub-assets. A changed
-            /// UNLOADED slot gets its new type without loading. A type switch supersedes an in-flight
-            /// load. First discoveries and same-type changes wait for LOADED.
+            /// dependents. Restored sources retry NOT_FOUND loads, including sub-assets; a load that is
+            /// still in flight when its source comes back is retried once if it then fails for the
+            /// source it missed. A changed UNLOADED slot gets its new type without loading. A type
+            /// switch supersedes an in-flight load. First discoveries and same-type changes wait for
+            /// LOADED.
             /// </summary>
             void update();
 
@@ -105,5 +109,6 @@ namespace conjure::assets {
             void retry_refused(std::vector<asset_id> &outDirty, std::vector<asset_id> &outCurrent);
             void reload_or_defer(const asset_id &id);
             void reload_deferred();
+            void retry_missed();
     };
 }

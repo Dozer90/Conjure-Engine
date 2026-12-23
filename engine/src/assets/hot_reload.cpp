@@ -147,8 +147,11 @@ void hot_reload_controller::update() {
 
     // Assets that changed while a load was in flight reload now that (or if) they are LOADED.
     reload_deferred();
+    // Loads that were in flight when their source came back are tried again if they missed it.
+    retry_missed();
 
     mChanges.clear();
+    mReturned.clear();
     mWatcher->poll(mChanges);
     mLastReport.changesSeen = static_cast<u32>(mChanges.size());
 
@@ -169,6 +172,26 @@ void hot_reload_controller::update() {
     dirty.erase(std::unique(dirty.begin(), dirty.end()), dirty.end());
     if (dirty.empty()) {
         return;
+    }
+
+    // A load whose job was out when its source came back may have read the record while it still said
+    // MISSING_SOURCE. It fails with NOT_FOUND after this update, too late for the retry further down, which
+    // sees only the slots that have failed already. retry_missed() looks at it again when it has ended. The
+    // sub-asset uuids come from the meta, which lists them whether or not their records survived.
+    const auto note_in_flight = [this](const asset_id &id) {
+        if (is_in_flight(mManager->state_of(id)) && std::find(mRacing.begin(), mRacing.end(), id) == mRacing.end()) {
+            mRacing.push_back(id);
+        }
+    };
+    for (const asset_id &owner : mReturned) {
+        note_in_flight(owner);
+        const core::result<asset_meta> meta = mDatabase->read_meta(owner);
+        if (!meta.has_value()) {
+            continue;
+        }
+        for (const sub_asset_entry &sub : meta.value().subAssets) {
+            note_in_flight(sub.id);
+        }
     }
 
     // A source that was only moved is not imported: its bytes and settings are what its cached files were made
@@ -325,7 +348,9 @@ void hot_reload_controller::collect_change(
             // The file is back (moved back or re-created): the record returns to service and
             // is re-imported like any other dirty source.
             core::result<void> restored = mDatabase->mark_source_present(*owner);
-            if (!restored.has_value()) {
+            if (restored.has_value()) {
+                mReturned.push_back(*owner);
+            } else {
                 CONJURE_LOG_WARN(
                   LOG_ASSETS,
                   "hot reload cannot restore '{}': {}",
@@ -341,6 +366,7 @@ void hot_reload_controller::collect_change(
             core::result<asset_id> added = mDatabase->add_file(assetPath);
             if (added.has_value()) {
                 note_added(*mDatabase, added.value(), outDirty, outCurrent);
+                mReturned.push_back(added.value());
             } else if (!added.get_error().is_category<assets_error>() ||
                        !added.get_error().is(assets_error::NOT_FOUND)) {
                 CONJURE_LOG_WARN(
@@ -385,6 +411,7 @@ void hot_reload_controller::retry_refused(std::vector<asset_id> &outDirty, std::
         core::result<asset_id> added = mDatabase->add_file(assetPath);
         if (added.has_value()) {
             note_added(*mDatabase, added.value(), outDirty, outCurrent);
+            mReturned.push_back(added.value());
         } else if (added.get_error().is(assets_error::DUPLICATE_UUID)) {
             stillRefused.push_back(std::move(assetPath));
         } else if (!added.get_error().is(assets_error::NOT_FOUND) &&
@@ -434,7 +461,33 @@ void hot_reload_controller::reload_deferred() {
         } else if (is_in_flight(state)) {
             stillPending.push_back(id);
         }
-        // UNLOADED or FAILED: nothing resident is out of date; the next load reads the new blob.
+        // UNLOADED: nothing resident is out of date, and the next load() reads the new blob. FAILED stays
+        // failed, because load() queues only an UNLOADED slot: update() retries it when an import replaces its
+        // cached file, and retry_missed() when it missed a source that came back.
     }
     mDeferred.swap(stillPending);
+}
+
+void hot_reload_controller::retry_missed() {
+    if (mRacing.empty()) {
+        return;
+    }
+    std::vector<asset_id> stillRacing = {};
+    for (const asset_id &id : mRacing) {
+        const asset_state state = mManager->state_of(id);
+        if (is_in_flight(state)) {
+            stillRacing.push_back(id);
+            continue;
+        }
+        // The slot leaves the list whatever happens next, so it is tried once: a source that is away again, or
+        // that came back broken, is not retried at every update. A load that ended LOADED read the record
+        // after the source was back and needs nothing.
+        const core::error *error = state == asset_state::FAILED ? mManager->last_error(id) : nullptr;
+        if (error != nullptr && error->is(assets_error::NOT_FOUND) && has_ok_record(*mDatabase, id)) {
+            mManager->retry_failed(id);
+            mLastReport.reloaded.push_back(id);
+            ++mLastReport.reloads;
+        }
+    }
+    mRacing.swap(stillRacing);
 }

@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/spin.h"
 #include "assets_test_support.h"
 
 #include "conjure/assets/asset_meta.h"
@@ -9,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <span>
@@ -134,6 +136,57 @@ namespace {
                 }
             }
             return total;
+        }
+    };
+
+    /// <summary>
+    /// A pipeline with one worker, a watcher and a controller, for a load whose job has run while its result
+    /// has not reached the manager. hold_worker() parks the worker in a job, so what the manager dispatches
+    /// stays LOADING with its job queued. release_worker() lets the queued jobs run and waits for them: their
+    /// results wait for the manager's next update(). frame() is an editor frame without that update.
+    /// </summary>
+    struct in_flight_fixture {
+        std::shared_ptr<std::atomic<bool>> open = std::make_shared<std::atomic<bool>>(true);
+        pipeline_fixture pipeline;
+        polling_file_watcher watcher;
+        hot_reload_controller controller;
+
+        in_flight_fixture() :
+            pipeline(1, asset_type_flags::NONE),
+            watcher(*pipeline.fileSystem, pipeline.jobs, 0.0),
+            controller(*pipeline.database, *pipeline.manager, watcher, pipeline.jobs) {
+            watcher.add_root("assets");
+        }
+        ~in_flight_fixture() {
+            release_worker();   // also when a failed REQUIRE leaves the case early
+        }
+
+        in_flight_fixture(const in_flight_fixture &) = delete;
+        in_flight_fixture &operator=(const in_flight_fixture &) = delete;
+
+        [[nodiscard]] bool hold_worker() {
+            open->store(false, std::memory_order_release);
+            const auto entered = std::make_shared<std::atomic<bool>>(false);
+            static_cast<void>(pipeline.jobs.schedule([gate = open, entered] {
+                entered->store(true, std::memory_order_release);
+                while (!gate->load(std::memory_order_acquire)) {
+                    std::this_thread::yield();
+                }
+            }));
+            return conjure::testing::spin_until_polls([&entered] {
+                return entered->load(std::memory_order_acquire);
+            });
+        }
+
+        void release_worker() {
+            open->store(true, std::memory_order_release);
+            pipeline.jobs.wait_idle();
+        }
+
+        void frame() {
+            CONJURE_REQUIRE_OK(watcher.scan_now());
+            CONJURE_REQUIRE_OK(watcher.scan_now());
+            controller.update();
         }
     };
 }
@@ -563,6 +616,163 @@ TEST_SUITE("assets/hot_reload") {
 
         controller.update();
         CHECK(controller.reloads_this_frame() == 0);
+    }
+
+    TEST_CASE("regression - a load that reads a missing source just before it returns is retried once it fails "
+              "[parallel]") {
+        enum class comes_back : u8 { AS_IT_WAS, BROKEN, MOVED };
+        comes_back how = comes_back::AS_IT_WAS;
+        SUBCASE("the source returns as it was") {}
+        SUBCASE("the source returns with content that cannot be imported") {
+            how = comes_back::BROKEN;
+        }
+        SUBCASE("the source returns under another name, moved with its meta") {
+            how = comes_back::MOVED;
+        }
+
+        in_flight_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        pipeline_fixture &pipeline = fixture.pipeline;
+        asset_manager &manager = *pipeline.manager;
+        const hot_reload_controller &controller = fixture.controller;
+        pipeline.write_source("robot.ta", "sub Body\nrobot");
+        pipeline.write_source("spare.ta", "spare");
+        pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const asset_id robot = pipeline.id_of("robot.ta");
+        const asset_id body = pipeline.id_of("robot.ta#Body");
+        const asset_id spare = pipeline.id_of("spare.ta");
+        core::result<std::vector<std::byte>> meta = pipeline.fileSystem->read_file("assets/robot.ta.meta");
+        CONJURE_REQUIRE_OK(meta);
+
+        // Two sources go away (another branch is checked out, or a mover is half done).
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/robot.ta"));
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/spare.ta"));
+        if (how == comes_back::MOVED) {
+            CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/robot.ta.meta"));
+        }
+        fixture.frame();
+        REQUIRE(pipeline.database->status_of(robot) == std::optional(asset_record_status::MISSING_SOURCE));
+        REQUIRE(pipeline.database->status_of(spare) == std::optional(asset_record_status::MISSING_SOURCE));
+
+        // Three loads are dispatched while the worker is held and run when it is released: their jobs read the
+        // records while the sources are away, and the results wait for the manager's next update.
+        REQUIRE(fixture.hold_worker());
+        const asset_handle robotHandle = manager.load(robot);
+        const asset_handle bodyHandle = manager.load(body);
+        const asset_handle spareHandle = manager.load(spare);
+        manager.update();
+        fixture.release_worker();
+        for (const asset_id &id : std::array{robot, body, spare}) {
+            CAPTURE(id);
+            REQUIRE(manager.state_of(id) == asset_state::LOADING);
+        }
+
+        // robot.ta comes back before that update. spare.ta stays away.
+        std::string_view nowAt = "assets://robot.ta";
+        if (how == comes_back::AS_IT_WAS) {
+            pipeline.write_source("robot.ta", "sub Body\nrobot");
+        } else if (how == comes_back::BROKEN) {
+            pipeline.write_source("robot.ta", "fail\nbroken");
+        } else {
+            nowAt = "assets://moved/robot.ta";
+            CONJURE_REQUIRE_OK(pipeline.fileSystem->create_directories("assets/moved"));
+            CONJURE_REQUIRE_OK(pipeline.fileSystem->write_file("assets/moved/robot.ta.meta", meta.value()));
+            CONJURE_REQUIRE_OK(pipeline.fileSystem->write_file("assets/moved/robot.ta", bytes_of("sub Body\nrobot")));
+        }
+        fixture.frame();
+        const bool usable = how != comes_back::BROKEN;
+        CHECK(pipeline.database->find_by_path(nowAt) == std::optional<asset_id>(robot));
+        CHECK(
+          pipeline.database->status_of(robot) ==
+          std::optional(usable ? asset_record_status::OK : asset_record_status::IMPORT_FAILED)
+        );
+        CHECK(controller.reloads_this_frame() == 0);   // nothing has failed yet, and no payload changed
+        CHECK(controller.deferred_count() == 0);       // so nothing waits to be reloaded either
+
+        // The results arrive: every one of the three loads missed its source.
+        manager.update();
+        for (const asset_id &id : std::array{robot, body, spare}) {
+            CAPTURE(id);
+            REQUIRE(manager.state_of(id) == asset_state::FAILED);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(manager.last_error(id)).is(assets_error::NOT_FOUND));
+        }
+
+        // The two loads of the source that came back are tried again, once. Before, they stayed FAILED for the
+        // session: nothing looks at a failed slot after the update in which its source returned.
+        const u32 loadsBefore = controls().loadCpuCalls.load();
+        fixture.frame();
+        CHECK(controller.reloads_this_frame() == (usable ? 2u : 0u));
+        const std::vector<asset_id> retried = usable ? std::vector<asset_id>{robot, body} : std::vector<asset_id>{};
+        CHECK(controller.last_report().reloaded == retried);
+        manager.flush();
+        if (usable) {
+            CHECK(robotHandle.state() == asset_state::LOADED);
+            CHECK(bodyHandle.state() == asset_state::LOADED);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(robotHandle.get<test_asset>()).content == "robot");
+            CHECK(CONJURE_REQUIRE_NOT_NULL(bodyHandle.get<test_asset>()).content == "Body:robot");
+            CHECK(controls().loadCpuCalls.load() == loadsBefore + 2);
+        } else {
+            // What came back cannot be imported, so there is nothing to load: no retry, then or later.
+            CHECK(robotHandle.state() == asset_state::FAILED);
+            CHECK(bodyHandle.state() == asset_state::FAILED);
+            CHECK(controls().loadCpuCalls.load() == loadsBefore);
+        }
+
+        // The source that is still away is not tried again, and nothing is tried twice.
+        const u32 loadsAfter = controls().loadCpuCalls.load();
+        for (u32 later = 0; later < 3; ++later) {
+            CAPTURE(later);
+            fixture.frame();
+            manager.flush();
+            CHECK(controller.reloads_this_frame() == 0);
+            CHECK(controller.last_report().sourcesReimported == 0);
+        }
+        CHECK(controls().loadCpuCalls.load() == loadsAfter);
+        CHECK(spareHandle.state() == asset_state::FAILED);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(manager.last_error(spare)).is(assets_error::NOT_FOUND));
+    }
+
+    TEST_CASE("hot_reload - a load still queued when its source returns runs once, whatever it ends in") {
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        pipeline_fixture &pipeline = fixture.pipeline;
+        asset_manager &manager = *pipeline.manager;
+        pipeline.write_source("prop.ta", "prop");
+        CHECK(fixture.tick() == 0);
+        const asset_id prop = pipeline.id_of("prop.ta");
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/prop.ta"));
+        CHECK(fixture.tick() == 0);
+        REQUIRE(pipeline.database->status_of(prop) == std::optional(asset_record_status::MISSING_SOURCE));
+
+        bool loaderRefuses = false;
+        SUBCASE("it loads") {}
+        SUBCASE("the loader refuses the payload") {
+            loaderRefuses = true;
+        }
+        controls().failLoadCpu.store(loaderRefuses, std::memory_order_release);
+        const u32 loadsBefore = controls().loadCpuCalls.load();
+        const asset_handle handle = manager.load(prop);
+        REQUIRE(handle.state() == asset_state::QUEUED);
+
+        // The source is back before the manager hands the load to a job, so the job reads a record that is OK.
+        pipeline.write_source("prop.ta", "prop");
+        CHECK(fixture.tick() == 0);
+        CHECK(pipeline.database->status_of(prop) == std::optional(asset_record_status::OK));
+        CHECK(handle.state() == (loaderRefuses ? asset_state::FAILED : asset_state::LOADED));
+        CHECK(controls().loadCpuCalls.load() == loadsBefore + 1);
+
+        // It read what is there now. A load that ended LOADED is not loaded again, and one that failed for
+        // its payload is not retried: the retry is for a load that missed its source.
+        for (u32 later = 0; later < 2; ++later) {
+            CAPTURE(later);
+            CHECK(fixture.tick() == 0);
+        }
+        CHECK(controls().loadCpuCalls.load() == loadsBefore + 1);
+        CHECK(fixture.count(asset_event_kind::RELOADED, prop) == 0);
+        CHECK(handle.state() == (loaderRefuses ? asset_state::FAILED : asset_state::LOADED));
     }
 
     TEST_CASE("hot_reload - a failed re-import keeps the old payload and the slot stays loaded") {
