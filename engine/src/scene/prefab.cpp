@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -30,6 +31,15 @@ namespace {
 
     [[nodiscard]] core::error not_loaded(ecs::entity root, const assets::asset_id &id) {
         return core::make_error(scene_error::PREFAB_NOT_LOADED, "the prefab {} of entity {} is not resident", id, root);
+    }
+
+    /// <summary>
+    /// The instance's marker is written by hand, so no bind pass reports the prefab it names.
+    /// </summary>
+    void report_prefab(scene &target, const assets::asset_id &id) {
+        if (target.assets() != nullptr && !id.is_null()) {
+            target.on_assets_bound().emit(std::span<const assets::asset_id>(&id, 1));
+        }
     }
 
     [[nodiscard]] core::error incomplete_prefab(const assets::asset_id &id) {
@@ -154,6 +164,7 @@ core::result<void> mark_instance(scene &target, ecs::entity root, assets::asset_
     }
     const ecs::flush_report report = world.flush(commands);
     CONJURE_UNUSED(report);
+    report_prefab(target, asset.id());
     return core::result<void>::success();
 }
 
@@ -213,6 +224,7 @@ core::result<void> instantiate_many(
     }
     const ecs::flush_report flushed = world.flush(commands);
     CONJURE_UNUSED(flushed);
+    report_prefab(target, asset.id);
     return core::result<void>::success();
 }
 

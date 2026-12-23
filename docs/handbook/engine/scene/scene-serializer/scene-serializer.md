@@ -38,16 +38,19 @@ class CONJURE_API scene_serializer
     <a href="../../ecs/world/world.html">ecs::world</a> &amp;target,
     std::span&lt;<span class="k">const</span> <a href="../../ecs/entity/entity.html">ecs::entity</a>&gt; entities,
     <a href="../../assets/asset-manager/asset-manager.html">assets::asset_manager</a> &amp;assets,
-    std::vector&lt;<a href="../../assets/asset-types.html#symbol-asset-id">assets::asset_id</a>&gt; *outIds);</code></pre></div>
+    std::vector&lt;<a href="../../assets/asset-types.html#symbol-asset-id">assets::asset_id</a>&gt; *outIds,
+    <a href="../../ecs/component/component-id.html">ecs::component_id</a> reported = {});</code></pre></div>
 
-<p>Binds every non-null <code><a href="../../assets/asset-ref/asset-ref.html">asset_ref</a></code> field of the entities through <code>asset_manager::bind_slot</code> (never loads) and appends the bound ids to <code>outIds</code> when given.</p>
+<p>Binds every non-null <code><a href="../../assets/asset-ref/asset-ref.html">asset_ref</a></code> field of the entities through <code>asset_manager::bind_slot</code> (never loads) and appends the bound ids to <code>outIds</code> when given: those of every component, or with a valid <code>reported</code> those of that component alone.</p>
 
 #### `bind_entity` {#function-bind-entity}
 
 <div class="function-declaration" id="function-bind-entity-1"><pre><code><span class="k">static</span> <span class="k">void</span> bind_entity(
     <a href="../../ecs/world/world.html">ecs::world</a> &amp;target,
     <a href="../../ecs/entity/entity.html">ecs::entity</a> entity,
-    <a href="../../assets/asset-manager/asset-manager.html">assets::asset_manager</a> &amp;assets);</code></pre></div>
+    <a href="../../assets/asset-manager/asset-manager.html">assets::asset_manager</a> &amp;assets,
+    std::vector&lt;<a href="../../assets/asset-types.html#symbol-asset-id">assets::asset_id</a>&gt; *outIds = nullptr,
+    <a href="../../ecs/component/component-id.html">ecs::component_id</a> reported = {});</code></pre></div>
 
 <p><code>bind_asset_refs</code> for one entity (the editor after <code>component_from_json</code>).</p>
 

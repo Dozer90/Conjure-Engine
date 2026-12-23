@@ -97,6 +97,10 @@ namespace conjure::editor::support {
             }
         }
         (void) world.flush(commands);
+        if (const auto wanted = undo ? previous : std::optional(asset); create && wanted.has_value()) {
+            // Written by hand like mark_instance's marker, so no bind pass reports the prefab.
+            scene.on_assets_bound().emit(std::span<const assets::asset_id>(&*wanted, 1));
+        }
         if (!duringPlay) {
             context.set_scene_dirty(true);
         }

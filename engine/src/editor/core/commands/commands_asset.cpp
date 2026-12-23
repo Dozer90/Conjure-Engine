@@ -1652,19 +1652,14 @@ namespace conjure::editor::support {
         }
 #endif
 
-        core::result<command_outcome> asset_unload_unused(command_invocation &invocation) {
-            editor_context &context = invocation.context;
-            CONJURE_TRY_ASSIGN(assets::asset_database *database, require_database(context));
-            if (database->has_open_batch()) {
-                return core::make_error(protocol_error_code::BUSY, "Finish importing assets before unloading them.");
-            }
-            assets::asset_manager *manager = context.assets();
-            if (manager == nullptr) {
-                return not_available("the asset manager is not available");
-            }
-
-            // Scene load batches do not own references added later, including a newly created prefab.
-            // Keep those payloads alive for this collection only, leaving existing pins untouched.
+        /// <summary>
+        /// Lets go of what edits brought into the scene and the scene names no longer, and unloads every asset nothing
+        /// holds. Returns how many were unloaded.
+        /// </summary>
+        u32 unload_unreferenced(editor_context &context, assets::asset_manager &manager) {
+            // What edits brought into the scene is held (scene_assets) until the scene names it no longer, which is
+            // found out here. Script fields and what play left behind are kept alive for this collection only.
+            // Existing pins stay untouched.
             const ecs::world &world = context.world();
             std::unordered_set<assets::asset_id> referenced = {};
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
@@ -1688,14 +1683,29 @@ namespace conjure::editor::support {
                     }
                 }
             }
+            context.assets_of_scene().keep_only(referenced);
             std::vector<assets::asset_handle> keepAlive = {};
             keepAlive.reserve(referenced.size());
             for (const assets::asset_id &id : referenced) {
-                if (manager->state_of(id) == assets::asset_state::LOADED) {
-                    keepAlive.push_back(manager->make_handle(id));
+                if (manager.state_of(id) == assets::asset_state::LOADED) {
+                    keepAlive.push_back(manager.make_handle(id));
                 }
             }
-            return command_outcome{.result = core::json::object({{"unloaded", manager->collect()}})};
+            return manager.collect();
+        }
+
+        core::result<command_outcome> asset_unload_unused(command_invocation &invocation) {
+            editor_context &context = invocation.context;
+            CONJURE_TRY_ASSIGN(assets::asset_database *database, require_database(context));
+            if (database->has_open_batch()) {
+                return core::make_error(protocol_error_code::BUSY, "Finish importing assets before unloading them.");
+            }
+            assets::asset_manager *manager = context.assets();
+            if (manager == nullptr) {
+                return not_available("the asset manager is not available");
+            }
+            const u32 unloaded = unload_unreferenced(context, *manager);
+            return command_outcome{.result = core::json::object({{"unloaded", unloaded}})};
         }
 
         core::result<command_outcome> asset_list(command_invocation &invocation) {
@@ -2224,6 +2234,7 @@ namespace conjure::editor::support {
             }
             if (context.assets() != nullptr) {
                 for (const auto &removed : removedIds) {
+                    context.assets_of_scene().give_up(removed);
                     context.assets()->cancel_load(removed);
                 }
             }
@@ -3091,6 +3102,15 @@ namespace conjure::editor::support {
         }
         if (edit->prefab) {
             edit->prefab->restore(context, undo);
+        }
+    }
+
+    void release_unreferenced_assets(editor_context &context) {
+        const assets::asset_database *database = context.asset_database();
+        assets::asset_manager *manager = context.assets();
+        const bool importing = database != nullptr && database->has_open_batch();
+        if (manager != nullptr && !importing && context.play().is_editing()) {
+            (void) unload_unreferenced(context, *manager);
         }
     }
 

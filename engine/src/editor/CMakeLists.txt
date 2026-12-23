@@ -87,6 +87,7 @@ set(CONJURE_EDITOR_CORE_PUBLIC_HEADERS
     ${CONJURE_EDITOR_INCLUDE}/project_trust.h
     ${CONJURE_EDITOR_INCLUDE}/reflection_path.h
     ${CONJURE_EDITOR_INCLUDE}/schema_validator.h
+    ${CONJURE_EDITOR_INCLUDE}/scene_assets.h
     ${CONJURE_EDITOR_INCLUDE}/screenshot_service.h
     ${CONJURE_EDITOR_INCLUDE}/selection_set.h
     ${CONJURE_EDITOR_INCLUDE}/theme.h
@@ -131,6 +132,7 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/play_edit_log.cpp
     core/project_trust.cpp
     core/reflection_path.cpp
+    core/scene_assets.cpp
     core/scene_view.cpp
     core/scene_view.h
     core/schema_validator.cpp

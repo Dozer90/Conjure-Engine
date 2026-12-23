@@ -78,6 +78,7 @@ namespace conjure::editor {
     command_dispatcher::~command_dispatcher() = default;
 
     std::optional<protocol_response> command_dispatcher::dispatch(const protocol_request &request) {
+        const editor_context::editing_work work(*mContext);
         std::optional<protocol_response> response = dispatch_internal(request);
         if (response.has_value()) {
             response->clientId = request.clientId;

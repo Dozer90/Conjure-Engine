@@ -7,6 +7,7 @@
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_type_registry.h"
 #include "conjure/assets/cooked_blob.h"
+#include "conjure/core/event.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/reflect/reflect.h"
@@ -259,6 +260,30 @@ TEST_SUITE("scene/prefab") {
         const scene::prefab_link *plainLink = fresh.world.get<scene::prefab_link>(plainInstance.value());
         CHECK(plainLink->assetGuid == fresh.active().guid_of(plain).value());
         fixture.step();
+    }
+
+    TEST_CASE("prefab - the scene reports the assets that an instance, its marker and a copy bring in (#390)") {
+        scene_fixture fixture = {};
+        scene::scene &target = fixture.active();
+        const lamp_parts lamp = build_lamp(fixture);
+        CONJURE_REQUIRE_OK(fixture.world.add<test_asset_holder>(lamp.bulb));
+        fixture.world.get<test_asset_holder>(lamp.bulb)->asset = assets::asset_ref<assets::binary_asset>(test_uuid(5));
+        std::vector<assets::asset_id> reported = {};
+        const core::event_subscription subscription = target.on_assets_bound().subscribe(
+          [&reported](std::span<const assets::asset_id> ids) {
+              reported.insert(reported.end(), ids.begin(), ids.end());
+          }
+        );
+        const assets::asset_ref<scene::prefab_asset> reference(test_uuid(9));
+        CONJURE_REQUIRE_OK(scene::prefab::mark_instance(target, lamp.root, reference));
+        CHECK(reported == std::vector<assets::asset_id>{test_uuid(9)});
+
+        const core::result<scene::prefab_document> document = scene::prefab::build_document(target, lamp.root, "lamp");
+        CONJURE_REQUIRE_OK(document);
+        reported.clear();
+        CONJURE_REQUIRE_OK(scene::prefab::instantiate(target, make_asset(document.value(), test_uuid(9))));
+        CHECK(std::count(reported.begin(), reported.end(), test_uuid(5)) == 1);
+        CHECK(std::count(reported.begin(), reported.end(), test_uuid(9)) >= 1);
     }
 
     TEST_CASE("prefab - instantiate_many 100 lands under parent in order") {

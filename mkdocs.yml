@@ -1758,6 +1758,7 @@ nav:
                   - handbook/editor/editor/editor-context.md
                   - "editor_context": handbook/editor/editor/editor-context/editor-context.md
                   - "editor_context::debug_draw_flags": handbook/editor/editor/editor-context/editor-context-debug-draw-flags.md
+                  - "editor_context::editing_work": handbook/editor/editor/editor-context/editor-context-editing-work.md
                   - "editor_context::held_request": handbook/editor/editor/editor-context/editor-context-held-request.md
                   - "editor_context::sink_entry": handbook/editor/editor/editor-context/editor-context-sink-entry.md
                   - "editor_host": handbook/editor/editor/editor-context/editor-host.md
@@ -1805,6 +1806,10 @@ nav:
                   - handbook/editor/editor/project-trust.md
                   - "project_trust": handbook/editor/editor/project-trust/project-trust.md
                   - "trusted_project": handbook/editor/editor/project-trust/trusted-project.md
+              - "scene_assets.h":
+                  - handbook/editor/editor/scene-assets.md
+                  - "scene_assets": handbook/editor/editor/scene-assets/scene-assets.md
+                  - "scene_assets::held_asset": handbook/editor/editor/scene-assets/scene-assets-held-asset.md
               - "user_settings.h":
                   - handbook/editor/editor/user-settings.md
                   - "editor_user_settings": handbook/editor/editor/user-settings/editor-user-settings.md

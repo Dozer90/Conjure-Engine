@@ -29,6 +29,27 @@ using namespace conjure;
 using namespace conjure::scripting;
 
 namespace {
+    /// <summary>
+    /// Marks what runs in its scope as the game's doing (script_runtime::runs_game_code).
+    /// </summary>
+    class game_code_scope {
+        private:
+            u32 *mDepth = nullptr;
+
+        public:
+            explicit game_code_scope(u32 &depth) noexcept :
+                mDepth(&depth) {
+                ++*mDepth;
+            }
+
+            ~game_code_scope() {
+                --*mDepth;
+            }
+
+            game_code_scope(const game_code_scope &) = delete;
+            game_code_scope &operator=(const game_code_scope &) = delete;
+    };
+
 
     // A loader can outlive scripting on a failed startup. During parsing this pointer only answers
     // whether a runtime is installed. In contrast, import joins its writers before the registry can change.
@@ -449,6 +470,7 @@ void script_runtime::run_phase(script_phase phase, f32 deltaTime) {
     if (!is_ready() || phase >= script_phase::COUNT) {
         return;
     }
+    const game_code_scope game(mGameCodeDepth);
     enter_phase(phase);
     refresh_pending_time_scale();
     // A change made since the last processing point (a native system, the editor) takes effect before the phase:
@@ -478,6 +500,7 @@ void script_runtime::flush_pending() {
         return;
     }
     mInFlush = true;
+    const game_code_scope game(mGameCodeDepth);
     refresh_pending_time_scale();
     u32 iterations = 0;
     while (!mPendingDestroySlots.empty() || !mPendingEntityDestroys.empty() || !mPendingCreates.empty()
@@ -511,6 +534,7 @@ void script_runtime::dispatch_collision_events(std::span<const collision_event> 
     if (events.empty() && mActivityChanges.empty()) {
         return;
     }
+    const game_code_scope game(mGameCodeDepth);
 
     // The collision callbacks run inside the FIXED_UPDATE phase (03_scripting.md 3.2): a query scope
     // opened by OnCollisionEnter (or by the OnDisable and OnEnable below) is legal and closed at the end of the
@@ -596,6 +620,7 @@ void script_runtime::dispatch_ui_events() {
         return;
     }
 
+    const game_code_scope game(mGameCodeDepth);
     // The handlers run inside the UPDATE phase (19_ui_system.md 4.3): a query scope they open is legal and closed at
     // the end of the dispatch, as at a phase end; scripting.update follows and flushes what they queued.
     const bool enteredPhase = mCurrentPhase == script_phase::COUNT;
@@ -1523,7 +1548,11 @@ core::result<void> script_runtime::reload_internal(const std::filesystem::path &
     // 1. New load context; classes go to the staging registry. Failure changes nothing.
     mClasses.begin_staging();
     const std::string utf8Path = detail::path_to_utf8(assemblyPath);
-    const i32 loaded = managed.load_game_assembly(utf8Path.c_str(), static_cast<i32>(utf8Path.size()));
+    i32 loaded = 0;
+    {
+        const game_code_scope game(mGameCodeDepth);   // an assembly may run code as it is loaded
+        loaded = managed.load_game_assembly(utf8Path.c_str(), static_cast<i32>(utf8Path.size()));
+    }
     if (loaded != 0) {
         mClasses.discard_staging();
         return core::make_error(
@@ -1817,6 +1846,7 @@ void script_runtime::destroy_slots(std::span<const i32> slots, bool callOnDestro
         return;
     }
     if (is_ready()) {
+        const game_code_scope game(mGameCodeDepth);
         const i32 result = mHost->managed_api().destroy_instances(
           slots.data(),
           static_cast<i32>(slots.size()),
@@ -2008,6 +2038,7 @@ void script_runtime::process_activity_changes() {
 
     // The flags were updated before managed code runs: OnDisable and OnEnable may add, remove or destroy scripts.
     const conjure_managed_api &managed = mHost->managed_api();
+    const game_code_scope game(mGameCodeDepth);
     mProcessingActivity = true;
     if (!mActivitySlotsOff.empty()) {
         const i32 result = managed.set_active(mActivitySlotsOff.data(), static_cast<i32>(mActivitySlotsOff.size()), 0);

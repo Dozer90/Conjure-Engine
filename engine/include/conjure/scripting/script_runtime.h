@@ -288,6 +288,7 @@ namespace conjure::scripting {
             std::filesystem::path mAssemblyPath = {};
             bool mAssemblyLoaded = false;
             bool mInFlush = false;
+            u32 mGameCodeDepth = 0;             // see runs_game_code()
             bool mCreatingInstances = false;    // inside managed create_instances (slots not yet mapped)
             bool mProcessingActivity = false;   // inside process_activity_changes' set_active calls
             u32 mNextScopeId = 1;
@@ -416,6 +417,15 @@ namespace conjure::scripting {
             /// The engine converts physics STAY contacts only while this answers true for COLLISION_STAY.
             /// </summary>
             [[nodiscard]] bool any_class_has(script_callback callback) const noexcept;
+
+            /// <summary>
+            /// True while a callback of the game's scripts runs, whoever caused it (a phase, a flush, a change of the
+            /// mode, a hot reload), and while what they asked for is carried out. What changes in the world meanwhile
+            /// is the game's doing: the editor tells it from its own edits by this.
+            /// </summary>
+            [[nodiscard]] bool runs_game_code() const noexcept {
+                return mGameCodeDepth > 0;
+            }
 
             /*---------------------------------------------------------------*/
             // Assemblies (3.8)

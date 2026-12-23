@@ -31,6 +31,7 @@
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/protocol/protocol_message.h"
+#include "conjure/editor/scene_assets.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_context.h"
@@ -365,8 +366,9 @@ namespace {
 
     /// <summary>
     /// An entity "Cell" with a 0.9 x 0.9 sprite, saved as the prefab 'name' (prefab.create waits for its load), and
-    /// then made non-resident: collect() unloads it, as nothing holds a handle on it, so the next prefab command
-    /// has to load it again over frames (code sweep F736). Returns the root's guid; 'outUuid' gets the prefab's.
+    /// then made non-resident: the scene lets go of it (scene_assets, #390) and collect() unloads it, so the next
+    /// prefab command has to load it again over frames (code sweep F736). Returns the root's guid; 'outUuid' gets
+    /// the prefab's.
     /// </summary>
     std::string unloaded_prefab(editor_test::headless_editor &editor, std::string_view name, std::string &outUuid) {
         const std::string root = editor.create_entity("Cell");
@@ -385,6 +387,7 @@ namespace {
         REQUIRE(id.has_value());
         assets::asset_manager *manager = editor.context().assets();
         REQUIRE(manager != nullptr);
+        (void) editor.context().assets_of_scene().clear();
         (void) manager->collect();
         REQUIRE(manager->state_of(*id) == assets::asset_state::UNLOADED);
         return root;
@@ -1665,8 +1668,9 @@ TEST_SUITE("editor/commands_asset_prefab") {
             REQUIRE(modelHold.state() == assets::asset_state::LOADED);
             REQUIRE(materialHold.state() == assets::asset_state::LOADED);
         }
-        REQUIRE(CONJURE_REQUIRE_NOT_NULL(manager.find_slot(*mesh)).strongRefs.load() == 0);
-        REQUIRE(CONJURE_REQUIRE_NOT_NULL(manager.find_slot(*material)).strongRefs.load() == 0);
+        // One handle each: the editor's, for what an edit gave to the scene (#390).
+        REQUIRE(CONJURE_REQUIRE_NOT_NULL(manager.find_slot(*mesh)).strongRefs.load() == 1);
+        REQUIRE(CONJURE_REQUIRE_NOT_NULL(manager.find_slot(*material)).strongRefs.load() == 1);
         REQUIRE(CONJURE_REQUIRE_NOT_NULL(manager.find_slot(*texture)).strongRefs.load() > 0);
         REQUIRE(manager.state_of(*texture) == assets::asset_state::LOADED);
 
@@ -1851,8 +1855,9 @@ TEST_SUITE("editor/commands_asset_prefab") {
         const auto *prefabBefore = prefab.get();
         REQUIRE(spriteBefore != nullptr);
         REQUIRE(prefabBefore != nullptr);
-        REQUIRE(CONJURE_REQUIRE_NOT_NULL(visible.slot()).strongRefs.load() == 0);
-        REQUIRE(CONJURE_REQUIRE_NOT_NULL(prefab.slot()).strongRefs.load() == 0);
+        // One handle each: the editor's, for what an edit gave to the scene (#390).
+        REQUIRE(CONJURE_REQUIRE_NOT_NULL(visible.slot()).strongRefs.load() == 1);
+        REQUIRE(CONJURE_REQUIRE_NOT_NULL(prefab.slot()).strongRefs.load() == 1);
         REQUIRE(unused.get() != nullptr);
         REQUIRE_FALSE(editor.context().scene_dirty());
         const auto revision = editor.context().undo().revision();
@@ -1865,8 +1870,8 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(held.state() == assets::asset_state::LOADED);
         CHECK(visible.get() == spriteBefore);
         CHECK(prefab.get() == prefabBefore);
-        CHECK(CONJURE_REQUIRE_NOT_NULL(visible.slot()).strongRefs.load() == 0);
-        CHECK(CONJURE_REQUIRE_NOT_NULL(prefab.slot()).strongRefs.load() == 0);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(visible.slot()).strongRefs.load() == 1);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(prefab.slot()).strongRefs.load() == 1);
         CHECK(editor.context().undo().revision() == revision);
         CHECK_FALSE(editor.context().scene_dirty());
         CHECK(editor.ok("asset.unload_unused").root()["unloaded"].as_i64(-1) == 0);

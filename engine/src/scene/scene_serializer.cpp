@@ -429,7 +429,8 @@ void scene_serializer::bind_asset_refs(
   ecs::world &target,
   std::span<const ecs::entity> entities,
   assets::asset_manager &assets,
-  std::vector<assets::asset_id> *outIds
+  std::vector<assets::asset_id> *outIds,
+  ecs::component_id reported
 ) {
     const ecs::component_registry &registry = target.registry();
     for (const ecs::entity entity : entities) {
@@ -457,7 +458,7 @@ void scene_serializer::bind_asset_refs(
                 }
                 raw.slot = assets.bind_slot(raw.id);
                 std::memcpy(bytes + offset, &raw, sizeof(raw));
-                if (outIds != nullptr) {
+                if (outIds != nullptr && (!reported.is_valid() || reported == id)) {
                     outIds->push_back(raw.id);
                 }
             }
@@ -465,8 +466,14 @@ void scene_serializer::bind_asset_refs(
     }
 }
 
-void scene_serializer::bind_entity(ecs::world &target, ecs::entity entity, assets::asset_manager &assets) {
-    bind_asset_refs(target, std::span<const ecs::entity>(&entity, 1), assets, nullptr);
+void scene_serializer::bind_entity(
+  ecs::world &target,
+  ecs::entity entity,
+  assets::asset_manager &assets,
+  std::vector<assets::asset_id> *outIds,
+  ecs::component_id reported
+) {
+    bind_asset_refs(target, std::span<const ecs::entity>(&entity, 1), assets, outIds, reported);
 }
 
 void scene_serializer::collect_hierarchy_order(const scene &source, std::vector<ecs::entity> &out) {

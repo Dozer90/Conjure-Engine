@@ -21,6 +21,7 @@ namespace conjure::editor::support {
 
     namespace {
         core::result<command_outcome> play_start(command_invocation &invocation) {
+            release_unreferenced_assets(invocation.context);
             CONJURE_TRY(invocation.context.play().start());
             command_outcome outcome = {};
             outcome.result = invocation.context.play().describe();

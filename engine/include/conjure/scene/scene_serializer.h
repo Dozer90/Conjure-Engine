@@ -207,19 +207,27 @@ namespace conjure::scene {
 
             /// <summary>
             /// Binds every non-null asset_ref field of the entities through asset_manager::bind_slot
-            /// (never loads) and appends the bound ids to outIds when given (R25).
+            /// (never loads) and appends the bound ids to outIds when given (R25): those of every component, or
+            /// with a valid 'reported' those of that component alone.
             /// </summary>
             static void bind_asset_refs(
               ecs::world &target,
               std::span<const ecs::entity> entities,
               assets::asset_manager &assets,
-              std::vector<assets::asset_id> *outIds
+              std::vector<assets::asset_id> *outIds,
+              ecs::component_id reported = {}
             );
 
             /// <summary>
             /// bind_asset_refs for one entity (the editor after component_from_json).
             /// </summary>
-            static void bind_entity(ecs::world &target, ecs::entity entity, assets::asset_manager &assets);
+            static void bind_entity(
+              ecs::world &target,
+              ecs::entity entity,
+              assets::asset_manager &assets,
+              std::vector<assets::asset_id> *outIds = nullptr,
+              ecs::component_id reported = {}
+            );
 
             /// <summary>
             /// Every entity of the tree in hierarchy order: roots in root order, each subtree depth first

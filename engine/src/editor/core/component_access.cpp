@@ -13,7 +13,9 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <span>
 #include <utility>
+#include <vector>
 
 namespace conjure::editor::access {
 
@@ -555,7 +557,12 @@ namespace conjure::editor::access {
                 return core::make_error(protocol_error_code::INVALID_ARGS, applied.get_error().message());
             }
             if (scene.assets() != nullptr) {
-                scene::scene_serializer::bind_entity(world, entity, *scene.assets());
+                std::vector<assets::asset_id> bound = {};
+                // Only what this write brought in: the entity's other components name what they named before.
+                scene::scene_serializer::bind_entity(world, entity, *scene.assets(), &bound, id);
+                if (!bound.empty()) {
+                    scene.on_assets_bound().emit(std::span<const assets::asset_id>(bound));
+                }
             }
             return core::result<void>::success();
         }

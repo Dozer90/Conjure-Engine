@@ -60,6 +60,7 @@ class CONJURE_API scene
 <tr><td>private</td><td><code class="signature">m<wbr>Max<wbr>Depth<wbr>In<wbr>Use</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u8">u8</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mName</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mObservers</code></td><td><code class="signature">std::<wbr>array&lt;<wbr>ecs::<wbr>observer_<wbr>id,<wbr> <span class="mi">10</span>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>On<wbr>Assets<wbr>Bound</code></td><td><code class="signature"><a href="../../core/event/event.html">core::<wbr>event</a>&lt;<wbr>std::<wbr>span&lt;<wbr><span class="k">const</span> <a href="../../assets/asset-types.html#symbol-asset-id">assets::<wbr>asset_<wbr>id</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>On<wbr>Settings<wbr>Changed</code></td><td><code class="signature"><a href="../../core/event/event.html">core::event</a>&lt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>On<wbr>Structure<wbr>Changed</code></td><td><code class="signature"><a href="../../core/event/event.html">core::event</a>&lt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRawEdits</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -302,6 +303,12 @@ class CONJURE_API scene
     <a href="../../ecs/entity/entity.html">ecs::entity</a> target) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The name, or the <code>null</code> id when the entity has none.</p>
+
+#### `on_assets_bound` {#function-on-assets-bound}
+
+<div class="function-declaration" id="function-on-assets-bound-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/event/event.html">core::event</a>&lt;std::span&lt;<span class="k">const</span> <a href="../../assets/asset-types.html#symbol-asset-id">assets::asset_id</a>&gt;&gt; &amp;on_assets_bound() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Emitted with the assets that entities of the <code><a href="scene.html">scene</a></code> were just given: by <code>instantiate_archive</code> (a <code><a href="scene.html">scene</a></code> load, a copy, a prefab, a restored snapshot), by the prefab functions for the prefab an instance names, and by whoever writes a component&#x27;s references and binds them. Binding loads nothing; a handler may request loads, but not change the <code><a href="scene.html">scene</a></code> (main thread).</p>
 
 #### `on_settings_changed` {#function-on-settings-changed}
 

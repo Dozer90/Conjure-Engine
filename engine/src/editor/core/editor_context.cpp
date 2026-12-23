@@ -318,6 +318,11 @@ namespace conjure::editor {
         mScenePath = std::move(path);
         mSceneDirty = false;
         ++mSceneGeneration;
+        // The new scene's load batch holds what its file names. What only the edits of the previous one held outlived
+        // the collect() of its unloading.
+        if (mSceneAssets.clear() && assets() != nullptr) {
+            (void) assets()->collect();
+        }
     }
 
     void editor_context::set_scene_path(std::string path) {
@@ -464,7 +469,17 @@ namespace conjure::editor {
     /*---------------------------------------------------------------*/
     // Frame
 
+    editor_context::editing_work::editing_work(editor_context &context) noexcept :
+        mContext(&context) {
+        ++mContext->mEditingWork;
+    }
+
+    editor_context::editing_work::~editing_work() {
+        --mContext->mEditingWork;
+    }
+
     void editor_context::tick() {
+        const editing_work work(*this);
         const u64 frame = frame_index();
         mConsole.set_frame(frame);
         mEvents.set_frame(frame);
@@ -538,6 +553,8 @@ namespace conjure::editor {
             }
         }
         mInbound.clear();
+
+        mSceneAssets.look_again();
 
         // 4, 5. Play, screenshots and the multi-frame tasks.
         mPlay->tick();
@@ -669,6 +686,8 @@ namespace conjure::editor {
         for (usize index = 0; index < mFrameTasks.size(); ++index) {
             mFrameTasks[index]->release_engine(*this);
         }
+        mSceneAssetsSubscription.release();
+        mSceneAssets.attach(nullptr, nullptr);
     }
 
     void editor_context::add_frame_task(std::unique_ptr<frame_task> task) {
@@ -733,6 +752,23 @@ namespace conjure::editor {
 
     void editor_context::bind_engine(engine::application &engine) {
         const engine::engine_context &context = engine.context();
+        mSceneAssets.attach(context.assets, context.assetDatabase);
+        if (context.scenes != nullptr) {
+            mSceneAssetsSubscription = context.scenes->active().on_assets_bound().subscribe(
+              [this](std::span<const assets::asset_id> ids) {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+                  // A command that starts or stops play or reloads the scripts runs the game's code.
+                  const scripting::script_runtime *runtime = scripting();
+                  if (runtime != nullptr && runtime->runs_game_code()) {
+                      return;
+                  }
+#endif
+                  if (mPlay->is_editing() || mEditingWork > 0) {
+                      mSceneAssets.hold(ids);
+                  }
+              }
+            );
+        }
         if (context.project != nullptr) {
             mProject = *context.project;
             // An absent key and a null one both mean engine defaults: from_value gives a null document for either.

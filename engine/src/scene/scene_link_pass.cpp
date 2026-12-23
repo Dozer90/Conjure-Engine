@@ -174,6 +174,9 @@ core::result<instantiate_report> scene::instantiate_archive(
     report.unknownComponents = detail::count_unresolved(*archive) * count;
     report.entities = std::move(entities);
     bump_structure();
+    if (!report.assetIds.empty()) {
+        mOnAssetsBound.emit(std::span<const assets::asset_id>(report.assetIds));
+    }
     return report;
 }
 

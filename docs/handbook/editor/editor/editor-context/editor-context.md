@@ -61,6 +61,7 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">mDispatcher</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../command-dispatcher/command-dispatcher.html">command_<wbr>dispatcher</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDisplayMode</code></td><td><code class="signature"><a href="../editor-context.html#symbol-editor-display-mode">editor_display_mode</a></code></td><td><code class="signature">editor_<wbr>display_<wbr>mode::<wbr>HEADLESS</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Dotnet<wbr>Executable</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">"dotnet"</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mEditingWork</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEngine</code></td><td><code class="signature"><a href="../../../engine/engine/application/application.html">engine::application</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEvents</code></td><td><code class="signature"><a href="../event-broadcaster/event-broadcaster.html">event_broadcaster</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Export<wbr>Cancel</code></td><td><code class="signature">std::weak_ptr&lt;<span class="k">bool</span>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -83,6 +84,8 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">mResponses</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../protocol/protocol-message/protocol-response.html">protocol_<wbr>response</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Response<wbr>Sinks</code></td><td><code class="signature">std::vector&lt;<a href="editor-context-sink-entry.html">sink_entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRevision</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSceneAssets</code></td><td><code class="signature"><a href="../scene-assets/scene-assets.html">scene_assets</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Scene<wbr>Assets<wbr>Subscription</code></td><td><code class="signature"><a href="../../../engine/core/event/event-subscription.html">core::event_subscription</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSceneDirty</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSceneEdits</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Scene<wbr>Generation</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -136,6 +139,12 @@ class CONJURE_API editor_context
 #### `assets` {#function-assets}
 
 <div class="function-declaration" id="function-assets-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/assets/asset-manager/asset-manager.html">assets::asset_manager</a> *assets() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `assets_of_scene` {#function-assets-of-scene}
+
+<div class="function-declaration" id="function-assets-of-scene-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../scene-assets/scene-assets.html">scene_assets</a> &amp;assets_of_scene() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The assets the edits of the open scene brought into it, loaded and held while it names them. While the game plays, only what the editor changes counts (<code><a href="editor-context-editing-work.html">editing_work</a></code>): what the game itself is given must load, or fail to, as it does in an exported game. That holds for a script&#x27;s callbacks inside a command too (<code>script_runtime::runs_game_code</code>), such as OnCreate in <code>play.start</code>.</p>
 
 #### `bootstrap_project` {#function-bootstrap-project}
 
@@ -423,7 +432,7 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-release-engine-work-1"><pre><code><span class="k">void</span> release_engine_work();</code></pre></div>
 
-<p>The engine is shutting down: every frame task&#x27;s <code>release_engine()</code> runs now, while the engine&#x27;s asset manager and database still exist. The editor&#x27;s frame layer calls it when the engine detaches it (<code>editor_application::engine_stopping</code>); the tasks themselves are destroyed later, by <code><a href="#function-rebind-1">rebind</a>()</code> or the destructor.</p>
+<p>The engine is shutting down: every frame task&#x27;s <code>release_engine()</code> runs now and the scene&#x27;s assets are let go, while the engine&#x27;s asset manager and database still exist. The editor&#x27;s frame layer calls it when the engine detaches it (<code>editor_application::engine_stopping</code>); the tasks themselves are destroyed later, by <code><a href="#function-rebind-1">rebind</a>()</code> or the destructor.</p>
 
 #### `renderer` {#function-renderer}
 

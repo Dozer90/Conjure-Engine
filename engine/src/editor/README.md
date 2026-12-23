@@ -174,6 +174,13 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    With Play stopped and no import in progress, `asset.unload_unused` releases unheld payloads.
    It temporarily retains loaded references in the edit world, including fields in arrays, prefab
    instances and script sets, without changing pins or initiating new loads.
+   What an edit gives to the open scene is loaded and held by `scene_assets` (#390): `scene::on_assets_bound` names
+   it, whichever command brought it in. The handles go when another scene is opened, when a save, the start of play or
+   `asset.unload_unused` finds no reference left, and when the engine stops. A module that is reloaded, or
+   unloaded with `remove_instances`, takes the assets of its own types along that edits brought in, and they are asked
+   for again once it is back; one that a loaded prefab or the scene's own file holds still refuses it. During play only the editor's own
+   edits count (`editing_work`), and never what a script does inside a command (`script_runtime::runs_game_code`), so a
+   game that forgets to load an asset fails in the editor as it does once exported.
    An in-place `asset.import` or `asset.reimport` that assigns or switches an importer, or an in-place
    `asset.import` that changes its settings, records only the before and after `.meta` bytes. Restoring
    an unassigned importer returns the record to `NO_IMPORTER` without a cook. Restoring keeps the exact saved

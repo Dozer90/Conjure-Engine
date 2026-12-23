@@ -72,6 +72,7 @@ class CONJURE_API script_runtime
 <tr><td>private</td><td><code class="signature">m<wbr>Faulted<wbr>Before<wbr>Mapped</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="script-runtime-faulted-slot.html">faulted_<wbr>slot</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrameBlock</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../native-api/conjure-frame-block.html">conjure_<wbr>frame_<wbr>block</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Free<wbr>Query<wbr>Scopes</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="script-runtime-query-scope-state.html">query_<wbr>scope_<wbr>state</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Game<wbr>Code<wbr>Depth</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Has<wbr>Managed<wbr>Memory<wbr>Baseline</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mHost</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../script-host/script-host.html">script_<wbr>host</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mInFlush</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -515,6 +516,12 @@ class CONJURE_API script_runtime
     <a href="../../core/types.html#symbol-f32">f32</a> deltaTime);</code></pre></div>
 
 <p>The recorded activity changes take effect first (<code>set_activity_tags</code>; their OnDisable and OnEnable run in the phase), then one managed call for the phase, then the open query scopes are force-closed (<code>WARN</code>), the deferred commands flushed and <code><a href="#function-flush-pending-1">flush_pending</a>()</code> run while the phase is still current (so OnCreate/OnDestroy of that flush may open query scopes). Outside <code>run_phase</code> and <code>dispatch_collision_events</code> (<code>FIXED_UPDATE</code>) a query scope is refused with <code>NOT_IN_PHASE</code>: the flushes of <code>frame_begin</code>, <code>frame_end</code> and <code>set_mode</code> run no phase.</p>
+
+#### `runs_game_code` {#function-runs-game-code}
+
+<div class="function-declaration" id="function-runs-game-code-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> runs_game_code() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True while a callback of the game&#x27;s scripts runs, whoever caused it (a phase, a flush, a change of the mode, a hot reload), and while what they asked for is carried out. What changes in the world meanwhile is the game&#x27;s doing: the editor tells it from its own edits by this.</p>
 
 #### `sample_managed_memory` {#function-sample-managed-memory}
 

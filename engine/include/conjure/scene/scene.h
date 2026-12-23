@@ -187,6 +187,7 @@ namespace conjure::scene {
             std::array<ecs::observer_id, 10> mObservers = {};
             core::event<> mOnStructureChanged = {};
             core::event<> mOnSettingsChanged = {};
+            core::event<std::span<const assets::asset_id>> mOnAssetsBound = {};
 
         public:
             /// <summary>
@@ -588,6 +589,16 @@ namespace conjure::scene {
             /// </summary>
             [[nodiscard]] core::event<> &on_settings_changed() noexcept {
                 return mOnSettingsChanged;
+            }
+
+            /// <summary>
+            /// Emitted with the assets that entities of the scene were just given: by instantiate_archive (a scene
+            /// load, a copy, a prefab, a restored snapshot), by the prefab functions for the prefab an instance names,
+            /// and by whoever writes a component's references and binds them. Binding loads nothing; a handler may
+            /// request loads, but not change the scene (main thread).
+            /// </summary>
+            [[nodiscard]] core::event<std::span<const assets::asset_id>> &on_assets_bound() noexcept {
+                return mOnAssetsBound;
             }
 
             /*---------------------------------------------------------------*/

@@ -146,6 +146,7 @@ namespace conjure::editor::support {
                 return io_error(std::format("cannot save '{}': {}", path, saved.get_error().message()));
             }
             register_scene_file(context, path);
+            release_unreferenced_assets(context);
             return core::result<void>::success();
         }
 

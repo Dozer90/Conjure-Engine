@@ -1664,3 +1664,27 @@ public sealed class ReservedPrefabDestroyProbe : ScriptBehaviour
         }
     }
 }
+
+/// <summary>
+/// Instantiates a prefab in each lifecycle callback a change of the play state or a hot reload runs. A prefab that is
+/// not loaded throws, which the host logs.
+/// </summary>
+public sealed class PrefabLifecycleProbe : ScriptBehaviour
+{
+    public string Path = "assets://prefabs/lamp.prefab";
+
+    protected override void OnCreate()
+    {
+        _ = Prefab.Find(Path).Instantiate();
+    }
+
+    protected override void OnReload()
+    {
+        _ = Prefab.Find(Path).Instantiate();
+    }
+
+    protected override void OnDestroy()
+    {
+        _ = Prefab.Find(Path).Instantiate();
+    }
+}

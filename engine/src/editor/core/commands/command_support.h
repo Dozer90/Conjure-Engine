@@ -642,6 +642,13 @@ namespace conjure::editor::support {
     void register_entity_commands(command_registry &registry);
     void register_component_commands(command_registry &registry);
     void register_asset_commands(command_registry &registry);
+
+    /// <summary>
+    /// What asset.unload_unused does, where the scene is gone through anyway (a save, the start of play): lets go of
+    /// the assets that edits brought in and the scene names no longer, and unloads what nothing holds. Nothing while
+    /// the game plays or files are being imported.
+    /// </summary>
+    void release_unreferenced_assets(editor_context &context);
     void register_prefab_commands(command_registry &registry);
     void register_script_commands(command_registry &registry);
     void register_play_commands(command_registry &registry);

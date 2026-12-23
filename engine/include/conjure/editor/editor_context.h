@@ -11,6 +11,7 @@
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/project_trust.h"
 #include "conjure/editor/protocol/protocol_server.h"
+#include "conjure/editor/scene_assets.h"
 #include "conjure/editor/screenshot_service.h"
 #include "conjure/editor/selection_set.h"
 #include "conjure/editor/theme_library.h"
@@ -250,6 +251,9 @@ namespace conjure::editor {
             console_buffer mConsole{};
             selection_set mSelection = {};
             core::event_subscription mSelectionSubscription = {};
+            scene_assets mSceneAssets = {};
+            core::event_subscription mSceneAssetsSubscription = {};     // to the scene's on_assets_bound()
+            u32 mEditingWork = 0;                           // see editing_work
             editor_camera mCamera = {};
             std::unique_ptr<command_dispatcher> mDispatcher = nullptr;
             std::unique_ptr<play_controller> mPlay = nullptr;
@@ -383,6 +387,16 @@ namespace conjure::editor {
 
             [[nodiscard]] console_buffer &console() noexcept {
                 return mConsole;
+            }
+
+            /// <summary>
+            /// The assets the edits of the open scene brought into it, loaded and held while it names them. While the
+            /// game plays, only what the editor changes counts (editing_work): what the game itself is given must
+            /// load, or fail to, as it does in an exported game. That holds for a script's callbacks inside a command
+            /// too (script_runtime::runs_game_code), such as OnCreate in play.start.
+            /// </summary>
+            [[nodiscard]] scene_assets &assets_of_scene() noexcept {
+                return mSceneAssets;
             }
 
             [[nodiscard]] selection_set &selection() noexcept {
@@ -990,10 +1004,10 @@ namespace conjure::editor {
             }
 
             /// <summary>
-            /// The engine is shutting down: every frame task's release_engine() runs now, while the engine's asset
-            /// manager and database still exist. The editor's frame layer calls it when the engine detaches it
-            /// (editor_application::engine_stopping); the tasks themselves are destroyed later, by rebind() or the
-            /// destructor.
+            /// The engine is shutting down: every frame task's release_engine() runs now and the scene's assets are let
+            /// go, while the engine's asset manager and database still exist. The editor's frame layer calls it when
+            /// the engine detaches it (editor_application::engine_stopping); the tasks themselves are destroyed later,
+            /// by rebind() or the destructor.
             /// </summary>
             void release_engine_work();
 
@@ -1005,6 +1019,22 @@ namespace conjure::editor {
             /// trustPrompt is the path of the project the window asks about, or null.
             /// </summary>
             [[nodiscard]] core::json::document describe_state() const;
+
+            /// <summary>
+            /// Marks what runs in its scope as the editor's own work on the scene, not the game's: a command and the
+            /// context's tick() open one.
+            /// </summary>
+            class CONJURE_API editing_work {
+                private:
+                    editor_context *mContext = nullptr;
+
+                public:
+                    explicit editing_work(editor_context &context) noexcept;
+                    ~editing_work();
+
+                    editing_work(const editing_work &) = delete;
+                    editing_work &operator=(const editing_work &) = delete;
+            };
 
         private:
             void bind_engine(engine::application &engine);

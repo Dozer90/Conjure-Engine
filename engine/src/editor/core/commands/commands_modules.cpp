@@ -3,7 +3,11 @@
 #include "conjure/editor/editor_module_consumer.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/play_controller.h"
+#include "conjure/editor/scene_assets.h"
 
+#include "conjure/assets/asset_extension_desc.h"
+#include "conjure/assets/asset_manager.h"
+#include "conjure/assets/asset_types.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/process.h"
 #include "conjure/core/string_utils.h"
@@ -11,6 +15,7 @@
 #include "conjure/engine/project.h"
 #include "conjure/modules/module_manager.h"
 #include "conjure/modules/module_manifest.h"
+#include "conjure/modules/module_registration_set.h"
 #include "conjure/modules/module_registry.h"
 #include "conjure/modules/module_types.h"
 #include "conjure/modules/module_version.h"
@@ -21,8 +26,11 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 // module.* (docs/design/04_editor.md 4.4, 07_modules.md R14/R15): list and discover read the registry; load,
 // unload and reload only enqueue module_manager requests that the engine applies at the next frame start, and a
@@ -141,7 +149,8 @@ namespace conjure::editor::support {
         }
 
         /// <summary>
-        /// Emits module.state once the manager applied the pending requests.
+        /// Emits module.state once the manager applied the pending requests, and has the scene ask for the assets again
+        /// whose types the module defines.
         /// </summary>
         class module_state_task final : public frame_task {
             private:
@@ -166,6 +175,7 @@ namespace conjure::editor::support {
                     if (manager->pending_count() > 0) {
                         return false;
                     }
+                    context.assets_of_scene().ask_again();
                     const modules::module_registry &registry = manager->registry();
                     const modules::module_id id = registry.find(core::string_id(mName));
                     core::json::document data = core::json::object({
@@ -192,10 +202,43 @@ namespace conjure::editor::support {
         };
 
         /// <summary>
-        /// Stops play, keeping the values pinned during play (D16), and saves a dirty scene before a module leaves
-        /// (R14).
+        /// The asset types of the module and of the loaded modules that depend on it, which leave with it.
         /// </summary>
-        core::result<void> prepare_for_detach(editor_context &context) {
+        [[nodiscard]] std::vector<assets::asset_type_id> asset_types_of(
+          const modules::module_registry &registry,
+          modules::module_id id
+        ) {
+            std::vector<modules::module_id> leaving = {id};
+            std::vector<assets::asset_type_id> types = {};
+            for (usize index = 0; index < leaving.size(); ++index) {
+                const modules::module_registration_set &set = registry.registrations(leaving[index]);
+                using type_desc = assets::asset_type_extension_desc;
+                for (const type_desc *desc : modules::extensions_of<type_desc>(set)) {
+                    if (desc->name != nullptr) {
+                        types.push_back(assets::make_asset_type_id(std::string_view(desc->name)));
+                    }
+                }
+                for (const modules::module_id other : registry.dependents(leaving[index])) {
+                    if (std::ranges::find(leaving, other) == leaving.end()) {
+                        leaving.push_back(other);
+                    }
+                }
+            }
+            return types;
+        }
+
+        /// <summary>
+        /// Stops play, keeping the values pinned during play (D16), saves a dirty scene before a module leaves (R14)
+        /// and, with 'takesAssets', unloads the assets of the module's own types that edits brought into the scene: the
+        /// module cannot leave while one is loaded. module_state_task asks for them again. Without it they stay, so an
+        /// unload that is to refuse a module in use still finds it in use.
+        /// </summary>
+        core::result<void> prepare_for_detach(
+          editor_context &context,
+          const modules::module_manager &manager,
+          modules::module_id id,
+          bool takesAssets
+        ) {
             if (!context.play().is_editing()) {
                 CONJURE_TRY(context.play().stop(play_stop_mode::APPLY_PINS));
             }
@@ -210,6 +253,21 @@ namespace conjure::editor::support {
                       saved.get_error().message()
                     );
                 }
+            }
+            if (!takesAssets) {
+                return core::result<void>::success();
+            }
+            const std::vector<assets::asset_type_id> types = asset_types_of(manager.registry(), id);
+            const std::vector<assets::asset_id> taken = context.assets_of_scene().let_go_of(types);
+            if (assets::asset_manager *loaded = context.assets(); loaded != nullptr && !taken.empty()) {
+                bool loading = false;
+                for (const assets::asset_id &asset : taken) {
+                    loading = loaded->cancel_load(asset) || loading;
+                }
+                if (loading) {
+                    loaded->flush();   // the job that reads one runs the module's code until it is done
+                }
+                (void) loaded->collect();
             }
             return core::result<void>::success();
         }
@@ -333,7 +391,7 @@ namespace conjure::editor::support {
                   modules::to_string(manager->registry().state(id))
                 ));
             }
-            CONJURE_TRY(prepare_for_detach(context));
+            CONJURE_TRY(prepare_for_detach(context, *manager, id, policy == modules::unload_policy::REMOVE_INSTANCES));
             manager->request_unload(id, policy);
             context.add_frame_task(std::make_unique<module_state_task>(
               std::string(name),
@@ -370,7 +428,8 @@ namespace conjure::editor::support {
                   modules::to_string(manager->registry().state(id))
                 ));
             }
-            CONJURE_TRY(prepare_for_detach(context));
+            // A managed_only reload leaves the module's asset types where they are.
+            CONJURE_TRY(prepare_for_detach(context, *manager, id, scope == modules::reload_scope::FULL));
             manager->request_reload(id, scope);
             context.add_frame_task(std::make_unique<module_state_task>(
               std::string(name),
@@ -492,7 +551,8 @@ namespace conjure::editor::support {
                     if (succeeded && mReloadAfter && context.modules() != nullptr) {
                         const modules::module_id id = context.modules()->registry().find(core::string_id(mModuleName));
                         if (id.is_valid() && context.modules()->registry().state(id) == modules::module_state::LOADED) {
-                            const core::result<void> prepared = prepare_for_detach(context);
+                            const core::result<void> prepared =
+                              prepare_for_detach(context, *context.modules(), id, true);
                             if (prepared.has_value()) {
                                 context.modules()->request_reload(id, modules::reload_scope::FULL);
                                 context.add_frame_task(std::make_unique<module_state_task>(
