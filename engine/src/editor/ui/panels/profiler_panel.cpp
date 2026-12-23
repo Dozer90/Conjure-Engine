@@ -53,7 +53,7 @@ namespace conjure::editor::ui {
         constexpr std::string_view ALLOCATED_LABEL = "Allocated";
         constexpr std::string_view HEAP_LABEL = "Heap";
         constexpr std::string_view COLLECTIONS_LABEL = "Collections";
-        constexpr std::array<std::string_view, 12> ROW_LABELS = {
+        constexpr std::array<std::string_view, 12> PROFILER_ROW_LABELS = {
             TIME_LABEL, AVERAGE_LABEL, FIXED_STEPS_LABEL, JOBS_LABEL, DROPPED_LABEL, SUBMIT_LABEL, PACER_LABEL,
             ENTITIES_LABEL, MEMORY_LABEL, ALLOCATED_LABEL, HEAP_LABEL, COLLECTIONS_LABEL,
         };
@@ -97,7 +97,7 @@ namespace conjure::editor::ui {
             for (const std::string_view label : PHASE_LABELS) {
                 measure(label);
             }
-            for (const std::string_view label : ROW_LABELS) {
+            for (const std::string_view label : PROFILER_ROW_LABELS) {
                 measure(label);
             }
             return std::ceil((widest + 0.5f) / kit.tokens().scale);
