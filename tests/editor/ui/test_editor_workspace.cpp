@@ -7162,8 +7162,10 @@ TEST_SUITE("editor/ui/editor_workspace") {
     // The Assets panel with its folder tree (the owner's pick A, 2026-12-23), a folder open and a file selected, drawn
     // by the workspace in Midnight at 100 % with the bundled fonts, cropped to the panel and compared with
     // tests/editor/data/kit_golden/panels/assets/<variant>.jxl under the kit's limits (kit_golden.h). Folders that hold
-    // an asset are filled, empty ones outlined; panels/assets_empty_folder shows one of those open.
-    TEST_CASE("editor_workspace - the Assets panel's folder tree in Midnight at 100 % matches [kit_visual]") {
+    // an asset are filled, empty ones outlined; panels/assets_empty_folder shows one of those open. Then the same panel
+    // as tiles (#183): panels/assets_tiles its top with files of several types, one of them gone and one of no known
+    // type, and panels/assets_tiles_filter what a filter finds in several folders, each named under its tile.
+    TEST_CASE("editor_workspace - the Assets panel's tree, list and tiles in Midnight at 100 % match [kit_visual]") {
         const std::filesystem::path fonts = editor_test::bundled_font_folder();
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");
@@ -7213,7 +7215,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
                     at = item.bounds.centre();
                 }
             }
-            REQUIRE(at.has_value());
+            REQUIRE_MESSAGE(at.has_value(), text);
             for (const bool down : {false, true, false}) {
                 scope.set_mouse(*at, down);
                 draw_frame(editor, workspace, scope);
@@ -7267,6 +7269,48 @@ TEST_SUITE("editor/ui/editor_workspace") {
         };
         double_click_text("loops");
         check_picture("panels/assets_empty_folder");
+
+        // The top folder as tiles.
+        for (const std::string_view path : {
+               "grass.png", "lost.png", "levels/forest/night/cell.png", "textures/ui/cell.png",
+             }) {
+            (void) editor_test::write_tiny_png(assets / path);
+            (void) editor.ok("asset.import", core::json::object({{"source", path}}));
+        }
+        (void) editor.ok("asset.create_material", core::json::object({{"path", "stone.cmat"}}));
+        (void) editor.ok("scene.save_as", core::json::object({{"path", "title.scene.json"}}));
+        const std::string hero = editor.create_entity("Hero");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", hero}, {"path", "hero.prefab.json"}}));
+        std::ofstream(assets / "notes.txt", std::ios::binary) << "notes";
+        (void) editor.ok("asset.import", core::json::object({{"source", "notes.txt"}, {"keepUnclaimed", true}}));
+        REQUIRE(std::filesystem::remove(assets / "lost.png", failure));
+        CONJURE_REQUIRE_OK(editor.context().asset_database()->scan());
+        editor.context().user_settings().assetsView = assets_view::TILES;
+        for (int frame = 0; frame < 4; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        click_text(kit::widget_kind::TREE_ROW, "assets");
+        click_text(kit::widget_kind::GRID_TILE, "hero");
+        check_picture("panels/assets_tiles");
+        // A filter's hits in several folders; the click on one takes the keyboard out of the filter's field.
+        // Other panels have a filter of the same key.
+        const ImRect panel = panel_window("assets")->Rect();
+        std::optional<ImGuiID> filter = std::nullopt;
+        for (const kit::record_item &item : kit.record().items()) {
+            const math::vec2 centre = item.bounds.centre();
+            if (item.kind == kit::widget_kind::SEARCH_FIELD && panel.Contains(ImVec2(centre.x, centre.y))) {
+                filter = item.id;
+            }
+        }
+        REQUIRE(filter.has_value());
+        ImGui::ActivateItemByID(*filter);
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        ImGui::GetIO().AddInputCharactersUTF8("cell");
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        click_text(kit::widget_kind::GRID_TILE, "cell");
+        check_picture("panels/assets_tiles_filter");
     }
 #endif
 }
