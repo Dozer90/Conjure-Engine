@@ -27,8 +27,18 @@ or modules.
 
 <!-- screenshot: exporting/export-panel: the Export panel after a successful export, showing the Output directory, the Export button and the "exported ... assets, ... bytes to ..." status line; feature_test sample project open, editing; Midnight theme, 100 % scale -->
 
-While the export runs, a progress bar shows its step. When it ends, the status line says how many assets it packed,
-how many bytes they take and where the game went:
+While the export runs, a progress bar and a line under it show what it is doing, and you can go on working in the
+editor. The editor stands still for a moment while the export prepares your assets and copies files, longer in a large
+project. Changes you make meanwhile may miss this export, so export again to be sure they are in it.
+
+**Cancel**, beside **Export**, stops the export and leaves the folder as it was before. If you open another project
+or close the editor while an export runs, the editor asks first: **Keep going** leaves the export alone, **Stop
+export** ends it.
+
+If you started the earlier game from that folder while the export ran, the export waits, and the line tells you which
+file to free. Close the game, and the export finishes by itself.
+
+When it ends, the status line says how many assets it packed, how many bytes they take and where the game went:
 
 ```text
 exported 42 assets, 1048576 bytes to C:/Games/MyGame/export
@@ -37,16 +47,16 @@ exported 42 assets, 1048576 bytes to C:/Games/MyGame/export
 Any warnings follow, one per line. If the export fails, the status line explains
 [what went wrong](#when-an-export-fails).
 
-The export works in six steps, which the progress bar and the Console name:
+The export works in six steps. The Export panel describes them, and the Console and error messages use their names:
 
-| Step | What it does |
-|---|---|
-| `build_game_module` | builds a native game module, when your project has one; the editor skips it |
-| `cook_assets` | packs the assets your game uses into one file ([What goes into the pack](#what-goes-into-the-pack)) |
-| `publish_managed` | builds your C# scripts and copies them, with Conjure's own assemblies, into `managed` ([Scripts from an older editor](#scripts-from-an-older-editor)) |
-| `export_modules` | copies the modules your project uses ([Modules](#modules)) |
-| `copy_runtime` | copies the program that runs your game, its shaders, its licence notices and the runtime components your game needs ([Runtime components](#runtime-components)) |
-| `write_project` | writes the game's own `project.json` |
+| Step | In the Export panel | What it does |
+|---|---|---|
+| `build_game_module` | Building the game's module | builds a native game module, when your project has one; the editor skips it |
+| `cook_assets` | Preparing the assets | packs the assets your game uses into one file ([What goes into the pack](#what-goes-into-the-pack)) |
+| `publish_managed` | Building the scripts | builds your C# scripts and copies them, with Conjure's own assemblies, into `managed` ([Scripts from an older editor](#scripts-from-an-older-editor)) |
+| `export_modules` | Copying the plugins | copies the modules your project uses ([Modules](#modules)) |
+| `copy_runtime` | Copying the player | copies the program that runs your game, its shaders, its licence notices and the runtime components your game needs ([Runtime components](#runtime-components)) |
+| `write_project` | Finishing the export | writes the game's own `project.json` and moves everything into the output folder |
 
 ### Scripts from an older editor
 

@@ -284,7 +284,7 @@ A `command_descriptor` is `name`, `summary`, `argsSchema` and `resultSchema` (a 
 `ON_DISK`, `READ_ONLY`, `SYNC_IN_BATCH`), `owner` and the `command_handler`. The handler receives a `command_invocation`
 (context, args, clientId, an `async_reply` for `ASYNC` commands) and returns a `command_outcome`: `result`, the
 `inverse` (mandatory for `MUTATES` without `NO_UNDO`; `skipRecording` when nothing undoable happened), an optional
-normalised `replay` and an undo `label`. `builtin_command_count()` says how many the editor registers (127);
+normalised `replay` and an undo `label`. `builtin_command_count()` says how many the editor registers (128);
 `command_registry` adds, finds, lists (`names()`, `closest_names(name, count)` for `didYouMean`, empty for a name over
 128 bytes) and describes commands (`describe_all` is `editor.schema`; `schema_hash()` the `schemaHash`, recomputed on
 first use after a change).

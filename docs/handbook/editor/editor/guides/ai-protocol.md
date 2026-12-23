@@ -87,7 +87,8 @@ path in one) reaches the client with U+FFFD in place of each bad byte, so every 
 - Asynchronous commands (flag `async`: `script.compile`, `module.build`, `view.screenshot`, `play.step`,
   `editor.wait_frames`, `editor.exec_file`, `project.export`, and the four prefab commands that wait for their
   asset, see [Prefabs](#prefabs)) answer when they finish, frames later; at most eight left pending per client
-  (`BUSY`), each timing out after `--timeout-seconds` (`TIMEOUT`, default 120 s). The prefab commands also carry
+  (`BUSY`), each timing out after `--timeout-seconds` (`TIMEOUT`, default 120 s), except `project.export`, which takes
+  as long as it takes ([Exporting](#deleting-scenes-and-exporting)). The prefab commands also carry
   `sync_in_batch`: inside `editor.batch`, or an undo or redo step, they answer at once. Every other asynchronous
   command is `not_in_batch`. A `project.open` restarts the engine and answers every pending request with
   `CANCELLED`. While a path field's system dialog is up the editor stands still, so every request waits for it; the
@@ -134,7 +135,7 @@ path in one) reaches the client with U+FFFD in place of each bad byte, so every 
 | `PATH_NOT_FOUND` | a reflection path does not resolve, or a file or folder a command needs does not exist: the `asset.import` source, the `scene.open` file, the `project.open` directory or its `project.json`, the `editor.exec_file` file, a script, the `module.discover` directory, the `distributionDirectory` of a `project.export` that copies the runtime, or the editor's own `player/` folder when it lacks a file and no `distributionDirectory` is given, the source file of a registered asset (`asset.set`, `asset.delete`, `asset.reimport`, `prefab.apply`, and `asset.restore` with `metaBase64` alone, the undo of an importer change) |
 | `PROJECT_NOT_OPEN`, `SCENE_NOT_OPEN`, `WRONG_PLAY_STATE` (`details.state`), `PROJECT_NOT_TRUSTED` (`details {path, state, prompt}`) | a precondition; the last one is `project.open` of a project nobody answered for on this machine: send `project.trust` first (`prompt` says whether the editor window asks its user as well) |
 | `NOT_AVAILABLE`, `IO_ERROR`, `COMPILE_FAILED` (`details.diagnostics`) | the environment: a null backend, a file, a build, or a request that waits for a project reopen (`project.export` after an `assets_root` or `modules` change). `IO_ERROR` is a file or folder that exists but cannot be read (a directory where a file is expected or a file where a folder is, a denied access, a scene file that does not load) or a write that failed, never a missing one (`script.reload` answers `PATH_NOT_FOUND` when no assembly was built yet and `IO_ERROR` when the runtime cannot load the one that exists) |
-| `BUSY`, `TIMEOUT`, `CANCELLED` | the asynchronous queue (also `BUSY`: a second `script.compile` while one runs, and `play.start` while a `project.open` waits for its restart) |
+| `BUSY`, `TIMEOUT`, `CANCELLED` | the asynchronous queue (also `BUSY`: a second `script.compile` or `project.export` while one runs, and `play.start` while a `project.open` waits for its restart; also `CANCELLED`: an export that `project.cancel_export` stopped) |
 | `STALE_STATE` | an asynchronous command found that the scene, the play state or its target changed between its dispatch and its completion; it changed nothing (the [prefab commands](#prefabs), `view.screenshot`); also a `ui.edit` whose `expectedRevision` is not the document's (`details.revision`) |
 | `READ_ONLY_MOUNT` | the command would write into a read-only mount, the engine's content (`engine://`); it changed nothing ([Importing and editing assets](#importing-and-editing-assets)) |
 | `UI_CONTRACT_NAME_TAKEN` | a UI contract name another document of the project, the generated code or the UI library takes; the message names both files, and `ui.edit` and `ui.generate` list every problem in `details.diagnostics` ([Game UI documents](#game-ui-documents)) |
@@ -190,7 +191,7 @@ old file whole, and the answer is `IO_ERROR` naming the file and the cause. The 
 
 ## The catalogue
 
-127 commands in 21 groups (`editor.schema` lists each with its summary, flags and the JSON schemas of its arguments and
+128 commands in 21 groups (`editor.schema` lists each with its summary, flags and the JSON schemas of its arguments and
 result): `session.*`, `editor.*` (`schema`, `state`, `batch`, `begin_transaction`, `end_transaction`, `wait_frames`,
 `exec_file`, `quit`, `layout.reset`, `theme.list`, `theme.get`, `theme.set`, `theme.save`, `theme.delete`,
 `preferences.get`, `preferences.set`), `history.*`, `project.*` (incl. `export`, `trust`, `revoke_trust`,
@@ -839,7 +840,23 @@ A `directory` that holds an exported game answers `INVALID_ARGS` before any work
 the person before you pass it. The earlier game stays whole until the new one is complete, so an export that fails
 costs nothing ([Exporting into the same folder
 again](../../../engine/engine/guides/export-and-diagnostics.md#exporting-into-the-same-folder-again)). On Windows a
-game that still runs from the folder answers `IO_ERROR` naming the file in use. While the export runs,
+game that still runs from the folder answers `IO_ERROR` naming the file in use.
+
+The export runs over many frames, one step or part of a step in each, and answers when it ends, without a time limit. Each step's `progress` event (`operation` `project.export`, `message` the step,
+`fraction`) comes in the frame before the step's work. The editor goes on drawing and answering while cmake or dotnet
+runs, and stands still while the assets are cooked and files are copied. A game that was started from the folder
+meanwhile holds the finished export up: a `progress` event with `waitingFor`, a sentence that names the file, says what
+to close, and the export ends by itself after that. With `--exec` or `--export`, or once the client of a headless
+session has left, nobody would close it: the export then fails after about two seconds with `IO_ERROR`.
+
+One export runs at a time: another one answers `BUSY`. `project.cancel_export` stops the running one, whoever started
+it, and answers `{cancelling}`, `false` when none runs. The export ends the same way when a `project.open` restarts the engine
+or the editor quits: a script waits for the answer before it sends `editor.quit`. The export's request then answers
+`CANCELLED`, and the folder is as it was before. In the editor window, a person who quits or opens another project
+meanwhile is asked "An export is running. Stop it?" first; the commands do not ask.
+
+A client that disconnects leaves its export running, and the Console and the log have the result. A headless
+`--ai-stdio` session ends only after that. While the export runs,
 `<project>/.conjure/export.json` names the folder: when the editor was killed as it moved the export into place, the
 next opening of the project puts the earlier game back and says so in the Console.
 
@@ -919,7 +936,7 @@ zero-based index, `${project}` in string arguments expands to the root of the pr
 request runs (so it follows a `project.open` earlier in the file; every member is expanded in order, a repeated key's
 own values too, and keys stay as they are), frames are pumped until each asynchronous reply exists (the dispatcher
 answers `TIMEOUT` after `--timeout-seconds`; should it never answer, the runner gives up after twice that plus five
-seconds and ends the run), responses and events are written as NDJSON to `--out` or standard output, and the run stops
+seconds and ends the run; neither applies to `project.export`), responses and events are written as NDJSON to `--out` or standard output, and the run stops
 at the first failure unless `--keep-going`. `editor.quit` ends the run after its reply, and a non-zero `exitCode`
 becomes the process exit code (its default 0 still reports 1 when an earlier request failed under `--keep-going`). The
 warning logged for a failed request names its 1-based position and its `id`. Exit codes of `conjure_editor`: 0 every

@@ -385,7 +385,7 @@ requests; `editor_module_consumer` applies module panels and commands (R14).
 
 ## 8. Export path (`06_engine_loop.md` 3.6, R21)
 
-`conjure_editor --export <dir>` and the `project.export` command both call `engine::export_pipeline::run`:
+`conjure_editor --export <dir>` and the `project.export` command both use `engine::export_pipeline`, a step a frame:
 
 1. Build the project's native game module in Distribution (if `<project>/module.json` declares a binary).
 2. `assets::asset_cooker::cook` -> `<dir>/cooked/content.cpak` + `manifest.json` (closure from the startup

@@ -999,8 +999,8 @@ sweep F073: the editor no longer reloads the plugins as a project opens).
 
 One owner for `conjure_editor --export <dir>` and the editor's `project.export` command:
 `export_pipeline::run(const export_settings &settings, progress_fn progress) -> core::result<export_report>`,
-synchronous, main thread, outside a frame (the editor runs it from `editor_application::run` before frames, or
-pumps `progress` into protocol events when invoked as a command). Steps, each logged; the first that fails ends
+synchronous, main thread. The editor uses `begin()` and one `advance(POLL)` a frame instead (below; amended 2026-12-24,
+code sweep F490), for `--export` too, and sends `progress` on as protocol events. Steps, each logged; the first that fails ends
 the export with `EXPORT_FAILED`, and `<dir>` is as it was before.
 
 **`<dir>` changes at the very end only** (amended 2026-12-23: a build that fails or is aborted leaves the original

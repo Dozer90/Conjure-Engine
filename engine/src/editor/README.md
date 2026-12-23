@@ -159,7 +159,9 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
 4. `ASYNC` handlers park an `async_reply`; `editor_context::tick` resolves completions once per frame and
    delivers them to the client's sink or transport. At most 8 pending per client (`BUSY`), with the
    `--timeout-seconds` deadline (`TIMEOUT`). A reply completed inside its own handler is matched by ticket
-   and returned synchronously. `command_dispatcher::cancel_all` answers everything pending with `CANCELLED`:
+   and returned synchronously. `async_reply::exempt_from_timeout` takes a request out of the deadline when its work may
+   take any time and its frame task answers in every case (`project.export`); `headless_runner` and `editor.exec_file`,
+   which wait for requests, ask `has_request_without_timeout`. `command_dispatcher::cancel_all` answers everything pending with `CANCELLED`:
    `editor_context::rebind` (project.open) and the context's destructor call it before dropping the frame
    tasks, and a frame task destroyed early (exec_file, wait_frames, compile, module build) releases its
    sink and event client and fails its own reply with `CANCELLED`. Once a request leaves a `project.open`
@@ -487,7 +489,16 @@ UI fixtures (`tests/ui/data/`) are committed under `managed/Conjure.TestScripts/
 `game_ui_codegen - committed test facades match the generator` fails when they differ from what the generator
 writes; rerun that case with `--conjure-update-golden` after a generator change and commit the files.
 
-`project.export` runs with the current editor project and its managed publish options. Changes to `assets_root` or
+`project.export` is an `export_task` (`commands_project.cpp`): the handler calls `export_pipeline::begin`, so a refusal
+is answered at once, and the task calls `export_run::advance(POLL)` once a frame. It holds the flag that
+`editor_context::export_cancel_flag()` hands to `project.cancel_export`, whose life is also what makes a second export
+`BUSY`. The export goes on when the client that asked for it has gone; the task then logs a failure, which nobody is
+answered, and the pipeline logs a success itself. While `waiting_for()` names a file in use the task polls, unless
+nobody could close the program (`editor_context::is_unattended`, or a headless session without the client): then it
+advances with `BLOCK`, which fails after a moment. `editor_workspace::guard_session` asks "An export is running. Stop
+it?" before a quit or a project switch, ahead of `guard_scene`'s question. `export_progress` turns the
+pipeline's callback and `waiting_for()` into `progress` events.
+The export runs with the current editor project and its managed publish options. Changes to `assets_root` or
 `modules` need a reopen first, as the asset database and module manager belong to the running application.
 `project.set_settings` and `ui.create` keep the original project file in the undo command when the parsed settings
 still match. A different, unreadable or legacy file falls back to the editor's serialised settings (04 4.4).

@@ -126,7 +126,7 @@ game stays whole until the new one is complete.
 
 | Term | Meaning here |
 |---|---|
-| command | a named request with a JSON schema for its arguments and its result, flags and a handler; 127 built in |
+| command | a named request with a JSON schema for its arguments and its result, flags and a handler; 128 built in |
 | inverse | the command that undoes a mutating command; stored by the undo stack |
 | revision | a counter bumped by every mutation; every mutating result carries it |
 | transport | where request lines come from: TCP (`--ai-port`), stdio (`--ai-stdio`), the in-process loopback (tests), or the local UI |

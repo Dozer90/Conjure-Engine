@@ -173,7 +173,7 @@ therefore opens a project only after an explicit answer, and opening never impli
   events shed under backlog pressure.
 - Asynchronous commands (flag `async`, listed after these points) answer when they finish, some frames later;
   up to eight may be pending per client (`BUSY` beyond that), each times out after `--timeout-seconds`
-  (`TIMEOUT`). Keep sending other requests meanwhile or wait for the id. The ones that also carry
+  (`TIMEOUT`), except `project.export`, which answers when the export ends. Keep sending other requests meanwhile or wait for the id. The ones that also carry
   `sync_in_batch` (also listed after these points) answer once the prefab is loaded (at once when it is resident
   or inside `editor.batch`), so they may be batched, and they answer `STALE_STATE` when the scene, the play state
   or what the command names (the entity, its subtree, the parent, a requested guid) changed while the prefab
@@ -314,7 +314,10 @@ mode below), `read_only` (the command changes nothing, so an inspect-only sessio
   `distributionDirectory` to copy the runtime. There is no `config` argument (and `project.create` has
   no `template`); sending one is `INVALID_ARGS`, like any unknown argument. A directory that already holds an
   exported game is `INVALID_ARGS` unless you pass `"overwrite":true`: ask the person first. The earlier game stays
-  whole until the new one is complete, and one that still runs on Windows refuses the export (`IO_ERROR`).
+  whole until the new one is complete, and one that still runs on Windows refuses the export (`IO_ERROR`). Wait for
+  the answer before you send `editor.quit` or `project.open`, which cancel it; disconnecting does not. A `progress` event with `waitingFor`
+  means a person has to close the game first. A second export meanwhile is `BUSY`; `project.cancel_export` stops the
+  running one (`CANCELLED`, the directory as it was before).
 - **Replacing an asset**: `asset.import` onto a file that already exists is refused unless you pass
   `"overwrite":true`; the result then says `replaced`, and undoing the import writes the old file back.
 - **Side effects you cannot undo**: `asset.import` of a file already inside `assets://` records no undo
