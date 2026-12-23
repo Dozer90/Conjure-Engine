@@ -85,14 +85,24 @@ class CONJURE_API hot_reload_controller
 
 <div class="function-declaration" id="function-update-1"><pre><code><span class="k">void</span> update();</code></pre></div>
 
-<p>Polls the watcher, classifies changes (a removed source marks its record <code>MISSING_SOURCE</code>, a re-added one restores it; a .meta change counts only when its importer or settings differ from the record&#x27;s, or the owner is not <code>OK</code> or stale), re-imports dirty sources (plus slots <code>FAILED</code> with <code>CACHE_MISS</code> whose record is <code>OK</code>: a source whose import failed waits for a change) and reloads changed assets and flagged dependents. Restored sources retry <code>NOT_FOUND</code> loads, including sub-assets. A changed <code>UNLOADED</code> slot gets its new type without loading. A type switch supersedes an in-flight load. First discoveries and same-type changes wait for <code>LOADED</code>.</p>
+<p>Polls the watcher, classifies changes (a removed source marks its record <code>MISSING_SOURCE</code>, a re-added one restores it; a .meta change counts only when its importer or settings differ from the record&#x27;s, or the owner is not <code>OK</code> or stale). Removed sources are handled before everything else, so a source moved or renamed with its meta outside the editor keeps its identity whatever its two names are, and it is not imported again while its cached files are current. Then it re-imports dirty sources (plus slots <code>FAILED</code> with <code>CACHE_MISS</code> whose record is <code>OK</code>: a source whose import failed waits for a change) and reloads changed assets and flagged dependents. Restored sources retry <code>NOT_FOUND</code> loads, including sub-assets. A changed <code>UNLOADED</code> slot gets its new type without loading. A type switch supersedes an in-flight load. First discoveries and same-type changes wait for <code>LOADED</code>.</p>
 
 ### Private
+
+#### `collect_change` {#function-collect-change}
+
+<div class="function-declaration" id="function-collect-change-1"><pre><code><span class="k">void</span> collect_change(
+    <span class="k">const</span> <a href="../file-watcher/file-change.html">file_change</a> &amp;change,
+    std::vector&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; &amp;outDirty,
+    std::vector&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; &amp;outCurrent);</code></pre></div>
 
 #### `collect_dirty` {#function-collect-dirty}
 
 <div class="function-declaration" id="function-collect-dirty-1"><pre><code><span class="k">void</span> collect_dirty(
-    std::vector&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; &amp;outDirty);</code></pre></div>
+    std::vector&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; &amp;outDirty,
+    std::vector&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; &amp;outCurrent);</code></pre></div>
+
+<p>Classifies the polled changes, removed sources first. <code>outDirty</code> gets the sources to look at; <code>outCurrent</code> those of them that arrived already imported and up to date (moved with their meta), which need no import.</p>
 
 #### `reload_deferred` {#function-reload-deferred}
 

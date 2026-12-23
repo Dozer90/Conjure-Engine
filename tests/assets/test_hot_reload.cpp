@@ -857,6 +857,7 @@ TEST_SUITE("assets/hot_reload") {
 
         move_outside_editor(*pipeline.fileSystem, "assets/prop.ta", "assets/moved/prop.ta");
         CHECK(fixture.tick() == 0);
+        CHECK(fixture.controller.last_report().sourcesReimported == 0);
         CHECK(pipeline.database->find_by_path("assets://moved/prop.ta") == std::optional<asset_id>(prop));
         CHECK_FALSE(pipeline.database->find_by_path("assets://prop.ta").has_value());
         CHECK(pipeline.database->status_of(prop) == asset_record_status::OK);
@@ -876,6 +877,18 @@ TEST_SUITE("assets/hot_reload") {
         core::result<asset_handle> again = pipeline.manager->load_blocking(prop);
         CONJURE_REQUIRE_OK(again);
         CHECK(again.value().get<test_asset>()->content == "prop");
+
+        // Once more, to a name that sorts after the old one. The watcher reports the old name's removal first,
+        // and the removal of the old meta still finds the record at the old path: that alone must not import it.
+        move_outside_editor(*pipeline.fileSystem, "assets/moved/prop.ta", "assets/stored/prop.ta");
+        CHECK(fixture.tick() == 0);
+        CHECK(fixture.controller.last_report().sourcesReimported == 0);
+        CHECK(pipeline.database->find_by_path("assets://stored/prop.ta") == std::optional<asset_id>(prop));
+        CHECK_FALSE(pipeline.database->find_by_path("assets://moved/prop.ta").has_value());
+        CHECK(pipeline.database->status_of(prop) == asset_record_status::OK);
+        CHECK(handle.get<test_asset>() == loaded);
+        CHECK(fixture.events.empty());
+        CHECK(logs.count(core::log_level::WARN) == 0);
     }
 
     TEST_CASE("regression - code sweep F299 a moved source with sub-assets keeps every sub-asset") {
@@ -950,5 +963,33 @@ TEST_SUITE("assets/hot_reload") {
         CHECK(handle.state() == asset_state::LOADED);
         CHECK(CONJURE_REQUIRE_NOT_NULL(handle.get<test_asset>()).content == "prop");
         CHECK_FALSE(logs.contains(core::log_level::WARN, "cannot add"));
+    }
+
+    TEST_CASE("regression - code sweep F299 a rename that only changes letter case is followed") {
+        pipeline_fixture pipeline = {};
+        conjure::testing::log_capture logs = {};
+        scripted_file_watcher watcher = {};
+        hot_reload_controller controller(*pipeline.database, *pipeline.manager, watcher, pipeline.jobs);
+        pipeline.write_source("a.ta", "one");
+        pipeline.scan_and_import();
+        const asset_id id = pipeline.id_of("a.ta");
+
+        // On a disk that ignores case both names answer after the rename, which two files stand in for here.
+        // The watcher reports in path order, upper case first: the new name is seen before the old one goes.
+        copy_outside_editor(*pipeline.fileSystem, "assets/a.ta", "assets/A.ta");
+        watcher.queue(file_change_kind::ADDED, "assets/A.ta");
+        watcher.queue(file_change_kind::ADDED, "assets/A.ta.meta");
+        watcher.queue(file_change_kind::REMOVED, "assets/a.ta");
+        watcher.queue(file_change_kind::REMOVED, "assets/a.ta.meta");
+        controller.update();
+        CHECK(pipeline.database->find_by_path("assets://A.ta") == std::optional<asset_id>(id));
+        CHECK_FALSE(pipeline.database->find_by_path("assets://a.ta").has_value());
+        CHECK(pipeline.database->status_of(id) == asset_record_status::OK);
+        CHECK(controller.last_report().sourcesReimported == 0);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+
+        controller.update();
+        CHECK(controller.last_report().changesSeen == 0);
+        CHECK(pipeline.database->status_of(id) == asset_record_status::OK);
     }
 }

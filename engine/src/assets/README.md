@@ -238,7 +238,10 @@ record: `add_file()` of a file whose meta carries the uuid of an asset whose own
 or no file at its path) re-points that record and its sub-assets to the new path. The uuid, the cached files and
 the place in the dependency graph stay, and nothing is imported while the bytes and the settings are the same
 (F299). While the uuid's source is still there the file is a copy and is refused with `DUPLICATE_UUID`, as is a
-meta that carries a sub-asset's uuid, and a read-only mount on either side. A successful re-import retries those
+meta that carries a sub-asset's uuid, and a read-only mount on either side. Hot reload handles the removed
+sources of a poll before everything else, so a move is recognised whichever of its two names the watcher
+reports first (a rename that only changes letter case reports the new name first), and it does not import a
+moved source whose cached files are current. A successful re-import retries those
 failed loads once for the source and
 its surviving sub-assets, even when the payload hashes are unchanged. A dropped sub-asset stays
 unavailable. The importer named in the `.meta` is authoritative at import time: an importer change made

@@ -56,7 +56,10 @@ namespace conjure::assets {
             /// <summary>
             /// Polls the watcher, classifies changes (a removed source marks its record
             /// MISSING_SOURCE, a re-added one restores it; a .meta change counts only when its
-            /// importer or settings differ from the record's, or the owner is not OK or stale),
+            /// importer or settings differ from the record's, or the owner is not OK or stale).
+            /// Removed sources are handled before everything else, so a source moved or renamed with
+            /// its meta outside the editor keeps its identity whatever its two names are, and it is
+            /// not imported again while its cached files are current. Then it
             /// re-imports dirty sources (plus slots FAILED with CACHE_MISS whose record is OK: a
             /// source whose import failed waits for a change) and reloads changed assets and flagged
             /// dependents. Restored sources retry NOT_FOUND loads, including sub-assets. A changed
@@ -84,7 +87,17 @@ namespace conjure::assets {
             }
 
         private:
-            void collect_dirty(std::vector<asset_id> &outDirty);
+            /// <summary>
+            /// Classifies the polled changes, removed sources first. outDirty gets the sources to look at;
+            /// outCurrent those of them that arrived already imported and up to date (moved with their meta),
+            /// which need no import.
+            /// </summary>
+            void collect_dirty(std::vector<asset_id> &outDirty, std::vector<asset_id> &outCurrent);
+            void collect_change(
+              const file_change &change,
+              std::vector<asset_id> &outDirty,
+              std::vector<asset_id> &outCurrent
+            );
             void reload_or_defer(const asset_id &id);
             void reload_deferred();
     };

@@ -139,6 +139,29 @@ void conjure::assets::testing::copy_outside_editor(
     CONJURE_REQUIRE_OK(fileSystem.write_file(to, source.value()));
 }
 
+scripted_file_watcher::scripted_file_watcher() {}
+
+scripted_file_watcher::~scripted_file_watcher() {}
+
+void scripted_file_watcher::queue(file_change_kind kind, std::string_view path) {
+    mQueued.push_back(file_change{std::string(path), kind});
+}
+
+void scripted_file_watcher::add_root(std::string_view rootPath) {
+    static_cast<void>(rootPath);
+}
+
+core::result<void> scripted_file_watcher::snapshot() {
+    return core::status::success();
+}
+
+void scripted_file_watcher::poll(std::vector<file_change> &outChanges) {
+    for (file_change &change : mQueued) {
+        outChanges.push_back(std::move(change));
+    }
+    mQueued.clear();
+}
+
 asset_id conjure::assets::testing::test_id(u64 index) noexcept {
     return asset_id(0x1000000000000000ull + index, 0x4000000000000000ull | (index * 0x9E3779B97F4A7C15ull));
 }

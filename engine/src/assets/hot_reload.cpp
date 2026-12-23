@@ -58,6 +58,25 @@ namespace {
     }
 
     /// <summary>
+    /// A source add_file() has just registered. One that arrives imported and up to date is a source that was
+    /// moved with its meta: its record was re-pointed, and its cached files are what its bytes and settings
+    /// give, so it needs no import. A new file has no type yet and is stale.
+    /// </summary>
+    void note_added(
+      const asset_database &database,
+      const asset_id &id,
+      std::vector<asset_id> &outDirty,
+      std::vector<asset_id> &outCurrent
+    ) {
+        outDirty.push_back(id);
+        const std::optional<asset_record> record = database.find(id);
+        if (record.has_value() && record->status == asset_record_status::OK &&
+            record->type != asset_type_id::INVALID && !database.is_stale(id)) {
+            outCurrent.push_back(id);
+        }
+    }
+
+    /// <summary>
     /// One update can add, restore and remove many sources and then import them, and each of those edits asks
     /// for the database snapshot. While this lives they are collected; its end writes the snapshot once.
     /// </summary>
@@ -117,7 +136,8 @@ void hot_reload_controller::update() {
 
     const snapshot_hold snapshotHold(*mDatabase);   // every return below writes the snapshot at most once
     std::vector<asset_id> dirty = {};
-    collect_dirty(dirty);
+    std::vector<asset_id> current = {};   // of dirty: moved with their meta, cached files still good
+    collect_dirty(dirty, current);
 
     // IMPORT_FAILED means the import already ran for the current source state; a change to the
     // source, its meta or a side file puts the owner back into dirty through collect_dirty.
@@ -133,17 +153,27 @@ void hot_reload_controller::update() {
         return;
     }
 
-    core::result<import_report> imported = mDatabase->import(dirty, *mJobs);
-    if (!imported.has_value()) {
-        CONJURE_LOG_WARN(LOG_ASSETS, "hot reload import failed: {}", imported.get_error().to_string());
-        return;
+    // A source that was only moved is not imported: its bytes and settings are what its cached files were made
+    // from. It stays in dirty, which wakes the loads that were refused while it was away.
+    std::vector<asset_id> stale = dirty;
+    std::erase_if(stale, [&current](const asset_id &id) {
+        return std::find(current.begin(), current.end(), id) != current.end();
+    });
+    import_report imported = {};
+    if (!stale.empty()) {
+        core::result<import_report> result = mDatabase->import(stale, *mJobs);
+        if (!result.has_value()) {
+            CONJURE_LOG_WARN(LOG_ASSETS, "hot reload import failed: {}", result.get_error().to_string());
+            return;
+        }
+        imported = std::move(result).value();
     }
-    mLastReport.sourcesReimported = imported.value().sourcesImported;
+    mLastReport.sourcesReimported = imported.sourcesImported;
 
     // Changed blobs plus, for the previously missing ones, the failed slots themselves, so the
     // CACHE_MISS repair re-queues them even when the payload hash is unchanged. Only a record that
     // is OK after the import has a blob now; a dropped sub-asset has no record any more.
-    std::vector<asset_id> changed = imported.value().changed;
+    std::vector<asset_id> changed = std::move(imported.changed);
     for (const asset_id &failed : cacheMisses) {
         if (has_ok_record(*mDatabase, failed)) {
             changed.push_back(failed);
@@ -203,99 +233,123 @@ void hot_reload_controller::update() {
 /*===========================================================================*/
 // Private methods
 
-void hot_reload_controller::collect_dirty(std::vector<asset_id> &outDirty) {
+void hot_reload_controller::collect_dirty(std::vector<asset_id> &outDirty, std::vector<asset_id> &outCurrent) {
+    // Removed sources first, then everything else, each in the watcher's order. A move or a rename outside the
+    // editor arrives as a REMOVED and an ADDED in path order. With the old name marked missing first, the file
+    // at the new name is recognised as the asset that moved, whichever name sorts first: a rename that only
+    // changes letter case reports the new name first, and on a disk that ignores case the old name still
+    // answers, so nothing but this order says that it is gone (code sweep F299).
+    const auto removes_a_source = [](const file_change &change) {
+        return change.kind == file_change_kind::REMOVED && !core::str::ends_with(change.path, META_SUFFIX) &&
+          !detail::is_temporary_path(change.path);
+    };
     for (const file_change &change : mChanges) {
-        std::string_view path = change.path;
-        if (detail::is_temporary_path(path)) {
-            continue;   // an atomic write in progress, never a source
+        if (removes_a_source(change)) {
+            collect_change(change, outDirty, outCurrent);
         }
-        if (mDatabase->is_cache_path(path)) {
-            // The watched root can hold the cache (an assets folder outside the project). An import writes
-            // there, so taking those files for sources would make every import the cause of the next.
-            continue;
+    }
+    for (const file_change &change : mChanges) {
+        if (!removes_a_source(change)) {
+            collect_change(change, outDirty, outCurrent);
         }
-        const bool isMeta = core::str::ends_with(path, META_SUFFIX);
-        if (isMeta) {
-            path.remove_suffix(META_SUFFIX.size());
-        }
+    }
+}
 
-        const std::optional<asset_id> owner = mDatabase->find_by_file_path(path);
-        if (owner.has_value()) {
-            if (isMeta && change.kind != file_change_kind::REMOVED && !meta_needs_import(*mDatabase, *owner)) {
-                continue;
+void hot_reload_controller::collect_change(
+  const file_change &change,
+  std::vector<asset_id> &outDirty,
+  std::vector<asset_id> &outCurrent
+) {
+    std::string_view path = change.path;
+    if (detail::is_temporary_path(path)) {
+        return;   // an atomic write in progress, never a source
+    }
+    if (mDatabase->is_cache_path(path)) {
+        // The watched root can hold the cache (an assets folder outside the project). An import writes
+        // there, so taking those files for sources would make every import the cause of the next.
+        return;
+    }
+    const bool isMeta = core::str::ends_with(path, META_SUFFIX);
+    if (isMeta) {
+        path.remove_suffix(META_SUFFIX.size());
+    }
+
+    const std::optional<asset_id> owner = mDatabase->find_by_file_path(path);
+    if (owner.has_value()) {
+        if (isMeta && change.kind != file_change_kind::REMOVED && !meta_needs_import(*mDatabase, *owner)) {
+            return;
+        }
+        if (change.kind == file_change_kind::REMOVED && !isMeta) {
+            // Design 3.7: REMOVED -> MISSING_SOURCE. Loaded payloads stay loaded; a fresh load
+            // fails NOT_FOUND until the file comes back or the record is deleted.
+            core::result<void> marked = mDatabase->mark_source_missing(*owner);
+            if (!marked.has_value()) {
+                CONJURE_LOG_WARN(
+                  LOG_ASSETS,
+                  "hot reload cannot mark '{}' missing: {}",
+                  path,
+                  marked.get_error().message()
+                );
             }
-            if (change.kind == file_change_kind::REMOVED && !isMeta) {
-                // Design 3.7: REMOVED -> MISSING_SOURCE. Loaded payloads stay loaded; a fresh load
-                // fails NOT_FOUND until the file comes back or the record is deleted.
-                core::result<void> marked = mDatabase->mark_source_missing(*owner);
-                if (!marked.has_value()) {
-                    CONJURE_LOG_WARN(
-                      LOG_ASSETS,
-                      "hot reload cannot mark '{}' missing: {}",
-                      path,
-                      marked.get_error().message()
-                    );
-                }
-                continue;
-            }
-            if (change.kind == file_change_kind::ADDED && !isMeta) {
-                // The file is back (moved back or re-created): the record returns to service and
-                // is re-imported like any other dirty source.
-                core::result<void> restored = mDatabase->mark_source_present(*owner);
-                if (!restored.has_value()) {
-                    CONJURE_LOG_WARN(
-                      LOG_ASSETS,
-                      "hot reload cannot restore '{}': {}",
-                      path,
-                      restored.get_error().message()
-                    );
-                }
-            }
-            outDirty.push_back(*owner);
-        } else if (change.kind == file_change_kind::ADDED && !isMeta) {
-            std::string assetPath = {};
-            for (u32 mountIndex = 0; mountIndex < mDatabase->mounts().size(); ++mountIndex) {
-                const asset_mount &mount = mDatabase->mounts()[mountIndex];
-                if (mount.fileSystem != &mDatabase->vfs()) {
-                    continue;   // the watcher reports paths of the database's file system only
-                }
-                const std::string prefix = mount.rootPath.empty() ? std::string() : mount.rootPath + "/";
-                if (core::str::starts_with(path, prefix)) {
-                    assetPath = make_asset_path(mount.name, path.substr(prefix.size()));
-                    break;
-                }
-            }
-            if (!assetPath.empty()) {
-                core::result<asset_id> added = mDatabase->add_file(assetPath);
-                if (added.has_value()) {
-                    outDirty.push_back(added.value());
-                } else if (!added.get_error().is_category<assets_error>() ||
-                           !added.get_error().is(assets_error::NOT_FOUND)) {
-                    CONJURE_LOG_WARN(
-                      LOG_ASSETS,
-                      "hot reload cannot add '{}': {}",
-                      assetPath,
-                      added.get_error().message()
-                    );
-                }
+            return;
+        }
+        if (change.kind == file_change_kind::ADDED && !isMeta) {
+            // The file is back (moved back or re-created): the record returns to service and
+            // is re-imported like any other dirty source.
+            core::result<void> restored = mDatabase->mark_source_present(*owner);
+            if (!restored.has_value()) {
+                CONJURE_LOG_WARN(
+                  LOG_ASSETS,
+                  "hot reload cannot restore '{}': {}",
+                  path,
+                  restored.get_error().message()
+                );
             }
         }
-
-        // A side file belongs to every source that read it. A mount over another file system (the engine's
-        // content) shares no file with the watched one, even when its root path matches.
+        outDirty.push_back(*owner);
+    } else if (change.kind == file_change_kind::ADDED && !isMeta) {
+        std::string assetPath = {};
         for (u32 mountIndex = 0; mountIndex < mDatabase->mounts().size(); ++mountIndex) {
             const asset_mount &mount = mDatabase->mounts()[mountIndex];
             if (mount.fileSystem != &mDatabase->vfs()) {
-                continue;
+                continue;   // the watcher reports paths of the database's file system only
             }
             const std::string prefix = mount.rootPath.empty() ? std::string() : mount.rootPath + "/";
-            if (!core::str::starts_with(path, prefix)) {
-                continue;
+            if (core::str::starts_with(path, prefix)) {
+                assetPath = make_asset_path(mount.name, path.substr(prefix.size()));
+                break;
             }
-            const std::string sideAssetPath = make_asset_path(mount.name, path.substr(prefix.size()));
-            for (const asset_id &sideOwner : mDatabase->owners_of_side_file(sideAssetPath)) {
-                outDirty.push_back(sideOwner);
+        }
+        if (!assetPath.empty()) {
+            core::result<asset_id> added = mDatabase->add_file(assetPath);
+            if (added.has_value()) {
+                note_added(*mDatabase, added.value(), outDirty, outCurrent);
+            } else if (!added.get_error().is_category<assets_error>() ||
+                       !added.get_error().is(assets_error::NOT_FOUND)) {
+                CONJURE_LOG_WARN(
+                  LOG_ASSETS,
+                  "hot reload cannot add '{}': {}",
+                  assetPath,
+                  added.get_error().message()
+                );
             }
+        }
+    }
+
+    // A side file belongs to every source that read it. A mount over another file system (the engine's
+    // content) shares no file with the watched one, even when its root path matches.
+    for (u32 mountIndex = 0; mountIndex < mDatabase->mounts().size(); ++mountIndex) {
+        const asset_mount &mount = mDatabase->mounts()[mountIndex];
+        if (mount.fileSystem != &mDatabase->vfs()) {
+            continue;
+        }
+        const std::string prefix = mount.rootPath.empty() ? std::string() : mount.rootPath + "/";
+        if (!core::str::starts_with(path, prefix)) {
+            continue;
+        }
+        const std::string sideAssetPath = make_asset_path(mount.name, path.substr(prefix.size()));
+        for (const asset_id &sideOwner : mDatabase->owners_of_side_file(sideAssetPath)) {
+            outDirty.push_back(sideOwner);
         }
     }
 }

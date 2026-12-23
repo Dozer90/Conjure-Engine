@@ -11,6 +11,7 @@
 #include "conjure/assets/asset_type_registry.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/assets/cooked_blob.h"
+#include "conjure/assets/file_watcher.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/result.h"
@@ -484,6 +485,30 @@ namespace conjure::assets::testing {
     };
 
     inline constexpr probed_database_tag PROBED_DATABASE{};
+
+    /// <summary>
+    /// A watcher that hands out the changes a case queued, in the order it queued them: for an event order the
+    /// memory file system cannot produce, such as a rename that only changes letter case on a disk that
+    /// ignores case. add_root() and snapshot() do nothing.
+    /// </summary>
+    class scripted_file_watcher final : public file_watcher {
+        private:
+            std::vector<file_change> mQueued = {};
+
+        public:
+            scripted_file_watcher();
+            ~scripted_file_watcher() override;
+
+        public:
+            /// <summary>
+            /// Adds one change to what the next poll() hands out.
+            /// </summary>
+            void queue(file_change_kind kind, std::string_view path);
+
+            void add_root(std::string_view rootPath) override;
+            [[nodiscard]] core::result<void> snapshot() override;
+            void poll(std::vector<file_change> &outChanges) override;
+    };
 
     /// <summary>
     /// A complete editor-side pipeline over a memory file system.
