@@ -57,6 +57,7 @@ class CONJURE_API hot_reload_controller
 <tr><td>private</td><td><code class="signature">mJobs</code></td><td><code class="signature"><a href="../../core/jobs/job-system/jobs-job-system.html">core::jobs::job_system</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLastReport</code></td><td><code class="signature"><a href="hot-reload-report.html">hot_reload_report</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mManager</code></td><td><code class="signature"><a href="../asset-manager/asset-manager.html">asset_manager</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mRefused</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWatcher</code></td><td><code class="signature"><a href="../file-watcher/file-watcher.html">file_watcher</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 </tbody>
 </table>
@@ -85,7 +86,7 @@ class CONJURE_API hot_reload_controller
 
 <div class="function-declaration" id="function-update-1"><pre><code><span class="k">void</span> update();</code></pre></div>
 
-<p>Polls the watcher, classifies changes (a removed source marks its record <code>MISSING_SOURCE</code>, a re-added one restores it; a .meta change counts only when its importer or settings differ from the record&#x27;s, or the owner is not <code>OK</code> or stale). Removed sources are handled before everything else, so a source moved or renamed with its meta outside the editor keeps its identity whatever its two names are, and it is not imported again while its cached files are current. Then it re-imports dirty sources (plus slots <code>FAILED</code> with <code>CACHE_MISS</code> whose record is <code>OK</code>: a source whose import failed waits for a change) and reloads changed assets and flagged dependents. Restored sources retry <code>NOT_FOUND</code> loads, including sub-assets. A changed <code>UNLOADED</code> slot gets its new type without loading. A type switch supersedes an in-flight load. First discoveries and same-type changes wait for <code>LOADED</code>.</p>
+<p>Polls the watcher, classifies changes (a removed source marks its record <code>MISSING_SOURCE</code>, a re-added one restores it; a .meta change counts only when its importer or settings differ from the record&#x27;s, or the owner is not <code>OK</code> or stale). Removed sources are handled before everything else, so a source moved or renamed with its meta outside the editor keeps its identity whatever its two names are, and it is not imported again while its cached files are current. A file refused as a copy (its meta carries the uuid of an asset that is still there) is tried again when a source is removed, so copying first and deleting the original later is a move too. Then it re-imports dirty sources (plus slots <code>FAILED</code> with <code>CACHE_MISS</code> whose record is <code>OK</code>: a source whose import failed waits for a change) and reloads changed assets and flagged dependents. Restored sources retry <code>NOT_FOUND</code> loads, including sub-assets. A changed <code>UNLOADED</code> slot gets its new type without loading. A type switch supersedes an in-flight load. First discoveries and same-type changes wait for <code>LOADED</code>.</p>
 
 ### Private
 
@@ -112,6 +113,12 @@ class CONJURE_API hot_reload_controller
 
 <div class="function-declaration" id="function-reload-or-defer-1"><pre><code><span class="k">void</span> reload_or_defer(
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id);</code></pre></div>
+
+#### `retry_refused` {#function-retry-refused}
+
+<div class="function-declaration" id="function-retry-refused-1"><pre><code><span class="k">void</span> retry_refused(
+    std::vector&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; &amp;outDirty,
+    std::vector&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; &amp;outCurrent);</code></pre></div>
 
 <!-- doc-content:notes:start -->
 

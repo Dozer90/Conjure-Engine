@@ -241,7 +241,10 @@ the place in the dependency graph stay, and nothing is imported while the bytes 
 meta that carries a sub-asset's uuid, and a read-only mount on either side. Hot reload handles the removed
 sources of a poll before everything else, so a move is recognised whichever of its two names the watcher
 reports first (a rename that only changes letter case reports the new name first), and it does not import a
-moved source whose cached files are current. A successful re-import retries those
+moved source whose cached files are current. It remembers each file it refused as a copy and asks again when a
+source is removed (after both passes, so a file that was really renamed comes before an older copy): copying
+first and deleting the original later ends as a move too, and of several copies the first refused takes the
+uuid. A successful re-import retries those
 failed loads once for the source and
 its surviving sub-assets, even when the payload hashes are unchanged. A dropped sub-asset stays
 unavailable. The importer named in the `.meta` is authoritative at import time: an importer change made

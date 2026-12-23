@@ -9,6 +9,7 @@
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/types.h"
 
+#include <string>
 #include <vector>
 
 // Hot reload (docs/design/05_assets.md 3.7): watcher changes -> dirty sources -> re-import ->
@@ -38,6 +39,7 @@ namespace conjure::assets {
             core::jobs::job_system *mJobs = nullptr;
             std::vector<file_change> mChanges = {};
             std::vector<asset_id> mDeferred = {};   // first discoveries and same-type changes still in flight
+            std::vector<std::string> mRefused = {};   // asset paths add_file refused as copies, each once
             hot_reload_report mLastReport = {};
 
         public:
@@ -59,7 +61,9 @@ namespace conjure::assets {
             /// importer or settings differ from the record's, or the owner is not OK or stale).
             /// Removed sources are handled before everything else, so a source moved or renamed with
             /// its meta outside the editor keeps its identity whatever its two names are, and it is
-            /// not imported again while its cached files are current. Then it
+            /// not imported again while its cached files are current. A file refused as a copy (its
+            /// meta carries the uuid of an asset that is still there) is tried again when a source is
+            /// removed, so copying first and deleting the original later is a move too. Then it
             /// re-imports dirty sources (plus slots FAILED with CACHE_MISS whose record is OK: a
             /// source whose import failed waits for a change) and reloads changed assets and flagged
             /// dependents. Restored sources retry NOT_FOUND loads, including sub-assets. A changed
@@ -98,6 +102,7 @@ namespace conjure::assets {
               std::vector<asset_id> &outDirty,
               std::vector<asset_id> &outCurrent
             );
+            void retry_refused(std::vector<asset_id> &outDirty, std::vector<asset_id> &outCurrent);
             void reload_or_defer(const asset_id &id);
             void reload_deferred();
     };

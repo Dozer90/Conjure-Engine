@@ -58,6 +58,24 @@ namespace {
     }
 
     /// <summary>
+    /// The asset path of a file the watcher reported, or empty when no mount of the watched file system holds
+    /// it. A mount over another file system (the engine's content) shares no file with the watched one, even
+    /// when its root path matches.
+    /// </summary>
+    std::string asset_path_of(const asset_database &database, std::string_view filePath) {
+        for (const asset_mount &mount : database.mounts()) {
+            if (mount.fileSystem != &database.vfs()) {
+                continue;
+            }
+            const std::string prefix = mount.rootPath.empty() ? std::string() : mount.rootPath + "/";
+            if (core::str::starts_with(filePath, prefix)) {
+                return make_asset_path(mount.name, filePath.substr(prefix.size()));
+            }
+        }
+        return std::string();
+    }
+
+    /// <summary>
     /// A source add_file() has just registered. One that arrives imported and up to date is a source that was
     /// moved with its meta: its record was re-pointed, and its cached files are what its bytes and settings
     /// give, so it needs no import. A new file has no type yet and is stale.
@@ -243,8 +261,13 @@ void hot_reload_controller::collect_dirty(std::vector<asset_id> &outDirty, std::
         return change.kind == file_change_kind::REMOVED && !core::str::ends_with(change.path, META_SUFFIX) &&
           !detail::is_temporary_path(change.path);
     };
+    bool sourceRemoved = false;
     for (const file_change &change : mChanges) {
         if (removes_a_source(change)) {
+            if (!mDatabase->is_cache_path(change.path)) {
+                sourceRemoved = true;
+                std::erase(mRefused, asset_path_of(*mDatabase, change.path));   // a refused copy that went itself
+            }
             collect_change(change, outDirty, outCurrent);
         }
     }
@@ -252,6 +275,11 @@ void hot_reload_controller::collect_dirty(std::vector<asset_id> &outDirty, std::
         if (!removes_a_source(change)) {
             collect_change(change, outDirty, outCurrent);
         }
+    }
+    // After both passes: a rename reports a removal too, and the file that was really renamed has to be seen
+    // before an older copy of the same asset is offered the uuid.
+    if (sourceRemoved) {
+        retry_refused(outDirty, outCurrent);
     }
 }
 
@@ -308,18 +336,7 @@ void hot_reload_controller::collect_change(
         }
         outDirty.push_back(*owner);
     } else if (change.kind == file_change_kind::ADDED && !isMeta) {
-        std::string assetPath = {};
-        for (u32 mountIndex = 0; mountIndex < mDatabase->mounts().size(); ++mountIndex) {
-            const asset_mount &mount = mDatabase->mounts()[mountIndex];
-            if (mount.fileSystem != &mDatabase->vfs()) {
-                continue;   // the watcher reports paths of the database's file system only
-            }
-            const std::string prefix = mount.rootPath.empty() ? std::string() : mount.rootPath + "/";
-            if (core::str::starts_with(path, prefix)) {
-                assetPath = make_asset_path(mount.name, path.substr(prefix.size()));
-                break;
-            }
-        }
+        std::string assetPath = asset_path_of(*mDatabase, path);
         if (!assetPath.empty()) {
             core::result<asset_id> added = mDatabase->add_file(assetPath);
             if (added.has_value()) {
@@ -332,6 +349,10 @@ void hot_reload_controller::collect_change(
                   assetPath,
                   added.get_error().message()
                 );
+                if (added.get_error().is(assets_error::DUPLICATE_UUID) &&
+                    std::find(mRefused.begin(), mRefused.end(), assetPath) == mRefused.end()) {
+                    mRefused.push_back(std::move(assetPath));   // asked again when a source is removed
+                }
             }
         }
     }
@@ -352,6 +373,27 @@ void hot_reload_controller::collect_change(
             outDirty.push_back(sideOwner);
         }
     }
+}
+
+void hot_reload_controller::retry_refused(std::vector<asset_id> &outDirty, std::vector<asset_id> &outCurrent) {
+    // The copy was made first and the original deleted later: the copy was refused when it appeared, and it is
+    // the asset now that the original is gone. Any removal is a reason to ask again, also one with no record
+    // (the editor's own delete erased it before the watcher saw the file go). With two copies the first refused
+    // takes the uuid and the other stays refused, as a scan at the next start would decide.
+    std::vector<std::string> stillRefused = {};
+    for (std::string &assetPath : mRefused) {
+        core::result<asset_id> added = mDatabase->add_file(assetPath);
+        if (added.has_value()) {
+            note_added(*mDatabase, added.value(), outDirty, outCurrent);
+        } else if (added.get_error().is(assets_error::DUPLICATE_UUID)) {
+            stillRefused.push_back(std::move(assetPath));
+        } else if (!added.get_error().is(assets_error::NOT_FOUND) &&
+                   !added.get_error().is(core::error_code::ALREADY_EXISTS)) {
+            // Gone too, or registered meanwhile, needs no word. Anything else leaves a file without a record.
+            CONJURE_LOG_WARN(LOG_ASSETS, "hot reload cannot add '{}': {}", assetPath, added.get_error().message());
+        }
+    }
+    mRefused.swap(stillRefused);
 }
 
 void hot_reload_controller::reload_or_defer(const asset_id &id) {
