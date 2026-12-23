@@ -203,7 +203,8 @@ namespace conjure::platform {
         math::ivec2 position = math::ivec2(0);           // virtual desktop, logical coordinates
         video_mode currentMode = {};                      // pixels
         math::vec2 contentScale = math::vec2(1.0f);
-        math::urect workArea = {};                        // logical coordinates, excludes task bars
+        math::ivec2 workAreaPosition = math::ivec2(0);   // like position; without task bars; can be negative
+        math::uvec2 workAreaSize = math::uvec2(0);
     };
 
     enum class native_handle_kind : u8 { NONE = 0, WINDOWS, COCOA, X11, WAYLAND };   // not WIN32: a macro on Windows
@@ -259,6 +260,12 @@ gamepad_axis_event:   axes[axis] = value (level only)
 focus_event(false):   release_all()     (every down key / mouse / gamepad button gets a released edge this frame)
 other window events:  ignored; apply returns false
 ```
+
+A key event's `modifiers` are the state after the event on every display server (amended 2026-12-23, code sweep F283).
+X11 and Wayland report the state before it, so the glfw backend takes a modifier key's own flag from the event
+(`detail::event_modifiers`, `key_modifiers.h`): a press or repeat sets it, and a release clears it unless the key on the
+other side is still down. Every other flag passes through as reported. The rule goes by the key's place on the keyboard,
+so with a layout that remaps modifier keys a flag can stay set there until the next key event (#375).
 
 `end_frame()`: `mPublished = mPending; mPublished.frameIndex = ++mFrameCounter;` then in `mPending` clear
 `keysPressed`, `keysReleased`, `*Pressed`, `*Released` masks (keys, mouse, every gamepad), `mouseDelta`,
@@ -584,7 +591,7 @@ second `create_window`); multi-window is listed in section 11.
 | Clipboard has no text or the platform refused | `CLIPBOARD_UNAVAILABLE`; ImGui's callback returns an empty string |
 | `cursor_mode::CAPTURED`, raw mouse motion, `set_position` unsupported (Wayland) | `FEATURE_UNAVAILABLE`, state unchanged, `WARN` once per feature |
 | A standard cursor shape the desktop's cursor theme lacks (amended 2026-12-22) | the default pointer shows; one `WARN` per shape and window naming the shape; no ERROR |
-| Any GLFW error callback invocation | `CONJURE_LOG_ERROR(LOG_PLATFORM, "GLFW {} ({}): {}", name, code, description)`; tests that provoke one use `allow_errors()`. Amended 2026-12-22: an error the caller expects and reports itself, inside a `glfw::expected_error_scope` (`GLFW_CURSOR_UNAVAILABLE` for a shape the theme lacks; `GLFW_FEATURE_UNAVAILABLE` or `GLFW_FEATURE_UNIMPLEMENTED` for a cursor mode the display server lacks), logs at DEBUG; the caller's WARN is the one message |
+| Any GLFW error callback invocation | `CONJURE_LOG_ERROR(LOG_PLATFORM, "GLFW {} ({}): {}", name, code, description)`; tests that provoke one use `allow_errors()`. Amended 2026-12-22: an error the caller expects and reports itself, inside a `glfw::expected_error_scope` (`GLFW_CURSOR_UNAVAILABLE` for a shape the theme lacks; `GLFW_FEATURE_UNAVAILABLE` or `GLFW_FEATURE_UNIMPLEMENTED` for a cursor mode the display server lacks; since 2026-12-23 `GLFW_FORMAT_UNAVAILABLE` for a clipboard that holds no text), logs at DEBUG; the caller's WARN is the one message |
 | Key code outside `[1, 348]`, mouse button >= 8, gamepad index >= 4 in an event | ignored for state, counted in `input_stats::ignoredTransitions`; `CONJURE_ASSERT` in Debug for the gamepad index (programmer error on the injecting side) |
 | More than 16 text codepoints in one frame | extra dropped, `textCodepointsDropped++` |
 | `pump_events` while minimised | returns normally; the engine skips submit (`06_engine_loop.md` 6) |

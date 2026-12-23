@@ -183,8 +183,8 @@ bool poll_intro(audio_engine &engine, voice_id intro) {
 |---|---|
 | `stop(voice, fadeSeconds = 0.005)` | fade to silence, then `STOPPED`; `stop_all(fade)` for every voice. A paused voice, or one whose group is frozen (paused itself or through an ancestor group) or while the master is paused, ends at once without a fade |
 | `pause(voice)` / `resume(voice)` | hold and continue the cursor; a paused voice still counts as `is_playing()`. `resume()` on a voice still `PRIMING` cancels `startPaused`: it starts playing |
-| `seek(voice, seconds)` | jump (clamped to the clip length); a streamed voice resumes a few frames later, and a seek its decoder cannot reach continues from where the decoder stands (`voice()` reports that frame, WARN) |
-| `set_volume`, `set_pitch`, `set_pan`, `set_loop`, `set_priority`, `set_group` | one field each; volume ramps over 5 ms so it never clicks |
+| `seek(voice, seconds)` | jump (clamped to the clip length); a streamed voice resumes once its decode job has made the seek, which costs the calling frame nothing with a job system (the same holds for `play_params::startSeconds`), and a seek its decoder cannot reach continues from where the decoder stands (`voice()` reports that frame, WARN) |
+| `set_volume`, `set_pitch`, `set_pan`, `set_loop`, `set_priority`, `set_group` | one field each; volume ramps over 5 ms so it never clicks; a playing voice that changes group takes the new group's gain at once |
 | `set_spatial(voice, bool)` | switch between flat and 3D; a stereo clip is downmixed to mono while 3D |
 | `apply_params(voice, params)` | volume, pitch, pan, loop, spatial, priority, group and attenuation at once |
 | `apply_source(voice, source, group)` | the same from an `audio_source` component |
@@ -205,8 +205,10 @@ stolen slot), `PLAYING`, `PAUSED`, `STOPPING`, `FINISHED`, `STOPPED`; `is_active
 
 Groups form a tree under `MASTER_GROUP` (at most 32 groups, 8 deep). A group's **effective gain** is its own gain
 multiplied up the chain, and every voice is multiplied by the effective gain of its group, so one
-`set_group_gain()` moves a whole category. Groups are named with a `string_id`; `find_group(name)` looks one up
-(the null name is `MASTER_GROUP`, an unknown name gives an id whose `is_valid()` is false).
+`set_group_gain()` moves a whole category. Group and master gain changes ramp over 5 ms while a voice of the group
+sounds, so a volume slider does not click; with nothing sounding they apply at once. Groups are named with a
+`string_id`; `find_group(name)` looks one up (the null name is `MASTER_GROUP`, an unknown name gives an id whose
+`is_valid()` is false).
 
 Pause follows the tree the same way: `set_group_paused(id, true)` freezes the voices of that group and of every
 group below it, and a group plays again only once neither it nor any ancestor is paused. `group_info::paused` is
@@ -355,9 +357,11 @@ one device, `NULL_DEVICE_NAME` (`"Null Output"`). `output_format()` is the mixer
 ring counters, readable from any thread.
 
 > [!NOTE]
-> When the OS takes the device away (headphones unplugged), `stats().deviceState` becomes `LOST`, voices
-> freeze, and the engine retries every `recoveryBackoffSeconds`. After `maxRecoveryAttempts` failures it swaps
-> in the null backend so voices still finish and `is_playing()` stays truthful. Gameplay never hangs on audio.
+> When the OS takes the device away (headphones unplugged), `stats().deviceState` becomes `LOST` and voices freeze. When
+> the device comes back by itself, as after a change of the default output, they go on without a restart. Otherwise the
+> engine reopens the device every `recoveryBackoffSeconds`, in a job when `audio_settings::jobs` is set, so the frame
+> does not wait for it. After `maxRecoveryAttempts` failures it swaps in the null backend so voices still finish and
+> `is_playing()` stays truthful. `select_device()` and `enumerate_devices()` wait for a restart that is under way.
 <!-- doc-content:body:end -->
 
 ## Functions

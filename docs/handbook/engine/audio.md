@@ -87,19 +87,22 @@ A single-producer/single-consumer ring sends commands to the mixer. When that ri
 a main-thread vector and are flushed later. Mixer events travel through a second ring; if it overflows, the
 main thread reconciles terminal states from per-slot atomics. Both directions carry generations to reject stale work.
 
-Device loss freezes progress while the engine retries the device using the configured backoff and attempt count.
-If recovery cannot restore it, playback continues on the null backend. Counters and the mirrored device state are
-available through [`audio_engine_stats`](audio/audio-engine/audio-engine-stats.md).
+Device loss freezes progress while the engine retries the device using the configured backoff and attempt count. A
+device that returns by itself is not restarted, and with a job system each retry runs as a job, so `update()` never
+waits for the operating system to open a device. If recovery cannot restore it, playback continues on the null backend.
+Counters and the mirrored device state are available through
+[`audio_engine_stats`](audio/audio-engine/audio-engine-stats.md).
 
 ### Gain, spatialisation, and streaming
 
-The main thread combines voice volume, attenuation, and listener gain. The mixer applies the group's effective
-gain and ramps changes to avoid discontinuities. Mono spatial sources use constant-power panning; pitch combines
-the clip-to-mix sample-rate ratio, requested pitch, and Doppler ratio.
+The main thread combines voice volume, attenuation, and listener gain. The mixer applies the group's effective gain and
+ramps changes of either to avoid discontinuities. Mono spatial sources use constant-power panning; pitch combines the
+clip-to-mix sample-rate ratio, requested pitch, and Doppler ratio.
 
 Streaming voices decode into bounded SPSC rings. An optional job system performs decode work; without it,
-`update()` performs that work inline. Seeking coordinates the decoder and mixer through pause, reset, and prime
-states so a ring is not reset while either side is using it.
+`update()` performs that work inline. One job fills the ring, and makes a pending seek before it decodes. Seeking
+coordinates the decoder and mixer through pause, reset, seek, and prime states so a ring is not reset while either side
+is using it.
 <!-- doc-content:breakdown:end -->
 
 ## Threading Model
@@ -136,7 +139,8 @@ Keep device handling behind that interface and preserve the callback's format an
 Clip import and loading integrate with the asset database through the audio clip asset type. Scene integration
 uses [`audio_source`](audio/components.md) and audio listeners, while the engine's
 audio subsystem owns the ECS scheduling. Applications can provide a job system through
-[`audio_settings`](audio/audio-engine/audio-settings.md) to move streaming decode work off the main thread.
+[`audio_settings`](audio/audio-engine/audio-settings.md) to move streaming decode work and device restarts off the main
+thread.
 <!-- doc-content:extensions:end -->
 
 ## Testing

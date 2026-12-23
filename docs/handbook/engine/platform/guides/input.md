@@ -115,8 +115,9 @@ same numbers appear in configuration files, the editor protocol and the C# `Key`
 case-insensitively and returns `std::nullopt` for anything else, including `"UNKNOWN"` and the alias `"LAST"`.
 
 `snapshot().modifiers` is a `key_modifier_flags` set (`SHIFT`, `CONTROL`, `ALT`, `SUPER`, `CAPS_LOCK`, `NUM_LOCK`)
-taken from the most recent key or mouse button event; test it with `has_flag()`. `to_string(modifiers)` prints
-`"SHIFT|CONTROL"` and `parse_key_modifier_flags("shift|alt")` parses the same form.
+taken from the most recent key or mouse button event, as that event leaves it: pressing Shift sets `SHIFT`, and
+releasing it clears the flag unless the other Shift is still down. Test it with `has_flag()`. `to_string(modifiers)`
+prints `"SHIFT|CONTROL"` and `parse_key_modifier_flags("shift|alt")` parses the same form.
 
 > [!TIP]
 > For a "hold to sprint" binding use `is_key_down(key::LEFT_SHIFT)` rather than the `SHIFT` modifier flag: the flag

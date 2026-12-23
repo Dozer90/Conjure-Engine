@@ -150,6 +150,10 @@ edit.
 | **Speed of sound** | used for that pitch change | 343 m/s |
 | **Groups** | the mixing groups, each with its name, parent and gain; read only | none |
 
+While your game runs, a change of the master volume or of a group's volume glides over 5 milliseconds, so moving a
+volume slider does not click. With **Device** empty, the sound moves along when the player's default output changes,
+such as when they plug in headphones, and the game keeps running meanwhile.
+
 ## Assets
 
 | Row | What it is | At first |

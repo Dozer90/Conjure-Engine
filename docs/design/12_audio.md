@@ -26,10 +26,10 @@ The module plays `audio_clip` assets through **voices**, mixes voices into **gro
 | A8 | Decoding goes through miniaudio's decoders (`ma_decoder`, built with `MA_NO_ENGINE`, `MA_NO_NODE_GRAPH`, `MA_NO_GENERATION`): WAV, MP3 and FLAC are built in; **Ogg Vorbis requires `stb_vorbis` compiled into the miniaudio translation unit** (`third_party/src/miniaudio_impl.c` gains `#define STB_VORBIS_HEADER_ONLY` + `extras/stb_vorbis.c` before `miniaudio.h` and the implementation after it). Decoding is identical on both backends ("decoding runs for real", `08_testing.md` 8.4). Since miniaudio 0.11.26 the decoder reads a WAV's declared data size itself, so a clip reports its declared length, a header declaring more frames than the file can hold is `DECODE_FAILED`, and a stream refuses a seek past the frames the data holds (the engine's WARN names the frame audio resumes from); an MP3's Xing or Info frame count is bounded by the file size (`DECODE_FAILED` beyond it), its length excludes LAME's encoder delay and padding, and a failed seek restores the position. | The brief requires `.wav .ogg .mp3`; without stb_vorbis miniaudio rejects `.ogg`. |
 | A9 | Cooked PCM keeps the **source sample rate** (optionally resampled at import by setting `sampleRate`); the per-voice linear resampler that already implements pitch absorbs `clipRate / mixRate`. No conversion at load. | Cooked blobs stay independent of the device; one resampler instead of two. |
 | A10 | Spatialisation v1: distance attenuation (`NONE, INVERSE, LINEAR, EXPONENTIAL` with `minDistance`, `maxDistance`, `rolloff`), constant-power stereo pan from listener-space azimuth, optional Doppler (`audio_settings.dopplerFactor`, default 0 = off). Stereo clips played as 3D voices are downmixed to mono before panning. No HRTF, reverb or occlusion. | Covers PacMan through a third-person 3D game; everything else is in section 11. |
-| A11 | Groups form a tree (`MAX_GROUPS = 32`, depth <= 8) with `MASTER_GROUP` always present. The main thread computes each group's **effective gain** (product up the chain) whenever a gain changes and sends it per group; a voice's final gain is `volume * effectiveGroupGain * attenuation`. | The callback multiplies one number per voice. |
+| A11 | Groups form a tree (`MAX_GROUPS = 32`, depth <= 8) with `MASTER_GROUP` always present. The main thread computes each group's **effective gain** (product up the chain) whenever a gain changes and sends it per group; a voice's final gain is `volume * effectiveGroupGain * attenuation`. Amended 2026-12-23 (code sweep F320): a changed effective gain ramps over `DEFAULT_RAMP_SECONDS` in the mixer (3.5). | The callback multiplies one number per voice. |
 | A12 | The module publicly depends on **`core` and `assets`** (`conjure_add_module(audio ... PUBLIC_DEPS conjure_core conjure_assets PRIVATE_DEPS conjure::thirdparty::miniaudio)`), like `renderer`. `ARCHITECTURE.md` 2.2 shows `audio -> assets` (R43). Public headers include no miniaudio header. | `register_asset_types(assets::asset_type_registry &, assets::importer_registry &)` and `asset_ref<audio_clip>` in the component need the assets types. |
 | A13 | Components `audio_source` and `audio_listener` are **plain reflected structs** (`CONJURE_REFLECT_STRUCT`) declared here; the engine's `audio_subsystem` registers them into the ECS (`CONJURE_COMPONENT` specialisation in the subsystem `.cpp`) and owns `engine.audio_sync` (SYNC, `RUNS_WHILE_PAUSED`) and `engine.audio_finish_one_shots` (FRAME_END). `audio_source` carries two hidden runtime fields, `playbackRequest` (written by scripts through the `audio_*` bindings, consumed and cleared by `engine.audio_sync`) and `isPlaying` (written back by the engine), plus a hidden, transient `source_handle` linking it to its voice (R50). | R7; the audio module compiles and tests without `ecs`; the component is the only entity -> voice map (`15_bindings.md` B8). |
-| A14 | Device loss is handled on the main thread in `update(dt)`: the backend's notification sets an atomic `device_state`; the engine retries `start()` with a 1 s backoff up to `maxRecoveryAttempts` (5), then swaps to a `null` backend (WARN) so voices keep finishing and `is_playing` stays truthful. Voices are frozen (not advanced) while the device is down. | Unplugging headphones must not hang gameplay logic that waits for a sound to end. |
+| A14 | Device loss is handled on the main thread in `update(dt)`: the backend's notification sets an atomic `device_state`; the engine retries `start()` with a 1 s backoff up to `maxRecoveryAttempts` (5), then swaps to a `null` backend (WARN) so voices keep finishing and `is_playing` stays truthful. Voices are frozen (not advanced) while the device is down. Amended 2026-12-23 (#118): a restart runs as a job when the engine has a job system, `update()` only decides and takes the result, and a loss the backend ends by itself is not restarted (3.8). | Unplugging headphones must not hang gameplay logic that waits for a sound to end. |
 | A15 | Clamp rules are applied **at the API boundary on the main thread**, never in the callback: `volume` and group gain in `[0, 2]`, `pitch` in `[0.25, 4]`, `pan` in `[-1, 1]`, `minDistance >= 0.01`, `maxDistance >= minDistance`, `rolloff` in `[0, 10]`, `dopplerFactor` in `[0, 10]`, Doppler pitch ratio in `[0.5, 2]`; NaN becomes the default. Mixed output is hard-clamped to `[-1, 1]`. | Garbage in from scripts never produces NaN or infinite gain in the callback. |
 | A16 | Performance targets: 256 simultaneous voices; `mixer::render` allocation-free (asserted by `conjure::testing::allocation_scope`); `audio_engine::update(dt)` plus `end_frame()` with 256 active voices < 0.1 ms main-thread time (`bench_audio`); engine memory fixed after construction (~6 MB: mixer slots, 32 stream rings of 16384 stereo frames, mix block, rings). | `00_brief.md` requirement 2 leaves audio a small slice of the frame. |
 | A17 | **Group pause is hierarchical, like group gain** (code sweep F319). Each group keeps its own `paused` flag (what `set_group_paused` stored) and an **effective paused flag**: its own flag or any ancestor's. The main thread recomputes the effective flag with the same subtree walk as the gains in `set_group_paused` and `remove_group` (the whole subtree of each reparented child follows the new parent, as do the moved voices; a pause the removed group held goes with it), seeds it from the parent in `create_group` (a group created under a paused ancestor starts frozen), and sends `SET_GROUP_PAUSED` with the effective flag for every group whose flag changed. **The subtree is not frozen in one step:** the flags reach the mixer as one command per group, and the callback applies whatever has arrived at the top of each `MIX_BLOCK_FRAMES` block, so on a real device two groups of one subtree can freeze or resume apart: normally one block (256 frames), longer when the main thread is preempted between two pushes (nothing bounds that), or an `update()` apart when the command ring is full and the rest of the batch spills. Voices that must stay sample-synchronised belong in the same group, or are held with the whole-mixer `set_paused()`, which is a single command. `group_info` and `null_group_stats` report both (`paused`, `effectivePaused`). `set_group_paused(MASTER_GROUP, true)` therefore freezes every voice; it stays a flag of its own, independent of the whole-mixer `set_paused()` / `is_paused()`, which `effectivePaused` does not report. | The usual bus model: pausing `Music` must pause `Music/Ambience`, as its gain already scales it. Before, `set_group_paused` flipped one bit, so even pausing `MASTER_GROUP` left the voices of child groups playing. The mixer is unchanged: it still tests one bit per voice, which is also why a subtree pause is one command per group and not atomic within a block; a block-atomic subtree pause would need a mixer change and a decision of its own. |
@@ -276,7 +276,9 @@ play(ref, params)                                                       [main]
 ```
 
 A PRIMING streamed voice sends its PLAY from `update()` once its ring holds one chunk; `is_playing()` is already true
-during PRIMING so callers never observe a gap. `startPaused` starts the voice in PAUSED.
+during PRIMING so callers never observe a gap. Every voice `play()` leaves in PRIMING holds a reservation on one mixer
+slot, the free slot it found or the slot it steals, which no other voice takes, so it always starts (amended 2026-12-23,
+code sweep F024). `startPaused` starts the voice in PAUSED.
 
 ### 3.2 `update(deltaSeconds)` (main thread, once per frame from `engine.audio_sync`)
 
@@ -286,7 +288,7 @@ during PRIMING so callers never observe a gap. `startPaused` starts the voice in
 3. spatial pass         per PLAYING / PAUSED spatial voice: compute_spatial(...); push SET_GAIN when |delta| > 1e-4,
                         SET_PAN when > 1e-3, SET_STEP when Doppler is on and the ratio moved > 1e-3
 4. streaming pass       per stream slot: ring free >= STREAM_CHUNK_FRAMES and no job in flight -> schedule
-                        decode_chunk (3.7); PRIMING slot with one chunk -> push PLAY
+                        run_decode_job (3.7); PRIMING slot with one chunk -> push PLAY
 5. flush spill          move spilled commands into the ring in order while space allows
 6. stats                activeVoices, peak, callback counters (relaxed loads); null: write the stats snapshot
 ```
@@ -300,21 +302,24 @@ render(out, frameCount):                                 no allocation, locks, l
     for block in split(frameCount, MIX_BLOCK_FRAMES):
         drain the command ring (bounded by its capacity); drop commands whose generation mismatches
         zero mix[block]
+        end the gain ramp of every group nothing sounds in (3.5)
         for v in mixer_voices with state PLAYING or STOPPING and group not paused:
             ramp gainCurrent -> gainTarget and panCurrent -> panTarget linearly over the block
             for frame in block:
                 s = PCM ? lerp(pcm, cursor) : stream.pop()   (empty ring -> 0, one UNDERRUN event per block)
-                s = downmix ? 0.5 * (s.l + s.r) : s;  g = gainCurrent * groupGain[v.group]
+                s = downmix ? 0.5 * (s.l + s.r) : s;  g = gainCurrent * groupGain[v.group] at this frame
                 mix[frame] += (g * cos((pan + 1) * PI / 4) * s, g * sin((pan + 1) * PI / 4) * s);  cursor += step
                 cursor >= frames: loop ? (cursor -= frames; event LOOPED) : (state FINISHED; event FINISHED)
             STOPPING and gainCurrent <= 1e-4: state STOPPED; event STOPPED
             store cursor (relaxed) for the main-thread mirror
+        move every group gain ramp on by the block
         clamp mix to [-1, 1]; copy to out
 ```
 
 Paused groups and the master pause skip voices without advancing cursors. The group bit the mixer tests is the
-effective flag (the group's own or any ancestor's, A17), so the callback never walks the tree. `groupGain[]` is a
-plain array written only by commands applied at the top of the same block.
+effective flag (the group's own or any ancestor's, A17), so the callback never walks the tree. `groupGain[]` holds a
+ramp per group (`group_gain_ramp`: current, target, step and frames left). Commands applied at the top of the block set
+it, the voice loops only read it, and it moves on once per block, after them.
 
 ### 3.4 Stop, pause, release, end of frame
 
@@ -327,9 +332,18 @@ finished ids through `finished_voices()` (a span valid until the next `end_frame
 ### 3.5 Group gains and group pause
 
 `set_group_gain(group, gain)`: clamp, store, recompute `effectiveGain` for the group and its descendants (depth-first
-over at most 32 entries), push one `SET_GROUP_GAIN { index, effectiveGain }` per changed group. `create_group` fails
-with `GROUP_LIMIT_REACHED`, `DUPLICATE_GROUP`, `GROUP_CYCLE` or `INVALID_GROUP` (unknown parent); `remove_group`
-reparents children and moves voices to the parent (`SET_GROUP` per voice) before retiring the id.
+over at most 32 entries), push one `SET_GROUP_GAIN { index, effectiveGain, fadeFrames }` per changed group.
+`create_group` fails with `GROUP_LIMIT_REACHED`, `DUPLICATE_GROUP`, `GROUP_CYCLE` or `INVALID_GROUP` (unknown parent);
+`remove_group` reparents children and moves voices to the parent (`SET_GROUP` per voice) before retiring the id.
+
+Amended 2026-12-23 (code sweep F320): a group gain ramps like a voice's own, so moving a volume slider makes no click.
+`set_group_gain`, `set_master_gain` and the children `remove_group` reparents send `DEFAULT_RAMP_SECONDS` (5 ms),
+`create_group` sends none. Each frame takes the ramp's value at that frame, so a ramp shorter than a block is still a
+ramp, and a new gain during a ramp goes on from the gain reached. The ramp is for sound that plays: once a block's
+commands are applied, it ends at its target at once in every group without a voice that was mixed in the last block and
+still plays, so a sound never starts at a gain set before it. A voice that starts while another of its group sounds
+joins the running ramp. A voice that moves to another group takes that group's gain at once, and pausing and resuming
+cut at once (#374).
 
 `set_group_paused(group, paused)` (A17): store the group's own flag, recompute `effectivePaused = paused ||
 parent.effectivePaused` over the same subtree walk, push one `SET_GROUP_PAUSED { index, effectivePaused }` per group
@@ -357,25 +371,47 @@ waits in PRIMING for the acknowledgement. No candidate: `VOICE_LIMIT_REACHED`, `
 ### 3.7 Streaming decode job
 
 ```
-decode_chunk(slot):                                      [worker; one job per slot at a time]
+run_decode_job(slot):                                    [worker; one job per slot at a time]
+    a seek is pending: decoder.seek(target)              a refused seek leaves the decoder where it was
+    until the ring has no room for a chunk, the stream ends or one ring length is done:
+        decode_chunk(slot)
+    slot.jobInFlight.store(false, release)
+
+decode_chunk(slot):
     frames = decoder.read(scratch, STREAM_CHUNK_FRAMES)  ma_decoder over the in-memory encoded bytes
     frames < chunk and loop: decoder.seek(0); read the remainder
     frames == 0 and not loop: slot.endOfStream = true
     ring.push(scratch, frames)                           single producer (this job), single consumer (callback)
-    slot.jobInFlight.store(false, release)
 ```
 
 An empty ring with `endOfStream` ends the voice; an empty ring without it is an UNDERRUN (silence, counted).
-`seek()` on a streamed voice resets ring and decoder in the next job.
+
+Amended 2026-12-23 (code sweep F324): a job fills the ring instead of decoding one chunk, which starved any voice that
+read more than a chunk per update. It adds whole chunks only, so a refill leaves at least 12,288 of the ring's 16,384
+frames. `seek()` on a streamed voice resets the ring once no job runs and nothing reads it, and the next job seeks the
+decoder before its first chunk (`seek_phase::WAIT_SEEK`), because a seek in a compressed stream decodes up to its
+target. `update()` then takes the position the decoder landed on, and the voice re-primes and resumes from there; a seek
+the decoder refuses warns and continues from where it stands. The start offset of `play()` is such a seek, and the voice
+waits for it in PRIMING. A job that carries a seek is `LOW`, so a main thread that waits for other jobs never picks it
+up; a plain refill is `NORMAL`. Without a job system the job runs inside the call.
 
 ### 3.8 Device loss and recovery (miniaudio backend)
 
-miniaudio's notification callback (`ma_device_notification_type_stopped`, `rerouted`, `interruption_began/ended`)
-stores `device_state::LOST` or `RUNNING` into an atomic; no engine code runs inside it. `update()` observing LOST stops
-the device, waits `recoveryBackoffSeconds` (1.0) of frame time, re-enumerates and re-opens the configured or default
-device; mixer state is untouched (voices neither advance nor finish while down). After `maxRecoveryAttempts` failures
-the engine replaces the backend with `null_backend` (WARN, `stats.deviceRestarts`, `stats.fellBackToNull = true`).
-Default-device changes on WASAPI / CoreAudio reroute inside miniaudio without an engine restart.
+miniaudio's notification callback (started, stopped, rerouted, interruption began or ended) stores `device_state::LOST`
+or `RUNNING` into an atomic; no engine code runs inside it. A reroute alone does not count as running
+(`device_notification.h`): WASAPI reports it before it starts the device again, and nothing more when that start fails.
+`update()` observing LOST waits `recoveryBackoffSeconds` (1.0) of frame time, then stops the device and re-opens the
+configured or default one; mixer state is untouched (voices neither advance nor finish while down). After
+`maxRecoveryAttempts` failures the engine replaces the backend with `null_backend` (WARN, `stats.deviceRestarts`,
+`stats.fellBackToNull = true`).
+
+Amended 2026-12-23 (#118). A loss the backend ends by itself ends the recovery without a restart, and the next loss gets
+a backoff of its own: miniaudio moves the device to a new default output and reports a stop and a start around the move.
+A restart (stop and start) runs as a `LOW` job when `audio_settings::jobs` is set, since the operating system can take
+seconds to open a device. `update()` returns at once and takes the result in a later frame; while the job runs it alone
+uses the backend, no second restart begins, and `select_device()`, `enumerate_devices()` and the destructor wait for it.
+Without a job system the restart runs inside `update()`. On Windows `miniaudio_backend::start()` sets up COM for its own
+thread, which a job worker does not have.
 
 ### 3.9 Device enumeration and selection
 
