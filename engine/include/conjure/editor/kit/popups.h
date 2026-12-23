@@ -739,8 +739,8 @@ namespace conjure::editor::kit {
             /// when the frame began:
             /// Enter on another item the keyboard focused (a button of the row or of the body) presses that one
             /// instead, Enter or Escape that a field being edited takes ends the edit (Enter commits it and then
-            /// confirms; Escape only cancels the edit), and the key that closed a popup above the dialog does nothing
-            /// more. NONE when nothing happened.
+            /// confirms; Escape only cancels the edit), and the key that opened the dialog or closed a popup above it
+            /// does nothing more. NONE when nothing happened.
             /// The dialog stays open: the caller closes it once it acted on the choice.
             /// </summary>
             [[nodiscard]] dialog_choice buttons(const dialog_buttons &row);

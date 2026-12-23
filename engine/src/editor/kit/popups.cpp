@@ -1934,9 +1934,10 @@ namespace conjure::editor::kit {
         // The keys are the dialog's only while it has the keyboard itself, not a popup opened from it (ImGui counts
         // those as its children unless told otherwise: a list a body button just opened took the keyboard, and the
         // button's active id with it), and nothing was open above it as the last frame ended (the key that closed
-        // such a popup is spent).
+        // such a popup is spent). The key that opened the dialog is still pressed in the frame it appears in, and is
+        // spent too.
         const ImGuiFocusedFlags focus = ImGuiFocusedFlags_RootAndChildWindows | ImGuiFocusedFlags_NoPopupHierarchy;
-        const bool keyboard = mTopmostBefore && ImGui::IsWindowFocused(focus);
+        const bool keyboard = !mAppearing && mTopmostBefore && ImGui::IsWindowFocused(focus);
         if (!keyboard) {
             return dialog_choice::NONE;
         }

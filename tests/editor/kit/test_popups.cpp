@@ -2075,6 +2075,63 @@ TEST_SUITE("editor/kit/popups") {
         CHECK(row->bounds.min.y - title->bounds.max.y == doctest::Approx(before + added));
     }
 
+    TEST_CASE("modal_dialog - the key press that opens a dialog does not answer it") {
+        kit_test::kit_test_frame frame;
+        enable_keyboard();
+        dialog_fixture dialog;
+        dialog.closeOnChoice = false;
+        // What the same key answers once it is pressed again.
+        dialog_choice again = dialog_choice::CONFIRM;
+        ImGuiKey key = ImGuiKey_Enter;
+        SUBCASE("a default button") {
+            dialog.buttonRow = {.confirm = "Open", .cancel = "Cancel"};
+        }
+        SUBCASE("a default button and an alternative, by keypad Enter") {
+            key = ImGuiKey_KeypadEnter;
+        }
+        SUBCASE("a single button that closes it") {
+            dialog.buttonRow = {.confirm = "OK"};
+        }
+        SUBCASE("a field that takes the focus") {
+            dialog.buttonRow = {.confirm = "Create", .cancel = "Cancel"};
+            dialog.withField = true;
+            dialog.focusField = true;
+        }
+        SUBCASE("a default button that destroys something") {
+            // Enter is never its confirm button's. With ImGui's keyboard cursor hidden, as here, it presses nothing;
+            // the case below has it shown.
+            dialog.buttonRow.destructive = true;
+            again = dialog_choice::NONE;
+        }
+        SUBCASE("a cancel button alone, by Escape") {
+            dialog.buttonRow = {.cancel = "Close"};
+            key = ImGuiKey_Escape;
+            again = dialog_choice::CANCEL;
+        }
+        bool opens = false;
+        const std::function<void()> body = [&] {
+            // Whatever the editor opens a dialog for, it does so in the frame of the key press.
+            if (opens && ImGui::IsKeyPressed(key, false)) {
+                open_popup("unsaved");
+            }
+            dialog.draw();
+        };
+        frames(frame, body, 2);
+        opens = true;
+        kit_test::key(key, true);
+        frames(frame, body, 12);
+        CHECK(dialog.dialogOpen);
+        CHECK(dialog.choices.empty());
+        kit_test::key(key, false);
+        frames(frame, body);
+        opens = false;
+        REQUIRE(dialog.dialogOpen);
+        REQUIRE(dialog.choices.empty());
+        press(frame, key, body);
+        const std::vector<dialog_choice> expected(again == dialog_choice::NONE ? 0 : 1, again);
+        CHECK(dialog.choices == expected);
+    }
+
     TEST_CASE("modal_dialog - a destructive dialog opened by Enter takes the next Enter as Cancel") {
         kit_test::kit_test_frame frame;
         enable_keyboard();
