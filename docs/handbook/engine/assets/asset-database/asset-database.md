@@ -67,6 +67,7 @@ class CONJURE_API asset_database
 <tr><td>private</td><td><code class="signature">mMutex</code></td><td><code class="signature"><span class="k">mutable</span> std::<wbr>shared_<wbr>mutex</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPlatform</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Reverse<wbr>Edges</code></td><td><code class="signature">std::vector&lt;<a href="../../core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mRevision</code></td><td><code class="signature">std::atomic&lt;<a href="../../core/types.html#symbol-u64">u64</a>&gt;</code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSharedPaths</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Side<wbr>File<wbr>Owners</code></td><td><code class="signature"><a href="../../core/containers/flat-hash-map/flat-hash-map.html">core::<wbr>flat_<wbr>hash_<wbr>map</a>&lt;<wbr>std::<wbr>string,<wbr> std::<wbr>vector&lt;<wbr><a href="../asset-types.html#symbol-asset-id">asset_<wbr>id</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSnapshotDue</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -303,6 +304,12 @@ class CONJURE_API asset_database
 <div class="function-declaration" id="function-release-snapshot-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; release_snapshot();</code></pre></div>
 
 <p>Ends one <code><a href="#function-hold-snapshot-1">hold_snapshot</a>()</code>. The last one writes the snapshot when an edit asked for it meanwhile, and returns that write&#x27;s error; the edits themselves are not undone by it.</p>
+
+#### `revision` {#function-revision}
+
+<div class="function-declaration" id="function-revision-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u64">u64</a> revision() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>A number that is different after every change to the records: one added or removed, or a new path, type, status or display name. Whoever keeps a list built from <code><a href="#function-records-1">records</a>()</code> (the Assets panel) reads it first and builds the list again only when it is not the number the list was built at. Equal numbers mean equal records. A scan, or an import that ran, gives a new number also when it changed nothing, so a new number promises no difference. Whether a source is stale is not part of it, and neither is the type registry: a module that loads or unloads changes what a type is called and changes no record, so a list that shows that has to notice it itself. Any thread, no lock.</p>
 
 #### `save_snapshot` {#function-save-snapshot}
 

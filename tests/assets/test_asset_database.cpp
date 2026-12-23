@@ -425,6 +425,100 @@ TEST_SUITE("assets/asset_database") {
         CHECK(database.status_of(*project) == std::optional(asset_record_status::DUPLICATE_UUID));
         CHECK(logs.contains(core::log_level::WARN, "already owned by engine://kit.ta; excluded"));
     }
+    TEST_CASE("asset_database - revision is new after every change to the records and left alone by reads") {
+        pipeline_fixture fixture = {};
+        asset_database &database = *fixture.database;
+        u64 seen = database.revision();
+        // Whether the number moved since the last call.
+        const auto moved_on = [&database, &seen]() {
+            const u64 now = database.revision();
+            const bool moved = now != seen;
+            seen = now;
+            return moved;
+        };
+
+        fixture.write_source("a.ta", "sub Body\nA");
+        CONJURE_REQUIRE_OK(database.scan());
+        CHECK(moved_on());   // a record was added
+        const asset_id a = fixture.id_of("a.ta");
+        CONJURE_REQUIRE_OK(database.import_stale(fixture.jobs));
+        CHECK(moved_on());   // it has a type now, and its sub-asset a record
+
+        // Reading changes nothing, nor does an import with nothing to do.
+        CHECK(database.records().size() == 2);
+        CHECK(database.find(a).has_value());
+        CHECK(database.find_by_path("assets://a.ta#Body").has_value());
+        CHECK(database.asset_path_of(a).has_value());
+        CHECK(database.status_of(a) == std::optional(asset_record_status::OK));
+        CHECK(database.stale_ids().empty());
+        CHECK_FALSE(database.is_stale(a));
+        CONJURE_REQUIRE_OK(database.read_meta(a));
+        core::result<import_report> nothing = database.import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(nothing);
+        CHECK(nothing.value().sourcesImported == 0);
+        CHECK_FALSE(moved_on());
+
+        // Each kind of edit.
+        fixture.write_source("b.ta", "B");
+        core::result<asset_id> added = database.add_file("assets://b.ta");
+        CONJURE_REQUIRE_OK(added);
+        const asset_id b = added.value();
+        CHECK(moved_on());   // added while the editor runs
+        CONJURE_REQUIRE_OK(database.move_asset(a, "assets://moved/a.ta"));
+        CHECK(moved_on());   // a new path
+        asset_meta meta = database.read_meta(b).value();
+        meta.importerId = "conjure.test.nope";
+        CONJURE_REQUIRE_OK(database.write_meta(b, meta));
+        CHECK(database.status_of(b) == std::optional(asset_record_status::NO_IMPORTER));
+        CHECK(moved_on());   // a new status through its meta
+
+        // A source that goes missing and comes back changes its status twice, and a second report of either
+        // changes nothing.
+        CONJURE_REQUIRE_OK(database.mark_source_missing(a));
+        CHECK(moved_on());
+        CONJURE_REQUIRE_OK(database.mark_source_missing(a));
+        CHECK_FALSE(moved_on());
+        CONJURE_REQUIRE_OK(database.mark_source_present(a));
+        CHECK(moved_on());
+        CONJURE_REQUIRE_OK(database.mark_source_present(a));
+        CHECK_FALSE(moved_on());
+
+        // Moved with its meta outside the editor: the record is the same one at a new path.
+        CONJURE_REQUIRE_OK(database.mark_source_missing(a));
+        CHECK(moved_on());
+        move_outside_editor(*fixture.fileSystem, "assets/moved/a.ta", "assets/back/a.ta");
+        core::result<asset_id> rebound = database.add_file("assets://back/a.ta");
+        CONJURE_REQUIRE_OK(rebound);
+        CHECK(rebound.value() == a);
+        CHECK(moved_on());
+
+        // A caller that holds the cycle check (hot reload, for a renamed folder) is given the new path at once
+        // and the statuses of the cycle when the hold ends: each is a new number.
+        fixture.write_source("c.ta", "c");
+        fixture.write_source("d.ta", "d");
+        fixture.scan_and_import();
+        const asset_id c = fixture.id_of("c.ta");
+        const asset_id d = fixture.id_of("d.ta");
+        fixture.write_source("c.ta", "dep " + d.to_string() + "\nc");
+        fixture.write_source("d.ta", "dep " + c.to_string() + "\nd");
+        fixture.scan_and_import();
+        REQUIRE(database.status_of(c) == std::optional(asset_record_status::CYCLIC_DEPENDENCY));
+        move_outside_editor(*fixture.fileSystem, "assets/c.ta", "assets/moved/c.ta");
+        CONJURE_REQUIRE_OK(database.mark_source_missing(c));
+        CHECK(moved_on());
+        database.hold_cycle_check();
+        CONJURE_REQUIRE_OK(database.add_file("assets://moved/c.ta"));
+        CHECK(moved_on());
+        CHECK(database.status_of(c) == std::optional(asset_record_status::OK));
+        database.release_cycle_check();
+        CHECK(database.status_of(c) == std::optional(asset_record_status::CYCLIC_DEPENDENCY));
+        CHECK(moved_on());
+
+        CONJURE_REQUIRE_OK(database.delete_asset(b));
+        CHECK(moved_on());   // a record removed
+        CONJURE_REQUIRE_OK(database.scan());
+        CHECK(moved_on());   // a scan gives a new number whether or not it found a change
+    }
 
     TEST_CASE("asset_database - a moved file keeps its uuid") {
         pipeline_fixture fixture = {};

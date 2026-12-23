@@ -2148,6 +2148,8 @@ core::result<asset_id> asset_database::rebind_source(
             }
             if (shared) {
                 rebuild_indexes_locked();   // which of two records a path names is for the rebuild to say
+            } else {
+                mRevision.fetch_add(1, std::memory_order_release);   // new paths, and no rebuild to say so
             }
         }
         // The status is OK again and no import need follow (the cached files of a moved source are still
@@ -2527,6 +2529,7 @@ void asset_database::release_cycle_check() {
     mCycleCheckDue = false;
     const std::unique_lock lock(mMutex);
     detect_cycles_locked();
+    mRevision.fetch_add(1, std::memory_order_release);   // a cycle's members have a new status
 }
 
 core::result<void> asset_database::release_snapshot() {
@@ -2969,6 +2972,9 @@ core::result<void> asset_database::set_source_status(const asset_id &id, bool pr
         }
         changed = status != primary->record.status;
         primary->record.status = status;
+        if (changed) {
+            mRevision.fetch_add(1, std::memory_order_release);   // a record change that rebuilds no index
+        }
         const usize primaryIndex = static_cast<usize>(primary - mEntries.data());
         for (const usize child : mChildren[primaryIndex]) {
             mEntries[child].record.status = status;
@@ -3027,6 +3033,11 @@ u64 asset_database::hash_source_bytes(
 }
 
 void asset_database::rebuild_indexes_locked() {
+    // Nearly every change to the records ends here, so this is where revision() moves on. Three changes rebuild
+    // no index and move it on themselves: set_source_status(), a source re-pointed in place (rebind_source) and
+    // a held cycle check that runs at last (release_cycle_check). The caller holds the lock until its last
+    // write, so nobody who reads the new number can still be given the records from before.
+    mRevision.fetch_add(1, std::memory_order_release);
     mIndexById.clear();
     mIndexByPath.clear();
     mSideFileOwners.clear();

@@ -13,6 +13,7 @@
 #include "conjure/core/types.h"
 #include "conjure/core/vfs/file_system.h"
 
+#include <atomic>
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -195,6 +196,7 @@ namespace conjure::assets {
             std::string mPlatform = {};
 
             mutable std::shared_mutex mMutex = {};
+            std::atomic<u64> mRevision = 0;                                        // see revision()
             std::vector<entry> mEntries = {};                                      // guarded by mMutex
             core::flat_hash_map<asset_id, usize> mIndexById = {};                 // guarded by mMutex
             core::flat_hash_map<std::string, usize> mIndexByPath = {};             // "mount://rel#sub"
@@ -466,6 +468,21 @@ namespace conjure::assets {
 
             [[nodiscard]] std::vector<asset_record> records() const;
             [[nodiscard]] usize record_count() const;
+
+            /// <summary>
+            /// A number that is different after every change to the records: one added or removed,
+            /// or a new path, type, status or display name. Whoever keeps a list built from
+            /// records() (the Assets panel) reads it first and builds the list again only when it
+            /// is not the number the list was built at. Equal numbers mean equal records. A scan,
+            /// or an import that ran, gives a new number also when it changed nothing, so a new
+            /// number promises no difference. Whether a source is stale is not part of it, and
+            /// neither is the type registry: a module that loads or unloads changes what a type is
+            /// called and changes no record, so a list that shows that has to notice it itself.
+            /// Any thread, no lock.
+            /// </summary>
+            [[nodiscard]] u64 revision() const noexcept {
+                return mRevision.load(std::memory_order_acquire);
+            }
             [[nodiscard]] std::optional<asset_record> find(const asset_id &id) const;
 
             /// <summary>
