@@ -33,12 +33,12 @@
 //   small once its tile is on screen, and again after a reimport; the icon stands in until then (asset_pictures.h). An
 //   audio clip has the icon of its kind, music or sound, and the list's Type column names it (clip_kinds.h, #383).
 //   Selection, opening, menu, tooltip and filter are the list's. A switch brings the selected row into view.
-// - The panel opens on the top of assets://. A click on a folder in the tree, or a double click on one in the list
-//   (or Enter on it), opens it, and so does collapsing a folder above the open one. Every folder under assets://
-//   shows, but links to folders and hidden ones (".git") without an asset in them; its icon is an outline while the
-//   panel shows no asset in it or below it, and filled otherwise. A folder made or removed outside the editor shows
-//   within a second or two (asset_folders.h). An open folder that goes gives way to the nearest one above it that is
-//   still there; one that holds nothing says so.
+// - The panel opens on the top of assets://. A click on a folder in the tree, or a double click on one in the list (or
+//   Enter on it), opens it, and so does collapsing a folder above the open one. Every folder under assets:// shows, but
+//   links to folders and hidden ones (".git") without an asset in them; its icon is an outline while the panel shows no
+//   asset in it or below it but ones whose file is gone, and filled otherwise. A folder made or removed outside the
+//   editor shows within a second or two (asset_folders.h). An open folder that goes gives way to the nearest one above
+//   it that is still there; one that holds nothing says so.
 // - The filter searches the open folder at every depth, as it is typed: it lists each asset whose path below that
 //   folder holds its text, by that path, ignoring case for every letter that has one (Unicode simple case folding,
 //   core::str::icontains_unicode): "player" finds Player.prefab.json and "écran" finds Écran.png. No locale rules
@@ -185,7 +185,17 @@ namespace conjure::editor::ui {
                 usize parent = 0;                       // its index in mFolders (the top's own: 0)
                 u16 depth = 0;
                 bool hasChildren = false;
-                bool empty = true;                      // no asset in it or below it
+                bool empty = true;                      // no asset in it or below it whose file is there
+                bool holdsMissing = false;              // one whose file is gone
+            };
+
+            /// <summary>
+            /// An asset the panel may list: its path below assets://, its record's index, and whether its file is gone.
+            /// </summary>
+            struct listed_asset {
+                std::string path = "";
+                usize record = 0;
+                bool missing = false;
             };
 
             /// <summary>
@@ -391,7 +401,7 @@ namespace conjure::editor::ui {
             /// <summary>
             /// Builds mFolders from the folders the listed paths (relative to assets://) lie in and those on the disk.
             /// </summary>
-            void collect_folders(std::span<const std::pair<std::string, usize>> listed);
+            void collect_folders(std::span<const listed_asset> listed);
 
             /// <summary>
             /// True when mFolders holds the disk's folders as they are now: each of them, and no empty one that went.

@@ -931,6 +931,35 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         (void) editor.ok("asset.delete", core::json::object({{"asset", "music/loops/cover.png"}}));
         frames(scope, panel, editor, 1);
         CHECK(folder_icon_vertices("music", 1) == outlined);
+        // A file deleted outside the editor keeps its row, but fills no folder, whether the folder is there or not.
+        (void) editor.ok("history.undo");
+        frames(scope, panel, editor, 1);
+        REQUIRE(folder_icon_vertices("music", 1) == filled);
+        std::error_code failure = {};
+        REQUIRE(std::filesystem::remove(assets / "music" / "loops" / "cover.png", failure));
+        CONJURE_REQUIRE_OK(editor.context().asset_database()->scan());
+        frames(scope, panel, editor, 1);
+        CHECK(folder_icon_vertices("music", 1) == outlined);
+        // The folder too: its row in the list is all that keeps it in the tree.
+        REQUIRE(std::filesystem::remove_all(assets / "music", failure) > 0);
+        std::filesystem::create_directories(assets / "later");
+        REQUIRE(tree_comes_to(
+          editor,
+          panel,
+          scope,
+          {"assets", "blank", "cells", "later", "music", "prefabs", "scenes"}
+        ));
+        CHECK(folder_icon_vertices("music", 1) == outlined);
+        REQUIRE(std::filesystem::remove(assets / "later", failure));
+        REQUIRE(tree_comes_to(editor, panel, scope, {"assets", "blank", "cells", "music", "prefabs", "scenes"}));
+        std::filesystem::create_directories(assets / "music" / "loops");
+        (void) editor_test::write_tiny_png(assets / "music" / "loops" / "cover.png");
+        CONJURE_REQUIRE_OK(editor.context().asset_database()->scan());
+        frames(scope, panel, editor, 1);
+        CHECK(folder_icon_vertices("music", 1) == filled);
+        (void) editor.ok("history.redo");
+        frames(scope, panel, editor, 1);
+        CHECK(folder_icon_vertices("music", 1) == outlined);
         // Undo of the folder the command made: it goes from the tree.
         (void) editor.ok("history.undo");
         frames(scope, panel, editor, 1);

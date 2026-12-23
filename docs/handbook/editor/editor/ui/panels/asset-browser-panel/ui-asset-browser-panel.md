@@ -272,7 +272,7 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 #### `collect_folders` {#function-collect-folders}
 
 <div class="function-declaration" id="function-collect-folders-1"><pre><code><span class="k">void</span> collect_folders(
-    std::span&lt;<span class="k">const</span> std::pair&lt;std::string, <a href="../../../../../engine/core/types.html#symbol-usize">usize</a>&gt;&gt; listed);</code></pre></div>
+    std::span&lt;<span class="k">const</span> <a href="ui-asset-browser-panel-listed-asset.html">listed_asset</a>&gt; listed);</code></pre></div>
 
 <p>Builds <code>mFolders</code> from the folders the listed paths (relative to assets://) lie in and those on the disk.</p>
 

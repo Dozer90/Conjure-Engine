@@ -467,7 +467,7 @@ namespace conjure::editor::ui {
         // The project's primary assets: each path below assets:// and its record.
         const std::span<const assets::asset_mount> mounts = database.mounts();
         const std::vector<assets::asset_record> records = database.records();
-        std::vector<std::pair<std::string, usize>> listed = {};
+        std::vector<listed_asset> listed = {};
         for (usize index = 0; index < records.size(); ++index) {
             const assets::asset_record &record = records[index];
             if (record.is_sub_asset()) {
@@ -478,7 +478,11 @@ namespace conjure::editor::ui {
             if (record.mountIndex >= mounts.size() || mounts[record.mountIndex].name != "assets") {
                 continue;
             }
-            listed.emplace_back(record.relativePath, index);
+            listed.push_back({
+              .path = record.relativePath,
+              .record = index,
+              .missing = record.status == assets::asset_record_status::MISSING_SOURCE,
+            });
         }
         collect_folders(listed);
         mBuiltFolder = mFolder;
@@ -517,7 +521,7 @@ namespace conjure::editor::ui {
         }
         const usize folderCount = count;
         const std::string below = mFolder.empty() ? std::string() : mFolder + "/";
-        for (const auto &[path, recordIndex] : listed) {
+        for (const auto &[path, recordIndex, missing] : listed) {
             if (!path.starts_with(below)) {
                 continue;
             }
@@ -563,17 +567,26 @@ namespace conjure::editor::ui {
         );
     }
 
-    void asset_browser_panel::collect_folders(std::span<const std::pair<std::string, usize>> listed) {
-        // Each folder, and whether an asset lies in it or below it.
+    void asset_browser_panel::collect_folders(std::span<const listed_asset> listed) {
+        // Each folder, and whether an asset lies in it or below it. One whose file is gone lies nowhere: its folder is
+        // listed for its row, as an empty one.
         std::map<std::string, bool, folder_order> paths = {};
         for (const std::string &path : mDiskFolders->folders()) {
             for (std::string_view folder = path; !folder.empty(); folder = parent_folder(folder)) {
                 paths.try_emplace(std::string(folder), false);
             }
         }
-        for (const std::pair<std::string, usize> &asset : listed) {
+        std::set<std::string, std::less<>> withMissing = {};
+        for (const listed_asset &asset : listed) {
+            std::string_view folder = parent_folder(asset.path);
+            if (asset.missing) {
+                for (; !folder.empty(); folder = parent_folder(folder)) {
+                    paths.try_emplace(std::string(folder), false);
+                    withMissing.emplace(folder);
+                }
+                continue;
+            }
             // The folders above one already marked were marked with it.
-            std::string_view folder = parent_folder(asset.first);
             for (; !folder.empty(); folder = parent_folder(folder)) {
                 bool &holdsAsset = paths[std::string(folder)];
                 if (holdsAsset) {
@@ -586,7 +599,10 @@ namespace conjure::editor::ui {
             mFolder = std::string(parent_folder(mFolder));
         }
         mFolders.clear();
-        mFolders.push_back({.name = "assets", .empty = listed.empty()});
+        const bool allMissing = std::all_of(listed.begin(), listed.end(), [](const listed_asset &asset) {
+            return asset.missing;
+        });
+        mFolders.push_back({.name = "assets", .empty = allMissing});
         for (const auto &[path, holdsAsset] : paths) {
             // The folder it lies in is the last one added, or one of those above it.
             const std::string_view above = parent_folder(path);
@@ -601,16 +617,19 @@ namespace conjure::editor::ui {
               .parent = parent,
               .depth = static_cast<u16>(mFolders[parent].depth + 1),
               .empty = !holdsAsset,
+              .holdsMissing = withMissing.contains(path),
             });
         }
     }
 
     bool asset_browser_panel::shows_disk_folders() const {
-        std::map<std::string_view, bool> shown = {};     // each folder, and whether it is empty
+        // Each folder, and whether the disk alone is why it shows: a folder with rows shows without being there.
+        std::map<std::string_view, bool> shown = {};
         usize emptyShown = 0;
         for (usize index = 1; index < mFolders.size(); ++index) {
-            shown.emplace(mFolders[index].path, mFolders[index].empty);
-            emptyShown += mFolders[index].empty ? 1u : 0u;
+            const bool empty = mFolders[index].empty && !mFolders[index].holdsMissing;
+            shown.emplace(mFolders[index].path, empty);
+            emptyShown += empty ? 1u : 0u;
         }
         usize emptyOnDisk = 0;
         for (const std::string &path : mDiskFolders->folders()) {
