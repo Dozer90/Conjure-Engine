@@ -6229,3 +6229,185 @@ TEST_SUITE("engine/export") {
         app.shutdown();
     }
 }
+
+/*===========================================================================*/
+/*===========================================================================*/
+// Assets that script fields name (#267)
+
+namespace {
+
+    // The assets of the cases below, by the id their .meta files give them.
+    constexpr std::string_view SCRIPT_ASSET_SINGLE = "11111111-0000-4000-8000-000000000001";
+    constexpr std::string_view SCRIPT_ASSET_LISTED = "11111111-0000-4000-8000-000000000002";
+    constexpr std::string_view SCRIPT_ASSET_PREFAB = "11111111-0000-4000-8000-000000000003";
+    constexpr std::string_view SCRIPT_ASSET_NESTED = "11111111-0000-4000-8000-000000000004";
+    constexpr std::string_view SCRIPT_ASSET_ENTITY_FIELD = "11111111-0000-4000-8000-000000000005";
+    constexpr std::string_view SCRIPT_ASSET_DELETED = "11111111-0000-4000-8000-00000000dead";
+
+    /// <summary>
+    /// Writes a file below the project's assets folder, with a .meta file that gives it 'id'.
+    /// </summary>
+    void write_script_asset(
+      const temp_directory &directory,
+      std::string_view path,
+      std::string_view importer,
+      std::string_view id,
+      std::string_view text
+    ) {
+        const std::string file = std::format("project/assets/{}", path);
+        CONJURE_REQUIRE_OK(directory.write_text(file, text));
+        CONJURE_REQUIRE_OK(directory.write_text(
+          file + ".meta",
+          std::format(
+            R"({{"importer": "{}", "importerVersion": 1, "schema": 1, "settings": {{}}, "subAssets": {{}},
+            "uuid": "{}"}})",
+            importer,
+            id
+          )
+        ));
+    }
+
+    /// <summary>
+    /// The archive of one entity named 'entity' whose only script has the members 'script' ("fields" and any other).
+    /// </summary>
+    [[nodiscard]] std::string script_archive(std::string_view entity, std::string_view script) {
+        return std::format(
+          R"("archive": {{"entities": [{{"components": {{
+            "conjure.scene.guid": {{"value": "22222222-0000-4000-8000-000000000001"}},
+            "conjure.scene.name": {{"value": "{}"}},
+            "conjure.scripting.script_component": {{"scripts": [{{"class": "Game.Spawner", "hash": 7, {}}}]}}}}}}]}})",
+          entity,
+          script
+        );
+    }
+
+    /// <summary>
+    /// Writes a project whose startup scene holds one script with the members 'script', and the assets that script
+    /// may name: two data files, a prefab whose own script names a third, one that only a field for entities holds
+    /// and one that nothing names. Returns what the export of its content answered.
+    /// </summary>
+    [[nodiscard]] core::result<export_report> export_script_scene(
+      const temp_directory &directory,
+      std::string_view script
+    ) {
+        constexpr std::string_view BYTES = "conjure.assets.binary";
+        write_script_asset(directory, "data/single.bytes", BYTES, SCRIPT_ASSET_SINGLE, "single");
+        write_script_asset(directory, "data/listed.bytes", BYTES, SCRIPT_ASSET_LISTED, "listed");
+        write_script_asset(directory, "data/nested.bytes", BYTES, SCRIPT_ASSET_NESTED, "nested");
+        write_script_asset(directory, "data/entity.bytes", BYTES, SCRIPT_ASSET_ENTITY_FIELD, "entity");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/unused.bytes", "unused"));
+        const std::string inner = std::format(R"("fields": {{"Loot": "{}"}})", SCRIPT_ASSET_NESTED);
+        write_script_asset(
+          directory,
+          "prefabs/chest.prefab.json",
+          "conjure.scene.prefab_importer",
+          SCRIPT_ASSET_PREFAB,
+          std::format(
+            R"({{"format": "conjure.prefab", "version": 1, "name": "Chest", {}}})", script_archive("Chest", inner)
+          )
+        );
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/assets/scenes/start.scene.json",
+          std::format(
+            R"({{"format": "conjure.scene", "version": 1, "name": "start", "settings": {{}},
+            "roots": ["22222222-0000-4000-8000-000000000001"], {}}})",
+            script_archive("Spawn point", script)
+          )
+        ));
+        const project loaded =
+          engine_test::write_project(directory.path() / "project", "script_fields", "scenes/start.scene.json");
+        return export_content(loaded, directory.path() / "out");
+    }
+
+    [[nodiscard]] std::string joined_paths(const std::vector<std::string> &paths) {
+        std::string text = {};
+        for (const std::string &path : paths) {
+            text += std::format("{}{}", text.empty() ? "" : ", ", path);
+        }
+        return text;
+    }
+
+    /// <summary>
+    /// The project's own files in the exported pack, sorted, without "assets://", one after the other ("a, b").
+    /// </summary>
+    [[nodiscard]] std::string exported_project_assets(const temp_directory &directory) {
+        constexpr std::string_view PREFIX = "assets://";
+        const core::result<core::json::document> manifest =
+          core::json::document::parse_file(directory.path() / "out" / "cooked" / "manifest.json");
+        CONJURE_REQUIRE_OK(manifest);
+        std::vector<std::string> paths = {};
+        for (const core::json::value entry : manifest.value().root()) {
+            const std::string_view name = entry["name"].as_string();
+            if (name.starts_with(PREFIX)) {
+                paths.emplace_back(name.substr(PREFIX.size()));
+            }
+        }
+        std::sort(paths.begin(), paths.end());
+        return joined_paths(paths);
+    }
+}
+
+TEST_SUITE("engine/export_script_assets") {
+
+    TEST_CASE("regression - #267 an export holds the assets that script fields name") {
+        // The scene's importer lists the assets of components only, so an asset that nothing but a script field named
+        // was missing from the game, and the export did not say so.
+        log_capture logs = {};
+        const temp_directory directory("engine_export_script_fields");
+        const std::string scene = "scenes/start.scene.json";
+        std::string script = {};
+        std::vector<std::string> expected = {};
+        SUBCASE("a single value") {
+            script = std::format(R"("fields": {{"Sound": "{}", "Lives": 3}})", SCRIPT_ASSET_SINGLE);
+            expected = {"data/single.bytes", scene};
+        }
+        SUBCASE("a list") {
+            script = std::format(
+              R"("fields": {{"Sounds": ["{}", null, "", "{}"]}})", SCRIPT_ASSET_SINGLE, SCRIPT_ASSET_LISTED
+            );
+            expected = {"data/listed.bytes", "data/single.bytes", scene};
+        }
+        SUBCASE("a value inside another") {
+            script = std::format(R"("fields": {{"Waves": [{{"Drops": ["{}"]}}]}})", SCRIPT_ASSET_LISTED);
+            expected = {"data/listed.bytes", scene};
+        }
+        SUBCASE("a prefab whose own script names one more") {
+            script = std::format(R"("fields": {{"Chest": "{}"}})", SCRIPT_ASSET_PREFAB);
+            expected = {"data/nested.bytes", "prefabs/chest.prefab.json", scene};
+        }
+        SUBCASE("a field that holds entities names no asset") {
+            script = std::format(
+              R"("entityFields": ["Target"], "fields": {{"Target": "{}", "Sound": "{}"}})",
+              SCRIPT_ASSET_ENTITY_FIELD,
+              SCRIPT_ASSET_SINGLE
+            );
+            expected = {"data/single.bytes", scene};
+        }
+        SUBCASE("text, numbers and the null id name nothing") {
+            script = R"("fields": {"Title": "Level 1", "Speed": 2.5, "None": "00000000-0000-0000-0000-000000000000"})";
+            expected = {scene};
+        }
+        const core::result<export_report> ran = export_script_scene(directory, script);
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(exported_project_assets(directory) == joined_paths(expected));
+        CHECK(count_warnings(ran.value(), "the project does not have") == 0);
+    }
+
+    TEST_CASE("export_pipeline - a script field that names a deleted asset is one warning saying where it is") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_script_deleted");
+        const core::result<export_report> ran = export_script_scene(
+          directory,
+          std::format(
+            R"("fields": {{"Sound": "{0}", "Sounds": ["{0}", "{1}"]}})", SCRIPT_ASSET_DELETED, SCRIPT_ASSET_LISTED
+          )
+        );
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(exported_project_assets(directory) == "data/listed.bytes, scenes/start.scene.json");
+        CHECK(count_warnings(ran.value(), SCRIPT_ASSET_DELETED) == 1);
+        CHECK(count_warnings(
+          ran.value(),
+          "field 'Sound' of script 'Game.Spawner' on 'Spawn point' in 'assets://scenes/start.scene.json'"
+        ) == 1);
+    }
+}

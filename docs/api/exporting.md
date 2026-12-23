@@ -97,6 +97,16 @@ The export does not pack every file in your `assets` folder. It starts from your
 scene and everything it uses, such as its meshes, materials, textures, sounds and prefabs, and what those use in
 turn. With no startup scene, the export considers all your assets.
 
+What your scripts' fields hold is packed as well: the prefab you picked for a spawner in the Inspector, a list of
+sounds, another scene. If you deleted such an asset since, the export still works, and a warning names the field, the
+script and the entity that ask for it:
+
+```text
+field 'Sound' of script 'Game.Spawner' on 'Spawn point' in 'assets://scenes/start.scene.json' names the asset 11111111-0000-4000-8000-00000000dead, which the project does not have; the game will not find it
+```
+
+Pick another asset for the field, or clear it, and export again.
+
 Fonts and UI documents are packed only when something uses them. Your game's UI joins the pack this way:
 
 - **The UI registry is always packed** when `ui.registry` names one ([UI registry](ui-registry.md)). This includes

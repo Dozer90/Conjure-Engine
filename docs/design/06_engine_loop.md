@@ -1063,7 +1063,8 @@ code sweep F490; amended 2026-12-23, #360).
 1. If the project has a native game module (`<project>/module.json` with a `binary`), build it in Distribution
    through `core::process` (CMake preset named in `project.json` `extensions.build`), else skip.
 2. `assets::asset_cooker::cook` with roots = startup scene + `always_include` -> `<dir>/cooked/content.cpak`
-   + `manifest.json` (`05_assets.md` 3.8).
+   + `manifest.json` (`05_assets.md` 3.8). The assets that script fields name join them (05 3.8; amended 2026-12-23,
+   #267).
 3. When scripting is enabled: `dotnet publish managed/Conjure.Bootstrap -c Release -r <rid>
    --self-contained <export_mode == self-contained>` and `dotnet build <project>/Scripts -c Release` into
    `<dir>/managed` (`03_scripting.md` 3.11).

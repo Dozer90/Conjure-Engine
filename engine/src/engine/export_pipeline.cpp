@@ -2,6 +2,7 @@
 
 #include "engine/export_commands.h"
 #include "engine/export_folder.h"
+#include "engine/export_script_assets.h"
 #include "engine/runtime_components.h"
 
 #include "conjure/engine/application.h"
@@ -2552,8 +2553,13 @@ core::result<void> export_run::state::cook() {
         return export_error(export_pipeline::STEP_NAMES[1], "the asset database is not open");
     }
     export_font_use fontUse(database, *database.cache(), defaultFont);
-    cook.extendRoots = [&fontUse](std::span<const assets::asset_id> closure) {
-        return fontUse.extend(closure);
+    engine::detail::script_asset_use scriptUse(database, *database.cache());
+    using asset_ids = std::vector<assets::asset_id>;
+    cook.extendRoots = [&fontUse, &scriptUse](std::span<const assets::asset_id> closure) -> core::result<asset_ids> {
+        CONJURE_TRY_ASSIGN(asset_ids named, scriptUse.extend(closure));
+        CONJURE_TRY_ASSIGN(const asset_ids fonts, fontUse.extend(closure));
+        named.insert(named.end(), fonts.begin(), fonts.end());
+        return named;
     };
     assets::asset_cooker cooker(database, *database.cache(), destination, *jobs);
     core::result<assets::cook_report> cooked = cooker.cook(cook);
@@ -2573,6 +2579,7 @@ core::result<void> export_run::state::cook() {
     for (const std::string &warning : cooked.value().warnings) {
         report.warnings.push_back(warning);
     }
+    report.warnings.insert(report.warnings.end(), scriptUse.warnings().begin(), scriptUse.warnings().end());
     report.copiedFiles.push_back(std::string(COOKED_DIRECTORY) + "/content.cpak");
     neededComponents = cooked.value().runtimeComponents;
     if (defaultFontCooked && !fontUse.default_user().empty()) {

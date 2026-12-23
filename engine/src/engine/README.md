@@ -15,7 +15,7 @@ go through `application::step_frame()`.
 | Services | `engine_services.h` (every module object as a `unique_ptr`, declared in startup order) | 06 5 |
 | Subsystem adapters | `subsystems/{platform,rhi,assets,ecs,scene,audio,physics,renderer,ui,scripting,modules}_subsystem.{h,cpp}`, `subsystems/renderer_components.h`, `subsystems/audio_components.h` (the `CONJURE_COMPONENT` names of the renderer and audio components, R7), `subsystems/model_prefab_converter.{h,cpp}` | 06 2.9, 3.4; 09 section 3; 19 4.1, 17.3 |
 | Module consumers | `module_consumers/{ecs,assets,scripting}_module_consumer.{h,cpp}`, `module_consumers/module_content_file_system.{h,cpp}` (`modules://<name>/`, R24), `builtin_modules.{h,cpp}` (manifest-only static modules, R18) | 07 D3/D6/4.1/9 |
-| Export | `export_pipeline.cpp`, `export_commands.{h,cpp}` (the dotnet command lines of step 3), `export_folder.{h,cpp}` (the folder an export is written to, its move into the chosen one, the undo and the repair) | 06 3.6, R21, R39 |
+| Export | `export_pipeline.cpp`, `export_commands.{h,cpp}` (the dotnet command lines of step 3), `export_folder.{h,cpp}` (the folder an export is written to, its move into the chosen one, the undo and the repair), `export_script_assets.{h,cpp}` (the assets script fields name, as the cook's `extendRoots`) | 06 3.6, R21, R39 |
 
 ## Startup and frame
 
@@ -313,9 +313,13 @@ reference to a scripts project written before Conjure.Ui existed (`add_ui_refere
 is built as it is, with a warning. `export_pipeline::runtime_component_files()` names what step 5 takes from a
 distribution directory for each runtime component, which the editor's check of its player folder uses.
 
+What scripts name (05 3.8, #267): a script's fields are no dependencies of its scene, so step 2 reads them in every
+cooked scene and prefab (`script_asset_use`, asked by the cook's `extendRoots` until nothing new comes) and makes each
+string that is the id of a project asset a root. An id that no asset has is a warning in the report.
+
 The game's UI (`docs/design/19_ui_system.md` 12.8, 18.5): step 2 always includes the registry `ui.registry` names
 (`cook_settings::alwaysInclude`, never a root, so a project with no startup scene still cooks every asset) and runs the
-font-use analysis as the cook's `extendRoots`. A label of a cooked UI document that names no font uses
+font-use analysis in the same `extendRoots`. A label of a cooked UI document that names no font uses
 `ui.default_font`, so that family, the engine font included, is cooked for the default only when such a label exists
 (a label that names it cooks it as a dependency); with the key empty the export fails with `UI_NO_FONT`, naming each
 document and node and the fix, and writes no pack. A document whose last import failed is left out of the analysis:
