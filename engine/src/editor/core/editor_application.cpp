@@ -1,5 +1,7 @@
 #include "conjure/editor/editor_application.h"
 
+#include "editor/core/export_note.h"
+
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/headless_runner.h"
 #include "conjure/editor/log_category.h"
@@ -597,6 +599,9 @@ namespace conjure::editor {
         } else {
             mContext->rebind(*engine);
         }
+        if (mContext->project() != nullptr) {
+            repair_noted_export(mContext->project()->root_directory());
+        }
         if (!mOptions.headless && mUiFactory) {
             std::unique_ptr<engine::layer> ui = mUiFactory(*mContext);
             if (ui != nullptr) {
@@ -731,6 +736,9 @@ namespace conjure::editor {
         request.args = core::json::object({{"directory", working_directory_path(mOptions.exportDirectory)}});
         if (!mOptions.exportDistribution.empty()) {
             request.args.set("distributionDirectory", working_directory_path(mOptions.exportDistribution));
+        }
+        if (mOptions.exportOverwrite) {
+            request.args.set("overwrite", true);
         }
         std::optional<protocol_response> captured = std::nullopt;
         const u32 clientId = mContext->events().register_client({});

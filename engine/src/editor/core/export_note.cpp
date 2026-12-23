@@ -1,0 +1,94 @@
+#include "editor/core/export_note.h"
+
+#include "conjure/editor/log_category.h"
+
+#include "conjure/core/json/document.h"
+#include "conjure/core/json/value.h"
+#include "conjure/core/log.h"
+#include "conjure/core/result.h"
+
+#include <string>
+#include <string_view>
+#include <system_error>
+
+namespace conjure::editor {
+
+    namespace {
+
+        constexpr std::string_view NOTE_FILE = ".conjure/export.json";
+
+        [[nodiscard]] std::string to_utf8(const std::filesystem::path &path) {
+            const std::u8string text = path.generic_u8string();
+            return std::string(text.begin(), text.end());
+        }
+
+        void remove_note(const std::filesystem::path &file) {
+            std::error_code error = {};
+            std::filesystem::remove(file, error);
+            if (error) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "the note '{}' could not be removed: {}", to_utf8(file), error.message());
+            }
+        }
+
+        /// <summary>
+        /// Repairs 'folder'; false when that failed and has to be tried again.
+        /// </summary>
+        [[nodiscard]] bool repair(const std::filesystem::path &folder) {
+            const core::result<bool> repaired = engine::repair_interrupted_export(folder);
+            // ALREADY_EXISTS: the folder there was not made by an export, so there is nothing to repair.
+            if (!repaired.has_value() && repaired.get_error().generic_code() != core::error_code::ALREADY_EXISTS) {
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR,
+                  "an export into '{}' was interrupted and could not be cleaned up: {}",
+                  to_utf8(folder),
+                  repaired.get_error().message()
+                );
+                return false;
+            }
+            return true;
+        }
+    }
+
+    export_note::export_note(const std::filesystem::path &projectRoot, const std::filesystem::path &folder) :
+        mFile(projectRoot / NOTE_FILE),
+        mFolder(folder) {
+        std::error_code ignored = {};
+        std::filesystem::create_directories(mFile.parent_path(), ignored);
+        core::json::document note = core::json::document::object();
+        note.set("directory", to_utf8(folder));
+        const core::result<void> written = note.write_file(mFile, true);
+        if (!written.has_value()) {
+            CONJURE_LOG_WARN(
+              LOG_EDITOR,
+              "the note of the running export could not be written: {}",
+              written.get_error().message()
+            );
+        }
+    }
+
+    export_note::~export_note() {
+        // Nothing to do after an export that ended by itself, except one whose move could not be undone.
+        if (repair(mFolder)) {
+            remove_note(mFile);
+        }
+    }
+
+    void repair_noted_export(const std::filesystem::path &projectRoot) {
+        const std::filesystem::path file = projectRoot / NOTE_FILE;
+        std::error_code ignored = {};
+        if (!std::filesystem::exists(file, ignored)) {
+            return;
+        }
+        const core::result<core::json::document> note = core::json::document::parse_file(file);
+        const std::string directory(note.has_value() ? note.value().root()["directory"].as_string("") : "");
+        const std::filesystem::path folder(std::u8string(directory.begin(), directory.end()));
+        if (!folder.is_absolute()) {
+            CONJURE_LOG_WARN(LOG_EDITOR, "the note '{}' names no folder and was removed", to_utf8(file));
+            remove_note(file);
+            return;
+        }
+        if (std::filesystem::exists(folder, ignored) && repair(folder)) {
+            remove_note(file);
+        }
+    }
+}

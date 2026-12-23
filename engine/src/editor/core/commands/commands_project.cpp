@@ -1,4 +1,5 @@
 #include "editor/core/commands/command_support.h"
+#include "editor/core/export_note.h"
 
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/project_trust.h"
@@ -796,7 +797,7 @@ namespace conjure::editor::support {
             // Both folders follow the rule of every path argument: relative means relative to the project root,
             // not to wherever the editor was started (code sweep F187).
             settings.outputDirectory = project_relative_path(context, directoryText);
-            settings.replaceEarlierExport = true;
+            settings.replaceEarlierExport = bool_or(invocation.args, "overwrite", false);
             const std::string_view distribution = string_or(invocation.args, "distributionDirectory", "");
             const bool runtimeRefused =
               invocation.args.contains("copyRuntime") && !bool_or(invocation.args, "copyRuntime", true);
@@ -862,6 +863,7 @@ namespace conjure::editor::support {
               exportContext.project->description().scripting.exportDebugSymbols;
             exportContext.config = &exportConfig;
             engine::export_pipeline pipeline(exportContext);
+            const export_note note(context.project()->root_directory(), settings.outputDirectory);
             core::result<engine::export_report> report = pipeline.run(
               settings,
               [&events, clientId](std::string_view step, f32 fraction) {
@@ -877,7 +879,17 @@ namespace conjure::editor::support {
               }
             );
             if (!report.has_value()) {
-                reply.fail(classify_error(report.get_error()), report.get_error().message());
+                const core::error &failure = report.get_error();
+                const bool isRefused = failure.generic_code() == core::error_code::ALREADY_EXISTS;
+                reply.fail(
+                  classify_error(failure),
+                  isRefused
+                    ? std::format(
+                        "'{}' holds an exported game: pass overwrite: true (with --export: --overwrite) to replace it",
+                        display_path(settings.outputDirectory)
+                      )
+                    : failure.message()
+                );
                 return command_outcome{};
             }
             core::json::document steps = core::json::document::array();
@@ -1066,6 +1078,9 @@ namespace conjure::editor::support {
             "editor copies the player/ folder beside it, and answers PATH_NOT_FOUND naming the first missing file when "
             "that folder is incomplete (unless copyRuntime is false). Relative directories are relative to the "
             "project root. "
+            "A directory that holds an exported game is refused (INVALID_ARGS) unless overwrite is true: ask the "
+            "person first. The earlier game stays whole until the new one is complete, and after an export that fails; "
+            "one that still runs refuses the export (IO_ERROR naming the file in use). "
             "publishManaged (default: the project enables scripting) copies the "
             "prebuilt SDK of the editor's managed/ folder when that folder holds its manifest (an installed editor), "
             "otherwise publishes Conjure.Bootstrap from the engine source the editor was built from, and builds "
@@ -1076,7 +1091,8 @@ namespace conjure::editor::support {
             "scripting.",
             R"({"type":"object","properties":{"directory":{"type":"string"},)"
             R"("distributionDirectory":{"type":"string"},"copyRuntime":{"type":"boolean"},)"
-            R"("buildNativeModule":{"type":"boolean"},"publishManaged":{"type":"boolean"}},"required":["directory"]})",
+            R"("buildNativeModule":{"type":"boolean"},"publishManaged":{"type":"boolean"},)"
+            R"("overwrite":{"type":"boolean"}},"required":["directory"]})",
             R"({"type":"object","properties":{"directory":{"type":"string"},"runtimePath":{"type":["string","null"]},)"
             R"("bytes":{"type":"integer"},"durationMs":{"type":"number"},"assetCount":{"type":"integer"},)"
             R"("steps":{"type":"array"},"warnings":{"type":"array"}},"additionalProperties":true})",

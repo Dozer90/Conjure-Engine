@@ -196,6 +196,21 @@ TEST_SUITE("editor/editor_options") {
         }
     }
 
+    TEST_CASE("editor_options - --overwrite is parsed, is off without it and needs --export") {
+        const std::array<std::string_view, 5> args = {"--project", "p", "--export", "out", "--overwrite"};
+        const core::result<editor_options> parsed = parse(args);
+        CONJURE_REQUIRE_OK(parsed);
+        CHECK(parsed.value().exportOverwrite);
+        CHECK(parsed.value().engineArguments.empty());
+        CHECK_FALSE(editor_options{}.exportOverwrite);
+        const std::array<std::string_view, 3> withoutExport = {"--project", "p", "--overwrite"};
+        const core::result<editor_options> refused = parse(withoutExport);
+        CONJURE_CHECK_ERROR(refused, protocol_error_code::INVALID_ARGS);
+        REQUIRE_FALSE(refused.has_value());
+        CHECK(refused.get_error().message().find("--overwrite needs --export") != std::string::npos);
+        CHECK(editor_options_help().find("--overwrite") != std::string::npos);
+    }
+
     TEST_CASE("regression - code sweep F200 F790 editor_options the --distribution line names what export copies") {
         const std::string text = editor_options_help();
         for (const std::string_view name : {"THIRD_PARTY_NOTICES.txt", "nethost.dll", "C++ runtime DLLs"}) {

@@ -62,7 +62,8 @@ Types, fields, and state are described in the reference sections below.
 
 `editor_options` is the parsed command line (`parse_editor_options(args)`; every flag is listed in
 [The command line](ai-protocol.md#the-command-line)): `projectPath`, `execFile`, `outputFile` (`--out`, which needs
-`--exec`), `exportDirectory` (`--export <dir>`, which needs `--project`), `exportDistribution` (`--distribution
+`--exec`), `exportDirectory` (`--export <dir>`, which needs `--project`), `exportOverwrite` (`--overwrite`, only with
+`--export`: replace an exported game in that folder), `exportDistribution` (`--distribution
 <dir>`, only with `--export`: the folder
 `conjure_runtime`, `conjure_shared`, `shaders/` and `THIRD_PARTY_NOTICES.txt` are copied from, with
 `nethost.dll` and the Visual C++ runtime DLLs when it holds them; without it the export holds the pack and the

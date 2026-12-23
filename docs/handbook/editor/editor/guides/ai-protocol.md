@@ -826,13 +826,21 @@ restores the file with the same uuid.
 <- {"id":8,"ok":true,"result":{"uuid":"5d0c...","path":"assets://scenes/main.scene.json","closedScene":true,"startupScene":false,"revision":19}}
 ```
 
-`project.export {directory, distributionDirectory?, copyRuntime?, buildNativeModule?, publishManaged?}`
+`project.export {directory, distributionDirectory?, copyRuntime?, buildNativeModule?, publishManaged?, overwrite?}`
 produces a Distribution export from the editor's current project. It sees changes from `project.set_settings`,
 `ui.create`, and Undo immediately. If the assets directory or module settings differ from those loaded when
 the project opened, the command returns `NOT_AVAILABLE` before writing any output. Reopen the project to load the new
 `assets_root`, `modules.search_paths`, `modules.engine_plugins`, or `modules.required`. Another spelling of the same
 assets folder (a trailing separator, another letter case on a volume that ignores case, or a link to it) needs no
 reopen.
+
+A `directory` that holds an exported game answers `INVALID_ARGS` before any work unless `overwrite` is `true`: ask
+the person before you pass it. The earlier game stays whole until the new one is complete, so an export that fails
+costs nothing ([Exporting into the same folder
+again](../../../engine/engine/guides/export-and-diagnostics.md#exporting-into-the-same-folder-again)). On Windows a
+game that still runs from the folder answers `IO_ERROR` naming the file in use. While the export runs,
+`<project>/.conjure/export.json` names the folder: when the editor was killed as it moved the export into place, the
+next opening of the project puts the earlier game back and says so in the Console.
 
 `distributionDirectory` names the Distribution build whose runtime is copied.
 When the runtime is copied from it (`copyRuntime` is not `false`), a `distributionDirectory` that does not exist
@@ -849,7 +857,7 @@ runtime and its warning names the folder where the player was looked for.
 
 The answer's `steps` lists the export steps that did work, in order; a step that had nothing to do, such as the
 native module of a project without one, is not in it, and the answer has no list of the skipped steps. Its
-`warnings` carry the export's own, for example the names an earlier export left in a folder the export did not clear
+`warnings` carry the export's own, for example the names in a folder that no export made, which stay and ship with the game
 ([Exporting into the same folder
 again](../../../engine/engine/guides/export-and-diagnostics.md#exporting-into-the-same-folder-again)).
 
@@ -887,6 +895,8 @@ its own pipes, as `--ai-stdio` needs, may run either.
 - `--distribution <dir>`: needs `--export`. Copy the runtime into the export from `<dir>`: `conjure_runtime`,
   `conjure_shared`, `shaders/`, `THIRD_PARTY_NOTICES.txt` and, from an MSVC build, `nethost.dll` and the Visual C++
   runtime DLLs (never the debug ones). Without it, an installed editor copies the `player/` folder beside it.
+- `--overwrite`: needs `--export`. Replace the exported game `<dir>` holds. Without it such a folder is refused, and
+  the editor exits with 1.
 - `--trust-project`: needs `--project`. Trust that project for this run only
   ([Project trust](headless-and-commands.md#project-trust)).
 - `--trust-store <file>`: keep the remembered trust answers in `<file>` instead of the per-user store.

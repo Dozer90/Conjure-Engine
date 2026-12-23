@@ -677,6 +677,79 @@ TEST_SUITE("editor/editor_application") {
         CONJURE_CHECK_ERROR(noProject, engine::engine_error::PROJECT_NOT_FOUND);
     }
 
+    TEST_CASE("editor_application - --export into an exported game exits with 1 unless --overwrite is given") {
+        testing::log_capture logs = {};
+        testing::temp_directory directory = {};
+        write_project(directory.path() / "project", "export_again");
+        const std::filesystem::path output = directory.path() / "exported";
+        const auto exportWith = [&](bool overwrite) {
+            editor_options options = editor_test::scratch_editor_options(user_config_in(directory));
+            options.projectPath = directory.path() / "project";
+            options.trustProject = true;
+            options.exportDirectory = output;
+            options.exportOverwrite = overwrite;
+            editor_application application = {};
+            CONJURE_REQUIRE_OK(application.initialise(options, {}));
+            const int code = application.run();
+            application.shutdown();
+            return code;
+        };
+        CHECK(exportWith(false) == 0);
+        const std::filesystem::path mark = directory.write_file("exported/cooked/mark.bin", "of the first export");
+        CHECK(exportWith(false) == 1);
+        CHECK(std::filesystem::is_regular_file(mark));
+        CHECK(exportWith(true) == 0);
+        CHECK_FALSE(std::filesystem::exists(mark));
+        CHECK(std::filesystem::is_regular_file(output / "project.json"));
+    }
+
+    TEST_CASE("editor_application - opening a project puts back the game an interrupted export was replacing") {
+        // The editor died while it moved the new export into place: the earlier pack is aside, the new one is there.
+        testing::log_capture logs = {};
+        testing::temp_directory directory = {};
+        write_project(directory.path() / "project", "interrupted");
+        const std::filesystem::path output = directory.path() / "exported";
+        const std::filesystem::path pack = directory.write_file("exported/cooked/content.cpak", "new");
+        (void) directory.write_file("exported/project.json", R"({"cooked": true})");
+        (void) directory.write_file("exported/.conjure_export/previous/cooked/content.cpak", "earlier");
+        (void) directory.write_file(
+          "exported/.conjure_export/state.json",
+          R"({"schema":1,"phase":"moving","aside":["cooked"],"folders":["cooked"],"files":["cooked/content.cpak"]})"
+        );
+        const std::filesystem::path note = directory.path() / "project" / ".conjure" / "export.json";
+        const auto open = [&] {
+            editor_options options = editor_test::scratch_editor_options(user_config_in(directory));
+            options.projectPath = directory.path() / "project";
+            options.trustProject = true;
+            editor_application application = {};
+            CONJURE_REQUIRE_OK(application.initialise(options, {}));
+            application.shutdown();
+        };
+        SUBCASE("the folder the note names is repaired and the note goes") {
+            const core::json::document written = core::json::object({{"directory", output.generic_string()}});
+            (void) directory.write_file("project/.conjure/export.json", written.to_string());
+            open();
+            CHECK(editor_test::read_text_file(pack) == "earlier");
+            CHECK_FALSE(std::filesystem::exists(output / ".conjure_export"));
+            CHECK_FALSE(std::filesystem::exists(note));
+            CHECK(logs.contains("the earlier files were put back"));
+        }
+        SUBCASE("a folder that is not there now keeps its note") {
+            const core::json::document written =
+              core::json::object({{"directory", (directory.path() / "unplugged").generic_string()}});
+            (void) directory.write_file("project/.conjure/export.json", written.to_string());
+            open();
+            CHECK(std::filesystem::exists(note));
+            CHECK(editor_test::read_text_file(pack) == "new");
+        }
+        SUBCASE("a note that names no folder goes and touches nothing") {
+            (void) directory.write_file("project/.conjure/export.json", R"({"directory": "../exported"})");
+            open();
+            CHECK_FALSE(std::filesystem::exists(note));
+            CHECK(editor_test::read_text_file(pack) == "new");
+        }
+    }
+
     TEST_CASE("editor_application - --export wins over --exec, whose file is then not read") {
         testing::log_capture logs = {};
         testing::temp_directory directory = {};

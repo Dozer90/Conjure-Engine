@@ -40,6 +40,7 @@ namespace conjure::editor {
         std::filesystem::path outputFile = {};              // --out <responses.ndjson>; empty = stdout
         std::filesystem::path exportDirectory = {};         // --export <dir>
         std::filesystem::path exportDistribution = {};      // --distribution <dir>, with --export
+        bool exportOverwrite = false;                       // --overwrite, with --export
         std::filesystem::path trustStoreFile = {};          // --trust-store <file>; empty = nothing is remembered
         std::filesystem::path userConfigDirectory = {};     // --user-config <dir>; empty = the platform's folder
         std::string aiToken = {};                           // --ai-token <t>; empty = generated for TCP
@@ -100,9 +101,9 @@ namespace conjure::editor {
     /// does not parse (port above 65535, a timeout that is not a positive finite number, an empty --ai-token,
     /// --ai-inspect-token, --trust-store or --user-config), --ai-token and --ai-inspect-token naming the same
     /// token, --exec together with --ai-stdio, --out without --exec, --offscreen without --headless, --export or
-    /// --trust-project without --project, or --distribution without --export. Every other token is kept in
-    /// engineArguments for the engine's parser, and editor_application::make_engine_desc refuses what that parser
-    /// does not know either.
+    /// --trust-project without --project, or --distribution or --overwrite without --export. Every other token is
+    /// kept in engineArguments for the engine's parser, and editor_application::make_engine_desc refuses what that
+    /// parser does not know either.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<editor_options> parse_editor_options(std::span<const std::string_view> args);
 

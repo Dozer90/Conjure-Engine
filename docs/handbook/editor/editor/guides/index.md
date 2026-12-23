@@ -111,6 +111,9 @@ Without `--distribution` the export holds the cooked pack and the project files 
 warning that the runtime executable, library and shaders were not copied. A client that sends `project.export`
 with `copyRuntime` set made that choice itself and gets no such warning.
 
+An export into a folder that already holds an exported game is refused; add `--overwrite` to replace it. The earlier
+game stays whole until the new one is complete.
+
 ```
 -> {"id":1,"cmd":"session.hello","args":{"clientName":"my-agent"}}
 <- {"id":1,"ok":true,"result":{"protocolVersion":1,"engineVersion":"0.1.0","schemaHash":"...","clientId":2}}

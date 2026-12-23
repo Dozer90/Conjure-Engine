@@ -950,6 +950,68 @@ TEST_SUITE("editor/commands_scene_project") {
         check_width("undone", original);
     }
 
+    TEST_CASE("project.export - an exported game is replaced only with overwrite, and stays when it is refused") {
+        testing::log_capture logs = {};
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const std::filesystem::path output = editor.project_directory() / "export_twice";
+        (void) editor.ok("project.export", plain_export_args(output));
+        {
+            std::ofstream stream(output / "cooked" / "mark.bin", std::ios::binary | std::ios::trunc);
+            REQUIRE(stream.is_open());
+            stream << "of the first export";
+        }
+
+        const protocol_response refused = editor.send("project.export", plain_export_args(output));
+
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+        CAPTURE(refused.errorMessage);
+        CHECK(refused.errorMessage.find("export_twice' holds an exported game") != std::string::npos);
+        CHECK(refused.errorMessage.find("overwrite: true") != std::string::npos);
+        CHECK(refused.errorMessage.find("--overwrite") != std::string::npos);
+        CHECK(std::filesystem::is_regular_file(output / "cooked" / "mark.bin"));
+        core::json::document args = plain_export_args(output);
+        args.set("overwrite", false);
+        CHECK(editor.fail("project.export", args) == protocol_error_code::INVALID_ARGS);
+        args.set("overwrite", true);
+        (void) editor.ok("project.export", args);
+        CHECK_FALSE(std::filesystem::exists(output / "cooked" / "mark.bin"));
+        CHECK(std::filesystem::is_regular_file(output / "project.json"));
+        // The note of a running export is gone with it.
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / ".conjure" / "export.json"));
+    }
+
+    TEST_CASE("project.export - the project remembers where it exports to until the export has ended") {
+        testing::log_capture logs = {};
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const std::filesystem::path note = editor.project_directory() / ".conjure" / "export.json";
+        const std::filesystem::path output = editor.project_directory() / "export_noted";
+        std::string noted = {};
+        const u32 client = editor.context().events().register_client([&](const protocol_event &event) {
+            if (event.name == to_string(editor_event::PROGRESS) && noted.empty()) {
+                noted = editor_test::read_text_file(note);
+            }
+        });
+        editor.context().events().set_subscriptions(client, event_bit(editor_event::PROGRESS));
+        SUBCASE("an export that succeeds") {
+            (void) editor.ok("project.export", plain_export_args(output));
+        }
+        SUBCASE("an export that fails") {
+            // A file named like a folder of the export stops it at its end.
+            std::error_code error = {};
+            REQUIRE(std::filesystem::create_directories(output, error));
+            std::ofstream(output / "cooked") << "x";
+            CHECK(editor.fail("project.export", plain_export_args(output)) == protocol_error_code::IO_ERROR);
+        }
+        editor.context().events().unregister_client(client);
+        CAPTURE(noted);
+        CHECK(noted.find("export_noted") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(note));
+        CHECK_FALSE(std::filesystem::exists(output / ".conjure_export"));
+    }
+
     TEST_CASE("project.export - a changed asset root or module set requires reopening before export") {
         editor_test::headless_editor editor = {};
         std::string_view key = {};
@@ -1147,7 +1209,9 @@ TEST_SUITE("editor/commands_scene_project") {
             (void) editor.ok("project.export", args);
             CHECK(std::filesystem::is_regular_file(output / "managed" / "Conjure.Managed.pdb"));
             (void) editor.ok("history.undo");
-            (void) editor.ok("project.export", args);
+            core::json::document again = args;
+            again.set("overwrite", true);
+            (void) editor.ok("project.export", again);
             CHECK_FALSE(std::filesystem::exists(output / "managed" / "Conjure.Managed.pdb"));
         }
     }

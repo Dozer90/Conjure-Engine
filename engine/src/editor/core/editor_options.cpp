@@ -43,6 +43,8 @@ namespace conjure::editor {
           "                           THIRD_PARTY_NOTICES.txt and, from an MSVC build, nethost.dll and the Visual\n"
           "                           C++ runtime DLLs (never the debug ones); without it an installed\n"
           "                           editor copies its player/ folder\n"
+          "  --overwrite              with --export: replace the exported game <dir> holds; without it such a\n"
+          "                           folder is refused\n"
           "  --trust-project          trust the project of --project for this run: opening a project runs its\n"
           "                           scripts and native modules with your rights, so one nobody answered for\n"
           "                           is not opened (the window asks; a run without one exits with 2). The\n"
@@ -164,6 +166,8 @@ namespace conjure::editor {
             } else if (token == "--distribution") {
                 CONJURE_TRY_ASSIGN(const std::string_view value, take_value(args, index, token));
                 options.exportDistribution = std::filesystem::path(value);
+            } else if (token == "--overwrite") {
+                options.exportOverwrite = true;
             } else if (token == "--trust-project") {
                 options.trustProject = true;
             } else if (token == "--trust-store") {
@@ -214,6 +218,9 @@ namespace conjure::editor {
         }
         if (!options.exportDistribution.empty() && options.exportDirectory.empty()) {
             return bad_argument("--distribution needs --export");
+        }
+        if (options.exportOverwrite && options.exportDirectory.empty()) {
+            return bad_argument("--overwrite needs --export");
         }
         return options;
     }

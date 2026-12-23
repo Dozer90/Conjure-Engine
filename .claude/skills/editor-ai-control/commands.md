@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `ee2b210da2340fc3`
+- schemaHash: `4887afdf26f59fa0`
 - commands: 127
 
 ## `asset.create_folder`
@@ -1672,12 +1672,15 @@ modules, reopen to reload those services first (NOT_AVAILABLE). runtimePath name
 null when the runtime was not copied. An export is always a Distribution export: distributionDirectory names the
 Distribution build whose runtime is copied; without it an installed editor copies the player/ folder beside it, and
 answers PATH_NOT_FOUND naming the first missing file when that folder is incomplete (unless copyRuntime is false).
-Relative directories are relative to the project root. publishManaged (default: the project enables scripting)
-copies the prebuilt SDK of the editor's managed/ folder when that folder holds its manifest (an installed editor),
-otherwise publishes Conjure.Bootstrap from the engine source the editor was built from, and builds
-scripts/Game.csproj when present. Publishing and building need a .NET SDK: without a usable one the export fails
-naming the version global.json asks for and Microsoft's download page. An editor with neither the source nor the
-prebuilt SDK answers NOT_AVAILABLE, and an editor run with --no-scripting refuses a project that enables scripting.
+Relative directories are relative to the project root. A directory that holds an exported game is refused
+(INVALID_ARGS) unless overwrite is true: ask the person first. The earlier game stays whole until the new one is
+complete, and after an export that fails; one that still runs refuses the export (IO_ERROR naming the file in use).
+publishManaged (default: the project enables scripting) copies the prebuilt SDK of the editor's managed/ folder when
+that folder holds its manifest (an installed editor), otherwise publishes Conjure.Bootstrap from the engine source
+the editor was built from, and builds scripts/Game.csproj when present. Publishing and building need a .NET SDK:
+without a usable one the export fails naming the version global.json asks for and Microsoft's download page. An
+editor with neither the source nor the prebuilt SDK answers NOT_AVAILABLE, and an editor run with --no-scripting
+refuses a project that enables scripting.
 
 Arguments:
 
@@ -1688,6 +1691,7 @@ Arguments:
 | `copyRuntime` | `boolean` | no | |
 | `buildNativeModule` | `boolean` | no | |
 | `publishManaged` | `boolean` | no | |
+| `overwrite` | `boolean` | no | |
 
 Result:
 
