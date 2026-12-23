@@ -2303,6 +2303,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/other"}}));
         asset_browser_panel panel = {};
         imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        capture_clipboard();
         editor_test::ui_kit uiKit;
         frames(scope, panel, editor, 2);
 
@@ -2551,6 +2552,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/other"}}));
         asset_browser_panel panel = {};
         imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        capture_clipboard();
         editor_test::ui_kit uiKit;
         frames(scope, panel, editor, 2);
         // A list until the switch is pressed; the choice is the user's settings'.
@@ -2640,6 +2642,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         editor.context().user_settings().assetsView = assets_view::TILES;
         asset_browser_panel panel = {};
         imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        capture_clipboard();
         editor_test::ui_kit uiKit;
         frames(scope, panel, editor, 2);
         const auto tile_point = [](std::string_view caption) {
