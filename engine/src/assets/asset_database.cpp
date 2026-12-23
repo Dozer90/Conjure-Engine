@@ -160,6 +160,232 @@ namespace {
           std::format("'{}' has a name that is not portable: '{}'", assetPath, name)
         );
     }
+
+    /// <summary>
+    /// A VFS read handle survives a rename and a removal on every backend. Keep large sources open
+    /// until the last removal succeeds. Save small files directly so the sidecars and small sources
+    /// in a large selection do not each tie up a descriptor.
+    /// </summary>
+    struct asset_delete_file {
+        core::vfs::file_system *files = nullptr;
+        std::string path = {};
+        std::string temporary = {};
+        core::vfs::file_stat before = {};
+        std::unique_ptr<core::vfs::file> contents = {};
+        std::vector<std::byte> saved = {};
+        bool removed = false;
+    };
+
+    [[nodiscard]] core::result<bool> delete_file_present(
+      core::vfs::file_system &files,
+      std::string_view path,
+      core::vfs::file_stat *before = nullptr
+    ) {
+        const auto stat = files.stat(path);
+        if (!stat.has_value()) {
+            if (stat.get_error().generic_code() == core::error_code::NOT_FOUND) {
+                return false;
+            }
+            return io_error("check", path, stat.get_error());
+        }
+        if (!stat.value().isRegular) {
+            return core::make_error(assets_error::IO_ERROR, "cannot delete '{}': not a regular file", path);
+        }
+        if (before != nullptr) {
+            *before = stat.value();
+        }
+        return true;
+    }
+
+    [[nodiscard]] core::result<std::vector<std::byte>> read_delete_contents(core::vfs::file &contents) {
+        std::vector<std::byte> bytes(static_cast<usize>(contents.size()));
+        CONJURE_TRY_ASSIGN(const usize read, contents.read_at(0, bytes));
+        if (read != bytes.size()) {
+            return core::make_error(assets_error::IO_ERROR, "short read of the file to be restored");
+        }
+        return bytes;
+    }
+
+    // The watcher and scan ignore .tmp- siblings. A short name also fits beside a long filename.
+    [[nodiscard]] core::result<std::string> asset_delete_sibling(
+      core::vfs::file_system &files,
+      std::string_view path
+    ) {
+        const std::string temporary = path_utils::join(
+          path_utils::parent(path),
+          std::format(".tmp-delete-{}", asset_id::generate())
+        );
+        CONJURE_TRY_ASSIGN(const bool occupied, delete_file_present(files, temporary));
+        if (occupied) {
+            return core::make_error(assets_error::IO_ERROR, "a file already exists at '{}'", temporary);
+        }
+        return temporary;
+    }
+
+    [[nodiscard]] core::result<void> prepare_asset_delete(
+      core::vfs::file_system &files,
+      const asset_record &record,
+      const std::string &path,
+      std::vector<asset_delete_file> &pending
+    ) {
+        const std::string metaPath = meta_path_of(path);
+        core::vfs::file_stat sourceInfo = {};
+        core::vfs::file_stat metaInfo = {};
+        CONJURE_TRY_ASSIGN(const bool hasSource, delete_file_present(files, path, &sourceInfo));
+        CONJURE_TRY_ASSIGN(const bool hasMeta, delete_file_present(files, metaPath, &metaInfo));
+        if (!hasSource && !hasMeta) {
+            return core::status::success();
+        }
+        // A rollback has to be able to create the old name (F753). A missing record cannot vouch
+        // for the file now at its path, even if the watcher has yet to report its return.
+        const std::string_view badName = first_unportable_name(record.relativePath);
+        if (!badName.empty()) {
+            return not_portable(path, badName);
+        }
+        const bool changed = sourceInfo.size != record.sourceSize ||
+          static_cast<i64>(sourceInfo.writeTimeNanoseconds) != record.sourceWriteTime;
+        const bool unverified = !hasMeta || is_transient(record.status);
+        if (hasSource && (record.status == asset_record_status::MISSING_SOURCE || (unverified && changed))) {
+            return core::make_error(assets_error::IO_ERROR, "'{}' has changed. Refresh it before deleting", path);
+        }
+        // An excluded copy has its original's uuid in the sidecar. An invalid sidecar, on the
+        // other hand, may since have been repaired and given the source a real identity.
+        if (hasMeta && record.status != asset_record_status::DUPLICATE_UUID) {
+            const auto meta = read_asset_meta(files, metaPath);
+            if (!meta.has_value()) {
+                if (record.status != asset_record_status::META_INVALID ||
+                    !meta.get_error().is(assets_error::META_INVALID)) {
+                    return meta.get_error();
+                }
+            } else if (meta.value().id != record.id) {
+                return core::make_error(assets_error::IO_ERROR, "'{}' now belongs to another asset", metaPath);
+            }
+        }
+        const auto prepare = [&](
+          const std::string &original,
+          const core::vfs::file_stat &before
+        ) -> core::result<void> {
+            CONJURE_TRY_ASSIGN(std::string temporary, asset_delete_sibling(files, original));
+            auto opened = files.open_read(original);
+            if (!opened.has_value()) {
+                return io_error("open for rollback", original, opened.get_error());
+            }
+            if (opened.value()->size() > std::vector<std::byte>().max_size()) {
+                return core::make_error(assets_error::IO_ERROR, "'{}' is too large to restore", original);
+            }
+            asset_delete_file file = {
+              .files = &files,
+              .path = original,
+              .temporary = std::move(temporary),
+              .before = before,
+              .contents = std::move(opened).value()
+            };
+            constexpr usize BUFFERED_SIZE = 4096;
+            if (file.contents->size() <= BUFFERED_SIZE) {
+                auto bytes = read_delete_contents(*file.contents);
+                if (!bytes.has_value()) {
+                    return io_error("read for rollback", original, bytes.get_error());
+                }
+                file.saved = std::move(bytes).value();
+                file.contents.reset();
+            }
+            pending.push_back(std::move(file));
+            return core::status::success();
+        };
+        // When the source cannot be removed only the small sidecar needs to be rewritten.
+        if (hasMeta) {
+            CONJURE_TRY(prepare(metaPath, metaInfo));
+        }
+        if (hasSource) {
+            CONJURE_TRY(prepare(path, sourceInfo));
+        }
+        return core::status::success();
+    }
+
+    [[nodiscard]] core::result<void> put_back_deleted_file(asset_delete_file &file, std::string &message) {
+        if (file.removed) {
+            std::vector<std::byte> bytes = std::move(file.saved);
+            if (file.contents != nullptr) {
+                CONJURE_TRY_ASSIGN(bytes, read_delete_contents(*file.contents));
+                file.contents.reset();   // release disk space before writing
+            }
+            // The old temporary can still be pending deletion while another reader has it open.
+            // Keep a recoverable copy even if another program has taken the original name.
+            const auto save = [&]() -> core::result<void> {
+                CONJURE_TRY_ASSIGN(file.temporary, asset_delete_sibling(*file.files, file.path));
+                return file.files->write_file_atomic(file.temporary, bytes);
+            };
+            const auto saved = save();
+            if (!saved.has_value()) {
+                message += std::format(
+                  ". First recovery write for '{}' failed: {}. Retried with a fresh name",
+                  file.path,
+                  saved.get_error().message()
+                );
+                CONJURE_TRY(save());
+            }
+            file.removed = false;
+        }
+        CONJURE_TRY_ASSIGN(const bool occupied, delete_file_present(*file.files, file.path));
+        if (occupied) {
+            return core::make_error(assets_error::IO_ERROR, "a new file occupies its path");
+        }
+        return file.files->rename(file.temporary, file.path);
+    }
+
+    [[nodiscard]] core::error roll_back_asset_delete(
+      std::span<asset_delete_file> staged,
+      const core::error &failure
+    ) {
+        std::string message = failure.message();
+        for (auto it = staged.rbegin(); it != staged.rend(); ++it) {
+            const auto restored = put_back_deleted_file(*it, message);
+            if (!restored.has_value()) {
+                message += std::format(". Cannot restore '{}': {}", it->path, restored.get_error().message());
+                if (!it->removed && it->files->exists(it->temporary)) {
+                    message += std::format(". Saved file at '{}'", it->temporary);
+                }
+            }
+        }
+        return core::make_error(assets_error::IO_ERROR, message);
+    }
+
+    [[nodiscard]] core::result<void> remove_asset_files(std::vector<asset_delete_file> pending) {
+        usize staged = 0;
+        for (asset_delete_file &file : pending) {
+            const auto renamed = file.files->rename(file.path, file.temporary);
+            if (!renamed.has_value()) {
+                const auto failure = io_error("stage for deletion", file.path, renamed.get_error());
+                return roll_back_asset_delete(std::span(pending).first(staged), failure);
+            }
+            ++staged;
+        }
+        // A long selection gives other programs time to replace a file between preflight and staging.
+        // Check the files under their new names before removing any of them.
+        for (const asset_delete_file &file : pending) {
+            const auto now = file.files->stat(file.temporary);
+            if (!now.has_value()) {
+                return roll_back_asset_delete(pending, io_error("check", file.path, now.get_error()));
+            }
+            if (!now.value().isRegular || now.value().size != file.before.size ||
+                now.value().writeTimeNanoseconds != file.before.writeTimeNanoseconds) {
+                const auto changed = core::make_error(
+                  assets_error::IO_ERROR,
+                  "'{}' changed during deletion",
+                  file.path
+                );
+                return roll_back_asset_delete(pending, changed);
+            }
+        }
+        for (asset_delete_file &file : pending) {
+            const auto removed = file.files->remove(file.temporary);
+            if (!removed.has_value()) {
+                return roll_back_asset_delete(pending, io_error("remove", file.path, removed.get_error()));
+            }
+            file.removed = true;
+        }
+        return core::status::success();
+    }
 }
 
 std::string_view conjure::assets::to_string(asset_record_status status) noexcept {
@@ -2617,13 +2843,18 @@ core::result<void> asset_database::delete_asset(const asset_id &id) {
     }
     CONJURE_TRY(ensure_writable(record->mountIndex, record->relativePath));
 
-    const std::string filePath = file_path_for(record->mountIndex, record->relativePath);
-    for (const std::string &path : {filePath, meta_path_of(filePath)}) {
-        core::result<void> removed = file_system_of(record->mountIndex).remove(path);
-        if (!removed.has_value() && removed.get_error().generic_code() != core::error_code::NOT_FOUND) {
-            return io_error("remove", path, removed.get_error());
-        }
+    const std::string path = make_asset_path(mMounts[record->mountIndex].name, record->relativePath);
+    if (find_by_path(path) != id) {
+        return core::make_error(assets_error::IO_ERROR, "'{}' now names another asset", path);
     }
+    std::vector<asset_delete_file> pending = {};
+    CONJURE_TRY(prepare_asset_delete(
+      file_system_of(record->mountIndex),
+      *record,
+      file_path_for(record->mountIndex, record->relativePath),
+      pending
+    ));
+    CONJURE_TRY(remove_asset_files(std::move(pending)));
 
     std::vector<asset_id> blobs = {};
     {

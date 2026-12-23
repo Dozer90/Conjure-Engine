@@ -2,11 +2,13 @@
 #include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/assert_capture.h"
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/temp_directory.h"
 #include "assets_test_support.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/core/vfs/native_file_system.h"
 
 #include <algorithm>
 #include <array>
@@ -1183,6 +1185,137 @@ TEST_SUITE("assets/asset_database") {
         CHECK_FALSE(fixture.cache().contains(created.value()));
         CHECK_FALSE(fixture.database->find(created.value()).has_value());
         CONJURE_CHECK_ERROR(fixture.database->delete_asset(created.value()), assets_error::NOT_FOUND);
+    }
+
+    TEST_CASE("regression - a failed asset delete keeps the source, sidecar, records and cache") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        fixture.write_source("prop.ta", "sub Part\nbase");
+        fixture.scan_and_import();
+        const asset_id prop = fixture.id_of("prop.ta");
+        const asset_id part = fixture.id_of("prop.ta#Part");
+        SUBCASE("the last file cannot be opened for rollback") {
+            fixture.probe.fail_call(operation::OPEN_READ, "", 2);
+        }
+        SUBCASE("the second rename fails") {
+            fixture.probe.fail_call(operation::RENAME, "", 2);
+        }
+        SUBCASE("the first remove fails") {
+            fixture.probe.fail_call(operation::REMOVE, "", 1);
+        }
+        SUBCASE("the second remove fails") {
+            fixture.probe.fail_call(operation::REMOVE, "", 2);
+        }
+        SUBCASE("the sidecar path is a directory") {
+            CONJURE_REQUIRE_OK(fixture.fileSystem->remove("assets/prop.ta.meta"));
+            CONJURE_REQUIRE_OK(fixture.fileSystem->create_directories("assets/prop.ta.meta"));
+        }
+        const auto before = file_contents(*fixture.fileSystem);
+        const u64 revision = fixture.database->revision();
+        CONJURE_CHECK_ERROR(fixture.database->delete_asset(prop), assets_error::IO_ERROR);
+        CHECK(fixture.database->revision() == revision);
+        CHECK(fixture.database->find_by_path("assets://prop.ta") == prop);
+        CHECK(fixture.database->find_by_path("assets://prop.ta#Part") == part);
+        CHECK(file_contents(*fixture.fileSystem) == before);
+        CHECK(fixture.fileSystem->exists("assets/prop.ta.meta"));
+    }
+
+    TEST_CASE("regression - deleting a stale record never removes another asset at its path") {
+        pipeline_fixture fixture = {};
+        fixture.write_source("prop.ta", "old");
+        fixture.scan_and_import();
+        const asset_id prop = fixture.id_of("prop.ta");
+        SUBCASE("another file and sidecar before the watcher runs") {
+            write_committed_meta(*fixture.fileSystem, "assets/prop.ta", 913);
+        }
+        SUBCASE("the replacement has no sidecar") {
+            CONJURE_REQUIRE_OK(fixture.fileSystem->remove("assets/prop.ta.meta"));
+        }
+        SUBCASE("the missing source returned before registration") {
+            CONJURE_REQUIRE_OK(fixture.database->mark_source_missing(prop));
+        }
+        fixture.write_source("prop.ta", "replacement");
+        const auto before = file_contents(*fixture.fileSystem);
+        const u64 revision = fixture.database->revision();
+        const auto deleted = fixture.database->delete_asset(prop);
+        CHECK_FALSE(deleted.has_value());
+        CHECK(fixture.database->revision() == revision);
+        CHECK(file_contents(*fixture.fileSystem) == before);
+    }
+
+    TEST_CASE("regression - deleting a transient record leaves a repaired sidecar alone") {
+        pipeline_fixture fixture = {};
+        fixture.write_source("prop.ta", "old");
+        CONJURE_REQUIRE_OK(fixture.fileSystem->write_text_file("assets/prop.ta.meta", "{ nope"));
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        const asset_id prop = fixture.id_of("prop.ta");
+        REQUIRE(fixture.database->status_of(prop) == asset_record_status::META_INVALID);
+        write_committed_meta(*fixture.fileSystem, "assets/prop.ta", 913);
+        const auto before = file_contents(*fixture.fileSystem);
+        CONJURE_CHECK_ERROR(fixture.database->delete_asset(prop), assets_error::IO_ERROR);
+        CHECK(fixture.database->find_by_path("assets://prop.ta") == prop);
+        CHECK(file_contents(*fixture.fileSystem) == before);
+    }
+
+    TEST_CASE("regression - a failed rollback of an asset delete names the file kept for recovery") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        fixture.write_source("prop.ta", "kept");
+        fixture.scan_and_import();
+        const asset_id prop = fixture.id_of("prop.ta");
+        const auto meta = fixture.fileSystem->read_file("assets/prop.ta.meta");
+        CONJURE_REQUIRE_OK(meta);
+        // Both names move. The source removal then fails and only the source can move back.
+        fixture.probe.fail_call(operation::REMOVE, "", 2);
+        fixture.probe.fail_call(operation::RENAME, "", 4);
+        const auto refused = fixture.database->delete_asset(prop);
+        REQUIRE_FALSE(refused.has_value());
+        CHECK(fixture.database->find_by_path("assets://prop.ta") == prop);
+        CHECK(refused.get_error().message().find("assets/prop.ta.meta") != std::string::npos);
+        const auto source = fixture.fileSystem->read_text_file("assets/prop.ta");
+        CONJURE_REQUIRE_OK(source);
+        CHECK(source.value() == "kept");
+        bool found = false;
+        for (const auto &[path, bytes] : file_contents(*fixture.fileSystem)) {
+            if (path.find(".tmp-") != std::string::npos && bytes == text_of(meta.value())) {
+                CHECK(refused.get_error().message().find(path) != std::string::npos);
+                found = true;
+            }
+        }
+        CHECK(found);
+    }
+
+    TEST_CASE("regression - a native asset delete recovers after the first rollback write also fails") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture = {};
+        const conjure::testing::temp_directory directory("assets_delete");
+        core::vfs::native_file_system disk(directory.path());
+        probe_file_system probe(disk);
+        asset_database database(probe, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        CONJURE_REQUIRE_OK(database.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(database.open(".conjure/cache", "test"));
+        const auto asset = database.create_asset("assets://prop.ta", test_importer::ID, bytes_of("kept"));
+        CONJURE_REQUIRE_OK(asset);
+        // Exercise the retained reader path too. Whitespace is valid JSON and must come back verbatim.
+        const auto sidecar = disk.read_text_file("assets/prop.ta.meta");
+        CONJURE_REQUIRE_OK(sidecar);
+        CONJURE_REQUIRE_OK(disk.write_text_file("assets/prop.ta.meta", sidecar.value() + std::string(8192, ' ')));
+        const auto before = file_contents(disk);
+        const u64 revision = database.revision();
+        {
+            // On Windows an unrelated reader can hold the removed name pending deletion. A fresh
+            // sibling lets recovery proceed even when the first attempt to write it fails.
+            const auto reader = disk.open_read("assets/prop.ta.meta");
+            CONJURE_REQUIRE_OK(reader);
+            probe.fail_call(operation::REMOVE, "", 2);
+            probe.fail_call(operation::WRITE_FILE_ATOMIC, "", 1);
+            const auto refused = database.delete_asset(asset.value());
+            REQUIRE_FALSE(refused.has_value());
+            CHECK(refused.get_error().message().find("assets/prop.ta.meta") != std::string::npos);
+            CHECK(database.revision() == revision);
+            CHECK(database.find_by_path("assets://prop.ta") == asset.value());
+        }
+        CHECK(file_contents(disk) == before);
     }
 
     TEST_CASE("asset_database - write_meta refreshes the settings hash and marks the source stale") {

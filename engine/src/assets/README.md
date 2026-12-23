@@ -369,6 +369,11 @@ with `TYPE_VERSION_MISMATCH`, so a pack cooked before a type's version changed s
 (code sweep F185; the cache already treated such blobs as stale). The pack reader also rejects non-zero header
 flags and header padding as `PACK_CORRUPT`, because the content hash covers only what follows the header.
 
+Deletion checks the source and sidecar before staging either under a unique sibling name. It preserves
+read handles for large files and copies small files. The database removes the records and cached blobs
+only after both removals succeed. A failed staging or removal restores the original names. If recovery
+itself fails, the error names the affected file and any saved sibling left for recovery.
+
 Whether a source needs an import is kept on its record (`is_stale()`, `stale_ids()`). `scan()`, a loaded
 snapshot and the first edit after the registered importers or asset types changed check the cached blob headers
 of every source. Any other edit of one asset (an import, `add_file()`, `write_meta()`, a source marked missing

@@ -3766,8 +3766,8 @@ TEST_SUITE("editor/commands_asset_prefab") {
         REQUIRE(entries == 2);
 
         // A remove the file system refuses, on every platform: the asset's .meta is a folder that is not empty.
-        // (The database removes the source before it reaches the .meta, so the file itself is gone afterwards;
-        // what this case pins is that the editor's own state survives a delete that reports failure.)
+        // Neither the last successful save nor subsequent unsaved edits can be discarded on failure.
+        const std::string saved = editor_test::read_text_file(test_scene_file(editor));
         std::filesystem::path meta = test_scene_file(editor);
         meta += ".meta";
         std::error_code ignored = {};
@@ -3780,6 +3780,8 @@ TEST_SUITE("editor/commands_asset_prefab") {
         );
         REQUIRE_FALSE(refused.ok);
         CHECK(refused.errorCode == protocol_error_code::IO_ERROR);
+        REQUIRE(std::filesystem::is_regular_file(test_scene_file(editor)));
+        CHECK(editor_test::read_text_file(test_scene_file(editor)) == saved);
         // The delete failed before the scene was closed: nothing of the session is lost.
         CHECK(editor.context().has_scene());
         CHECK(editor.context().scene_path() == TEST_SCENE);
