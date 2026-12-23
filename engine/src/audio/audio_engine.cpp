@@ -99,6 +99,7 @@ namespace conjure::audio::detail {
         seek_phase seekPhase = seek_phase::NONE;
         u64 seekFrame = 0;
         u32 seeksSent = 0;                   // SEEKs pushed to the current mixer occupant (mixer_voice::seeksApplied)
+        u32 resumesSent = 0;                 // RESUMEs pushed to this occupant (mixer_voice::resumesApplied)
         f32 lastGain = -1.0f;
         f32 lastPan = 0.0f;
         f64 lastStep = 0.0;
@@ -247,6 +248,7 @@ struct conjure::audio::detail::audio_engine_helpers {
         voice_command command = {};
         command.kind = command_kind::SET_GROUP_PAUSED;
         command.groupIndex = groupIndex;
+        command.fadeFrames = seconds_to_frames(DEFAULT_RAMP_SECONDS, state.mix.sample_rate());
         command.payload.flag = state.groups.effective_paused(groupIndex);
         push_command(state, command);
     }
@@ -257,6 +259,14 @@ struct conjure::audio::detail::audio_engine_helpers {
         command.voiceIndex = slot.mixerIndex;
         command.generation = slot.mixerGeneration;
         return command;
+    }
+
+    static void push_resume(engine_state &state, voice_slot &slot, bool afterSeek) {
+        voice_command command = voice_message(slot, command_kind::RESUME);
+        command.fadeFrames = seconds_to_frames(DEFAULT_RAMP_SECONDS, state.mix.sample_rate());
+        command.afterSeek = afterSeek;
+        push_command(state, command);
+        ++slot.resumesSent;
     }
 
     /// <summary>
@@ -761,6 +771,7 @@ struct conjure::audio::detail::audio_engine_helpers {
         slot.mixerIndex = mixerIndex;
         slot.mixerGeneration = generation;
         slot.seeksSent = 0;                  // the mixer zeroes its count on PLAY
+        slot.resumesSent = 0;
         slot.hasMixerSlot = true;
 
         refresh_spatial(state, slot);
@@ -859,7 +870,9 @@ struct conjure::audio::detail::audio_engine_helpers {
                     on_voice_ended(state, owner, voice_state::STOPPED, event.frame);
                     break;
                 case event_kind::PAUSED:
-                    if (slot.info.state == voice_state::PLAYING || slot.info.state == voice_state::PRIMING) {
+                    // Events can arrive after the user has already reversed the fade.
+                    if ((slot.userPaused || slot.seekPhase != seek_phase::NONE)
+                      && (slot.info.state == voice_state::PLAYING || slot.info.state == voice_state::PRIMING)) {
                         set_mirror_state(entry, voice_state::PAUSED);
                     }
                     if (slot.seekPhase == seek_phase::WAIT_PAUSE) {
@@ -867,7 +880,8 @@ struct conjure::audio::detail::audio_engine_helpers {
                     }
                     break;
                 case event_kind::RESUMED:
-                    if (slot.info.state == voice_state::PAUSED) {
+                    if (!slot.userPaused && slot.seekPhase == seek_phase::NONE
+                      && slot.info.state == voice_state::PAUSED) {
                         set_mirror_state(entry, voice_state::PLAYING);
                     }
                     break;
@@ -947,9 +961,9 @@ struct conjure::audio::detail::audio_engine_helpers {
 
     /// <summary>
     /// True when nothing reads the voice's stream ring: the voice has no mixer slot yet, or the
-    /// mixer has published PAUSED for this very occupant (acquire; set at the top of a block, so
-    /// no pop of an earlier block is still in flight). The mirror alone is not enough: a PAUSE
-    /// still travelling through the command ring leaves the device thread reading.
+    /// mixer has published PAUSED after the last RESUME for this occupant. The mixer releases PAUSED
+    /// only once the fade has stopped reading. Check the resume count first so that a PAUSED left
+    /// over from before a queued RESUME cannot let the main thread reset the ring while it is read.
     /// </summary>
     [[nodiscard]] static bool stream_reader_idle(const engine_state &state, const voice_slot &slot) noexcept {
         if (!slot.hasMixerSlot) {
@@ -958,7 +972,9 @@ struct conjure::audio::detail::audio_engine_helpers {
         if (slot.mixerIndex >= MAX_VOICES || state.mix.slot_generation(slot.mixerIndex) != slot.mixerGeneration) {
             return false;
         }
-        return state.mix.slot_state(slot.mixerIndex) == voice_state::PAUSED;
+        const mixer_voice &voice = state.mix.slot(slot.mixerIndex);
+        return voice.resumesApplied.load(std::memory_order_acquire) == slot.resumesSent
+          && state.mix.slot_state(slot.mixerIndex) == voice_state::PAUSED;
     }
 
     /// <summary>
@@ -1011,7 +1027,7 @@ struct conjure::audio::detail::audio_engine_helpers {
             if (slot.seekPhase == seek_phase::WAIT_PRIME && stream_primed(stream)) {
                 push_seek(state, entry, slot.seekFrame);
                 if (!slot.userPaused) {
-                    push_command(state, voice_message(slot, command_kind::RESUME));
+                    push_resume(state, slot, true);
                     set_mirror_state(entry, voice_state::PLAYING);
                 }
                 slot.seekPhase = seek_phase::NONE;
@@ -1096,6 +1112,7 @@ struct conjure::audio::detail::audio_engine_helpers {
     /// </summary>
     static void restart_device(engine_state &state) {
         state.backend->stop();
+        state.mix.interrupt_output();
         const core::result<void> restarted = state.backend->start(state.desc);
         if (restarted.has_value()) {
             state.restartError.reset();
@@ -1197,6 +1214,7 @@ struct conjure::audio::detail::audio_engine_helpers {
                 state.recoveryTimer = 0.0f;
                 return;
             }
+            state.mix.interrupt_output();   // the backend may resume on its own
             state.recovering = true;
             state.recoveryAttempts = 0;
             state.recoveryTimer = 0.0f;
@@ -1551,6 +1569,7 @@ core::result<void> audio_engine::select_device(std::string_view deviceName) {
     const std::string previous = engine.desc.deviceName;
     engine.desc.deviceName = std::string(deviceName);
     engine.backend->stop();
+    engine.mix.interrupt_output();
     engine.recovering = false;
     engine.recoveryAttempts = 0;
     const core::result<void> started = engine.backend->start(engine.desc);
@@ -1839,7 +1858,9 @@ void audio_engine::pause(voice_id voice) {
         return;
     }
     if (slot.hasMixerSlot) {
-        helpers::push_command(engine, helpers::voice_message(slot, command_kind::PAUSE));
+        voice_command command = helpers::voice_message(slot, command_kind::PAUSE);
+        command.fadeFrames = seconds_to_frames(DEFAULT_RAMP_SECONDS, engine.mix.sample_rate());
+        helpers::push_command(engine, command);
     }
     helpers::set_mirror_state(*entry, voice_state::PAUSED);
 }
@@ -1858,7 +1879,7 @@ void audio_engine::resume(voice_id voice) {
         return;
     }
     if (slot.hasMixerSlot) {
-        helpers::push_command(engine, helpers::voice_message(slot, command_kind::RESUME));
+        helpers::push_resume(engine, slot, false);
     }
     helpers::set_mirror_state(*entry, voice_state::PLAYING);
 }
@@ -2001,6 +2022,7 @@ void audio_engine::set_group(voice_id voice, group_id group) {
     if (entry->slot.hasMixerSlot) {
         voice_command command = helpers::voice_message(entry->slot, command_kind::SET_GROUP);
         command.groupIndex = group.index;
+        command.fadeFrames = seconds_to_frames(DEFAULT_RAMP_SECONDS, engine.mix.sample_rate());
         helpers::push_command(engine, command);
     }
     helpers::update_effective_gain(engine, entry->slot);
@@ -2237,6 +2259,7 @@ core::result<void> audio_engine::remove_group(group_id group) {
         if (entry.slot.hasMixerSlot) {
             voice_command command = helpers::voice_message(entry.slot, command_kind::SET_GROUP);
             command.groupIndex = parent.index;
+            command.fadeFrames = seconds_to_frames(DEFAULT_RAMP_SECONDS, engine.mix.sample_rate());
             helpers::push_command(engine, command);
         }
         helpers::update_effective_gain(engine, entry.slot);
@@ -2311,6 +2334,7 @@ void audio_engine::set_paused(bool paused) {
     engine.masterPaused = paused;
     voice_command command = {};
     command.kind = command_kind::SET_MASTER_PAUSED;
+    command.fadeFrames = seconds_to_frames(DEFAULT_RAMP_SECONDS, engine.mix.sample_rate());
     command.payload.flag = paused;
     helpers::push_command(engine, command);
 }

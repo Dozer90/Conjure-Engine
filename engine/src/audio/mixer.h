@@ -7,6 +7,7 @@
 
 #include "conjure/core/types.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 
@@ -21,6 +22,43 @@
 // stereo clip at gain g renders at amplitude g.
 
 namespace conjure::audio {
+
+    /// <summary>
+    /// Linear gain measured from the last sample heard. The group table advances once per block, each
+    /// voice's pause and group-change ramps only for the frames it renders.
+    /// </summary>
+    struct gain_ramp {
+        f32 current = 1.0f;
+        f32 target = 1.0f;
+        f32 step = 0.0f;
+        u32 framesLeft = 0;
+
+        void set(f32 level, u32 frames) noexcept {
+            target = level;
+            framesLeft = frames;
+            if (frames == 0) {
+                current = level;
+                step = 0.0f;
+            } else {
+                step = (target - current) / static_cast<f32>(frames);
+            }
+        }
+
+        /// <summary>
+        /// Each frame moves one step first, and the last frame of a ramp is the target itself.
+        /// </summary>
+        [[nodiscard]] f32 at(u32 frame) const noexcept {
+            return frame + 1 < framesLeft ? current + step * static_cast<f32>(frame + 1) : target;
+        }
+
+        void advance(u32 frames) noexcept {
+            const u32 count = std::min(frames, framesLeft);
+            if (count > 0) {
+                current = at(count - 1);
+                framesLeft -= count;
+            }
+        }
+    };
 
     /// <summary>
     /// One mixer slot. The main thread reads the atomics from any thread and the plain fields only
@@ -41,6 +79,7 @@ namespace conjure::audio {
         std::atomic<u64> publishedCursor = 0;       // integer cursor after the last block
         std::atomic<u32> generation = 0;            // of the occupant that PLAY installed; stored last
         std::atomic<u32> seeksApplied = 0;          // SEEKs applied to this occupant; PLAY zeroes it
+        std::atomic<u32> resumesApplied = 0;        // a streamed seek must not trust PAUSED before a queued RESUME
         const f32 *samples = nullptr;               // PCM storage (interleaved)
         stream_ring *stream = nullptr;              // STREAMED storage
         u64 clipFrames = 0;
@@ -63,27 +102,14 @@ namespace conjure::audio {
         bool heldLast = false;                      // held[1] duplicates the final frame of the stream
         f64 streamFrac = 0.0;
         bool underrunReported = false;              // one UNDERRUN event per block
+        bool everMixed = false;                     // preserve the first sample even after a pause
+        bool seekFromFull = false;                  // a seek parked a fully audible stream
         bool mixedLastBlock = false;                // this occupant was heard in the last block
-    };
-
-    /// <summary>
-    /// The effective gain of one group as the callback applies it, with the ramp SET_GROUP_GAIN started
-    /// (code sweep F320). 'current' is the gain before the first frame of the block being rendered; the ramp
-    /// moves on once per block, however many voices the group has.
-    /// </summary>
-    struct group_gain_ramp {
-        f32 current = 1.0f;
-        f32 target = 1.0f;
-        f32 step = 0.0f;
-        u32 framesLeft = 0;                         // 0: the gain is at its target
-
-        /// <summary>
-        /// The gain of frame 'frame' of the block. Each frame moves one step first, as a voice's own gain does,
-        /// and the last frame of a ramp is the target itself.
-        /// </summary>
-        [[nodiscard]] f32 at(u32 frame) const noexcept {
-            return frame + 1 < framesLeft ? current + step * static_cast<f32>(frame + 1) : target;
-        }
+        bool userPaused = false;                    // requested; the PAUSED state is published only at silence
+        gain_ramp pauseGain = {};
+        gain_ramp groupGain = {};                   // retained across moves even if the old group slot is reused
+        u32 pauseFrames = 0;                        // duration requested by this block's commands
+        u32 moveFrames = 0;                         // remaining frames to join the destination group's gain
     };
 
     class mixer {
@@ -94,12 +120,15 @@ namespace conjure::audio {
         private:
             u32 mSampleRate = 48000;
             std::array<mixer_voice, MAX_VOICES> mVoices = {};
-            std::array<group_gain_ramp, MAX_GROUPS> mGroupGain = {};
+            std::array<gain_ramp, MAX_GROUPS> mGroupGain = {};
             std::array<bool, MAX_GROUPS> mGroupPaused = {};
             bool mMasterPaused = false;
+            std::array<u32, MAX_GROUPS> mGroupPauseFrames = {};
+            u32 mMasterPauseFrames = 0;
             command_ring mCommands = {};
             event_ring mEvents = {};
             std::array<f32, MIX_BLOCK_FRAMES * MIX_CHANNELS> mMixBlock = {};
+            std::atomic<bool> mOutputInterrupted = false;
             std::atomic<u64> mRenderCalls = 0;
             std::atomic<u64> mFramesRendered = 0;
             std::atomic<u32> mUnderruns = 0;
@@ -133,6 +162,14 @@ namespace conjure::audio {
             /// </summary>
             [[nodiscard]] u32 sample_rate() const noexcept {
                 return mSampleRate;
+            }
+
+            /// <summary>
+            /// The next block starts after a gap in output. Only the mixer touches the voices, even
+            /// if the device restarts on its own while the main thread is reporting the gap.
+            /// </summary>
+            void interrupt_output() noexcept {
+                mOutputInterrupted.store(true, std::memory_order_relaxed);
             }
 
             /// <summary>
@@ -249,9 +286,9 @@ namespace conjure::audio {
             void apply_play(mixer_voice &voice, const voice_command &command) noexcept;
             void settle_silent_groups() noexcept;
             void render_block(u32 frameCount) noexcept;
-            void render_voice(mixer_voice &voice, u32 index, u32 frameCount) noexcept;
-            void render_pcm_voice(mixer_voice &voice, u32 index, u32 frameCount, f32 leftPan, f32 rightPan) noexcept;
-            void render_stream_voice(mixer_voice &voice, u32 index, u32 frameCount, f32 leftPan, f32 rightPan) noexcept;
+            [[nodiscard]] u32 render_voice(mixer_voice &voice, u32 index, u32 frameCount) noexcept;
+            u32 render_pcm_voice(mixer_voice &voice, u32 index, u32 frameCount, f32 leftPan, f32 rightPan) noexcept;
+            u32 render_stream_voice(mixer_voice &voice, u32 index, u32 frameCount, f32 leftPan, f32 rightPan) noexcept;
             [[nodiscard]] bool ensure_stream_frames(mixer_voice &voice) noexcept;
             void advance_gain(mixer_voice &voice) noexcept;
             void advance_group_gains(u32 frameCount) noexcept;

@@ -624,13 +624,13 @@ TEST_SUITE("audio/audio_engine") {
         CHECK(engine.is_playing(voice.value()));
         CHECK(engine.voice(voice.value())->state == voice_state::PAUSED);
         testing::step_frames(engine, 5);
-        CHECK(engine.voice(voice.value())->cursorFrames == cursor);
+        CHECK(engine.voice(voice.value())->cursorFrames == cursor + 240);
         CHECK(testing::slot_stats(engine, 0).state == voice_state::PAUSED);
         engine.pause(voice.value());   // idempotent
         engine.resume(voice.value());
         testing::step_frames(engine, 1);
         CHECK(engine.voice(voice.value())->state == voice_state::PLAYING);
-        CHECK(engine.voice(voice.value())->cursorFrames == cursor + 800);
+        CHECK(engine.voice(voice.value())->cursorFrames == cursor + 240 + 800);
         engine.resume(voice.value());   // idempotent
     }
 
@@ -934,11 +934,11 @@ TEST_SUITE("audio/audio_engine") {
         backend.set_capture_frames(1600);
         testing::step_frames(engine, 3);
         CHECK(testing::peak_of(backend.captured()) == doctest::Approx(0.0));
-        CHECK(engine.voice(voice.value())->cursorFrames == cursor);
+        CHECK(engine.voice(voice.value())->cursorFrames == cursor + 240);
         CHECK(engine.is_playing(voice.value()));
         engine.set_paused(false);
         testing::step_frames(engine, 2);
-        CHECK(engine.voice(voice.value())->cursorFrames > cursor);
+        CHECK(engine.voice(voice.value())->cursorFrames > cursor + 240);
     }
 
     /*-----------------------------------------------------------------------*/

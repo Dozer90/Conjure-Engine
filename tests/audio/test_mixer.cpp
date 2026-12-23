@@ -194,6 +194,153 @@ TEST_SUITE("audio/mixer") {
         CHECK(testing::peak_of(out) == doctest::Approx(1.0));
     }
 
+    TEST_CASE("regression - #374 a stop during a pause fade ends at silence without a jump or a late pause") {
+        mixer mix(48000);
+        const auto pcm = constant_pcm();
+        REQUIRE(mix.commands().try_push(play_command(*pcm, 0, 1)));
+        static_cast<void>(render(mix, 256));
+        voice_command pause = simple_command(command_kind::PAUSE, 0, 1);
+        pause.fadeFrames = 240;
+        REQUIRE(mix.commands().try_push(pause));
+        CHECK(render(mix, 60).back() == doctest::Approx(0.75));
+        CHECK(mix.slot_state(0) == voice_state::PLAYING);
+        voice_command stop = simple_command(command_kind::STOP, 0, 1);
+        stop.fadeFrames = 4800;
+        REQUIRE(mix.commands().try_push(stop));
+        const auto tail = render(mix, 256);
+        CHECK(tail.front() == doctest::Approx(0.75 - 1.0 / 240.0).epsilon(0.001));
+        CHECK(testing::largest_step(tail, 2, 0) <= 1.0f / 240.0f + 0.001f);
+        CHECK(tail[2 * 179] == 0.0f);
+        CHECK(mix.slot_cursor(0) == 496);
+        CHECK(mix.slot_state(0) == voice_state::STOPPED);
+        const auto events = drain(mix);
+        CHECK(count_events(events, event_kind::PAUSED) == 0);
+        CHECK(count_events(events, event_kind::STOPPED) == 1);
+    }
+
+    TEST_CASE("regression - #374 a shorter stop during a pause ends before the last clip frame") {
+        mixer mix(48000);
+        testing::wav_spec spec = {};
+        spec.frameCount = 350;
+        const auto pcm = testing::make_pcm(spec);
+        REQUIRE(mix.commands().try_push(play_command(*pcm, 0, 1)));
+        static_cast<void>(render(mix, 256));
+        voice_command pause = simple_command(command_kind::PAUSE, 0, 1);
+        pause.fadeFrames = 240;
+        REQUIRE(mix.commands().try_push(pause));
+        static_cast<void>(render(mix, 60));
+        voice_command stop = simple_command(command_kind::STOP, 0, 1);
+        stop.fadeFrames = 24;
+        REQUIRE(mix.commands().try_push(stop));
+        static_cast<void>(render(mix, 256));
+        CHECK(mix.slot_cursor(0) == 340);
+        CHECK(mix.slot_state(0) == voice_state::STOPPED);
+        const auto events = drain(mix);
+        CHECK(count_events(events, event_kind::STOPPED) == 1);
+        CHECK(count_events(events, event_kind::FINISHED) == 0);
+        CHECK(count_events(events, event_kind::PAUSED) == 0);
+    }
+
+    TEST_CASE("regression - #374 a source ending inside its pause fade finishes instead of staying paused") {
+        mixer mix(48000);
+        testing::wav_spec spec = {};
+        spec.frameCount = 300;
+        const auto pcm = testing::make_pcm(spec);
+        REQUIRE(mix.commands().try_push(play_command(*pcm, 0, 1)));
+        static_cast<void>(render(mix, 256));
+        voice_command pause = simple_command(command_kind::PAUSE, 0, 1);
+        pause.fadeFrames = 240;
+        REQUIRE(mix.commands().try_push(pause));
+        static_cast<void>(render(mix, 256));
+        CHECK(mix.slot_cursor(0) == 300);
+        CHECK(mix.slot_state(0) == voice_state::FINISHED);
+        const auto events = drain(mix);
+        CHECK(count_events(events, event_kind::PAUSED) == 0);
+        CHECK(count_events(events, event_kind::FINISHED) == 1);
+    }
+
+    TEST_CASE("regression - #374 a pause at the end of the stream ring holds only the frames actually heard") {
+        mixer mix(48000);
+        stream_ring ring(512);
+        ring.reset(2);
+        const std::vector<f32> samples(257 * MIX_CHANNELS, 1.0f);
+        REQUIRE(ring.push_frames(samples) == 257);
+        voice_command play = simple_command(command_kind::PLAY, 0, 1);
+        play.payload.play = play_payload{};
+        play.payload.play.stream = &ring;
+        play.payload.play.channels = 2;
+        play.payload.play.clipFrames = 48000;
+        REQUIRE(mix.commands().try_push(play));
+        static_cast<void>(render(mix, 240));
+        voice_command pause = simple_command(command_kind::PAUSE, 0, 1);
+        pause.fadeFrames = 240;
+        REQUIRE(mix.commands().try_push(pause));
+        SUBCASE("the decoder has finished") {
+            ring.set_end_of_stream(true);
+            static_cast<void>(render(mix, 256));
+            CHECK(mix.slot_cursor(0) == 257);
+            CHECK(mix.slot_state(0) == voice_state::FINISHED);
+            CHECK(count_events(drain(mix), event_kind::FINISHED) == 1);
+        }
+        SUBCASE("the decoder has more frames to come") {
+            const auto tail = render(mix, 256);
+            CHECK(tail.front() == doctest::Approx(239.0 / 240.0));
+            CHECK(tail[2 * 16] == 0.0f);
+            CHECK(mix.slot_cursor(0) == 256);
+            CHECK(mix.slot_state(0) == voice_state::PAUSED);
+            CHECK(count_events(drain(mix), event_kind::PAUSED) == 1);
+            REQUIRE(ring.push_frames(samples) == 257);
+            CHECK(testing::peak_of(render(mix, 256)) == 0.0f);
+            CHECK(mix.slot_cursor(0) == 256);
+            voice_command resume = simple_command(command_kind::RESUME, 0, 1);
+            resume.fadeFrames = 240;
+            REQUIRE(mix.commands().try_push(resume));
+            const auto head = render(mix, 240);
+            CHECK(head.front() == doctest::Approx(1.0 / 240.0));
+            CHECK(head.back() == 1.0f);
+            CHECK(mix.slot_cursor(0) == 496);
+        }
+    }
+
+    TEST_CASE("regression - #374 resuming an empty stream waits for samples before fading in") {
+        mixer mix(48000);
+        stream_ring ring(512);
+        ring.reset(2);
+        const std::vector<f32> samples(257 * MIX_CHANNELS, 1.0f);
+        REQUIRE(ring.push_frames(samples) == 257);
+        voice_command play = simple_command(command_kind::PLAY, 0, 1);
+        play.payload.play = play_payload{};
+        play.payload.play.stream = &ring;
+        play.payload.play.channels = 2;
+        play.payload.play.clipFrames = 48000;
+        REQUIRE(mix.commands().try_push(play));
+        static_cast<void>(render(mix, 240));
+        voice_command pause = simple_command(command_kind::PAUSE, 0, 1);
+        pause.fadeFrames = 240;
+        REQUIRE(mix.commands().try_push(pause));
+        static_cast<void>(render(mix, 240));
+        REQUIRE(mix.slot_state(0) == voice_state::PAUSED);
+        REQUIRE(mix.slot_cursor(0) == 256);
+
+        voice_command resume = simple_command(command_kind::RESUME, 0, 1);
+        resume.fadeFrames = 240;
+        REQUIRE(mix.commands().try_push(resume));
+        CHECK(testing::peak_of(render(mix, 256)) == 0.0f);
+        CHECK(mix.slot_cursor(0) == 256);
+        const std::vector<f32> partial(60 * MIX_CHANNELS, 1.0f);
+        REQUIRE(ring.push_frames(partial) == 60);
+        const auto head = render(mix, 256);
+        CHECK(head.front() == doctest::Approx(1.0 / 240.0));
+        CHECK(head[2 * 59] == doctest::Approx(0.25));
+        CHECK(head[2 * 60] == 0.0f);
+        CHECK(mix.slot_cursor(0) == 316);
+        REQUIRE(ring.push_frames(samples) == 257);
+        const auto rest = render(mix, 180);
+        CHECK(rest.front() == doctest::Approx(61.0 / 240.0));
+        CHECK(rest.back() == 1.0f);
+        CHECK(mix.slot_cursor(0) == 496);
+    }
+
     TEST_CASE("mixer - a generation mismatch drops a stale command") {
         mixer mix(48000);
         const std::shared_ptr<const pcm_buffer> pcm = testing::make_sine_pcm(440.0, 1.0);

@@ -12,12 +12,14 @@
 
 #include "conjure/core/string_id.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -87,6 +89,27 @@ namespace {
         const core::result<voice_id> voice = engine.play(clip, params);
         CONJURE_REQUIRE_OK(voice);
         return voice.value();
+    }
+
+    // The held signal makes every sample a gain measurement. Check both channels, including both ends.
+    void check_fade(null_backend &backend, u32 frames, f64 from, f64 to) {
+        backend.set_capture_frames(frames);
+        backend.render_frames(frames);
+        const std::span<const f32> heard = backend.captured();
+        REQUIRE(heard.size() == static_cast<usize>(frames) * MIX_CHANNELS);
+        f64 largestError = 0.0;
+        for (u32 frame = 0; frame < frames; ++frame) {
+            const f64 fraction = static_cast<f64>(frame + 1) / static_cast<f64>(frames);
+            const f64 expected = HELD_LEVEL * (from + (to - from) * fraction);
+            for (u32 channel = 0; channel < MIX_CHANNELS; ++channel) {
+                const f64 sample = static_cast<f64>(heard[frame * MIX_CHANNELS + channel]);
+                largestError = std::max(largestError, std::abs(sample - expected));
+            }
+        }
+        CAPTURE(from);
+        CAPTURE(to);
+        CAPTURE(frames);
+        CHECK(largestError < 0.0001);   // includes the streamed clip's 16-bit WAV quantisation
     }
 
     // Steps two frames and says whether the voice's cursor moved (a looping one-second clip never
@@ -295,6 +318,391 @@ TEST_SUITE("audio/mix_groups") {
         CHECK(engine.groups().size() == 1);
     }
 
+    TEST_CASE("regression - #374 first playback after a pause preserves the attack") {
+        testing::log_capture logs = {};
+        audio_engine engine(testing::null_settings());
+        null_backend &backend = *engine.null_backend_instance();
+        const auto music = engine.create_group(named("Music"));
+        CONJURE_REQUIRE_OK(music);
+        play_params params = {};
+        params.group = music.value();
+        params.retain = true;
+        SUBCASE("start paused") {
+            params.startPaused = true;
+        }
+        SUBCASE("paused group") {
+            engine.set_group_paused(music.value(), true);
+        }
+        SUBCASE("paused master") {
+            engine.set_paused(true);
+        }
+        const auto voice = engine.play(testing::make_pcm(held_spec()), params);
+        CONJURE_REQUIRE_OK(voice);
+        testing::step_frames(engine, 1);
+        CHECK(engine.voice(voice.value())->cursorFrames == 0);
+        engine.resume(voice.value());
+        engine.set_group_paused(music.value(), false);
+        engine.set_paused(false);
+        check_fade(backend, 240, 1.0, 1.0);
+        CHECK(engine.voice(voice.value())->cursorFrames == 240);
+    }
+
+    TEST_CASE("regression - #374 unpause and stop in one block respect the command order") {
+        for (std::string_view layer : {"voice", "group", "master"}) {
+            for (const bool stopFirst : {false, true}) {
+                CAPTURE(layer);
+                CAPTURE(stopFirst);
+                testing::log_capture logs = {};
+                audio_engine engine(testing::null_settings());
+                null_backend &backend = *engine.null_backend_instance();
+                const auto music = engine.create_group(named("Music"));
+                CONJURE_REQUIRE_OK(music);
+                play_params params = {};
+                params.group = music.value();
+                params.loop = true;
+                params.retain = true;
+                const auto playing = engine.play(testing::make_pcm(held_spec()), params);
+                CONJURE_REQUIRE_OK(playing);
+                const voice_id voice = playing.value();
+                testing::step_frames(engine, 2);
+                const auto pause = [&](bool hold) {
+                    if (layer == "master") {
+                        engine.set_paused(hold);
+                    } else if (layer == "group") {
+                        engine.set_group_paused(music.value(), hold);
+                    } else if (hold) {
+                        engine.pause(voice);
+                    } else {
+                        engine.resume(voice);
+                    }
+                };
+                pause(true);
+                check_fade(backend, 240, 1.0, 0.0);
+                const u64 held = engine.voice(voice)->cursorFrames;
+                if (stopFirst) {
+                    engine.stop(voice, 1.0f);
+                    pause(false);
+                } else {
+                    pause(false);
+                    engine.stop(voice, 1.0f);
+                }
+                backend.set_capture_frames(testing::FRAME_FRAMES);
+                testing::step_frames(engine, 1);
+                if (stopFirst) {
+                    CHECK(engine.voice(voice)->state == voice_state::STOPPED);
+                    CHECK(engine.voice(voice)->cursorFrames == held);
+                    CHECK(testing::peak_of(backend.captured()) == 0.0f);
+                } else {
+                    CHECK(engine.voice(voice)->state == voice_state::STOPPING);
+                    CHECK(engine.voice(voice)->cursorFrames == held + testing::FRAME_FRAMES);
+                    CHECK(testing::peak_of(backend.captured()) > 0.75f);
+                    testing::step_frames(engine, 29);
+                    CHECK(engine.voice(voice)->state == voice_state::STOPPING);
+                    testing::step_frames(engine, 30);
+                    CHECK(engine.voice(voice)->state == voice_state::STOPPED);
+                }
+            }
+        }
+    }
+
+    TEST_CASE("regression - #374 a streamed seek fades back from a pause in either resume order") {
+        for (std::string_view layer : {"voice", "group", "master"}) {
+            for (const bool resumeFirst : {false, true}) {
+                CAPTURE(layer);
+                CAPTURE(resumeFirst);
+                testing::log_capture logs = {};
+                audio_engine engine(testing::null_settings());
+                null_backend &backend = *engine.null_backend_instance();
+                const auto music = engine.create_group(named("Music"));
+                CONJURE_REQUIRE_OK(music);
+                const voice_id voice = play_held_in(engine, music.value(), true);
+                testing::step_frames(engine, 2);
+                if (layer == "voice") {
+                    engine.pause(voice);
+                } else if (layer == "master") {
+                    engine.set_paused(true);
+                } else {
+                    engine.set_group_paused(music.value(), true);
+                }
+                testing::step_frames(engine, 1);
+                const auto resume = [&] {
+                    if (layer == "voice") {
+                        engine.resume(voice);
+                    } else if (layer == "master") {
+                        engine.set_paused(false);
+                    } else {
+                        engine.set_group_paused(music.value(), false);
+                    }
+                };
+                if (resumeFirst) {
+                    resume();
+                }
+                engine.seek(voice, 0.25);
+                if (!resumeFirst) {
+                    resume();
+                }
+                engine.update(0.0f);
+                if (resumeFirst || layer != "voice") {
+                    // The old PAUSED predates the queued RESUME. The ring is still the mixer's.
+                    CHECK(engine.voice(voice)->cursorFrames != 12000);
+                    check_fade(backend, 1, 0.0, 0.0);
+                    engine.update(0.0f);
+                }
+                CHECK(engine.voice(voice)->cursorFrames == 12000);
+                check_fade(backend, 240, 0.0, 1.0);
+                CHECK(engine.voice(voice)->cursorFrames == 12240);
+            }
+        }
+    }
+
+    TEST_CASE("regression - #374 seeking an audible stream preserves the new attack") {
+        testing::log_capture logs = {};
+        audio_engine engine(testing::null_settings());
+        null_backend &backend = *engine.null_backend_instance();
+        const voice_id voice = play_held_in(engine, MASTER_GROUP, true);
+        testing::step_frames(engine, 2);
+        engine.seek(voice, 0.25);
+        check_fade(backend, 1, 0.0, 0.0);
+        engine.update(0.0f);
+        check_fade(backend, 240, 1.0, 1.0);
+        CHECK(engine.voice(voice)->cursorFrames == 12240);
+    }
+
+    TEST_CASE("regression - #374 a pause during device loss is silent on return") {
+        testing::log_capture logs = {};
+        audio_settings settings = testing::null_settings();
+        settings.recoveryBackoffSeconds = 2.0f * testing::FRAME_SECONDS;
+        audio_engine engine(settings);
+        null_backend &backend = *engine.null_backend_instance();
+        const voice_id voice = play_held_in(engine, MASTER_GROUP, false);
+        testing::step_frames(engine, 2);
+        const u64 held = engine.voice(voice)->cursorFrames;
+        backend.simulate_device_loss();
+        testing::step_frames(engine, 1);
+        REQUIRE(engine.stats().deviceState == device_state::LOST);
+        engine.pause(voice);
+        backend.set_capture_frames(testing::FRAME_FRAMES);
+        SUBCASE("restart after backoff") {}
+        SUBCASE("automatic device return") {
+            backend.simulate_device_return();
+        }
+        SUBCASE("device selected while lost") {
+            CONJURE_REQUIRE_OK(engine.select_device(""));
+        }
+        testing::step_frames(engine, 1);
+        REQUIRE(engine.stats().deviceState == device_state::RUNNING);
+        CHECK(engine.voice(voice)->cursorFrames == held);
+        CHECK(testing::peak_of(backend.captured()) == 0.0f);
+        engine.resume(voice);
+        check_fade(backend, 240, 0.0, 1.0);
+    }
+
+    TEST_CASE("regression - #374 a group move joins a later gain ramp without a jump") {
+        testing::log_capture logs = {};
+        audio_engine engine(testing::null_settings());
+        null_backend &backend = *engine.null_backend_instance();
+        const auto quiet = engine.create_group(named("Quiet", MASTER_GROUP, 0.0f));
+        CONJURE_REQUIRE_OK(quiet);
+        const voice_id voice = play_held_in(engine, MASTER_GROUP, false);
+        testing::step_frames(engine, 2);
+        engine.set_group(voice, quiet.value());
+        check_fade(backend, 120, 1.0, 0.5);
+        engine.set_group_gain(quiet.value(), 1.0f);
+        check_fade(backend, 240, 0.5, 1.0);
+        check_fade(backend, 64, 1.0, 1.0);
+    }
+
+    TEST_CASE("regression - #374 pause and resume reverse from the current level and hold at silence") {
+        testing::log_capture logs = {};
+        audio_engine engine(testing::null_settings());
+        null_backend &backend = *engine.null_backend_instance();
+        bool streamed = false;
+        SUBCASE("PCM") {}
+        SUBCASE("streamed") {
+            streamed = true;
+        }
+        const voice_id voice = play_held_in(engine, MASTER_GROUP, streamed);
+        testing::step_frames(engine, 2);
+        const u64 start = engine.voice(voice)->cursorFrames;
+
+        engine.pause(voice);
+        CHECK(engine.voice(voice)->state == voice_state::PAUSED);
+        check_fade(backend, 96, 1.0, 0.6);
+        engine.pause(voice);
+        check_fade(backend, 24, 0.6, 0.5);
+        engine.resume(voice);
+        check_fade(backend, 60, 0.5, 0.75);
+        engine.resume(voice);
+        check_fade(backend, 60, 0.75, 1.0);
+        CHECK(engine.voice(voice)->cursorFrames == start + 240);
+
+        engine.pause(voice);
+        check_fade(backend, 240, 1.0, 0.0);
+        check_fade(backend, 32, 0.0, 0.0);
+        CHECK(engine.voice(voice)->cursorFrames == start + 480);
+        engine.resume(voice);
+        engine.update(0.0f);   // the device's earlier PAUSED event must not undo the resume
+        CHECK(engine.voice(voice)->state == voice_state::PLAYING);
+        check_fade(backend, 72, 0.0, 0.3);
+        engine.pause(voice);
+        engine.update(0.0f);   // the RESUMED event cannot undo the later pause either
+        CHECK(engine.voice(voice)->state == voice_state::PAUSED);
+        check_fade(backend, 72, 0.3, 0.0);
+        check_fade(backend, 64, 0.0, 0.0);
+        CHECK(engine.voice(voice)->cursorFrames == start + 624);
+
+        engine.seek(voice, 0.25);
+        testing::step_frames(engine, 2);
+        CHECK(engine.voice(voice)->cursorFrames == 12000);
+        CHECK(testing::peak_of(backend.captured()) == 0.0f);
+        engine.resume(voice);
+        check_fade(backend, 240, 0.0, 1.0);
+        CHECK(engine.voice(voice)->cursorFrames == 12240);
+    }
+
+    TEST_CASE("regression - #374 voice group and master pauses share one fade and release independently") {
+        testing::log_capture logs = {};
+        audio_engine engine(testing::null_settings());
+        null_backend &backend = *engine.null_backend_instance();
+        const auto music = engine.create_group(named("Music"));
+        CONJURE_REQUIRE_OK(music);
+        const voice_id voice = play_held_in(engine, music.value(), false);
+        testing::step_frames(engine, 2);
+        const u64 start = engine.voice(voice)->cursorFrames;
+        engine.set_paused(true);
+        CHECK(engine.is_paused());
+        check_fade(backend, 60, 1.0, 0.75);
+        engine.set_group_paused(music.value(), true);
+        engine.pause(voice);
+        check_fade(backend, 180, 0.75, 0.0);
+        engine.set_paused(false);
+        engine.resume(voice);
+        check_fade(backend, 64, 0.0, 0.0);
+        CHECK(engine.voice(voice)->cursorFrames == start + 240);
+        engine.set_group_paused(music.value(), false);
+        check_fade(backend, 240, 0.0, 1.0);
+        engine.pause(voice);
+        check_fade(backend, 240, 1.0, 0.0);
+        engine.set_paused(true);
+        engine.set_group_paused(music.value(), true);
+        check_fade(backend, 64, 0.0, 0.0);
+        engine.set_paused(false);
+        engine.set_group_paused(music.value(), false);
+        check_fade(backend, 64, 0.0, 0.0);
+        CHECK(engine.voice(voice)->cursorFrames == start + 720);
+        CHECK(engine.voice(voice)->state == voice_state::PAUSED);
+    }
+
+    TEST_CASE("regression - #374 moving a voice or removing its group ramps from the last mixed level") {
+        testing::log_capture logs = {};
+        audio_engine engine(testing::null_settings());
+        null_backend &backend = *engine.null_backend_instance();
+        const auto parent = engine.create_group(named("Parent", MASTER_GROUP, 0.5f));
+        CONJURE_REQUIRE_OK(parent);
+        const auto child = engine.create_group(named("Child", parent.value(), 2.0f));
+        CONJURE_REQUIRE_OK(child);
+        const voice_id voice = play_held_in(engine, child.value(), false);
+        testing::step_frames(engine, 2);
+        engine.set_group_gain(child.value(), 1.0f);
+        check_fade(backend, 120, 1.0, 0.75);
+
+        SUBCASE("remove and reuse the old slot") {
+            CONJURE_REQUIRE_OK(engine.remove_group(child.value()));
+            const auto fresh = engine.create_group(named("Fresh", MASTER_GROUP, 0.0f));
+            CONJURE_REQUIRE_OK(fresh);
+            CHECK(fresh.value().index == child.value().index);
+            check_fade(backend, 240, 0.75, 0.5);
+        }
+        SUBCASE("move again before the first change ends") {
+            engine.set_group(voice, parent.value());
+            check_fade(backend, 120, 0.75, 0.625);
+            engine.set_group(voice, MASTER_GROUP);
+            check_fade(backend, 240, 0.625, 1.0);
+        }
+        SUBCASE("move into a paused group then remove it") {
+            const auto quiet = engine.create_group(named("Quiet"));
+            CONJURE_REQUIRE_OK(quiet);
+            engine.set_group_paused(quiet.value(), true);
+            const u64 before = engine.voice(voice)->cursorFrames;
+            engine.set_group(voice, quiet.value());
+            check_fade(backend, 240, 0.75, 0.0);
+            check_fade(backend, 64, 0.0, 0.0);
+            CHECK(engine.voice(voice)->cursorFrames == before + 240);
+            CONJURE_REQUIRE_OK(engine.remove_group(quiet.value()));
+            check_fade(backend, 240, 0.0, 1.0);
+        }
+    }
+
+    TEST_CASE("regression - #374 a stop at silence wins over a later group removal or unpause in the same block") {
+        testing::log_capture logs = {};
+        audio_engine engine(testing::null_settings());
+        null_backend &backend = *engine.null_backend_instance();
+        const auto music = engine.create_group(named("Music"));
+        CONJURE_REQUIRE_OK(music);
+        const voice_id voice = play_held_in(engine, music.value(), false);
+        testing::step_frames(engine, 2);
+        bool master = false;
+        bool remove = false;
+        SUBCASE("remove the paused group") {
+            remove = true;
+        }
+        SUBCASE("unpause the group") {}
+        SUBCASE("unpause the master") {
+            master = true;
+        }
+        if (master) {
+            engine.set_paused(true);
+        } else {
+            engine.set_group_paused(music.value(), true);
+        }
+        check_fade(backend, 240, 1.0, 0.0);
+        const u64 held = engine.voice(voice)->cursorFrames;
+        engine.stop(voice);
+        if (remove) {
+            CONJURE_REQUIRE_OK(engine.remove_group(music.value()));
+        } else if (master) {
+            engine.set_paused(false);
+        } else {
+            engine.set_group_paused(music.value(), false);
+        }
+        backend.set_capture_frames(testing::FRAME_FRAMES);
+        testing::step_frames(engine, 1);
+        CHECK(testing::peak_of(backend.captured()) == 0.0f);
+        CHECK(engine.voice(voice)->cursorFrames == held);
+        CHECK(engine.voice(voice)->state == voice_state::STOPPED);
+        REQUIRE(engine.finished_voices().size() == 1);
+        CHECK(engine.finished_voices().front() == voice);
+        testing::step_frames(engine, 1);
+        CHECK(engine.finished_voices().empty());
+    }
+
+    TEST_CASE("regression - #374 a PCM seek during a group or master pause fade holds the target frame") {
+        testing::log_capture logs = {};
+        audio_engine engine(testing::null_settings());
+        null_backend &backend = *engine.null_backend_instance();
+        const auto music = engine.create_group(named("Music"));
+        CONJURE_REQUIRE_OK(music);
+        const voice_id voice = play_held_in(engine, music.value(), false);
+        testing::step_frames(engine, 2);
+        SUBCASE("group") {
+            engine.set_group_paused(music.value(), true);
+        }
+        SUBCASE("master") {
+            engine.set_paused(true);
+        }
+        check_fade(backend, 60, 1.0, 0.75);
+        engine.seek(voice, 0.25);
+        check_fade(backend, 256, 0.0, 0.0);
+        CHECK(engine.voice(voice)->cursorFrames == 12000);
+        if (engine.is_paused()) {
+            engine.set_paused(false);
+        } else {
+            engine.set_group_paused(music.value(), false);
+        }
+        check_fade(backend, 240, 0.0, 1.0);
+        CHECK(engine.voice(voice)->cursorFrames == 12240);
+    }
+
     TEST_CASE("mix_groups - set_group_paused freezes the cursors of its voices and renders silence") {
         testing::log_capture logs = {};
         audio_engine engine(testing::null_settings());
@@ -317,7 +725,7 @@ TEST_SUITE("audio/mix_groups") {
         CHECK_FALSE(engine.group(MASTER_GROUP)->effectivePaused);
         backend.set_capture_frames(1600);
         testing::step_frames(engine, 3);
-        CHECK(engine.voice(voice.value())->cursorFrames == cursorBefore);
+        CHECK(engine.voice(voice.value())->cursorFrames == cursorBefore + 240);
         CHECK(testing::peak_of(backend.captured()) == doctest::Approx(0.0));
         CHECK(engine.is_playing(voice.value()));
 
@@ -325,7 +733,7 @@ TEST_SUITE("audio/mix_groups") {
         CHECK_FALSE(engine.group(music.value())->paused);
         CHECK_FALSE(engine.group(music.value())->effectivePaused);
         testing::step_frames(engine, 2);
-        CHECK(engine.voice(voice.value())->cursorFrames > cursorBefore);
+        CHECK(engine.voice(voice.value())->cursorFrames > cursorBefore + 240);
         CHECK(testing::peak_of(backend.captured()) > 0.1f);
     }
 
@@ -369,8 +777,8 @@ TEST_SUITE("audio/mix_groups") {
 
         backend.set_capture_frames(1600);
         testing::step_frames(engine, 3);
-        CHECK(engine.voice(innerVoice)->cursorFrames == innerCursor);
-        CHECK(engine.voice(deepestVoice)->cursorFrames == deepestCursor);
+        CHECK(engine.voice(innerVoice)->cursorFrames == innerCursor + 240);
+        CHECK(engine.voice(deepestVoice)->cursorFrames == deepestCursor + 240);
         CHECK(testing::peak_of(backend.captured()) == doctest::Approx(0.0));
         CHECK(engine.is_playing(innerVoice));
         CHECK(engine.is_playing(deepestVoice));
@@ -384,8 +792,8 @@ TEST_SUITE("audio/mix_groups") {
             CHECK_FALSE(group.paused);
         }
         testing::step_frames(engine, 2);
-        CHECK(engine.voice(innerVoice)->cursorFrames > innerCursor);
-        CHECK(engine.voice(deepestVoice)->cursorFrames > deepestCursor);
+        CHECK(engine.voice(innerVoice)->cursorFrames > innerCursor + 240);
+        CHECK(engine.voice(deepestVoice)->cursorFrames > deepestCursor + 240);
         CHECK(testing::peak_of(backend.captured()) > 0.1f);
     }
 

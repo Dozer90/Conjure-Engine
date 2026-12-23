@@ -22,7 +22,7 @@ namespace conjure::audio {
     inline constexpr u32 STREAM_CHUNK_FRAMES = 4096;        // One decode step; a decode job fills the ring with them.
     inline constexpr u32 COMMAND_RING_CAPACITY = 8192;      // Commands per ring; spill beyond.
     inline constexpr u32 EVENT_RING_CAPACITY = 4096;        // Events per ring; reconciled from atomics beyond.
-    inline constexpr f32 DEFAULT_RAMP_SECONDS = 0.005f;     // Gain / stop ramps (click suppression).
+    inline constexpr f32 DEFAULT_RAMP_SECONDS = 0.005f;     // Gain, pan, stop, pause, resume and group moves.
     inline constexpr f32 STEAL_FADE_SECONDS = 0.002f;       // Fade applied to a stolen voice.
     inline constexpr f32 DEFAULT_SPEED_OF_SOUND = 343.0f;
     inline constexpr u32 MIN_SAMPLE_RATE = 8000;

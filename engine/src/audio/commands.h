@@ -53,10 +53,10 @@ namespace conjure::audio {
     struct voice_command {
         command_kind kind = command_kind::PLAY;
         u8 groupIndex = 0;
-        u16 reserved = 0;
+        bool afterSeek = false;             // RESUME completes the internal streamed seek handshake
         u32 voiceIndex = 0;                 // mixer slot
         u32 generation = 0;                 // slot generation the command belongs to
-        u32 fadeFrames = 0;                 // STOP: fade length; SET_GAIN / SET_PAN / SET_GROUP_GAIN: ramp length
+        u32 fadeFrames = 0;                 // stop, gain, pan, pause/resume or group move; zero parks seeks at once
         union payload_union {
             play_payload play;
             f32 scalar;                     // SET_GAIN, SET_PAN, SET_GROUP_GAIN

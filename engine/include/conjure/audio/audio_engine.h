@@ -216,9 +216,8 @@ namespace conjure::audio {
 
             /// <summary>
             /// Fades the voice out over fadeSeconds, then it reports STOPPED. No-op for an invalid id
-            /// or an already ended voice. A voice that is paused, or whose group is frozen (paused
-            /// itself or through an ancestor group, group_info::effectivePaused), or while the master
-            /// is paused, ends at once without a fade.
+            /// or an already ended voice. A voice already silent under a voice, group or master
+            /// pause ends at once. During a pause fade it stops when either fade reaches silence.
             /// </summary>
             void stop(voice_id voice, f32 fadeSeconds = DEFAULT_RAMP_SECONDS);
 
@@ -228,14 +227,17 @@ namespace conjure::audio {
             void stop_all(f32 fadeSeconds = DEFAULT_RAMP_SECONDS);
 
             /// <summary>
-            /// Holds the cursor (the voice stays is_playing()); no-op on an invalid id or a voice
-            /// that is not PLAYING. A PRIMING voice starts paused.
+            /// Reports PAUSED immediately (is_playing() stays true). The cursor advances during
+            /// the DEFAULT_RAMP_SECONDS fade and holds at silence. A clip that ends during the fade
+            /// finishes normally. A PRIMING voice starts paused. Invalid ids are ignored.
             /// </summary>
             void pause(voice_id voice);
 
             /// <summary>
-            /// Continues a paused voice from its cursor; no-op on an invalid id or a voice that is
-            /// not PAUSED. During a pending streamed seek the resume takes effect once it lands. On a
+            /// Continues from the held cursor, fading in over DEFAULT_RAMP_SECONDS once all pauses
+            /// clear. A voice that has never mixed a sample starts at full level to preserve its attack.
+            /// Reversing either fade continues from the current level at the same rate.
+            /// During a pending streamed seek the resume takes effect once it lands. On a
             /// voice still PRIMING it cancels startPaused or an earlier pause(): the voice starts
             /// playing.
             /// </summary>
@@ -283,8 +285,9 @@ namespace conjure::audio {
             void set_priority(voice_id voice, u8 priority);
 
             /// <summary>
-            /// Moves the voice to a live group; an invalid or stale group id is a no-op with a
-            /// TRACE, as is a stale voice id.
+            /// Moves the voice to a live group. A playing voice reaches the new group's gain over
+            /// DEFAULT_RAMP_SECONDS, fading to silence if the group is paused. An invalid or stale
+            /// group id is a no-op with a TRACE, as is a stale voice id.
             /// </summary>
             void set_group(voice_id voice, group_id group);
 
@@ -323,7 +326,7 @@ namespace conjure::audio {
             /// <summary>
             /// Moves the cursor to 'seconds' (clamped to the clip length). A PCM voice already in the
             /// mixer jumps at the next block and voice() reports the target at once; a streamed voice
-            /// pauses, refills its ring from the new position and resumes a few frames later (a later
+            /// parks without a fade, refills its ring and resumes a few frames later (a later
             /// seek before that lands retargets it), and voice() reports the target once the ring is
             /// reset and the seek sent to the mixer. A stop() before that drops the seek. When the
             /// decoder cannot reach the position, the voice continues from where its decoder stands
@@ -381,9 +384,9 @@ namespace conjure::audio {
             [[nodiscard]] core::result<group_id> create_group(const group_desc &desc);
 
             /// <summary>
-            /// Reparents children and moves voices to the parent before retiring the id. A pause
-            /// the group held goes with it: its children and voices follow the parent's effective
-            /// paused flag from then on. INVALID_GROUP for MASTER_GROUP or a stale id.
+            /// Reparents children and moves voices to the parent before retiring the id. Children
+            /// and voices follow the parent's effective pause. Playing voices ramp from the last
+            /// gain heard over DEFAULT_RAMP_SECONDS. INVALID_GROUP for MASTER_GROUP or a stale id.
             /// </summary>
             [[nodiscard]] core::result<void> remove_group(group_id group);
 
@@ -402,10 +405,11 @@ namespace conjure::audio {
             void set_group_gain(group_id group, f32 gain);
 
             /// <summary>
-            /// Sets the group's own paused flag. Pause is hierarchical, like gain: a paused group
-            /// freezes its own voices and those of every descendant group (cursors hold, output is
-            /// silence), and a group plays again only once neither it nor any ancestor is paused, so
-            /// releasing a child under a paused parent changes group_info::paused but not
+            /// Sets the group's own paused flag. Its voices and those of every descendant fade
+            /// out over DEFAULT_RAMP_SECONDS, then their cursors hold at silence. They fade in
+            /// once all voice, group and master pauses clear. A voice that has never played starts
+            /// at its full gain. Releasing a child under a paused
+            /// parent changes group_info::paused but not
             /// group_info::effectivePaused. set_group_paused(MASTER_GROUP, true) therefore freezes
             /// every voice; it is a flag of its own, independent of set_paused() and is_paused().
             /// The flags reach the mixer as one command per group, so groups of one subtree may
@@ -433,8 +437,8 @@ namespace conjure::audio {
             void set_master_gain(f32 gain);
 
             /// <summary>
-            /// Pauses or resumes the whole mixer; cursors hold, output is silence. Independent of
-            /// the group flags: group_info::effectivePaused does not report it.
+            /// Fades the whole mixer out or in over DEFAULT_RAMP_SECONDS. Cursors hold once silent.
+            /// Voice and group pauses still apply. group_info::effectivePaused excludes this flag.
             /// </summary>
             void set_paused(bool paused);
 

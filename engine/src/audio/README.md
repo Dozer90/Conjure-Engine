@@ -64,22 +64,32 @@ files that include `miniaudio.h`), one `.cpp` per public header.
 - **Gain, pan, pitch.** The main thread computes `volume * attenuation * listenerGain` per voice and
   sends it as `SET_GAIN` (ramped over 5 ms per sample inside the callback); the callback multiplies
   the group's effective gain from a 32-entry table that `SET_GROUP_GAIN` writes. A group gain ramps
-  the same way (`group_gain_ramp`, code sweep F320): `set_group_gain()`, `set_master_gain()` and the
+  the same way (`gain_ramp`, code sweep F320): `set_group_gain()`, `set_master_gain()` and the
   children `remove_group()` reparents send 5 ms, the table moves on once per block, and both voice
   loops take the value of each frame, so no two neighbouring samples differ by more than the ramp
   allows. The ramp is for sound that is playing: once a block's commands are applied, a ramp ends at
   its target at once in every group that has no voice which was mixed in the last block and still
   plays (`settle_silent_groups`), and `create_group()` never ramps. A voice therefore starts at its
-  group's gain, unless another voice of the group is sounding: then it joins the running ramp. A voice that moves to another group (`SET_GROUP`, also
-  for the voices of a removed group) still changes gain at once. Mono and downmixed
+  group's gain, joining any ramp already running for another voice there. A playing voice that
+  moves groups (`SET_GROUP`, also for voices of a removed group) ramps over 5 ms from the last
+  group gain heard. The voice retains that gain even if the old slot is reused, its gain was
+  changing or another move interrupts the first. Mono and downmixed
   spatial voices use constant-power panning (`cos` / `sin` of `(pan + 1) * PI / 4`); flat stereo voices
   use a balance law so a stereo clip at gain `g` renders at amplitude `g`; `set_spatial()` on a
   stereo voice sends `SET_DOWNMIX` so the law follows the flag (A10). Pitch is a per-voice step
   `pitch * clipRate / mixRate * dopplerRatio` through a linear interpolator; cooked PCM keeps its
-  source rate (A9). `STOP` on a PAUSED voice, or on a voice whose group is frozen (by its own pause
-  or an ancestor's) or under the master pause, ends it at once (it is silent already) instead of
-  fading it back in; a frozen voice could not run its fade, so it would otherwise keep its slot
-  until the unpause. `PLAY` starts paused from the voice's `userPaused` flag alone (seeded from
+  source rate (A9).
+- **Pausing.** The main-thread voice state and pause flags change immediately. The mixer combines
+  the voice, group and master pauses into one 5 ms gain ramp per voice. The cursor advances through
+  the fade, holds at silence and resumes from there when all three clear. Reversing a fade takes
+  only the time to retrace it. Both PCM and streamed voices stop reading at the exact fade boundary
+  even within a block. An underrun holds the cursor and any fade-in until samples arrive. A
+  fade-out still runs to silence on mix time. Seeking while paused holds the exact target frame,
+  including during a group or master fade-out. A voice reaching the end of the clip during the
+  fade finishes normally. A voice that has never mixed starts at its full level after a pause.
+  A gap in device output ends any pause fade. `STOP` ends a still-paused silent voice immediately.
+  An earlier unpause in the same block lets the requested stop fade run, while a later one has no effect.
+  `PLAY` starts paused from the voice's `userPaused` flag alone (seeded from
   `startPaused`), so `resume()` while a voice waits in PRIMING starts it playing.
 - **Streaming.** STREAMED clips keep the encoded file; `play()` opens a `streaming_decoder` on one of
   32 stream slots (attached to the voice before the open so a clip that fails to decode releases
@@ -94,8 +104,10 @@ files that include `miniaudio.h`), one `.cpp` per public header.
   at pitch 4 below 47). A job that carries a seek is `LOW`, a plain refill `NORMAL`. Every streamed
   seek goes through the `seek_phase` state machine in `streaming_pass()`: the ring is reset only
   once no decode job is in flight and nothing reads the ring (the voice has no mixer slot yet, or
-  the mixer has *published* PAUSED for this occupant; the main-thread mirror alone is not enough
-  while a PAUSE is still in the command ring). The next decode job then seeks the decoder before
+  the mixer has published PAUSED at silence for this occupant after every queued RESUME, checked
+  via `resumesApplied`). The mixer parks a seek immediately and remembers whether the voice was at
+  full pause gain. A seek from silence fades back in regardless of which pause lifted or when.
+  An audible stream resumes at full level. The next decode job then seeks the decoder before
   its first chunk (`WAIT_SEEK`), because a seek in a compressed stream decodes up to its target,
   which is no work for a frame; then the voice re-primes and resumes. The start offset of `play()`
   goes the same way, and the voice waits for it in PRIMING. A voice without a mixer slot starts

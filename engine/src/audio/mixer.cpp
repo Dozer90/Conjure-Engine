@@ -108,24 +108,18 @@ void mixer::apply_command(const voice_command &command) noexcept {
                 // settle_silent_groups() ends it at once where there is none. Without a fade (a new group) the
                 // gain is there now, so a second change behind this one starts from it and not from the gain of
                 // the slot's last occupant.
-                group_gain_ramp &group = mGroupGain[command.groupIndex];
-                group.target = command.payload.scalar;
-                if (command.fadeFrames == 0) {
-                    group.current = group.target;
-                    group.step = 0.0f;
-                    group.framesLeft = 0;
-                } else {
-                    start_ramp(group.current, group.target, command.fadeFrames, group.step, group.framesLeft);
-                }
+                mGroupGain[command.groupIndex].set(command.payload.scalar, command.fadeFrames);
             }
             return;
         case command_kind::SET_GROUP_PAUSED:
             if (command.groupIndex < MAX_GROUPS) {
                 mGroupPaused[command.groupIndex] = command.payload.flag;
+                mGroupPauseFrames[command.groupIndex] = command.fadeFrames;
             }
             return;
         case command_kind::SET_MASTER_PAUSED:
             mMasterPaused = command.payload.flag;
+            mMasterPauseFrames = command.fadeFrames;
             return;
         default:
             break;
@@ -151,9 +145,11 @@ void mixer::apply_command(const voice_command &command) noexcept {
     const voice_state current = state_of(voice);
     switch (command.kind) {
         case command_kind::STOP:
-            if (current == voice_state::PAUSED) {
-                // A paused voice is silent already; ramping it down would make it audible for the
-                // length of the fade. It ends where it stands.
+            if (current == voice_state::PAUSED
+              || (current == voice_state::PLAYING && voice.pauseGain.current == 0.0f
+                && (voice.userPaused || mMasterPaused || mGroupPaused[voice.groupIndex]))) {
+                // A group or master pause leaves the slot PLAYING. End a silent voice here, before
+                // a later unpause or group removal in this block can make the stop fade audible.
                 finish_voice(voice, command.voiceIndex, event_kind::STOPPED);
                 return;
             }
@@ -165,15 +161,27 @@ void mixer::apply_command(const voice_command &command) noexcept {
             return;
         case command_kind::PAUSE:
             if (current == voice_state::PLAYING) {
-                set_state(voice, voice_state::PAUSED);
-                emit(event_kind::PAUSED, command.voiceIndex, voice, static_cast<u64>(voice.cursor));
+                voice.userPaused = true;
+                voice.pauseFrames = command.fadeFrames;
+                if (command.fadeFrames == 0) {
+                    // The streamed seek parks the reader at once. Only the mixer knows whether the
+                    // previous samples had already faded, including under group and master pauses.
+                    voice.seekFromFull = voice.pauseGain.current == 1.0f;
+                    voice.pauseGain.set(0.0f, 0);
+                    set_state(voice, voice_state::PAUSED);
+                    emit(event_kind::PAUSED, command.voiceIndex, voice, static_cast<u64>(voice.cursor));
+                }
             }
             return;
         case command_kind::RESUME:
+            voice.userPaused = false;
+            voice.pauseFrames = command.afterSeek && voice.seekFromFull ? 0 : command.fadeFrames;
+            voice.seekFromFull = false;
             if (current == voice_state::PAUSED) {
                 set_state(voice, voice_state::PLAYING);
                 emit(event_kind::RESUMED, command.voiceIndex, voice, static_cast<u64>(voice.cursor));
             }
+            voice.resumesApplied.fetch_add(1, std::memory_order_release);
             return;
         case command_kind::SET_GAIN:
             if (current != voice_state::STOPPING) {
@@ -198,6 +206,10 @@ void mixer::apply_command(const voice_command &command) noexcept {
             voice.loop = command.payload.flag;
             return;
         case command_kind::SEEK:
+            if (voice.userPaused || mMasterPaused || mGroupPaused[voice.groupIndex]) {
+                // Seeking a paused voice must hold the new frame even if its fade was still running.
+                voice.pauseGain.set(0.0f, 0);
+            }
             if (voice.clipFrames > 0) {
                 const u64 frame = std::min(command.payload.frame, voice.clipFrames - 1);
                 voice.cursor = static_cast<f64>(frame);
@@ -210,9 +222,15 @@ void mixer::apply_command(const voice_command &command) noexcept {
             // thread counts every SEEK it sends to this occupant.
             voice.seeksApplied.fetch_add(1, std::memory_order_release);
             return;
-        case command_kind::SET_GROUP:
-            voice.groupIndex = static_cast<u8>(command.groupIndex < MAX_GROUPS ? command.groupIndex : 0);
+        case command_kind::SET_GROUP: {
+            const u8 group = static_cast<u8>(command.groupIndex < MAX_GROUPS ? command.groupIndex : 0);
+            if (voice.groupIndex != group) {
+                voice.groupIndex = group;
+                voice.moveFrames = command.fadeFrames;
+                voice.pauseFrames = command.fadeFrames;
+            }
             return;
+        }
         case command_kind::SET_DOWNMIX:
             voice.downmix = command.payload.flag && voice.channels == 2;
             return;
@@ -250,12 +268,20 @@ void mixer::apply_play(mixer_voice &voice, const voice_command &command) noexcep
     voice.heldLast = false;
     voice.streamFrac = 0.0;
     voice.underrunReported = false;
+    voice.everMixed = false;
+    voice.seekFromFull = false;
     voice.mixedLastBlock = false;
+    voice.userPaused = play.startPaused;
+    voice.pauseGain.set(play.startPaused ? 0.0f : 1.0f, 0);
+    voice.groupGain = {};
+    voice.pauseFrames = 0;
+    voice.moveFrames = 0;
 
     const u64 startFrame = voice.clipFrames > 0 ? std::min(play.startFrame, voice.clipFrames - 1) : 0;
     voice.cursor = static_cast<f64>(startFrame);
     voice.publishedCursor.store(startFrame, std::memory_order_relaxed);
     voice.seeksApplied.store(0, std::memory_order_relaxed);
+    voice.resumesApplied.store(0, std::memory_order_relaxed);
 
     set_state(voice, play.startPaused ? voice_state::PAUSED : voice_state::PLAYING);
     voice.generation.store(command.generation, std::memory_order_release);
@@ -273,7 +299,7 @@ void mixer::apply_play(mixer_voice &voice, const voice_command &command) noexcep
 /// commands of the block, because the voices can be paused, moved or stopped behind the gain change.
 /// </summary>
 void mixer::settle_silent_groups() noexcept {
-    if (std::none_of(mGroupGain.begin(), mGroupGain.end(), [](const group_gain_ramp &group) {
+    if (std::none_of(mGroupGain.begin(), mGroupGain.end(), [](const gain_ramp &group) {
             return group.framesLeft > 0;
         })) {
         return;
@@ -286,7 +312,7 @@ void mixer::settle_silent_groups() noexcept {
         }
     }
     for (u32 index = 0; index < MAX_GROUPS; ++index) {
-        group_gain_ramp &group = mGroupGain[index];
+        gain_ramp &group = mGroupGain[index];
         if (group.framesLeft > 0 && !sounding[index]) {
             group.current = group.target;
             group.framesLeft = 0;
@@ -295,6 +321,13 @@ void mixer::settle_silent_groups() noexcept {
 }
 
 void mixer::render_block(u32 frameCount) noexcept {
+    if (mOutputInterrupted.exchange(false, std::memory_order_relaxed)) {
+        for (mixer_voice &voice : mVoices) {
+            voice.mixedLastBlock = false;
+        }
+    }
+    mGroupPauseFrames.fill(0);
+    mMasterPauseFrames = 0;
     apply_commands();
     settle_silent_groups();   // reads mixedLastBlock of the last block
     std::fill_n(mMixBlock.data(), static_cast<usize>(frameCount) * MIX_CHANNELS, 0.0f);
@@ -302,24 +335,64 @@ void mixer::render_block(u32 frameCount) noexcept {
     u32 active = 0;
     for (u32 index = 0; index < MAX_VOICES; ++index) {
         mixer_voice &voice = mVoices[index];
-        voice.mixedLastBlock = false;
         const voice_state state = state_of(voice);
         if (state != voice_state::PLAYING && state != voice_state::PAUSED && state != voice_state::STOPPING) {
             continue;
         }
-        const bool frozen = mMasterPaused || mGroupPaused[voice.groupIndex];
-        if (state == voice_state::STOPPING && frozen) {
-            // A frozen voice cannot run its fade and is silent already: it ends where it stands, as a
-            // paused voice does on STOP (audio review 8).
-            finish_voice(voice, index, event_kind::STOPPED);
-            continue;
+        // One envelope for the combined pause decision. Reversing direction retraces only the part heard.
+        const bool paused = voice.userPaused || mMasterPaused || mGroupPaused[voice.groupIndex];
+        const f32 target = paused ? 0.0f : 1.0f;
+        gain_ramp &fade = voice.pauseGain;
+        if (!voice.everMixed || (paused && !voice.mixedLastBlock)) {
+            // No previous sample to smooth. After an interruption even an unfinished pause parks now.
+            fade.set(target, 0);
+        } else if (target != fade.target) {
+            const u32 duration = std::max({voice.pauseFrames, mMasterPauseFrames, mGroupPauseFrames[voice.groupIndex]});
+            const f64 distance = std::abs(static_cast<f64>(target - fade.current));
+            const u32 remaining = static_cast<u32>(std::round(distance * static_cast<f64>(duration)));
+            fade.set(target, remaining);
+        }
+        voice.pauseFrames = 0;
+
+        // A move starts at the actual last gain, even when a previous move or a group ramp is unfinished.
+        // A move into a paused group fades the old level to silence before adopting the new group's level.
+        const gain_ramp &group = mGroupGain[voice.groupIndex];
+        const u32 frames = paused ? std::min(frameCount, fade.framesLeft) : frameCount;
+        if (!voice.mixedLastBlock || voice.moveFrames == 0) {
+            voice.groupGain = group;
+            voice.moveFrames = 0;
+        } else if (paused) {
+            voice.groupGain.set(voice.groupGain.current, 0);
+        } else {
+            voice.moveFrames = std::max(voice.moveFrames, group.framesLeft);
+            voice.groupGain.set(group.target, voice.moveFrames);
+            voice.moveFrames -= std::min(frames, voice.moveFrames);
+        }
+
+        if (frames > 0) {
+            // A shorter stop must not read on into the end of the clip after reaching silence.
+            const bool stopping = paused && state == voice_state::STOPPING;
+            const u32 requested = stopping ? std::min(frames, voice.gainRampFrames) : frames;
+            const u32 mixed = render_voice(voice, index, requested);
+            // A pause still reaches silence on time if the ring runs dry. On resume, save the rest
+            // of the fade for the next samples, even across a partial refill.
+            voice.everMixed = voice.everMixed || mixed > 0;
+            fade.advance(paused ? frames : mixed);
+            voice.groupGain.advance(frames);
+        }
+        voice.mixedLastBlock = !paused || fade.framesLeft > 0;
+        if (!voice.mixedLastBlock) {
+            // Only now may a streamed seek reset the ring. A natural end during the fade wins over PAUSED.
+            if (state_of(voice) == voice_state::STOPPING) {
+                finish_voice(voice, index, event_kind::STOPPED);
+                continue;
+            }
+            if (voice.userPaused && state_of(voice) == voice_state::PLAYING) {
+                set_state(voice, voice_state::PAUSED);
+                emit(event_kind::PAUSED, index, voice, static_cast<u64>(voice.cursor));
+            }
         }
         ++active;
-        if (state == voice_state::PAUSED || frozen) {
-            continue;
-        }
-        voice.mixedLastBlock = true;
-        render_voice(voice, index, frameCount);
     }
     mActiveVoices.store(active, std::memory_order_relaxed);
     advance_group_gains(frameCount);
@@ -329,7 +402,7 @@ void mixer::render_block(u32 frameCount) noexcept {
     }
 }
 
-void mixer::render_voice(mixer_voice &voice, u32 index, u32 frameCount) noexcept {
+u32 mixer::render_voice(mixer_voice &voice, u32 index, u32 frameCount) noexcept {
     advance_pan(voice, frameCount);
     voice.underrunReported = false;
 
@@ -341,27 +414,25 @@ void mixer::render_voice(mixer_voice &voice, u32 index, u32 frameCount) noexcept
         constant_power_pan(voice.panCurrent, leftPan, rightPan);
     }
 
-    if (voice.stream != nullptr) {
-        render_stream_voice(voice, index, frameCount, leftPan, rightPan);
-    } else {
-        render_pcm_voice(voice, index, frameCount, leftPan, rightPan);
-    }
+    const u32 mixed = voice.stream != nullptr
+      ? render_stream_voice(voice, index, frameCount, leftPan, rightPan)
+      : render_pcm_voice(voice, index, frameCount, leftPan, rightPan);
 
     if (state_of(voice) == voice_state::STOPPING && voice.gainRampFrames == 0
       && voice.gainCurrent <= STOP_SILENCE_THRESHOLD) {
         finish_voice(voice, index, event_kind::STOPPED);
     }
     voice.publishedCursor.store(static_cast<u64>(voice.cursor), std::memory_order_relaxed);
+    return mixed;
 }
 
-void mixer::render_pcm_voice(mixer_voice &voice, u32 index, u32 frameCount, f32 leftPan, f32 rightPan) noexcept {
+u32 mixer::render_pcm_voice(mixer_voice &voice, u32 index, u32 frameCount, f32 leftPan, f32 rightPan) noexcept {
     if (voice.samples == nullptr || voice.clipFrames == 0) {
         finish_voice(voice, index, event_kind::FINISHED);
-        return;
+        return 0;
     }
 
     const f64 clipFrames = static_cast<f64>(voice.clipFrames);
-    const group_gain_ramp groupGain = mGroupGain[voice.groupIndex];
     const u16 channels = voice.channels;
 
     for (u32 frame = 0; frame < frameCount; ++frame) {
@@ -376,7 +447,7 @@ void mixer::render_pcm_voice(mixer_voice &voice, u32 index, u32 frameCount, f32 
         const f32 *current = voice.samples + position * channels;
         const f32 *following = voice.samples + next * channels;
 
-        const f32 gain = voice.gainCurrent * groupGain.at(frame);
+        const f32 gain = voice.gainCurrent * voice.groupGain.at(frame) * voice.pauseGain.at(frame);
         f32 left = 0.0f;
         f32 right = 0.0f;
         if (channels == 2) {
@@ -403,7 +474,7 @@ void mixer::render_pcm_voice(mixer_voice &voice, u32 index, u32 frameCount, f32 
             if (!voice.loop) {
                 voice.cursor = clipFrames;
                 finish_voice(voice, index, event_kind::FINISHED);
-                return;
+                return frame + 1;
             }
             while (voice.cursor >= clipFrames) {
                 voice.cursor -= clipFrames;
@@ -412,6 +483,7 @@ void mixer::render_pcm_voice(mixer_voice &voice, u32 index, u32 frameCount, f32 
             emit(event_kind::LOOPED, index, voice, static_cast<u64>(voice.cursor));
         }
     }
+    return frameCount;
 }
 
 bool mixer::ensure_stream_frames(mixer_voice &voice) noexcept {
@@ -437,8 +509,7 @@ bool mixer::ensure_stream_frames(mixer_voice &voice) noexcept {
     return false;
 }
 
-void mixer::render_stream_voice(mixer_voice &voice, u32 index, u32 frameCount, f32 leftPan, f32 rightPan) noexcept {
-    const group_gain_ramp groupGain = mGroupGain[voice.groupIndex];
+u32 mixer::render_stream_voice(mixer_voice &voice, u32 index, u32 frameCount, f32 leftPan, f32 rightPan) noexcept {
     const u16 channels = voice.channels;
     const f64 clipFrames = static_cast<f64>(voice.clipFrames);
 
@@ -446,19 +517,19 @@ void mixer::render_stream_voice(mixer_voice &voice, u32 index, u32 frameCount, f
         if (!ensure_stream_frames(voice)) {
             if (voice.stream->end_of_stream() && voice.heldCount == 0) {
                 finish_voice(voice, index, event_kind::FINISHED);
-                return;
+                return frame;
             }
             if (!voice.underrunReported) {
                 voice.underrunReported = true;
                 mUnderruns.fetch_add(1, std::memory_order_relaxed);
                 emit(event_kind::UNDERRUN, index, voice, static_cast<u64>(voice.cursor));
             }
-            return;   // Silence for the rest of the block; the cursor holds.
+            return frame;   // Silence for the rest of the block; the cursor holds.
         }
 
         advance_gain(voice);
         const f32 fraction = static_cast<f32>(voice.streamFrac);
-        const f32 gain = voice.gainCurrent * groupGain.at(frame);
+        const f32 gain = voice.gainCurrent * voice.groupGain.at(frame) * voice.pauseGain.at(frame);
         f32 left = 0.0f;
         f32 right = 0.0f;
         if (channels == 2) {
@@ -489,7 +560,7 @@ void mixer::render_stream_voice(mixer_voice &voice, u32 index, u32 frameCount, f
                 voice.heldCount = 0;
                 voice.heldLast = false;
                 finish_voice(voice, index, event_kind::FINISHED);
-                return;
+                return frame + 1;
             }
             voice.held[0] = voice.held[1];
             voice.heldCount = 1;
@@ -503,6 +574,7 @@ void mixer::render_stream_voice(mixer_voice &voice, u32 index, u32 frameCount, f
             }
         }
     }
+    return frameCount;
 }
 
 void mixer::advance_gain(mixer_voice &voice) noexcept {
@@ -517,13 +589,8 @@ void mixer::advance_gain(mixer_voice &voice) noexcept {
 }
 
 void mixer::advance_group_gains(u32 frameCount) noexcept {
-    for (group_gain_ramp &group : mGroupGain) {
-        if (group.framesLeft == 0) {
-            continue;
-        }
-        const u32 advance = std::min(frameCount, group.framesLeft);
-        group.framesLeft -= advance;
-        group.current = group.framesLeft == 0 ? group.target : group.current + group.step * static_cast<f32>(advance);
+    for (gain_ramp &group : mGroupGain) {
+        group.advance(frameCount);
     }
 }
 

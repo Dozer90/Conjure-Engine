@@ -58,8 +58,8 @@ namespace conjure::audio {
 
     /// <summary>
     /// Main-thread view of a group. 'paused' is the group's own flag (what set_group_paused() last
-    /// stored); 'effectivePaused' says whether its voices are frozen, which is also the case while
-    /// any ancestor is paused.
+    /// stored). 'effectivePaused' includes any ancestor's pause and changes immediately.
+    /// Playing voices fade out before their cursors hold.
     /// </summary>
     struct group_info {
         group_id id = {};

@@ -19,7 +19,7 @@ kind: header
 |---|---|
 | [`group_desc`](mix-groups/group-desc.md) | What <code>create_group()</code> needs. The parent is given by id, or by name through <code>parentName</code> when groups are declared in settings before any id exists (a <code>null</code> <code>parentName</code> means &quot;use parent&quot;). |
 | [`group_id`](mix-groups/group-id.md) | Handle of a mix group: slot index plus the generation issued when the slot was last created. <code>remove_group()</code> retires the id at once and a reused slot gets a new generation, so stale ids are rejected. |
-| [`group_info`](mix-groups/group-info.md) | Main-thread view of a group. <code>paused</code> is the group&#x27;s own flag (what <code>set_group_paused()</code> last stored); <code>effectivePaused</code> says whether its voices are frozen, which is also the case while any ancestor is paused. |
+| [`group_info`](mix-groups/group-info.md) | Main-thread view of a group. <code>paused</code> is the group&#x27;s own flag (what <code>set_group_paused()</code> last stored). <code>effectivePaused</code> includes any ancestor&#x27;s pause and changes immediately. Playing voices fade out before their cursors hold. |
 
 ## Constants
 
