@@ -47,15 +47,36 @@ namespace {
         return error(error_code::INVALID_ARGUMENT, std::format("expected {}, found {}", expected, found));
     }
 
-    error with_path(const std::string &path, const error &failure) {
-        return error(failure.generic_code(), std::format("field '{}': {}", path, failure.message()));
+    // Each recursive call borrows its parent's path and the name in the description or JSON.
+    // Only a diagnostic or an unknown member needs an owning string.
+    struct path_node {
+        const path_node *parent = nullptr;
+        std::string_view name = {};
+        std::optional<usize> index = {};
+    };
+
+    void append_name(std::string &path, std::string_view name) {
+        if (!path.empty()) {
+            path.push_back('.');
+        }
+        path.append(name);
     }
 
-    std::string join_path(const std::string &prefix, std::string_view name) {
-        if (prefix.empty()) {
-            return std::string(name);
+    std::string path_text(const path_node *path) {
+        if (path == nullptr) {
+            return {};
         }
-        return std::format("{}.{}", prefix, name);
+        std::string text = path_text(path->parent);
+        if (path->index.has_value()) {
+            text += std::format("[{}]", *path->index);
+        } else {
+            append_name(text, path->name);
+        }
+        return text;
+    }
+
+    error with_path(const path_node *path, const error &failure) {
+        return error(failure.generic_code(), std::format("field '{}': {}", path_text(path), failure.message()));
     }
 
     /// <summary>
@@ -177,7 +198,7 @@ namespace {
     result<void> read_transform(
       const json::value &in,
       math::transform &inOut,
-      const std::string &path,
+      const path_node *path,
       std::vector<std::string> *unknown
     ) {
         if (!in.is_object()) {
@@ -191,7 +212,8 @@ namespace {
             } else if (member.key == "scale") {
                 CONJURE_TRY_ASSIGN(inOut.scale, member.item.to<math::vec3>());
             } else if (unknown != nullptr) {
-                unknown->push_back(join_path(path, member.key));
+                const path_node memberPath = {path, member.key};
+                unknown->push_back(path_text(&memberPath));
             }
         }
         return result<void>::success();
@@ -367,14 +389,14 @@ namespace {
       const reflect::type_info &type,
       const void *object,
       json::writer &out,
-      const std::string &path
+      const path_node *path
     );
 
     result<void> read_struct(
       const reflect::type_info &type,
       void *object,
       const json::value &in,
-      const std::string &path,
+      const path_node *path,
       std::vector<std::string> *unknown
     );
 
@@ -387,7 +409,7 @@ namespace {
       u32 size,
       const void *data,
       json::writer &out,
-      const std::string &path
+      const path_node *path
     ) {
         switch (kind) {
             case field_kind::BOOL: {
@@ -499,8 +521,8 @@ namespace {
                 const std::byte *elements = static_cast<const std::byte *>(data);
                 out.begin_array();
                 for (u32 index = 0; index < field.arrayCount; ++index) {
-                    const std::string elementPath = std::format("{}[{}]", path, index);
-                    CONJURE_TRY(write_value(field.elementKind, field, elementSize, elements, out, elementPath));
+                    const path_node elementPath = {.parent = path, .index = index};
+                    CONJURE_TRY(write_value(field.elementKind, field, elementSize, elements, out, &elementPath));
                     elements += elementSize;
                 }
                 out.end_array();
@@ -529,7 +551,7 @@ namespace {
       u32 size,
       void *data,
       const json::value &in,
-      const std::string &path,
+      const path_node *path,
       std::vector<std::string> *unknown
     ) {
         result<void> outcome = result<void>::success();
@@ -650,9 +672,9 @@ namespace {
                 std::byte *elements = static_cast<std::byte *>(data);
                 usize index = 0;
                 for (const json::value item : in) {
-                    const std::string elementPath = std::format("{}[{}]", path, index);
+                    const path_node elementPath = {.parent = path, .index = index};
                     CONJURE_TRY(
-                      read_value(field.elementKind, field, elementSize, elements, item, elementPath, unknown)
+                      read_value(field.elementKind, field, elementSize, elements, item, &elementPath, unknown)
                     );
                     elements += elementSize;
                     ++index;
@@ -678,14 +700,14 @@ namespace {
       const reflect::type_info &type,
       const void *object,
       json::writer &out,
-      const std::string &path
+      const path_node *path
     ) {
         const std::byte *base = static_cast<const std::byte *>(object);
         out.begin_object();
         for (const field_info &field : type.fields) {
             out.key(field.name);
-            const std::string fieldPath = join_path(path, field.name);
-            CONJURE_TRY(write_value(field.kind, field, field.size, base + field.offset, out, fieldPath));
+            const path_node fieldPath = {path, field.name};
+            CONJURE_TRY(write_value(field.kind, field, field.size, base + field.offset, out, &fieldPath));
         }
         out.end_object();
         return result<void>::success();
@@ -695,12 +717,12 @@ namespace {
       const reflect::type_info &type,
       void *object,
       const json::value &in,
-      const std::string &path,
+      const path_node *path,
       std::vector<std::string> *unknown
     ) {
         if (!in.is_object()) {
             const error failure = mismatch("object", in);
-            if (path.empty()) {
+            if (path == nullptr) {
                 return error(failure.generic_code(), std::format("type '{}': {}", type.name, failure.message()));
             }
             return with_path(path, failure);
@@ -708,16 +730,16 @@ namespace {
 
         std::byte *base = static_cast<std::byte *>(object);
         for (const json::member member : in.members()) {
+            const path_node fieldPath = {path, member.key};
             const field_info *field = type.find_field(member.key);
             if (field == nullptr) {
                 if (unknown != nullptr) {
-                    unknown->push_back(join_path(path, member.key));
+                    unknown->push_back(path_text(&fieldPath));
                 }
                 continue;
             }
-            const std::string fieldPath = join_path(path, member.key);
             std::byte *data = base + field->offset;
-            CONJURE_TRY(read_value(field->kind, *field, field->size, data, member.item, fieldPath, unknown));
+            CONJURE_TRY(read_value(field->kind, *field, field->size, data, member.item, &fieldPath, unknown));
         }
         return result<void>::success();
     }
@@ -783,7 +805,7 @@ result<math::mat4> json::json_converter<math::mat4>::from_json(const value &sour
 
 result<math::transform> json::json_converter<math::transform>::from_json(const value &source) {
     math::transform value = {};
-    CONJURE_TRY(read_transform(source, value, std::string(), nullptr));
+    CONJURE_TRY(read_transform(source, value, nullptr, nullptr));
     return value;
 }
 
@@ -844,7 +866,7 @@ result<void> conjure::core::reflect::to_json(const reflect::type_info &type, con
     if (object == nullptr) {
         return error(error_code::INVALID_ARGUMENT, "object is null");
     }
-    return write_struct(type, object, out, std::string());
+    return write_struct(type, object, out, nullptr);
 }
 
 result<void> conjure::core::reflect::from_json(
@@ -856,7 +878,7 @@ result<void> conjure::core::reflect::from_json(
     if (object == nullptr) {
         return error(error_code::INVALID_ARGUMENT, "object is null");
     }
-    return read_struct(type, object, in, std::string(), unknownFields);
+    return read_struct(type, object, in, nullptr, unknownFields);
 }
 
 result<json::document> conjure::core::reflect::to_json_document(const reflect::type_info &type, const void *object) {
@@ -903,7 +925,7 @@ result<field_ref> conjure::core::reflect::resolve_path(
             return error(error_code::NOT_FOUND, std::format("type '{}' has no field '{}'", currentType->name, name));
         }
         data += field->offset;
-        resolved = join_path(resolved, name);
+        append_name(resolved, name);
         field_ref ref = {data, field, false, resolved};
         field_kind kind = field->kind;
         position = nameEnd;
@@ -969,16 +991,16 @@ result<void> conjure::core::reflect::write_json(field_ref ref, json::writer &out
     if (!ref.is_valid()) {
         return error(error_code::INVALID_ARGUMENT, "field reference is invalid");
     }
-    const std::string &path = ref.path.empty() ? ref.field->name : ref.path;
-    return write_value(ref.kind(), *ref.field, ref.size(), ref.data, out, path);
+    const path_node path = {.name = ref.path.empty() ? ref.field->name : ref.path};
+    return write_value(ref.kind(), *ref.field, ref.size(), ref.data, out, &path);
 }
 
 result<void> conjure::core::reflect::set_from_json(field_ref ref, const json::value &in) {
     if (!ref.is_valid()) {
         return error(error_code::INVALID_ARGUMENT, "field reference is invalid");
     }
-    const std::string &path = ref.path.empty() ? ref.field->name : ref.path;
-    return read_value(ref.kind(), *ref.field, ref.size(), ref.data, in, path, nullptr);
+    const path_node path = {.name = ref.path.empty() ? ref.field->name : ref.path};
+    return read_value(ref.kind(), *ref.field, ref.size(), ref.data, in, &path, nullptr);
 }
 
 result<json::document> conjure::core::reflect::get_as_json(field_ref ref) {

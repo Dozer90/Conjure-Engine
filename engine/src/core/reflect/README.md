@@ -136,6 +136,10 @@ fields read before the failure keep their new values. `resolve_path("a.b[2].c")`
 `write_json`, whose errors name that path (`field 'counts[1]'`). Indices are plain decimal digits
 (`[+1]` is malformed).
 
+During conversion each field or array element keeps its name or index and a link to the previous
+step on the call stack. Only an error or a requested list of unknown members needs the complete
+path as text. A resolved `field_ref` still owns its normalised path.
+
 ## Testing
 
 `tests/core/reflect/` builds `conjure_core_reflect_tests` (one file per public header plus

@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/allocation_scope.h"
 #include "reflect_test_types.h"
 
 #include "conjure/core/json/document.h"
@@ -10,9 +11,11 @@
 #include "conjure/core/reflect/type_info.h"
 #include "conjure/core/reflect/type_registry.h"
 
+#include <array>
 #include <cmath>
 #include <format>
 #include <limits>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -41,6 +44,51 @@ namespace {
         const result<void> written = to_json(object, out);
         REQUIRE(written.has_value());
         return out.finish();
+    }
+
+    struct conversion_allocations {
+        u64 writes = 0;
+        u64 reads = 0;
+    };
+
+    template <u32 Count>
+    conversion_allocations measure_array_conversion() {
+        // A short name could hide an eagerly built path in std::string's inline storage.
+        std::array<i32, Count> values = {};
+        values.back() = 42;
+        field_info field = {};
+        field.name = "remainingFramesForEachAnimation";
+        field.kind = field_kind::ARRAY;
+        field.type = type_id_of<i32>();
+        field.elementKind = field_kind::I32;
+        field.arrayCount = Count;
+        field.size = sizeof(values);
+        const auto type = build_type_info(
+          "test.animations",
+          sizeof(values),
+          alignof(i32),
+          std::span<const field_info>(&field, 1)
+        );
+        CONJURE_REQUIRE_OK(type);
+
+        // reset keeps the writer's buffers. Parsing and the checks stay outside both measurements.
+        json::writer out = {};
+        CONJURE_REQUIRE_OK(to_json(*type, values.data(), out));
+        out.reset();
+        testing::allocation_scope scope = {};
+        const auto written = to_json(*type, values.data(), out);
+        const u64 writes = scope.allocation_count();
+        CONJURE_REQUIRE_OK(written);
+        const json::document input = parse(out.finish());
+        CHECK(input.root()[field.name].size() == Count);
+
+        values.back() = 0;
+        scope.reset();
+        const auto read = from_json(*type, values.data(), input.root());
+        const u64 reads = scope.allocation_count();
+        CONJURE_REQUIRE_OK(read);
+        CHECK(values.back() == 42);
+        return {writes, reads};
     }
 
     reflect_test::everything make_populated() {
@@ -646,6 +694,13 @@ TEST_SUITE("core/json_conversion") {
         CHECK(refused.get_error().generic_code() == error_code::INVALID_ARGUMENT);
         CHECK(refused.get_error().message().find("field 'parts[1].weight'") != std::string::npos);
         CHECK(object.parts[1].weight == -std::numeric_limits<f32>::infinity());
+    }
+
+    TEST_CASE("regression - code sweep F249 successful JSON conversion allocates no path per array element") {
+        const auto small = measure_array_conversion<4>();
+        const auto large = measure_array_conversion<128>();
+        CHECK(large.writes == small.writes);
+        CHECK(large.reads == small.reads);
     }
 
     TEST_CASE("json_conversion - fixed arrays accept shorter input and reject longer input") {
