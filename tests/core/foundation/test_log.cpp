@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <memory>
 #include <optional>
@@ -538,10 +539,12 @@ TEST_SUITE("core/log") {
                 }
             });
         }
-        // Meanwhile the file is given back and held again, as the editor's engines do across restarts.
+        // Meanwhile the file is given back and held again, as the editor's engines do across restarts. This thread
+        // logs after every hold: all worker lines can pass while nobody holds the file, but these cannot.
         for (int round = 0; round < HOLD_ROUNDS; ++round) {
             log::release_log_file(held);
             held = log::hold_log_file(path);
+            CONJURE_LOG_WARN(LOG_TEST, "holder line {}", round);
         }
         for (std::thread &thread : threads) {
             thread.join();
@@ -549,17 +552,24 @@ TEST_SUITE("core/log") {
         log::release_log_file(held);
         held.reset();
 
-        // Lines logged while nobody held the file are not in it; every line that is must be whole.
+        // Lines a worker logged while nobody held the file are not in it; every line that is must be whole, and
+        // the holder's lines must all be there, in order.
         const std::string contents = read_file(path);
         REQUIRE_FALSE(contents.empty());
         CHECK(contents.back() == '\n');
-        const std::regex wholeLine(R"(\d{2}:\d{2}:\d{2}\.\d{3} \[WARN \] \[test\] worker \d+ line \d+)");
+        const std::regex wholeLine(R"(\d{2}:\d{2}:\d{2}\.\d{3} \[WARN \] \[test\] (?:worker \d+|holder) line \d+)");
         std::istringstream lines(contents);
         std::string line = {};
+        int holderLines = 0;
         while (std::getline(lines, line)) {
             CAPTURE(line);
             CHECK(std::regex_match(line, wholeLine));
+            if (line.find("] holder line ") != std::string::npos) {
+                CHECK(line.ends_with(std::format("] holder line {}", holderLines)));
+                ++holderLines;
+            }
         }
+        CHECK(holderLines == HOLD_ROUNDS);
     }
 
     TEST_CASE("log - callback sink receives messages and sinks can be removed") {
