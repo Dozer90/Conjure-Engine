@@ -437,7 +437,7 @@ TEST_SUITE("editor/ui/panels/console_panel") {
         CHECK(panel.lines_listed() == 2);
     }
 
-    TEST_CASE("console_panel - the category filter lists one category's lines, applied as it is typed") {
+    TEST_CASE("console_panel - the category filter lists the matching categories' lines, applied as it is typed") {
         editor_test::headless_editor editor = {};
         console_buffer &console = editor.context().console();
         console.clear();
@@ -464,8 +464,14 @@ TEST_SUITE("editor/ui/panels/console_panel") {
         console.push(core::log_level::INFO, "editor", "not listed");
         draw(editor, panel, scope);
         CHECK(panel.lines_listed() == 3);
-        // A category is matched exactly, as console.read matches it.
+        // A part of a category's name finds it, whatever its letter case (code sweep F531).
         panel.set_category_filter("scen");
+        draw(editor, panel, scope);
+        CHECK(panel.lines_listed() == 3);
+        panel.set_category_filter("EDIT");
+        draw(editor, panel, scope);
+        CHECK(panel.lines_listed() == 2);
+        panel.set_category_filter("scener");
         draw(editor, panel, scope);
         CHECK(panel.lines_listed() == 0);
         panel.set_category_filter("");

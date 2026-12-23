@@ -99,15 +99,15 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
-            /// The category the lines are filtered by ("" for every category): a line is listed when its category is
-            /// exactly this.
+            /// The text the lines are filtered by ("" for every category): a line is listed when its category contains
+            /// it, in any letter case (console_query::categoryPart).
             /// </summary>
             [[nodiscard]] const std::string &category_filter() const noexcept {
                 return mCategoryFilter;
             }
 
             /// <summary>
-            /// Sets the exact category the lines are filtered by; "" lists every category.
+            /// Sets the part of a category's name the lines are filtered by; "" lists every category.
             /// </summary>
             void set_category_filter(std::string_view category) {
                 mCategoryFilter.assign(category);

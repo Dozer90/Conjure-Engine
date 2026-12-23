@@ -84,7 +84,7 @@ class CONJURE_API console_panel final : public editor_panel
 
 <div class="function-declaration" id="function-category-filter-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;category_filter() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The category the lines are filtered by (&quot;&quot; for every category): a line is listed when its category is exactly this.</p>
+<p>The text the lines are filtered by (&quot;&quot; for every category): a line is listed when its category contains it, in any letter case (<code>console_query::categoryPart</code>).</p>
 
 #### `decorate` {#function-decorate}
 
@@ -127,7 +127,7 @@ class CONJURE_API console_panel final : public editor_panel
 <div class="function-declaration" id="function-set-category-filter-1"><pre><code><span class="k">void</span> set_category_filter(
     std::string_view category);</code></pre></div>
 
-<p>Sets the exact category the lines are filtered by; &quot;&quot; lists every category.</p>
+<p>Sets the part of a category&#x27;s name the lines are filtered by; &quot;&quot; lists every category.</p>
 
 #### `set_min_level` {#function-set-min-level}
 

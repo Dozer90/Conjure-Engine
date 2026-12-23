@@ -1,11 +1,27 @@
 #include "conjure/editor/console_buffer.h"
 
+#include "conjure/core/string_utils.h"
+
 #include <algorithm>
 #include <cstring>
 #include <mutex>
 #include <utility>
 
 namespace conjure::editor {
+
+    namespace {
+        /// <summary>
+        /// True when an entry of 'category' passes the query's category filter: none, the whole name, or a part of it
+        /// in any letter case (console_query::categoryPart). Allocates nothing: it runs under the ring's lock.
+        /// </summary>
+        [[nodiscard]] bool category_passes(const console_query &query, std::string_view category) noexcept {
+            if (query.category.empty()) {
+                return true;
+            }
+            return query.categoryPart ? core::str::icontains_unicode(category, query.category) :
+              category == query.category;
+        }
+    }
 
     /// <summary>
     /// The log sink that feeds the ring. Holds the buffer by raw pointer under its own mutex: the logger calls
@@ -100,7 +116,7 @@ namespace conjure::editor {
                 return;
             }
             const std::string_view category = text_at(item.textOffset, item.categoryLength);
-            if (!query.category.empty() && category != query.category) {
+            if (!category_passes(query, category)) {
                 return;
             }
             console_record record = {};
@@ -141,7 +157,7 @@ namespace conjure::editor {
             if (item.level < query.minLevel) {
                 continue;
             }
-            if (!query.category.empty() && text_at(item.textOffset, item.categoryLength) != query.category) {
+            if (!category_passes(query, text_at(item.textOffset, item.categoryLength))) {
                 continue;
             }
             out.push_back(item.seq);

@@ -47,6 +47,7 @@ namespace conjure::editor {
         u64 sinceSeq = 0;                                   // entries with seq > sinceSeq
         core::log_level minLevel = core::log_level::TRACE;
         std::string category = "";                          // "" = every category
+        bool categoryPart = false;                          // category is a part of the entry's, in any letter case
         usize limit = 1000;
         bool newest = false;                                // more than limit match: keep the newest, not the oldest
     };
@@ -137,12 +138,12 @@ namespace conjure::editor {
             [[nodiscard]] std::vector<console_record> read(const console_query &query) const;
 
             /// <summary>
-            /// Appends to 'out' the sequence numbers of the entries matching 'query' (its sinceSeq, minLevel and
-            /// category; limit and newest are not read), oldest first, walking only the entries after sinceSeq, and
-            /// returns the newest sequence number it looked at (sinceSeq when the ring holds nothing newer). A view
-            /// that keeps the matches of its filter adds those of the entries pushed since it last looked, then reads
-            /// the lines it shows by number (read_one), so a frame's work follows the new entries and the visible
-            /// lines, never the ring. Copies no text; allocates only as 'out' grows.
+            /// Appends to 'out' the sequence numbers of the entries matching 'query' (its sinceSeq, minLevel, category
+            /// and categoryPart; limit and newest are not read), oldest first, walking only the entries after
+            /// sinceSeq, and returns the newest sequence number it looked at (sinceSeq when the ring holds nothing
+            /// newer). A view that keeps the matches of its filter adds those of the entries pushed since it last
+            /// looked, then reads the lines it shows by number (read_one), so a frame's work follows the new entries
+            /// and the visible lines, never the ring. Copies no text; allocates only as 'out' grows.
             /// </summary>
             u64 match(const console_query &query, std::vector<u64> &out) const;
 

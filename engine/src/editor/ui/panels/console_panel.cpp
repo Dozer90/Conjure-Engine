@@ -143,8 +143,8 @@ namespace conjure::editor::ui {
             mMinLevel = LEVELS[*chosen];
         }
 
-        // The category filter takes the room the other items leave; a line is listed when its category is exactly
-        // the text (as console.read's), applied as it is typed (a live field).
+        // The category filter takes the room the other items leave; a line is listed when its category contains the
+        // text, whatever its letter case, as in the search boxes. Applied as it is typed (a live field).
         const kit::rect room = strip.spacer();
         const kit::text_field_props field = {
           .placeholder = "Filter by category",
@@ -183,6 +183,7 @@ namespace conjure::editor::ui {
         if (!sameFilter) {
             mMatched.minLevel = mMinLevel;
             mMatched.category.assign(mCategoryFilter);
+            mMatched.categoryPart = true;
             mMatches.clear();
             mMatchStart = 0;
             mMatchedThrough = 0;

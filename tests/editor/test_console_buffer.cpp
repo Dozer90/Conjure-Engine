@@ -163,6 +163,37 @@ TEST_SUITE("editor/console_buffer") {
         CHECK(buffer.read(limit)[0].text == "debug a");
     }
 
+    TEST_CASE("regression - code sweep F531 console_buffer finds a part of a category only when the query asks") {
+        console_buffer buffer(16, 1024);
+        buffer.push(core::log_level::INFO, "Scripting", "one");
+        buffer.push(core::log_level::INFO, "scene", "two");
+        buffer.push(core::log_level::INFO, "", "three");
+        const auto found = [&buffer](std::string_view category, bool part) {
+            console_query query = {};
+            query.category = std::string(category);
+            query.categoryPart = part;
+            std::vector<u64> matched = {};
+            CHECK(buffer.match(query, matched) == 3);
+            std::vector<u64> readSeqs = {};
+            for (const console_record &record : buffer.read(query)) {
+                readSeqs.push_back(record.seq);
+            }
+            // The two ways to ask agree.
+            CHECK(readSeqs == matched);
+            return matched;
+        };
+        // The whole name, exactly: what console.read asks for.
+        CHECK(found("Scripting", false) == std::vector<u64>{1});
+        CHECK(found("scripting", false).empty());
+        CHECK(found("Script", false).empty());
+        // A part, in any letter case; "" is every category, the nameless one too.
+        CHECK(found("scripting", true) == std::vector<u64>{1});
+        CHECK(found("SCR", true) == std::vector<u64>{1});
+        CHECK(found("s", true) == std::vector<u64>{1, 2});
+        CHECK(found("scenes", true).empty());
+        CHECK(found("", true) == std::vector<u64>{1, 2, 3});
+    }
+
     TEST_CASE("regression - F110 console_buffer a newest read keeps the latest matching entries oldest first") {
         console_buffer buffer{};
         for (int index = 1; index <= 10; ++index) {
