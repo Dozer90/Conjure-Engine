@@ -8,6 +8,7 @@
 
 #include "conjure/core/error.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "core/vfs/native_platform.h"
@@ -180,7 +181,7 @@ TEST_SUITE("core/native_file_system") {
         CHECK(fileSystem.to_native("a/..b/c").value() == root / "a" / "..b" / "c");
         // A name made of dots is no escape either. It is not a portable name, so on Windows it maps in the
         // extended-length form, the only one that addresses such an entry; elsewhere that form is the path itself.
-        CHECK(fileSystem.to_native("...").value() == internal::always_extended_native_path(root) / "...");
+        CHECK(fileSystem.to_native("...").value() == native_walk_root(root) / "...");
     }
 
     TEST_CASE("native_file_system - to_native is lexical: a missing path and a read-only instance map too") {
@@ -395,7 +396,7 @@ TEST_SUITE("core/native_file_system") {
     }
 
     TEST_CASE("regression - review4: a root already in extended-length form serves nested paths") {
-        // On Windows extend_native_path returned a path carrying the \\?\ prefix unchanged, so the forward
+        // On Windows the file system used a path carrying the \\?\ prefix as it was, so the forward
         // slashes of the VFS-relative part reached Win32, which takes the extended form literally: every stat,
         // read and write under such a root failed with not-found, however short the path. Elsewhere the prefix
         // does not exist and the case is a plain nested round trip.
@@ -665,7 +666,7 @@ TEST_SUITE("core/native_file_system") {
         // under the ordinary root and once under the extended one. Every odd entry is gone again before the
         // fixture cleans up, which it could not do itself.
         testing::temp_directory directory("core_vfs_native");
-        const std::filesystem::path literalRoot = internal::always_extended_native_path(directory.path());
+        const std::filesystem::path literalRoot = native_walk_root(directory.path());
         std::filesystem::path root = directory.path();
         SUBCASE("under an ordinary root") {}
         SUBCASE("under a root in the extended-length form") {
@@ -740,7 +741,7 @@ TEST_SUITE("core/native_file_system") {
         // separate entries and the case is a plain round trip.
         constexpr std::string_view DOTTED = "dotted report";
         testing::temp_directory directory("core_vfs_native");
-        const std::filesystem::path literalRoot = internal::always_extended_native_path(directory.path());
+        const std::filesystem::path literalRoot = native_walk_root(directory.path());
         native_file_system fileSystem(directory.path());
         const auto writeLiteral = [&literalRoot](std::string_view relative, std::string_view text) {
             std::filesystem::path target = literalRoot / internal::path_from_utf8(relative);

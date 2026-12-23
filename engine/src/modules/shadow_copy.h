@@ -28,8 +28,8 @@
 // library).
 //
 // The code is std::filesystem throughout; on Windows each path it hands to a file call takes the extended-length
-// form from 248 characters on (long_path.h), so a root or binary past MAX_PATH works, and elsewhere paths are used
-// as given.
+// form from 248 characters on (conjure/core/native_path.h), so a root or binary past MAX_PATH works, and elsewhere
+// paths are used as given.
 
 namespace conjure::modules::detail {
 

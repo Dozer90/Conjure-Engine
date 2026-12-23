@@ -92,7 +92,7 @@ namespace conjure::core::vfs::internal {
     /// moves it over the target, so after a failure, a crash or a power cut the path holds the old contents or
     /// the new ones (code sweep F243, decision C11). One device flush per call. Missing parent directories are
     /// created. 'nativePath' is used as given (no VFS rule applies); the caller has already put it in the form
-    /// the operating system needs (extend_native_path). INVALID_ARGUMENT when a directory (or a symbolic link to
+    /// the operating system needs (core::native_path). INVALID_ARGUMENT when a directory (or a symbolic link to
     /// one) is at the path, IO_FAILURE for everything else (a parent that is a file, a refused open, write, flush
     /// or rename); the temporary is removed on every failure, with a WARN when it cannot be removed after a
     /// refused rename. Shared by native_file_system::write_file_atomic and write_native_file_atomic; 'displayPath'

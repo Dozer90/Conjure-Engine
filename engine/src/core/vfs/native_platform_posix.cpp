@@ -331,15 +331,6 @@ result<void> internal::move_entry(
 /*===========================================================================*/
 // Replacing
 
-std::filesystem::path internal::extend_native_path(const std::filesystem::path &path) {
-    // No classic path limit here: PATH_MAX applies to single calls and is far above what the engine builds.
-    return path;
-}
-
-std::filesystem::path internal::always_extended_native_path(const std::filesystem::path &path) {
-    return path;
-}
-
 result<void> internal::replace_file(const std::filesystem::path &source, const std::filesystem::path &target) {
     // rename(2) asks only for a writable folder, so a read-only file would be replaced silently; it is refused
     // here as Windows refuses it (#214). The mode bits decide, not access(2): root passes every access check.

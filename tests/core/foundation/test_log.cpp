@@ -347,6 +347,21 @@ TEST_SUITE("core/log") {
         CHECK(contents.find("not held") == std::string::npos);
     }
 
+    TEST_CASE("regression - code sweep F190 a log file in a folder past MAX_PATH is written") {
+        testing::log_capture quiet = {};
+        const testing::temp_directory directory("core_log_long");
+        const std::filesystem::path folder = testing::long_directory(directory, testing::PAST_MAX_PATH);
+        // The sink makes the last folder itself.
+        const std::filesystem::path path = folder / "logs" / "run.log";
+        std::shared_ptr<file_log_sink> sink = log::hold_log_file(path);
+        REQUIRE(sink != nullptr);
+        CONJURE_LOG_WARN(LOG_TEST, "from a deep folder");
+        log::release_log_file(sink);
+        sink.reset();
+
+        CHECK(read_file(testing::extended_length_path(path)).find("from a deep folder") != std::string::npos);
+    }
+
     TEST_CASE("log - hold_log_file empties a file only the first time the process opens it") {
         testing::log_capture quiet = {};
         testing::temp_directory directory("core_log_hold_append");

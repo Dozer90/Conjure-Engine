@@ -8,6 +8,7 @@
 #include "conjure/core/error.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/vfs/native_file_system.h"
 
@@ -71,7 +72,7 @@ namespace {
     /// </summary>
     [[nodiscard]] bool same_file(const std::filesystem::path &file, const std::filesystem::path &listed) {
         std::error_code failure = {};
-        if (std::filesystem::equivalent(file, listed, failure) && !failure) {
+        if (std::filesystem::equivalent(native_path(file), native_path(listed), failure) && !failure) {
             return true;
         }
         const std::filesystem::path absoluteFile = std::filesystem::absolute(file, failure).lexically_normal();
@@ -85,7 +86,7 @@ namespace {
     /// </summary>
     [[nodiscard]] std::filesystem::path comparable(const std::filesystem::path &path) {
         std::error_code failure = {};
-        std::filesystem::path resolved = std::filesystem::weakly_canonical(path, failure);
+        std::filesystem::path resolved = display_path(std::filesystem::weakly_canonical(native_path(path), failure));
         if (failure) {
             failure.clear();
             resolved = std::filesystem::absolute(path, failure);
@@ -243,7 +244,7 @@ result<void> conjure::core::runtime_loading::admit(runtime_component component, 
 
 result<std::string> conjure::core::runtime_loading::file_identity(const std::filesystem::path &file) {
     std::error_code failure = {};
-    if (!std::filesystem::is_regular_file(file, failure)) {
+    if (!std::filesystem::is_regular_file(native_path(file), failure)) {
         return make_error(error_code::NOT_FOUND, "'{}' is not a file", detail::path_to_utf8(file));
     }
     const std::filesystem::path absolute = std::filesystem::absolute(file, failure);

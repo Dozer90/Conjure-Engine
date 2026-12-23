@@ -372,6 +372,18 @@ TEST_SUITE("core/image") {
         CHECK(*reloaded == replacement);
     }
 
+    TEST_CASE("regression - code sweep F190 image - a picture past MAX_PATH is saved and loaded") {
+        const testing::temp_directory directory("core_image_long");
+        const std::filesystem::path path =
+          testing::long_directory(directory, testing::PAST_MAX_PATH) / "picture.png";
+        const image original = random_image(4, 3, 0xC0FFEE);
+
+        CONJURE_REQUIRE_OK(original.save_png(path));
+        const result<image> loaded = image::load_file(path);
+        CONJURE_REQUIRE_OK(loaded);
+        CHECK(*loaded == original);
+    }
+
     TEST_CASE("image - load_file reports NOT_FOUND for a missing file and PARSE_FAILURE for a non-PNG file") {
         const testing::temp_directory directory("core_image_bad");
 

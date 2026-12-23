@@ -90,7 +90,7 @@ Windows: a file another program holds open without sharing deletion is not repla
   before the first dot, trailing spaces dropped, case ignored.
 - Both atomic writes share one body, `internal::replace_native_file_durably` (`vfs_internal.h`):
   `write_file_atomic` calls it with the resolved path and `write_native_file_atomic` with the caller's
-  path (a bare file name placed in the working directory); both pass through `extend_native_path`, so
+  path (a bare file name placed in the working directory); both pass through `core::native_path`, so
   Windows gets the extended-length form where the path needs it. Its messages name the path as the
   caller wrote it, except a refused rename's, which names the target and the temporary in the form
   handed to the system. Every failure removes the temporary, with a WARN when that removal fails too.
@@ -122,7 +122,7 @@ Windows: a file another program holds open without sharing deletion is not repla
   `open(O_RDONLY | O_CLOEXEC)` on POSIX) and positional `read_at` (`ReadFile` with an `OVERLAPPED`
   offset, `pread`). The delete sharing is the point: a `std::ifstream` reader would make every
   rename over or removal of the file fail on Windows for as long as it is open. `write_file_atomic`
-  writes `<path>.tmp-<uuid>` next to the target (the temporary goes through `extend_native_path` on
+  writes `<path>.tmp-<uuid>` next to the target (the temporary goes through `core::native_path` on
   its own: it is 41 characters longer than the target, so a target just under the classic Windows
   limit has a temporary beyond it) and swaps it in with `internal::replace_file`:
   `SetFileInformationByHandle(FileRenameInfoEx)` with `FILE_RENAME_FLAG_POSIX_SEMANTICS` (falling
@@ -141,7 +141,7 @@ Windows: a file another program holds open without sharing deletion is not repla
   When the query answers, another file may already have taken the name, so the lookup is tried
   again a few times before it is reported as refused. UTF-8 paths are converted with
   `std::u8string` so Windows receives wide paths.
-- Paths beyond the classic Windows limit: single-entry calls go through `extend_native_path`, which
+- Paths beyond the classic Windows limit: single-entry calls go through `core::native_path`, which
   switches to the extended-length form (`\\?\`) from 248 characters on. A path with a segment that
   is not a portable name takes that form whatever its length (`native_path_of` asks
   `internal::validate_new_path`), because Win32 takes only that form literally: in the classic one
@@ -153,7 +153,7 @@ Windows: a file another program holds open without sharing deletion is not repla
   and the relative part appended afterwards: `std::filesystem::absolute` on the whole path would do
   the same rewriting. `to_native` returns that form for such a path too. Directory walks
   (`enumerate`, `remove_all`) append components below their root as they descend, so they start
-  from `always_extended_native_path` instead, whatever the root's length: one asset nested deeper
+  from `core::native_walk_root` instead, whatever the root's length: one asset nested deeper
   than the limit below a short project root cannot abort the whole scan. POSIX returns both paths
   unchanged.
 - `file_time_to_nanoseconds` converts with `clock_cast` (MSVC, libstdc++) or, on libc++ whose

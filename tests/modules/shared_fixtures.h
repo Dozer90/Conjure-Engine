@@ -43,7 +43,7 @@ namespace conjure::modules::testing {
 
     /// <summary>
     /// The length from which the module system opens a path in Windows' extended-length form and a failed
-    /// load names the length (engine/src/modules/long_path.h, EXTENDED_PATH_THRESHOLD).
+    /// load names the length (conjure/core/native_path.h, EXTENDED_PATH_THRESHOLD).
     /// </summary>
     inline constexpr usize WINDOWS_EXTENDED_PATH_THRESHOLD = 248;
 

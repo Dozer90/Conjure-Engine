@@ -4,7 +4,6 @@
 #include "conjure/modules/module_events.h"
 #include "conjure/modules/module_resolver.h"
 #include "modules/log_category.h"
-#include "modules/long_path.h"
 #include "modules/module_loader.h"
 #include "modules/module_record.h"
 #include "modules/shadow_copy.h"
@@ -13,6 +12,7 @@
 #include "conjure/core/error.h"
 #include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/string_utils.h"
 
@@ -62,8 +62,8 @@ namespace {
         std::error_code missing = {};
         return left.lexically_normal() == right.lexically_normal()
           || std::filesystem::equivalent(
-            modules::detail::extend_path(left),
-            modules::detail::extend_path(right),
+            core::native_path(left),
+            core::native_path(right),
             missing
           );
     }
@@ -120,7 +120,7 @@ namespace {
     // Links are followed: a linked file ships as a file, a linked folder as a folder, since the shipped
     // game cannot rely on a link target outside its own tree. Existing files in 'target' are
     // overwritten; files of an earlier export that are not in 'source' stay. The folder is listed in
-    // the long form (long_path.h); each entry is named and passed on below 'source' as it was given.
+    // the long form (native_path.h); each entry is named and passed on below 'source' as it was given.
     result<void> copy_binary_entries(
       std::string_view moduleName,
       const std::filesystem::path &source,
@@ -128,7 +128,7 @@ namespace {
       std::vector<std::filesystem::path> &openFolders
     ) {
         std::error_code failure = {};
-        std::filesystem::directory_iterator iterator(modules::detail::always_extended_path(source), failure);
+        std::filesystem::directory_iterator iterator(core::native_walk_root(source), failure);
         const std::filesystem::directory_iterator end = {};
         for (; !failure && iterator != end; iterator.increment(failure)) {
             const std::filesystem::directory_entry &entry = *iterator;
@@ -161,7 +161,7 @@ namespace {
             std::error_code copyFailure = {};
             std::filesystem::copy_file(
               entry.path(),
-              modules::detail::extend_path(destination),
+              core::native_path(destination),
               std::filesystem::copy_options::overwrite_existing,
               copyFailure
             );
@@ -201,7 +201,7 @@ namespace {
         // extended-length prefix on Windows), so every entry of 'openFolders' compares in the same form.
         std::error_code failure = {};
         const std::filesystem::path canonicalSource =
-          std::filesystem::canonical(modules::detail::extend_path(source), failure);
+          std::filesystem::canonical(core::native_path(source), failure);
         if (failure) {
             return core::make_error(
               module_error::EXPORT_FAILED,
@@ -220,7 +220,7 @@ namespace {
               canonicalSource.generic_string()
             );
         }
-        std::filesystem::create_directories(modules::detail::extend_path(target), failure);
+        std::filesystem::create_directories(core::native_path(target), failure);
         if (failure) {
             return core::make_error(
               module_error::EXPORT_FAILED,
@@ -241,11 +241,11 @@ namespace {
     // removed as a link and a linked folder is not entered.
     result<void> remove_by_products(std::string_view moduleName, const std::filesystem::path &folder) {
         // Collected first and removed after the listing, so no entry disappears under the iterator. The
-        // folder is listed in the long form (long_path.h); the entries are kept below 'folder' as given.
+        // folder is listed in the long form (native_path.h); the entries are kept below 'folder' as given.
         std::vector<std::filesystem::path> byProducts = {};
         std::vector<std::filesystem::path> subfolders = {};
         std::error_code failure = {};
-        std::filesystem::directory_iterator iterator(modules::detail::always_extended_path(folder), failure);
+        std::filesystem::directory_iterator iterator(core::native_walk_root(folder), failure);
         const std::filesystem::directory_iterator end = {};
         for (; !failure && iterator != end; iterator.increment(failure)) {
             const std::filesystem::directory_entry &entry = *iterator;
@@ -270,7 +270,7 @@ namespace {
         }
 
         for (const std::filesystem::path &byProduct : byProducts) {
-            std::filesystem::remove_all(modules::detail::always_extended_path(byProduct), failure);
+            std::filesystem::remove_all(core::native_walk_root(byProduct), failure);
             if (failure) {
                 return core::make_error(
                   module_error::EXPORT_FAILED,
@@ -296,12 +296,12 @@ namespace {
       const std::filesystem::path &target
     ) {
         std::error_code failure = {};
-        if (!std::filesystem::is_directory(modules::detail::extend_path(target), failure)) {
+        if (!std::filesystem::is_directory(core::native_path(target), failure)) {
             return {};      // a first export; a file in the way is reported when the folder is created
         }
         // Both canonical paths come back in the classic form (see copy_binary_folder), so they compare.
         const std::filesystem::path canonicalSource =
-          std::filesystem::canonical(modules::detail::extend_path(source), failure);
+          std::filesystem::canonical(core::native_path(source), failure);
         if (failure) {
             return core::make_error(
               module_error::EXPORT_FAILED,
@@ -312,7 +312,7 @@ namespace {
             );
         }
         const std::filesystem::path canonicalTarget =
-          std::filesystem::canonical(modules::detail::extend_path(target), failure);
+          std::filesystem::canonical(core::native_path(target), failure);
         if (failure) {
             return core::make_error(
               module_error::EXPORT_FAILED,
@@ -529,7 +529,7 @@ result<module_id> module_manager::add_manifest(const std::filesystem::path &mani
 
 result<discover_report> module_manager::discover(const std::filesystem::path &searchDirectory) {
     std::error_code failure = {};
-    if (!std::filesystem::is_directory(modules::detail::extend_path(searchDirectory), failure)) {
+    if (!std::filesystem::is_directory(core::native_path(searchDirectory), failure)) {
         return core::make_error(
           module_error::MANIFEST_NOT_FOUND,
           "module search directory '{}' does not exist",
@@ -539,10 +539,10 @@ result<discover_report> module_manager::discover(const std::filesystem::path &se
 
     // The non-throwing increment: engine code never throws, and a listing that fails halfway
     // reports the same error as one that cannot start. The directory is listed in the long form
-    // (long_path.h); the manifests are registered below 'searchDirectory' as it was given, so the
+    // (native_path.h); the manifests are registered below 'searchDirectory' as it was given, so the
     // module roots and binary paths the registry reports keep that form.
     std::vector<std::filesystem::path> manifests = {};
-    std::filesystem::directory_iterator iterator(modules::detail::always_extended_path(searchDirectory), failure);
+    std::filesystem::directory_iterator iterator(core::native_walk_root(searchDirectory), failure);
     for (const std::filesystem::directory_iterator end = {}; !failure && iterator != end; iterator.increment(failure)) {
         const std::filesystem::directory_entry &entry = *iterator;
         std::error_code ignored = {};
@@ -550,7 +550,7 @@ result<discover_report> module_manager::discover(const std::filesystem::path &se
             continue;
         }
         const std::filesystem::path manifest = searchDirectory / entry.path().filename() / MODULE_MANIFEST_FILE_NAME;
-        if (std::filesystem::is_regular_file(modules::detail::extend_path(manifest), ignored)) {
+        if (std::filesystem::is_regular_file(core::native_path(manifest), ignored)) {
             manifests.push_back(manifest);
         }
     }
@@ -907,8 +907,8 @@ result<void> module_manager::export_layout(
         std::error_code failure = {};
         // The manifest written below lists less than the module's own, which it would replace.
         const bool isOwnFolder = std::filesystem::equivalent(
-          modules::detail::extend_path(targetRoot),
-          modules::detail::extend_path(record.rootDirectory),
+          core::native_path(targetRoot),
+          core::native_path(record.rootDirectory),
           failure
         );
         if (isOwnFolder) {
@@ -919,7 +919,7 @@ result<void> module_manager::export_layout(
               targetRoot.generic_string()
             );
         }
-        std::filesystem::create_directories(modules::detail::extend_path(targetRoot), failure);
+        std::filesystem::create_directories(core::native_path(targetRoot), failure);
         if (failure) {
             return core::make_error(
               module_error::EXPORT_FAILED,
@@ -937,8 +937,7 @@ result<void> module_manager::export_layout(
         // The content folder does not ship: the export cooks its files into the pack (docs/design/07_modules.md 3.7).
         exportedManifest.contentDirectories.clear();
         const json::document exported = write_module_manifest(exportedManifest, false);
-        const result<void> written =
-          exported.write_file(modules::detail::extend_path(targetRoot / MODULE_MANIFEST_FILE_NAME), true);
+        const result<void> written = exported.write_file(targetRoot / MODULE_MANIFEST_FILE_NAME, true);
         if (!written.has_value()) {
             return core::make_error(
               module_error::EXPORT_FAILED,
@@ -950,7 +949,7 @@ result<void> module_manager::export_layout(
 
         if (!manifest.binary.empty()) {
             const std::filesystem::path sourceBin = module_binary_directory(record.rootDirectory, triplet);
-            if (!std::filesystem::is_directory(modules::detail::extend_path(sourceBin), failure)) {
+            if (!std::filesystem::is_directory(core::native_path(sourceBin), failure)) {
                 return core::make_error(
                   module_error::BINARY_NOT_FOUND,
                   "module '{}': no {} binaries at '{}'; build the project in {} first",
@@ -973,7 +972,7 @@ result<void> module_manager::export_layout(
         for (const std::string &assembly : record.registrations.managedAssemblies) {
             const std::filesystem::path source = record.rootDirectory / assembly;
             const std::filesystem::path target = targetRoot / assembly;
-            if (!std::filesystem::is_regular_file(modules::detail::extend_path(source), failure)) {
+            if (!std::filesystem::is_regular_file(core::native_path(source), failure)) {
                 return core::make_error(
                   module_error::EXPORT_FAILED,
                   "module '{}': managed assembly '{}' does not exist",
@@ -981,7 +980,7 @@ result<void> module_manager::export_layout(
                   source.generic_string()
                 );
             }
-            std::filesystem::create_directories(modules::detail::extend_path(target.parent_path()), failure);
+            std::filesystem::create_directories(core::native_path(target.parent_path()), failure);
             if (failure) {
                 return core::make_error(
                   module_error::EXPORT_FAILED,
@@ -992,8 +991,8 @@ result<void> module_manager::export_layout(
                 );
             }
             std::filesystem::copy_file(
-              modules::detail::extend_path(source),
-              modules::detail::extend_path(target),
+              core::native_path(source),
+              core::native_path(target),
               std::filesystem::copy_options::overwrite_existing,
               failure
             );

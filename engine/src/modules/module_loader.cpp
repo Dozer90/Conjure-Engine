@@ -1,13 +1,14 @@
 #include "modules/module_loader.h"
 
 #include "conjure/modules/module_error.h"
-#include "modules/long_path.h"
 #include "modules/shadow_copy.h"
 
 #include "conjure/core/assert.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/runtime_loading.h"
 
 #include <filesystem>
+#include <format>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -25,7 +26,7 @@ namespace {
 
     // The library loader's message names the path it was handed. A path opened in the extended-length
     // form is named in the classic form instead, like the paths the module system stores and reports
-    // (long_path.h); path_length_note() still says which form opened it.
+    // (native_path.h); path_length_note() below says which form opened it.
     std::string with_classic_path(
       std::string message,
       const std::filesystem::path &opened,
@@ -41,6 +42,24 @@ namespace {
             message.replace(at, openedText.size(), classicText);
         }
         return message;
+    }
+
+    // The clause a failed load appends when 'opened' is the extended-length form of 'classic', which only Windows
+    // has: the path's length and the limits. Facts only, no cause: that form opens a path of any length, and
+    // core::dynamic_library still searches the module's own folder for its dependencies (the standard library calls
+    // the form absolute). Empty for a path opened as it is, one given in that form included.
+    std::string path_length_note(const std::filesystem::path &opened, const std::filesystem::path &classic) {
+        constexpr usize CLASSIC_PATH_LIMIT = 260;    // MAX_PATH of the Windows headers
+        if (core::display_path(opened) == opened || core::display_path(classic) != classic) {
+            return {};
+        }
+        return std::format(
+          "; the path has {} characters and was opened in Windows' extended-length form, which the module "
+          "system uses from {} characters on (MAX_PATH is {})",
+          core::display_path(opened).native().size(),
+          core::EXTENDED_PATH_THRESHOLD,
+          CLASSIC_PATH_LIMIT
+        );
     }
 }
 
@@ -59,7 +78,7 @@ result<void> conjure::modules::detail::check_module_binary(
     }
 
     std::error_code ignored = {};
-    if (!std::filesystem::is_regular_file(modules::detail::extend_path(binaryPath), ignored)) {
+    if (!std::filesystem::is_regular_file(core::native_path(binaryPath), ignored)) {
         return core::make_error(
           module_error::BINARY_NOT_FOUND,
           "module '{}': binary '{}' does not exist",
@@ -110,11 +129,11 @@ result<modules::detail::opened_binary> conjure::modules::detail::open_module_bin
         opened.loadedPath = pathToOpen;
     }
 
-    // The loader refuses a long classic path (long_path.h), so such a path is opened in the
+    // The loader refuses a long classic path (native_path.h), so such a path is opened in the
     // extended-length form, and a failure names the classic form and says how long the path is.
     std::error_code ignored = {};
     const std::filesystem::path absolutePath = std::filesystem::absolute(pathToOpen, ignored);
-    const std::filesystem::path extendedPath = modules::detail::extend_path(absolutePath);
+    const std::filesystem::path extendedPath = core::native_path(absolutePath);
     result<dynamic_library> loaded = dynamic_library::load(extendedPath);
     if (!loaded.has_value()) {
         remove_shadow_copy(opened.loadedPath);
@@ -123,7 +142,7 @@ result<modules::detail::opened_binary> conjure::modules::detail::open_module_bin
           "module '{}': {}{}",
           manifest.name,
           with_classic_path(loaded.get_error().message(), extendedPath, absolutePath),
-          modules::detail::path_length_note(absolutePath)
+          path_length_note(extendedPath, absolutePath)
         );
     }
     opened.library = std::move(loaded).value();

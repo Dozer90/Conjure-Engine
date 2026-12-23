@@ -148,9 +148,9 @@ std::filesystem::path temp_directory::write_file(std::string_view relativePath, 
 
 std::filesystem::path conjure::testing::extended_length_path(const std::filesystem::path &path) {
     if constexpr (CONJURE_PLATFORM_WINDOWS == 1) {
-        // The prefix rule of the module system's always_extended_path (engine/src/modules/long_path.h), which the
-        // support library cannot link: any length takes the prefix, a share \\?\UNC\, anything else \\?\. A path
-        // given in a literal form is returned as it is, not normalised as the module helpers do; one that
+        // The prefix rule of core::native_walk_root, written out again so that a test does not check the engine's
+        // helper with itself: any length takes the prefix, a share \\?\UNC\, anything else \\?\. A path
+        // given in a literal form is returned as it is, not normalised as the engine's helper does; one that
         // absolute() completes to a literal form (as it does "//?/C:/...") is returned normalised, not prefixed.
         const auto hasLiteralPrefix = [](const std::filesystem::path::string_type &text) {
             return text.starts_with(std::filesystem::path(R"(\\?\)").native())

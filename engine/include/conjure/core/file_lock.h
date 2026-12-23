@@ -16,8 +16,8 @@
 // process runs gets the lock, however it was spawned: the Windows handle is not inheritable and the POSIX descriptor
 // is close-on-exec (only a POSIX fork that does not exec keeps a copy, and with it the lock, until it exits). The
 // operating system releases the lock when its holder dies (Windows may take a moment). try_acquire never removes a
-// file, whether it created or found it. The path is opened as given: on Windows a path of MAX_PATH characters or
-// more must be passed in the extended-length form.
+// file, whether it created or found it. A path past Windows' MAX_PATH is opened like any other
+// (conjure/core/native_path.h).
 //
 // Locks only exclude each other where the file system enforces them: a project open at once from Windows and from
 // WSL or Linux (drvfs, 9p), NFS mounted with nolock, and Linux CIFS mounted with nobrl or local-only flock lock

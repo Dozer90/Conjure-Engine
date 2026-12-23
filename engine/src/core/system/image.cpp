@@ -3,6 +3,7 @@
 #include "core/system/system_internal.h"
 #include "conjure/core/assert.h"
 #include "conjure/core/error.h"
+#include "conjure/core/native_path.h"
 
 #include <stb_image.h>
 #include <stb_image_write.h>
@@ -208,12 +209,13 @@ result<image> image::load_png(std::span<const std::byte> data) {
 }
 
 result<image> image::load_file(const std::filesystem::path &path) {
+    const std::filesystem::path readablePath = native_path(path);
     std::error_code ignored = {};
-    if (!std::filesystem::is_regular_file(path, ignored)) {
+    if (!std::filesystem::is_regular_file(readablePath, ignored)) {
         return make_error(error_code::NOT_FOUND, "image::load_file: '{}' does not exist", detail::path_to_utf8(path));
     }
 
-    std::ifstream stream(path, std::ios::binary);
+    std::ifstream stream(readablePath, std::ios::binary);
     if (!stream.is_open()) {
         return make_error(error_code::IO_FAILURE, "image::load_file: cannot open '{}'", detail::path_to_utf8(path));
     }
@@ -221,7 +223,7 @@ result<image> image::load_file(const std::filesystem::path &path) {
     // file_size reports failure (the file vanished or became unreadable since the check above)
     // through the error code and a value of -1; feeding that into the vector would throw.
     std::error_code sizeError = {};
-    const std::uintmax_t size = std::filesystem::file_size(path, sizeError);
+    const std::uintmax_t size = std::filesystem::file_size(readablePath, sizeError);
     if (sizeError) {
         return make_error(
           error_code::IO_FAILURE,
@@ -278,7 +280,7 @@ result<std::vector<std::byte>> image::encode_png() const {
 result<void> image::save_png(const std::filesystem::path &path) const {
     CONJURE_TRY_ASSIGN(const std::vector<std::byte> encoded, encode_png());
 
-    std::ofstream stream(path, std::ios::binary | std::ios::trunc);
+    std::ofstream stream(native_path(path), std::ios::binary | std::ios::trunc);
     if (!stream.is_open()) {
         return make_error(
           error_code::IO_FAILURE,

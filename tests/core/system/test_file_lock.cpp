@@ -627,6 +627,17 @@ TEST_SUITE("core/file_lock") {
         const std::filesystem::path folder = testing::long_directory(directory, testing::PAST_MAX_PATH);
         const std::filesystem::path lockPath = testing::extended_length_path(folder / "instance.lock");
 
+        {
+            // The usual form locks the same file (code sweep F190); path() keeps the form it was given.
+            const result<file_lock> usual = file_lock::try_acquire(folder / "instance.lock", file_lock_open::CREATE);
+            CONJURE_REQUIRE_OK(usual);
+            CHECK(usual->held());
+            CHECK(usual->path() == folder / "instance.lock");
+            const result<file_lock> other = file_lock::try_acquire(lockPath, file_lock_open::EXISTING);
+            CONJURE_REQUIRE_OK(other);
+            CHECK_FALSE(other->held());
+        }
+
         result<file_lock> lock = file_lock::try_acquire(lockPath, file_lock_open::CREATE);
         CONJURE_REQUIRE_OK(lock);
         CHECK(lock->held());

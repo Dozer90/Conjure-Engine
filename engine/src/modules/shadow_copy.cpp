@@ -2,13 +2,13 @@
 
 #include "conjure/modules/module_error.h"
 #include "modules/log_category.h"
-#include "modules/long_path.h"
 
 #include "conjure/core/assert.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/error.h"
 #include "conjure/core/file_lock.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/process.h"
 #include "conjure/core/uuid.h"
 
@@ -32,15 +32,15 @@ namespace {
     /// </summary>
     result<void> copy_companion(const std::filesystem::path &source, const std::filesystem::path &destination) {
         std::error_code failure = {};
-        if (!std::filesystem::exists(modules::detail::extend_path(source), failure)) {
+        if (!std::filesystem::exists(core::native_path(source), failure)) {
             return {};
         }
         // A .dSYM bundle is a tree: the copy builds paths below both ends, so both take the long form.
         const std::filesystem::copy_options options =
           std::filesystem::copy_options::overwrite_existing | std::filesystem::copy_options::recursive;
         std::filesystem::copy(
-          modules::detail::always_extended_path(source),
-          modules::detail::always_extended_path(destination),
+          core::native_walk_root(source),
+          core::native_walk_root(destination),
           options,
           failure
         );
@@ -87,7 +87,7 @@ namespace {
         content_removal removal = {};
         std::error_code failure = {};
         const std::filesystem::path lockName = modules::detail::SHADOW_INSTANCE_LOCK_FILE_NAME;
-        std::filesystem::directory_iterator iterator(modules::detail::always_extended_path(directory), failure);
+        std::filesystem::directory_iterator iterator(core::native_walk_root(directory), failure);
         for (const std::filesystem::directory_iterator end = {}; !failure && iterator != end;
              iterator.increment(failure)) {
             const std::filesystem::directory_entry &entry = *iterator;
@@ -138,13 +138,13 @@ namespace {
             static_cast<void>(lock.release_and_remove());
         } else {
             std::filesystem::remove(
-              modules::detail::extend_path(directory / modules::detail::SHADOW_INSTANCE_LOCK_FILE_NAME),
+              core::native_path(directory / modules::detail::SHADOW_INSTANCE_LOCK_FILE_NAME),
               ignored
             );
         }
         // Not recursive: whatever appeared since the listing stays. Windows may still show a lock file whose
         // deletion is pending for a moment, which keeps the folder until a later cleanup.
-        std::filesystem::remove(modules::detail::extend_path(directory), ignored);
+        std::filesystem::remove(core::native_path(directory), ignored);
     }
 
     // The tallies of one cleanup scan, reported once at its end.
@@ -263,7 +263,7 @@ result<std::unique_ptr<modules::detail::shadow_cache_instance>> modules::detail:
     }
 
     std::error_code failure = {};
-    std::filesystem::create_directories(extend_path(root), failure);
+    std::filesystem::create_directories(core::native_path(root), failure);
     if (failure) {
         return core::make_error(
           module_error::BINARY_COPY_FAILED,
@@ -278,7 +278,7 @@ result<std::unique_ptr<modules::detail::shadow_cache_instance>> modules::detail:
         // The first 8 hexadecimal digits of a version 4 uuid are all random bits.
         const u32 suffix = static_cast<u32>(uuid::generate().high() >> 32);
         const std::filesystem::path directory = root / std::format("p{}-{:08x}", processId, suffix);
-        const bool created = std::filesystem::create_directory(extend_path(directory), failure);
+        const bool created = std::filesystem::create_directory(core::native_path(directory), failure);
         if (failure) {
             return core::make_error(
               module_error::BINARY_COPY_FAILED,
@@ -292,7 +292,7 @@ result<std::unique_ptr<modules::detail::shadow_cache_instance>> modules::detail:
         }
 
         const std::filesystem::path lockPath = directory / SHADOW_INSTANCE_LOCK_FILE_NAME;
-        result<file_lock> lock = file_lock::try_acquire(extend_path(lockPath), file_lock_open::CREATE);
+        result<file_lock> lock = file_lock::try_acquire(lockPath, file_lock_open::CREATE);
         if (lock.has_value()) {
             if (lock->held()) {
                 return std::make_unique<shadow_cache_instance>(directory, std::move(lock).value());
@@ -355,7 +355,7 @@ result<std::filesystem::path> conjure::modules::detail::shadow_copy_binary(
     const std::filesystem::path targetDirectory =
       instanceDirectory / std::string(moduleName) / std::to_string(copyIndex);
     std::error_code failure = {};
-    std::filesystem::create_directories(modules::detail::extend_path(targetDirectory), failure);
+    std::filesystem::create_directories(core::native_path(targetDirectory), failure);
     if (failure) {
         return core::make_error(
           module_error::BINARY_COPY_FAILED,
@@ -367,8 +367,8 @@ result<std::filesystem::path> conjure::modules::detail::shadow_copy_binary(
 
     const std::filesystem::path target = targetDirectory / binaryPath.filename();
     std::filesystem::copy_file(
-      modules::detail::extend_path(binaryPath),
-      modules::detail::extend_path(target),
+      core::native_path(binaryPath),
+      core::native_path(target),
       std::filesystem::copy_options::overwrite_existing,
       failure
     );
@@ -398,7 +398,7 @@ void conjure::modules::detail::clean_shadow_copy_cache(const std::filesystem::pa
         return;
     }
     std::error_code failure = {};
-    if (!std::filesystem::is_directory(modules::detail::extend_path(cacheDirectory), failure)) {
+    if (!std::filesystem::is_directory(core::native_path(cacheDirectory), failure)) {
         return;
     }
 
@@ -413,7 +413,7 @@ void conjure::modules::detail::clean_shadow_copy_cache(const std::filesystem::pa
     // The non-throwing increment: engine code never throws, and a listing that fails halfway ends in the warning
     // below. The entries come in the long form and are handled as they come; messages name them below the cache
     // directory as it was given.
-    std::filesystem::directory_iterator iterator(modules::detail::always_extended_path(cacheDirectory), failure);
+    std::filesystem::directory_iterator iterator(core::native_walk_root(cacheDirectory), failure);
     for (const std::filesystem::directory_iterator end = {}; !failure && iterator != end; iterator.increment(failure)) {
         const std::filesystem::directory_entry &entry = *iterator;
         const std::filesystem::path classicPath = cacheDirectory / entry.path().filename();
@@ -546,5 +546,5 @@ void conjure::modules::detail::remove_shadow_copy(const std::filesystem::path &c
         return;
     }
     std::error_code ignored = {};
-    std::filesystem::remove_all(modules::detail::always_extended_path(copiedBinaryPath.parent_path()), ignored);
+    std::filesystem::remove_all(core::native_walk_root(copiedBinaryPath.parent_path()), ignored);
 }

@@ -1,4 +1,5 @@
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 
 #include "core/foundation/console_output.h"
 #include "core/foundation/local_time.h"
@@ -143,7 +144,7 @@ namespace {
             return true;
         }
         std::error_code failure = {};
-        const bool sameFile = std::filesystem::equivalent(lhs, rhs, failure);
+        const bool sameFile = std::filesystem::equivalent(native_path(lhs), native_path(rhs), failure);
         return !failure && sameFile;
     }
 
@@ -340,17 +341,17 @@ file_log_sink::file_log_sink(const std::filesystem::path &path, bool truncate) :
     mState(std::make_unique<state>()) {
     std::error_code ignored = {};
     if (path.has_parent_path()) {
-        std::filesystem::create_directories(path.parent_path(), ignored);
+        std::filesystem::create_directories(native_path(path.parent_path()), ignored);
     }
 
     if (truncate) {
-        std::ofstream emptied(path, std::ios::out | std::ios::trunc);
+        std::ofstream emptied(native_path(path), std::ios::out | std::ios::trunc);
     }
     // Append mode either way, as a safeguard: inside one process log::hold_log_file keeps one sink per file, so
     // only a sink built by hand or another process writes beside this one. Between two handles lines can still
     // tear, and on Windows overwrite each other (the C runtime seeks to the end before each write, which is not
     // atomic); POSIX O_APPEND puts each write at the end atomically.
-    mState->stream.open(path, std::ios::out | std::ios::app);
+    mState->stream.open(native_path(path), std::ios::out | std::ios::app);
 }
 
 file_log_sink::~file_log_sink() {

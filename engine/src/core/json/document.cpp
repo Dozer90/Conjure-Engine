@@ -4,6 +4,7 @@
 
 #include "conjure/core/assert.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
 
@@ -487,8 +488,9 @@ result<document> document::parse(std::string_view text) {
 result<document> document::parse_file(const std::filesystem::path &path) {
     // POSIX opens a directory as a stream that reads nothing; check the kind up front so that
     // case is an I/O failure everywhere instead of an "empty input" parse failure.
+    const std::filesystem::path readablePath = native_path(path);
     std::error_code statusError = {};
-    const std::filesystem::file_status fileStatus = std::filesystem::status(path, statusError);
+    const std::filesystem::file_status fileStatus = std::filesystem::status(readablePath, statusError);
     if (!std::filesystem::exists(fileStatus)) {
         return error(error_code::IO_FAILURE, std::format("cannot open '{}'", path_to_utf8(path)));
     }
@@ -496,14 +498,14 @@ result<document> document::parse_file(const std::filesystem::path &path) {
         return error(error_code::IO_FAILURE, std::format("'{}' is not a regular file", path_to_utf8(path)));
     }
 
-    std::ifstream stream(path, std::ios::binary);
+    std::ifstream stream(readablePath, std::ios::binary);
     if (!stream.is_open()) {
         return error(error_code::IO_FAILURE, std::format("cannot open '{}'", path_to_utf8(path)));
     }
 
     // The count is compared with the size: a read the system refuses ends some standard libraries' streams like the
     // end of the file, and the file would pass for an empty one.
-    const std::uintmax_t size = std::filesystem::file_size(path, statusError);
+    const std::uintmax_t size = std::filesystem::file_size(readablePath, statusError);
     std::string content(statusError ? usize{0} : static_cast<usize>(size), '\0');
     stream.read(content.data(), static_cast<std::streamsize>(content.size()));
     if (statusError || stream.bad() || static_cast<usize>(stream.gcount()) != content.size()) {

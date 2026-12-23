@@ -1,6 +1,7 @@
 #include "conjure/core/vfs/mount_table.h"
 
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/core/vfs/path_utils.h"
 #include "core/vfs/vfs_internal.h"
@@ -118,7 +119,8 @@ namespace {
         std::filesystem::path ancestor = innerRoot;
         while (true) {
             code.clear();
-            if (ancestor == outerRoot || std::filesystem::equivalent(ancestor, outerRoot, code)) {
+            if (ancestor == outerRoot
+              || std::filesystem::equivalent(native_path(ancestor), native_path(outerRoot), code)) {
                 const std::string offset = internal::path_to_utf8(innerRoot.lexically_relative(ancestor));
                 if (offset == ".") {
                     return std::string();
@@ -186,7 +188,7 @@ namespace {
         std::error_code code = {};
         bool foundFirst = false;
         bool foundSecond = false;
-        for (std::filesystem::directory_iterator entry(directory, code), end = {}; !code && entry != end;
+        for (std::filesystem::directory_iterator entry(native_path(directory), code), end = {}; !code && entry != end;
              entry.increment(code)) {
             const std::filesystem::path name = entry->path().filename();
             foundFirst = foundFirst || name == first;
@@ -223,7 +225,9 @@ namespace {
             return false;
         }
         code.clear();
-        if (!std::filesystem::equivalent(source->parent_path(), destination->parent_path(), code)) {
+        const std::filesystem::path sourceFolder = native_path(source->parent_path());
+        const std::filesystem::path destinationFolder = native_path(destination->parent_path());
+        if (!std::filesystem::equivalent(sourceFolder, destinationFolder, code)) {
             return false;
         }
         if (source->filename() == destination->filename()) {

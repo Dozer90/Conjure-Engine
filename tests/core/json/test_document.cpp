@@ -230,6 +230,21 @@ TEST_SUITE("core/document") {
     }
 #endif
 
+    TEST_CASE("regression - code sweep F190 document - a file past MAX_PATH is written and read back") {
+        const testing::temp_directory directory("core_json_long");
+        const std::filesystem::path path = testing::long_directory(directory, testing::PAST_MAX_PATH) / "project.json";
+        CONJURE_REQUIRE_OK(parse_or_fail(R"({"name": "deep"})").write_file(path));
+
+        const result<document> read = document::parse_file(path);
+        CONJURE_REQUIRE_OK(read);
+        CHECK(read->root()["name"].as_string() == "deep");
+
+        // A message names the path as it was given.
+        const result<document> missing = document::parse_file(path.parent_path() / "missing.json");
+        CONJURE_CHECK_ERROR(missing, error_code::IO_FAILURE);
+        CHECK(missing.get_error().message().find("?") == std::string::npos);
+    }
+
     TEST_CASE("document - parse_file skips a leading UTF-8 byte order mark") {
         const testing::temp_directory directory("core_json_bom");
         const std::string text = "\xEF\xBB\xBF{\"a\": 1}";

@@ -17,6 +17,7 @@ if(WIN32)
         console_output_windows.cpp
         error_windows.cpp
         local_time_windows.cpp
+        native_path_windows.cpp
     )
     # Each Windows backend below includes <windows.h> and must compile alone in unity builds.
     set_source_files_properties(console_output_windows.cpp error_windows.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
@@ -25,6 +26,7 @@ else()
         console_output_posix.cpp
         error_posix.cpp
         local_time_posix.cpp
+        native_path_posix.cpp
     )
 endif()
 
@@ -36,6 +38,7 @@ conjure_add_core_area(foundation
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/core/error.h
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/core/hash.h
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/core/log.h
+        ${PROJECT_SOURCE_DIR}/engine/include/conjure/core/native_path.h
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/core/platform_detect.h
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/core/result.h
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/core/types.h

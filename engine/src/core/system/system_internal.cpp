@@ -1,6 +1,7 @@
 #include "core/system/system_internal.h"
 
 #include "conjure/core/assert.h"
+#include "conjure/core/native_path.h"
 
 #include <algorithm>
 #include <array>
@@ -86,7 +87,7 @@ status conjure::core::detail::validate_process_desc(const process_desc &desc) {
 
     if (!desc.workingDirectory.empty()) {
         std::error_code ignored = {};
-        if (!std::filesystem::is_directory(desc.workingDirectory, ignored)) {
+        if (!std::filesystem::is_directory(native_path(desc.workingDirectory), ignored)) {
             return make_error(
               error_code::NOT_FOUND,
               "working directory '{}' does not exist",

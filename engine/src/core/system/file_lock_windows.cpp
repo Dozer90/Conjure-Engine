@@ -7,6 +7,7 @@
 
 #include "core/system/system_internal.h"
 #include "core/system/win32_utils.h"
+#include "conjure/core/native_path.h"
 
 #include <Windows.h>
 
@@ -96,7 +97,7 @@ result<std::intptr_t> detail::file_lock_open_native(const std::filesystem::path 
     // the handle non-inheritable, so no child keeps the file open, however it was spawned.
     const DWORD disposition = open == file_lock_open::CREATE ? OPEN_ALWAYS : OPEN_EXISTING;
     const HANDLE handle = CreateFileW(
-      path.c_str(),
+      native_path(path).c_str(),
       GENERIC_READ | GENERIC_WRITE | DELETE,
       FILE_SHARE_READ | FILE_SHARE_WRITE,
       nullptr,

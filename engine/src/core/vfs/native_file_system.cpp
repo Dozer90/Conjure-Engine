@@ -1,6 +1,7 @@
 #include "conjure/core/vfs/native_file_system.h"
 
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/uuid.h"
 #include "conjure/core/vfs/path_utils.h"
@@ -197,7 +198,7 @@ result<void> internal::replace_native_file_durably(
     // directory four characters longer failed every meta write with "open for writing failed" while the shorter
     // tree passed).
     const std::filesystem::path temporary =
-      internal::extend_native_path(nativePath.parent_path() / internal::path_from_utf8(temporaryName));
+      native_path(nativePath.parent_path() / internal::path_from_utf8(temporaryName));
 
     // Validate the destination before the temporary is created so a rejected call leaves
     // nothing behind.
@@ -302,7 +303,7 @@ result<void> native_file_system::enumerate(
 
     // The walk appends components below a root that may be short enough for the classic form while an
     // entry deep down is not: rooted in the extended form, one deeply nested asset cannot abort the scan.
-    const std::filesystem::path walkRoot = internal::always_extended_native_path(nativePath);
+    const std::filesystem::path walkRoot = native_walk_root(nativePath);
 
     // Directory iteration order is unspecified, so entries are collected and sorted: every
     // caller sees the same order on every platform.
@@ -439,7 +440,7 @@ result<void> native_file_system::remove_all(std::string_view path) {
 
     // remove_all walks the tree like enumerate does, so it starts from the extended form for the same reason.
     std::error_code code = {};
-    std::filesystem::remove_all(internal::always_extended_native_path(nativePath), code);
+    std::filesystem::remove_all(native_walk_root(nativePath), code);
     if (code) {
         return internal::io_error("remove_all", path, code);
     }
@@ -495,7 +496,7 @@ bool native_file_system::is_read_only() const noexcept {
 
 std::filesystem::path native_file_system::native_path_of(std::string_view relative) const {
     if (relative.empty()) {
-        return internal::extend_native_path(mRoot);
+        return native_path(mRoot);
     }
     if (!internal::validate_new_path(relative, relative).has_value()) {
         // An entry that carries a name no call here may create (made on another platform or by another
@@ -506,13 +507,13 @@ std::filesystem::path native_file_system::native_path_of(std::string_view relati
         // making the whole path absolute goes through that same rewriting. Elsewhere both steps return
         // what they are given.
         std::filesystem::path literal =
-          internal::always_extended_native_path(mRoot) / internal::path_from_utf8(relative);
+          native_walk_root(mRoot) / internal::path_from_utf8(relative);
         literal.make_preferred();
         return literal;
     }
     // A project in a deep directory (or a cache under a test's temporary root) can pass the classic
     // Windows path limit; the extended form keeps every call below working (wave 4 integration).
-    return internal::extend_native_path(mRoot / internal::path_from_utf8(relative));
+    return native_path(mRoot / internal::path_from_utf8(relative));
 }
 
 result<std::filesystem::path> native_file_system::resolve(std::string_view path) const {
@@ -582,8 +583,8 @@ result<void> conjure::core::vfs::write_native_file_atomic(
     // the parent check below hands to status() and create_directories(); libstdc++ answers both with EINVAL.
     const std::filesystem::path located = path.has_parent_path() ? path : std::filesystem::path(".") / path;
     // No std::filesystem::absolute here: a path already in the extended-length form (\\?\) must reach
-    // extend_native_path as it is, which keeps that literal form and only normalises it.
-    return internal::replace_native_file_durably(internal::extend_native_path(located), data, displayPath);
+    // native_path as it is, which keeps that literal form and only normalises it.
+    return internal::replace_native_file_durably(native_path(located), data, displayPath);
 }
 
 namespace {
@@ -625,7 +626,7 @@ namespace {
 result<native_entry_kind> conjure::core::vfs::native_kind_of(const std::filesystem::path &path) {
     std::error_code code = {};
     const std::filesystem::file_status status =
-      std::filesystem::symlink_status(internal::extend_native_path(path), code);
+      std::filesystem::symlink_status(native_path(path), code);
     if (status.type() == std::filesystem::file_type::not_found && says_nothing_there(code)) {
         return not_found(internal::path_to_utf8(path));
     }
@@ -640,7 +641,7 @@ result<std::vector<native_entry>> conjure::core::vfs::list_native_directory(cons
     std::vector<native_entry> entries = {};
     std::error_code code = {};
     // The explicit iterator: the range-for increments with the throwing operator++ (CONVENTIONS 3).
-    std::filesystem::directory_iterator walker(internal::extend_native_path(directory), code);
+    std::filesystem::directory_iterator walker(native_path(directory), code);
     const std::filesystem::directory_iterator end = {};
     while (!code && walker != end) {
         // An entry whose own status cannot be read stays OTHER; removing it reports why.
@@ -666,7 +667,7 @@ result<void> conjure::core::vfs::remove_native_entry(const std::filesystem::path
         // last "." or ".." (which Windows resolves by the spelling and POSIX through the folders on disk).
         return make_error(error_code::INVALID_ARGUMENT, std::format("'{}' does not name an entry", displayPath));
     }
-    const std::filesystem::path nativePath = internal::extend_native_path(path);
+    const std::filesystem::path nativePath = native_path(path);
     std::error_code code = {};
     // The entry's own status: a link is never followed, so only a real folder is walked into.
     const std::filesystem::file_status status = std::filesystem::symlink_status(nativePath, code);
@@ -727,7 +728,7 @@ result<void> conjure::core::vfs::move_native_entry(
     if (present.get_error().generic_code() != error_code::NOT_FOUND) {
         return present.get_error();
     }
-    const std::filesystem::path target = internal::extend_native_path(to);
+    const std::filesystem::path target = native_path(to);
     if (target.has_parent_path()) {
         std::error_code code = {};
         std::filesystem::create_directories(target.parent_path(), code);
@@ -735,11 +736,11 @@ result<void> conjure::core::vfs::move_native_entry(
             return internal::io_error("create the parent directories of", targetText, code);
         }
     }
-    return internal::move_entry(internal::extend_native_path(from), target, internal::path_to_utf8(from));
+    return internal::move_entry(native_path(from), target, internal::path_to_utf8(from));
 }
 
 result<void> conjure::core::vfs::flush_native_file(const std::filesystem::path &path) {
-    return internal::flush_file(internal::extend_native_path(path), internal::path_to_utf8(path));
+    return internal::flush_file(native_path(path), internal::path_to_utf8(path));
 }
 
 
@@ -757,7 +758,7 @@ result<void> conjure::core::vfs::write_private_file(
         // temporary would be created in whatever directory the remainder happens to mean.
         return make_error(error_code::INVALID_ARGUMENT, std::format("'{}' does not name a file", displayPath));
     }
-    const std::filesystem::path target = internal::extend_native_path(path);
+    const std::filesystem::path target = native_path(path);
     std::error_code ignored = {};
     if (std::filesystem::is_directory(std::filesystem::symlink_status(target, ignored))) {
         return is_a_directory(displayPath);
@@ -770,7 +771,7 @@ result<void> conjure::core::vfs::write_private_file(
       uuid::generate().to_string()
     );
     const std::filesystem::path temporary =
-      internal::extend_native_path(target.parent_path() / internal::path_from_utf8(temporaryName));
+      native_path(target.parent_path() / internal::path_from_utf8(temporaryName));
     CONJURE_TRY(internal::create_private_file(temporary, data, displayPath));
 
     // The rename replaces the entry at the target itself: an older file keeps none of its permissions and
@@ -787,9 +788,9 @@ result<void> conjure::core::vfs::write_private_file(
 }
 
 result<bool> conjure::core::vfs::is_file_in_use(const std::filesystem::path &path) {
-    return internal::is_file_in_use(internal::extend_native_path(path), internal::path_to_utf8(path));
+    return internal::is_file_in_use(native_path(path), internal::path_to_utf8(path));
 }
 
 result<bool> conjure::core::vfs::is_private_file(const std::filesystem::path &path) {
-    return internal::is_private_file(internal::extend_native_path(path), internal::path_to_utf8(path));
+    return internal::is_private_file(native_path(path), internal::path_to_utf8(path));
 }

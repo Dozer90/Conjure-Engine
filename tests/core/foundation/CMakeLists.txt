@@ -5,6 +5,7 @@ conjure_add_test_module(core_foundation
         test_error.cpp
         test_hash.cpp
         test_log.cpp
+        test_native_path.cpp
         test_result.cpp
         test_uuid.cpp
 )
