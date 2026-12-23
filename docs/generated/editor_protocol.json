@@ -2121,6 +2121,9 @@
                     "added": {
                         "type": "integer"
                     },
+                    "rejected": {
+                        "type": "array"
+                    },
                     "warning": {
                         "type": "string"
                     }
@@ -5254,5 +5257,5 @@
         "UI_CONTRACT_NAME_TAKEN",
         "INTERNAL"
     ],
-    "schemaHash": "ce904986a4dad560"
+    "schemaHash": "e0b10cb7e62526a9"
 }

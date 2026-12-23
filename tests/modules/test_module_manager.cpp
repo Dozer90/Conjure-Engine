@@ -123,9 +123,14 @@ TEST_SUITE("modules/module_manager") {
         CONJURE_REQUIRE_OK(directory.write_text("not_a_module/readme.txt", "nothing here"));
         CONJURE_REQUIRE_OK(directory.write_text("loose_file.json", manifest_json("loose")));
 
-        const result<u32> discovered = host.manager.discover(directory.path());
-        CONJURE_CHECK_ERROR(discovered, module_error::MANIFEST_INVALID);
-        CHECK(discovered.get_error().message().find("broken") != std::string::npos);
+        // The bad manifest does not hide the count of the good ones (code sweep F336).
+        const result<discover_report> discovered = host.manager.discover(directory.path());
+        CONJURE_REQUIRE_OK(discovered);
+        CHECK(discovered->added == 2);
+        REQUIRE(discovered->rejected.size() == 1);
+        CHECK(discovered->rejected[0].manifest == directory.file("broken/module.json"));
+        CHECK(discovered->rejected[0].reason.is(module_error::MANIFEST_INVALID));
+        CHECK(discovered->rejected[0].reason.message().find("broken") != std::string::npos);
         const module_registry &registry = host.manager.registry();
         REQUIRE(registry.size() == 2);
         CHECK(registry.manifest(registry.all()[0]).name == "alpha");
@@ -135,17 +140,22 @@ TEST_SUITE("modules/module_manager") {
         const conjure::testing::temp_directory clean("modules_manager_discover_clean");
         CONJURE_REQUIRE_OK(clean.write_text("one/module.json", manifest_json("one")));
         CONJURE_REQUIRE_OK(clean.write_text("two/module.json", manifest_json("two")));
-        const result<u32> count = host.manager.discover(clean.path());
+        const result<discover_report> count = host.manager.discover(clean.path());
         CONJURE_REQUIRE_OK(count);
-        CHECK(count.value() == 2);
+        CHECK(count->added == 2);
+        CHECK(count->rejected.empty());
         CHECK(registry.size() == 4);
 
         CONJURE_CHECK_ERROR(host.manager.discover(directory.file("does_not_exist")), module_error::MANIFEST_NOT_FOUND);
-        const result<u32> again = host.manager.discover(clean.path());
-        CONJURE_CHECK_ERROR(again, module_error::DUPLICATE_NAME);
+        const result<discover_report> again = host.manager.discover(clean.path());
+        CONJURE_REQUIRE_OK(again);
+        CHECK(again->added == 0);
+        REQUIRE(again->rejected.size() == 2);
+        CHECK(again->rejected[0].reason.is(module_error::DUPLICATE_NAME));
+        CHECK(again->rejected[1].reason.is(module_error::DUPLICATE_NAME));
 
         // A path that cannot be listed as a directory is an error, never "zero modules".
-        const result<u32> notADirectory = host.manager.discover(directory.file("loose_file.json"));
+        const result<discover_report> notADirectory = host.manager.discover(directory.file("loose_file.json"));
         CONJURE_CHECK_ERROR(notADirectory, module_error::MANIFEST_NOT_FOUND);
         CHECK(notADirectory.get_error().message().find("loose_file.json") != std::string::npos);
         CHECK(registry.size() == 4);

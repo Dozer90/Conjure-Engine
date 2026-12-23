@@ -248,14 +248,29 @@ namespace conjure::editor::support {
             if (!std::filesystem::is_directory(directory, ignored)) {
                 return unusable_path(directory, "not a directory");
             }
-            const core::result<u32> added = manager->discover(directory);
-            core::json::document result = core::json::object({{"directory", directory.generic_string()}});
-            if (added.has_value()) {
-                result.set("added", added.value());
-            } else {
-                // Valid manifests were still added; the error lists the bad ones.
-                result.set("added", 0);
-                result.set("warning", added.get_error().message());
+            const core::result<modules::discover_report> found = manager->discover(directory);
+            const modules::discover_report report = found.has_value() ? found.value() : modules::discover_report{};
+            // The reasons in one text, for a client that only shows it; 'rejected' gives them one by one.
+            std::string warning = found.has_value() ? std::string() : found.get_error().message();
+            core::json::document rejected = core::json::document::array();
+            for (const modules::discover_rejection &rejection : report.rejected) {
+                rejected.push_back(core::json::object({
+                  {"manifest", rejection.manifest.generic_string()},
+                  {"code", rejection.reason.code_name()},
+                  {"message", rejection.reason.message()},
+                }));
+                if (!warning.empty()) {
+                    warning.append("; ");
+                }
+                warning.append(rejection.reason.message());
+            }
+            core::json::document result = core::json::object({
+              {"directory", directory.generic_string()},
+              {"added", report.added},
+              {"rejected", rejected},
+            });
+            if (!warning.empty()) {
+                result.set("warning", warning);
             }
             command_outcome outcome = {};
             outcome.result = std::move(result);
@@ -626,7 +641,7 @@ namespace conjure::editor::support {
             "Registers every <directory>/*/module.json (relative to the project root when not absolute).",
             R"({"type":"object","properties":{"directory":{"type":"string"}},"required":["directory"]})",
             R"({"type":"object","properties":{"directory":{"type":"string"},"added":{"type":"integer"},)"
-            R"("warning":{"type":"string"}}})",
+            R"("rejected":{"type":"array"},"warning":{"type":"string"}}})",
             command_flags::NONE,
             &module_discover
           )

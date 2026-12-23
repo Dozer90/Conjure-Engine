@@ -1060,6 +1060,8 @@ nav:
                   - "module_unloading_event": handbook/engine/modules/module-events/module-unloading-event.md
               - "module_manager.h":
                   - handbook/engine/modules/module-manager.md
+                  - "discover_rejection": handbook/engine/modules/module-manager/discover-rejection.md
+                  - "discover_report": handbook/engine/modules/module-manager/discover-report.md
                   - "module_manager": handbook/engine/modules/module-manager/module-manager.md
                   - "module_manager::pending_operation": handbook/engine/modules/module-manager/module-manager-pending-operation.md
                   - "module_manager_desc": handbook/engine/modules/module-manager/module-manager-desc.md

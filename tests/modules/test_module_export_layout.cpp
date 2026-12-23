@@ -440,9 +440,10 @@ TEST_SUITE("modules/module_export_layout") {
         copy_fixture_to("module_managed_only", deepProject / "module_managed_only");
         shared_host host = {};
 
-        const result<u32> discovered = host.manager.discover(deepProject);
+        const result<discover_report> discovered = host.manager.discover(deepProject);
         CONJURE_REQUIRE_OK(discovered);
-        CHECK(*discovered == 2);
+        CHECK(discovered->added == 2);
+        CHECK(discovered->rejected.empty());
         const module_id alpha = host.manager.registry().find(string_id("module_alpha"));
         REQUIRE(alpha.is_valid());
         // The registry keeps the classic form, without the extended-length prefix the manager opens it with.

@@ -81,6 +81,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <functional>
 #include <iterator>
 #include <limits>
@@ -2665,6 +2666,33 @@ TEST_SUITE("engine/application") {
             app.shutdown();
         }
         CHECK(core::runtime_loading::is_startup_window_open());
+    }
+
+    TEST_CASE("regression - code sweep F336 a search path with one bad manifest counts its good modules and warns "
+              "about the bad one") {
+        temp_directory plugins("engine_application_mixed_plugins");
+        CONJURE_REQUIRE_OK(plugins.write_text(
+          "good_plugin/module.json",
+          R"({"schema": 1, "name": "test.good_plugin", "version": "1.0.0", "engine": "*"})"
+        ));
+        CONJURE_REQUIRE_OK(plugins.write_text("bad_plugin/module.json", "{"));
+        engine_config config = engine_test::inline_config();
+        config.logLevel = core::log_level::INFO;   // the count is an INFO line
+        config.modules.searchPaths.push_back(plugins.path());
+        application app(engine_test::make_desc(config));
+        log_capture logs = {};
+        core::runtime_loading::set_enforced(false);
+        const core::result<void> started = app.initialise();
+        core::runtime_loading::set_enforced(CONJURE_DISTRIBUTION != 0);
+        CONJURE_REQUIRE_OK(started);
+
+        const modules::module_registry &registry = CONJURE_REQUIRE_NOT_NULL(app.context().modules).registry();
+        CHECK(registry.find(core::string_id("test.good_plugin")).is_valid());
+        // Every module the registry holds is counted, the good one beside the bad manifest among them.
+        CHECK(logs.contains(core::log_level::INFO, std::format("modules: {} registered", registry.size())));
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.contains(core::log_level::WARN, "bad_plugin/module.json"));
+        app.shutdown();
     }
 
     TEST_CASE("application - under the runtime-loading gate no plugin is discovered") {

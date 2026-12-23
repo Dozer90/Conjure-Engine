@@ -58,9 +58,10 @@ namespace {
         discovered_host() {
             host.manager.add_consumer(ecs);
             ecs.bind_registry(host.manager.registry());
-            const result<u32> discovered = host.manager.discover(fixture_root());
+            const result<discover_report> discovered = host.manager.discover(fixture_root());
             INFO("discover: ", conjure::testing::describe_error(discovered));
             REQUIRE(discovered.has_value());
+            REQUIRE(discovered->rejected.empty());
         }
 
         [[nodiscard]] module_id id(std::string_view name) const {

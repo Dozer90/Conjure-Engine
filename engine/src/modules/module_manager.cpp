@@ -497,7 +497,7 @@ result<module_id> module_manager::add_manifest(const std::filesystem::path &mani
     return register_manifest(std::move(manifest), root, nullptr);
 }
 
-result<u32> module_manager::discover(const std::filesystem::path &searchDirectory) {
+result<discover_report> module_manager::discover(const std::filesystem::path &searchDirectory) {
     std::error_code failure = {};
     if (!std::filesystem::is_directory(modules::detail::extend_path(searchDirectory), failure)) {
         return core::make_error(
@@ -539,38 +539,23 @@ result<u32> module_manager::discover(const std::filesystem::path &searchDirector
     };
     std::sort(manifests.begin(), manifests.end(), byDirectoryName);
 
-    u32 added = 0;
-    std::vector<error> errors = {};
+    discover_report report = {};
     for (const std::filesystem::path &manifest : manifests) {
         const result<module_id> registered = add_manifest(manifest);
         if (registered.has_value()) {
-            ++added;
+            ++report.added;
         } else {
-            errors.push_back(registered.get_error());
+            report.rejected.push_back({manifest, registered.get_error()});
         }
     }
     CONJURE_LOG_INFO(
       LOG_MODULES,
       "discovered {} module(s) in '{}' ({} rejected)",
-      added,
+      report.added,
       searchDirectory.generic_string(),
-      errors.size()
+      report.rejected.size()
     );
-
-    if (errors.empty()) {
-        return added;
-    }
-    std::string combined = {};
-    for (const error &entry : errors) {
-        if (!combined.empty()) {
-            combined.append("; ");
-        }
-        combined.append(entry.message());
-    }
-    if (errors.front().is_category<module_error>()) {
-        return error::from(static_cast<module_error>(errors.front().code()), std::move(combined));
-    }
-    return error(error_code::INVALID_ARGUMENT, std::move(combined));
+    return report;
 }
 
 

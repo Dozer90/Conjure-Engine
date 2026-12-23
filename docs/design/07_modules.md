@@ -295,8 +295,11 @@ rebuild the module against this engine build`.
 ### 3.1 Discover
 
 `discover(directory)` iterates immediate subdirectories containing `module.json`, sorted by name, and
-calls `add_manifest(path)` on each; per-module errors are collected into one `core::error` while valid
-modules are still added. `add_manifest`: parse and validate, reject `DUPLICATE_NAME`, resolve root and
+calls `add_manifest(path)` on each. It answers a `discover_report`: how many were added, and each manifest that was
+rejected with its error; a bad one keeps no other out, and a module that is registered already is a rejection
+(`DUPLICATE_NAME`). Only a directory that is missing or cannot be listed is an error (amended 2026-12-23, code sweep
+F336: one bad manifest turned the answer into an error, and the count was lost).
+`add_manifest`: parse and validate, reject `DUPLICATE_NAME`, resolve root and
 binary path for the host triplet, state `SKIPPED` when `platforms` excludes the host (never an error
 unless depended upon), else `DISCOVERED`. `add_static_module(desc)` parses the embedded manifest text.
 
@@ -741,7 +744,7 @@ class CONJURE_API module_manager {
 
         [[nodiscard]] core::result<module_id> add_static_module(const static_module_desc &desc);
         [[nodiscard]] core::result<module_id> add_manifest(const std::filesystem::path &manifestPath);
-        [[nodiscard]] core::result<std::uint32_t> discover(const std::filesystem::path &searchDirectory);
+        [[nodiscard]] core::result<discover_report> discover(const std::filesystem::path &searchDirectory);
 
         [[nodiscard]] core::result<void> load_all();
         [[nodiscard]] core::result<void> load(module_id id);

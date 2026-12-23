@@ -121,10 +121,10 @@ class CONJURE_API module_manager
 
 #### `discover` {#function-discover}
 
-<div class="function-declaration" id="function-discover-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../../core/types.html#symbol-u32">u32</a>&gt; discover(
+<div class="function-declaration" id="function-discover-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="discover-report.html">discover_report</a>&gt; discover(
     <span class="k">const</span> std::filesystem::path &amp;searchDirectory);</code></pre></div>
 
-<p>Registers every immediate subdirectory of <code>searchDirectory</code> that holds a <code>module.json</code>, in name order, and returns how many were added. Per-module errors are collected into one error (valid modules are still added); a missing directory is <code>MANIFEST_NOT_FOUND</code>.</p>
+<p>Registers every immediate subdirectory of <code>searchDirectory</code> that holds a <code>module.json</code>, in name order, and reports how many were added and which were rejected and why: a bad manifest keeps no other module out, and a folder discovered a second time reports its modules as <code>DUPLICATE_NAME</code>. An error only when nothing could be looked at: a directory that is missing or cannot be listed is <code>MANIFEST_NOT_FOUND</code>.</p>
 
 #### `export_layout` {#function-export-layout}
 

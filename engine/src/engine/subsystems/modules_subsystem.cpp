@@ -42,6 +42,27 @@ namespace {
     }
 
     /// <summary>
+    /// Registers the modules below 'directory' and returns how many were added. Each manifest that was rejected
+    /// gets a WARN line of its own; the good modules beside it are registered and counted (code sweep F336). A
+    /// directory that is not there holds no modules, which is no fault: a project need not have one.
+    /// </summary>
+    [[nodiscard]] u32 discover_modules(modules::module_manager &manager, const std::filesystem::path &directory) {
+        const core::result<modules::discover_report> found = manager.discover(directory);
+        if (!found.has_value()) {
+            return 0;
+        }
+        for (const modules::discover_rejection &rejection : found->rejected) {
+            CONJURE_LOG_WARN(
+              LOG_ENGINE,
+              "modules: '{}' was not added: {}",
+              rejection.manifest.generic_string(),
+              rejection.reason.to_string()
+            );
+        }
+        return found->added;
+    }
+
+    /// <summary>
     /// The ecs consumer's archive-release hook (before-U0 review W1 S3): before a module's binary closes, the scene
     /// and prefab payloads drop the values its code made. The asset manager is read at the call: it outlives this
     /// subsystem, which shuts down first.
@@ -201,17 +222,7 @@ core::result<void> modules_subsystem::startup(engine_context &context) {
             if (!searchPath.is_absolute()) {
                 continue;
             }
-            const core::result<u32> found = manager.discover(searchPath);
-            if (found.has_value()) {
-                mDiscovered += found.value();
-            } else if (!found.get_error().is(modules::module_error::MANIFEST_NOT_FOUND)) {
-                CONJURE_LOG_WARN(
-                  LOG_ENGINE,
-                  "modules: discovering '{}' failed: {}",
-                  searchPath.generic_string(),
-                  found.get_error().to_string()
-                );
-            }
+            mDiscovered += discover_modules(manager, searchPath);
         }
     }
 
@@ -220,16 +231,7 @@ core::result<void> modules_subsystem::startup(engine_context &context) {
         const std::filesystem::path plugins = mServices->engineDirectory / "plugins";
         std::error_code ignored = {};
         if (std::filesystem::is_directory(plugins, ignored)) {
-            const core::result<u32> found = manager.discover(plugins);
-            if (found.has_value()) {
-                mDiscovered += found.value();
-            } else if (!found.get_error().is(modules::module_error::MANIFEST_NOT_FOUND)) {
-                CONJURE_LOG_WARN(
-                  LOG_ENGINE,
-                  "modules: discovering engine plugins failed: {}",
-                  found.get_error().to_string()
-                );
-            }
+            mDiscovered += discover_modules(manager, plugins);
         }
     }
 

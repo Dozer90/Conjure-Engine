@@ -36,6 +36,7 @@
 #include <cstddef>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <span>
 #include <string>
@@ -1095,6 +1096,36 @@ TEST_SUITE("editor/editor_module_consumer") {
         );
         REQUIRE_FALSE(missing.ok);
         CHECK(missing.errorCode == protocol_error_code::PATH_NOT_FOUND);
+    }
+
+    TEST_CASE("regression - code sweep F336 module.discover answers how many modules it added beside a bad manifest") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path root = editor.context().project()->root_directory();
+        const auto write_manifest = [&root](std::string_view folder, std::string_view text) {
+            const std::filesystem::path directory = root / "discovered" / folder;
+            std::filesystem::create_directories(directory);
+            std::ofstream(directory / "module.json", std::ios::binary) << text;
+        };
+        write_manifest("bad", "{");
+        write_manifest("one", R"({"schema": 1, "name": "test.discovered_one", "version": "1.0.0", "engine": "*"})");
+        write_manifest("two", R"({"schema": 1, "name": "test.discovered_two", "version": "1.0.0", "engine": "*"})");
+        const core::json::document arguments = core::json::object({{"directory", "discovered"}});
+
+        const core::json::document first = editor.ok("module.discover", arguments);
+        CHECK(first.root()["added"].as_i64() == 2);
+        CHECK(first.root()["warning"].as_string("").find("bad/module.json") != std::string_view::npos);
+        REQUIRE(first.root()["rejected"].size() == 1);
+        const core::json::value bad = first.root()["rejected"][0];
+        CHECK(bad["manifest"].as_string("").ends_with("discovered/bad/module.json"));
+        CHECK(bad["code"].as_string("") == "MANIFEST_INVALID");
+        CHECK(bad["message"].as_string("") == first.root()["warning"].as_string(""));
+
+        // The same folder again: nothing new, and each module that is there already is reported as a duplicate.
+        const core::json::document again = editor.ok("module.discover", arguments);
+        CHECK(again.root()["added"].as_i64() == 0);
+        REQUIRE(again.root()["rejected"].size() == 3);
+        CHECK(again.root()["rejected"][1]["code"].as_string("") == "DUPLICATE_NAME");
+        CHECK(again.root()["rejected"][2]["code"].as_string("") == "DUPLICATE_NAME");
     }
 
     TEST_CASE("module.discover - a relative directory is looked up in the project and an empty one is its root") {

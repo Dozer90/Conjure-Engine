@@ -9,6 +9,7 @@
 
 #include "conjure/core/api.h"
 #include "conjure/core/assert.h"
+#include "conjure/core/error.h"
 #include "conjure/core/event_bus.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
@@ -39,6 +40,22 @@ namespace conjure::modules {
     namespace detail {
         class shadow_cache_instance;
     }
+
+    /// <summary>
+    /// A manifest that module_manager::discover() found and did not add, with the error add_manifest() gave.
+    /// </summary>
+    struct discover_rejection {
+        std::filesystem::path manifest = {};
+        core::error reason = {};
+    };
+
+    /// <summary>
+    /// What module_manager::discover() did with the manifests it found.
+    /// </summary>
+    struct discover_report {
+        u32 added = 0;
+        std::vector<discover_rejection> rejected = {};          // in name order; a module that was there already is one
+    };
 
     struct module_manager_desc {
         module_host_kind host = module_host_kind::RUNTIME;
@@ -160,10 +177,12 @@ namespace conjure::modules {
 
             /// <summary>
             /// Registers every immediate subdirectory of 'searchDirectory' that holds a module.json,
-            /// in name order, and returns how many were added. Per-module errors are collected into
-            /// one error (valid modules are still added); a missing directory is MANIFEST_NOT_FOUND.
+            /// in name order, and reports how many were added and which were rejected and why: a bad manifest
+            /// keeps no other module out, and a folder discovered a second time reports its modules as
+            /// DUPLICATE_NAME. An error only when nothing could be looked at: a directory that is missing or
+            /// cannot be listed is MANIFEST_NOT_FOUND.
             /// </summary>
-            [[nodiscard]] core::result<u32> discover(const std::filesystem::path &searchDirectory);
+            [[nodiscard]] core::result<discover_report> discover(const std::filesystem::path &searchDirectory);
 
             /*---------------------------------------------------------------*/
             // Synchronous operations (main thread, outside a frame).

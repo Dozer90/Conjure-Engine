@@ -17,6 +17,8 @@ kind: header
 
 | File | Description |
 |---|---|
+| [`discover_rejection`](module-manager/discover-rejection.md) | A manifest that <code>module_manager::discover()</code> found and did not add, with the error <code>add_manifest()</code> gave. |
+| [`discover_report`](module-manager/discover-report.md) | What <code>module_manager::discover()</code> did with the manifests it found. |
 | [`module_manager::pending_operation`](module-manager/module-manager-pending-operation.md) |  |
 | [`module_manager_desc`](module-manager/module-manager-desc.md) |  |
 

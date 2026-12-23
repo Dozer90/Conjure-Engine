@@ -36,7 +36,10 @@ using namespace conjure::modules;
 CONJURE_DEFINE_LOG_CATEGORY(LOG_TOOL, "tool");
 
 result<void> load_project_modules(module_manager &manager, const std::filesystem::path &modulesDirectory) {
-    CONJURE_TRY(manager.discover(modulesDirectory));            // every <dir>/*/module.json, in name order
+    CONJURE_TRY_ASSIGN(const discover_report found, manager.discover(modulesDirectory));   // <dir>/*/module.json
+    for (const discover_rejection &rejection : found.rejected) {
+        CONJURE_LOG_WARN(LOG_TOOL, "{}", rejection.reason.message());                       // the others are added
+    }
     const result<void> all = manager.load_all();                 // dependency order; continues past failures
 
     const module_registry &registry = manager.registry();
@@ -107,7 +110,7 @@ Before anything is loaded, add consumers (`add_consumer()`, applied in add order
 | Call | Behaviour |
 |---|---|
 | `add_manifest(path)` | parses `module.json`; the module root is the file's directory. `SKIPPED` when the manifest excludes this platform |
-| `discover(directory)` | `add_manifest()` for every immediate subdirectory holding a `module.json`, in name order; returns the count, collects per-module errors into one error while still adding the valid ones; a missing directory is `MANIFEST_NOT_FOUND` |
+| `discover(directory)` | `add_manifest()` for every immediate subdirectory holding a `module.json`, in name order; returns a `discover_report` with the count added and each rejected manifest with its error (a bad one keeps no other out); a directory that is missing or cannot be listed is `MANIFEST_NOT_FOUND` |
 | `add_static_module(desc)` | a module compiled into the host; the descriptor must outlive the manager |
 | `load_all()` | resolves every registered module, loads in order, continues past failures and returns the first error |
 | `load(id)` | loads the module and the transitive closure of its dependencies, stopping at the first failure (earlier successes stay loaded) |
@@ -327,7 +330,7 @@ binary and applies nothing; `FAILED` modules may be loaded again after the cause
 |---|---|
 | `module_manager(const module_manager_desc &, event_bus &)` | the host object; the destructor calls `unload_all()` |
 | `void add_consumer(module_consumer &)` / `void remove_consumer(module_consumer &)` / `void provide_service<T>(T &)` | host set-up, before anything loads |
-| `result<module_id> add_static_module(const static_module_desc &)` / `add_manifest(path)` / `result<u32> discover(directory)` | registration |
+| `result<module_id> add_static_module(const static_module_desc &)` / `add_manifest(path)` / `result<discover_report> discover(directory)` | registration |
 | `result<void> load_all()` / `load(id)` / `unload(id[, policy])` / `reload(id, scope)` / `void unload_all()` | synchronous operations |
 | `void request_load(id)` / `request_unload(id, policy)` / `request_reload(id, scope)` / `void apply_pending()` / `usize pending_count()` | deferred operations |
 | `const module_registry &registry()` / `const service_table &services()` / `const module_manager_desc &desc()` / `bool any_loaded()` | views |

@@ -104,7 +104,8 @@ the module's unloaded dependencies and stops at the first failure. Resolution fa
 (`ENGINE_VERSION_MISMATCH`, `FEATURE_UNAVAILABLE`, `DEPENDENCY_MISSING`, `DEPENDENCY_VERSION`,
 `DEPENDENCY_CYCLE`, `DEPENDENCY_FAILED`, `MULTIPLE_GAME_MODULES`) mark the record `FAILED` like any
 other load failure. `DEPENDENCY_MISSING` names the actual cause: a module that is not registered,
-one `SKIPPED` on this platform, or one `FAULTED` (with its error). `discover()` returns
+one `SKIPPED` on this platform, or one `FAULTED` (with its error). `discover()` reports how many modules it
+added and which manifests it rejected and why (`discover_report`): a bad one keeps no other out. It returns
 `MANIFEST_NOT_FOUND` for a search directory that does not exist or cannot be listed (also when the
 listing fails halfway: every directory walk uses the non-throwing `increment(error_code)`); an
 unreadable directory never passes for an empty one. `request_load/unload/reload` enqueue;
