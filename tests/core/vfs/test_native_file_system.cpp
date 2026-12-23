@@ -1586,6 +1586,51 @@ TEST_SUITE("core/native_file_system") {
         CHECK_FALSE(std::filesystem::exists(std::filesystem::symlink_status(tree, ignored)));
     }
 
+#if !CONJURE_PLATFORM_WINDOWS
+    TEST_CASE("remove_native_entry - removes what is in a folder without write permission when told to") {
+        const testing::temp_directory directory("core_vfs_remove_locked_folder");
+        CONJURE_REQUIRE_OK(directory.write_text("tree/inner/kept.so", "kept"));
+        const std::filesystem::path tree = directory.file("tree");
+        const std::filesystem::perm_options replace = std::filesystem::perm_options::replace;
+        std::error_code error = {};
+        SUBCASE("one that can be read") {
+            const std::filesystem::perms readOnly =
+              std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec;
+            std::filesystem::permissions(tree / "inner", readOnly, replace, error);
+        }
+        SUBCASE("one that cannot") {
+            std::filesystem::permissions(tree / "inner", std::filesystem::perms::none, replace, error);
+        }
+        REQUIRE_FALSE(error);
+        const result<void> removed = remove_native_entry(tree, read_only_files::REMOVE);
+        // Given back before anything can stop the case, so the temporary folder can be removed.
+        std::filesystem::permissions(tree / "inner", std::filesystem::perms::owner_all, replace, error);
+        CONJURE_CHECK_OK(removed);
+        CHECK_FALSE(std::filesystem::exists(std::filesystem::symlink_status(tree, error)));
+    }
+#endif
+
+    TEST_CASE("flush_native_file - flushes a file somebody else wrote and leaves it as it was") {
+        const testing::temp_directory directory("core_vfs_flush");
+        CONJURE_REQUIRE_OK(directory.write_text("new.dll", "library"));
+        const std::filesystem::path path = directory.file("new.dll");
+        const std::filesystem::file_time_type written = std::filesystem::last_write_time(path);
+        const u64 before = internal::flushed_file_count();
+        CONJURE_CHECK_OK(flush_native_file(path));
+        CHECK(internal::flushed_file_count() == before + 1);
+        {
+            // A copied file keeps the read-only mark of a build or a project kept in version control.
+            const scoped_read_only_file readOnly(path);
+            CONJURE_CHECK_OK(flush_native_file(path));
+            CHECK(internal::flushed_file_count() == before + 2);
+            CHECK((std::filesystem::status(path).permissions() & ANY_WRITE) == std::filesystem::perms::none);
+        }
+        CHECK(read_native(path) == "library");
+        CHECK(std::filesystem::last_write_time(path) == written);
+        CONJURE_CHECK_ERROR(flush_native_file(directory.file("missing.dll")), error_code::NOT_FOUND);
+        CHECK(internal::flushed_file_count() == before + 2);
+    }
+
     TEST_CASE("native_kind_of - says what an entry is by itself, and NOT_FOUND only for nothing") {
         const testing::temp_directory directory("core_vfs_kind");
         CONJURE_REQUIRE_OK(directory.write_text("folder/file.txt", "file"));
@@ -1667,7 +1712,10 @@ TEST_SUITE("core/native_file_system") {
         {
             const std::ifstream holder(held, std::ios::binary);
             REQUIRE(holder.is_open());
+            // The move is tried again for about half a second. A lower bound only: load can but lengthen it.
+            const std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
             moved = move_native_entry(held, directory.file("moved.bin"));
+            CHECK(std::chrono::steady_clock::now() - began >= std::chrono::milliseconds(300));
         }
         CONJURE_CHECK_ERROR(moved, error_code::IO_FAILURE);
         REQUIRE_FALSE(moved.has_value());

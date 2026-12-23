@@ -17,7 +17,6 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
-#include <iterator>
 #include <limits>
 #include <span>
 #include <string>
@@ -502,8 +501,12 @@ result<document> document::parse_file(const std::filesystem::path &path) {
         return error(error_code::IO_FAILURE, std::format("cannot open '{}'", path_to_utf8(path)));
     }
 
-    std::string content((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
-    if (stream.bad()) {
+    // The count is compared with the size: a read the system refuses ends some standard libraries' streams like the
+    // end of the file, and the file would pass for an empty one.
+    const std::uintmax_t size = std::filesystem::file_size(path, statusError);
+    std::string content(statusError ? usize{0} : static_cast<usize>(size), '\0');
+    stream.read(content.data(), static_cast<std::streamsize>(content.size()));
+    if (statusError || stream.bad() || static_cast<usize>(stream.gcount()) != content.size()) {
         return error(error_code::IO_FAILURE, std::format("cannot read '{}'", path_to_utf8(path)));
     }
 

@@ -46,18 +46,26 @@ What an entry on disk is by itself, a link not followed: <code>list_native_direc
 
 ```cpp
 enum class read_only_files : u8 {
-    // The operating system decides: some versions of Windows end the removal there (IO_FAILURE).
+    // The operating system decides: some versions of Windows end the removal at such a file, POSIX at the first
+    // entry in such a folder (IO_FAILURE).
     REFUSE,
-    // The attribute is cleared and the file removed.
+    // Windows: the attribute is cleared and the file removed. POSIX: the folder's owner gets every right on it,
+    // and what is in it is removed.
     REMOVE,
 };
 ```
 
-What <code>remove_native_entry</code> does about a read-only file.
+What <code>remove_native_entry</code> does about a read-only file, and on POSIX about a folder its owner may not change.
 
 ## Functions
 
 ### Public
+
+#### `vfs::flush_native_file` {#function-vfs-flush-native-file}
+
+<div class="function-declaration" id="function-vfs-flush-native-file-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../result/result.html">result</a>&lt;<span class="k">void</span>&gt; flush_native_file(<span class="k">const</span> std::filesystem::path &amp;path);</code></pre></div>
+
+<p>Has the operating system push the contents of the file at the on-disk path <code>path</code>, whoever wrote them, to its storage device (FlushFileBuffers, fsync): once this returns, a power cut no longer loses them. The file, its times included, stays as it is. The limits of <code>write_file_atomic</code>&#x27;s flush apply: a volume whose driver has no flush at all is a success with one warning per process, and on macOS fsync does not wait for the drive&#x27;s own write cache. The name is not flushed. Windows: a file that another program keeps from being written, as a virus scanner can for a moment, is tried again for about half a second, and a read-only one is writable until this returns. A link stands for what it names. No VFS rule applies: the path is not normalised or confined to a root; the caller owns it. <code>NOT_FOUND</code> when nothing is at <code>path</code>; <code>IO_FAILURE</code> naming it when it cannot be opened or the device reports an error.</p>
 
 #### `vfs::is_file_in_use` {#function-vfs-is-file-in-use}
 
@@ -93,7 +101,7 @@ What <code>remove_native_entry</code> does about a read-only file.
 
 <div class="function-declaration" id="function-vfs-remove-native-entry-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../result/result.html">result</a>&lt;<span class="k">void</span>&gt; remove_native_entry( <span class="k">const</span> std::filesystem::path &amp;path, <a href="native-file-system.html#symbol-vfs-read-only-files">read_only_files</a> readOnly = read_only_files::REFUSE );</code></pre></div>
 
-<p>Removes the entry at the on-disk path <code>path</code> and, for a folder, everything in it, deepest first. A link (a symbolic link, a junction on Windows, a broken one too) is removed as a link: what it points at stays, and a link met inside a folder is never followed either. Nothing at <code>path</code> is success. The first entry that cannot be removed (on Windows, a file another program holds open without sharing deletion; on POSIX, one in a folder without write permission) ends the removal with <code>IO_FAILURE</code> whose message names that entry and the operating system&#x27;s reason (&quot;remove &#x27;&lt;entry&gt;&#x27;: ...&quot;; &quot;list &#x27;&lt;folder&gt;&#x27;: ...&quot; for a folder that cannot be read); what was removed before it stays removed, nothing after it is touched. Messages name entries in the form given (the path, then the names below it; never the extended-length form), with &#x27;/&#x27; separators. Each link is judged when the walk reaches it, so the removal is not safe against another program that replaces a folder in the tree with a link while it runs: what that link points at would then be removed. No VFS rule applies: the path is not normalised or confined to a root; the caller owns it. <code>INVALID_ARGUMENT</code>, with nothing removed, for a path that names no entry: an empty one, one that ends in a separator, and one whose last part is &quot;.&quot; or &quot;..&quot;. <code>readOnly</code> says what happens to a read-only file on Windows, where some versions refuse to delete one; on POSIX a file&#x27;s own mode never keeps it from being removed.</p>
+<p>Removes the entry at the on-disk path <code>path</code> and, for a folder, everything in it, deepest first. A link (a symbolic link, a junction on Windows, a broken one too) is removed as a link: what it points at stays, and a link met inside a folder is never followed either. Nothing at <code>path</code> is success. The first entry that cannot be removed (on Windows, a file another program holds open without sharing deletion; on POSIX, one in a folder without write permission, see <code>readOnly</code>) ends it with <code>IO_FAILURE</code> whose message names that entry and the operating system&#x27;s reason (&quot;remove &#x27;&lt;entry&gt;&#x27;: ...&quot;; &quot;list &#x27;&lt;folder&gt;&#x27;: ...&quot; for a folder that cannot be read); what was removed before it stays removed, nothing after it is touched. Messages name entries in the form given (the path, then the names below it; never the extended-length form), with &#x27;/&#x27; separators. Each link is judged when the walk reaches it, so the removal is not safe against another program that replaces a folder in the tree with a link while it runs: what that link points at would then be removed. No VFS rule applies: the path is not normalised or confined to a root; the caller owns it. <code>INVALID_ARGUMENT</code>, with nothing removed, for a path that names no entry: an empty one, one that ends in a separator, and one whose last part is &quot;.&quot; or &quot;..&quot;. <code>readOnly</code> says what happens to a read-only file on Windows, where some versions refuse to delete one, and to what is in a folder without its owner&#x27;s write permission on POSIX, where a file&#x27;s own mode never matters.</p>
 
 #### `vfs::write_native_file_atomic` {#function-vfs-write-native-file-atomic}
 

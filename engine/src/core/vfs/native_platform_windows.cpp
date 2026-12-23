@@ -105,6 +105,24 @@ namespace {
         );
     }
 
+    // What a flush that ended with 'platformError' (0: it succeeded) is to the caller.
+    result<void> flush_result(DWORD platformError, std::string_view displayPath) {
+        if (platformError == ERROR_SUCCESS) {
+            internal::note_flushed_file();
+            return result<void>::success();
+        }
+        if (internal::flush_is_unsupported(platformError)) {
+            internal::note_unflushable_volume(displayPath);
+            return result<void>::success();
+        }
+        return io_failure("flush", displayPath, platformError);
+    }
+
+    // How often, and how far apart, a move or a flush is tried again while another program (a virus scanner, an
+    // indexer) holds the entry: about half a second.
+    constexpr u32 HELD_ENTRY_ATTEMPTS = 11;
+    constexpr DWORD HELD_ENTRY_PAUSE_MILLISECONDS = 50;
+
     // Writes all of 'data' at the handle's file position. Returns the Win32 error code, ERROR_SUCCESS
     // when every byte was taken.
     DWORD write_all(HANDLE handle, std::span<const std::byte> data) noexcept {
@@ -415,15 +433,42 @@ result<void> internal::write_file_flushed(
     // metadata are on the device and the device has been told to empty its own write cache.
     const DWORD flushError = FlushFileBuffers(handle) != 0 ? ERROR_SUCCESS : GetLastError();
     CloseHandle(handle);
-    if (flushError == ERROR_SUCCESS) {
-        note_flushed_file();
-        return result<void>::success();
+    return flush_result(flushError, displayPath);
+}
+
+result<void> internal::flush_file(const std::filesystem::path &path, std::string_view displayPath) {
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        const DWORD errorCode = GetLastError();
+        const bool isMissing = errorCode == ERROR_FILE_NOT_FOUND || errorCode == ERROR_PATH_NOT_FOUND;
+        return isMissing ? not_found(displayPath) : io_failure("flush", displayPath, errorCode);
     }
-    if (flush_is_unsupported(flushError)) {
-        note_unflushable_volume(displayPath);
-        return result<void>::success();
+    // A flush needs a handle that may write, which Windows gives nobody for a read-only file.
+    const bool isReadOnly = (attributes & FILE_ATTRIBUTE_READONLY) != 0;
+    const DWORD writable = attributes & ~static_cast<DWORD>(FILE_ATTRIBUTE_READONLY);
+    if (isReadOnly && SetFileAttributesW(path.c_str(), writable != 0 ? writable : FILE_ATTRIBUTE_NORMAL) == 0) {
+        return io_failure("flush", displayPath, GetLastError());
     }
-    return io_failure("flush", displayPath, flushError);
+    constexpr DWORD SHARE_ALL = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    DWORD flushError = ERROR_SUCCESS;
+    for (u32 attempt = 1;; ++attempt) {
+        const HANDLE handle = CreateFileW(path.c_str(), GENERIC_WRITE, SHARE_ALL, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (handle != INVALID_HANDLE_VALUE) {
+            flushError = FlushFileBuffers(handle) != 0 ? ERROR_SUCCESS : GetLastError();
+            CloseHandle(handle);
+            break;
+        }
+        flushError = GetLastError();
+        const bool mayPass = flushError == ERROR_SHARING_VIOLATION || flushError == ERROR_USER_MAPPED_FILE;
+        if (!mayPass || attempt == HELD_ENTRY_ATTEMPTS) {
+            break;
+        }
+        Sleep(HELD_ENTRY_PAUSE_MILLISECONDS);
+    }
+    if (isReadOnly && SetFileAttributesW(path.c_str(), attributes) == 0 && flushError == ERROR_SUCCESS) {
+        return io_failure("mark as read-only", displayPath, GetLastError());
+    }
+    return flush_result(flushError, displayPath);
 }
 
 bool internal::flush_is_unsupported(u32 platformError) noexcept {
@@ -587,8 +632,6 @@ result<void> internal::move_entry(
   const std::filesystem::path &target,
   std::string_view displayPath
 ) {
-    constexpr u32 ATTEMPT_COUNT = 11;
-    constexpr DWORD PAUSE_MILLISECONDS = 50;
     for (u32 attempt = 1;; ++attempt) {
         // No flag: an entry at 'target' is not replaced, and a move to another volume fails instead of copying.
         if (MoveFileExW(source.c_str(), target.c_str(), 0) != 0) {
@@ -603,10 +646,10 @@ result<void> internal::move_entry(
         }
         // A folder with an open file in it is refused with "access denied", a file held open with a sharing violation.
         const bool mayPass = errorCode == ERROR_SHARING_VIOLATION || errorCode == ERROR_ACCESS_DENIED;
-        if (!mayPass || attempt == ATTEMPT_COUNT) {
+        if (!mayPass || attempt == HELD_ENTRY_ATTEMPTS) {
             return io_failure("move", displayPath, errorCode);
         }
-        Sleep(PAUSE_MILLISECONDS);
+        Sleep(HELD_ENTRY_PAUSE_MILLISECONDS);
     }
 }
 

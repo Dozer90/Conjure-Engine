@@ -139,6 +139,11 @@ namespace conjure::core::vfs::internal {
     );
 
     /// <summary>
+    /// The system's part of vfs::flush_native_file, whose comment has the rule. 'displayPath' is used in messages.
+    /// </summary>
+    [[nodiscard]] result<void> flush_file(const std::filesystem::path &path, std::string_view displayPath);
+
+    /// <summary>
     /// Creates the regular file at 'path', which must not exist yet, so that only the user the process
     /// runs as may open it, and writes 'data'. The restriction is part of the creation, so the file is
     /// never visible with wider access: on POSIX it is created with mode 0600 (open with O_EXCL, then
@@ -189,25 +194,25 @@ namespace conjure::core::vfs::internal {
     /// <summary>
     /// True when a flush refused with 'platformError' means the volume or its driver has no flush, not
     /// that the device failed: ERROR_INVALID_FUNCTION and ERROR_NOT_SUPPORTED on Windows, EINVAL and
-    /// ENOTSUP on POSIX. write_file_flushed keeps such a file; every other code fails the write.
+    /// ENOTSUP on POSIX. write_file_flushed and flush_file accept that; every other code fails them.
     /// </summary>
     [[nodiscard]] bool flush_is_unsupported(u32 platformError) noexcept;
 
     /// <summary>
-    /// How many files write_file_flushed has pushed to their storage device in this process. A
+    /// How many files write_file_flushed and flush_file have pushed to their storage device in this process. A
     /// statistic: tests and benchmarks read it to see that a write was durable. It only ever grows.
     /// </summary>
     [[nodiscard]] u64 flushed_file_count() noexcept;
 
     /// <summary>
-    /// Counts one flushed file. Called by write_file_flushed only, right after the flush succeeded.
+    /// Counts one flushed file. Called by write_file_flushed and flush_file only, right after the flush succeeded.
     /// </summary>
     void note_flushed_file() noexcept;
 
     /// <summary>
     /// Records that the volume holding 'displayPath' cannot flush: the first call of the process logs
     /// a WARN, later ones are silent, so a project on such a volume does not log on every save. Called
-    /// by write_file_flushed only.
+    /// by write_file_flushed and flush_file only.
     /// </summary>
     void note_unflushable_volume(std::string_view displayPath);
 

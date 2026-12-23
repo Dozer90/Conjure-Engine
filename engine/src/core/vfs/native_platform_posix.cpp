@@ -68,6 +68,19 @@ namespace {
         return outcome == 0 ? 0 : errno;
     }
 
+    // What a flush that ended with 'platformError' (0: it succeeded) is to the caller.
+    result<void> flush_result(int platformError, std::string_view displayPath) {
+        if (platformError == 0) {
+            internal::note_flushed_file();
+            return result<void>::success();
+        }
+        if (internal::flush_is_unsupported(static_cast<u32>(platformError))) {
+            internal::note_unflushable_volume(displayPath);
+            return result<void>::success();
+        }
+        return io_failure("flush", displayPath, platformError);
+    }
+
     // Read and write for the owner, nothing for the group or for others.
     constexpr mode_t OWNER_ONLY_MODE = S_IRUSR | S_IWUSR;
 
@@ -195,15 +208,20 @@ result<void> internal::write_file_flushed(
     // The write above only reached the page cache; the flush returns once the device holds the file.
     const int flushError = flush_to_device(descriptor);
     ::close(descriptor);
-    if (flushError == 0) {
-        note_flushed_file();
-        return result<void>::success();
+    return flush_result(flushError, displayPath);
+}
+
+result<void> internal::flush_file(const std::filesystem::path &path, std::string_view displayPath) {
+    int descriptor = -1;
+    do {
+        descriptor = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    } while (descriptor < 0 && errno == EINTR);
+    if (descriptor < 0) {
+        return errno == ENOENT ? not_found(displayPath) : io_failure("flush", displayPath, errno);
     }
-    if (flush_is_unsupported(static_cast<u32>(flushError))) {
-        note_unflushable_volume(displayPath);
-        return result<void>::success();
-    }
-    return io_failure("flush", displayPath, flushError);
+    const int flushError = flush_to_device(descriptor);
+    ::close(descriptor);
+    return flush_result(flushError, displayPath);
 }
 
 bool internal::flush_is_unsupported(u32 platformError) noexcept {

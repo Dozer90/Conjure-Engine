@@ -437,6 +437,7 @@ namespace conjure::core::vfs {
     [[nodiscard]] result<bool> is_file_in_use(const std::filesystem::path &path);  // Windows: open or running, so not replaceable; POSIX: always false
     [[nodiscard]] result<native_entry_kind> native_kind_of(const std::filesystem::path &path);  // links not followed; NOT_FOUND only for nothing there
     [[nodiscard]] result<void> move_native_entry(const std::filesystem::path &from, const std::filesystem::path &to);  // same volume, links as links, replaces nothing
+    [[nodiscard]] result<void> flush_native_file(const std::filesystem::path &path);  // to the storage device, as write_file_atomic does with its own
     class memory_file_system final : public file_system { /* in-memory tree; thread-safe via mutex; write times from a counter */ };
     class mount_table final : public file_system {   // "scheme://path" routing: project://, assets://, engine://, cooked://, modules://<name>/
         public: [[nodiscard]] result<void> mount(std::string_view scheme, std::shared_ptr<file_system> backend);   // ALREADY_EXISTS

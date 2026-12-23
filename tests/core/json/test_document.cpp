@@ -6,8 +6,14 @@
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "core/vfs/native_platform.h"
+
+// The refused read needs a lock on the file's bytes, which only the operating system gives.
+#if CONJURE_PLATFORM_WINDOWS
+    #include <Windows.h>
+#endif
 
 #include <array>
 #include <atomic>
@@ -201,6 +207,28 @@ TEST_SUITE("core/document") {
         CHECK(folder.get_error().generic_code() == error_code::IO_FAILURE);
         CHECK(folder.get_error().message().find("not a regular file") != std::string::npos);
     }
+
+#if CONJURE_PLATFORM_WINDOWS
+    TEST_CASE("document - parse_file reports a file whose read is refused, not an empty one") {
+        // Another handle has the bytes locked: the file opens, and every read of it fails. The stream of Microsoft's
+        // standard library then ends as at the end of the file.
+        const testing::temp_directory directory("core_json_refused_read");
+        const std::filesystem::path file = directory.write_file("locked.json", R"({"width": 1920})");
+        const DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+        const HANDLE holder = CreateFileW(file.c_str(), GENERIC_READ, share, nullptr, OPEN_EXISTING, 0, nullptr);
+        REQUIRE(holder != INVALID_HANDLE_VALUE);
+        OVERLAPPED start = {};
+        const BOOL locked = LockFileEx(holder, LOCKFILE_EXCLUSIVE_LOCK, 0, MAXDWORD, 0, &start);
+        const result<document> refused = document::parse_file(file);
+        CloseHandle(holder);
+        REQUIRE(locked != 0);
+        CONJURE_CHECK_ERROR(refused, error_code::IO_FAILURE);
+        REQUIRE_FALSE(refused.has_value());
+        CHECK(refused.get_error().message().find("cannot read") != std::string::npos);
+        CHECK(refused.get_error().message().find("locked.json") != std::string::npos);
+        CHECK(document::parse_file(file).has_value());
+    }
+#endif
 
     TEST_CASE("document - parse_file skips a leading UTF-8 byte order mark") {
         const testing::temp_directory directory("core_json_bom");

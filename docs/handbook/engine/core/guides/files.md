@@ -64,6 +64,7 @@ normally receives a `vfs::file_system &` (the mount table) and never touches `st
 | Ask what is there, a link not followed | `vfs::native_kind_of(path)` |
 | Ask whether a program keeps a file there from being replaced | `vfs::is_file_in_use(path)` |
 | Move a file, a folder or a link there without replacing anything | `vfs::move_native_entry(from, to)` |
+| Make sure a power cut does not lose a file that is there | `vfs::flush_native_file(path)` |
 | Keep a secret other accounts of the machine must not read | `vfs::write_private_file(path, bytes)` on an on-disk path: a new file created owner-only (mode 0600; on Windows an access control list naming the process user alone) replaces `path`; `UNSUPPORTED` on FAT and exFAT; not flushed. `vfs::is_private_file(path)` checks an existing file |
 | Check a name the user typed before creating it | `vfs::path_utils::is_portable_name(name)` |
 | Check or describe an entry | `files.exists(path)`, `files.stat(path)` |
@@ -234,7 +235,9 @@ symbolic link, broken or not, or a Windows junction) that they meet in a folder 
   (`remove '<entry>': ...`, or `list '<folder>': ...` for a folder it cannot read). What was removed before it stays
   removed, and nothing after it is touched. A path that names no entry (empty, ending in a separator, or ending in
   `.` or `..`) is `INVALID_ARGUMENT`, with nothing removed. Some versions of Windows refuse to delete a read-only file: with
-  `read_only_files::REMOVE` as the second argument its attribute is cleared then and the file removed.
+  `read_only_files::REMOVE` as the second argument its attribute is cleared then and the file removed. On Linux and
+  macOS what is in a folder without its owner's write permission cannot be removed; with `REMOVE` the owner gets the
+  permission first.
 
 `vfs::native_kind_of(path)` answers the kind of one entry, a link as `LINK`. `NOT_FOUND` means that the system says
 nothing is there; when it cannot look (a share that does not answer, a folder that refuses it), the error is
@@ -244,6 +247,10 @@ nothing is there; when it cannot look (a share that does not answer, a folder th
 link, a broken one too. It replaces nothing: something at `to` is `ALREADY_EXISTS`, nothing at `from` is `NOT_FOUND`,
 and another volume is `IO_FAILURE`, never a copy. On Windows a virus scanner or an indexer can hold a file for a moment,
 so a move that is refused for that reason is tried again for about half a second.
+
+`vfs::flush_native_file(path)` has the system push a file's contents to its storage device, as `write_file_atomic()`
+does with the files it writes, and with the same limits. Call it on files that another function or program wrote, before
+you delete what they replace.
 
 `vfs::is_file_in_use(path)` says before a replacement whether it would fail. On Windows a file is in use while anybody
 has it open and while it runs as a program or a loaded library; of a read-only file only the open handles are seen. On
@@ -436,6 +443,7 @@ file system. `file::read_at()` is safe from several threads on one handle.
 | `result<void> remove_native_entry(const path &, read_only_files = REFUSE)` | remove an on-disk entry (a folder whole); links never followed |
 | `result<native_entry_kind> native_kind_of(const path &)` | what an on-disk entry is by itself; `NOT_FOUND` only for nothing, `IO_FAILURE` when the system cannot look |
 | `result<void> move_native_entry(const path &, const path &)` | move an on-disk entry on its volume, a link as a link; replaces nothing |
+| `result<void> flush_native_file(const path &)` | push a file's contents to its storage device, whoever wrote them |
 | `result<bool> is_file_in_use(const path &)` | whether an open handle or a running program keeps a file from being replaced (Windows) |
 | `memory_file_system()` / `void set_read_only(bool)` / `u64 write_counter() const` | in-memory tree |
 | `result<void> mount_table::mount(string_view scheme, shared_ptr<file_system>)` / `unmount(scheme)` | bind or unbind a scheme |

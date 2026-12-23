@@ -677,6 +677,14 @@ result<void> conjure::core::vfs::remove_native_entry(const std::filesystem::path
         return internal::io_error("remove", displayPath, code);
     }
     if (status.type() == std::filesystem::file_type::directory) {
+        // POSIX removes a name from a folder only with every right of its owner on the folder.
+        const std::filesystem::perms owner = std::filesystem::perms::owner_all;
+        const bool isLocked = CONJURE_PLATFORM_WINDOWS == 0 && (status.permissions() & owner) != owner;
+        if (isLocked && readOnly == read_only_files::REMOVE) {
+            // A refusal shows below, with the entry that could not be removed.
+            std::error_code ignored = {};
+            std::filesystem::permissions(nativePath, owner, std::filesystem::perm_options::add, ignored);
+        }
         CONJURE_TRY_ASSIGN(const std::vector<native_entry> children, list_native_directory(path));
         for (const native_entry &child : children) {
             CONJURE_TRY(remove_native_entry(child.path, readOnly));
@@ -728,6 +736,10 @@ result<void> conjure::core::vfs::move_native_entry(
         }
     }
     return internal::move_entry(internal::extend_native_path(from), target, internal::path_to_utf8(from));
+}
+
+result<void> conjure::core::vfs::flush_native_file(const std::filesystem::path &path) {
+    return internal::flush_file(internal::extend_native_path(path), internal::path_to_utf8(path));
 }
 
 

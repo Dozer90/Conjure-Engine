@@ -173,31 +173,32 @@ namespace conjure::core::vfs {
     [[nodiscard]] CONJURE_API result<native_entry_kind> native_kind_of(const std::filesystem::path &path);
 
     /// <summary>
-    /// What remove_native_entry does about a read-only file.
+    /// What remove_native_entry does about a read-only file, and on POSIX about a folder its owner may not change.
     /// </summary>
     enum class read_only_files : u8 {
-        // The operating system decides: some versions of Windows end the removal there (IO_FAILURE).
+        // The operating system decides: some versions of Windows end the removal at such a file, POSIX at the first
+        // entry in such a folder (IO_FAILURE).
         REFUSE,
-        // The attribute is cleared and the file removed.
+        // Windows: the attribute is cleared and the file removed. POSIX: the folder's owner gets every right on it,
+        // and what is in it is removed.
         REMOVE,
     };
 
     /// <summary>
-    /// Removes the entry at the on-disk path 'path' and, for a folder, everything in it, deepest first. A link
-    /// (a symbolic link, a junction on Windows, a broken one too) is removed as a link: what it points at
-    /// stays, and a link met inside a folder is never followed either. Nothing at 'path' is success. The first
-    /// entry that cannot be removed (on Windows, a file another program holds open without sharing deletion;
-    /// on POSIX, one in a folder without write permission) ends the removal with IO_FAILURE whose message names
-    /// that entry and the operating system's reason ("remove '&lt;entry&gt;': ..."; "list '&lt;folder&gt;': ..."
-    /// for a folder that cannot be read); what was removed before it stays removed, nothing after it is
-    /// touched. Messages name entries in the form given (the path, then the names below it; never the
-    /// extended-length form), with '/' separators. Each link is judged when the walk reaches it, so the
-    /// removal is not safe against another program that replaces a folder in the tree with a link while it
-    /// runs: what that link points at would then be removed. No VFS rule applies: the path is not normalised
-    /// or confined to a root; the caller owns it. INVALID_ARGUMENT, with nothing removed, for a path that
-    /// names no entry: an empty one, one that ends in a separator, and one whose last part is "." or "..".
-    /// 'readOnly' says what happens to a read-only file on Windows, where some versions refuse to delete one; on POSIX
-    /// a file's own mode never keeps it from being removed.
+    /// Removes the entry at the on-disk path 'path' and, for a folder, everything in it, deepest first. A link (a
+    /// symbolic link, a junction on Windows, a broken one too) is removed as a link: what it points at stays, and a
+    /// link met inside a folder is never followed either. Nothing at 'path' is success. The first entry that cannot be
+    /// removed (on Windows, a file another program holds open without sharing deletion; on POSIX, one in a folder
+    /// without write permission, see 'readOnly') ends it with IO_FAILURE whose message names that entry and the
+    /// operating system's reason ("remove '&lt;entry&gt;': ..."; "list '&lt;folder&gt;': ..." for a folder that cannot
+    /// be read); what was removed before it stays removed, nothing after it is touched. Messages name entries in the
+    /// form given (the path, then the names below it; never the extended-length form), with '/' separators. Each link
+    /// is judged when the walk reaches it, so the removal is not safe against another program that replaces a folder in
+    /// the tree with a link while it runs: what that link points at would then be removed. No VFS rule applies: the
+    /// path is not normalised or confined to a root; the caller owns it. INVALID_ARGUMENT, with nothing removed, for a
+    /// path that names no entry: an empty one, one that ends in a separator, and one whose last part is "." or "..".
+    /// 'readOnly' says what happens to a read-only file on Windows, where some versions refuse to delete one, and to
+    /// what is in a folder without its owner's write permission on POSIX, where a file's own mode never matters.
     /// </summary>
     [[nodiscard]] CONJURE_API result<void> remove_native_entry(
       const std::filesystem::path &path,
@@ -219,6 +220,19 @@ namespace conjure::core::vfs {
       const std::filesystem::path &from,
       const std::filesystem::path &to
     );
+
+    /// <summary>
+    /// Has the operating system push the contents of the file at the on-disk path 'path', whoever wrote them, to its
+    /// storage device (FlushFileBuffers, fsync): once this returns, a power cut no longer loses them. The file, its
+    /// times included, stays as it is. The limits of write_file_atomic's flush apply: a volume whose driver has no
+    /// flush at all is a success with one warning per process, and on macOS fsync does not wait for the drive's own
+    /// write cache. The name is not flushed. Windows: a file that another program keeps from being written, as a virus
+    /// scanner can for a moment, is tried again for about half a second, and a read-only one is writable until this
+    /// returns. A link stands for what it names. No VFS rule applies: the path is not normalised or confined to a root;
+    /// the caller owns it. NOT_FOUND when nothing is at 'path'; IO_FAILURE naming it when it cannot be opened or the
+    /// device reports an error.
+    /// </summary>
+    [[nodiscard]] CONJURE_API result<void> flush_native_file(const std::filesystem::path &path);
 
     /// <summary>
     /// Whether another program, or this one, holds the file at the on-disk path 'path' in a way that keeps it from
