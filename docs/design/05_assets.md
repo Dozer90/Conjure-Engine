@@ -173,7 +173,16 @@ CSR arrays (`mFirstEdge`/`mEdgeCount` per record, rebuilt after each import batc
 A snapshot is persisted to `.conjure/cache/db.bin` (records, string table, edges, versioned header)
 so start-up does not hash every source; it is purely a cache, rebuilt if missing or stale. Since 2026-12-23 (format
 version 2; version 1 is still read) it also keeps the records of copies that were left out, and which paths lost their
-uuid to a copy (3.7).
+uuid to a copy (3.7). `open()` uses a snapshot whose mounts are the first ones configured, in the same order, and no
+other: a mount added after them has no records until the next scan, so an engine that mounts one folder more imports no
+project again (amended 2026-12-24, code sweep F034).
+
+The engine mounts `assets`, `engine` (read-only) and, for a project, `modules`: one file system whose first path segment
+is a module, over the first content folder of every module that is loaded. Its files are `modules://<name>/x` assets. A
+folder inside the project is writable, so a scan writes the missing `.meta` files there; one outside it is read-only,
+and a file without a `.meta` is `META_INVALID`. A folder that is, lies in or holds the project's assets folder is not
+indexed, or one file would be two records with one uuid; neither is one that holds the project. Hot reload does not
+watch the mount, and no editor command writes to it (amended 2026-12-24, code sweep F034).
 
 ### 2.8 Cooked blob (`cooked_blob.h`)
 
@@ -652,6 +661,12 @@ handles or a source deleted from disk must not block it. Decided in the 2026-11-
 statuses are skipped with a warning (`'<path>' skipped: record is NO_IMPORTER`), which the export report copies.
 `META_INVALID`, `DUPLICATE_UUID`, `CYCLIC_DEPENDENCY` and `IMPORT_FAILED` still fail the cook, and so does a
 skipped status on a record that `mRoots` or `mAlwaysInclude` names or that a member depends on.
+
+**Module content** (amended 2026-12-24, code sweep F034). `cook_settings::rootPrefixes` makes every record below an
+asset path prefix a root, with or without `includeAll`, and `skipPrefixes` keeps the records below one from being any.
+The export skips `modules://` and names `modules://<name>/` for each module that ships: a module opens its files by paths
+the cook cannot see, and an editor-only module's files are not the game's. A stray below a root prefix is a warning, as
+above, and so is a `COOK_WHEN_REFERENCED` record (a font, a UI document) there that nothing reaches.
 
 **What scripts name** (amended 2026-12-23, #267). A scene's or a prefab's dependencies are the asset fields of its
 components. The fields of a script are JSON inside the script component and are no dependencies: loading a scene does
@@ -1186,8 +1201,8 @@ needs an `asset_manager *` in a deserialisation context.
 const char *id; std::unique_ptr<asset_importer> (*create)(); }` and `assets::asset_type_extension_desc {
 EXTENSION_POINT{"assets.type"}; const char *name; uint32_t version; asset_type_flags flags;
 std::unique_ptr<asset_loader> (*createLoader)(); }` (R37). The engine's `assets_module_consumer` calls the
-factories and `register_type` / `register_importer` on attach, mounts the manifest's content directories as
-`modules://<name>/` (R24) and calls `asset_manager::add_source` for module packs; detach calls
+factories and `register_type` / `register_importer` on attach, mounts the manifest's first content directory as
+`modules://<name>/` (R24), in the VFS and in the asset database (2.7), and calls `asset_manager::add_source` for module packs; detach calls
 `unregister_type` / `unregister_importer`, which are refused while work is in flight or slots of the type are
 loaded. A type's loader and the deleters of its payloads are the module's code, so the consumer's `can_detach`
 vetoes an unload or a reload with `IN_USE`, under both unload policies, while any of the module's types has a loaded

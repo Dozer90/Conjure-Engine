@@ -237,6 +237,10 @@ database. The mount's sources, `.meta` files and side files are read through tha
 `db.bin` stay in the database's own. Both forms refuse a repeated name with `ALREADY_EXISTS` and an empty or malformed
 one (such as one holding `://`) with `INVALID_ARGUMENT`.
 
+Add a new mount after the others. `open()` uses a `db.bin` whose mounts are the first ones configured, in the same
+order, and ignores any other, so a mount added elsewhere makes the next start import everything again. The engine adds
+`assets`, then `engine`, then `modules`, which holds the content folders of the project's modules.
+
 The cache is never a source. An assets folder outside the project is mounted as the whole file system with the cache
 (`.conjure/cache`) inside it, so `scan()` and hot reload skip the files at or below the cache root, and `add_file`,
 `create_asset` and `move_asset` refuse such a path with `INVALID_ARGUMENT` (`is_cache_path`). A mount whose own root is

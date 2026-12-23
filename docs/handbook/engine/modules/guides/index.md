@@ -29,7 +29,7 @@ A module does not call into the engine to install things. Its entry function han
 | An asset importer or asset type | the assets descriptors | the asset pipeline |
 | An editor panel or command | the editor descriptors | the editor (editor host only) |
 | C# code | an assembly path (`"managed"` in the manifest, or `register_managed_assembly()`) | the scripting runtime |
-| Content (textures, scenes, prefabs) | a directory listed under `"content"` | mounted as `modules://<name>/`; not part of an exported game yet, and the export warns about it |
+| Content (textures, scenes, prefabs) | a directory listed under `"content"` | the asset pipeline: `modules://<name>/` assets, which an export cooks into the game's pack |
 
 Components a module adds live in the same archetype chunks as engine components and its systems run in the same
 parallel schedule; nothing on a hot path knows which module something came from.

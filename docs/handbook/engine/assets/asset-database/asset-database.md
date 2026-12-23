@@ -282,7 +282,7 @@ class CONJURE_API asset_database
     std::string_view cacheRoot,
     std::string_view platform);</code></pre></div>
 
-<p>Opens the cache under <code>cacheRoot</code> for a platform and loads the <code>db.bin</code> snapshot when it is valid. Must precede <code><a href="#function-scan-1">scan</a>()</code>.</p>
+<p>Opens the cache under <code>cacheRoot</code> for a platform and loads the <code>db.bin</code> snapshot when it is valid: one written with fewer mounts is, when they are the first ones configured, in the same order. Must precede <code><a href="#function-scan-1">scan</a>()</code>.</p>
 
 #### `owners_of_side_file` {#function-owners-of-side-file}
 

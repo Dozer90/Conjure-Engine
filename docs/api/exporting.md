@@ -145,8 +145,8 @@ uses it. Fonts and UI documents are the exception: as in your own assets, they a
 and a warning names each one left out. The content of a module made only for the editor stays out.
 
 When the folder lies in your project, Conjure writes a `.meta` file beside each of its files the first time you open
-the project. Keep those with the files, in version control too. A plugin from somewhere else has to come with them: the
-export stops and names a file that has none.
+the project. Keep those with the files, in version control too. A plugin from somewhere else has to come with them:
+the export stops when a file has none, and the **Console** names the file.
 
 Fonts and UI documents are packed only when something uses them. Your game's UI joins the pack this way:
 

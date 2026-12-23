@@ -97,8 +97,18 @@ attaches to the modules as they are loaded, so their `onActivated` has run by th
 it refuses stays loaded without them. The Console names the modules that failed to load.
 
 The runtime executable runs steps 1 to 5 over the exported tree with the same code; there is no bypass path and one
-test suite covers both hosts. Content directories listed in a manifest are mounted by the assets consumer as
-`modules://<name>/` on attach and unmounted on detach.
+test suite covers both hosts.
+
+The assets consumer mounts a module's content folder, the first one its manifest lists, as `modules://<name>/` on attach
+and unmounts it on detach. The asset database sees the same folder, so its files are assets: refer to them by uuid, or
+load `modules://<name>/x` through the asset manager. That works in the editor and in an exported game. Reading the file
+itself through `modules://` does not work in an exported game.
+
+- In a module inside the project, the editor writes the missing `.meta` files beside the content. Commit them.
+- In one outside the project it writes nothing. Ship a plugin with its `.meta` files: a file without one is no usable
+  asset, and an export that ships the plugin fails.
+- A content folder that is the project's assets folder, or lies in it, is `assets://` already and is not indexed again.
+- A changed file is picked up by the next start of the editor or the next export; hot reload does not watch the folder.
 
 <a id="4-export-layout"></a>
 
@@ -110,8 +120,8 @@ that is not an engine module, not `editorOnly` and not static it writes:
 
 ```
 <out>/modules/<name>/
-  module.json                                   re-serialised: editorOnly dropped, "managed" lists every
-                                                assembly, including those the entry registered
+  module.json                                   re-serialised: editorOnly dropped, "content" empty, "managed"
+                                                lists every assembly, including those the entry registered
   bin/<platform>-<arch>-distribution/           copied as a whole (binary and companions)
   managed/<assemblies>                          each listed assembly copied
 ```
@@ -123,8 +133,9 @@ found outside the project's module folders without a word. The exported `project
 `search_paths` the project uses, and does not require `editorOnly` ones.
 
 A module whose Distribution binary is missing fails with `BINARY_NOT_FOUND` and the message "build the project in
-Distribution first"; a copy error is `EXPORT_FAILED` naming the file. Content directories are not copied raw: the
-asset pipeline cooks them into the game's asset bundles. The runtime then runs section 3 over `<out>/modules/`.
+Distribution first"; a copy error is `EXPORT_FAILED` naming the file. The content folder is not copied: step 2 of
+the export cooks every file in it into the game's pack, except a font or UI document that nothing uses, which is a
+warning. Exporting over the module's own folder is `EXPORT_FAILED` before anything is written. The runtime then runs section 3 over `<out>/modules/`.
 `tests/modules/test_module_export_layout.cpp` pins every rule here.
 
 <a id="5-versioning-and-compatibility"></a>

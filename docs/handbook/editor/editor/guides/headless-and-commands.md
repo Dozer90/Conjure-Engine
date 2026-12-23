@@ -370,7 +370,7 @@ The built-in commands live in `engine/src/editor/core/commands/`, one `commands_
 `register_<group>_commands` that `register_builtin_commands` calls; `commands_game_ui.cpp` holds the four `ui.*`
 commands ([Game UI authoring and generated C#](game-ui-authoring.md)). Their shared helpers are in the private
 `command_support.h`. A command that writes asset files calls `require_writable(context, assetPath)` before its first
-write: a path in a read-only mount of the asset database, the engine's content mounted as `engine://`, answers
+write: a path in the engine's content, mounted read-only as `engine://`, or in a module's, `modules://`, answers
 `READ_ONLY_MOUNT` naming the path, so the command changes nothing; a path of no known mount passes and is left to the
 command's own checks. `ui.create`, `ui.edit`, the `asset.*` commands that write (`asset.reimport` only when it switches
 the importer), `prefab.create`, `prefab.apply`, `scene.save` and `scene.save_as` call it, and `ui.get` answers

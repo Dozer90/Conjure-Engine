@@ -326,7 +326,7 @@ backend may sit behind several schemes, and a mount table may be mounted inside 
 | `assets://` | imported assets |
 | `engine://` | engine-provided content |
 | `cooked://` | cooked output for the runtime |
-| `modules://<name>/` | content shipped by a module |
+| `modules://<name>/` | a module's content, but not in an exported game, which holds it in its pack: load it through the asset manager |
 
 ```cpp
 result<void> stage_scene(vfs::mount_table &mounts) {

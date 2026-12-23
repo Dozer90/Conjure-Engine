@@ -928,7 +928,7 @@ target would run near 30 Hz (amended 2026-12-11, code sweep F230).
 | 2 | `config.validate()`; assert state `CREATED` | `INVALID_CONFIG` / `ALREADY_INITIALISED` |
 | 3 | `core::jobs::job_system::start(job_system_desc{.workerCount = workerCount})` | `JOBS_START_FAILED` |
 | 4 | `frame_memory` | `OUT_OF_MEMORY` (core) |
-| 5 | `core::vfs` mounts: `project://`, `assets://`, `engine://` (engine built-in content), `cooked://`; cooked projects mount `engine://` and `cooked://` only (R24; module content mounts as `modules://<name>/` at step 15) | `PROJECT_NOT_FOUND` |
+| 5 | `core::vfs` mounts: `project://`, `assets://`, `engine://` (engine built-in content), `cooked://`; cooked projects mount `engine://` and `cooked://` only (R24; module content mounts as `modules://<name>/` at step 15; in an exported game it is in the pack, and nothing mounts there) | `PROJECT_NOT_FOUND` |
 | 6 | `platform_subsystem`: window + input (`glfw` or `null`) | `WINDOW_CREATE_FAILED` |
 | 7 | `rhi_subsystem`: `rhi::device::create(device_desc)` + `rhi::swapchain::create`; `AUTO` tries the platform default then the other compiled backend once; skipped when `rendering.enabled == false` | `DEVICE_CREATE_FAILED` |
 | 8 | `assets_subsystem`: `asset_manager` (`cache_asset_source` or, when `cooked`, `pack_asset_source`), `asset_database` + importer registry + polling file watcher (non-cooked only, and only when `assets.hotReload`); `scan()` waits for `post_startup` so every importer is registered first (R33) | `ASSET_DATABASE_FAILED` |
@@ -1069,6 +1069,8 @@ applied (amended 2026-12-22, code sweep F490; amended 2026-12-23, #360).
    #267). `always_include` is project.json's `assets.always_include`, the asset paths that only code names, followed by
    `export_settings::alwaysInclude`; a path that names no asset is a warning, and so is a font file, which only its
    `.font.json` brings (`19_ui_system.md` 12.8; amended 2026-12-24, #242). The database is scanned before the lookups.
+   The content of every module step 4 ships is a root too, as `modules://<name>/` (`05_assets.md` 3.8); a module that
+   lists several content folders, or one that does not exist, is a warning (amended 2026-12-24, code sweep F034).
 3. When scripting is enabled: `dotnet publish managed/Conjure.Bootstrap -c Release -r <rid>
    --self-contained <export_mode == self-contained>` and `dotnet build <project>/Scripts -c Release` into
    `<dir>/managed` (`03_scripting.md` 3.11). A script file that was saved, added or deleted since step 2 began is a
@@ -1081,7 +1083,8 @@ applied (amended 2026-12-22, code sweep F490; amended 2026-12-23, #360).
    and required, and a shipped one that requires an editor-only module. An unloaded one that is not required is a
    warning; one that is `SKIPPED` on this platform, editor-only, or only discovered outside the project's module
    folders is neither (amended 2026-12-23, code sweep F340).
-   The content folder of a module that ships is left out until F034 cooks it, with a warning (amended 2026-12-24).
+   The exported `module.json` lists no content folder, since step 2 packed the files (amended 2026-12-24, code sweep
+   F034).
 5. Copy the Distribution `conjure_runtime` executable, the `conjure_shared` library and `shaders/` (index.json
    + blobs) next to it; from an MSVC build also `nethost.dll`, which `conjure_shared` imports (the output of
    `conjure_scripting_nethost`, `engine/src/scripting/CMakeLists.txt`), and the Visual C++ runtime DLLs the

@@ -181,6 +181,7 @@ an `includeAll` cook.
 | `platform` | informational; the database's cache platform is what gets cooked |
 | `roots` / `alwaysInclude` | the assets to ship and the assets to ship even if nothing references them |
 | `extendRoots` | a `cook_extend_roots` callback that adds roots from the closure reached so far; empty, the closure of the roots is the cook ([Adding roots from the closure](#adding-roots-from-the-closure)) |
+| `rootPrefixes` / `skipPrefixes` | asset path prefixes: every record under a root prefix ships, and none under a skip prefix does unless something names or needs it. The export skips `modules://` and adds `modules://<name>/` for each module it ships |
 | `includeAll` | ship every record instead of a closure; `NO_IMPORTER` and `MISSING_SOURCE` records are skipped with a warning (`'<path>' skipped: record is NO_IMPORTER`); one that `roots` or `alwaysInclude` names or a shipped asset depends on still fails the cook. A record of a `COOK_WHEN_REFERENCED` type ships only when reached or named here too |
 | `writeManifest` | also write `manifest.json` (default true) |
 

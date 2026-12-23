@@ -137,7 +137,7 @@ path in one) reaches the client with U+FFFD in place of each bad byte, so every 
 | `NOT_AVAILABLE`, `IO_ERROR`, `COMPILE_FAILED` (`details.diagnostics`) | the environment: a null backend, a file, a build, or a request that waits for a project reopen (`project.export` after an `assets_root` or `modules` change). `IO_ERROR` is a file or folder that exists but cannot be read (a directory where a file is expected or a file where a folder is, a denied access, a scene file that does not load) or a write that failed, never a missing one (`script.reload` answers `PATH_NOT_FOUND` when no assembly was built yet and `IO_ERROR` when the runtime cannot load the one that exists) |
 | `BUSY`, `TIMEOUT`, `CANCELLED` | the asynchronous queue (also `BUSY`: a second `script.compile` or `project.export` while one runs, and `play.start` while a `project.open` waits for its restart; also `CANCELLED`: an export that `project.cancel_export` stopped) |
 | `STALE_STATE` | an asynchronous command found that the scene, the play state or its target changed between its dispatch and its completion; it changed nothing (the [prefab commands](#prefabs), `view.screenshot`); also a `ui.edit` whose `expectedRevision` is not the document's (`details.revision`) |
-| `READ_ONLY_MOUNT` | the command would write into a read-only mount, the engine's content (`engine://`); it changed nothing ([Importing and editing assets](#importing-and-editing-assets)) |
+| `READ_ONLY_MOUNT` | the command would write into the engine's content (`engine://`) or a module's (`modules://`); it changed nothing ([Importing and editing assets](#importing-and-editing-assets)) |
 | `UI_CONTRACT_NAME_TAKEN` | a UI contract name another document of the project, the generated code or the UI library takes; the message names both files, and `ui.edit` and `ui.generate` list every problem in `details.diagnostics` ([Game UI documents](#game-ui-documents)) |
 | `UNAUTHORISED`, `INTERNAL` | the handshake (a first request without a token where one is required: answered once, then the client is disconnected; a later `session.hello` with a wrong token: answered, the client stays), a command the client's token does not open (`details {required, granted}`; the client stays), an invariant |
 
@@ -768,6 +768,9 @@ The engine's own content, mounted as `engine://`, is read-only. A command that w
 `scene.save`, `scene.save_as`, `ui.create` and `ui.edit`. The message says what to do: make a copy under `assets://`
 and change that. `asset.reimport` without an `importer` still runs on an engine asset, since it writes only the import
 cache. Deleting a file no importer reads (`asset.delete`) can be undone like any other delete.
+
+The content of the project's modules, `modules://<name>/`, is refused with the same code by the same commands: edit
+those files in the module's own folder. Listing, reading and using them works as for any asset.
 
 ```
 -> {"id":72,"cmd":"asset.set","args":{"asset":"engine://fonts/inter/inter.font.json","path":"name","value":"renamed"}}

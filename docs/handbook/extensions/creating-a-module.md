@@ -62,7 +62,7 @@ fixtures under `tests/modules/fixtures/<name>/` are the smallest real examples o
 | `requires` | `renderer`, `physics`, `audio`, `scripting`, `editor`; resolution fails with `FEATURE_UNAVAILABLE` on a host built without one |
 | `binary` | base name only; absent for a manifest-only module |
 | `dependencies` | `{ "name", "version", "optional" }`; no self-dependency, no duplicates; the single `game` module may depend on built-ins (`conjure.physics`) and plugins alike |
-| `managed`, `content` | paths relative to the module root; `managed` entries are appended to the registration set's `managedAssemblies` before the entry runs |
+| `managed`, `content` | paths relative to the module root; `managed` entries are appended to the registration set's `managedAssemblies` before the entry runs; only the first `content` folder counts, and its files are `modules://<name>/` assets ([importing a module](importing-and-distributing-modules.md)) |
 | `editorOnly` | excluded from `export_layout()` |
 
 Unknown keys log a warning. `parse_module_manifest()` / `load_module_manifest()` (`conjure/modules/module_manifest.h`)

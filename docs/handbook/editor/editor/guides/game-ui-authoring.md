@@ -120,7 +120,7 @@ and `.meta` files, preserving the uuids.
 ### Reading and the revision
 
 `ui.get` reads through the mount table, so it reads the engine's own documents as well. `revision` is the FNV-1a 64
-hash of the file's bytes as 16 hexadecimal digits, and `readOnly` is true for a document in a read-only mount. Form
+hash of the file's bytes as 16 hexadecimal digits, and `readOnly` is true for a document no command writes to. Form
 `TREE` answers the parsed JSON (`INVALID_ARGS` for a file that is not JSON, which form `SOURCE` still reads), form
 `SOURCE` the text.
 
@@ -230,6 +230,13 @@ assetPath)` answers `READ_ONLY_MOUNT` when the path lies in a read-only mount of
 'engine://fonts/inter/inter.font.json' lies in the read-only engine:// mount (the engine's content), which no command changes; make a copy under assets:// to change it
 ```
 
+A module's content (`modules://<name>/`) gets the same code. Its mount is over another file system than the project's,
+which is the one the commands write to:
+
+```text
+'modules://extras/hud.ui.json' lies in the modules:// mount (a module's content), which no command changes; edit the file in the module's own folder
+```
+
 A path of no known mount passes, so the command's own checks answer for it. Every command that writes asset files
 calls it before its first write, and so changes nothing when it refuses: `ui.create`, `ui.edit`, `asset.set`,
 `asset.delete`, `asset.restore`, `asset.create_folder`, `asset.create_material`, `asset.import`, `asset.reimport`
@@ -257,7 +264,7 @@ record is registered again without an import.
 | `result<vector<generated_file_state>> game_ui::write_generated_files(const path &folder, span<const generated_file>)` | make the folder hold the files; the earlier states |
 | `result<vector<generated_file_state>> game_ui::apply_generated_files(const path &folder, span<const generated_file_state>)` | undo or redo a write |
 | `json::document game_ui::generated_states_to_json(span<const generated_file_state>)`, `result<vector<generated_file_state>> generated_states_from_json(const json::value &)` | the states in an undo step |
-| `result<void> support::require_writable(editor_context &, string_view assetPath)` | `READ_ONLY_MOUNT` for a path in a read-only mount |
+| `result<void> support::require_writable(editor_context &, string_view assetPath)` | `READ_ONLY_MOUNT` for a path in the engine's or a module's content |
 <!-- doc-content:functions:end -->
 
 ------------------------------------------

@@ -506,7 +506,8 @@ the drain, so its output can still hold the closing binary's values when it land
 `kind != ENGINE` and `!editorOnly`, write `<out>/modules/<name>/module.json` (re-serialised,
 `editorOnly` dropped), copy `bin/<platform>-<arch>-distribution/` (missing -> `BINARY_NOT_FOUND` with
 "build the project in Distribution first"), copy `managedAssemblies`. Content directories are cooked by
-the asset pipeline, not copied raw. Static modules are omitted. `check_export()`, which `export_layout` asks first
+the asset pipeline, not copied raw, so the exported manifest lists none; a target that is the module's own folder is
+`EXPORT_FAILED` before anything is written (amended 2026-12-24, code sweep F034). Static modules are omitted. `check_export()`, which `export_layout` asks first
 and a host may ask before it starts an export, is `EXPORT_FAILED` when a module that ships requires an editor-only
 one; an optional dependency on one is no obstacle, since the resolver does without it (amended 2026-12-23, code sweep
 F340).
@@ -1005,10 +1006,11 @@ attach, the registry's redefinition hold around module requests, and the worlds'
 **Needs from `assets` (E).** `importer_extension_desc { EXTENSION_POINT{ "assets.importer" }; const char *id;
 std::unique_ptr<asset_importer> (*create)(); }` and `asset_type_extension_desc` (`"assets.type"`; name, version,
 flags, loader factory) (R37; the `std::string`-bearing `assets::asset_type_desc` stays the registry's own type);
-the assets consumer calls the factories, registers them, mounts `contentDirectories` as `modules://<name>/`
-(R24) on attach and unmounts on detach; a file watcher on `bin/<triplet>/` the editor turns into
+the assets consumer calls the factories, registers them, mounts the first of `contentDirectories` as
+`modules://<name>/` (R24) on attach, in the VFS and in the asset database (`05_assets.md` 2.7), and unmounts on detach; a file watcher on `bin/<triplet>/` the editor turns into
 `request_reload` (editor setting, default on). Export cooks module content directories through the asset
-pipeline rather than copying them raw. A type's loader and the deleters of its payloads are the module's code, so
+pipeline rather than copying them raw: the game loads the files through the asset manager, and reading them as files
+through `modules://` does not work in an exported game. A type's loader and the deleters of its payloads are the module's code, so
 the assets consumer's `can_detach` answers `IN_USE` (naming the module and how many of its types are in use) while
 any of the module's types has a loaded or in-flight asset (`asset_type_registry::is_in_use`), under both unload
 policies. `REMOVE_INSTANCES` cannot help: unloading assets is the asset manager's and their holders' call, and the
