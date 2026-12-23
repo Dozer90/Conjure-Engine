@@ -115,6 +115,18 @@ std::filesystem::path temp_directory::file(std::string_view name) const {
     return mPath / std::filesystem::path(name);
 }
 
+std::filesystem::path temp_directory::unicode() const {
+    const std::filesystem::path folder = mPath / std::filesystem::path(std::u8string_view(u8"projekt_ü_λ_日本"));
+    std::error_code failure = {};
+    std::filesystem::create_directories(folder, failure);
+    REQUIRE_MESSAGE(!failure, "temp_directory: cannot create the folder outside ASCII: " << failure.message());
+    return folder;
+}
+
+std::filesystem::path temp_directory::deep() const {
+    return long_directory(*this, PAST_MAX_PATH);
+}
+
 conjure::core::result<void> temp_directory::write_text(std::string_view name, std::string_view text) const {
     const std::filesystem::path fullPath = file(name);
 

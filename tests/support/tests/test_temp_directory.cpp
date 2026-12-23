@@ -129,6 +129,27 @@ TEST_SUITE("testing/temp_directory") {
         CHECK(std::filesystem::is_directory(extended_length_path(deep)));
     }
 
+    TEST_CASE("temp_directory - unicode and deep give the same folder inside the directory each time") {
+        std::filesystem::path unicode = {};
+        std::filesystem::path deep = {};
+        {
+            const temp_directory directory("support_variants");
+            unicode = directory.unicode();
+            CHECK(unicode.parent_path() == directory.path());
+            CHECK(unicode.filename() == std::filesystem::path(std::u8string_view(u8"projekt_ü_λ_日本")));
+            CHECK(std::filesystem::is_directory(unicode));
+            CHECK(directory.unicode() == unicode);
+
+            deep = directory.deep();
+            CHECK(deep == long_directory(directory, PAST_MAX_PATH));
+            CHECK(deep.native().size() >= PAST_MAX_PATH);
+            CHECK(std::filesystem::is_directory(extended_length_path(deep)));
+        }
+        std::error_code failure = {};
+        CHECK_FALSE(std::filesystem::exists(unicode, failure));
+        CHECK_FALSE(std::filesystem::exists(extended_length_path(deep), failure));
+    }
+
     TEST_CASE("regression - code sweep FU-LONGPATH temp_directory removes a folder past MAX_PATH inside it") {
         std::filesystem::path deep = {};
         {

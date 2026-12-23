@@ -453,6 +453,30 @@ TEST_SUITE("editor/commands_script") {
         CHECK_FALSE(std::filesystem::exists(project / "outside" / "gone.cs"));
     }
 
+    TEST_CASE("regression - code sweep F190 script commands work on a project past MAX_PATH and answer in the usual "
+      "form") {
+        editor_test::headless_editor_options options = {};
+        options.projectFolder = [](const testing::temp_directory &directory) { return directory.deep(); };
+        editor_test::headless_editor editor(options);
+        const std::filesystem::path scripts = editor.project_directory() / "scripts";
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        CHECK(std::filesystem::is_regular_file(testing::extended_length_path(scripts / "Game.csproj")));
+        (void) editor.ok("script.write", core::json::object({{"path", "Sub/New.cs"}, {"source", "// first"}}));
+        CHECK(editor_test::read_text_file(scripts / "Sub" / "New.cs") == "// first");
+
+        const core::json::document list = editor.ok("script.list");
+        REQUIRE(list.root()["scripts"].size() == 2);
+        CHECK(list.root()["scripts"][0]["path"].as_string() == "Mover.cs");
+        CHECK(list.root()["scripts"][1]["path"].as_string() == "Sub/New.cs");
+        CHECK(list.root()["project"].as_string().find('?') == std::string::npos);
+        const core::json::document read = editor.ok("script.read", core::json::object({{"path", "Sub/New.cs"}}));
+        CHECK(read.root()["source"].as_string() == "// first");
+        (void) editor.ok("script.delete", core::json::object({{"path", "Sub/New.cs"}}));
+        CHECK_FALSE(std::filesystem::exists(testing::extended_length_path(scripts / "Sub" / "New.cs")));
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(scripts / "Sub" / "New.cs") == "// first");
+    }
+
     TEST_CASE("script.list - lists sources and the classes the null runtime knows") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("script.create", core::json::object({{"name", "Beta"}}));

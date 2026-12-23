@@ -152,6 +152,33 @@ TEST_SUITE("engine/project") {
         CHECK(loaded.file_path() == loaded.root_directory() / "project.json");
     }
 
+    TEST_CASE("regression - code sweep F190 project in a folder past MAX_PATH is saved, loaded and lists its modules "
+      "in the usual form") {
+        log_capture logs = {};
+        temp_directory directory("engine_project_deep");
+        const std::filesystem::path root = directory.deep();
+        const project created = engine_test::write_project(
+          root,
+          "deep",
+          "",
+          R"("modules": { "search_paths": ["modules"] })"
+        );
+        CONJURE_REQUIRE_OK(created.save());
+        const std::string relative = root.lexically_relative(directory.path()).generic_string();
+        CONJURE_REQUIRE_OK(directory.write_text(relative + "/module.json", "{}"));
+        CONJURE_REQUIRE_OK(directory.write_text(relative + "/modules/alpha/module.json", "{}"));
+
+        const core::result<project> loaded = project::load(root);
+        CONJURE_REQUIRE_OK(loaded);
+        CHECK(loaded.value().description().name == "deep");
+        CHECK(loaded.value().root_directory() == root);
+        const std::vector<project_module_entry> entries = loaded.value().module_manifests();
+        REQUIRE(entries.size() == 2);
+        CHECK(entries[0].manifestPath == root / "module.json");
+        CHECK(entries[1].manifestPath == root / "modules" / "alpha" / "module.json");
+        CHECK(loaded.value().to_json().to_string().find('?') == std::string::npos);
+    }
+
     TEST_CASE("project - a missing file is PROJECT_NOT_FOUND") {
         temp_directory directory("engine_project_missing");
         CONJURE_CHECK_ERROR(project::load(directory.path() / "absent"), engine_error::PROJECT_NOT_FOUND);

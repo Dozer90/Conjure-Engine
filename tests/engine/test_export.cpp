@@ -105,6 +105,8 @@ namespace {
     constexpr std::string_view REDISTRIBUTABLE_WARNING = "Microsoft Visual C++ Redistributable";
     // What it says when the distribution directory holds libraries of the debug runtime.
     constexpr std::string_view DEBUG_RUNTIME_WARNING = "debug Visual C++ runtime";
+    // What it says when Windows cannot start the exported game in its folder.
+    constexpr std::string_view CANNOT_START_WARNING = "Windows can't start it in this folder";
     // What it says when the distribution directory holds no licence notices.
     constexpr std::string_view NOTICES_WARNING = "without their licence notices";
 
@@ -272,7 +274,7 @@ namespace {
     }
 
     [[nodiscard]] std::string file_text(const std::filesystem::path &path) {
-        std::ifstream stream(path, std::ios::binary);
+        std::ifstream stream(extended_length_path(path), std::ios::binary);
         return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
     }
 
@@ -853,6 +855,98 @@ TEST_SUITE("engine/export") {
         CHECK(cooked.context().filesystem->exists("cooked://content.cpak"));
         CHECK(cooked.run() == 0);
         CHECK(cooked.time().frameIndex == 60);
+    }
+
+    TEST_CASE("regression - code sweep F190 export_pipeline exports a project past MAX_PATH into a folder past it, and "
+      "says that Windows can't start the game there") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_deep");
+        const std::filesystem::path deep = directory.deep();
+        const std::filesystem::path outputDir = deep / "out";
+        project loaded = engine_test::write_project(deep / "project", "deep");
+        const std::string relative = deep.lexically_relative(directory.path()).generic_string();
+        CONJURE_REQUIRE_OK(directory.write_text(relative + "/project/assets/data/notes.bytes", "gold:10;potion:2"));
+        write_distribution(directory);
+        CONJURE_REQUIRE_OK(directory.write_text("dist/shaders/index.json", "blob"));
+        CONJURE_REQUIRE_OK(directory.write_text("dist/shaders/particles/index.json", "blob"));
+
+        const core::result<export_report> ran = export_with_runtime(loaded, directory, outputDir, true);
+        CONJURE_REQUIRE_OK(ran);
+        for (const std::string_view file : {"project.json", "cooked/content.cpak", "shaders/particles/index.json"}) {
+            CAPTURE(file);
+            CHECK(std::filesystem::is_regular_file(extended_length_path(outputDir / std::filesystem::path(file))));
+        }
+        CHECK(std::filesystem::is_regular_file(extended_length_path(outputDir / runtime_name())));
+        CHECK(count_warnings(ran.value(), CANNOT_START_WARNING) == (CONJURE_PLATFORM_WINDOWS ? usize{1} : usize{0}));
+        // No path a person reads carries the prefix of the extended-length form.
+        CHECK(count_warnings(ran.value(), "?") == 0);
+        for (const std::string &copied : ran.value().copiedFiles) {
+            CAPTURE(copied);
+            CHECK(copied.find('?') == std::string::npos);
+        }
+        CHECK(file_text(outputDir / "project.json").find('?') == std::string::npos);
+
+        // A second export, without the runtime, replaces the first there, and what it left boots.
+        const core::result<export_report> again = export_content(loaded, outputDir);
+        CONJURE_REQUIRE_OK(again);
+        CHECK(count_warnings(again.value(), CANNOT_START_WARNING) == 0);
+        core::result<project> exported = project::load(outputDir);
+        CONJURE_REQUIRE_OK(exported);
+        application cooked(project_desc(std::move(exported).value(), 10));
+        CONJURE_REQUIRE_OK(cooked.initialise());
+        REQUIRE(cooked.context().assets != nullptr);
+        CHECK(cooked.context().assets->find("assets://data/notes.bytes").has_value());
+        CHECK(cooked.run() == 0);
+    }
+
+    TEST_CASE("regression - code sweep F190 export_pipeline a native module in a folder Windows starts no tool in is "
+      "refused before anything is written") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_deep_module");
+        const std::filesystem::path root = directory.deep() / "project";
+        const std::filesystem::path outputDir = directory.path() / "out";
+        project loaded = engine_test::write_project(root, "native", {}, R"("extensions": {"build": "dist"})");
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        // Once the application is up, as export_native() does: a binary that does not exist fails at boot.
+        const std::string relative = root.lexically_relative(directory.path()).generic_string();
+        CONJURE_REQUIRE_OK(directory.write_text(relative + "/module.json", NATIVE_MODULE_MANIFEST));
+        export_pipeline pipeline(app.context());
+        export_settings settings = {};
+        settings.outputDirectory = outputDir;
+        settings.cmakeExecutable = CONJURE_EXPORT_TOOL_STUB_PATH;
+        settings.publishManaged = false;
+        settings.copyRuntime = false;
+        const core::result<export_report> ran = pipeline.run(settings);
+        app.shutdown();
+        if constexpr (CONJURE_PLATFORM_WINDOWS == 1) {
+            CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+            REQUIRE_FALSE(ran.has_value());
+            const std::string message = ran.get_error().message();
+            CAPTURE(message);
+            CHECK(message.find("build_game_module") != std::string::npos);
+            CHECK(message.find(deep_build_folder_message(root)) != std::string::npos);
+            CHECK_FALSE(std::filesystem::exists(outputDir));
+        } else {
+            CONJURE_CHECK_OK(ran);
+        }
+    }
+
+    TEST_CASE("deep_build_folder_message - names the length, the limit and what to do, and is empty for a short "
+      "folder") {
+        const temp_directory directory("engine_deep_message");
+        CHECK(deep_build_folder_message(directory.path()).empty());
+        const std::filesystem::path deep = directory.deep();
+        const std::string message = deep_build_folder_message(deep);
+        if constexpr (CONJURE_PLATFORM_WINDOWS == 1) {
+            CHECK(message == std::format(
+              "The project's folder is {} characters long. Windows starts no build tool in a folder longer than 258. "
+              "Move the project to a shorter path.",
+              deep.native().size()
+            ));
+        } else {
+            CHECK(message.empty());
+        }
     }
 
     TEST_CASE("regression - linux port 3 the export cooks from a scheme-qualified startup scene") {

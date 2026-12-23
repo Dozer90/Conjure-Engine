@@ -48,6 +48,20 @@ namespace conjure::testing {
             [[nodiscard]] std::filesystem::path file(std::string_view name) const;
 
             /// <summary>
+            /// Creates (when missing) and returns a folder inside the directory named "projekt_ü_λ_日本": Latin-1, Greek
+            /// and CJK characters, which no single legacy code page of Windows holds. The folder of a case that also
+            /// runs on a project outside ASCII (code sweep F193). Fails the case when it cannot be created.
+            /// </summary>
+            [[nodiscard]] std::filesystem::path unicode() const;
+
+            /// <summary>
+            /// Creates (when missing) and returns a folder inside the directory past Windows' MAX_PATH, in its usual
+            /// form: long_directory(*this, PAST_MAX_PATH). The folder of a case that also runs on a project in a deep
+            /// folder (code sweep F190, F193); the case's own file calls take extended_length_path().
+            /// </summary>
+            [[nodiscard]] std::filesystem::path deep() const;
+
+            /// <summary>
             /// Writes (or overwrites) a text file inside the directory, creating parent directories. Works past
             /// Windows' MAX_PATH: the calls go through extended_length_path(); messages name the classic path.
             /// </summary>

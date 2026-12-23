@@ -61,7 +61,15 @@ TEST_SUITE("integration/engine_project_boot") {
 
     TEST_CASE("engine_project_boot - the minimal project boots headless, loads its startup scene and runs 60 frames") {
         temp_directory scratch("integration_project_boot");
-        const std::filesystem::path projectDirectory = integration_test::copy_minimal_project(scratch.path());
+        std::filesystem::path folder = scratch.path();
+        SUBCASE("in a plain folder") {}
+        SUBCASE("regression - code sweep F193 in a folder outside ASCII") {
+            folder = scratch.unicode();
+        }
+        SUBCASE("regression - code sweep F190 in a folder past MAX_PATH") {
+            folder = scratch.deep();
+        }
+        const std::filesystem::path projectDirectory = integration_test::copy_minimal_project(folder);
         const u32 expectedEntities = fixture_entity_count(projectDirectory);
 
         headless_engine_options options = integration_test::quiet_options();

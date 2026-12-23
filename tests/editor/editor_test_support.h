@@ -68,6 +68,9 @@ namespace editor_test {
         // Called with the project folder after project.json is written and before the start, so a case can add the
         // files its project already holds when the editor opens it (needs a project)
         std::function<void(const std::filesystem::path &)> beforeStart = {};
+        // Returns the folder of the scratch project inside the temp directory it is given (temp_directory::deep(), for
+        // one); without it the project lies in the temp directory itself
+        std::function<std::filesystem::path(const conjure::testing::temp_directory &)> projectFolder = {};
     };
 
     /// <summary>
@@ -90,6 +93,7 @@ namespace editor_test {
         private:
             conjure::testing::log_capture mLog = {};
             conjure::testing::temp_directory mDirectory = {};
+            std::filesystem::path mProjectDirectory = mDirectory.path();
             conjure::testing::temp_directory mUserConfig = {};
             conjure::editor::editor_application mApplication = {};
             std::optional<conjure::editor::protocol_response> mCaptured = std::nullopt;
@@ -123,7 +127,7 @@ namespace editor_test {
             }
 
             [[nodiscard]] const std::filesystem::path &project_directory() const noexcept {
-                return mDirectory.path();
+                return mProjectDirectory;
             }
 
             /// <summary>

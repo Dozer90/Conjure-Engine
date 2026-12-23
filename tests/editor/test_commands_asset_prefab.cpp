@@ -348,6 +348,29 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(imported.root()["copied"].as_bool());
     }
 
+    TEST_CASE("regression - code sweep F190 asset.import a file past MAX_PATH into a project past it, with undo") {
+        editor_test::headless_editor_options options = {};
+        options.projectFolder = [](const testing::temp_directory &directory) { return directory.deep(); };
+        editor_test::headless_editor editor(options);
+        const testing::temp_directory incoming("editor_import_deep");
+        const std::string relative = incoming.deep().lexically_relative(incoming.path()).generic_string();
+        const std::filesystem::path source = incoming.write_file(relative + "/notes.bytes", "gold:10");
+
+        const core::json::document imported = editor.ok(
+          "asset.import",
+          core::json::object({{"source", source.generic_string()}, {"destination", "data/notes.bytes"}})
+        );
+        CHECK(imported.root()["path"].as_string() == "assets://data/notes.bytes");
+        CHECK(imported.root()["copied"].as_bool());
+        const std::filesystem::path copy = editor.project_directory() / "assets" / "data" / "notes.bytes";
+        CHECK(editor_test::read_text_file(copy) == "gold:10");
+        (void) editor.ok("asset.info", core::json::object({{"asset", "assets://data/notes.bytes"}}));
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(testing::extended_length_path(copy)));
+        (void) editor.ok("scene.save");
+        CHECK(editor_test::read_text_file(test_scene_file(editor)).find("test_scene") != std::string::npos);
+    }
+
     TEST_CASE("asset.import - keepUnclaimed keeps a copied file no importer reads, and undo removes only the copy") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path incoming = editor.project_directory() / "incoming";

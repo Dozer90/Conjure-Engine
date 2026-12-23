@@ -6,6 +6,7 @@
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/reflect/reflect.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/types.h"
@@ -23,6 +24,7 @@
 #include "conjure/engine/application.h"
 #include "conjure/engine/application_desc.h"
 #include "conjure/engine/engine_config.h"
+#include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 #include "conjure/modules/module_context.h"
 #include "conjure/modules/module_entry.h"
@@ -1077,6 +1079,31 @@ TEST_SUITE("editor/editor_module_consumer") {
           core::json::object({{"directory", "nowhere_at_all"}})
         ) == protocol_error_code::PATH_NOT_FOUND);
         CHECK(editor.fail("module.build") == protocol_error_code::NOT_AVAILABLE);
+    }
+
+    TEST_CASE("regression - code sweep F193 module.build in a folder Windows starts no tool in says so before it "
+      "starts cmake") {
+        editor_test::headless_editor_options options = {};
+        options.projectFolder = [](const testing::temp_directory &directory) { return directory.deep(); };
+        editor_test::headless_editor editor(options);
+        {
+            // Once the editor is up: a declared binary that does not exist fails at boot.
+            const std::filesystem::path manifest = editor.project_directory() / "module.json";
+            std::ofstream stream(testing::extended_length_path(manifest), std::ios::binary);
+            REQUIRE(stream.is_open());
+            stream << R"({"schema": 1, "name": "native", "version": "1.0.0", "engine": "*", "binary": "native"})";
+        }
+        const protocol_response response = editor.send("module.build");
+        REQUIRE_FALSE(response.ok);
+        CAPTURE(response.errorMessage);
+        CHECK(response.errorCode == protocol_error_code::NOT_AVAILABLE);
+        const std::string expected = engine::deep_build_folder_message(editor.project_directory());
+        if constexpr (CONJURE_PLATFORM_WINDOWS == 1) {
+            REQUIRE_FALSE(expected.empty());
+            CHECK(response.errorMessage.find(expected) != std::string::npos);
+        } else {
+            CHECK(expected.empty());
+        }
     }
 
     TEST_CASE("regression - code sweep F656 module.discover answers IO_ERROR for a file where a directory is "

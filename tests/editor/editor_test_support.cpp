@@ -111,9 +111,10 @@ namespace editor_test {
         void write_project_file(const std::filesystem::path &directory, const headless_editor_options &options) {
             write_project(directory, options.projectName, options.extraProjectJson);
             std::error_code ignored = {};
-            std::filesystem::create_directories(directory / "assets" / "scenes", ignored);
-            std::filesystem::create_directories(directory / "assets" / "prefabs", ignored);
-            std::filesystem::create_directories(directory / "scripts", ignored);
+            const std::filesystem::path root = testing::extended_length_path(directory);
+            std::filesystem::create_directories(root / "assets" / "scenes", ignored);
+            std::filesystem::create_directories(root / "assets" / "prefabs", ignored);
+            std::filesystem::create_directories(root / "scripts", ignored);
         }
     }
 
@@ -166,7 +167,8 @@ namespace editor_test {
 
     void write_project(const std::filesystem::path &directory, std::string_view name, std::string_view extraMembers) {
         std::error_code ignored = {};
-        std::filesystem::create_directories(directory / "assets", ignored);
+        const std::filesystem::path root = testing::extended_length_path(directory);
+        std::filesystem::create_directories(root / "assets", ignored);
         std::string text = std::format(
           "{{\n  \"schema_version\": 1,\n  \"name\": \"{}\",\n  \"assets_root\": \"assets\"",
           name
@@ -176,7 +178,7 @@ namespace editor_test {
             text += extraMembers;
         }
         text += "\n}\n";
-        std::ofstream stream(directory / "project.json", std::ios::binary | std::ios::trunc);
+        std::ofstream stream(root / "project.json", std::ios::binary | std::ios::trunc);
         REQUIRE(stream.is_open());
         stream << text;
     }
@@ -219,11 +221,14 @@ namespace editor_test {
             CONJURE_REQUIRE_OK(mUserConfig.write_text("editor_settings.json", options.userSettingsJson));
         }
         if (options.withProject) {
-            write_project_file(mDirectory.path(), options);
-            if (options.beforeStart) {
-                options.beforeStart(mDirectory.path());
+            if (options.projectFolder) {
+                mProjectDirectory = options.projectFolder(mDirectory);
             }
-            editorOptions.projectPath = mDirectory.path();
+            write_project_file(mProjectDirectory, options);
+            if (options.beforeStart) {
+                options.beforeStart(mProjectDirectory);
+            }
+            editorOptions.projectPath = mProjectDirectory;
             // The scratch project is the test's own: answered for this editor only, as --trust-project does. No
             // trust store is named, so nothing a case trusts is remembered anywhere (04_editor.md D27).
             editorOptions.trustProject = true;
@@ -759,7 +764,7 @@ namespace editor_test {
     }
 
     std::string read_text_file(const std::filesystem::path &path) {
-        std::ifstream input(path, std::ios::binary);
+        std::ifstream input(testing::extended_length_path(path), std::ios::binary);
         REQUIRE_MESSAGE(input.is_open(), path.generic_string());
         std::stringstream buffer = {};
         buffer << input.rdbuf();

@@ -103,6 +103,23 @@ TEST_SUITE("editor/project_trust") {
         }
     }
 
+    TEST_CASE("regression - code sweep F190 project_trust a project past MAX_PATH has one key in the usual form and "
+      "its answer is found again") {
+        const testing::temp_directory directory = {};
+        const std::filesystem::path project = directory.deep();
+        const std::string key = editor_test::project_key_of(project);
+        CHECK(key.find('?') == std::string::npos);
+        CHECK(core::str::ends_with(key, "/" + project.filename().generic_string()));
+        CHECK(editor_test::project_key_of(project / "") == key);
+        CHECK(editor_test::project_key_of(project / "assets" / "..") == key);
+        CHECK(editor_test::project_key_of(testing::extended_length_path(project)) == key);
+
+        project_trust trust = {};
+        CONJURE_REQUIRE_OK(trust.trust(project, false, "test"));
+        CHECK(trust.state_of(project) == trust_state::SESSION);
+        CHECK(trust.state_of(project.parent_path()) == trust_state::UNTRUSTED);
+    }
+
     TEST_CASE("project_trust::project_key - a symbolic link to a folder is that folder") {
         const testing::temp_directory directory = {};
         const std::filesystem::path project = make_folder(directory, "real");

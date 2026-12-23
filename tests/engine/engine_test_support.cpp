@@ -1,5 +1,6 @@
 #include "engine_test_support.h"
 
+#include "conjure/testing/temp_directory.h"
 #include "conjure/testing/test_environment.h"
 
 #include "conjure/core/log.h"
@@ -169,7 +170,10 @@ project engine_test::write_project(
   const std::filesystem::path &assetsRoot
 ) {
     std::error_code ignored = {};
-    std::filesystem::create_directories(assetsRoot.is_absolute() ? assetsRoot : directory / assetsRoot, ignored);
+    std::filesystem::create_directories(
+      testing::extended_length_path(assetsRoot.is_absolute() ? assetsRoot : directory / assetsRoot),
+      ignored
+    );
     std::string text = std::format(
       "{{\n  \"schema_version\": 1,\n  \"name\": \"{}\",\n  \"assets_root\": \"{}\",\n  \"startup_scene\": \"{}\"",
       name,
@@ -182,8 +186,9 @@ project engine_test::write_project(
     }
     text += "\n}\n";
     {
-        std::filesystem::create_directories(directory, ignored);
-        std::ofstream stream(directory / "project.json", std::ios::binary | std::ios::trunc);
+        const std::filesystem::path root = testing::extended_length_path(directory);
+        std::filesystem::create_directories(root, ignored);
+        std::ofstream stream(root / "project.json", std::ios::binary | std::ios::trunc);
         REQUIRE(stream.is_open());
         stream << text;
     }

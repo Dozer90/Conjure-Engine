@@ -1,5 +1,6 @@
 #include "integration_engine_support.h"
 
+#include "conjure/testing/temp_directory.h"
 #include "conjure/testing/test_assets.h"
 
 #include "conjure/core/json/writer.h"
@@ -88,7 +89,7 @@ math::vec3 integration_test::rendered_position(const scene::scene &source, ecs::
 }
 
 std::string integration_test::read_file(const std::filesystem::path &path) {
-    std::ifstream stream(path, std::ios::binary);
+    std::ifstream stream(testing::extended_length_path(path), std::ios::binary);
     REQUIRE_MESSAGE(stream.is_open(), "cannot open " << path.generic_string());
     std::ostringstream buffer = {};
     buffer << stream.rdbuf();
@@ -158,12 +159,12 @@ std::filesystem::path integration_test::copy_minimal_project(const std::filesyst
     std::error_code status = {};
     std::filesystem::copy(
       minimal_project_directory(),
-      target,
+      testing::extended_length_path(target),
       std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing,
       status
     );
     REQUIRE_MESSAGE(!status, "copying the minimal project failed: " << status.message());
-    REQUIRE(std::filesystem::is_regular_file(target / "project.json"));
+    REQUIRE(std::filesystem::is_regular_file(testing::extended_length_path(target / "project.json")));
     return target;
 }
 

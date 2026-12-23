@@ -396,6 +396,29 @@ TEST_SUITE("editor/editor_process") {
         CHECK(std::filesystem::is_regular_file(project / "assets" / "scenes" / "utf8.scene.json"));
     }
 
+    TEST_CASE("regression - code sweep F190 editor_process a project in a folder past MAX_PATH opens and saves "
+      "[process]") {
+        const std::string executable = CONJURE_EDITOR_EXECUTABLE;
+        REQUIRE_MESSAGE(!executable.empty(), "the conjure_editor executable path was not configured");
+        const testing::temp_directory directory = {};
+        const std::filesystem::path project = directory.deep();
+        write_project(project);
+        const std::filesystem::path commands = directory.path() / "commands.json";
+        write_text(
+          commands,
+          R"([{"cmd":"scene.new","args":{"name":"s","path":"scenes/deep"}},{"cmd":"scene.save"}])"
+        );
+        const core::process_result result = run_editor({
+          "--headless", "--project", path_argument(project), "--trust-project", "--exec", path_argument(commands),
+          "--ai-port", "0", "--log-level", "warn",
+        });
+        CHECK_MESSAGE(result.exitCode == 0, result.standardOutput << result.standardError);
+        CHECK(result.standardOutput.find("//?/") == std::string::npos);
+        CHECK(result.standardError.find("//?/") == std::string::npos);
+        const std::filesystem::path scene = project / "assets" / "scenes" / "deep.scene.json";
+        CHECK(std::filesystem::is_regular_file(testing::extended_length_path(scene)));
+    }
+
     TEST_CASE("regression - F083 editor_process a bare --exec writes only protocol lines to stdout [process]") {
         const std::string executable = CONJURE_EDITOR_EXECUTABLE;
         REQUIRE_MESSAGE(!executable.empty(), "the conjure_editor executable path was not configured");
