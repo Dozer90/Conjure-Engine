@@ -250,6 +250,11 @@ loading is the one rule without such a list: it works from an allowlist.
 
 - All file IO goes through `core::vfs` (`conjure/core/vfs/`). Only the file systems behind it and the platform
   backends call the operating system's file functions.
+- A path that code outside `core/vfs` and the platform backends still hands to `std::filesystem` or a stream, the
+  editor's code included, goes through `core::native_path`, or `core::native_walk_root` for a walk
+  (`conjure/core/native_path.h`): Windows refuses the usual form of a path past 260 characters. The path a person
+  sees or a file keeps is the usual form. `tools/check_portability.py` holds this; a call that is right without it
+  is listed one by one with its reason in `tools/portability/plain_path_calls.json`.
 - Memory budgets are explicit: a subsystem states what it may allocate and tests or CI check it
   (`tools/portability/memory_budgets.json`, one row per engine module).
 - Seams stay narrow: renderer code reaches the graphics API only through `rhi`, and other code reaches the operating

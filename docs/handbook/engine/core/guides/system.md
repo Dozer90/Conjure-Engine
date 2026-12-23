@@ -6,7 +6,7 @@
 |---|---|
 | Name | Processes, libraries and images |
 | Module | Core |
-| `#include` | `conjure/core/com_scope.h`, `conjure/core/dynamic_library.h`, `conjure/core/executable_path.h`, `conjure/core/file_lock.h`, `conjure/core/image.h`, `conjure/core/process.h`, `conjure/core/runtime_loading.h` |
+| `#include` | `conjure/core/com_scope.h`, `conjure/core/dynamic_library.h`, `conjure/core/executable_path.h`, `conjure/core/file_lock.h`, `conjure/core/image.h`, `conjure/core/native_path.h`, `conjure/core/process.h`, `conjure/core/runtime_loading.h` |
 | Overview | [Core](../../core.md) |
 
 <!-- doc-content:purpose:start -->
@@ -14,8 +14,9 @@ Small operating-system services, all in `conjure::core`: run external tools, or 
 go, with `conjure/core/process.h`, load plugins and modules at runtime with `conjure/core/dynamic_library.h`, and
 load, inspect and save PNG images with `conjure/core/image.h`. `conjure/core/file_lock.h` holds a file locked
 against other processes, `conjure/core/com_scope.h` sets up COM on a thread for a scope (Windows), and
-`executable_directory()` of `conjure/core/executable_path.h` says where the running program lives. Nothing here needs a
-window, a GPU or a shell.
+`executable_directory()` of `conjure/core/executable_path.h` says where the running program lives, and
+`native_path()` of `conjure/core/native_path.h` gives a path the form Windows opens whatever its length. Nothing here
+needs a window, a GPU or a shell.
 <!-- doc-content:purpose:end -->
 
 ## Syntax
@@ -91,7 +92,7 @@ close-on-exec descriptors out).
 |---|---|---|
 | `executable` | `""` | a path, or a bare name that is searched for ([Finding the program](#finding-the-program)); a relative path is resolved against the parent's current directory, not `workingDirectory` |
 | `arguments` | `{}` | `argv[1..]`, unquoted |
-| `workingDirectory` | inherit | must exist (`NOT_FOUND` otherwise) |
+| `workingDirectory` | inherit | must exist (`NOT_FOUND` otherwise), and on Windows have at most 258 characters (`UNSUPPORTED` otherwise; `can_start_process_in()` asks before the work starts) |
 | `environment` | `{}` | `{name, value}` pairs; `""` removes |
 | `captureStdout`, `captureStderr` | `true` | `false` lets the child write to the parent's console |
 | `mergeStderr` | `false` | interleave stderr into `standardOutput` (requires `captureStdout`) |

@@ -703,6 +703,7 @@ nav:
                   - handbook/engine/core/vfs/native-file-system.md
                   - "vfs::native_entry": handbook/engine/core/vfs/native-file-system/vfs-native-entry.md
                   - "vfs::native_file_system": handbook/engine/core/vfs/native-file-system/vfs-native-file-system.md
+              - "native_path.h": handbook/engine/core/native-path.md
               - "parallel_for.h": handbook/engine/core/jobs/parallel-for.md
               - "path_utils.h": handbook/engine/core/vfs/path-utils.md
               - "plane.h":

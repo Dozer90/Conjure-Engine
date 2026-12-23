@@ -69,6 +69,13 @@ struct state;
 
 <p>Adds the <code>Conjure.Ui</code> reference to the scripts project at <code>project</code> in place when the project references <code>Conjure.Managed.dll</code> and not <code>Conjure.Ui</code>, as every <code>Game.csproj</code> the editor wrote before <code>Conjure.Ui</code> existed does; <code>true</code> when it replaced the file. Anything else is left as it is and gives <code>false</code>: a path with no regular file, a symbolic link (replacing it would not change its target), a project that names <code>Conjure.Ui</code> already (it is not written, so the file is unchanged) or does not reference <code>Conjure.Managed.dll</code>, and text with nowhere to put the reference (<code><a href="#function-game-project-with-ui-reference-1">game_project_with_ui_reference</a>()</code> refuses it); the build then reports what is wrong with the file. The new text is <code><a href="#function-game-project-with-ui-reference-1">game_project_with_ui_reference</a>()</code>&#x27;s, written through <code>core::vfs::write_native_file_atomic</code>, so the file holds the old bytes or the new ones; a read-only file is not replaced. <code>IO_FAILURE</code> (core) naming the file when it cannot be read or replaced.</p>
 
+#### `deep_build_folder_message` {#function-deep-build-folder-message}
+
+<div class="function-declaration" id="function-deep-build-folder-message-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string deep_build_folder_message(
+    <span class="k">const</span> std::filesystem::path &amp;projectRoot);</code></pre></div>
+
+<p>The message for a project whose tools cannot run in its folder because the folder is longer than Windows allows (<code>core::can_start_process_in()</code>): how long it is, the limit and what to do. Empty when they can. <code>module.build</code> and export step 1 run cmake there and ask this before they start.</p>
+
 #### `dotnet_sdk_download_page` {#function-dotnet-sdk-download-page}
 
 <div class="function-declaration" id="function-dotnet-sdk-download-page-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string dotnet_sdk_download_page();</code></pre></div>

@@ -52,6 +52,13 @@ exported 42 assets, 1048576 bytes to C:/Games/MyGame/export
 Any warnings follow, one per line. If the export fails, the status line explains
 [what went wrong](#when-an-export-fails).
 
+One warning is about the folder itself. Windows starts no program whose path is longer than about 250 characters, so a
+game you export into a folder deep inside other folders is complete but does not start there:
+
+```text
+The game was exported, but Windows can't start it in this folder: the path of '...' has 312 characters. Move or zip the folder and start the game from a shorter path.
+```
+
 The export works in six steps. The Export panel describes them, and the Console and error messages use their names:
 
 | Step | In the Export panel | What it does |
@@ -264,6 +271,7 @@ export failed: IO_ERROR export step 'cook_assets' failed: UI_NO_FONT: text with 
 | `module '...' is not loaded, and the project requires it; ...` | reopen the project, which loads the module, then export again |
 | `module '...' is faulted: ...; restart the editor; ...` | something still used the module when it was unloaded. Restart the editor, then export again |
 | `module '...' requires '...', which is editor-only and stays out of the game; ...` | ask the module's author: a module your game uses cannot need one made for the editor |
+| `The project's folder is ... characters long. Windows starts no build tool in a folder longer than 258. ...` | your project has a native game module, and its folder lies too deep inside other folders for Windows to build it there. Move the project to a shorter path |
 | `'.../shaders/index.json' does not exist, so the exported game could not draw; ...` | the folder an agent's `project.export` named as `distributionDirectory` lacks the engine's shaders. Name the editor's `player` folder, or that of a complete Distribution build |
 | `the runtime component 'freetype' needs '...' from the distribution directory '...', which does not hold it; ...` | the folder an agent's `project.export` named as `distributionDirectory` lacks the FreeType library or its notice. Copy `conjure_freetype.dll` (`libconjure_freetype.so` on Linux) and `THIRD_PARTY_NOTICES.freetype.txt` into it from the editor's `player` folder |
 | `the editor's player folder '...' has no ...` | part of your Conjure install is missing, such as the FreeType library or its notice. Every export checks the whole folder before it writes anything, even for a game without text: reinstall Conjure ([Getting Conjure](getting-conjure.md#exporting-your-game)) |
