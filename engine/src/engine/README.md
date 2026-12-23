@@ -12,7 +12,7 @@ go through `application::step_frame()`.
 |---|---|---|
 | Public types | `application`, `application_desc`, `command_line`, `engine_config`, `project`, `engine_context`, `engine_subsystem`, `layer`, `layer_stack`, `game_layer`, `imgui_layer` (editor), `debug_overlay_layer` (non-Distribution), `engine_time`, `fixed_step_clock`, `frame_memory`, `frame_stats`, `engine_phase`, `engine_error`, `exit_code`, `engine_version`, `export`, `diagnostics/check_registry`, `ui_event_router` (with `ui_capture_flags` and `game_ui_surface`) | 06 2, 4; 19 4.2 |
 | Frame loop | `frame_loop.{h,cpp}` (steps 1-16 of 06 3.1, the failure rules of 06 6), `frame_pacer.{h,cpp}` (06 3.3), `main_thread_queue.{h,cpp}` | 06 3.1, 3.3, 6 |
-| Services | `engine_services.h` (every module object as a `unique_ptr`, declared in startup order), `executable_path.{h,cpp}` | 06 5 |
+| Services | `engine_services.h` (every module object as a `unique_ptr`, declared in startup order) | 06 5 |
 | Subsystem adapters | `subsystems/{platform,rhi,assets,ecs,scene,audio,physics,renderer,ui,scripting,modules}_subsystem.{h,cpp}`, `subsystems/renderer_components.h`, `subsystems/audio_components.h` (the `CONJURE_COMPONENT` names of the renderer and audio components, R7), `subsystems/model_prefab_converter.{h,cpp}` | 06 2.9, 3.4; 09 section 3; 19 4.1, 17.3 |
 | Module consumers | `module_consumers/{ecs,assets,scripting}_module_consumer.{h,cpp}`, `module_consumers/module_content_file_system.{h,cpp}` (`modules://<name>/`, R24), `builtin_modules.{h,cpp}` (manifest-only static modules, R18) | 07 D3/D6/4.1/9 |
 | Export | `export_pipeline.cpp`, `export_commands.{h,cpp}` (the dotnet command lines of step 3) | 06 3.6, R21, R39 |

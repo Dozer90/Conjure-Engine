@@ -13,6 +13,7 @@
 #include "conjure/assets/asset_types.h"
 #include "conjure/assets/cooked_blob.h"
 #include "conjure/core/error.h"
+#include "conjure/core/executable_path.h"
 #include "conjure/core/image.h"
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
@@ -52,7 +53,6 @@
 #include "conjure/scene/scene_manager.h"
 #include "conjure/text/glyph_pool.h"
 #include "engine/engine_services.h"
-#include "engine/executable_path.h"
 #include "engine/subsystems/model_prefab_converter.h"
 #include "engine/subsystems/renderer_components.h"
 #include "engine/subsystems/renderer_subsystem.h"
@@ -450,7 +450,7 @@ TEST_SUITE("engine/renderer_subsystem") {
         REQUIRE_FALSE(engine_test::shader_directory().empty());
         const engine_config config = engine_config::defaults();
         REQUIRE(config.rendering.shaderDirectory.empty());
-        const std::filesystem::path beside = renderer_subsystem::shader_directory(config, executable_directory());
+        const std::filesystem::path beside = renderer_subsystem::shader_directory(config, core::executable_directory());
         CHECK(std::filesystem::is_regular_file(beside / "index.json"));
         // The directory conjure_shaders builds into is the one the engine opens by default.
         std::error_code ignored = {};

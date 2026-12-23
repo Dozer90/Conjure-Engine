@@ -1,7 +1,6 @@
 #include "conjure/engine/application.h"
 
 #include "engine/engine_services.h"
-#include "engine/executable_path.h"
 #include "engine/frame_loop.h"
 #include "engine/frame_pacer.h"
 #include "engine/main_thread_queue.h"
@@ -37,6 +36,7 @@
 
 #include "conjure/core/assert.h"
 #include "conjure/core/dynamic_library.h"
+#include "conjure/core/executable_path.h"
 #include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/log.h"
 #include "conjure/core/runtime_loading.h"
@@ -707,7 +707,7 @@ std::filesystem::path application::engine_directory() const {
     if (mServices != nullptr && !mServices->engineDirectory.empty()) {
         return mServices->engineDirectory;
     }
-    return executable_directory();
+    return core::executable_directory();
 }
 
 std::filesystem::path application::managed_directory() const {
@@ -756,7 +756,7 @@ core::result<void> application::start_core() {
     services.frameMemory = std::make_unique<frame_memory>(config.memory);
 
     // 5. File systems and mounts.
-    services.engineDirectory = executable_directory();
+    services.engineDirectory = core::executable_directory();
     std::error_code ignored = {};
     const std::filesystem::path engineContent = services.engineDirectory / "engine";
     if (std::filesystem::is_directory(engineContent, ignored)) {

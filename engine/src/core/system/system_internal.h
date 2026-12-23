@@ -32,6 +32,12 @@
 namespace conjure::core::detail {
 
     /// <summary>
+    /// The running executable's file, however long its path; empty when the platform cannot say
+    /// (executable_path_windows.cpp, executable_path_posix.cpp).
+    /// </summary>
+    [[nodiscard]] std::filesystem::path executable_file();
+
+    /// <summary>
     /// UTF-8 text of a path without the conversion failures std::filesystem::path::string() can
     /// raise on Windows for characters outside the active code page.
     /// </summary>

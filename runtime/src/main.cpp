@@ -1,6 +1,7 @@
 #include "runtime_platform.h"
 
 #include "conjure/core/error.h"
+#include "conjure/core/executable_path.h"
 #include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/result.h"
@@ -184,7 +185,7 @@ namespace {
     /// double-click), otherwise nothing.
     /// </summary>
     [[nodiscard]] std::optional<std::filesystem::path> project_next_to_executable() {
-        const std::filesystem::path directory = runtime::executable_directory();
+        const std::filesystem::path directory = core::executable_directory();
         std::error_code ignored = {};
         if (!std::filesystem::is_regular_file(directory / PROJECT_FILE_NAME, ignored)) {
             return std::nullopt;
@@ -204,7 +205,7 @@ namespace {
         if (projectPath.has_value() && std::filesystem::is_directory(*projectPath, ignored)) {
             return *projectPath / DEFAULT_LOG_FILE_NAME;
         }
-        return runtime::executable_directory() / DEFAULT_LOG_FILE_NAME;
+        return core::executable_directory() / DEFAULT_LOG_FILE_NAME;
     }
 
     [[nodiscard]] std::string join_arguments(const std::vector<std::string> &arguments) {

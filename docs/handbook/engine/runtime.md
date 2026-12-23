@@ -51,7 +51,7 @@ check and its tests. `runtime/README.md` carries the finer notes.
    Distribution build, double-clicked or started from a terminal) it also shows that text in an information box.
 2. Refuses the unknown options the engine left for the executable (the runtime consumes none; the editor owns
    `--exec` / `--export`).
-3. Without `--project` it runs the `project.json` next to the executable (`runtime::executable_directory()`, the
+3. Without `--project` it runs the `project.json` next to the executable (`core::executable_directory()`, the
    double-click launch of an exported folder); only when there is none does it exit 3 with the usage text.
 4. In Distribution, without `--log-file`, the log file defaults to `conjure_runtime.log` in the project directory
    (when it exists) or next to the executable.
@@ -92,7 +92,7 @@ an exit code and nothing else. `main.cpp` therefore routes every runtime message
 | a message box | `runtime::has_standard_error()` is false: no console, no pipe, no redirection (the console-less Distribution build on Windows, double-clicked or started from a terminal) | `MessageBoxW` with the message and the log file's path; a process spawned by `core::process` (a pipe), a redirected one, or a Debug/Development build has a standard error and never sees it |
 | an information box (`--help` only) | `runtime::has_standard_output()` is false: the Distribution build on Windows, double-clicked or started from a terminal (a GUI-subsystem process cannot write to the terminal's console) | `runtime::show_info_dialog` shows the usage text with `MessageBoxW` and `MB_ICONINFORMATION`; a piped `--help` (the tests, scripts) never opens it |
 
-The platform-specific pieces (`utf8_arguments`, `executable_directory`, `has_standard_error`,
+The platform-specific pieces (`utf8_arguments`, `has_standard_error`,
 `has_standard_output`, `show_error_dialog`, `show_info_dialog`) live behind `runtime/src/runtime_platform.h`, with
 `runtime_platform_windows.cpp` and `runtime_platform_posix.cpp` selected by `runtime/CMakeLists.txt` the way
 `core/system` selects its backends (no platform `#if` outside backend files). The POSIX

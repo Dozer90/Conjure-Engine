@@ -6,7 +6,6 @@
 #include "conjure/testing/test_environment.h"
 #include "engine_test_support.h"
 
-#include "engine/executable_path.h"
 #include "engine/subsystems/ui_subsystem.h"
 
 #include "conjure/assets/asset_database.h"
@@ -14,6 +13,7 @@
 #include "conjure/assets/asset_ref.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/error.h"
+#include "conjure/core/executable_path.h"
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
 #include "conjure/core/result.h"
@@ -1049,7 +1049,7 @@ TEST_SUITE("engine/ui_subsystem") {
         );
         std::error_code copyError = {};
         std::filesystem::copy_file(
-          executable_directory() / "engine" / "fonts" / "inter" / "Inter-Regular.ttf",
+          core::executable_directory() / "engine" / "fonts" / "inter" / "Inter-Regular.ttf",
           directory.path() / "assets" / "fonts" / "late.ttf",
           copyError
         );

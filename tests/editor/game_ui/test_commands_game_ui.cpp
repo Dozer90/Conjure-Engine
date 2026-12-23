@@ -7,6 +7,7 @@
 #include "conjure/assets/asset_ref.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/executable_path.h"
 #include "conjure/core/types.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
@@ -16,7 +17,6 @@
 #include "conjure/ui/ui_document.h"
 #include "editor/core/commands/command_support.h"
 #include "editor/core/game_ui/game_ui_codegen.h"
-#include "engine/executable_path.h"
 
 #include <filesystem>
 #include <fstream>
@@ -143,7 +143,7 @@ TEST_SUITE("editor/game_ui/commands") {
             );
             std::error_code copyError = {};
             std::filesystem::copy_file(
-              engine::executable_directory() / "engine" / "fonts" / "inter" / "Inter-Regular.ttf",
+              core::executable_directory() / "engine" / "fonts" / "inter" / "Inter-Regular.ttf",
               project / "assets" / "fonts" / "game.ttf",
               copyError
             );

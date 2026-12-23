@@ -580,6 +580,7 @@ nav:
                   - "event_bus": handbook/engine/core/event-bus/event-bus.md
                   - "event_bus::channel": handbook/engine/core/event-bus/event-bus-channel.md
                   - "event_bus::channel_base": handbook/engine/core/event-bus/event-bus-channel-base.md
+              - "executable_path.h": handbook/engine/core/executable-path.md
               - "field_info.h":
                   - handbook/engine/core/reflect/field-info.md
                   - "reflect::detail::std_array_traits": handbook/engine/core/reflect/field-info/reflect-detail-std-array-traits.md

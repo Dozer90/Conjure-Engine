@@ -83,7 +83,7 @@ because `engine_context` and `application` carry `CONJURE_MODULE_SERVICE`.
 
 Private: `frame_loop.{h,cpp}` (frame steps 1-16), `frame_pacer.{h,cpp}`, `main_thread_queue.{h,cpp}`,
 `engine_services.{h,cpp}` (every module object as a `unique_ptr`, declared in startup order so destruction is the
-reverse), `executable_path.{h,cpp}`, `export_commands.{h,cpp}` (the dotnet command lines of export step 3),
+reverse), `export_commands.{h,cpp}` (the dotnet command lines of export step 3),
 `builtin_modules.{h,cpp}`, `subsystems/*_subsystem.{h,cpp}`, `subsystems/renderer_components.h` and `audio_components.h`
 (the `CONJURE_COMPONENT` names of the renderer and audio components), `subsystems/model_prefab_converter.{h,cpp}`,
 `module_consumers/*`.
@@ -353,7 +353,7 @@ is fatal when `scripting.required`, else a WARN; a required module that does not
 frame in Development (`prefab::instantiate_many`), outside this module; off-screen rendering without a
 swapchain (`validate()` refuses a real backend headless, `renderer_subsystem` drops swapchain views) is one task
 shared with the renderer; `script_runtime` has no entry point for the assemblies `scripting_module_consumer`
-records; `executable_path.{h,cpp}` duplicates a platform shim core could own; `ecs::world`, `asset_database`, and
+records; `ecs::world`, `asset_database`, and
 `scene_manager` are not module services because the service tag lives in `modules`; the Debug allocation-epoch
 check is not implemented; and there is no empty-frame benchmark yet.
 

@@ -15,6 +15,7 @@
 #include "conjure/assets/cooked_blob.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/error.h"
+#include "conjure/core/executable_path.h"
 #include "conjure/core/image.h"
 #include "conjure/core/jobs/dedicated_thread.h"
 #include "conjure/core/jobs/main_thread.h"
@@ -53,7 +54,6 @@
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_serializer.h"
-#include "engine/executable_path.h"
 #include "text/glyph_rasteriser.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
@@ -1597,7 +1597,7 @@ TEST_SUITE("engine/application") {
 
     TEST_CASE("application - engine_directory is the executable's directory before, during and after a run") {
         application app(engine_test::make_desc(engine_test::inline_config()));
-        const std::filesystem::path expected = executable_directory();
+        const std::filesystem::path expected = core::executable_directory();
         CHECK(expected.is_absolute());
         CHECK(app.engine_directory() == expected);
         CONJURE_REQUIRE_OK(app.initialise());
@@ -1611,7 +1611,7 @@ TEST_SUITE("engine/application") {
         engine_config config = engine_test::inline_config();
         config.scripting.managedDirectory.clear();
         application defaults(engine_test::make_desc(config));
-        CHECK(defaults.managed_directory() == executable_directory() / "managed");
+        CHECK(defaults.managed_directory() == core::executable_directory() / "managed");
         CHECK(defaults.managed_directory().is_absolute());
 
         // An absolute setting is used as given.

@@ -11,6 +11,8 @@
 //   env <name>             print the variable's value, or "<unset>"
 //   envlist                print the name of every environment variable, one per line
 //   cwd                    print the current directory (generic, forward slashes)
+//   executable-directory <file>
+//                          write core::executable_directory() to <file> as UTF-8
 //   flood <bytes>          write <bytes> bytes to stdout and <bytes> bytes to stderr, interleaved
 //   trickle <count> <ms>   print "line<i>" <count> times, flushing and sleeping <ms> between lines
 //   stdin                  read stdin to end-of-file and print the number of bytes read
@@ -56,6 +58,7 @@
 // the operating system directly, so the platform guard below is accepted here. The lock modes link the
 // static core libraries (tests/core/system/CMakeLists.txt), so the program still needs no engine DLL.
 
+#include "conjure/core/executable_path.h"
 #include "conjure/core/file_lock.h"
 #include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
@@ -608,6 +611,15 @@ int main(int argc, char **argv) {
     }
     if (mode == "envlist") {
         return print_environment_names();
+    }
+    if (mode == "executable-directory") {
+        if (rest.empty()) {
+            return usage(mode);
+        }
+        const std::u8string text = conjure::core::executable_directory().u8string();
+        std::ofstream stream(std::filesystem::path(rest.front()), std::ios::binary | std::ios::trunc);
+        stream.write(reinterpret_cast<const char *>(text.data()), static_cast<std::streamsize>(text.size()));
+        return stream.good() ? 0 : 3;
     }
     if (mode == "cwd") {
         std::error_code ignored = {};

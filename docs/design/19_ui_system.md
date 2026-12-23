@@ -6961,7 +6961,7 @@ runtime components that a cooked member needs: the font type's inspector returns
   window open. (amended 2026-12-11)
 - A cooked run loads exactly the components listed in `runtime_components`, at startup, before any asset type is
   registered. It loads them by absolute path from the executable's directory
-  (`engine::detail::executable_directory()`, `main:engine/src/engine/executable_path.h:15`). A missing or refused
+  (`core::executable_directory()`, `engine/include/conjure/core/executable_path.h`). A missing or refused
   component stops startup with `engine_error::RUNTIME_COMPONENT_FAILED`, naming the file and the reason.
   Distribution shows the error in its message box, as `main.cpp` does for its own errors. A component file that is
   present but not listed is not loaded. (amended 2026-12-11) As built (amended 2026-12-16, D166): a cooked run

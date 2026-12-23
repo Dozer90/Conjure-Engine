@@ -1,6 +1,5 @@
 #include "conjure/engine/export.h"
 
-#include "engine/executable_path.h"
 #include "engine/export_commands.h"
 #include "engine/runtime_components.h"
 
@@ -19,6 +18,7 @@
 #include "conjure/core/assert.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/dynamic_library.h"
+#include "conjure/core/executable_path.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/jobs/job_system.h"
@@ -2131,7 +2131,7 @@ core::result<void> export_run::state::cook() {
         if (!settings.distributionDirectory.empty()) {
             sources.push_back(absoluteFolder(settings.distributionDirectory));
         }
-        const std::filesystem::path running = executable_directory();
+        const std::filesystem::path running = core::executable_directory();
         if (!running.empty()) {
             sources.push_back(absoluteFolder(running));
         }

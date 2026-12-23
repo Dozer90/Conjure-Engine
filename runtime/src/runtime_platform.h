@@ -1,15 +1,14 @@
 #pragma once
 
-#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
 
 // The platform-specific pieces of conjure_runtime (docs/CONVENTIONS.md 3: platform code lives in backend files,
-// chosen by runtime/CMakeLists.txt the way core/system picks its backends): the process arguments as UTF-8, the
-// directory of the executable, and what the diagnostics and the --help output of main.cpp need about a process
-// that was started without a console (a Distribution build, double-clicked or started from a terminal): whether
-// anything reads standard error or standard output, and the error and information boxes that stand in for them.
+// chosen by runtime/CMakeLists.txt the way core/system picks its backends): the process arguments as UTF-8, and
+// what the diagnostics and the --help output of main.cpp need about a process that was started without a console (a
+// Distribution build, double-clicked or started from a terminal): whether anything reads standard error or standard
+// output, and the error and information boxes that stand in for them.
 
 namespace conjure::runtime {
 
@@ -19,11 +18,6 @@ namespace conjure::runtime {
     /// active code page survives; POSIX passes the bytes of argv through unchanged.
     /// </summary>
     [[nodiscard]] std::vector<std::string> utf8_arguments(int argc, char **argv);
-
-    /// <summary>
-    /// The directory of the running executable; the current directory when the platform cannot say.
-    /// </summary>
-    [[nodiscard]] std::filesystem::path executable_directory();
 
     /// <summary>
     /// True when something reads standard error: a console, a pipe or a redirected file. A Distribution build on

@@ -537,7 +537,8 @@ from a note in detail, the note is right.
     `d3d12.jxl` rendered on WARP and `vulkan.jxl` on Mesa's lavapipe. The nightly `golden-d3d12-warp` and
     `golden-vulkan-lavapipe` jobs run them with no allowed skip. (e)
     Requests recorded, not applied: `core::system::executable_directory()` replacing the engine's private
-    `executable_path.{h,cpp}`; `service_id` / `CONJURE_MODULE_SERVICE` moved into core so `ecs::world`,
+    `executable_path.{h,cpp}` (applied 2026-12-23 as `core::executable_directory()`, code sweep F466);
+    `service_id` / `CONJURE_MODULE_SERVICE` moved into core so `ecs::world`,
     `assets::asset_database` and `scene::scene_manager` can be module services; `script_runtime::add_assembly(path)` for
     the assemblies `scripting_module_consumer` only records; a public `importer_registry` accessor on
     `asset_database` and `hot_reload_controller` exposure for `script.reload`; a pre-load consumer hook on

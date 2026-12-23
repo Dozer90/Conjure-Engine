@@ -15,7 +15,7 @@ sure the message behind an outcome reaches someone, console or not.
    started from a terminal) it also shows that text in an information box (`runtime::show_info_dialog`).
 2. Refuses what the engine left for the executable: unknown options (the runtime consumes none; the editor owns
    `--exec` / `--export`).
-3. Without `--project` it looks for `project.json` next to the executable (`runtime::executable_directory()`),
+3. Without `--project` it looks for `project.json` next to the executable (`core::executable_directory()`),
    which is how an exported folder starts from a double-click; only when neither is there does it exit 3 with
    the usage text.
 4. In Distribution, without `--log-file`, it sets the log file to `conjure_runtime.log` in the project directory

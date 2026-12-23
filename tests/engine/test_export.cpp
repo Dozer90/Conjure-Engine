@@ -13,6 +13,7 @@
 #include "conjure/assets/asset_pack.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/dynamic_library.h"
+#include "conjure/core/executable_path.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/platform_detect.h"
@@ -40,7 +41,6 @@
 #include "conjure/text/register.h"
 #include "conjure/ui/handles.h"
 #include "conjure/ui/ui_runtime.h"
-#include "engine/executable_path.h"
 #include "engine/export_commands.h"
 #include "text/freetype/freetype_component.h"
 
@@ -3858,7 +3858,7 @@ namespace {
         ));
         std::error_code copyError = {};
         std::filesystem::copy_file(
-          executable_directory() / "engine" / "fonts" / "inter" / "Inter-Regular.ttf",
+          core::executable_directory() / "engine" / "fonts" / "inter" / "Inter-Regular.ttf",
           directory.path() / "project" / "assets" / "fonts" / "title.ttf",
           copyError
         );
@@ -3880,7 +3880,8 @@ namespace {
         write_distribution(directory);
         const std::string library = core::dynamic_library::decorate_name("conjure_freetype");
         std::error_code copyError = {};
-        std::filesystem::copy_file(executable_directory() / library, directory.path() / "dist" / library, copyError);
+        const std::filesystem::path built = core::executable_directory() / library;
+        std::filesystem::copy_file(built, directory.path() / "dist" / library, copyError);
         REQUIRE_FALSE(copyError);
         CONJURE_REQUIRE_OK(
           directory.write_text(std::format("dist/{}", export_pipeline::NOTICES_FILE_NAME), EXPORT_UI_BASE_NOTICES)
@@ -4255,7 +4256,7 @@ TEST_SUITE("engine/export") {
           copyError
         );
         REQUIRE_FALSE(copyError);
-        const std::string expected = export_ui_component_hash(executable_directory() / library);
+        const std::string expected = export_ui_component_hash(core::executable_directory() / library);
         const std::string found = export_ui_component_hash(outputDir / library);
         REQUIRE(expected != found);
 
@@ -4408,7 +4409,7 @@ namespace {
             CAPTURE(name);
             std::error_code copyError = {};
             std::filesystem::copy_file(
-              executable_directory() / name,
+              core::executable_directory() / name,
               distribution / name,
               std::filesystem::copy_options::overwrite_existing,
               copyError
@@ -4446,7 +4447,8 @@ namespace {
         CONJURE_REQUIRE_OK(pack.open(files, "content.cpak"));
         const assets::pack_toc_entry *inter = pack.find_by_name(EXPORT_UI_INTER);
         REQUIRE(inter != nullptr);
-        const std::filesystem::path face = executable_directory() / "engine" / "fonts" / "inter" / "Inter-Regular.ttf";
+        const std::filesystem::path fonts = core::executable_directory() / "engine" / "fonts";
+        const std::filesystem::path face = fonts / "inter" / "Inter-Regular.ttf";
         std::error_code sizeError = {};
         const u64 regularFace = static_cast<u64>(std::filesystem::file_size(face, sizeError));
         REQUIRE_FALSE(sizeError);

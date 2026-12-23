@@ -65,6 +65,7 @@ conjure_add_test_module(core_system
         system_test_support.h
         test_com_scope.cpp
         test_dynamic_library.cpp
+        test_executable_path.cpp
         test_file_lock.cpp
         test_image.cpp
         test_process.cpp

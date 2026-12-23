@@ -77,7 +77,7 @@ world world(registry);
 
 script_runtime runtime(create_script_host(script_backend::DOTNET));
 script_runtime_config config = {};
-config.host.managedDirectory = executable_directory() / "managed";
+config.host.managedDirectory = core::executable_directory() / "managed";
 CONJURE_TRY(runtime.initialise(config));
 runtime.attach_registry(&registry);
 runtime.attach_world(&world);

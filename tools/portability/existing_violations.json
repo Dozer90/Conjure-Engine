@@ -22,8 +22,7 @@
     "engine/src/scripting/hot_reload.cpp": 2
   },
   "os_headers": {
-    "engine/src/core/jobs/thread_name.cpp": 2,
-    "engine/src/engine/executable_path.cpp": 3
+    "engine/src/core/jobs/thread_name.cpp": 2
   },
   "graphics_api": {},
   "unbudgeted": [

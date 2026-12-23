@@ -1,5 +1,5 @@
-// Windows backend of runtime_platform.h: the wide command line, GetModuleFileNameW, the standard-error and
-// standard-output handles and MessageBoxW.
+// Windows backend of runtime_platform.h: the wide command line, the standard-error and standard-output handles and
+// MessageBoxW.
 
 #include "runtime_platform.h"
 
@@ -8,9 +8,7 @@
 #include <Windows.h>
 #include <shellapi.h>
 
-#include <array>
 #include <cwchar>
-#include <system_error>
 
 namespace {
 
@@ -62,16 +60,6 @@ std::vector<std::string> conjure::runtime::utf8_arguments(int argc, char **argv)
     }
     LocalFree(wide);
     return arguments;
-}
-
-std::filesystem::path conjure::runtime::executable_directory() {
-    std::array<wchar_t, MAX_PATH> buffer = {};
-    const DWORD length = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
-    if (length == 0 || length >= buffer.size()) {
-        std::error_code ignored = {};
-        return std::filesystem::current_path(ignored);
-    }
-    return std::filesystem::path(buffer.data(), buffer.data() + length).parent_path();
 }
 
 bool conjure::runtime::has_standard_error() {
