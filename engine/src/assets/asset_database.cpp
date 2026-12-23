@@ -2867,10 +2867,12 @@ core::result<void> asset_database::load_snapshot() {
         return parsed.get_error();
     }
     const detail::database_snapshot &snapshot = parsed.value();
-    if (snapshot.mountNames.size() != mMounts.size()) {
+    // Mounts added after the snapshot's own have no records yet, and every record's mount index still holds: the next
+    // scan adds what they have. An update of the engine that adds a mount then imports no project again.
+    if (snapshot.mountNames.size() > mMounts.size()) {
         return core::make_error(assets_error::CACHE_CORRUPT, "snapshot mounts differ from the configured mounts");
     }
-    for (usize index = 0; index < mMounts.size(); ++index) {
+    for (usize index = 0; index < snapshot.mountNames.size(); ++index) {
         if (snapshot.mountNames[index] != mMounts[index].name) {
             return core::make_error(
               assets_error::CACHE_CORRUPT,

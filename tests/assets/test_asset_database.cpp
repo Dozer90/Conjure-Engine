@@ -1025,6 +1025,52 @@ TEST_SUITE("assets/asset_database") {
         CHECK(corrupt.record_count() == 1);
     }
 
+    TEST_CASE("asset_database - a snapshot written before a mount was added after the others is used") {
+        // An engine that mounts one folder more must not import every project again at its first start.
+        pipeline_fixture fixture = {};
+        fixture.write_source("a.ta", "A");
+        fixture.write_source("b.ta", "dep-path a.ta\nB");
+        fixture.scan_and_import();
+        core::vfs::memory_file_system added = {};
+        CONJURE_REQUIRE_OK(added.write_file("alpha/new.ta", bytes_of("new")));
+
+        conjure::testing::log_capture logs = {};
+        std::vector<std::string> mounts = {"assets", "engine"};
+        bool used = true;
+        SUBCASE("added last") {
+            mounts.emplace_back("added");
+        }
+        SUBCASE("added between them") {
+            mounts.insert(mounts.begin() + 1, "added");
+            used = false;
+        }
+        SUBCASE("one is gone") {
+            mounts.pop_back();
+            used = false;
+        }
+        asset_database reopened(*fixture.fileSystem, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        for (const std::string &name : mounts) {
+            if (name == "added") {
+                CONJURE_REQUIRE_OK(reopened.add_mount(name, "", added, false));
+            } else {
+                CONJURE_REQUIRE_OK(reopened.add_mount(name, name));
+            }
+        }
+        CONJURE_REQUIRE_OK(reopened.open(".conjure/cache", "test"));
+        CHECK(reopened.record_count() == (used ? 2 : 0));
+        CHECK(logs.contains(core::log_level::INFO, "snapshot not used") != used);
+        if (used) {
+            CHECK(reopened.stale_ids().empty());
+            const core::result<scan_report> scanned = reopened.scan();
+            CONJURE_REQUIRE_OK(scanned);
+            CHECK(scanned.value().recordsAdded == 1);
+            CHECK(scanned.value().hashed == 1);
+            const std::optional<asset_id> found = reopened.find_by_path("added://alpha/new.ta");
+            REQUIRE(found.has_value());
+            CHECK(reopened.stale_ids() == std::vector<asset_id>{*found});
+        }
+    }
+
     TEST_CASE("asset_database - a snapshot of the format before is read, a later or a cut one is not") {
         pipeline_fixture fixture = {};
         fixture.write_source("a.ta", "A");

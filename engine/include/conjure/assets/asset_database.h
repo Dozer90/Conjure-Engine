@@ -281,7 +281,8 @@ namespace conjure::assets {
 
             /// <summary>
             /// Opens the cache under cacheRoot for a platform and loads the db.bin snapshot when
-            /// it is valid. Must precede scan().
+            /// it is valid: one written with fewer mounts is, when they are the first ones configured, in the
+            /// same order. Must precede scan().
             /// </summary>
             [[nodiscard]] core::result<void> open(std::string_view cacheRoot, std::string_view platform);
 
