@@ -10,8 +10,8 @@
 // Opening and creating projects from the UI (docs/design/04_editor.md 3.14, code sweep F105): the start screen and
 // the File menu check what the user typed before anything is sent, so a typo gets a sentence that says what to do
 // instead of a command error, then send project.open (and project.create) from the UI client like any other request.
-// Paths are typed, pasted or, on the start screen, chosen with the system's folder dialog (kit::path_field), and
-// both helpers accept a path copied from a file manager with quotes around it. Main thread only.
+// Paths are typed, pasted or chosen with the system's folder dialog (kit::path_field), and both helpers accept a path
+// copied from a file manager with quotes around it. Main thread only.
 
 namespace conjure::editor::ui::project_flow {
 

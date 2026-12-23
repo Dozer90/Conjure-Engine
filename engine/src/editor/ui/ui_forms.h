@@ -78,10 +78,11 @@ namespace conjure::editor::ui::support {
 
     /// <summary>
     /// A text field across the width left on the line (field_height::REGULAR) under its label (BODY in MUTED): what
-    /// the dialogs, the start screen and the Export dialog ask for. 'role' is the field's text role (MONO for paths).
-    /// The field is keyed 'key' (its ImGui id is kit::field_id(key)) and reports what kit::text_field reports; 'value'
-    /// changes only when an edit commits. 'takeFocus' starts its edit in this frame (text_field_props::takeFocus): a
-    /// dialog's first field as the dialog appears.
+    /// the dialogs, the start screen and the Export dialog ask for. 'role' is the field's text role (MONO for paths);
+    /// its placeholder is a sentence in BODY, as kit::path_field's. The field is keyed 'key' (its ImGui id is
+    /// kit::field_id(key)) and reports what kit::text_field reports; 'value' changes only when an edit commits.
+    /// 'takeFocus' starts its edit in this frame (text_field_props::takeFocus): a dialog's first field as the dialog
+    /// appears.
     /// </summary>
     [[nodiscard]] kit::edit_result labelled_field(
       std::string_view key,

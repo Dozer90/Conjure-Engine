@@ -302,7 +302,7 @@ namespace conjure::editor::kit {
             {"value", STRING, "", {}, EDITED, "The asset's path."},
         }};
 
-        constexpr std::array<prop_desc, 10> PATH_FIELD_PROPS = {{
+        constexpr std::array<prop_desc, 11> PATH_FIELD_PROPS = {{
             {"kind", ENUM, "open_file", PATH_KINDS, FIXED, "What the system's dialog picks: a file or a folder."},
             {"filterName", STRING, "", {}, FIXED, "The dialog's file type, for a file."},
             {"extensions", STRING, "", {}, FIXED, "Its extensions without dots, a space apart; empty: any file."},
@@ -311,6 +311,7 @@ namespace conjure::editor::kit {
             {"height", ENUM, "small", FIELD_HEIGHTS, FIXED, "22 or 26 px at 100 %."},
             {"marks", FLAGS, "none", FIELD_MARK_BITS, BOUND, "The field marks."},
             {"width", NUMBER, "0", {}, FIXED, "Its width in pixels; 0 takes the width left on the line."},
+            {"takeFocus", BOOL, "false", {}, FIXED, "Starts the text's edit in this frame."},
             {"live", BOOL, "false", {}, FIXED, "The value follows the edit as it is typed."},
             {"value", STRING, "", {}, EDITED, "The path, typed or chosen."},
         }};

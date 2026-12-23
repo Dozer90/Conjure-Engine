@@ -1945,6 +1945,7 @@ namespace conjure::editor::kit {
           .placeholderRole = type_role::BODY,
           .height = props.height,
           .marks = props.marks,
+          .takeFocus = props.takeFocus,
           .live = props.live,
         };
         math::vec2 size = math::vec2(std::max(0.0f, props.width), height_of(props.height, tokens));

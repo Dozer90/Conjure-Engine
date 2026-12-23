@@ -473,17 +473,16 @@ namespace {
     }
 
     /// <summary>
-    /// Clicks a button of a dialog's row ("confirm", "alternative", "cancel") with the mouse: over it, down, up (a
-    /// field still being edited ends its edit, and writes its text, when the button goes down), then away.
+    /// Clicks an item of a dialog with the mouse: over it, down, up (a field still being edited ends its edit, and
+    /// writes its text, when the button goes down), then away.
     /// </summary>
-    void click_dialog_button(
+    void click_dialog_item(
       editor_test::headless_editor &editor,
       editor_workspace &workspace,
       imgui_frame_scope &scope,
-      const char *dialog,
-      const char *button
+      ImGuiID id
     ) {
-        const kit::record_item *item = kit::current()->record().find_id(dialog_item(dialog, button));
+        const kit::record_item *item = kit::current()->record().find_id(id);
         REQUIRE(item != nullptr);
         const math::vec2 centre = item->bounds.centre();
         scope.set_mouse(centre, false);
@@ -495,6 +494,26 @@ namespace {
         draw_frame(editor, workspace, scope);
         scope.set_mouse(math::vec2(-FLT_MAX, -FLT_MAX), false);
         draw_frame(editor, workspace, scope);
+    }
+
+    /// <summary>
+    /// Clicks a button of a dialog's row ("confirm", "alternative", "cancel"), as click_dialog_item does.
+    /// </summary>
+    void click_dialog_button(
+      editor_test::headless_editor &editor,
+      editor_workspace &workspace,
+      imgui_frame_scope &scope,
+      const char *dialog,
+      const char *button
+    ) {
+        click_dialog_item(editor, workspace, scope, dialog_item(dialog, button));
+    }
+
+    /// <summary>
+    /// The id of the "..." button of a dialog's path field, by the field's key.
+    /// </summary>
+    [[nodiscard]] ImGuiID dialog_picker(const char *dialog, const char *field) {
+        return ImHashStr("pick", 0, dialog_item(dialog, field));
     }
 
     /// <summary>
@@ -2613,6 +2632,86 @@ TEST_SUITE("editor/ui/editor_workspace") {
         editor.pump();
         REQUIRE(editor.context().project() != nullptr);
         CHECK(editor.context().project()->description().name == "From Dialog");
+    }
+
+    TEST_CASE("editor_workspace - New project, Open project and Import take a path from the system's dialog") {
+        // #316: "..." only fills the field; the dialog's own button acts, on the chosen path as on a typed one.
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path first = editor.project_directory();
+        const testing::temp_directory elsewhere = {};
+        const std::filesystem::path source = editor_test::write_tiny_png(elsewhere.path() / "picked cell.png");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        std::optional<std::string> answer = {};
+        std::vector<kit::path_kind> asked = {};
+        uiKit.kit().set_picker({.pick = [&](const kit::path_request &request) {
+            asked.push_back(request.kind);
+            return answer;
+        }});
+        draw_frame(editor, workspace, scope);
+        const auto shown = [](const char *dialog, const char *field) {
+            const kit::frame_record &record = kit::current()->record();
+            const kit::record_item *item = record.find_id(dialog_item(dialog, std::string("##") + field));
+            REQUIRE(item != nullptr);
+            return std::string(record.text_of(*item));
+        };
+
+        // Import: any file, for File alone. Into is a folder under assets and has no "...".
+        click_menu(editor, workspace, scope, "Assets", "Import...");
+        REQUIRE(popup_open(editor, workspace, scope, "import_asset"));
+        CHECK(kit::current()->record().find_id(dialog_picker("import_asset", "into")) == nullptr);
+        answer = source.generic_string();
+        click_dialog_item(editor, workspace, scope, dialog_picker("import_asset", "file"));
+        CHECK(asked == std::vector<kit::path_kind>{kit::path_kind::OPEN_FILE});
+        CHECK(shown("import_asset", "file") == *answer);
+        CHECK(popup_open(editor, workspace, scope, "import_asset"));
+        CHECK_FALSE(std::filesystem::exists(first / "assets" / "picked cell.png"));
+        // A cancel in the system's dialog leaves the field and this dialog as they are.
+        answer = std::nullopt;
+        click_dialog_item(editor, workspace, scope, dialog_picker("import_asset", "file"));
+        CHECK(asked.size() == 2);
+        CHECK(shown("import_asset", "file") == source.generic_string());
+        click_dialog_button(editor, workspace, scope, "import_asset", "confirm");
+        CHECK(workspace.dialog_problem().empty());
+        CHECK_FALSE(popup_open(editor, workspace, scope, "import_asset"));
+        CHECK(std::filesystem::is_regular_file(first / "assets" / "picked cell.png"));
+
+        // New project: the folder to create it in.
+        asked.clear();
+        click_menu(editor, workspace, scope, "File", "New project...");
+        REQUIRE(popup_open(editor, workspace, scope, "new_project"));
+        type_into_dialog(editor, workspace, scope, "new_project", "name", "Picked Parent", false);
+        answer = elsewhere.path().generic_string();
+        click_dialog_item(editor, workspace, scope, dialog_picker("new_project", "folder"));
+        CHECK(asked == std::vector<kit::path_kind>{kit::path_kind::PICK_FOLDER});
+        CHECK(shown("new_project", "name") == "Picked Parent");
+        CHECK(shown("new_project", "folder") == *answer);
+        CHECK(popup_open(editor, workspace, scope, "new_project"));
+        CHECK_FALSE(std::filesystem::exists(elsewhere.path() / "Picked Parent"));
+        click_dialog_button(editor, workspace, scope, "new_project", "confirm");
+        CHECK(workspace.dialog_problem().empty());
+        editor.pump();
+        REQUIRE(editor.context().project() != nullptr);
+        CHECK(editor.context().project()->description().name == "Picked Parent");
+
+        // Open project: the first project's folder again.
+        asked.clear();
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "File", "Open project...");
+        REQUIRE(popup_open(editor, workspace, scope, "open_project"));
+        answer = first.generic_string();
+        click_dialog_item(editor, workspace, scope, dialog_picker("open_project", "folder"));
+        CHECK(asked == std::vector<kit::path_kind>{kit::path_kind::PICK_FOLDER});
+        CHECK(shown("open_project", "folder") == *answer);
+        CHECK(popup_open(editor, workspace, scope, "open_project"));
+        CHECK(editor.context().project()->description().name == "Picked Parent");
+        click_dialog_button(editor, workspace, scope, "open_project", "confirm");
+        CHECK(workspace.dialog_problem().empty());
+        editor.pump();
+        REQUIRE(editor.context().project() != nullptr);
+        CHECK(std::filesystem::equivalent(editor.context().project()->root_directory(), first));
     }
 
     TEST_CASE("editor_workspace - Open scene's dialog opens the scene chosen in its list") {

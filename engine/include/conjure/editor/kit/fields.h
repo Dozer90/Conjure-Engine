@@ -650,6 +650,7 @@ namespace conjure::editor::kit {
         field_height height = field_height::SMALL;
         field_mark_flags marks = field_mark_flags::NONE;
         f32 width = 0.0f;                       // at the cursor: 0 takes the width left on the line
+        bool takeFocus = false;                 // start the text's edit in this frame (text_field_props::takeFocus)
         bool live = false;                      // 'value' follows the edit as it is typed (text_field_props::live)
     };
 

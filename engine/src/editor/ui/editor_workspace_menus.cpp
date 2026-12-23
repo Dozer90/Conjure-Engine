@@ -319,8 +319,8 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// A path field of a dialog: a labelled field in MONO across the dialog. 'takeFocus' starts its edit (the
-        /// dialog's first field, as the dialog appears).
+        /// A dialog's field for a path under assets://: a labelled field in MONO across the dialog. 'takeFocus' starts
+        /// its edit (the dialog's first field, as the dialog appears).
         /// </summary>
         void path_field(
           std::string_view key,
@@ -330,6 +330,28 @@ namespace conjure::editor::ui {
           bool takeFocus = false
         ) {
             (void) support::labelled_field(key, label, value, hint, kit::type_role::MONO, takeFocus);
+        }
+
+        /// <summary>
+        /// A dialog's field for a file or folder anywhere on the computer: path_field with a "..." button after it,
+        /// which chooses one with the system's dialog (kit::path_field). A path chosen there only fills the field.
+        /// </summary>
+        void system_path_field(
+          std::string_view key,
+          std::string_view label,
+          std::string &value,
+          std::string_view hint,
+          kit::path_kind kind,
+          bool takeFocus = false
+        ) {
+            kit::label({.text = label, .role = kit::type_role::BODY, .colour = kit::colour_token::MUTED});
+            const kit::path_field_props props = {
+              .kind = kind,
+              .placeholder = hint,
+              .height = kit::field_height::REGULAR,
+              .takeFocus = takeFocus,
+            };
+            (void) kit::path_field(key, value, props);
         }
 
         /// <summary>
@@ -1125,7 +1147,8 @@ namespace conjure::editor::ui {
         switch (kind) {
             case dialog_kind::OPEN_PROJECT: {
                 support::hint_line("The project's folder, the one that holds project.json.");
-                path_field(FOLDER_FIELD, "Folder", mDialogField, "full path of the project folder", appearing);
+                const std::string_view hint = "full path of the project folder";
+                system_path_field(FOLDER_FIELD, "Folder", mDialogField, hint, kit::path_kind::PICK_FOLDER, appearing);
                 support::problem_line(mDialogProblem);
                 const kit::dialog_choice choice = dialog.buttons({.confirm = "Open", .cancel = "Cancel"});
                 if (choice == kit::dialog_choice::CONFIRM) {
@@ -1138,7 +1161,8 @@ namespace conjure::editor::ui {
             case dialog_kind::NEW_PROJECT: {
                 const kit::type_role body = kit::type_role::BODY;
                 (void) support::labelled_field(NAME_FIELD, "Name", mDialogField, "My Game", body, appearing);
-                path_field(FOLDER_FIELD, "Folder", mDialogSecondField, "folder to create it in");
+                const std::string_view hint = "folder to create it in";
+                system_path_field(FOLDER_FIELD, "Folder", mDialogSecondField, hint, kit::path_kind::PICK_FOLDER);
                 support::hint_line("The project gets a folder of its own, named after it, inside that folder.");
                 support::problem_line(mDialogProblem);
                 const kit::dialog_choice choice = dialog.buttons({.confirm = "Create", .cancel = "Cancel"});
@@ -1196,7 +1220,7 @@ namespace conjure::editor::ui {
             }
             case dialog_kind::IMPORT_ASSET: {
                 const std::string_view fileHint = "file to import (full path, or relative to assets://)";
-                path_field(FILE_FIELD, "File", mDialogField, fileHint, appearing);
+                system_path_field(FILE_FIELD, "File", mDialogField, fileHint, kit::path_kind::OPEN_FILE, appearing);
                 // Left empty, the file goes to the Assets panel's open folder, which the hint names.
                 const std::string openFolder = open_assets_folder(context);
                 const std::string intoHint = openFolder.empty() ? std::string("folder under assets:// (optional)") :

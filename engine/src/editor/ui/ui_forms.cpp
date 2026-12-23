@@ -166,6 +166,7 @@ namespace conjure::editor::ui::support {
         const kit::text_field_props props = {
           .placeholder = placeholder,
           .role = role,
+          .placeholderRole = kit::type_role::BODY,
           .height = kit::field_height::REGULAR,
           .takeFocus = takeFocus,
         };

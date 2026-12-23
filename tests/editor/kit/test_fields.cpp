@@ -4496,4 +4496,32 @@ TEST_SUITE("editor/kit/fields") {
         CHECK(plain == "two.png");
         frame.kit().set_metrics(nullptr);
     }
+
+    TEST_CASE("path_field - takeFocus starts the edit of its text, and a pick then replaces what was typed") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        frame.kit().set_picker({.pick = [](const path_request &) {
+            return std::optional<std::string>("/picked");
+        }});
+        std::string value = {};
+        bool focus = true;
+        const rect bounds = rect::at(math::vec2(20.0f, 20.0f), math::vec2(300.0f, 22.0f));
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                (void) path_field("path", value, {.takeFocus = focus}, bounds);
+            });
+            focus = false;
+        };
+        draw();
+        CHECK(active_id() == recorded(frame, "##path").id);
+        draw();
+        kit_test::type_text("/typed");
+        draw();
+        click_at(frame, math::vec2(bounds.max.x - 4.0f, bounds.centre().y), draw);
+        draw();
+        CHECK(value == "/picked");
+        CHECK(active_id() == 0);
+        frame.kit().set_metrics(nullptr);
+    }
 }
