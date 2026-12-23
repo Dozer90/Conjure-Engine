@@ -9,6 +9,7 @@
 #include "conjure/core/build_info.h"
 #include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/runtime_loading.h"
 
 #include <array>
@@ -71,7 +72,11 @@ core::result<void> hostfxr_runtime::ensure_started(const script_host_config &con
 
     if (mStarted) {
         std::error_code probe = {};
-        const bool sameDirectory = std::filesystem::equivalent(mManagedDirectory, config.managedDirectory, probe);
+        const bool sameDirectory = std::filesystem::equivalent(
+          core::native_path(mManagedDirectory),
+          core::native_path(config.managedDirectory),
+          probe
+        );
         if (!sameDirectory || mode != mMode) {
             CONJURE_LOG_WARN(
               LOG_SCRIPTING,

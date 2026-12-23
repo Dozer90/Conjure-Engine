@@ -12,6 +12,7 @@
 
 #include "conjure/core/json/value.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/mount_table.h"
 #include "conjure/core/vfs/path_utils.h"
@@ -798,14 +799,14 @@ core::result<project> project::load(const std::filesystem::path &directory) {
     }
     std::error_code ignored = {};
     const std::filesystem::path file = directory / std::filesystem::path(PROJECT_FILE_NAME);
-    if (!std::filesystem::is_regular_file(file, ignored)) {
+    if (!std::filesystem::is_regular_file(core::native_path(file), ignored)) {
         return core::make_error(
           engine_error::PROJECT_NOT_FOUND,
           std::format("no {} in '{}'", PROJECT_FILE_NAME, directory.generic_string())
         );
     }
 
-    std::ifstream stream(file, std::ios::binary);
+    std::ifstream stream(core::native_path(file), std::ios::binary);
     if (!stream.is_open()) {
         return core::make_error(engine_error::PROJECT_NOT_FOUND, "cannot open '{}'", file.generic_string());
     }
@@ -1147,7 +1148,7 @@ std::vector<project_module_entry> project::module_manifests() const {
     std::error_code ignored = {};
 
     const std::filesystem::path gameManifest = mRootDirectory / "module.json";
-    if (std::filesystem::is_regular_file(gameManifest, ignored)) {
+    if (std::filesystem::is_regular_file(core::native_path(gameManifest), ignored)) {
         project_module_entry entry = {};
         entry.name = mRootDirectory.filename().generic_string();
         entry.manifestPath = gameManifest;
@@ -1158,18 +1159,18 @@ std::vector<project_module_entry> project::module_manifests() const {
     for (const std::filesystem::path &searchPath : mDescription.modules.searchPaths) {
         const std::filesystem::path directory =
           searchPath.is_absolute() ? searchPath : (mRootDirectory / searchPath).lexically_normal();
-        if (!std::filesystem::is_directory(directory, ignored)) {
+        if (!std::filesystem::is_directory(core::native_path(directory), ignored)) {
             continue;
         }
         // An explicit iterator: the range-for increments with the throwing operator++ (CONVENTIONS 3), so an
         // unreadable entry would throw out of a function that returns no error.
         std::vector<std::filesystem::path> children = {};
-        std::filesystem::directory_iterator walker(directory, ignored);
+        std::filesystem::directory_iterator walker(core::native_walk_root(directory), ignored);
         const std::filesystem::directory_iterator end = {};
         while (walker != end) {
             std::error_code status = {};
             if (walker->is_directory(status)) {
-                children.push_back(walker->path());
+                children.push_back(directory / walker->path().filename());
             }
             walker.increment(ignored);
             if (ignored) {
@@ -1179,7 +1180,7 @@ std::vector<project_module_entry> project::module_manifests() const {
         std::sort(children.begin(), children.end());
         for (const std::filesystem::path &child : children) {
             const std::filesystem::path manifest = child / "module.json";
-            if (!std::filesystem::is_regular_file(manifest, ignored)) {
+            if (!std::filesystem::is_regular_file(core::native_path(manifest), ignored)) {
                 continue;
             }
             project_module_entry entry = {};

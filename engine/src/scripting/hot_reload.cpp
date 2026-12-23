@@ -6,6 +6,7 @@
 #include "conjure/scripting/scripting_error.h"
 
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 
 #include <system_error>
 #include <utility>
@@ -125,7 +126,7 @@ void hot_reload_controller::poll_assembly_file(f64 nowSeconds) {
     }
     mLastWatchTime = nowSeconds;
     std::error_code probe = {};
-    std::filesystem::file_time_type stamp = std::filesystem::last_write_time(mAssemblyPath, probe);
+    std::filesystem::file_time_type stamp = std::filesystem::last_write_time(core::native_path(mAssemblyPath), probe);
     if (probe) {
         return;     // not built yet or being written; try again next interval
     }
@@ -135,7 +136,8 @@ void hot_reload_controller::poll_assembly_file(f64 nowSeconds) {
     std::filesystem::path symbolsPath = mAssemblyPath;
     symbolsPath.replace_extension(".pdb");
     std::error_code symbolsProbe = {};
-    const std::filesystem::file_time_type symbolsStamp = std::filesystem::last_write_time(symbolsPath, symbolsProbe);
+    const std::filesystem::file_time_type symbolsStamp =
+      std::filesystem::last_write_time(core::native_path(symbolsPath), symbolsProbe);
     if (!symbolsProbe && symbolsStamp > stamp) {
         stamp = symbolsStamp;
     }

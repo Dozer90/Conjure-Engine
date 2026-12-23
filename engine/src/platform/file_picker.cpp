@@ -11,6 +11,7 @@
 #include "conjure/core/assert.h"
 #include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 
 #if CONJURE_PLATFORM_HAS_GLFW
     #include "platform/glfw/glfw_window.h"
@@ -139,7 +140,7 @@ std::optional<std::string> detail::checked_pick(std::optional<std::string> picke
         return std::nullopt;
     }
     std::error_code error = {};
-    if (!std::filesystem::exists(picker_path_from_utf8(*picked), error)) {
+    if (!std::filesystem::exists(core::native_path(picker_path_from_utf8(*picked)), error)) {
         CONJURE_LOG_WARN(LOG_PLATFORM, "file picker: the dialog gave back '{}', which does not exist", *picked);
         return std::nullopt;
     }

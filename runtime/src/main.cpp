@@ -3,6 +3,7 @@
 #include "conjure/core/error.h"
 #include "conjure/core/executable_path.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
@@ -187,7 +188,7 @@ namespace {
     [[nodiscard]] std::optional<std::filesystem::path> project_next_to_executable() {
         const std::filesystem::path directory = core::executable_directory();
         std::error_code ignored = {};
-        if (!std::filesystem::is_regular_file(directory / PROJECT_FILE_NAME, ignored)) {
+        if (!std::filesystem::is_regular_file(core::native_path(directory / PROJECT_FILE_NAME), ignored)) {
             return std::nullopt;
         }
         return directory;
@@ -202,7 +203,7 @@ namespace {
       const std::optional<std::filesystem::path> &projectPath
     ) {
         std::error_code ignored = {};
-        if (projectPath.has_value() && std::filesystem::is_directory(*projectPath, ignored)) {
+        if (projectPath.has_value() && std::filesystem::is_directory(core::native_path(*projectPath), ignored)) {
             return *projectPath / DEFAULT_LOG_FILE_NAME;
         }
         return core::executable_directory() / DEFAULT_LOG_FILE_NAME;

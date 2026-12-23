@@ -1,6 +1,7 @@
 #pragma once
 
 #include "conjure/core/error.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 
@@ -33,14 +34,14 @@ namespace conjure::renderer::detail {
     /// </summary>
     [[nodiscard]] inline core::result<std::vector<std::byte>> read_file_bytes(const std::filesystem::path &path) {
         std::error_code errorCode = {};
-        if (!std::filesystem::is_regular_file(path, errorCode)) {
+        if (!std::filesystem::is_regular_file(core::native_path(path), errorCode)) {
             return core::make_error(core::error_code::NOT_FOUND, "{} not found", path_utf8(path));
         }
-        const std::uintmax_t size = std::filesystem::file_size(path, errorCode);
+        const std::uintmax_t size = std::filesystem::file_size(core::native_path(path), errorCode);
         if (errorCode) {
             return core::make_error(core::error_code::IO_FAILURE, "cannot size {}", path_utf8(path));
         }
-        std::ifstream stream(path, std::ios::binary);
+        std::ifstream stream(core::native_path(path), std::ios::binary);
         if (!stream.is_open()) {
             return core::make_error(core::error_code::IO_FAILURE, "cannot open {}", path_utf8(path));
         }

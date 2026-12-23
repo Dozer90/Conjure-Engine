@@ -13,6 +13,7 @@
 
 #include "conjure/assets/asset_manager.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/runtime_loading.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/modules/module_error.h"
@@ -237,7 +238,7 @@ core::result<void> modules_subsystem::startup(engine_context &context) {
     if (discovers && config.modules.enginePlugins && !mServices->engineDirectory.empty()) {
         const std::filesystem::path plugins = mServices->engineDirectory / "plugins";
         std::error_code ignored = {};
-        if (std::filesystem::is_directory(plugins, ignored)) {
+        if (std::filesystem::is_directory(core::native_path(plugins), ignored)) {
             mDiscovered += discover_modules(manager, plugins);
         }
     }
@@ -246,7 +247,7 @@ core::result<void> modules_subsystem::startup(engine_context &context) {
     if (!discovers) {
         std::error_code ignored = {};
         const bool skipsPlugins = config.modules.enginePlugins && !mServices->engineDirectory.empty()
-          && std::filesystem::is_directory(mServices->engineDirectory / "plugins", ignored);
+          && std::filesystem::is_directory(core::native_path(mServices->engineDirectory / "plugins"), ignored);
         const bool skipsSearchPaths = context.project == nullptr && !config.modules.searchPaths.empty();
         if (skipsPlugins || skipsSearchPaths) {
             CONJURE_LOG_INFO(LOG_ENGINE, "modules: no plugin discovery under the runtime-loading gate");

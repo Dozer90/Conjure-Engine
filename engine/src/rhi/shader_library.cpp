@@ -6,6 +6,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 
 #include <cstddef>
@@ -141,7 +142,7 @@ namespace {
       graphics_backend backend
     ) {
         std::error_code ignored = {};
-        if (!std::filesystem::is_regular_file(indexPath, ignored)) {
+        if (!std::filesystem::is_regular_file(core::native_path(indexPath), ignored)) {
             return core::make_error(
               core::error_code::NOT_FOUND,
               "shader index '{}' does not exist",
@@ -231,7 +232,7 @@ namespace {
     /// </summary>
     core::result<std::vector<std::byte>> read_blob(const std::filesystem::path &path) {
         std::error_code sizeError = {};
-        const std::uintmax_t size = std::filesystem::file_size(path, sizeError);
+        const std::uintmax_t size = std::filesystem::file_size(core::native_path(path), sizeError);
         if (sizeError) {
             return core::make_error(core::error_code::IO_FAILURE, "cannot open shader blob '{}'", display_path(path));
         }
@@ -239,7 +240,7 @@ namespace {
             return core::make_error(core::error_code::IO_FAILURE, "shader blob '{}' is empty", display_path(path));
         }
 
-        std::ifstream stream(path, std::ios::binary);
+        std::ifstream stream(core::native_path(path), std::ios::binary);
         if (!stream.is_open()) {
             return core::make_error(core::error_code::IO_FAILURE, "cannot open shader blob '{}'", display_path(path));
         }

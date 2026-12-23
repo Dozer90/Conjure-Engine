@@ -8,6 +8,7 @@
 #include "conjure/core/assert.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/vfs/native_file_system.h"
 
 #include <algorithm>
@@ -431,11 +432,11 @@ i32 null_script_host::load_game_assembly(std::string_view path) {
         // The ABI path is UTF-8 (the runtime sends path_to_utf8), never the ANSI code page.
         const std::filesystem::path assemblyPath = detail::utf8_to_path(path);
         std::error_code probe = {};
-        const bool exists = std::filesystem::exists(assemblyPath, probe);
+        const bool exists = std::filesystem::exists(core::native_path(assemblyPath), probe);
         std::filesystem::path fixtureName = assemblyPath.stem();
         fixtureName += ".classes.json";
         const std::filesystem::path fixture = assemblyPath.parent_path() / fixtureName;
-        const bool fixtureExists = std::filesystem::exists(fixture, probe);
+        const bool fixtureExists = std::filesystem::exists(core::native_path(fixture), probe);
         if (!exists && !fixtureExists) {
             return status_of(scripting_error::ASSEMBLY_LOAD_FAILED);
         }

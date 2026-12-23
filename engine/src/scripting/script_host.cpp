@@ -8,6 +8,7 @@
 #include "conjure/scripting/scripting_error.h"
 
 #include "conjure/core/json/document.h"
+#include "conjure/core/native_path.h"
 
 #include <array>
 #include <string_view>
@@ -98,7 +99,7 @@ core::result<void> conjure::scripting::validate_managed_directory(const std::fil
     }
     for (const std::string_view anchor : ANCHOR_FILES) {
         std::error_code probe = {};
-        if (!std::filesystem::is_regular_file(managedDirectory / anchor, probe)) {
+        if (!std::filesystem::is_regular_file(core::native_path(managedDirectory / anchor), probe)) {
             return core::make_error(
               scripting_error::MANAGED_SDK_MISSING,
               "'{}' is missing from '{}'",

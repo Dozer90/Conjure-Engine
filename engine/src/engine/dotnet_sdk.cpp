@@ -1,6 +1,7 @@
 #include "conjure/engine/export.h"
 
 #include "conjure/core/error.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/process.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
@@ -333,7 +334,8 @@ core::result<std::optional<std::string>> conjure::engine::game_project_with_ui_r
 core::result<bool> conjure::engine::add_ui_reference_to_game_project(const std::filesystem::path &project) {
     // symlink_status: replacing a link would turn it into a file of its own and leave its target as it was.
     std::error_code probe = {};
-    if (std::filesystem::symlink_status(project, probe).type() != std::filesystem::file_type::regular) {
+    const std::filesystem::file_status status = std::filesystem::symlink_status(core::native_path(project), probe);
+    if (status.type() != std::filesystem::file_type::regular) {
         return false;
     }
     // The folder is the root the file is read through; a bare file name has none of its own.

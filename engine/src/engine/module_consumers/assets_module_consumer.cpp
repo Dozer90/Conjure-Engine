@@ -4,6 +4,7 @@
 
 #include "conjure/assets/asset_extension_desc.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/modules/module_context.h"
 #include "conjure/modules/module_error.h"
@@ -43,7 +44,8 @@ namespace {
     /// </summary>
     [[nodiscard]] std::filesystem::path assets_module_consumer_canonical(const std::filesystem::path &path) {
         std::error_code failed = {};
-        const std::filesystem::path resolved = std::filesystem::weakly_canonical(path, failed);
+        const std::filesystem::path resolved =
+          core::display_path(std::filesystem::weakly_canonical(core::native_path(path), failed));
         return failed ? path.lexically_normal() : resolved;
     }
 
@@ -324,7 +326,7 @@ bool assets_module_consumer::index_content(const std::string &moduleName, const 
     }
     const std::filesystem::path root = assets_module_consumer_canonical(directory);
     std::error_code ignored = {};
-    if (!std::filesystem::is_directory(root, ignored)) {
+    if (!std::filesystem::is_directory(core::native_path(root), ignored)) {
         CONJURE_LOG_WARN(
           LOG_ENGINE,
           "module '{}': content folder '{}' does not exist",

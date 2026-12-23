@@ -39,6 +39,7 @@
 #include "conjure/core/executable_path.h"
 #include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/runtime_loading.h"
 #include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/core/vfs/native_file_system.h"
@@ -759,7 +760,7 @@ core::result<void> application::start_core() {
     services.engineDirectory = core::executable_directory();
     std::error_code ignored = {};
     const std::filesystem::path engineContent = services.engineDirectory / "engine";
-    if (std::filesystem::is_directory(engineContent, ignored)) {
+    if (std::filesystem::is_directory(core::native_path(engineContent), ignored)) {
         services.engineFileSystem = std::make_shared<core::vfs::native_file_system>(engineContent, true);
     } else {
         services.engineFileSystem = std::make_shared<core::vfs::memory_file_system>();
@@ -769,7 +770,7 @@ core::result<void> application::start_core() {
     services.cooked = loaded != nullptr && loaded->description().cooked;
     if (loaded != nullptr) {
         const std::filesystem::path &root = loaded->root_directory();
-        if (!std::filesystem::is_directory(root, ignored)) {
+        if (!std::filesystem::is_directory(core::native_path(root), ignored)) {
             return core::make_error(
               engine_error::PROJECT_NOT_FOUND,
               std::format("project directory '{}' does not exist", root.generic_string())
@@ -779,7 +780,7 @@ core::result<void> application::start_core() {
         CONJURE_TRY(services.mounts.mount("project", services.projectFileSystem));
         if (services.cooked) {
             const std::filesystem::path cookedRoot = loaded->cooked_directory();
-            if (!std::filesystem::is_directory(cookedRoot, ignored)) {
+            if (!std::filesystem::is_directory(core::native_path(cookedRoot), ignored)) {
                 return core::make_error(
                   engine_error::PROJECT_NOT_FOUND,
                   std::format("cooked root '{}' does not exist", cookedRoot.generic_string())
@@ -791,7 +792,7 @@ core::result<void> application::start_core() {
             // The same file system backs the assets:// mount and, when the assets root lies outside the
             // project root, the asset database (assets_subsystem).
             const std::filesystem::path assetsRoot = loaded->assets_directory();
-            std::filesystem::create_directories(assetsRoot, ignored);
+            std::filesystem::create_directories(core::native_path(assetsRoot), ignored);
             services.assetsFileSystem = std::make_shared<core::vfs::native_file_system>(assetsRoot, false);
             CONJURE_TRY(services.mounts.mount("assets", services.assetsFileSystem));
         }
