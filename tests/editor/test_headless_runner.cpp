@@ -105,6 +105,21 @@ TEST_SUITE("editor/headless_runner") {
         CHECK(request.args.root()["nested"]["list"][2].as_string() == "plain");
     }
 
+    TEST_CASE("regression - F639 duplicate argument keys keep their own expanded strings") {
+        protocol_request request = {};
+        const auto parsed = core::json::document::parse(
+          R"({"path":1,"path":{"file":"${project}/a"},"name":"${project}/b","name":"${project}/c",)"
+          R"("other":[-5,18446744073709551615,0.25,true,null]})"
+        );
+        CONJURE_REQUIRE_OK(parsed);
+        request.args = parsed.value();
+
+        headless_runner::expand_placeholders(request, std::filesystem::path("C:/proj"));
+        CHECK(request.args.to_string() ==
+          R"({"path":1,"path":{"file":"C:/proj/a"},"name":"C:/proj/b","name":"C:/proj/c",)"
+          R"("other":[-5,18446744073709551615,0.25,true,null]})");
+    }
+
     TEST_CASE("headless_runner::run_requests - stops at the first failure with exit code 1 and identifies it") {
         editor_test::headless_editor editor = {};
         const core::result<std::vector<protocol_request>> requests = headless_runner::parse_command_file(

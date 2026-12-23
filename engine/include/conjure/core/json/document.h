@@ -233,21 +233,21 @@ namespace conjure::core::json {
             /// current size appends (RFC 6902 "add" semantics). Returns false for a malformed
             /// pointer or when an existing parent is a scalar or an array index is past the end.
             /// </summary>
-            bool set_pointer(std::string_view pointer, bool item);
-            bool set_pointer(std::string_view pointer, i32 item);
-            bool set_pointer(std::string_view pointer, u32 item);
-            bool set_pointer(std::string_view pointer, i64 item);
-            bool set_pointer(std::string_view pointer, u64 item);
-            bool set_pointer(std::string_view pointer, f32 item);
-            bool set_pointer(std::string_view pointer, f64 item);
-            bool set_pointer(std::string_view pointer, std::string_view item);
-            bool set_pointer(std::string_view pointer, const char *item);
-            bool set_pointer(std::string_view pointer, std::nullptr_t);
-            bool set_pointer(std::string_view pointer, const document &item);
-            bool set_pointer(std::string_view pointer, const value &item);
+            [[nodiscard]] bool set_pointer(std::string_view pointer, bool item);
+            [[nodiscard]] bool set_pointer(std::string_view pointer, i32 item);
+            [[nodiscard]] bool set_pointer(std::string_view pointer, u32 item);
+            [[nodiscard]] bool set_pointer(std::string_view pointer, i64 item);
+            [[nodiscard]] bool set_pointer(std::string_view pointer, u64 item);
+            [[nodiscard]] bool set_pointer(std::string_view pointer, f32 item);
+            [[nodiscard]] bool set_pointer(std::string_view pointer, f64 item);
+            [[nodiscard]] bool set_pointer(std::string_view pointer, std::string_view item);
+            [[nodiscard]] bool set_pointer(std::string_view pointer, const char *item);
+            [[nodiscard]] bool set_pointer(std::string_view pointer, std::nullptr_t);
+            [[nodiscard]] bool set_pointer(std::string_view pointer, const document &item);
+            [[nodiscard]] bool set_pointer(std::string_view pointer, const value &item);
 
             template <detail::other_integer T>
-            bool set_pointer(std::string_view pointer, T item) {
+            [[nodiscard]] bool set_pointer(std::string_view pointer, T item) {
                 return set_pointer(pointer, static_cast<detail::widened_integer<T>>(item));
             }
 
@@ -259,8 +259,8 @@ namespace conjure::core::json {
             /// member removes the target member, anything else replaces the target. Returns false
             /// only when memory runs out; the document is then unchanged.
             /// </summary>
-            bool merge_patch(const value &patch);
-            bool merge_patch(const document &patch);
+            [[nodiscard]] bool merge_patch(const value &patch);
+            [[nodiscard]] bool merge_patch(const document &patch);
 
             /// <summary>
             /// Serialises in member order: minified, or pretty with 4-space indentation. Returns an

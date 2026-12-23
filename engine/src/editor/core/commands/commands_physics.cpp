@@ -128,14 +128,16 @@ namespace conjure::editor::support {
                 }
                 result.set("hit", count > 0);
                 result.set("hits", list);
-                if (count > 0) {
-                    result.merge_patch(hit_json(scene, *world, hits[0]).root());
+                if (count > 0 && !result.merge_patch(hit_json(scene, *world, hits[0]).root())) {
+                    return internal("could not merge the raycast hit");
                 }
             } else {
                 const std::optional<physics::raycast_hit> hit = world->raycast(ray, maxDistance, filter);
                 if (hit.has_value()) {
                     result.set("hit", true);
-                    result.merge_patch(hit_json(scene, *world, *hit).root());
+                    if (!result.merge_patch(hit_json(scene, *world, *hit).root())) {
+                        return internal("could not merge the raycast hit");
+                    }
                 }
             }
             command_outcome outcome = {};

@@ -148,7 +148,7 @@ struct state;
 
 #### `log::set_category_level` {#function-log-set-category-level}
 
-<div class="function-declaration" id="function-log-set-category-level-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">bool</span> set_category_level(std::string_view name, <a href="log.html#symbol-log-level">log_level</a> level);</code></pre></div>
+<div class="function-declaration" id="function-log-set-category-level-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> set_category_level(std::string_view name, <a href="log.html#symbol-log-level">log_level</a> level);</code></pre></div>
 
 <p>Sets a category&#x27;s level by name. Returns <code>false</code> when the category does not exist.</p>
 

@@ -228,7 +228,7 @@ TEST_SUITE("core/document") {
 
         document copy = original;
         copy.set("b", "changed");
-        copy.set_pointer("/a/0", 99);
+        CHECK(copy.set_pointer("/a/0", 99));
         CHECK(original.to_string() == R"({"a":[1,2],"b":"text"})");
         CHECK(copy.to_string() == R"({"a":[99,2],"b":"changed"})");
         CHECK(copy.root().owner() == &copy);
@@ -1127,7 +1127,10 @@ TEST_SUITE("core/document") {
                     }
                     document doc = std::move(parsed).value();
                     doc.set("thread", threadIndex);
-                    doc.set_pointer("/a/iteration", iteration);
+                    if (!doc.set_pointer("/a/iteration", iteration)) {
+                        ++failures;
+                        continue;
+                    }
                     doc.erase("z");
 
                     const std::string expected = std::format(

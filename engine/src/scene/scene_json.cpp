@@ -3,11 +3,13 @@
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene_error.h"
 
+#include "conjure/core/assert.h"
 #include "conjure/core/json/document.h"
 
 #include <array>
 #include <format>
 #include <numbers>
+#include <string>
 #include <utility>
 
 using namespace conjure;
@@ -119,7 +121,8 @@ std::optional<core::json::document> conjure::scene::detail::migrate_renamed_fiel
             if (!migrated.has_value()) {
                 migrated = core::json::document::from_value(archive);
             }
-            migrated->set_pointer(std::format("/entities/{}/components/{}", entityIndex, field.component), updated);
+            const std::string pointer = std::format("/entities/{}/components/{}", entityIndex, field.component);
+            CONJURE_VERIFY(migrated->set_pointer(pointer, updated), "could not migrate '{}'", pointer);
         }
         ++entityIndex;
     }

@@ -591,7 +591,10 @@ namespace conjure::editor {
         /// A captured value as it must be written now: the script component's packed entity ids rewritten to the
         /// entities that carry the referenced guids after the restore (NULL_ENTITY when none does).
         /// </summary>
-        [[nodiscard]] core::json::document current_form(const scene::scene &scene, const persist_value &value) {
+        [[nodiscard]] core::result<core::json::document> current_form(
+          const scene::scene &scene,
+          const persist_value &value
+        ) {
             core::json::document document = value.value;
             if (!value.retarget) {
                 return document;
@@ -599,7 +602,12 @@ namespace conjure::editor {
             for (const persist_reference &reference : value.references) {
                 const ecs::entity entity =
                   reference.guid.is_null() ? ecs::NULL_ENTITY : scene.find_guid(reference.guid);
-                document.set_pointer(reference.pointer, entity.to_u64());
+                if (!document.set_pointer(reference.pointer, entity.to_u64())) {
+                    return support::path_not_found(std::format(
+                      "cannot restore the entity reference at '{}'",
+                      reference.pointer
+                    ));
+                }
             }
             return document;
         }
@@ -659,7 +667,7 @@ namespace conjure::editor {
                   std::format("'{}' is no longer registered", value.component)
                 );
             }
-            const core::json::document wanted = current_form(scene, value);
+            CONJURE_TRY_ASSIGN(const core::json::document wanted, current_form(scene, value));
             if (!scene.world().has_raw(entity, id)) {
                 core::json::document args = core::json::object({
                   {"entity", guid.to_string()},
@@ -989,7 +997,7 @@ namespace conjure::editor {
                   std::format("the entity has no '{}' component after the restore", entry.component)
                 );
             }
-            const core::json::document wanted = current_form(scene, captured.value);
+            CONJURE_TRY_ASSIGN(const core::json::document wanted, current_form(scene, captured.value));
             CONJURE_TRY_ASSIGN(const core::json::document field, read_at(wanted.root(), field_of(entry)));
             CONJURE_TRY_ASSIGN(core::json::document current, access::read_component(scene, entity, id));
             CONJURE_TRY(check_same_script(entry, current, wanted));

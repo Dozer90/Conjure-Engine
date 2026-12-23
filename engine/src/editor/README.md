@@ -212,6 +212,9 @@ records as `log` events and flush. The UI layer (`editor-ui`) only draws; it is 
 
 ## Headless
 
+The runner expands `${project}` in argument strings in member order. Each occurrence of a repeated
+key keeps its own value. Keys themselves stay unchanged.
+
 `--headless` runs the null platform, rhi and audio with the script runtime on the null host, so every command
 works without a window or .NET (`--dotnet` keeps the real .NET host for play tests that run C#; in every mode
 `editor_application::start_engine` adds `bindings::scripting_bindings_subsystem` before `initialise()`, startup
@@ -330,6 +333,8 @@ Handbook: `docs/handbook/editor/applications.md`, "User settings" and "Startup o
 undo entry, "Persist from play (N)", from existing commands only (`command_dispatcher::run_step`, rolled back per pin
 with `rollback_steps`). Pinning a coordinate of the local rotation pins the whole quaternion. The reply names the
 stored path. Pins of other coordinates share that entry, so Stop applies and counts the rotation once.
+If a captured entity reference cannot be retargeted at its recorded JSON path, that pin fails
+before the component is written. The other pins can still apply.
 A running script's `started` and `created` flags are runtime state
 (`support::is_script_runtime_state`): `strip_script_runtime_state` removes them wherever a value leaves play (the
 capture, `play.persisted`, the edit log, the Persist panel), or the next play would skip OnStart and run OnReload in

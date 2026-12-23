@@ -69,7 +69,9 @@ namespace conjure::editor::support {
                         );
                     }
                 }
-                resolved.set_pointer(pointer, entity.to_u64());
+                if (!resolved.set_pointer(pointer, entity.to_u64())) {
+                    return internal(std::format("could not write the entity reference at '{}'", pointer));
+                }
                 ++index;
             }
             return resolved;

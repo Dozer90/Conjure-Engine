@@ -6,6 +6,7 @@
 #include "conjure/scene/scene_error.h"
 #include "conjure/scene/scene_serializer.h"
 
+#include "conjure/core/assert.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/reflect/field_info.h"
 #include "conjure/core/reflect/type_info.h"
@@ -285,11 +286,9 @@ core::result<core::json::document> scene_snapshot::component_json(
                 referenced = live.guid_of(external);
             }
         }
-        if (referenced.has_value()) {
-            document.set_pointer(pointer, referenced->to_string());
-        } else {
-            document.set_pointer(pointer, nullptr);
-        }
+        const bool written = referenced.has_value() ? document.set_pointer(pointer, referenced->to_string())
+                                                    : document.set_pointer(pointer, nullptr);
+        CONJURE_VERIFY(written, "could not write the entity reference at '{}'", pointer);
     });
     return document;
 }

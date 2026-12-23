@@ -189,9 +189,9 @@ TEST_SUITE("core/json") {
         built.set("a", object({{"d", nullptr}, {"c", true}}));
 
         document pointed = {};
-        pointed.set_pointer("/a/d", nullptr);
-        pointed.set_pointer("/a/c", true);
-        pointed.set_pointer("/b", array({1, 2.5, "x"}));
+        CHECK(pointed.set_pointer("/a/d", nullptr));
+        CHECK(pointed.set_pointer("/a/c", true));
+        CHECK(pointed.set_pointer("/b", array({1, 2.5, "x"})));
 
         writer out = {};
         out.begin_object();

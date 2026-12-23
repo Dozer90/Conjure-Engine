@@ -1087,6 +1087,45 @@ TEST_SUITE("editor/persist_list") {
     }
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("regression - F639 a broken captured reference cannot count as an unchanged pin") {
+        editor_test::headless_editor editor = {};
+        register_script_class(editor, "Game.Follower", "target", scripting::script_field_kind::ENTITY);
+        const std::string follower = editor.create_entity("Follower");
+        (void) editor.ok(
+          "script.attach",
+          args({{"entity", follower}, {"className", "Game.Follower"}, {"fields", args({{"target", 0}})}})
+        );
+        const core::json::document before = value_of(editor, follower, "script");
+        const usize entries = editor.context().undo().size();
+
+        // The captured reference names a list element, but the captured script holds a scalar there.
+        persist_capture captured = {};
+        persist_captured_entry &pinValue = captured.entries.emplace_back();
+        pinValue.entry.entity = core::uuid::parse(follower).value();
+        pinValue.entry.component = "conjure.scripting.script_component";
+        SUBCASE("a component pin") {
+            pinValue.entry.scope = persist_scope::COMPONENT;
+        }
+        SUBCASE("a field pin") {
+            pinValue.entry.scope = persist_scope::FIELD;
+            pinValue.entry.path = pinValue.entry.component + ".scripts[0].fields.target";
+            pinValue.entry.pointer = "/scripts/0/fields/target";
+        }
+        pinValue.value.component = pinValue.entry.component;
+        pinValue.value.value = before;
+        pinValue.value.retarget = true;
+        pinValue.value.references.push_back({"/scripts/0/fields/target/0", pinValue.entry.entity});
+
+        const persist_report report = persist_list::apply(editor.context(), captured);
+        CHECK(report.applied == 0);
+        CHECK(report.undoLabel.empty());
+        CHECK(editor.context().undo().size() == entries);
+        CHECK(value_of(editor, follower, "script") == before);
+        REQUIRE(report.skipped.size() == 1);
+        CHECK(report.skipped[0].reason == "PATH_NOT_FOUND");
+        CHECK(report.skipped[0].message.find("/scripts/0/fields/target/0") != std::string::npos);
+    }
+
     TEST_CASE("persist_list - a script entity field lands on the entity the restore brings back") {
         editor_test::headless_editor editor = {};
         register_script_class(editor, "Game.Follower", "target", scripting::script_field_kind::ENTITY);
@@ -1429,7 +1468,7 @@ TEST_SUITE("editor/persist_list") {
         const protocol_error_code refused =
           editor.fail("entity.restore", args({{"archive", core::json::document::object()}}));
         core::json::document transform = value_of(editor, moved, "transform");
-        transform.set_pointer("/position/1", 4.0f);
+        CHECK(transform.set_pointer("/position/1", 4.0f));
         const editor_test::editor_snapshot edited = editor_test::capture_snapshot(editor);
         const usize entries = editor.context().undo().size();
 

@@ -6,6 +6,7 @@
 #include "conjure/editor/log_category.h"
 
 #include "conjure/core/clock.h"
+#include "conjure/core/json/writer.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/engine/exit_code.h"
 #include "conjure/engine/project.h"
@@ -21,39 +22,47 @@
 namespace conjure::editor {
 
     namespace {
+        // Write members in order. JSON Pointers would address only the first occurrence of a repeated key.
         void expand_value(
-          core::json::document &document,
-          const std::string &pointer,
+          core::json::writer &out,
           const core::json::value &node,
-          std::string_view root
+          std::string_view root,
+          bool &changed
         ) {
             if (node.is_string()) {
                 const std::string_view text = node.as_string();
-                if (text.find(headless_runner::PROJECT_PLACEHOLDER) != std::string_view::npos) {
-                    document.set_pointer(
-                      pointer,
-                      core::str::replace_all(text, headless_runner::PROJECT_PLACEHOLDER, root)
-                    );
+                if (text.find(headless_runner::PROJECT_PLACEHOLDER) == std::string_view::npos) {
+                    out.value(text);
+                } else {
+                    out.value(core::str::replace_all(text, headless_runner::PROJECT_PLACEHOLDER, root));
+                    changed = true;
                 }
-                return;
-            }
-            if (node.is_object()) {
+            } else if (node.is_object()) {
+                out.begin_object();
                 for (const core::json::member entry : node.members()) {
-                    const std::string key = core::str::replace_all(
-                      core::str::replace_all(entry.key, "~", "~0"),
-                      "/",
-                      "~1"
-                    );
-                    expand_value(document, pointer + "/" + key, entry.item, root);
+                    out.key(entry.key);
+                    expand_value(out, entry.item, root, changed);
                 }
-                return;
-            }
-            if (node.is_array()) {
-                usize index = 0;
+                out.end_object();
+            } else if (node.is_array()) {
+                out.begin_array();
                 for (const core::json::value element : node) {
-                    expand_value(document, std::format("{}/{}", pointer, index), element, root);
-                    ++index;
+                    expand_value(out, element, root, changed);
                 }
+                out.end_array();
+            } else if (node.is_integer()) {
+                // A positive integer can use the entire u64 range. A real can lose low bits.
+                if (node.as_i64() < 0) {
+                    out.value(node.as_i64());
+                } else {
+                    out.value(node.as_u64());
+                }
+            } else if (node.is_number()) {
+                out.value(node.as_f64());
+            } else if (node.is_bool()) {
+                out.value(node.as_bool());
+            } else {
+                out.value(nullptr);
             }
         }
     }
@@ -336,8 +345,17 @@ namespace conjure::editor {
     }
 
     void headless_runner::expand_placeholders(protocol_request &request, const std::filesystem::path &projectRoot) {
-        const std::string root = projectRoot.generic_string();
-        core::json::document copy = request.args;
-        expand_value(request.args, "", copy.root(), root);
+        core::json::writer out = {};
+        bool changed = false;
+        expand_value(out, request.args.root(), projectRoot.generic_string(), changed);
+        if (!changed) {
+            return;
+        }
+        auto expanded = core::json::document::parse(out.finish());
+        if (!expanded.has_value()) {
+            CONJURE_LOG_WARN(LOG_EDITOR, "could not expand project paths: {}", expanded.get_error().message());
+            return;
+        }
+        request.args = std::move(expanded).value();
     }
 }

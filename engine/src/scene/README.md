@@ -205,7 +205,8 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   a guid the first in archive order wins (the sort is stable). A hand-built snapshot calls `index_guids()`
   once its archive is complete; every by-guid query answers "not found" before that. `component_json(guid, id,
   live)` answers a component in the form the editor reads the live one: a tag is `{}`; a reflected
-  component is written by its default serializer and every entity field rewritten, an archive-local index
+  component is written by its default serializer and every entity field rewritten. The snapshot
+  verifies each JSON Pointer write to the field selected by reflection. It maps an archive-local index
   to the referenced entry's guid string and an `{"external":"i:g"}` of a hand-built archive to the guid of
   that entity in `live` (null otherwise); a component whose serializer owns its form (no reflection, a
   `remapEntities` hook: the script component) is copied (`detail::component_image`), its references moved

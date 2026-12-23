@@ -655,7 +655,9 @@ namespace conjure::editor::support {
                 if (!meta.has_value()) {
                     return wrap(meta.get_error());
                 }
-                meta.value().settings.merge_patch(options);
+                if (!meta.value().settings.merge_patch(options)) {
+                    return internal("could not merge the asset import options");
+                }
                 const auto written = database.write_meta(id, meta.value());
                 if (!written.has_value()) {
                     return wrap(written.get_error());

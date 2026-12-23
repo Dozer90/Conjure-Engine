@@ -2,6 +2,7 @@
 
 #include "conjure/editor/editor_error.h"
 
+#include "conjure/core/assert.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/ecs/serialization.h"
@@ -672,16 +673,11 @@ namespace conjure::editor::access {
             } else if (current.is_integer()) {
                 entity = ecs::entity::from_u64(current.as_u64());
             }
-            if (entity.is_null() || !scene.contains(entity)) {
-                document.set_pointer(pointer, nullptr);
-                return;
-            }
-            const std::optional<core::uuid> guid = scene.guid_of(entity);
-            if (guid.has_value()) {
-                document.set_pointer(pointer, guid->to_string());
-            } else {
-                document.set_pointer(pointer, nullptr);
-            }
+            const std::optional<core::uuid> guid =
+              !entity.is_null() && scene.contains(entity) ? scene.guid_of(entity) : std::nullopt;
+            const bool written = guid.has_value() ? document.set_pointer(pointer, guid->to_string())
+                                                  : document.set_pointer(pointer, nullptr);
+            CONJURE_VERIFY(written, "could not write the entity reference at '{}'", pointer);
         });
     }
 
@@ -730,10 +726,16 @@ namespace conjure::editor::access {
                 );
                 return;
             }
-            document.set_pointer(
+            const bool written = document.set_pointer(
               pointer,
               core::json::object({{"external", std::format("{}:{}", entity.index, entity.generation)}})
             );
+            if (!written) {
+                failure = core::make_error(
+                  protocol_error_code::INTERNAL,
+                  std::format("could not write the entity reference at '{}'", pointer)
+                );
+            }
         });
         if (failure.has_value()) {
             return *failure;

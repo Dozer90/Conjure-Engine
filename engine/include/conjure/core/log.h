@@ -312,7 +312,7 @@ namespace conjure::core {
         /// <summary>
         /// Sets a category's level by name. Returns false when the category does not exist.
         /// </summary>
-        CONJURE_API bool set_category_level(std::string_view name, log_level level);
+        [[nodiscard]] CONJURE_API bool set_category_level(std::string_view name, log_level level);
     }
 
     /// <summary>

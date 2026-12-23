@@ -99,12 +99,12 @@ class CONJURE_API document
 
 #### `merge_patch` {#function-merge-patch}
 
-<div class="function-declaration" id="function-merge-patch-1"><pre><code><span class="k">bool</span> merge_patch(
+<div class="function-declaration" id="function-merge-patch-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> merge_patch(
     <span class="k">const</span> <a href="../value/json-value.html">value</a> &amp;patch);</code></pre></div>
 
 <p>Applies an RFC 7386 merge patch: object members are merged recursively, a <code>null</code> member removes the target member, anything else replaces the target. Returns <code>false</code> only when memory runs out; the document is then unchanged.</p>
 
-<div class="function-declaration" id="function-merge-patch-2"><pre><code><span class="k">bool</span> merge_patch(
+<div class="function-declaration" id="function-merge-patch-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> merge_patch(
     <span class="k">const</span> <a href="json-document.html">document</a> &amp;patch);</code></pre></div>
 
 #### `object` {#function-object}
@@ -247,57 +247,57 @@ class CONJURE_API document
 
 #### `set_pointer` {#function-set-pointer}
 
-<div class="function-declaration" id="function-set-pointer-1"><pre><code><span class="k">bool</span> set_pointer(
+<div class="function-declaration" id="function-set-pointer-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> set_pointer(
     std::string_view pointer,
     <span class="k">bool</span> item);</code></pre></div>
 
 <p>Sets the value at a JSON Pointer, creating missing intermediate objects. In an array the last token replaces an existing index, while &quot;-&quot; or an index equal to the current size appends (RFC 6902 &quot;add&quot; semantics). Returns <code>false</code> for a malformed pointer or when an existing parent is a scalar or an array index is past the end.</p>
 
-<div class="function-declaration" id="function-set-pointer-2"><pre><code><span class="k">bool</span> set_pointer(
+<div class="function-declaration" id="function-set-pointer-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> set_pointer(
     std::string_view pointer,
     <a href="../../types.html#symbol-i32">i32</a> item);</code></pre></div>
 
-<div class="function-declaration" id="function-set-pointer-3"><pre><code><span class="k">bool</span> set_pointer(
+<div class="function-declaration" id="function-set-pointer-3"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> set_pointer(
     std::string_view pointer,
     <a href="../../types.html#symbol-u32">u32</a> item);</code></pre></div>
 
-<div class="function-declaration" id="function-set-pointer-4"><pre><code><span class="k">bool</span> set_pointer(
+<div class="function-declaration" id="function-set-pointer-4"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> set_pointer(
     std::string_view pointer,
     <a href="../../types.html#symbol-i64">i64</a> item);</code></pre></div>
 
-<div class="function-declaration" id="function-set-pointer-5"><pre><code><span class="k">bool</span> set_pointer(
+<div class="function-declaration" id="function-set-pointer-5"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> set_pointer(
     std::string_view pointer,
     <a href="../../types.html#symbol-u64">u64</a> item);</code></pre></div>
 
-<div class="function-declaration" id="function-set-pointer-6"><pre><code><span class="k">bool</span> set_pointer(
+<div class="function-declaration" id="function-set-pointer-6"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> set_pointer(
     std::string_view pointer,
     <a href="../../types.html#symbol-f32">f32</a> item);</code></pre></div>
 
-<div class="function-declaration" id="function-set-pointer-7"><pre><code><span class="k">bool</span> set_pointer(
+<div class="function-declaration" id="function-set-pointer-7"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> set_pointer(
     std::string_view pointer,
     <a href="../../types.html#symbol-f64">f64</a> item);</code></pre></div>
 
-<div class="function-declaration" id="function-set-pointer-8"><pre><code><span class="k">bool</span> set_pointer(
+<div class="function-declaration" id="function-set-pointer-8"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> set_pointer(
     std::string_view pointer,
     std::string_view item);</code></pre></div>
 
-<div class="function-declaration" id="function-set-pointer-9"><pre><code><span class="k">bool</span> set_pointer(
+<div class="function-declaration" id="function-set-pointer-9"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> set_pointer(
     std::string_view pointer,
     <span class="k">const</span> <span class="k">char</span> *item);</code></pre></div>
 
-<div class="function-declaration" id="function-set-pointer-10"><pre><code><span class="k">bool</span> set_pointer(
+<div class="function-declaration" id="function-set-pointer-10"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> set_pointer(
     std::string_view pointer,
     std::nullptr_t);</code></pre></div>
 
-<div class="function-declaration" id="function-set-pointer-11"><pre><code><span class="k">bool</span> set_pointer(
+<div class="function-declaration" id="function-set-pointer-11"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> set_pointer(
     std::string_view pointer,
     <span class="k">const</span> <a href="json-document.html">document</a> &amp;item);</code></pre></div>
 
-<div class="function-declaration" id="function-set-pointer-12"><pre><code><span class="k">bool</span> set_pointer(
+<div class="function-declaration" id="function-set-pointer-12"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> set_pointer(
     std::string_view pointer,
     <span class="k">const</span> <a href="../value/json-value.html">value</a> &amp;item);</code></pre></div>
 
-<div class="function-declaration" id="function-set-pointer-13"><pre><code><span class="k">template</span> &lt;<a href="../document.html#symbol-json-detail-other-integer">detail::other_integer</a> T&gt; <span class="k">bool</span> set_pointer(
+<div class="function-declaration" id="function-set-pointer-13"><pre><code><span class="k">template</span> &lt;<a href="../document.html#symbol-json-detail-other-integer">detail::other_integer</a> T&gt; [[<span class="na">nodiscard</span>]] <span class="k">bool</span> set_pointer(
     std::string_view pointer,
     T item);</code></pre></div>
 
