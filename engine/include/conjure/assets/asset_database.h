@@ -183,6 +183,15 @@ namespace conjure::assets {
                 bool recorded = false;        // a record has the uuid; otherwise the owner's meta alone keeps it
             };
 
+            /// <summary>
+            /// A uuid that a copy was given after the asset's own source and meta had gone, and the asset path
+            /// the asset had. The asset takes it back when it returns there, wherever the copy is by then.
+            /// </summary>
+            struct taken_uuid {
+                asset_id id = {};
+                std::string originalPath = {};
+            };
+
             struct source_job;
 
             core::vfs::file_system *mFileSystem = nullptr;
@@ -206,6 +215,7 @@ namespace conjure::assets {
             std::vector<usize> mReverseEdges = {};
             core::flat_hash_map<asset_id, sub_asset_claim> mSubAssetClaims = {};   // by sub-asset uuid; main thread
             u64 mStaleFingerprint = 0;   // the importers and types the last full stale pass saw; main thread
+            std::vector<taken_uuid> mTaken = {};   // of one uuid in the order it was taken; saved; main thread
             u32 mSnapshotHolds = 0;      // open hold_snapshot() calls; main thread
             bool mSnapshotDue = false;   // an edit asked for the snapshot while a hold was open; main thread
             core::flat_hash_set<std::string> mSharedPaths = {};   // paths of two records or more; with mMutex
@@ -308,7 +318,9 @@ namespace conjure::assets {
             /// deletes leftover *.tmp blobs and saves the snapshot. A uuid that two sources declare
             /// stays with a read-only mount's source, then with the asset that had it before the
             /// scan while its source is at its path and its meta still declares it or cannot be read
-            /// (so a copy made with its meta is the one excluded), then with the one asked first: by
+            /// (so a copy made with its meta is the one excluded). A source that lost its uuid to a
+            /// copy (remember_taken_uuid) counts as that asset when it is back at its path with its
+            /// own .meta, and is owed an import. Then the uuid is with the one asked first: by
             /// mount, then the shorter path, then the path that sorts first (a copy nearly always has
             /// the longer name). When the asset's source has left its path, a file that the last scan left out
             /// as a copy is asked after one it did not know (the snapshot keeps those records). A
@@ -397,6 +409,21 @@ namespace conjure::assets {
             /// portable (core::vfs::path_utils::is_portable_name), before anything is moved.
             /// </summary>
             [[nodiscard]] core::result<void> move_asset(const asset_id &id, std::string_view newAssetPath);
+
+            /// <summary>
+            /// Remembers that a copy took over the uuid of a primary whose own source, at 'originalPath' (an
+            /// asset path), and its .meta had gone. The snapshot saves it, so the source gets the uuid back when
+            /// it returns to that path with its own .meta: from the hot reload controller while the editor is
+            /// open, else from the next scan(). It ends when the asset is at that path again, however it came
+            /// there, and at the first scan() that finds no record of the uuid (the asset was deleted, and the
+            /// delete was not undone). An asset keeps the last 8 such paths.
+            /// </summary>
+            void remember_taken_uuid(const asset_id &id, std::string_view originalPath);
+
+            /// <summary>
+            /// Whether a copy took the uuid from a source at 'assetPath' that has not come back since.
+            /// </summary>
+            [[nodiscard]] bool was_uuid_taken_from(const asset_id &id, std::string_view assetPath) const;
 
             /// <summary>
             /// Deletes the source, its .meta, its blobs and its records.
@@ -608,6 +635,8 @@ namespace conjure::assets {
             void compute_stale(const std::vector<asset_id> *only);
             [[nodiscard]] u64 registration_fingerprint() const;
             [[nodiscard]] core::result<void> persist_snapshot();
+            // The asset is at 'assetPath' again: ends what was remembered of that path and of later ones.
+            void forget_taken_uuid(const asset_id &id, std::string_view assetPath);
             [[nodiscard]] core::result<void> set_source_status(const asset_id &id, bool present);
             [[nodiscard]] core::result<asset_id> register_source(
               u32 mountIndex,

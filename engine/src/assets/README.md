@@ -311,8 +311,12 @@ that comes back finds its uuid where it left it. And while the uuid has no recor
 the asset: undoing that registers the file again and needs the uuid free, so the copy is the asset only at the
 next start. An asset that comes back to the path it had after a copy took its uuid (a branch switched and
 switched back) takes the uuid back, and the copy is a refused copy again. It is imported once, since its record
-lists the side files the copy read. Only the running session knows that a copy took the uuid, and only for the
-path the asset had: an asset that comes back while the editor is closed, or to another path, is the one left out. `add_file()` also asks a file again
+lists the side files the copy read. The database remembers which path lost its uuid to a copy
+(`remember_taken_uuid()`) and saves that in `db.bin`, so an asset that comes back while the editor is closed gets
+the uuid back too, from the next scan. The memory ends when the asset is at its path again, and at the first
+scan that finds no record of the uuid. Two limits: an asset that comes back to another path is the one left out,
+and so is one that was already away when the editor started, since the scan that gave its uuid to the copy
+cannot tell that from a move. `add_file()` also asks a file again
 that a scan had left out as a copy (an export scans in the middle of a session), and that record ends when the
 file is registered. The refusal names the asset that has the uuid and what to do: delete the file, or delete
 its `.meta` to make it an asset of its own. It says so only when the asset's own source and `.meta` are in place.

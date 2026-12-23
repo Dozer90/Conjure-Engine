@@ -13,7 +13,8 @@ using namespace conjure::assets::detail;
 
 namespace {
     constexpr std::array<char, 4> MAGIC = {'C', 'J', 'D', 'B'};
-    constexpr u32 FORMAT_VERSION = 1;
+    constexpr u32 FORMAT_VERSION = 2;          // 2 added the taken uuids at the end
+    constexpr u32 FIRST_FORMAT_VERSION = 1;    // still read: a rescan without records would import every source
     constexpr u32 MAX_COUNT = 1u << 24;
 
     // 2 uuids (32) + type (8) + mount (4) + 4 string lengths (16) + importerVersion (4) + size,
@@ -63,6 +64,12 @@ std::vector<std::byte> conjure::assets::detail::write_database_snapshot(const da
             out.string_value(sideFile);
         }
     }
+
+    out.u32_value(static_cast<u32>(snapshot.taken.size()));
+    for (const snapshot_taken_uuid &item : snapshot.taken) {
+        out.uuid_value(item.id);
+        out.string_value(item.originalPath);
+    }
     return bytes;
 }
 
@@ -73,8 +80,10 @@ core::result<database_snapshot> conjure::assets::detail::parse_database_snapshot
         return corrupt("snapshot magic is not CJDB");
     }
     u32 version = 0;
-    if (!in.u32_value(version) || version != FORMAT_VERSION) {
-        return corrupt(std::format("snapshot format version {} is not {}", version, FORMAT_VERSION));
+    if (!in.u32_value(version) || version < FIRST_FORMAT_VERSION || version > FORMAT_VERSION) {
+        return corrupt(
+          std::format("snapshot format version {} is not {} to {}", version, FIRST_FORMAT_VERSION, FORMAT_VERSION)
+        );
     }
 
     database_snapshot snapshot = {};
@@ -152,6 +161,19 @@ core::result<database_snapshot> conjure::assets::detail::parse_database_snapshot
             item.sideFiles.push_back(std::move(path));
         }
         snapshot.records.push_back(std::move(item));
+    }
+    if (version >= 2) {
+        u32 takenCount = 0;
+        if (!in.u32_value(takenCount) || takenCount > MAX_COUNT) {
+            return corrupt("snapshot list of taken uuids is malformed");
+        }
+        for (u32 index = 0; index < takenCount; ++index) {
+            snapshot_taken_uuid item = {};
+            if (!in.uuid_value(item.id) || !in.string_value(item.originalPath)) {
+                return corrupt("snapshot list of taken uuids is truncated");
+            }
+            snapshot.taken.push_back(std::move(item));
+        }
     }
     if (in.remaining() != 0) {
         return corrupt("snapshot has trailing bytes");

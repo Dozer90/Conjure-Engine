@@ -654,7 +654,7 @@ void hot_reload_controller::retry_refused(std::vector<asset_id> &outDirty, std::
             note_added(*mDatabase, added.value(), outDirty, outCurrent);
             mReturned.push_back(added.value());
             if (sameUuid && added.value() == copy.uuid) {
-                mTaken.push_back(taken_uuid{std::move(originalPath), copy.uuid});
+                mDatabase->remember_taken_uuid(copy.uuid, originalPath);
             }
         } else if (added.get_error().is(assets_error::DUPLICATE_UUID)) {
             stillRefused.push_back(std::move(copy));
@@ -683,14 +683,11 @@ bool hot_reload_controller::give_back(
         return false;
     }
     const asset_id uuid = meta.value().id;
-    const auto taken = std::find_if(mTaken.begin(), mTaken.end(), [assetPath, &uuid](const taken_uuid &item) {
-        return item.originalPath == assetPath && item.uuid == uuid;
-    });
     // The copy that has the uuid now need not be the one that took it, nor be where it was then: it can have
     // been renamed, or deleted and followed by a second copy.
     const std::optional<std::string> holder = mDatabase->asset_path_of(uuid);
     const std::optional<std::string> holderFile = mDatabase->file_path_of(uuid);
-    if (taken == mTaken.end() || !holder.has_value() || !holderFile.has_value()) {
+    if (!mDatabase->was_uuid_taken_from(uuid, assetPath) || !holder.has_value() || !holderFile.has_value()) {
         return false;
     }
 
@@ -728,12 +725,6 @@ bool hot_reload_controller::give_back(
     mMustImport.push_back(returned.value());
     mReturned.push_back(returned.value());
     mRefused.push_back(refused_copy{*holder, *holderFile, uuid});
-    // Copies that took the uuid after this path had lost it have nothing to take back any more. An asset that
-    // lost it earlier still has: a copy of it can come back before it does.
-    mTaken.erase(
-      std::remove_if(taken, mTaken.end(), [&uuid](const taken_uuid &item) { return item.uuid == uuid; }),
-      mTaken.end()
-    );
     return true;
 }
 

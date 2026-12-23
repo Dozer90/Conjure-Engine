@@ -38,6 +38,7 @@ namespace path_utils = conjure::core::vfs::path_utils;
 
 namespace {
     constexpr std::string_view SNAPSHOT_FILE = "db.bin";
+    constexpr usize MAX_TAKEN_PATHS = 8;   // of one uuid (asset_database::remember_taken_uuid)
     constexpr std::string_view IMPORT_LOG_FILE = "import_log.txt";
 
     std::vector<std::byte> to_bytes(std::string_view text) {
@@ -352,16 +353,6 @@ core::result<scan_report> asset_database::scan() {
         const std::shared_lock lock(mMutex);
         previous = mEntries;
     }
-    core::flat_hash_map<asset_id, usize> previousById = {};
-    core::flat_hash_map<std::string, usize> previousByPath = {};
-    for (usize index = 0; index < previous.size(); ++index) {
-        previousById.try_emplace(previous[index].record.id, index);
-        const asset_record &record = previous[index].record;
-        previousByPath.try_emplace(
-          make_asset_path(mMounts[record.mountIndex].name, record.relativePath, record.subPath),
-          index
-        );
-    }
 
     struct scanned_source {
         u32 mountIndex = 0;
@@ -436,6 +427,68 @@ core::result<scan_report> asset_database::scan() {
             readOnlyClaims.try_emplace(sub.id, make_asset_path(mount.name, source.relativePath, sub.subPath));
         }
     }
+    // An asset whose uuid a copy took over while the asset was away, and which is back at its path with its own
+    // meta, was that asset all along: its record is put back there before the walk, which then leaves the copy
+    // out like any copy. Its import is owed, since what is cached, and the side files the record lists, are the
+    // copy's. Nothing is given back where the path holds another asset now, or where another asset had it at
+    // the last scan and may be the one that is still meant.
+    for (const taken_uuid &item : std::vector<taken_uuid>(mTaken)) {
+        if (!was_uuid_taken_from(item.id, item.originalPath)) {
+            continue;   // forgotten in this loop: an asset that lost the uuid earlier has it back
+        }
+        const std::optional<asset_path_parts> parts = split_asset_path(item.originalPath);
+        const std::optional<u32> mountIndex = parts.has_value() ? mount_index(parts->mount) : std::nullopt;
+        if (!mountIndex.has_value() || mMounts[*mountIndex].readOnly || readOnlyClaims.contains(item.id) ||
+            !scannedPaths.contains(item.originalPath)) {
+            continue;
+        }
+        const auto holder = std::find_if(previous.begin(), previous.end(), [&item](const entry &candidate) {
+            return candidate.record.id == item.id;
+        });
+        if (holder == previous.end() || holder->record.is_sub_asset()) {
+            continue;
+        }
+        const std::string relativePath = std::string(parts->relativePath);
+        const bool another = std::any_of(previous.begin(), previous.end(), [&](const entry &candidate) {
+            return !candidate.record.is_sub_asset() && candidate.record.mountIndex == *mountIndex &&
+              candidate.record.relativePath == relativePath && candidate.record.id != item.id &&
+              candidate.record.status != asset_record_status::MISSING_SOURCE &&
+              !is_transient(candidate.record.status);
+        });
+        const core::result<asset_meta> meta =
+          read_asset_meta(file_system_of(*mountIndex), meta_path_of(file_path_for(*mountIndex, relativePath)));
+        if (another || !meta.has_value() || meta.value().id != item.id) {
+            continue;
+        }
+        CONJURE_LOG_INFO(
+          LOG_ASSETS,
+          "{} is back and is asset {} again, which was at {} meanwhile",
+          item.originalPath,
+          item.id,
+          make_asset_path(mMounts[holder->record.mountIndex].name, holder->record.relativePath)
+        );
+        holder->lostSubAsset = true;
+        holder->record.sourceHash = 0;   // the copy's
+        for (entry &candidate : previous) {
+            if (candidate.record.id == item.id || candidate.record.parentId == item.id) {
+                candidate.record.mountIndex = *mountIndex;
+                candidate.record.relativePath = relativePath;
+            }
+        }
+        forget_taken_uuid(item.id, item.originalPath);   // and what copies of it took from each other later
+    }
+
+    core::flat_hash_map<asset_id, usize> previousById = {};
+    core::flat_hash_map<std::string, usize> previousByPath = {};
+    for (usize index = 0; index < previous.size(); ++index) {
+        previousById.try_emplace(previous[index].record.id, index);
+        const asset_record &record = previous[index].record;
+        previousByPath.try_emplace(
+          make_asset_path(mMounts[record.mountIndex].name, record.relativePath, record.subPath),
+          index
+        );
+    }
+
     // The path that owns 'id' when it is not 'assetPath': the first path that declared it in the walk, else a
     // read-only mount's path that declares it.
     auto owner_other_than = [&](const asset_id &id, const std::string &assetPath) -> const std::string * {
@@ -1053,6 +1106,13 @@ core::result<scan_report> asset_database::scan() {
         detect_cycles_locked();
     }
     mSubAssetClaims = std::move(subAssetClaims);
+    // A taken uuid without a record was deleted, and one whose asset is at its old path is where it belongs.
+    std::erase_if(mTaken, [this](const taken_uuid &item) { return !contains(item.id); });
+    for (const taken_uuid &item : std::vector<taken_uuid>(mTaken)) {
+        if (asset_path_of(item.id) == std::optional<std::string>(item.originalPath)) {
+            forget_taken_uuid(item.id, item.originalPath);
+        }
+    }
     recompute_stale();
     report.stale = stale_ids();
 
@@ -1785,11 +1845,51 @@ core::result<asset_id> asset_database::add_file(std::string_view assetPath) {
     if (!registered.has_value()) {
         return registered;
     }
+    forget_taken_uuid(registered.value(), make_asset_path(parts->mount, relative));
     core::result<void> saved = persist_snapshot();
     if (!saved.has_value()) {
         CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
     }
     return registered;
+}
+
+void asset_database::remember_taken_uuid(const asset_id &id, std::string_view originalPath) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::remember_taken_uuid is main-thread only");
+    if (was_uuid_taken_from(id, originalPath)) {
+        return;
+    }
+    // A copy can lose the uuid to another copy in turn, so an asset can have several such paths. The number is
+    // bounded: copying a file and deleting the first one is how some people move files, again and again.
+    const auto same = [&id](const taken_uuid &item) {
+        return item.id == id;
+    };
+    if (std::count_if(mTaken.begin(), mTaken.end(), same) >= static_cast<std::ptrdiff_t>(MAX_TAKEN_PATHS)) {
+        mTaken.erase(std::find_if(mTaken.begin(), mTaken.end(), same));
+    }
+    mTaken.push_back(taken_uuid{id, std::string(originalPath)});
+    core::result<void> saved = persist_snapshot();
+    if (!saved.has_value()) {
+        CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
+    }
+}
+
+bool asset_database::was_uuid_taken_from(const asset_id &id, std::string_view assetPath) const {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::was_uuid_taken_from is main-thread only");
+    return std::any_of(mTaken.begin(), mTaken.end(), [&id, assetPath](const taken_uuid &item) {
+        return item.id == id && item.originalPath == assetPath;
+    });
+}
+
+void asset_database::forget_taken_uuid(const asset_id &id, std::string_view assetPath) {
+    // Copies that took the uuid after this path had lost it have nothing to take back any more. An asset that
+    // lost it earlier still has: a copy of it can come back before it does.
+    const auto from = std::find_if(mTaken.begin(), mTaken.end(), [&id, assetPath](const taken_uuid &item) {
+        return item.id == id && item.originalPath == assetPath;
+    });
+    mTaken.erase(
+      std::remove_if(from, mTaken.end(), [&id](const taken_uuid &item) { return item.id == id; }),
+      mTaken.end()
+    );
 }
 
 core::result<asset_id> asset_database::create_asset(
@@ -2351,6 +2451,7 @@ core::result<void> asset_database::move_asset(const asset_id &id, std::string_vi
         }
         rebuild_indexes_locked();
     }
+    forget_taken_uuid(id, make_asset_path(mMounts[*mountIndex].name, newRelative));
     core::result<void> saved = persist_snapshot();
     if (!saved.has_value()) {
         CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
@@ -2564,6 +2665,9 @@ core::result<void> asset_database::save_snapshot() const {
             snapshot.records.push_back(std::move(persisted));
         }
     }
+    for (const taken_uuid &item : mTaken) {
+        snapshot.taken.push_back(detail::snapshot_taken_uuid{item.id, item.originalPath});
+    }
     const std::string path = path_utils::join(mCacheRoot, SNAPSHOT_FILE);
     core::result<void> written = mFileSystem->write_file_atomic(path, detail::write_database_snapshot(snapshot));
     if (!written.has_value()) {
@@ -2652,6 +2756,10 @@ core::result<void> asset_database::load_snapshot() {
         mEntries = std::move(entries);
         rebuild_indexes_locked();
         rebuild_graphs_locked();
+    }
+    mTaken.clear();
+    for (const detail::snapshot_taken_uuid &item : snapshot.taken) {
+        mTaken.push_back(taken_uuid{item.id, item.originalPath});
     }
     recompute_stale();
     return core::status::success();

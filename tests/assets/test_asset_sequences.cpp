@@ -36,8 +36,9 @@
 //
 // The case keeps its own picture of the files and of who the asset of each uuid is. Where the design leaves
 // that open, the picture takes the engine's answer instead of having one:
-//   - The asset's file was away when the editor started, or a copy had the uuid when it was closed. Whichever
-//     file the scan made the asset is the asset: only the running session knows that a copy took the uuid.
+//   - The asset's file was away when the editor started, and no copy had taken its uuid before. Whichever file
+//     the scan made the asset is the asset: a copy that is left looks like the asset, moved. (Where a copy took
+//     the uuid while the editor was open, the asset has it back however many starts lie between.)
 //   - The asset's file came back to another path than it had, while a copy had its uuid. Nothing tells it from
 //     one more copy then.
 //   - A file with the uuid arrived while the asset's file was away, and it is not the copy that had taken the
@@ -298,10 +299,11 @@ namespace {
 
             void start() {
                 mSession = std::make_unique<editor_session>(mFiles, *mJobs, *mImporters);
-                // The asset's file was away at this start, or a copy had its uuid before: the scan has decided.
+                // The asset's file was away at this start, and no copy was known to have its uuid: the scan has
+                // decided.
                 for (model_uuid &entry : mModel.uuids) {
                     const bool copyHadIt = entry.holder != NOT_A_FILE && entry.holder != entry.owner;
-                    entry.open = entry.open || copyHadIt || !present(entry.owner);
+                    entry.open = entry.open || (!copyHadIt && !present(entry.owner));
                 }
                 if (!mSession->database->stale_ids().empty()) {
                     fail("the start left sources that are owed an import");

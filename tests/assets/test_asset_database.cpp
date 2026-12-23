@@ -1025,6 +1025,79 @@ TEST_SUITE("assets/asset_database") {
         CHECK(corrupt.record_count() == 1);
     }
 
+    TEST_CASE("asset_database - a snapshot of the format before is read, a later or a cut one is not") {
+        pipeline_fixture fixture = {};
+        fixture.write_source("a.ta", "A");
+        fixture.scan_and_import();
+        const asset_id a = fixture.id_of("a.ta");
+        core::result<std::vector<std::byte>> saved = fixture.fileSystem->read_file(".conjure/cache/db.bin");
+        CONJURE_REQUIRE_OK(saved);
+        std::vector<std::byte> bytes = std::move(saved).value();
+        REQUIRE(bytes[4] == std::byte{2});   // the format version, after "CJDB"
+
+        bool used = false;
+        SUBCASE("version 1, which ends before the list of taken uuids") {
+            bytes[4] = std::byte{1};
+            bytes.resize(bytes.size() - 4);   // the list's count: it is empty here
+            used = true;
+        }
+        SUBCASE("a later version") {
+            bytes[4] = std::byte{3};
+        }
+        SUBCASE("cut inside the list of taken uuids") {
+            bytes.pop_back();
+        }
+        CONJURE_REQUIRE_OK(fixture.fileSystem->write_file(".conjure/cache/db.bin", bytes));
+        conjure::testing::log_capture logs = {};
+        asset_database reopened(*fixture.fileSystem, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        CONJURE_REQUIRE_OK(reopened.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(reopened.add_mount("engine", "engine"));
+        CONJURE_REQUIRE_OK(reopened.open(".conjure/cache", "test"));
+        CHECK(reopened.record_count() == (used ? 1 : 0));
+        CHECK(logs.contains(core::log_level::INFO, "snapshot not used") != used);
+        core::result<scan_report> report = reopened.scan();
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().stale.empty() == used);
+        CHECK(reopened.find_by_path("assets://a.ta") == std::optional<asset_id>(a));
+    }
+
+    TEST_CASE("asset_database - what is remembered of a taken uuid is saved, bounded, and ends with the uuid") {
+        pipeline_fixture fixture = {};
+        fixture.write_source("a.ta", "A");
+        fixture.write_source("b.ta", "B");
+        fixture.scan_and_import();
+        const asset_id a = fixture.id_of("a.ta");
+        const asset_id b = fixture.id_of("b.ta");
+        fixture.database->remember_taken_uuid(b, "assets://before/b.ta");
+        for (u32 number = 0; number < 12; ++number) {
+            fixture.database->remember_taken_uuid(a, std::format("assets://before/{}.ta", number));
+        }
+        asset_database reopened(*fixture.fileSystem, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        CONJURE_REQUIRE_OK(reopened.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(reopened.add_mount("engine", "engine"));
+        CONJURE_REQUIRE_OK(reopened.open(".conjure/cache", "test"));
+        CONJURE_REQUIRE_OK(reopened.scan());
+        for (u32 number = 0; number < 12; ++number) {
+            CAPTURE(number);
+            CHECK(reopened.was_uuid_taken_from(a, std::format("assets://before/{}.ta", number)) == (number >= 4));
+        }
+        CHECK(reopened.was_uuid_taken_from(b, "assets://before/b.ta"));
+        CHECK_FALSE(reopened.was_uuid_taken_from(b, "assets://before/11.ta"));
+
+        // Deleted in the editor: undoing that brings the asset back as it was. The next scan ends it.
+        CONJURE_REQUIRE_OK(reopened.delete_asset(b));
+        CHECK(reopened.was_uuid_taken_from(b, "assets://before/b.ta"));
+        CONJURE_REQUIRE_OK(reopened.scan());
+        CHECK_FALSE(reopened.was_uuid_taken_from(b, "assets://before/b.ta"));
+        CHECK(reopened.was_uuid_taken_from(a, "assets://before/11.ta"));
+
+        // The asset is at one of the paths again: that one and the later ones end.
+        CONJURE_REQUIRE_OK(reopened.move_asset(a, "assets://before/9.ta"));
+        CHECK(reopened.was_uuid_taken_from(a, "assets://before/8.ta"));
+        CHECK_FALSE(reopened.was_uuid_taken_from(a, "assets://before/9.ta"));
+        CHECK_FALSE(reopened.was_uuid_taken_from(a, "assets://before/10.ta"));
+    }
+
     TEST_CASE("asset_database - add_file, create_asset and delete_asset") {
         pipeline_fixture fixture = {};
         CONJURE_REQUIRE_OK(fixture.database->scan());

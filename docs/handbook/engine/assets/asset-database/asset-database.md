@@ -74,6 +74,7 @@ class CONJURE_API asset_database
 <tr><td>private</td><td><code class="signature">m<wbr>Snapshot<wbr>Holds</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Stale<wbr>Fingerprint</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Sub<wbr>Asset<wbr>Claims</code></td><td><code class="signature"><a href="../../core/containers/flat-hash-map/flat-hash-map.html">core::<wbr>flat_<wbr>hash_<wbr>map</a>&lt;<wbr>asset_<wbr>id,<wbr> <a href="asset-database-sub-asset-claim.html">sub_<wbr>asset_<wbr>claim</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mTaken</code></td><td><code class="signature">std::vector&lt;<a href="asset-database-taken-uuid.html">taken_uuid</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTypes</code></td><td><code class="signature"><span class="k">const</span> <a href="../asset-type-registry/asset-type-registry.html">asset_<wbr>type_<wbr>registry</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 </tbody>
 </table>
@@ -311,6 +312,14 @@ class CONJURE_API asset_database
 
 <p>Ends one <code><a href="#function-hold-snapshot-1">hold_snapshot</a>()</code>. The last one writes the snapshot when an edit asked for it meanwhile, and returns that write&#x27;s error; the edits themselves are not undone by it.</p>
 
+#### `remember_taken_uuid` {#function-remember-taken-uuid}
+
+<div class="function-declaration" id="function-remember-taken-uuid-1"><pre><code><span class="k">void</span> remember_taken_uuid(
+    <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id,
+    std::string_view originalPath);</code></pre></div>
+
+<p>Remembers that a copy took over the uuid of a primary whose own source, at <code>originalPath</code> (an asset path), and its .meta had gone. The snapshot saves it, so the source gets the uuid back when it returns to that path with its own .meta: from the hot reload controller while the editor is open, else from the next <code><a href="#function-scan-1">scan</a>()</code>. It ends when the asset is at that path again, however it came there, and at the first <code><a href="#function-scan-1">scan</a>()</code> that finds no record of the uuid (the asset was deleted, and the delete was not undone). An asset keeps the last 8 such paths.</p>
+
 #### `revision` {#function-revision}
 
 <div class="function-declaration" id="function-revision-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u64">u64</a> revision() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -327,7 +336,7 @@ class CONJURE_API asset_database
 
 <div class="function-declaration" id="function-scan-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="scan-report.html">scan_report</a>&gt; scan();</code></pre></div>
 
-<p>Walks every mount, creates missing .meta files, applies the duplicate-uuid policy, hashes changed sources, marks removed sources <code>MISSING_SOURCE</code>, computes the stale set, deletes leftover *.tmp blobs and saves the snapshot. A uuid that two sources declare stays with a read-only mount&#x27;s source, then with the asset that had it before the scan while its source is at its path and its meta still declares it or cannot be read (so a copy made with its meta is the one excluded), then with the one asked first: by mount, then the shorter path, then the path that sorts first (a copy nearly always has the longer name). When the asset&#x27;s source has left its path, a file that the last scan left out as a copy is asked after one it did not know (the snapshot keeps those records). A path whose asset another file declares now, while its own meta declares another uuid, holds a new asset that inherits nothing: the asset was moved with its meta. The records keep their path order. A scan that finds a source owed an import for a sub-asset it lost leaves the snapshot to that import. A .meta that cannot be written leaves its record <code>META_INVALID</code> (retried by the next scan) instead of failing the scan. So does a source without a .meta whose path has a name that is not portable (<code>path_utils::is_portable_name</code>): it gets no .meta, and a <code>WARN</code> names the file and says to rename it. <code>INVALID_STATE</code> before <code><a href="#function-open-1">open</a>()</code>.</p>
+<p>Walks every mount, creates missing .meta files, applies the duplicate-uuid policy, hashes changed sources, marks removed sources <code>MISSING_SOURCE</code>, computes the stale set, deletes leftover *.tmp blobs and saves the snapshot. A uuid that two sources declare stays with a read-only mount&#x27;s source, then with the asset that had it before the scan while its source is at its path and its meta still declares it or cannot be read (so a copy made with its meta is the one excluded). A source that lost its uuid to a copy (<code>remember_taken_uuid</code>) counts as that asset when it is back at its path with its own .meta, and is owed an import. Then the uuid is with the one asked first: by mount, then the shorter path, then the path that sorts first (a copy nearly always has the longer name). When the asset&#x27;s source has left its path, a file that the last scan left out as a copy is asked after one it did not know (the snapshot keeps those records). A path whose asset another file declares now, while its own meta declares another uuid, holds a new asset that inherits nothing: the asset was moved with its meta. The records keep their path order. A scan that finds a source owed an import for a sub-asset it lost leaves the snapshot to that import. A .meta that cannot be written leaves its record <code>META_INVALID</code> (retried by the next scan) instead of failing the scan. So does a source without a .meta whose path has a name that is not portable (<code>path_utils::is_portable_name</code>): it gets no .meta, and a <code>WARN</code> names the file and says to rename it. <code>INVALID_STATE</code> before <code><a href="#function-open-1">open</a>()</code>.</p>
 
 #### `set_importer` {#function-set-importer}
 
@@ -362,6 +371,14 @@ class CONJURE_API asset_database
 <div class="function-declaration" id="function-vfs-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/vfs/file-system/vfs-file-system.html">core::vfs::file_system</a> &amp;vfs() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The database&#x27;s own file system: the cache, the snapshot and the mounts added without one. A record&#x27;s source lives in its mount&#x27;s file system (<code><a href="#function-mounts-1">mounts</a>()</code>[<code>record.mountIndex</code>].<code>fileSystem</code>).</p>
+
+#### `was_uuid_taken_from` {#function-was-uuid-taken-from}
+
+<div class="function-declaration" id="function-was-uuid-taken-from-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> was_uuid_taken_from(
+    <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id,
+    std::string_view assetPath) <span class="k">const</span>;</code></pre></div>
+
+<p>Whether a copy took the uuid from a source at <code>assetPath</code> that has not come back since.</p>
 
 #### `write_meta` {#function-write-meta}
 
@@ -423,6 +440,12 @@ class CONJURE_API asset_database
 
 <div class="function-declaration" id="function-find-entry-locked-2"><pre><code>[[<span class="na">nodiscard</span>]] <a href="asset-database-entry.html">entry</a> *find_entry_locked(
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id) <span class="k">noexcept</span>;</code></pre></div>
+
+#### `forget_taken_uuid` {#function-forget-taken-uuid}
+
+<div class="function-declaration" id="function-forget-taken-uuid-1"><pre><code><span class="k">void</span> forget_taken_uuid(
+    <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id,
+    std::string_view assetPath);</code></pre></div>
 
 #### `hash_source` {#function-hash-source}
 

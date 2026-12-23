@@ -313,6 +313,7 @@ nav:
                   - "asset_database::entry": handbook/engine/assets/asset-database/asset-database-entry.md
                   - "asset_database::sub_asset_claim": handbook/engine/assets/asset-database/asset-database-sub-asset-claim.md
                   - "asset_database::sub_asset_owner": handbook/engine/assets/asset-database/asset-database-sub-asset-owner.md
+                  - "asset_database::taken_uuid": handbook/engine/assets/asset-database/asset-database-taken-uuid.md
                   - "asset_mount": handbook/engine/assets/asset-database/asset-mount.md
                   - "asset_path_parts": handbook/engine/assets/asset-database/asset-path-parts.md
                   - "asset_record": handbook/engine/assets/asset-database/asset-record.md
@@ -403,7 +404,6 @@ nav:
                   - handbook/engine/assets/hot-reload.md
                   - "hot_reload_controller": handbook/engine/assets/hot-reload/hot-reload-controller.md
                   - "hot_reload_controller::refused_copy": handbook/engine/assets/hot-reload/hot-reload-controller-refused-copy.md
-                  - "hot_reload_controller::taken_uuid": handbook/engine/assets/hot-reload/hot-reload-controller-taken-uuid.md
                   - "hot_reload_report": handbook/engine/assets/hot-reload/hot-reload-report.md
               - "log_category.h": handbook/engine/assets/log-category.md
               # END GENERATED HEADER NAV

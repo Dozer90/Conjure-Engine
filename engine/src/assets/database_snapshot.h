@@ -27,11 +27,20 @@ namespace conjure::assets::detail {
     };
 
     /// <summary>
+    /// A uuid that a copy took over, and the asset path of the source that had it before.
+    /// </summary>
+    struct snapshot_taken_uuid {
+        asset_id id = {};
+        std::string originalPath = {};
+    };
+
+    /// <summary>
     /// Everything the snapshot holds.
     /// </summary>
     struct database_snapshot {
         std::vector<std::string> mountNames = {};
         std::vector<snapshot_record> records = {};
+        std::vector<snapshot_taken_uuid> taken = {};   // of one uuid in the order it was taken
     };
 
     /// <summary>
@@ -40,7 +49,8 @@ namespace conjure::assets::detail {
     [[nodiscard]] std::vector<std::byte> write_database_snapshot(const database_snapshot &snapshot);
 
     /// <summary>
-    /// Parses a snapshot. CACHE_CORRUPT for anything malformed or from another format version.
+    /// Parses a snapshot, also one of format version 1, which has no list of taken uuids. CACHE_CORRUPT for
+    /// anything malformed or from another format version.
     /// </summary>
     [[nodiscard]] core::result<database_snapshot> parse_database_snapshot(std::span<const std::byte> bytes);
 }
