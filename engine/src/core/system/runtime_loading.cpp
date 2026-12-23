@@ -86,7 +86,7 @@ namespace {
     /// </summary>
     [[nodiscard]] std::filesystem::path comparable(const std::filesystem::path &path) {
         std::error_code failure = {};
-        std::filesystem::path resolved = display_path(std::filesystem::weakly_canonical(native_path(path), failure));
+        std::filesystem::path resolved = canonical_path(path, failure);
         if (failure) {
             failure.clear();
             resolved = std::filesystem::absolute(path, failure);

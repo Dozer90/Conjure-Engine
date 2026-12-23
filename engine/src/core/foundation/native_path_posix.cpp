@@ -14,3 +14,16 @@ std::filesystem::path conjure::core::native_walk_root(const std::filesystem::pat
 std::filesystem::path conjure::core::display_path(const std::filesystem::path &path) {
     return path;
 }
+
+std::filesystem::path conjure::core::canonical_path(const std::filesystem::path &path, std::error_code &error) {
+    error.clear();
+    if (path.empty()) {
+        return path;
+    }
+    // Absolute first: weakly_canonical leaves a relative path relative when nothing of it exists.
+    const std::filesystem::path absolute = std::filesystem::absolute(path, error);
+    if (error) {
+        return {};
+    }
+    return std::filesystem::weakly_canonical(absolute, error);
+}

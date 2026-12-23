@@ -47,14 +47,11 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// The project's assets folder as weakly_canonical gives it (the on-disk spelling), empty on an error.
+        /// The project's assets folder as canonical_path gives it (the on-disk spelling), empty on an error.
         /// </summary>
         [[nodiscard]] std::filesystem::path canonical_assets(editor_context &context) {
             std::error_code error = {};
-            std::filesystem::path assets = core::display_path(std::filesystem::weakly_canonical(
-              core::native_path(context.project()->assets_directory()),
-              error
-            ));
+            std::filesystem::path assets = core::canonical_path(context.project()->assets_directory(), error);
             return error ? std::filesystem::path() : assets;
         }
 
@@ -70,8 +67,7 @@ namespace conjure::editor::ui {
                 return std::nullopt;
             }
             std::error_code error = {};
-            const std::filesystem::path canonical =
-              core::display_path(std::filesystem::weakly_canonical(core::native_path(path), error));
+            const std::filesystem::path canonical = core::canonical_path(path, error);
             if (error) {
                 return std::nullopt;
             }
@@ -87,7 +83,7 @@ namespace conjure::editor::ui {
 
         /// <summary>
         /// A folder under assets:// ('/'-separated, "" for the root) as the disk spells the part of it that exists
-        /// (weakly_canonical, as asset.import's in-project rule resolves paths): "sprites/new" for "Sprites/new"
+        /// (canonical_path, as asset.import's in-project rule resolves paths): "sprites/new" for "Sprites/new"
         /// when assets/sprites is there. The given spelling on an error or a path that would leave the folder.
         /// </summary>
         [[nodiscard]] std::string on_disk_spelling(const std::filesystem::path &assets, const std::string &relative) {
@@ -95,10 +91,8 @@ namespace conjure::editor::ui {
                 return relative;
             }
             std::error_code error = {};
-            const std::filesystem::path resolved = core::display_path(std::filesystem::weakly_canonical(
-              core::native_path(assets / support::path_from_utf8(relative)),
-              error
-            ));
+            const std::filesystem::path resolved =
+              core::canonical_path(assets / support::path_from_utf8(relative), error);
             if (error) {
                 return relative;
             }

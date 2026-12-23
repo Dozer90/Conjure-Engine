@@ -2,6 +2,7 @@
 
 #include "editor_test_support.h"
 
+#include "conjure/testing/folder_link.h"
 #include "conjure/testing/temp_directory.h"
 #include "conjure/testing/test_assets.h"
 
@@ -475,6 +476,37 @@ TEST_SUITE("editor/commands_script") {
         CHECK_FALSE(std::filesystem::exists(testing::extended_length_path(scripts / "Sub" / "New.cs")));
         (void) editor.ok("history.undo");
         CHECK(editor_test::read_text_file(scripts / "Sub" / "New.cs") == "// first");
+    }
+
+    TEST_CASE("regression - code sweep F190 script.write in a project past MAX_PATH refuses a link out of scripts/ and "
+      "takes its folder in another letter case") {
+        editor_test::headless_editor_options options = {};
+        options.projectFolder = [](const testing::temp_directory &directory) { return directory.deep(); };
+        editor_test::headless_editor editor(options);
+        const std::filesystem::path scripts = editor.project_directory() / "scripts";
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+
+        const testing::temp_directory directory("editor_script_deep_link");
+        const std::filesystem::path outside = directory.path() / "outside";
+        std::error_code failure = {};
+        REQUIRE(std::filesystem::create_directory(outside, failure));
+        const std::string refused = testing::link_folder_at_any_depth(directory, outside, scripts / "link");
+        REQUIRE_MESSAGE(refused.empty(), "cannot link a folder: " << refused);
+        CHECK(editor.fail(
+          "script.write",
+          core::json::object({{"path", "link/x.cs"}, {"source", "x"}})
+        ) == protocol_error_code::INVALID_ARGS);
+        CHECK_FALSE(std::filesystem::exists(outside / "x.cs"));
+
+        if constexpr (CONJURE_PLATFORM_WINDOWS == 1) {
+            const std::string otherCase = core::str::to_upper(scripts.generic_string()) + "/Flipped.cs";
+            const core::json::document written = editor.ok(
+              "script.write",
+              core::json::object({{"path", otherCase}, {"source", "// flipped"}})
+            );
+            CHECK(written.root()["path"].as_string() == "Flipped.cs");
+            CHECK(editor_test::read_text_file(scripts / "Flipped.cs") == "// flipped");
+        }
     }
 
     TEST_CASE("script.list - lists sources and the classes the null runtime knows") {

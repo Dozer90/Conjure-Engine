@@ -70,7 +70,7 @@ namespace conjure::editor::support {
             }
             const std::filesystem::path given = std::filesystem::path(std::string(text));
             const std::filesystem::path full = given.is_absolute() ? given : root / given;
-            // weakly_canonical treats a link to a missing target as a name still to be created and keeps it as
+            // canonical_path treats a link to a missing target as a name still to be created and keeps it as
             // written, yet writing through it creates the target, wherever that is.
             std::error_code linkError = {};
             const std::filesystem::path nativeFull = core::native_path(full);
@@ -79,17 +79,15 @@ namespace conjure::editor::support {
             if (isLink && !std::filesystem::exists(nativeFull, linkError)) {
                 return invalid_args(std::format("'{}' is a link to a missing file", text));
             }
-            // weakly_canonical resolves links in the existing part of both paths and answers the on-disk
+            // canonical_path resolves links in the existing part of both paths and answers the on-disk
             // spelling, so a drive letter or directory written in another case still compares equal, and the
             // containment test runs on whole components rather than on a byte prefix.
             std::error_code error = {};
-            const std::filesystem::path canonicalRoot =
-              core::display_path(std::filesystem::weakly_canonical(core::native_path(root), error));
+            const std::filesystem::path canonicalRoot = core::canonical_path(root, error);
             if (error) {
                 return io_error(std::format("cannot resolve '{}': {}", root.generic_string(), error.message()));
             }
-            const std::filesystem::path canonicalFull =
-              core::display_path(std::filesystem::weakly_canonical(nativeFull, error));
+            const std::filesystem::path canonicalFull = core::canonical_path(full, error);
             if (error) {
                 return invalid_args(std::format("'{}' is not a usable path: {}", text, error.message()));
             }

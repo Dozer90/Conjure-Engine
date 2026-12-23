@@ -23,6 +23,14 @@ kind: header
 
 ### Public
 
+#### `canonical_path` {#function-canonical-path}
+
+<div class="function-declaration" id="function-canonical-path-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::filesystem::path canonical_path(
+    <span class="k">const</span> std::filesystem::path &amp;path,
+    std::error_code &amp;error);</code></pre></div>
+
+<p>The path the file system knows <code>path</code> by, in its usual form and whatever its length: absolute, with links resolved and names spelled as on disk in the part that exists, the missing rest appended as written. For comparing paths and for asking whether one lies inside another. A link to something missing counts as missing. The path that was given does not have to exist; an empty one stays empty. When the system cannot answer for another reason (no permission, a drive that is not ready) <code>error</code> says so and the result is empty; otherwise <code>error</code> is cleared. Use this in place of <code>std::filesystem::weakly_canonical</code>: given the extended-length form of a file that is not there yet, Microsoft&#x27;s drops the prefix and goes on from the wrong folder. Callable from any thread.</p>
+
 #### `display_path` {#function-display-path}
 
 <div class="function-declaration" id="function-display-path-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::filesystem::path display_path(

@@ -541,7 +541,7 @@ namespace conjure::editor::support {
 
         /// <summary>
         /// "assets://<relative>" when an absolute path names an existing file under the project's assets
-        /// directory, "" otherwise. Both sides go through weakly_canonical, which resolves links and answers the
+        /// directory, "" otherwise. Both sides go through canonical_path, which resolves links and answers the
         /// on-disk spelling (drive letter and directory case on Windows), and containment is tested per component.
         /// </summary>
         std::string in_project_asset_path(editor_context &context, const std::filesystem::path &source) {
@@ -549,14 +549,10 @@ namespace conjure::editor::support {
                 return "";
             }
             std::error_code sourceError = {};
-            const std::filesystem::path canonicalSource =
-              core::display_path(std::filesystem::weakly_canonical(core::native_path(source), sourceError));
+            const std::filesystem::path canonicalSource = core::canonical_path(source, sourceError);
             std::error_code assetsError = {};
             const std::filesystem::path canonicalAssets =
-              core::display_path(std::filesystem::weakly_canonical(
-                core::native_path(context.project()->assets_directory()),
-                assetsError
-              ));
+              core::canonical_path(context.project()->assets_directory(), assetsError);
             if (sourceError || assetsError) {
                 return "";
             }

@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/folder_link.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
 
@@ -113,6 +114,18 @@ TEST_SUITE("editor/project_trust") {
         CHECK(editor_test::project_key_of(project / "") == key);
         CHECK(editor_test::project_key_of(project / "assets" / "..") == key);
         CHECK(editor_test::project_key_of(testing::extended_length_path(project)) == key);
+        // Resolved by the file system in the deep part as well: a link there is the folder it points at, and another
+        // letter case names the same folder on Windows.
+        const std::filesystem::path target = make_folder(directory, "target");
+        const std::string refused = testing::link_folder_at_any_depth(directory, target, project / "link");
+        REQUIRE_MESSAGE(refused.empty(), "cannot link a folder: " << refused);
+        CHECK(editor_test::project_key_of(project / "link") == editor_test::project_key_of(target));
+        if constexpr (CONJURE_PLATFORM_WINDOWS == 1) {
+            const std::string name = project.filename().string();
+            const std::filesystem::path otherCase = project.parent_path() / core::str::to_upper(name);
+            REQUIRE(otherCase != project);
+            CHECK(editor_test::project_key_of(otherCase) == key);
+        }
 
         project_trust trust = {};
         CONJURE_REQUIRE_OK(trust.trust(project, false, "test"));

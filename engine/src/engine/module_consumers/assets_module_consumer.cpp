@@ -44,8 +44,7 @@ namespace {
     /// </summary>
     [[nodiscard]] std::filesystem::path assets_module_consumer_canonical(const std::filesystem::path &path) {
         std::error_code failed = {};
-        const std::filesystem::path resolved =
-          core::display_path(std::filesystem::weakly_canonical(core::native_path(path), failed));
+        const std::filesystem::path resolved = core::canonical_path(path, failed);
         return failed ? path.lexically_normal() : resolved;
     }
 

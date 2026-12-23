@@ -80,8 +80,7 @@ namespace conjure::editor {
         }
         // Resolved by the file system, not lexically: a link to a trusted folder is that folder, and a folder
         // reached through a link somebody retargeted is not the one that was trusted.
-        std::filesystem::path resolved =
-          core::display_path(std::filesystem::weakly_canonical(core::native_path(absolute), failure));
+        std::filesystem::path resolved = core::canonical_path(absolute, failure);
         if (failure) {
             return core::error(
               core::error_code::IO_FAILURE,

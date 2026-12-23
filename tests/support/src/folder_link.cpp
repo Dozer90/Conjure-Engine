@@ -48,3 +48,22 @@ std::string conjure::testing::link_folder(const std::filesystem::path &target, c
         return std::format("create_directory_symlink failed ({}): {}", failure.value(), failure.message());
     }
 }
+
+std::string conjure::testing::link_folder_at_any_depth(
+  const temp_directory &directory,
+  const std::filesystem::path &target,
+  const std::filesystem::path &link
+) {
+    const std::filesystem::path made = directory.file("link_to_move");
+    std::string refused = link_folder(target, made);
+    if (!refused.empty()) {
+        return refused;
+    }
+    // Renaming a link moves the link itself on every platform, not what it points at.
+    std::error_code failure = {};
+    std::filesystem::rename(extended_length_path(made), extended_length_path(link), failure);
+    if (failure) {
+        return std::format("moving the link to its place failed ({}): {}", failure.value(), failure.message());
+    }
+    return {};
+}

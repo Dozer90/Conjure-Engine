@@ -51,6 +51,22 @@ namespace {
         return std::filesystem::path(std::move(normalised)).make_preferred();
     }
 
+    // The errors that say that nothing is at a path, the ones Microsoft's weakly_canonical goes on after:
+    // ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_BAD_NETPATH, ERROR_NETNAME_DELETED, ERROR_INVALID_NAME,
+    // ERROR_BAD_PATHNAME and ERROR_DIRECTORY (a file where a folder is expected).
+    bool is_missing(const std::error_code &failure) noexcept {
+        switch (failure.value()) {
+            case 2:
+            case 3:
+            case 53:
+            case 64:
+            case 123:
+            case 161:
+            case 267: return true;
+            default: return false;
+        }
+    }
+
     // The absolute, normalised usual form; empty when the path cannot be made absolute.
     std::filesystem::path absolute_usual(const std::filesystem::path &path) {
         std::error_code failure = {};
@@ -135,4 +151,38 @@ std::filesystem::path conjure::core::display_path(const std::filesystem::path &p
         return std::filesystem::path(text.substr(EXTENDED_PREFIX.size()));
     }
     return path;
+}
+
+std::filesystem::path conjure::core::canonical_path(const std::filesystem::path &path, std::error_code &error) {
+    error.clear();
+    if (path.empty()) {
+        return path;
+    }
+    std::filesystem::path existing = display_path(absolute_or_literal(path).path);
+    if (existing.empty()) {
+        error = std::make_error_code(std::errc::invalid_argument);
+        return {};
+    }
+    // Climbs from the whole path to the deepest part that exists and lets the system resolve that at once. The usual
+    // form is what is climbed: behind the prefix "C:" would be an ordinary name, not the root it has to end at.
+    const bool climbs = literal_prefix_length(existing.native()) == 0;
+    std::filesystem::path missing = {};
+    while (true) {
+        const std::filesystem::path resolved = std::filesystem::canonical(native_path(existing), error);
+        if (!error) {
+            return missing.empty() ? display_path(resolved) : display_path(resolved) / missing;
+        }
+        if (!is_missing(error)) {
+            return {};
+        }
+        if (!climbs || !existing.has_relative_path()) {
+            // Not even the drive or the share is there (or a device path is not): nothing to resolve.
+            error.clear();
+            return missing.empty() ? existing : existing / missing;
+        }
+        if (existing.has_filename()) {
+            missing = missing.empty() ? existing.filename() : existing.filename() / missing;
+        }
+        existing = existing.parent_path();
+    }
 }
