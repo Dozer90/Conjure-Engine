@@ -375,6 +375,102 @@ TEST_SUITE("assets/asset_database") {
         CHECK(fixture.database->status_of(*copy) == std::optional(asset_record_status::DUPLICATE_UUID));
     }
 
+    TEST_CASE("regression - a copy made while the original's meta cannot be read takes none of its uuids") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        fixture.write_source("robot.ta", "sub Body\nrobot");
+        fixture.scan_and_import();
+        const asset_id robot = fixture.id_of("robot.ta");
+        const asset_id body = fixture.id_of("robot.ta#Body");
+        const std::string meta = fixture.fileSystem->read_text_file("assets/robot.ta.meta").value();
+        const std::string conflicted = "<<<<<<< ours\n" + meta + "=======\n" + meta + ">>>>>>> theirs\n";
+        const auto put_copy = [&fixture, &meta] {
+            fixture.write_source("bot.ta", "sub Body\nrobot");
+            CONJURE_REQUIRE_OK(fixture.fileSystem->write_file("assets/bot.ta.meta", bytes_of(meta)));
+        };
+        // What refers to the model or to its Body must not resolve to the copy: the asset's records wait where
+        // they were, and the copy has no record under either uuid.
+        const auto check_kept = [&fixture, &robot, &body] {
+            const std::optional<asset_record> kept = fixture.database->find(robot);
+            REQUIRE(kept.has_value());
+            CHECK(kept->relativePath == "robot.ta");
+            CHECK(kept->status == asset_record_status::MISSING_SOURCE);
+            CHECK(fixture.database->find_by_path("assets://robot.ta#Body") == std::optional<asset_id>(body));
+            CHECK_FALSE(fixture.database->find_by_path("assets://bot.ta#Body").has_value());
+            const std::optional<asset_id> copy = fixture.database->find_by_path("assets://bot.ta");
+            CHECK((!copy.has_value() || *copy != robot));
+        };
+
+        SUBCASE("the copy is there at the next two starts") {
+            // A merge leaves its conflict markers in the meta, and someone puts the last good version of the
+            // model and its meta beside it, under a shorter name that a scan asks first.
+            CONJURE_REQUIRE_OK(fixture.fileSystem->write_file("assets/robot.ta.meta", bytes_of(conflicted)));
+            put_copy();
+            for (u32 start = 0; start < 2; ++start) {
+                CAPTURE(start);
+                CONJURE_REQUIRE_OK(fixture.database->scan());
+                check_kept();
+                const std::optional<asset_id> copy = fixture.database->find_by_path("assets://bot.ta");
+                REQUIRE(copy.has_value());
+                CHECK(fixture.database->status_of(*copy) == std::optional(asset_record_status::DUPLICATE_UUID));
+            }
+        }
+        SUBCASE("the copy arrives while the editor is open") {
+            // The editor was started with the conflict in the meta, so the asset's records wait as missing
+            // although its source is there. The copy that appears then is not that asset, moved.
+            CONJURE_REQUIRE_OK(fixture.fileSystem->write_file("assets/robot.ta.meta", bytes_of(conflicted)));
+            CONJURE_REQUIRE_OK(fixture.database->scan());
+            put_copy();
+            const core::result<asset_id> added = fixture.database->add_file("assets://bot.ta");
+            CONJURE_CHECK_ERROR(added, assets_error::DUPLICATE_UUID);
+            check_kept();
+        }
+
+        // The meta is repaired: the original is the asset again, with its Body, and the copy is the copy.
+        CONJURE_REQUIRE_OK(fixture.fileSystem->write_file("assets/robot.ta.meta", bytes_of(meta)));
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        CHECK(fixture.database->find_by_path("assets://robot.ta") == std::optional<asset_id>(robot));
+        CHECK(fixture.database->status_of(robot) == std::optional(asset_record_status::OK));
+        CHECK(fixture.database->find_by_path("assets://robot.ta#Body") == std::optional<asset_id>(body));
+        const std::optional<asset_id> copy = fixture.database->find_by_path("assets://bot.ta");
+        REQUIRE(copy.has_value());
+        CHECK(fixture.database->status_of(*copy) == std::optional(asset_record_status::DUPLICATE_UUID));
+    }
+
+    TEST_CASE("regression - add_file still follows an asset whose record waits as missing and whose file is gone") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        fixture.write_source("robot.ta", "sub Body\nrobot");
+        fixture.scan_and_import();
+        const asset_id robot = fixture.id_of("robot.ta");
+        const asset_id body = fixture.id_of("robot.ta#Body");
+        const std::string meta = fixture.fileSystem->read_text_file("assets/robot.ta.meta").value();
+
+        // The conflict is settled by moving the model away, with the good meta: nothing is left at the old path
+        // but the unreadable meta, or a file that is a new asset by its own meta.
+        CONJURE_REQUIRE_OK(fixture.fileSystem->write_file("assets/robot.ta.meta", bytes_of("<<<<<<< ours\n")));
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        REQUIRE(fixture.database->status_of(robot) == std::optional(asset_record_status::MISSING_SOURCE));
+        fixture.write_source("kept/robot.ta", "sub Body\nrobot");
+        CONJURE_REQUIRE_OK(fixture.fileSystem->write_file("assets/kept/robot.ta.meta", bytes_of(meta)));
+        SUBCASE("the source at the old path is gone") {
+            CONJURE_REQUIRE_OK(fixture.fileSystem->remove("assets/robot.ta"));
+        }
+        SUBCASE("the file at the old path has a meta of its own now") {
+            asset_meta other = {};
+            other.id = test_id(77);
+            other.importerId = std::string(test_importer::ID);
+            other.importerVersion = 1;
+            CONJURE_REQUIRE_OK(write_asset_meta(*fixture.fileSystem, "assets/robot.ta.meta", other));
+        }
+        const core::result<asset_id> added = fixture.database->add_file("assets://kept/robot.ta");
+        CONJURE_REQUIRE_OK(added);
+        CHECK(added.value() == robot);
+        CHECK(fixture.database->find_by_path("assets://kept/robot.ta#Body") == std::optional<asset_id>(body));
+    }
+
     TEST_CASE("regression - a meta whose top uuid is another asset's sub-asset leaves that asset its sub-asset") {
         pipeline_fixture fixture = {};
         conjure::testing::log_capture logs = {};

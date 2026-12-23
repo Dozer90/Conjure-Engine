@@ -1618,6 +1618,67 @@ TEST_SUITE("assets/hot_reload") {
         CHECK(logs.count(core::log_level::WARN) == 1);
     }
 
+    TEST_CASE("regression - code sweep F299 a refused copy waits while the asset's meta cannot be read") {
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        pipeline_fixture &pipeline = fixture.pipeline;
+        pipeline.write_source("prop.ta", "prop");
+        pipeline.write_source("other.ta", "other");
+        pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const asset_id prop = pipeline.id_of("prop.ta");
+        const std::string meta = pipeline.fileSystem->read_text_file("assets/prop.ta.meta").value();
+
+        // A merge leaves its conflict markers in the meta, and the last good version of the model and its meta
+        // is put beside it.
+        const std::string conflicted = "<<<<<<< ours\n" + meta + "=======\n" + meta + ">>>>>>> theirs\n";
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->write_file("assets/prop.ta.meta", bytes_of(conflicted)));
+        bool startedWithConflict = false;
+        SUBCASE("the conflict arrives while the editor is open") {
+            fixture.tick();
+        }
+        SUBCASE("the editor is started with the conflict") {
+            // The scan of that start sets the asset's records aside as missing, although its source is there.
+            CONJURE_REQUIRE_OK(pipeline.database->scan());
+            CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+            REQUIRE(pipeline.database->status_of(prop) == asset_record_status::MISSING_SOURCE);
+            startedWithConflict = true;
+        }
+        pipeline.write_source("kept/prop.ta", "prop");
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->write_file("assets/kept/prop.ta.meta", bytes_of(meta)));
+        fixture.tick();
+        CHECK(pipeline.database->asset_path_of(prop) == std::optional<std::string>("assets://prop.ta"));
+        CHECK_FALSE(pipeline.database->find_by_path("assets://kept/prop.ta").has_value());
+
+        // Another file is removed, which asks the refused copies again: the asset is where it was, so the copy
+        // still waits, however long the conflict stays.
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/other.ta"));
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/other.ta.meta"));
+        for (u32 pass = 0; pass < 3; ++pass) {
+            CAPTURE(pass);
+            fixture.tick();
+            CHECK(pipeline.database->asset_path_of(prop) == std::optional<std::string>("assets://prop.ta"));
+            CHECK_FALSE(pipeline.database->find_by_path("assets://kept/prop.ta").has_value());
+        }
+
+        // The meta is repaired: the asset is the one it was, and it loads. (Records that a start set aside for
+        // an unreadable meta are taken up again by the scan of the next start.)
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->write_file("assets/prop.ta.meta", bytes_of(meta)));
+        fixture.tick();
+        fixture.tick();
+        if (startedWithConflict) {
+            CONJURE_REQUIRE_OK(pipeline.database->scan());
+        }
+        CHECK(pipeline.database->find_by_path("assets://prop.ta") == std::optional<asset_id>(prop));
+        CHECK(pipeline.database->status_of(prop) == asset_record_status::OK);
+        const std::optional<asset_id> copy = pipeline.database->find_by_path("assets://kept/prop.ta");
+        CHECK((!copy.has_value() || *copy != prop));   // (a scan lists a left-out copy under an id of its own)
+        core::result<asset_handle> loaded = pipeline.manager->load_blocking(prop);
+        CONJURE_REQUIRE_OK(loaded);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(loaded.value().get<test_asset>()).content == "prop");
+    }
+
     TEST_CASE("regression - code sweep F299 a rename reported in two halves leaves an older copy refused") {
         pipeline_fixture pipeline = {};
         conjure::testing::log_capture logs = {};

@@ -207,9 +207,14 @@ asset that had the uuid's record before the scan, while its source is there (als
 and its meta still lists the uuid, so a copy does not take it from `robot.ta` by being read first. A top uuid edited by
 hand gives nothing away, since the scan refuses it, and the record of a sub-asset whose source is missing counts for
 nobody: the source that produces it takes the record over (a restored `.meta`). A meta that is there but cannot be read
-(the markers of a merge conflict) claims nothing, but no asset with another top uuid takes a sub-asset uuid it has a
-record for; a copy whose meta repeats its top uuid takes that uuid, and those sub-asset uuids with it, until the meta
-can be read again. Next in the order, at an import, `add_file()` or `write_meta()` but not at a scan: with no record,
+(the markers of a merge conflict) claims nothing, but its asset gives away nothing it has a record for while its source
+is at its path: no other asset takes one of its sub-asset uuids, and a copy whose meta repeats its top uuid is left out
+as `DUPLICATE_UUID`, at a scan and at `add_file()`. So what refers to the asset keeps resolving to it, and it is the
+asset it was once the meta can be read again (records that a start set aside for an unreadable meta are taken up by
+the scan of the next start, not by hot reload). Two things are not kept: a uuid the meta held for a sub-asset its source
+no longer produces (it has no record), and anything on a machine that has no record of the asset (a fresh clone with
+the conflict committed), where the copy takes the uuid and keeps it after the repair, because nothing there says which
+of the two was the original. Next in the order, at an import, `add_file()` or `write_meta()` but not at a scan: with no record,
 the meta the last scan or import found keeping the uuid for a sub-asset its source does not produce now; and only then
 the first source in claim order (a fresh clone, a lost snapshot, or two sources of one import): read-only mounts, then
 the mount mounted first, then the shorter path, then the path that sorts first. A copy nearly always has the longer name
@@ -238,8 +243,8 @@ sides) counts once. Uuids are never rewritten for the user. After the entry is r
 the copy has to be imported again (Reimport) to give its sub-asset a uuid of its own, and after it the original
 if that was the one refused (A9-4). The same copy made without changing the top uuid (a model copied together
 with its `.meta` in a file manager) is a repeated primary uuid, and the same rule decides: the asset that had
-the uuid before the scan keeps it while its source is at its path and its meta still declares it, and the copy
-is `DUPLICATE_UUID`, whichever of the two names is asked first. So does a meta whose top uuid is another
+the uuid before the scan keeps it while its source is at its path and its meta still declares it or cannot be
+read, and the copy is `DUPLICATE_UUID`, whichever of the two names is asked first. So does a meta whose top uuid is another
 asset's sub-asset. An asset whose source has left its path keeps nothing (the file that carries its uuid is
 that asset, moved), nor does a path whose meta the scan had to write (a new asset), and a read-only mount's
 uuids still come first. Of two files that carry the uuid of an asset that left its path, one that the last

@@ -1914,10 +1914,14 @@ core::result<asset_id> asset_database::register_source(
 
     // A uuid that has a record already. A copy of a source and its meta is refused: the uuid is the original's.
     // When the record's own source is gone, this file is that asset, moved or renamed with its meta outside the
-    // editor, and the record follows it (code sweep F299). Gone means MISSING_SOURCE, or no regular file at the
-    // record's path. Any other answer of stat (access denied, a share that dropped out) is not "gone", so a
-    // hiccup never gives a copy the original's identity. A sub-asset's uuid, a transient one and a read-only
-    // mount's are never taken over.
+    // editor, and the record follows it (code sweep F299). Gone means no regular file at the record's path. Any
+    // other answer of stat (access denied, a share that dropped out) is not "gone", so a hiccup never gives a
+    // copy the original's identity. A record that waits as MISSING_SOURCE is gone too, whatever answers at its
+    // path (after a rename that only changes letter case the old name still answers), with one exception: a
+    // source is there, and the meta beside it is there and cannot be read. Those are the markers of a merge
+    // conflict, for which a scan sets the record aside. That asset is where it was, and one bad merge must not
+    // hand what refers to it to a copy. A sub-asset's uuid, a transient one and a read-only mount's are never
+    // taken over.
     {
         std::optional<asset_record> existing = std::nullopt;
         {
@@ -1930,10 +1934,16 @@ core::result<asset_id> asset_database::register_source(
             bool moved = !existing->is_sub_asset() && !is_transient(existing->status) &&
               !mMounts[existing->mountIndex].readOnly && !mMounts[mountIndex].readOnly &&
               (existing->mountIndex != mountIndex || existing->relativePath != relativePath);
-            if (moved && existing->status != asset_record_status::MISSING_SOURCE) {
+            if (moved) {
+                core::vfs::file_system &oldSystem = file_system_of(existing->mountIndex);
                 const std::string oldFile = file_path_for(existing->mountIndex, existing->relativePath);
-                const core::result<core::vfs::file_stat> old = file_system_of(existing->mountIndex).stat(oldFile);
-                moved = old.has_value() ? !old.value().isRegular : old.get_error().is(core::error_code::NOT_FOUND);
+                const core::result<core::vfs::file_stat> old = oldSystem.stat(oldFile);
+                if (existing->status != asset_record_status::MISSING_SOURCE) {
+                    moved = old.has_value() ? !old.value().isRegular : old.get_error().is(core::error_code::NOT_FOUND);
+                } else if (old.has_value() && old.value().isRegular) {
+                    const core::result<asset_meta> oldMeta = read_asset_meta(oldSystem, meta_path_of(oldFile));
+                    moved = oldMeta.has_value() || oldMeta.get_error().is(assets_error::NOT_FOUND);
+                }
             }
             if (!moved) {
                 return core::make_error(
