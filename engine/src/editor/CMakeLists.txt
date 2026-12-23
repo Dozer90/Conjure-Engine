@@ -488,14 +488,11 @@ set(CONJURE_EDITOR_ICON_FILES
     ${CONJURE_EDITOR_ICON_DIR}/snap.magnet.svg
     ${CONJURE_EDITOR_ICON_DIR}/space.global.svg
     ${CONJURE_EDITOR_ICON_DIR}/space.local.svg
-    ${CONJURE_EDITOR_ICON_DIR}/tab.game.svg
-    ${CONJURE_EDITOR_ICON_DIR}/tab.scene.svg
     ${CONJURE_EDITOR_ICON_DIR}/tool.move.svg
     ${CONJURE_EDITOR_ICON_DIR}/tool.rect.svg
     ${CONJURE_EDITOR_ICON_DIR}/tool.rotate.svg
     ${CONJURE_EDITOR_ICON_DIR}/tool.scale.svg
     ${CONJURE_EDITOR_ICON_DIR}/tool.select.svg
-    ${CONJURE_EDITOR_ICON_DIR}/view.2d.svg
     ${CONJURE_EDITOR_ICON_DIR}/view.bounds.svg
     ${CONJURE_EDITOR_ICON_DIR}/view.focus.svg
     ${CONJURE_EDITOR_ICON_DIR}/view.gizmos.svg

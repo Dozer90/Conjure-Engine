@@ -519,7 +519,7 @@ namespace conjure::editor::ui {
 
         // The sample project's assets: without a thumbnail source yet, each shows its type's icon (3.16.11).
         constexpr std::array<tile_sample, 9> TILE_SAMPLES = {{
-            {"grid_sweeper", "tab.scene", "assets://scenes/grid_sweeper.scene.json"},
+            {"grid_sweeper", "entity.scene", "assets://scenes/grid_sweeper.scene.json"},
             {"cell", "entity.prefab", "assets://prefabs/cell.prefab.json"},
             {"cell_open", "component.sprite", "assets://textures/cell_open.png"},
             {"cell_hidden", "component.sprite", "assets://textures/cell_hidden.png"},
@@ -1081,7 +1081,7 @@ namespace conjure::editor::ui {
         }
 
         // The view-options strip (SUB), as the Scene view's (editor UX round 2, item 7): icon toggles and buttons,
-        // their names in tooltips, no text in the strip.
+        // their names in tooltips, no text in the strip but the view's 2D or 3D.
         {
             using kit::icon_button_size;
             using kit::metric;
@@ -1096,7 +1096,12 @@ namespace conjure::editor::ui {
                 };
                 return kit::toggle(key, props);
             };
-            (void) view_toggle("2d", "view.2d", "2D", false);
+            const kit::toggle_props view = {.label = "3D", .size = icon_button_size::SMALL, .showLabel = true};
+            const kit::kit_context &drawn = kit::require_kit();
+            const f32 side = kit::measure(kit::toggle_props{.size = view.size}, drawn.metrics(), drawn.tokens()).x;
+            const kit::rect slot = strip.slot(side);
+            const math::vec2 corner(slot.min.x, kit::centre_in(slot.min.y, slot.height(), side));
+            (void) kit::toggle("2d", view, kit::rect::at(corner, math::vec2(side, side)));
             (void) view_toggle("orthographic", "view.orthographic", "Orthographic", false);
             (void) kit::button("shaded", {
               .icon = "view.shading",

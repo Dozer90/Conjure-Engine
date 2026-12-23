@@ -27,11 +27,11 @@
 // button is the gizmo's, while the wheel, F and a right or middle drag still move the camera; a camera drag goes on
 // from its press over the picture until its release, wherever the cursor goes.
 //
-// The options strip holds the controls whose features exist, each an icon with its name in its tooltip and no text
-// drawn: the 2D and Orthographic toggles (view.set_mode; the 3D camera's projection, view.set_camera), Shaded (an icon
-// button with a dropdown arrow, whose menu chooses the Scene view's shading mode, Lit or Ambient occlusion, through
-// view.set_debug_view; its accessible name and tooltip name the mode, and the picture is drawn in it,
-// apply_debug_view), the Grid, Bounds, Physics, Gizmos and Info toggles of the editor context's flags
+// The options strip holds the controls whose features exist, each an icon with its name in its tooltip, but the first,
+// which says 2D or 3D, the view it is in: the 2D and Orthographic toggles (view.set_mode; the 3D camera's projection,
+// view.set_camera), Shaded (an icon button with a dropdown arrow, whose menu chooses the Scene view's shading mode, Lit
+// or Ambient occlusion, through view.set_debug_view; its accessible name and tooltip name the mode, and the picture is
+// drawn in it, apply_debug_view), the Grid, Bounds, Physics, Gizmos and Info toggles of the editor context's flags
 // (view.debug_draw), and the Focus icon button (view.focus, F). Grid, Bounds and Physics are the editor's own overlays
 // (04b 3.16.12, code sweep F519), painted with the kit into this panel alone and never into the renderer's debug draw,
 // so the Game view, no screenshot (the editor camera's included) and no exported game show them: Grid draws the theme's
@@ -148,11 +148,6 @@ namespace conjure::editor::ui {
 
         public:
             void draw_contents(editor_context &context, kit::panel_shell &shell) override;
-
-            /// <summary>
-            /// The Scene tab's icon, "tab.scene".
-            /// </summary>
-            [[nodiscard]] std::string_view icon() const noexcept override;
 
             /// <summary>
             /// Begins the window flush and fixed (panel_shell::set_flush, set_scrollable(false)): the options strip

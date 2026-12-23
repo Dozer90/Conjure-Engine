@@ -79,12 +79,6 @@ class CONJURE_API game_panel final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <a href="../../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell) <span class="k">override</span>;</code></pre></div>
 
-#### `icon` {#function-icon}
-
-<div class="function-declaration" id="function-icon-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string_view icon() <span class="k">const</span> <span class="k">noexcept</span> <span class="k">override</span>;</code></pre></div>
-
-<p>The Game tab&#x27;s icon, &quot;<code>tab.game</code>&quot;.</p>
-
 #### `pictures_drawn` {#function-pictures-drawn}
 
 <div class="function-declaration" id="function-pictures-drawn-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u64">u64</a> pictures_drawn() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -141,3 +135,8 @@ class CONJURE_API game_panel final : public editor_panel
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
+
+<!-- doc-legacy-anchors:start -->
+<a id="function-icon"></a>
+<a id="function-icon-1"></a>
+<!-- doc-legacy-anchors:end -->

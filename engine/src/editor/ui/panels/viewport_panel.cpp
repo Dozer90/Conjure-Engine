@@ -469,10 +469,6 @@ namespace conjure::editor::ui {
 #endif
     }
 
-    std::string_view viewport_panel::icon() const noexcept {
-        return "tab.scene";
-    }
-
     void viewport_panel::decorate(editor_context &context, kit::panel_shell &shell) {
         (void) context;
         shell.set_flush(true);
@@ -627,9 +623,10 @@ namespace conjure::editor::ui {
     }
 
     void viewport_panel::draw_options_strip(editor_context &context, kit::rect &strip) {
-        // The view-options strip (3.16.3; editor UX round 2, item 7: icons, no text): the view's mode, projection and
-        // shading, a spacer, the editor's debug-draw flags, a separator and Focus. Each control's name is its
-        // accessible name and its tooltip, with its key where it has one.
+        // The view-options strip (3.16.3; editor UX round 2, item 7: icons, no text but the view's 2D or 3D): the
+        // view's mode, projection and shading, a spacer, the editor's debug-draw flags, a separator and Focus. An
+        // icon's name is its accessible name and its tooltip, with its key where it has one; the first button's name is
+        // the 2D or 3D it shows, and its tooltip "2D view" or "3D view".
         kit::toolbar_strip options(STRIP_KEY, kit::strip_size::SUB);
         strip = options.bounds();
         // A toggle's tooltip is its name, or a longer line where the name alone would not say why it is locked.
@@ -647,8 +644,23 @@ namespace conjure::editor::ui {
             return pressed;
         };
         const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
-        if (strip_toggle(TWO_D_KEY, "view.2d", "2D", twoD)) {
-            support::fire_command(context, "view.set_mode", core::json::object({{"mode", twoD ? "3d" : "2d"}}));
+        {
+            // The view it is in, as text on a button of the icon buttons' size; lit in 2D.
+            const kit::toggle_props view = {
+              .label = twoD ? "2D" : "3D",
+              .size = kit::icon_button_size::SMALL,
+              .on = twoD,
+              .showLabel = true,
+            };
+            const kit::kit_context &kit = kit::require_kit();
+            const f32 side = kit::measure(kit::toggle_props{.size = view.size}, kit.metrics(), kit.tokens()).x;
+            const kit::rect slot = options.slot(side);
+            const f32 top = kit::centre_in(slot.min.y, slot.height(), side);
+            const kit::rect area = kit::rect::at(math::vec2(slot.min.x, top), math::vec2(side, side));
+            if (kit::toggle(TWO_D_KEY, view, area)) {
+                support::fire_command(context, "view.set_mode", core::json::object({{"mode", twoD ? "3d" : "2d"}}));
+            }
+            (void) kit::tooltip(twoD ? "2D view" : "3D view");
         }
         {
             // The 2D view is always orthographic: view.set_mode makes it so, and its camera only pans.
@@ -1096,7 +1108,7 @@ namespace conjure::editor::ui {
             }
         }
         if (!context.has_scene()) {
-            (void) kit::empty_state(NO_SCENE_KEY, {.icon = "tab.scene", .text = "No scene is open"}, picture);
+            (void) kit::empty_state(NO_SCENE_KEY, {.icon = "entity.scene", .text = "No scene is open"}, picture);
         }
     }
 

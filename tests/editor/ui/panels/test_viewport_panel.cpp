@@ -845,7 +845,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             CHECK(area.max.y <= strip.max.y);
             CHECK(area.centre().y == doctest::Approx(strip.centre().y).epsilon(0.02));
             // editor UX round 2, item 7: every control is 24 tall (the toggles and Focus the SMALL icon size, Shaded
-            // the small value button), and no control draws text.
+            // the small value button), and no control but 2D or 3D draws text.
             CHECK(area.height() == 24.0f);
             const kit::widget_kind expected = key == viewport_panel::SHADED_KEY ? kit::widget_kind::BUTTON :
               key == viewport_panel::FOCUS_KEY ? kit::widget_kind::ICON_BUTTON :
@@ -860,7 +860,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         // Focus ends 8 px in.
         CHECK(recorded(viewport_panel::FOCUS_KEY).bounds.max.x == doctest::Approx(strip.max.x - 8.0f));
         // editor UX round 2, item 7: the recorded texts are the controls' accessible names, never drawn.
-        CHECK(recorded_text(viewport_panel::TWO_D_KEY) == "2D");
+        CHECK(recorded_text(viewport_panel::TWO_D_KEY) == "3D");
         CHECK(recorded_text(viewport_panel::ORTHOGRAPHIC_KEY) == "Orthographic");
         CHECK(recorded_text(viewport_panel::SHADED_KEY) == "Shading: Lit");
         CHECK(recorded_text(viewport_panel::GRID_KEY) == "Grid");
@@ -895,8 +895,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             std::string_view icon;
             std::string_view tooltip;
         };
-        const std::array<strip_control, 9> controls = {{
-            {viewport_panel::TWO_D_KEY, "view.2d", "2D"},
+        const std::array<strip_control, 8> controls = {{
             {viewport_panel::ORTHOGRAPHIC_KEY, "view.orthographic", "Orthographic"},
             {viewport_panel::SHADED_KEY, "view.shading", "Shading: Lit"},
             {viewport_panel::GRID_KEY, "view.grid", "Grid"},
@@ -1079,22 +1078,21 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         draw_pinned(editor, panel, scope);
         {
             // The owner's review note on item 12: the mode's own icon, view.shading.occlusion, beside the chevron. Its
-            // ring is smaller than view.shading's, with the same count of vertices in the content colour, so the
-            // drawn height tells them apart (the chevron is shorter than either).
+            // count of vertices in the content colour tells it from view.shading (#350: the two are as tall).
             const auto mesh_of = [&uiKit](std::string_view icon, kit::metric size) {
                 ImDrawList scratch(ImGui::GetDrawListSharedData());
                 scratch._ResetForNewFrame();
                 scratch.PushClipRect(ImVec2(0.0f, 0.0f), ImVec2(4096.0f, 4096.0f));
                 const kit::painter paint(scratch, uiKit.kit());
                 paint.icon(icon, math::vec2(100.0f), paint.tokens().px(size), kit::colour_token::BODY_TEXT);
-                return kit_test::vertex_bounds(scratch, token(kit::colour_token::BODY_TEXT));
+                return kit_test::count_vertices(scratch, token(kit::colour_token::BODY_TEXT));
             };
             const kit::record_item &button = recorded(viewport_panel::SHADED_KEY);
-            const f32 occlusion = mesh_of("view.shading.occlusion", kit::metric::ICON).height();
-            const f32 lit = mesh_of("view.shading", kit::metric::ICON).height();
-            REQUIRE(occlusion > mesh_of("chevron.down", kit::metric::ICON_TINY).height());
-            CHECK(occlusion < lit - 1.0f);
-            CHECK(bounds_in(panel, token(button.text), button.bounds).height() == doctest::Approx(occlusion));
+            const usize occlusion = mesh_of("view.shading.occlusion", kit::metric::ICON);
+            const usize lit = mesh_of("view.shading", kit::metric::ICON);
+            const usize chevron = mesh_of("chevron.down", kit::metric::ICON_TINY);
+            REQUIRE(occlusion != lit);
+            CHECK(vertices_in(panel, token(button.text), button.bounds) == occlusion + chevron);
         }
         CHECK(recorded(viewport_panel::SHADED_KEY).bounds.max.x < recorded(viewport_panel::GRID_KEY).bounds.min.x);
         CHECK(
@@ -4081,8 +4079,40 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
 
 #endif
 
-    TEST_CASE("viewport_panel - its tab shows the scene icon") {
+    TEST_CASE("viewport_panel - the 2D button says 2D or 3D, as large as the icon buttons, and is lit in 2D") {
+        editor_test::headless_editor editor = {};
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const testing::temp_directory fonts = {};
+        uiKit.load_fonts(fonts.path());
+        for (const bool twoD : {false, true, false}) {
+            CAPTURE(twoD);
+            const std::string_view mode = twoD ? "2d" : "3d";
+            (void) editor.ok("view.set_mode", core::json::object({{"mode", mode}}));
+            scope.set_mouse(math::vec2(400.0f, 400.0f), false);
+            draw_pinned(editor, panel, scope);
+            draw_pinned(editor, panel, scope);
+            const kit::record_item &button = recorded(viewport_panel::TWO_D_KEY);
+            CHECK(recorded_text(viewport_panel::TWO_D_KEY) == (twoD ? "2D" : "3D"));
+            CHECK(button.bounds.width() == 24.0f);
+            CHECK(button.bounds.height() == 24.0f);
+            CHECK(button.fill == (twoD ? kit::colour_token::ACCENT_SOFT : kit::colour_token::CLEAR));
+            // The text is drawn, inside the button.
+            const kit::rect drawn = bounds_in(panel, token(button.text), button.bounds);
+            CHECK(vertices_in(panel, token(button.text), button.bounds) > 0);
+            CHECK(button.bounds.contains(drawn.min));
+            CHECK(button.bounds.contains(drawn.max));
+            scope.set_mouse(button.bounds.centre(), false);
+            for (i32 frame = 0; frame < 41; ++frame) {
+                draw_pinned(editor, panel, scope);
+            }
+            CHECK(find_text(kit::widget_kind::LABEL, twoD ? "2D view" : "3D view") != nullptr);
+        }
+    }
+
+    TEST_CASE("viewport_panel - its tab shows its title alone, no icon") {
         const viewport_panel panel = {};
-        CHECK(panel.icon() == "tab.scene");
+        CHECK(panel.icon().empty());
     }
 }

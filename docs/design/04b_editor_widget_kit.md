@@ -1060,15 +1060,16 @@ All containers are RAII scope objects and cannot be copied.
 - **Built-ins** are embedded at build time like the themes. The set is the mockup's icons under these names:
   `window.*`, `tool.*` (select, move, rotate, scale, rect), `snap.grid`, `play.*` (play, pause, step, stop),
   `persist.pin` and `persist.pin.outline`, `history.undo` and `history.redo`, `chevron.down` (rotated -90 degrees when
-  collapsed), `action.add`, `action.remove`, `search`, `entity.*` (scene, camera, script, group, prefab), `tab.*`
-  (scene, game) and `component.*` (transform, sprite, script). New glyphs drawn in the same style, such as the console
-  levels, are shown to the owner in the Widget gallery before they are used. Since 2026-12-09 (editor UX round 2) the
-  set also holds the owner's own `space.global` and `space.local` (the toolbar's space toggle) and `snap.magnet`
-  (Snap; `snap.grid` stays for the gallery), and house icons in the same style: `view.2d`, `view.orthographic`,
-  `view.shading`, `view.shading.occlusion` (Shaded while Ambient occlusion is on), `view.grid`, `view.bounds`,
-  `view.physics`, `view.gizmos`, `view.info` and `view.focus` (the Scene view's options strip) and `action.more` (the
-  inspector's settings button). Since 2026-12-23 (code sweep F531) `asset.folder`, `asset.folder.empty` (outlined: no
-  asset in it or below it) and `asset.file` serve the Assets panel.
+  collapsed), `action.add`, `action.remove`, `search`, `entity.*` (scene, camera, script, group, prefab) and
+  `component.*` (transform, sprite, script); `tab.*` (scene, game) and `view.2d` went on 2026-12-23: the two tabs show no
+  icon, and the 2D button says 2D or 3D. New glyphs drawn in the same style, such as the console levels, are shown to
+  the owner in the Widget gallery before they are used. Since 2026-12-09 (editor UX round 2) the set also holds the
+  owner's own `space.global` and `space.local` (the toolbar's space toggle) and `snap.magnet` (Snap; `snap.grid` stays
+  for the gallery), and house icons in the same style: `view.orthographic`, `view.shading`, `view.shading.occlusion`
+  (Shaded while Ambient occlusion is on), `view.grid`, `view.bounds`, `view.physics`, `view.gizmos`, `view.info` and
+  `view.focus` (the Scene view's options strip) and `action.more` (the inspector's settings button). Since 2026-12-23
+  (code sweep F531) `asset.folder`, `asset.folder.empty` (outlined: no asset in it or below it) and `asset.file` serve
+  the Assets panel.
 - **Rendering:** each icon is flattened once per (icon, pixel size) at 0.25 px tolerance and cached; the cache is
   dropped when the atlas or the scale changes. A draw copies the cached mesh with an offset and the token colour.
 - **Fills (since 2026-12-09):** `fill-rule`, `nonzero` or `evenodd`, on any element, inherited as SVG inherits it. A
@@ -1080,6 +1081,22 @@ All containers are RAII scope objects and cannot be copied.
   `error`, one WARN. v1 supported neither holes nor even-odd fills; the brand logo, whose third subpath is a hole in
   its first, still keeps the existing brand PNGs, and moving it off them is a later, separate item. A raster path can
   come later, or with ImGui 1.92's dynamic atlas.
+- **Rules of the set (since 2026-12-23, #350, the owner's icon pass):**
+  - One line weight: every line is 1.3 px wide at 100 % (1.95 px at 150 %). An icon is drawn on a canvas as large as
+    the size it is shown at (10, 12, 13, 14, 16 or 18 px), so the weight is the same everywhere. The pin at 11 px and an
+    empty state's larger icon scale it.
+  - On the pixel grid: a horizontal or vertical line has its centre on half a pixel at 100 %, so it is one sharp pixel,
+    not two dim ones.
+  - Joined shapes: lines that meet share their end point, and every end and join is round (one named exception below). Parts touch, or stand about a
+    line's width apart; nothing stops just short of another line.
+  - A rounded corner has a radius of 1 px: frames, sheets and solid buttons (file, folder, camera body, window, Play,
+    Pause, Stop, Step).
+  - A corner stays sharp, with only the line's own round join, where it carries the meaning: the edges of a cube or of a
+    flat face, the tip of an arrow or pointer, a crossing, a bracket. One corner has no round join at all: the point
+    where the ball's path meets the floor in `view.physics`, the owner's own drawing, is a sharp miter, as a bounce is.
+  - A filled part is a solid thing (a cube's front, the magnet, the Play controls), never a thicker line; shade is the
+    same colour at 60 %. Arrowheads are open, at 45 degrees, the same in every icon.
+  - The asset tiles (`tile.*`, #183) have a set of their own: filled, large, on a canvas of 48 units.
 - **Not icons:** the view-axes widget and the gizmo are drawn by code.
 - **Modules** register icons with `kit_icon_desc`; the module owns them and they are removed on detach. A missing icon
   draws a crossed box in `error` and warns once.

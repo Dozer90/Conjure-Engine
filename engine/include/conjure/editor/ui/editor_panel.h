@@ -101,7 +101,7 @@ namespace conjure::editor::ui {
             virtual void draw_contents(editor_context &context, kit::panel_shell &shell) = 0;
 
             /// <summary>
-            /// The 12 px icon of the kit's registry the panel's tab shows before its title ("tab.scene"); "" for none,
+            /// The 12 px icon of the kit's registry the panel's tab shows before its title ("action.add"); "" for none,
             /// the default.
             /// </summary>
             [[nodiscard]] virtual std::string_view icon() const noexcept;

@@ -1053,9 +1053,9 @@ TEST_SUITE("editor/ui/panels/game_panel") {
 
 #endif
 
-    TEST_CASE("game_panel - its tab shows the game icon") {
+    TEST_CASE("game_panel - its tab shows its title alone, no icon") {
         const game_panel panel = {};
-        CHECK(panel.icon() == "tab.game");
+        CHECK(panel.icon().empty());
     }
 
     TEST_CASE("game_panel - without a scene or a camera an empty state says why, over the picture's place") {

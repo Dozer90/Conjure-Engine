@@ -752,7 +752,7 @@ TEST_SUITE("editor/kit/containers") {
             const f32 gap = tokens.px(metric::GAP_ROW);
             tab_decoration decoration = {};
             CHECK(tab_width("Persist", decoration, metrics, tokens) == std::ceil(padding * 2.0f + title + line));
-            decoration.icon = "tab.scene";
+            decoration.icon = "entity.scene";
             const f32 withIcon = std::ceil(padding * 2.0f + tokens.px(metric::ICON_SMALL) + gap + title + line);
             CHECK(tab_width("Persist", decoration, metrics, tokens) == withIcon);
             decoration.icon.clear();
@@ -778,7 +778,7 @@ TEST_SUITE("editor/kit/containers") {
         // At 100 % the mockup's own: "Scene" with its icon, 12 + 12 + 6 + text + 12 + 1.
         const token_set tokens = make_token_set(midnight, 1.0f);
         tab_decoration scene = {};
-        scene.icon = "tab.scene";
+        scene.icon = "entity.scene";
         const f32 text = metrics.measure(type_role::BODY, "Scene").x;
         CHECK(tab_width("Scene", scene, metrics, tokens) == std::ceil(12.0f + 12.0f + 6.0f + text + 12.0f + 1.0f));
     }
@@ -1197,7 +1197,7 @@ TEST_SUITE("editor/kit/containers") {
             CHECK(shell.begin());
             // The window name, which spells the tab's width, is spelt by now: these would never size the tab.
             CONJURE_CHECK_ASSERTS(shell.set_badge("12", tone::PLAY));
-            CONJURE_CHECK_ASSERTS(shell.set_icon("tab.scene"));
+            CONJURE_CHECK_ASSERTS(shell.set_icon("entity.scene"));
             CONJURE_CHECK_ASSERTS(shell.set_status_dot(true));
             CONJURE_CHECK_ASSERTS(shell.set_unsaved(true));
         });
@@ -1210,13 +1210,13 @@ TEST_SUITE("editor/kit/containers") {
         // Before begin every setter publishes.
         (void) frame.frame([&] {
             panel_shell shell(chrome);
-            shell.set_icon("tab.scene");
+            shell.set_icon("entity.scene");
             shell.set_badge("12", tone::PLAY);
             shell.set_status_dot(true);
             shell.set_unsaved(true);
             CHECK(shell.begin());
         });
-        CHECK(chrome.decoration().icon == "tab.scene");
+        CHECK(chrome.decoration().icon == "entity.scene");
         CHECK(chrome.decoration().badge == "12");
         CHECK(chrome.decoration().badgeTone == tone::PLAY);
         CHECK(chrome.decoration().statusDot);

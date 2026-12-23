@@ -150,12 +150,6 @@ class CONJURE_API viewport_panel final : public editor_panel
 
 <p>The grid lines the last frame drew (Grid, with a scene): 0 with the flag off.</p>
 
-#### `icon` {#function-icon}
-
-<div class="function-declaration" id="function-icon-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string_view icon() <span class="k">const</span> <span class="k">noexcept</span> <span class="k">override</span>;</code></pre></div>
-
-<p>The Scene tab&#x27;s icon, &quot;<code>tab.scene</code>&quot;.</p>
-
 #### `is_shown` {#function-is-shown}
 
 <div class="function-declaration" id="function-is-shown-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_shown() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -305,4 +299,6 @@ class CONJURE_API viewport_panel final : public editor_panel
 <a id="function-draw-snap-controls-1"></a>
 <a id="function-draw-toolbar"></a>
 <a id="function-draw-toolbar-1"></a>
+<a id="function-icon"></a>
+<a id="function-icon-1"></a>
 <!-- doc-legacy-anchors:end -->

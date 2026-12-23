@@ -25,6 +25,8 @@
 #include <cmath>
 #include <filesystem>
 #include <format>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <numbers>
 #include <set>
@@ -179,19 +181,56 @@ namespace {
     // editor UX round 2, UPDATE and items 2, 3, 7 and 12: the owner's three icons (space.global, space.local,
     // snap.magnet) and the house icons of the Scene view's options strip and the Inspector's settings button; the
     // owner's review note on item 12: view.shading.occlusion, the Shaded menu's icon while it shows ambient occlusion.
-    constexpr std::array<std::string_view, 49> SPEC_NAMES = {
+    constexpr std::array<std::string_view, 46> SPEC_NAMES = {
         "window.minimise", "window.maximise", "window.close", "tool.select", "tool.move", "tool.rotate", "tool.scale",
         "tool.rect", "snap.grid", "play.play", "play.pause", "play.step", "play.stop", "persist.pin",
         "persist.pin.outline", "history.undo", "history.redo", "chevron.down", "action.add", "action.remove", "search",
-        "entity.scene", "entity.camera", "entity.script", "entity.group", "entity.prefab", "tab.scene", "tab.game",
+        "entity.scene", "entity.camera", "entity.script", "entity.group", "entity.prefab",
         "component.transform", "component.sprite", "component.script", "check.tick",
-        "space.global", "space.local", "snap.magnet", "view.2d", "view.orthographic", "view.shading", "view.grid",
-        "view.bounds", "view.physics", "view.gizmos", "view.info", "view.focus", "action.more",
+        "space.global", "space.local", "snap.magnet", "view.orthographic", "view.shading",
+        "view.grid", "view.bounds", "view.physics", "view.gizmos", "view.info", "view.focus", "action.more",
         "view.shading.occlusion", "asset.folder", "asset.folder.empty", "asset.file",
     };
 
-    // The owner's icons (editor UX round 2, UPDATE), shipped as his path data.
+    // The owner's icons (editor UX round 2, UPDATE), shipped as his path data until the icon pass of #350.
     constexpr std::array<std::string_view, 3> OWNER_ICONS = {"space.global", "space.local", "snap.magnet"};
+
+    /*-----------------------------------------------------------------------*/
+    // The icons the mesher's measurements were taken on
+
+    /// <summary>
+    /// The names of the icons under data/kit_icons_2026_12: the built-ins of 2026-12-10 as they were drawn when the
+    /// mesh baseline and the reference raster's thresholds were measured. The built-ins are redrawn now and then
+    /// (#350); what the mesher makes of these drawings must not change with that.
+    /// </summary>
+    [[nodiscard]] std::vector<std::string> measured_icon_names() {
+        std::vector<std::string> names = {};
+        const std::filesystem::path folder = std::filesystem::path(CONJURE_EDITOR_TEST_DATA_DIR) / "kit_icons_2026_12";
+        for (const std::filesystem::directory_entry &file : std::filesystem::directory_iterator(folder)) {
+            names.push_back(file.path().stem().string());
+        }
+        std::sort(names.begin(), names.end());
+        return names;
+    }
+
+    /// <summary>
+    /// Registers the measured drawings in place of the built-ins of the same names. Returns their names.
+    /// </summary>
+    std::vector<std::string> use_measured_icons(icon_registry &icons) {
+        const std::vector<std::string> names = measured_icon_names();
+        for (const std::string &name : names) {
+            CAPTURE(name);
+            std::ifstream file(
+              std::filesystem::path(CONJURE_EDITOR_TEST_DATA_DIR) / "kit_icons_2026_12" / (name + ".svg"),
+              std::ios::binary
+            );
+            REQUIRE(file.is_open());
+            const std::string svg((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            (void) icons.remove(name);
+            CONJURE_REQUIRE_OK(icons.add(name, svg));
+        }
+        return names;
+    }
 
     /*-----------------------------------------------------------------------*/
     // Meshes as drawn, and rasterised
@@ -770,7 +809,7 @@ namespace {
     };
 
     // Captured at c9a29268 (editor-ux2 after ux2.themes, before the hole mesher) with Visual Studio 18 (MSVC) in the
-    // Development preset by drawn_mesh_of() at scale 1, every paint white: every built-in but space.global and
+    // Development preset by drawn_mesh_of() at scale 1, every paint white: every built-in of then but space.global and
     // space.local, whose meshes gain their holes by design, at 14, 16, 18 and 24 px.
     constexpr std::array<mesh_baseline, 172> MESH_BASELINE = {{
             {"action.add", 14, 16, 36, 0x7df296f1ad444541ull},
@@ -975,7 +1014,7 @@ TEST_SUITE("editor/kit/icons") {
         CHECK(snap->elements.front().stroke == icon_paint{icon_paint_kind::TOKEN, colour_token::ACCENT, {}});
         CHECK(registry.find("entity.script")->elements.front().stroke.token == colour_token::SCRIPT);
         CHECK(registry.find("play.play")->elements.front().fill.kind == icon_paint_kind::CURRENT_COLOUR);
-        CHECK(registry.find("tool.rect")->elements.front().dashes == std::vector<f32>{2.0f, 1.5f});
+        CHECK(registry.find("tool.rect")->elements.front().dashes == std::vector<f32>{1.2f, 2.4f});
         CHECK(registry.find("tool.select")->elements.front().join == icon_line_join::ROUND);
     }
 
@@ -1165,6 +1204,7 @@ TEST_SUITE("editor/kit/icons") {
         testing::log_capture log;
         kit_test::kit_test_frame frame;
         icon_registry &icons = frame.kit().icons();
+        (void) use_measured_icons(icons);
         const theme_colour error = frame.kit().tokens().colour(colour_token::ERR);
         for (const std::string_view name : OWNER_ICONS) {
             CAPTURE(name);
@@ -2228,15 +2268,16 @@ TEST_SUITE("editor/kit/icons") {
     }
 
     TEST_CASE("icon_registry - the owner's icons match a reference raster of the same SVG at 16, 18 and 24 px") {
-        // editor UX round 2, UPDATE Tests: the owner's icons drawn white on black through the registry (the built-ins
-        // that ship) and rasterised by testing::soft_raster, against the reference raster of the same parsed SVG.
+        // editor UX round 2, UPDATE Tests: the owner's icons drawn white on black through the registry and rasterised
+        // by testing::soft_raster, against the reference raster of the same parsed SVG.
         kit_test::kit_test_frame frame;
         icon_registry &icons = frame.kit().icons();
+        const std::vector<std::string> measured = use_measured_icons(icons);
         constexpr std::array<f32, 3> SIZES = {16.0f, 18.0f, 24.0f};
 
-        // The calibration set (a) still passes: every built-in that paints fills alone and has no hole.
+        // The calibration set (a) still passes: every measured icon that paints fills alone and has no hole.
         std::vector<std::string_view> holeFree = {};
-        for (const std::string_view name : builtin_icon_names()) {
+        for (const std::string &name : measured) {
             const icon_definition *icon = icons.find(name);
             REQUIRE(icon != nullptr);
             if (name != "space.global" && name != "space.local" && fills_only(*icon)) {
@@ -2279,14 +2320,15 @@ TEST_SUITE("editor/kit/icons") {
         // The check sees holes: the holed two drawn solid (each subpath a filled path of its own, as the mesher before
         // holes drew them) are rejected at every size.
         for (const std::string_view name : {std::string_view("space.global"), std::string_view("space.local")}) {
-            const icon_definition *icon = icons.find(name);
-            REQUIRE(icon != nullptr);
+            const icon_definition *found = icons.find(name);
+            REQUIRE(found != nullptr);
+            const icon_definition icon = *found;    // a copy: the add below may move the registry's icons
             const std::string solidName = std::format("test.solid.{}", name);
-            CONJURE_REQUIRE_OK(icons.add(solidName, solid_variant(*icon)));
+            CONJURE_REQUIRE_OK(icons.add(solidName, solid_variant(icon)));
             for (const f32 size : SIZES) {
                 CAPTURE(name);
                 CAPTURE(size);
-                const icon_check solid = check_against_reference(frame, solidName, *icon, size);
+                const icon_check solid = check_against_reference(frame, solidName, icon, size);
                 const bool passes = solid.comparison.meanError <= REFERENCE_MAX_MEAN_ERROR &&
                   solid.comparison.worstFarOutside <= REFERENCE_MAX_FAR_OUTSIDE;
                 CHECK_FALSE(passes);
@@ -2294,15 +2336,14 @@ TEST_SUITE("editor/kit/icons") {
         }
     }
 
-    TEST_CASE("icon_registry - every built-in's mesh is unchanged by the hole mesher") {
-        // editor UX round 2, UPDATE: every built-in but the two whose meshes gain their holes by design is in the
-        // table, and nothing else is. view.shading.occlusion (the owner's review note on item 12) came after the
-        // table was captured, so it has no mesh from before the hole mesher to match, nor have the Assets panel's
-        // folder and file icons.
+    TEST_CASE("icon_registry - every measured icon's mesh is unchanged by the hole mesher") {
+        // editor UX round 2, UPDATE: every measured icon but the two whose meshes gain their holes by design is in the
+        // table, and nothing else is.
+        kit_test::kit_test_frame frame;
+        const std::vector<std::string> measured = use_measured_icons(frame.kit().icons());
         std::set<std::string_view> expected = {};
-        for (const std::string_view name : builtin_icon_names()) {
-            if (name != "space.global" && name != "space.local" && name != "view.shading.occlusion" &&
-                name != "asset.folder" && name != "asset.folder.empty" && name != "asset.file") {
+        for (const std::string &name : measured) {
+            if (name != "space.global" && name != "space.local") {
                 expected.insert(name);
             }
         }
@@ -2311,8 +2352,6 @@ TEST_SUITE("editor/kit/icons") {
             tabled.insert(row.name);
         }
         CHECK(tabled == expected);
-
-        kit_test::kit_test_frame frame;
         for (const mesh_baseline &row : MESH_BASELINE) {
             CAPTURE(row.name);
             CAPTURE(row.size);

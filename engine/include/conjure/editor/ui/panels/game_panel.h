@@ -90,11 +90,6 @@ namespace conjure::editor::ui {
             void draw_contents(editor_context &context, kit::panel_shell &shell) override;
 
             /// <summary>
-            /// The Game tab's icon, "tab.game".
-            /// </summary>
-            [[nodiscard]] std::string_view icon() const noexcept override;
-
-            /// <summary>
             /// Runs every frame, open or not, before the panels draw. Gives the window's cursor back to the editor
             /// (cursor mode NORMAL) when play leaves PLAYING or the game stops getting the panel's input (see the
             /// header comment); a game's cursor mode stays while the game has the input. Empties the GAME surface

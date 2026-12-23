@@ -91,7 +91,7 @@ class CONJURE_API editor_panel
 
 <div class="function-declaration" id="function-icon-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> std::string_view icon() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The 12 px icon of the kit&#x27;s registry the panel&#x27;s tab shows before its title (&quot;<code>tab.scene</code>&quot;); &quot;&quot; for none, the default.</p>
+<p>The 12 px icon of the kit&#x27;s registry the panel&#x27;s tab shows before its title (&quot;<code>action.add</code>&quot;); &quot;&quot; for none, the default.</p>
 
 #### `is_open` {#function-is-open}
 

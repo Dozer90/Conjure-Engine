@@ -124,7 +124,7 @@ namespace {
         entry.owner = "plugin";
         entry.name = "plugin." + std::string(name);
         entry.title = "Kit tool";
-        entry.icon = "tab.game";
+        entry.icon = "play.play";
         entry.record = module_panel_record::KIT;
         entry.kit.draw = &kit_module_draw;
         entry.kit.userData = log;
@@ -850,8 +850,8 @@ namespace {
                 nodes.push_back(&node);
             }
         }
-        CHECK(bench.panel("viewport").chrome().decoration().icon == "tab.scene");
-        CHECK(bench.panel("game").chrome().decoration().icon == "tab.game");
+        CHECK(bench.panel("viewport").chrome().decoration().icon.empty());
+        CHECK(bench.panel("game").chrome().decoration().icon.empty());
 
         for (const ImGuiDockNode *node : nodes) {
             CAPTURE(node->ID);
@@ -1080,7 +1080,7 @@ TEST_SUITE("editor/ui/editor_panel") {
         std::unique_ptr<editor_panel> panel = found->create();
         REQUIRE(panel != nullptr);
         CHECK(panel->title() == "Kit tool");
-        CHECK(panel->icon() == "tab.game");
+        CHECK(panel->icon() == "play.play");
 
         imgui_frame_scope scope{};
         editor_test::ui_kit uiKit;
@@ -1090,7 +1090,7 @@ TEST_SUITE("editor/ui/editor_panel") {
         CHECK(log.draws == 1);
         CHECK(log.shell != nullptr);
         CHECK(log.visible);
-        CHECK(panel->chrome().decoration().icon == "tab.game");
+        CHECK(panel->chrome().decoration().icon == "play.play");
         // Not a panel of a loaded module: there is no consumer entry to note its stock items in, and nothing breaks.
         CHECK(editor.context().module_consumer().panels().empty());
     }
@@ -1286,7 +1286,7 @@ TEST_SUITE("editor/ui/editor_panel") {
         editor_test::headless_editor editor = {};
         imgui_frame_scope scope{};
         decorated_panel panel = {};
-        panel.set_icon("tab.game");
+        panel.set_icon("play.play");
         panel.set_badge("3", kit::tone::PLAY);
         panel.set_dot(true);
         panel.set_unsaved(true);
@@ -1295,7 +1295,7 @@ TEST_SUITE("editor/ui/editor_panel") {
         scope.end_frame();
         CHECK(panel.draws() == 1);
         const kit::tab_decoration &decoration = panel.chrome().decoration();
-        CHECK(decoration.icon == "tab.game");
+        CHECK(decoration.icon == "play.play");
         CHECK(decoration.badge == "3");
         CHECK(decoration.badgeTone == kit::tone::PLAY);
         CHECK(decoration.statusDot);
@@ -2186,7 +2186,7 @@ TEST_SUITE("editor/ui/editor_panel") {
             // decorated panel (icon, badge, both dots and a header action) as a tab beside Persist, the Console
             // floating in a node of its own, and the Inspector's column narrowed until its tabs shrink.
             decorated_panel &decorated = bench.decorated();
-            decorated.set_icon("tab.scene");
+            decorated.set_icon("entity.scene");
             decorated.set_badge("12");
             decorated.set_dot(true);
             decorated.set_unsaved(true);

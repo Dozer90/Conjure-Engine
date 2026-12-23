@@ -70,6 +70,9 @@ namespace {
             kit.set_canary_enabled(true);
             kit.apply_theme(kit_test::builtin("Midnight"));
             panel.set_open(true);
+            // As the editor's renderer sets it (imgui_renderer): the whole gallery in one window has more vertices
+            // than 16-bit indices reach without it.
+            ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
         }
 
         void draw() {
@@ -643,7 +646,7 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
             return static_cast<const kit::record_item *>(nullptr);
         };
         constexpr std::array<std::pair<std::string_view, std::string_view>, 7> TOGGLES = {{
-            {"2d", "2D"}, {"orthographic", "Orthographic"}, {"grid", "Grid"}, {"bounds", "Bounds"},
+            {"2d", "3D"}, {"orthographic", "Orthographic"}, {"grid", "Grid"}, {"bounds", "Bounds"},
             {"physics", "Physics"}, {"gizmos", "Gizmos"}, {"info", "Info"},
         }};
         f32 previous = strip->bounds.min.x;

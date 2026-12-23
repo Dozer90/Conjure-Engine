@@ -132,10 +132,6 @@ namespace conjure::editor::ui {
         mWasPlaying = playing;
     }
 
-    std::string_view game_panel::icon() const noexcept {
-        return "tab.game";
-    }
-
     void game_panel::decorate(editor_context &context, kit::panel_shell &shell) {
         (void) context;
         // The picture fills the panel to its edges and is the game's: the panel never scrolls under it.
