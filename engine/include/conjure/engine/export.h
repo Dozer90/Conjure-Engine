@@ -49,7 +49,13 @@
 //      naming the version global.json asks for and Microsoft's download page when there is no usable one. With
 //      scripting disabled in the configuration (--no-scripting) an export that asks for managed code of a project
 //      that enables scripting is refused before step 1 (EXPORT_FAILED naming this step), so nothing is written
-//   4  modules::module_manager::export_layout(<dir>, DISTRIBUTION)
+//   4  modules::module_manager::export_layout(<dir>, DISTRIBUTION): the modules that are loaded. Before step 1, with
+//      nothing written yet, the project's modules are compared with them. EXPORT_FAILED names this step and each
+//      module that failed to load, whose manifest was rejected as the engine started, that did not come back from a
+//      reload, that is faulted, that came into a module folder of the project since, or that is not loaded and
+//      required (modules.required, the game module); so does a shipped one that requires an editor-only module. One
+//      that was unloaded and is not required is left out with a warning. A module for other platforms, an
+//      editor-only one and one that was only found outside the project are left out without a word
 //   5  copy the Distribution conjure_runtime, conjure_shared and shaders/ into <dir>, with THIRD_PARTY_NOTICES.txt
 //      (the licence notices the build wrote next to the runtime) and what an MSVC build placed there: nethost.dll
 //      and the Visual C++ runtime DLLs (every vcruntime140*.dll and msvcp140*.dll but those of the debug runtime);
@@ -63,6 +69,8 @@
 //      when step 3 published managed code, scripting.assembly names the game assembly in <dir>/managed: the file
 //      name the project's scripting.assembly ends in (a report warning says when that file is not there), or, when
 //      it names none, <stem>.dll of scriptsProject once step 3 published that file (otherwise none, and a warning);
+//      modules.search_paths is ["modules"], where step 4 put them all, and modules.required loses the editor-only
+//      modules, with a warning for each;
 //      runtime_components lists what the game may load, the copied components with their file identity included;
 //      every other key of the project's "rendering" section, rendering.defaults included, ships as the project has
 //      it, and defaults the runtime would refuse (renderer::render_settings_from_json) refuse the export before

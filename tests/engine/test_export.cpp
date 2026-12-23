@@ -28,6 +28,8 @@
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 #include "conjure/modules/module_abi.h"
+#include "conjure/modules/module_consumer.h"
+#include "conjure/modules/module_error.h"
 #include "conjure/modules/module_manager.h"
 #include "conjure/modules/module_registry.h"
 #include "conjure/modules/module_types.h"
@@ -4789,6 +4791,53 @@ namespace {
     constexpr std::string_view STEPWISE_CONTENT_PLUGIN =
       R"({"schema": 1, "name": "extras", "version": "1.0.0", "kind": "plugin", "engine": "*", "content": ["content"]})";
 
+    /// <summary>
+    /// A module consumer that refuses the module 'refuses' and says that something still uses the module 'keeps'
+    /// after it left. A manifest-only plugin then fails its load, or ends FAULTED, without a binary of its own.
+    /// </summary>
+    class awkward_consumer final : public modules::module_consumer {
+        public:
+            modules::module_id refuses = {};
+            modules::module_id keeps = {};
+
+        public:
+            awkward_consumer() = default;
+            ~awkward_consumer() override = default;
+
+        public:
+            [[nodiscard]] core::string_id name() const noexcept override {
+                return core::string_id("test.awkward");
+            }
+
+            [[nodiscard]] core::result<void> validate(
+              modules::module_id id,
+              const modules::module_registration_set &,
+              const modules::module_registry &
+            ) override {
+                if (refuses.is_valid() && id == refuses) {
+                    return core::make_error(engine_error::BAD_ARGUMENTS, "the rebuilt plugin is broken");
+                }
+                return {};
+            }
+
+            void attach(
+              modules::module_id,
+              modules::module_context &,
+              const modules::module_registration_set &
+            ) override {}
+
+            [[nodiscard]] core::result<void> can_detach(modules::module_id, modules::unload_policy) override {
+                return {};
+            }
+
+            void detach(modules::module_id, modules::reload_context *) override {}
+            void restore(modules::module_id, const modules::reload_context &) override {}
+
+            [[nodiscard]] u32 live_use_count(modules::module_id id) const override {
+                return keeps.is_valid() && id == keeps ? 1 : 0;
+            }
+    };
+
     // A second one, for the cases that load a plugin while an export runs.
     constexpr std::string_view STEPWISE_LATER_PLUGIN =
       R"({"schema": 1, "name": "later", "version": "1.0.0", "kind": "plugin", "engine": "*", "content": ["content"]})";
@@ -5214,6 +5263,265 @@ TEST_SUITE("engine/export") {
             CHECK(std::filesystem::is_regular_file(outputDir / "project.json"));
             CHECK(std::filesystem::is_directory(outputDir / "cooked"));
         }
+    }
+
+    TEST_CASE("regression - code sweep F340 an export names a module that is not loaded") {
+        // Before the fix step 4 shipped what was loaded and said nothing of the rest.
+        log_capture logs = {};
+        logs.allow_errors();   // a plugin that cannot load is an ERROR line of the module manager
+        temp_directory directory("engine_export_not_loaded");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        std::string_view modulesSection = {};
+        std::string plugin = {};
+        std::string_view unloads = {};
+        std::vector<std::string_view> refusal = {};
+        usize warnings = 0;
+        SUBCASE("a plugin that failed to load refuses the export with the reason") {
+            plugin = R"({"schema": 1, "name": "broken", "version": "1.0.0", "kind": "plugin", "engine": "*",
+              "binary": "broken"})";
+            refusal = {"export_modules", "'broken' is not loaded", "does not exist"};
+        }
+        SUBCASE("a plugin whose module.json is rejected refuses the export with the reason") {
+            plugin = R"({"schema": 1, "name": "weather",})";
+            refusal = {"export_modules", "'second' is not loaded", "module.json", "parse error at line 1"};
+        }
+        SUBCASE("a plugin whose name another one has refuses the export too") {
+            plugin = R"({"schema": 1, "name": "extras", "version": "1.0.0", "kind": "plugin", "engine": "*"})";
+            refusal = {"export_modules", "'second' is not loaded", "already registered"};
+        }
+        SUBCASE("an editor-only plugin whose name another one has is no error and no warning") {
+            plugin = R"({"schema": 1, "name": "extras", "version": "1.0.0", "kind": "plugin", "engine": "*",
+              "editorOnly": true})";
+        }
+        SUBCASE("a plugin the project requires, unloaded meanwhile, refuses the export") {
+            modulesSection = R"("modules": {"required": ["extras"]})";
+            unloads = "extras";
+            refusal = {"export_modules", "'extras' is not loaded"};
+        }
+        SUBCASE("every plugin that stops the export is named, with what helps") {
+            modulesSection = R"("modules": {"required": ["extras"]})";
+            plugin = R"({"schema": 1, "name": "broken", "version": "1.0.0", "kind": "plugin", "engine": "*",
+              "binary": "broken"})";
+            unloads = "extras";
+            refusal = {
+              "'broken' is not loaded", "'extras' is not loaded", "build or repair", "reopen the project",
+              "module.load", "folder out",
+            };
+        }
+        SUBCASE("a plugin someone unloaded and the project does not require is named in a warning") {
+            unloads = "extras";
+            warnings = 1;
+        }
+        SUBCASE("a plugin for other platforms is no error and no warning") {
+            plugin = std::string(R"({"schema": 1, "name": "elsewhere", "version": "1.0.0", "kind": "plugin", )")
+              + R"("engine": "*", "platforms": [")" + (CONJURE_PLATFORM_WINDOWS ? "linux" : "windows") + R"("]})";
+        }
+        SUBCASE("an editor-only plugin that failed to load is no error and no warning") {
+            plugin = R"({"schema": 1, "name": "broken", "version": "1.0.0", "kind": "plugin", "engine": "*",
+              "binary": "broken", "editorOnly": true})";
+        }
+        SUBCASE("a plugin that requires an editor-only one refuses the export") {
+            plugin = R"({"schema": 1, "name": "tools", "version": "1.0.0", "kind": "plugin", "engine": "*",
+              "editorOnly": true})";
+            CONJURE_REQUIRE_OK(directory.write_text(
+              "project/modules/user/module.json",
+              R"({"schema": 1, "name": "user", "version": "1.0.0", "kind": "plugin", "engine": "*",
+                "dependencies": [{"name": "tools", "version": "*"}]})"
+            ));
+            refusal = {"export_modules", "'user' requires 'tools', which is editor-only"};
+        }
+        project loaded = engine_test::write_project(directory.path() / "project", "plugged", {}, modulesSection);
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/modules/extras/module.json", STEPWISE_CONTENT_PLUGIN));
+        CONJURE_REQUIRE_OK(directory.write_text("project/modules/extras/content/readme.txt", "extras"));
+        if (!plugin.empty()) {
+            CONJURE_REQUIRE_OK(directory.write_text("project/modules/second/module.json", plugin));
+        }
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        REQUIRE(app.context().modules != nullptr);
+        modules::module_manager &manager = *app.context().modules;
+        if (!unloads.empty()) {
+            CONJURE_REQUIRE_OK(manager.unload(manager.registry().find(core::string_id(unloads))));
+        }
+
+        const core::result<export_report> ran = export_pipeline(app.context()).run(stepwise_settings(outputDir));
+        app.shutdown();
+
+        if (refusal.empty()) {
+            CONJURE_REQUIRE_OK(ran);
+            CHECK(ran.value().modulesExported == (unloads.empty() ? 1u : 0u));
+            CHECK(count_warnings(ran.value(), "module 'extras' is not loaded") == warnings);
+            CHECK(count_warnings(ran.value(), "is not loaded") == warnings);
+            return;
+        }
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(ran.has_value());
+        const std::string message = ran.get_error().message();
+        CAPTURE(message);
+        for (const std::string_view text : refusal) {
+            CHECK(message.find(text) != std::string::npos);
+        }
+        // Refused before step 1: nothing is written, and an earlier export would be whole.
+        CHECK_FALSE(std::filesystem::exists(outputDir));
+    }
+
+    TEST_CASE("regression - code sweep F340 a module that was only found stops an export when the project would load "
+      "it") {
+        // module.discover registers what it finds and loads nothing. Plugins somebody looked at in a shared folder are
+        // none of the project's; one that came into the project's own folder loads when the project opens again.
+        log_capture logs = {};
+        temp_directory directory("engine_export_discovered");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        project loaded = engine_test::write_project(directory.path() / "project", "found");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/modules/extras/module.json", STEPWISE_CONTENT_PLUGIN));
+        CONJURE_REQUIRE_OK(directory.write_text("project/modules/extras/content/readme.txt", "extras"));
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        REQUIRE(app.context().modules != nullptr);
+        bool refused = false;
+        std::string folder = "shared";
+        std::string_view manifest = STEPWISE_LATER_PLUGIN;
+        SUBCASE("in a folder outside the project: it is left alone") {}
+        SUBCASE("in the project's module folder: the export stops") {
+            refused = true;
+            folder = "project/modules";
+        }
+        SUBCASE("rejected in a folder outside the project: it is left alone") {
+            manifest = "{";
+        }
+        SUBCASE("rejected in the project's module folder: the export stops") {
+            refused = true;
+            folder = "project/modules";
+            manifest = "{";
+        }
+        CONJURE_REQUIRE_OK(directory.write_text(folder + "/later/module.json", manifest));
+        CONJURE_REQUIRE_OK(app.context().modules->discover(directory.path() / folder));
+
+        const core::result<export_report> ran = export_pipeline(app.context()).run(stepwise_settings(outputDir));
+        app.shutdown();
+        if (!refused) {
+            CONJURE_REQUIRE_OK(ran);
+            CHECK(ran.value().modulesExported == 1);
+            CHECK(count_warnings(ran.value(), "later") == 0);
+            return;
+        }
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(ran.has_value());
+        const std::string message = ran.get_error().message();
+        CAPTURE(message);
+        CHECK(message.find("'later' is not loaded") != std::string::npos);
+        CHECK(message.find("reopen the project") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(outputDir));
+    }
+
+    TEST_CASE("regression - code sweep F340 an export stops for a module that a failed reload or unload left out") {
+        // Nobody unloaded these on purpose. A plugin that needs another one goes out with it for a reload and stays out
+        // when that one fails, also after the repaired one is back. A FAULTED one never comes back in this session.
+        log_capture logs = {};
+        logs.allow_errors();   // the failed load and the FAULTED module are ERROR lines of the module manager
+        temp_directory directory("engine_export_left_out");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        project loaded = engine_test::write_project(directory.path() / "project", "left_out");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/modules/base/module.json",
+          R"({"schema": 1, "name": "base", "version": "1.0.0", "kind": "plugin", "engine": "*"})"
+        ));
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/modules/addon/module.json",
+          R"({"schema": 1, "name": "addon", "version": "1.0.0", "kind": "plugin", "engine": "*",
+            "dependencies": [{"name": "base", "version": "*"}]})"
+        ));
+        awkward_consumer awkward = {};
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        REQUIRE(app.context().modules != nullptr);
+        modules::module_manager &manager = *app.context().modules;
+        CONJURE_REQUIRE_OK(manager.add_late_consumer(awkward));
+        const modules::module_id base = manager.registry().find(core::string_id("base"));
+        const modules::module_id addon = manager.registry().find(core::string_id("addon"));
+        REQUIRE(manager.registry().state(addon) == modules::module_state::LOADED);
+        std::vector<std::string_view> refusal = {};
+        SUBCASE("a plugin that went out with another one for a reload and did not come back") {
+            awkward.refuses = base;
+            CHECK_FALSE(manager.reload(base, modules::reload_scope::FULL).has_value());
+            awkward.refuses = {};
+            CONJURE_REQUIRE_OK(manager.load(base));
+            REQUIRE(manager.registry().state(addon) == modules::module_state::UNLOADED);
+            CHECK(manager.registry().awaits_reload(addon));
+            CHECK_FALSE(manager.registry().awaits_reload(base));
+            refusal = {"'addon' is not loaded", "reload", "reopen the project"};
+        }
+        SUBCASE("a faulted plugin: only another start of the editor helps") {
+            awkward.keeps = addon;
+            const expect_assert asserts;
+            CONJURE_CHECK_ERROR(
+              manager.unload(addon, modules::unload_policy::REMOVE_INSTANCES),
+              modules::module_error::FAULTED
+            );
+            CHECK(asserts.count() == testing::expected_asserts(1));
+            awkward.keeps = {};
+            refusal = {"'addon' is faulted", "restart the editor"};
+        }
+
+        const core::result<export_report> ran = export_pipeline(app.context()).run(stepwise_settings(outputDir));
+        app.shutdown();
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(ran.has_value());
+        const std::string message = ran.get_error().message();
+        CAPTURE(message);
+        for (const std::string_view text : refusal) {
+            CHECK(message.find(text) != std::string::npos);
+        }
+        CHECK_FALSE(std::filesystem::exists(outputDir));
+    }
+
+    TEST_CASE("regression - code sweep F340 a game exported from a project with its own plugin folder finds its "
+      "plugins") {
+        // Step 4 writes every module to <dir>/modules/<name>, whatever folder the project keeps it in. The exported
+        // project.json named the project's folder, and an editor-only plugin among the required ones, which the
+        // export leaves out: the game started without its plugins, or not at all.
+        log_capture logs = {};
+        temp_directory directory("engine_export_plugin_folder");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        project loaded = engine_test::write_project(
+          directory.path() / "project",
+          "own_folder",
+          {},
+          R"("modules": {"search_paths": ["plugins"], "required": ["extras", "tools"]})"
+        );
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/plugins/extras/module.json", STEPWISE_CONTENT_PLUGIN));
+        CONJURE_REQUIRE_OK(directory.write_text("project/plugins/extras/content/readme.txt", "extras"));
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/plugins/tools/module.json",
+          R"({"schema": 1, "name": "tools", "version": "1.0.0", "kind": "plugin", "engine": "*", "editorOnly": true})"
+        ));
+        {
+            application app(project_desc(loaded, 0));
+            CONJURE_REQUIRE_OK(app.initialise());
+            const core::result<export_report> ran = export_pipeline(app.context()).run(stepwise_settings(outputDir));
+            app.shutdown();
+            CONJURE_REQUIRE_OK(ran);
+            CHECK(ran.value().modulesExported == 1);
+            CHECK(count_warnings(ran.value(), "'tools' is editor-only") == 1);
+        }
+
+        core::result<project> exported = project::load(outputDir);
+        CONJURE_REQUIRE_OK(exported);
+        const modules_settings &shipped = exported.value().description().modules;
+        CHECK(shipped.searchPaths == std::vector<std::filesystem::path>{"modules"});
+        CHECK(shipped.required == std::vector<std::string>{"extras"});
+        application game(project_desc(std::move(exported).value(), 1));
+        CONJURE_REQUIRE_OK(game.initialise());
+        REQUIRE(game.context().modules != nullptr);
+        const modules::module_registry &registry = game.context().modules->registry();
+        const modules::module_id extras = registry.find(core::string_id("extras"));
+        const bool found = extras.is_valid() && registry.state(extras) == modules::module_state::LOADED;
+        game.shutdown();
+        CHECK(found);
     }
 
     TEST_CASE("export_pipeline - advance with POLL returns while the tool runs and finishes after it exits") {

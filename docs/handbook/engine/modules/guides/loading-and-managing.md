@@ -320,6 +320,10 @@ assembly the module registered), its `bin/<platform>-<arch>-distribution/` direc
 A module without a binary for that configuration is `BINARY_NOT_FOUND` ("build the project in Distribution
 first"); a copy error is `EXPORT_FAILED`. Content directories are not copied: the asset pipeline cooks them.
 
+A module that requires an editor-only one could not load in the game, so `export_layout` is `EXPORT_FAILED` before it
+writes anything; `check_export()` asks the same without exporting. A module that is registered and not loaded is left
+out without a word, so the host compares `registry().all()` with `load_order()` itself, as the engine's export does.
+
 ## Failure modes
 
 Every failure is a `core::error` in the `"modules"` category; `module_load_failed_event` carries the same error
@@ -352,9 +356,9 @@ binary and applies nothing; `FAILED` modules may be loaded again after the cause
 | `result<module_id> add_static_module(const static_module_desc &)` / `add_manifest(path)` / `result<discover_report> discover(directory)` | registration |
 | `result<void> load_all()` / `load(id)` / `unload(id[, policy])` / `reload(id, scope)` / `void unload_all()` | synchronous operations |
 | `void request_load(id)` / `request_unload(id, policy)` / `request_reload(id, scope)` / `void apply_pending()` / `usize pending_count()` | deferred operations |
-| `const module_registry &registry()` / `const service_table &services()` / `const module_manager_desc &desc()` / `bool any_loaded()` | views |
-| `result<void> export_layout(directory, build_config)` | shipped layout |
-| `module_id find(string_id)` / `bool is_valid(id)` / `module_state state(id)` / `const module_manifest &manifest(id)` / `const module_registration_set &registrations(id)` / `const error &last_error(id)` | registry lookups |
+| `const module_registry &registry()` / `std::span<const discover_rejection> rejected_manifests()` (each manifest that was not added, once, with its last error, until it is accepted) / `const service_table &services()` / `const module_manager_desc &desc()` / `bool any_loaded()` | views |
+| `result<void> export_layout(directory, build_config)` / `check_export()` | shipped layout |
+| `module_id find(string_id)` / `bool is_valid(id)` / `module_state state(id)` / `const module_manifest &manifest(id)` / `const module_registration_set &registrations(id)` / `const error &last_error(id)` / `bool awaits_reload(id)` | registry lookups |
 | `const path &root_directory(id)` / `binary_path(id)` / `u32 load_count(id)` / `span<const module_id> all()` / `load_order()` / `dependents(id)` / `dependencies(id)` / `usize size()` | registry views |
 | `void note_ownership(point, key, owner)` / `void forget_ownership(owner)` / `module_id owner_of(point, key)` | "provided by" table |
 | `resolution_result resolve_load_order(const resolution_input &)` | pure dependency ordering |

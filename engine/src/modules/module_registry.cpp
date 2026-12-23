@@ -113,6 +113,12 @@ const std::filesystem::path &module_registry::binary_path(module_id id) const no
     return entry != nullptr ? entry->binaryPath : empty_path();
 }
 
+bool module_registry::awaits_reload(module_id id) const noexcept {
+    const module_record *entry = record(id);
+    CONJURE_ASSERT(entry != nullptr, "module_registry::awaits_reload: invalid or stale id {}", id);
+    return entry != nullptr && entry->state != module_state::LOADED && entry->pendingSnapshot != nullptr;
+}
+
 u32 module_registry::load_count(module_id id) const noexcept {
     const module_record *entry = record(id);
     CONJURE_ASSERT(entry != nullptr, "module_registry::load_count: invalid or stale id {}", id);

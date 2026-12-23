@@ -105,7 +105,8 @@ the module's unloaded dependencies and stops at the first failure. Resolution fa
 `DEPENDENCY_CYCLE`, `DEPENDENCY_FAILED`, `MULTIPLE_GAME_MODULES`) mark the record `FAILED` like any
 other load failure. `DEPENDENCY_MISSING` names the actual cause: a module that is not registered,
 one `SKIPPED` on this platform, or one `FAULTED` (with its error). `discover()` reports how many modules it
-added and which manifests it rejected and why (`discover_report`): a bad one keeps no other out. It returns
+added and which manifests it rejected and why (`discover_report`): a bad one keeps no other out.
+`rejected_manifests()` keeps each of them, with its last error, until it is accepted. `discover()` returns
 `MANIFEST_NOT_FOUND` for a search directory that does not exist or cannot be listed (also when the
 listing fails halfway: every directory walk uses the non-throwing `increment(error_code)`); an
 unreadable directory never passes for an empty one. `request_load/unload/reload` enqueue;
@@ -149,6 +150,8 @@ and keeps refusals in `last_error()` (except on a `FAULTED` module, which keeps 
   `residentBinaries` list (plain assignment would unload it, `core::dynamic_library`'s move
   assignment closes the handle it replaces). Every resident image but a `FAULTED` module's current binary is
   released when the manager is destroyed; their shadow copies are left on disk for the next manager's cache clean.
+- `check_export`, which `export_layout` asks before it writes, refuses a module that requires an editor-only one: that
+  one stays out of the export, and the resolver of the game would fail the first.
 - `export_layout` copies `registrations(id).managedAssemblies`, the manifest's assemblies plus the
   ones the entry added through `module_registrar::register_managed_assembly()`, and writes that full
   list into the exported manifest's `"managed"` array so the exported tree describes itself. The

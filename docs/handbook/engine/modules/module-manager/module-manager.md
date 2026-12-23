@@ -58,6 +58,7 @@ class CONJURE_API module_manager
 <tr><td>private</td><td><code class="signature">m<wbr>Next<wbr>Load<wbr>Order</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">1</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPending</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="module-manager-pending-operation.html">pending_<wbr>operation</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRegistry</code></td><td><code class="signature"><a href="../module-registry/module-registry.html">module_registry</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mRejections</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="discover-rejection.html">discover_<wbr>rejection</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mServices</code></td><td><code class="signature"><a href="../module-service/service-table.html">service_table</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Shadow<wbr>Instance</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../module-manager.html">detail::<wbr>shadow_<wbr>cache_<wbr>instance</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
@@ -115,6 +116,12 @@ class CONJURE_API module_manager
 
 <p>True when <code>address</code> lies inside the shared library the module <code>id</code> is loaded from. False for a stale id and for a module without a loaded library (one built into the program included). For a listener of <code><a href="../module-events/module-binary-closing-event.html">module_binary_closing_event</a></code>.</p>
 
+#### `check_export` {#function-check-export}
+
+<div class="function-declaration" id="function-check-export-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; check_export() <span class="k">const</span>;</code></pre></div>
+
+<p><code>EXPORT_FAILED</code> when a module <code>export_layout</code> would write requires an editor-only module, which stays out of the export: the game could not load it. An optional dependency is no obstacle. Writes nothing; a host asks before it starts an export.</p>
+
 #### `desc` {#function-desc}
 
 <div class="function-declaration" id="function-desc-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="module-manager-desc.html">module_manager_desc</a> &amp;desc() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -132,7 +139,7 @@ class CONJURE_API module_manager
     <span class="k">const</span> std::filesystem::path &amp;outputDirectory,
     <a href="../module-types.html#symbol-build-config">build_config</a> targetConfig) <span class="k">const</span>;</code></pre></div>
 
-<p>Writes &lt;out&gt;/modules/&lt;name&gt;/ (manifest without editorOnly, the bin/&lt;platform&gt;-&lt;arch&gt;-&lt;config&gt;/ directory and the managed assemblies) for every <code>LOADED</code> module that is not an engine module, not editor-only and not static. The bin directory is copied entry by entry with its subfolders, following links, and leaves out every file or folder named *.lib, *.exp, *.ilk, *.a, *.pdb or *.dSYM (ASCII case ignored): dependent libraries and data files ship, link and debug by-products and native symbols do not. Files already in the output are overwritten. Other files of an earlier export stay, except that such by-products anywhere under the output bin directory are removed first (links there are not followed), unless that directory is the module&#x27;s own bin directory or holds it. <code>BINARY_NOT_FOUND</code> names the missing configuration; <code>EXPORT_FAILED</code> any create, write, list, resolve, remove or copy error, an entry that is neither a file nor a folder (a broken link), a link back to a folder being copied and a missing managed assembly. A failure leaves the files copied before it in place. Paths past Windows&#x27; <code>MAX_PATH</code> are read and written in their extended-length form; a manifest that cannot be written carries the JSON writer&#x27;s message, which names the path in that form.</p>
+<p>Writes &lt;out&gt;/modules/&lt;name&gt;/ (manifest without editorOnly, the bin/&lt;platform&gt;-&lt;arch&gt;-&lt;config&gt;/ directory and the managed assemblies) for every <code>LOADED</code> module that is not an engine module, not editor-only and not static, after <code><a href="#function-check-export-1">check_export</a>()</code>. A module that is not <code>LOADED</code> is left out without a word; the host decides what that means. The bin directory is copied entry by entry with its subfolders, following links, and leaves out every file or folder named *.lib, *.exp, *.ilk, *.a, *.pdb or *.dSYM (ASCII case ignored): dependent libraries and data files ship, link and debug by-products and native symbols do not. Files already in the output are overwritten. Other files of an earlier export stay, except that such by-products anywhere under the output bin directory are removed first (links there are not followed), unless that directory is the module&#x27;s own bin directory or holds it. <code>BINARY_NOT_FOUND</code> names the missing configuration; <code>EXPORT_FAILED</code> any create, write, list, resolve, remove or copy error, an entry that is neither a file nor a folder (a broken link), a link back to a folder being copied and a missing managed assembly. A failure leaves the files copied before it in place. Paths past Windows&#x27; <code>MAX_PATH</code> are read and written in their extended-length form; a manifest that cannot be written carries the JSON writer&#x27;s message, which names the path in that form.</p>
 
 #### `load` {#function-load}
 
@@ -180,6 +187,12 @@ class CONJURE_API module_manager
 <div class="function-declaration" id="function-registry-2"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../module-registry/module-registry.html">module_registry</a> &amp;registry() <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Mutable registry for consumers recording ownership in <code>attach()</code>.</p>
+
+#### `rejected_manifests` {#function-rejected-manifests}
+
+<div class="function-declaration" id="function-rejected-manifests-1"><pre><code>[[<span class="na">nodiscard</span>]] std::span&lt;<span class="k">const</span> <a href="discover-rejection.html">discover_rejection</a>&gt; rejected_manifests() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The manifests that <code><a href="#function-add-manifest-1">add_manifest</a>()</code> and <code><a href="#function-discover-1">discover</a>()</code> found and rejected, in the order they were first found, by absolute path and with the last error: why a plugin that is on disk is not in <code><a href="#function-registry-1">registry</a>()</code>. Each is in it once. One that is accepted later leaves the list, and so does one whose file is gone when it is added again. A folder whose module is registered already is not in it, although finding it again is a <code>DUPLICATE_NAME</code>: that plugin is there. Main thread; valid until the next registration.</p>
 
 #### `reload` {#function-reload}
 
@@ -323,6 +336,12 @@ class CONJURE_API module_manager
 
 <div class="function-declaration" id="function-reload-managed-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; reload_managed(
     <span class="k">const</span> std::vector&lt;<a href="../module-types/module-id.html">module_id</a>&gt; &amp;cascade);</code></pre></div>
+
+#### `remember_rejection` {#function-remember-rejection}
+
+<div class="function-declaration" id="function-remember-rejection-1"><pre><code><span class="k">void</span> remember_rejection(
+    <span class="k">const</span> std::filesystem::path &amp;manifestPath,
+    <span class="k">const</span> <a href="../../core/result/result.html">core::result</a>&lt;<a href="../module-types/module-id.html">module_id</a>&gt; &amp;added);</code></pre></div>
 
 #### `take_back_refused` {#function-take-back-refused}
 

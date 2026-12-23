@@ -52,6 +52,21 @@ namespace {
         return text;
     }
 
+    // True when both name one file or folder, however they spell it. Both are absolute or empty; an empty one, the
+    // root of a static module, is no folder.
+    bool is_same_path(const std::filesystem::path &left, const std::filesystem::path &right) {
+        if (left.empty() || right.empty()) {
+            return false;
+        }
+        std::error_code missing = {};
+        return left.lexically_normal() == right.lexically_normal()
+          || std::filesystem::equivalent(
+            modules::detail::extend_path(left),
+            modules::detail::extend_path(right),
+            missing
+          );
+    }
+
     /*-----------------------------------------------------------------------*/
     // export_layout: the binary folder
 
@@ -348,6 +363,14 @@ namespace {
     }
 
     /// <summary>
+    /// True for a module export_layout writes: not linked into the program, not an engine module and not editor-only.
+    /// </summary>
+    [[nodiscard]] bool is_exported(const module_record &record) noexcept {
+        return record.staticDesc == nullptr && record.manifest.kind != module_kind::ENGINE
+          && !record.manifest.editorOnly;
+    }
+
+    /// <summary>
     /// Starts a load with no module named as loading and no refusal, and puts back what the manager held when the
     /// load ends: a module may load another one from its entry or onActivated, and the outer load is still under
     /// way after the inner one.
@@ -491,10 +514,14 @@ result<module_id> module_manager::add_static_module(const static_module_desc &de
 }
 
 result<module_id> module_manager::add_manifest(const std::filesystem::path &manifestPath) {
-    CONJURE_TRY_ASSIGN(module_manifest manifest, load_module_manifest(manifestPath));
     std::error_code ignored = {};
-    const std::filesystem::path root = std::filesystem::absolute(manifestPath, ignored).parent_path();
-    return register_manifest(std::move(manifest), root, nullptr);
+    const std::filesystem::path path = std::filesystem::absolute(manifestPath, ignored);
+    result<module_manifest> manifest = load_module_manifest(manifestPath);
+    result<module_id> added = manifest.has_value()
+      ? register_manifest(std::move(manifest.value()), path.parent_path(), nullptr)
+      : result<module_id>(manifest.get_error());
+    remember_rejection(path, added);
+    return added;
 }
 
 result<discover_report> module_manager::discover(const std::filesystem::path &searchDirectory) {
@@ -799,6 +826,10 @@ module_registry &module_manager::registry() noexcept {
     return mRegistry;
 }
 
+std::span<const discover_rejection> module_manager::rejected_manifests() const noexcept {
+    return mRejections;
+}
+
 const service_table &module_manager::services() const noexcept {
     return mServices;
 }
@@ -833,15 +864,39 @@ bool module_manager::binary_contains(module_id id, const void *address) const no
     return record != nullptr && record->library.contains(address);
 }
 
+result<void> module_manager::check_export() const {
+    for (const module_id id : mRegistry.load_order()) {
+        const module_record &record = *mRegistry.record(id);
+        if (!is_exported(record)) {
+            continue;
+        }
+        for (const module_dependency &dependency : record.manifest.dependencies) {
+            const module_id target = mRegistry.find(string_id(dependency.name));
+            if (!dependency.optional && target.is_valid() && mRegistry.manifest(target).editorOnly) {
+                return core::make_error(
+                  module_error::EXPORT_FAILED,
+                  "module '{}' requires '{}', which is editor-only and stays out of the game; make the dependency "
+                  "optional, or '{}' editor-only too",
+                  record.manifest.name,
+                  dependency.name,
+                  record.manifest.name
+                );
+            }
+        }
+    }
+    return {};
+}
+
 result<void> module_manager::export_layout(
   const std::filesystem::path &outputDirectory,
   build_config targetConfig
 ) const {
+    CONJURE_TRY(check_export());
     const binary_triplet triplet = host_binary_triplet(targetConfig);
     for (const module_id id : mRegistry.load_order()) {
         const module_record &record = *mRegistry.record(id);
         const module_manifest &manifest = record.manifest;
-        if (record.staticDesc != nullptr || manifest.kind == module_kind::ENGINE || manifest.editorOnly) {
+        if (!is_exported(record)) {
             continue;
         }
 
@@ -980,6 +1035,25 @@ result<module_record *> module_manager::checked_record(module_id id) {
         );
     }
     return &record;
+}
+
+void module_manager::remember_rejection(const std::filesystem::path &manifestPath, const result<module_id> &added) {
+    const std::span<const module_id> registered = mRegistry.all();
+    const bool isRegistered = std::any_of(registered.begin(), registered.end(), [&](module_id id) {
+        return is_same_path(mRegistry.root_directory(id), manifestPath.parent_path());
+    });
+    const auto known = std::find_if(mRejections.begin(), mRejections.end(), [&](const discover_rejection &rejection) {
+        return is_same_path(rejection.manifest, manifestPath);
+    });
+    if (isRegistered || added.has_value() || added.get_error().is(module_error::MANIFEST_NOT_FOUND)) {
+        if (known != mRejections.end()) {
+            mRejections.erase(known);
+        }
+    } else if (known != mRejections.end()) {
+        known->reason = added.get_error();
+    } else {
+        mRejections.push_back({manifestPath, added.get_error()});
+    }
 }
 
 result<module_id> module_manager::register_manifest(

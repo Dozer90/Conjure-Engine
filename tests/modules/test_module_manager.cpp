@@ -161,6 +161,42 @@ TEST_SUITE("modules/module_manager") {
         CHECK(registry.size() == 4);
     }
 
+    TEST_CASE("module_manager - rejected_manifests holds each manifest once until it is accepted") {
+        static_host host = {};
+        const conjure::testing::temp_directory directory("modules_manager_rejected");
+        CONJURE_REQUIRE_OK(directory.write_text("alpha/module.json", manifest_json("alpha")));
+        CONJURE_REQUIRE_OK(directory.write_text("broken/module.json", "{"));
+        CONJURE_REQUIRE_OK(directory.write_text("copy/module.json", manifest_json("alpha")));
+        CHECK(host.manager.rejected_manifests().empty());
+        CONJURE_REQUIRE_OK(host.manager.discover(directory.path()));
+        REQUIRE(host.manager.rejected_manifests().size() == 2);
+        CHECK(host.manager.rejected_manifests()[0].manifest == directory.file("broken/module.json"));
+        CHECK(host.manager.rejected_manifests()[0].reason.is(module_error::MANIFEST_INVALID));
+        CHECK(host.manager.rejected_manifests()[1].manifest == directory.file("copy/module.json"));
+        CHECK(host.manager.rejected_manifests()[1].reason.is(module_error::DUPLICATE_NAME));
+
+        // Rejected again, under another spelling and for another reason: the entry has the new reason, in its place.
+        // The registered module, a DUPLICATE_NAME by now, is not in the list.
+        CONJURE_REQUIRE_OK(directory.write_text("broken/module.json", manifest_json("Bad Name")));
+        CONJURE_REQUIRE_OK(host.manager.discover(directory.path() / "alpha" / ".."));
+        REQUIRE(host.manager.rejected_manifests().size() == 2);
+        CHECK(host.manager.rejected_manifests()[0].manifest == directory.file("broken/module.json"));
+        CHECK(host.manager.rejected_manifests()[0].reason.is(module_error::INVALID_NAME));
+        CHECK(host.manager.rejected_manifests()[1].reason.is(module_error::DUPLICATE_NAME));
+
+        // Accepted, it leaves the list; one whose file is gone leaves it when it is added again.
+        CONJURE_REQUIRE_OK(directory.write_text("broken/module.json", manifest_json("mended")));
+        CONJURE_REQUIRE_OK(host.manager.add_manifest(directory.file("broken/module.json")));
+        REQUIRE(host.manager.rejected_manifests().size() == 1);
+        std::error_code ignored = {};
+        std::filesystem::remove(directory.file("copy/module.json"), ignored);
+        CONJURE_CHECK_ERROR(
+          host.manager.add_manifest(directory.file("copy/module.json")),
+          module_error::MANIFEST_NOT_FOUND
+        );
+        CHECK(host.manager.rejected_manifests().empty());
+    }
+
     TEST_CASE("module_manager - operations on invalid, stale and unloaded ids are refused by code") {
         static_module_source alpha("alpha", manifest_json("alpha"), nullptr);
         static_host host = {};

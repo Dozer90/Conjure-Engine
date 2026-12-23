@@ -298,7 +298,9 @@ rebuild the module against this engine build`.
 calls `add_manifest(path)` on each. It answers a `discover_report`: how many were added, and each manifest that was
 rejected with its error; a bad one keeps no other out, and a module that is registered already is a rejection
 (`DUPLICATE_NAME`). Only a directory that is missing or cannot be listed is an error (amended 2026-12-23, code sweep
-F336: one bad manifest turned the answer into an error, and the count was lost).
+F336: one bad manifest turned the answer into an error, and the count was lost). The manager keeps the rejected ones:
+`rejected_manifests()` says why a plugin that is on disk is not in the registry. A manifest is in it once, with its last
+error, until it is accepted; a folder whose module is registered is not in it (amended 2026-12-23, code sweep F340).
 `add_manifest`: parse and validate, reject `DUPLICATE_NAME`, resolve root and
 binary path for the host triplet, state `SKIPPED` when `platforms` excludes the host (never an error
 unless depended upon), else `DISCOVERED`. `add_static_module(desc)` parses the embedded manifest text.
@@ -504,7 +506,10 @@ the drain, so its output can still hold the closing binary's values when it land
 `kind != ENGINE` and `!editorOnly`, write `<out>/modules/<name>/module.json` (re-serialised,
 `editorOnly` dropped), copy `bin/<platform>-<arch>-distribution/` (missing -> `BINARY_NOT_FOUND` with
 "build the project in Distribution first"), copy `managedAssemblies`. Content directories are cooked by
-the asset pipeline, not copied raw. Static modules are omitted.
+the asset pipeline, not copied raw. Static modules are omitted. `check_export()`, which `export_layout` asks first
+and a host may ask before it starts an export, is `EXPORT_FAILED` when a module that ships requires an editor-only
+one; an optional dependency on one is no obstacle, since the resolver does without it (amended 2026-12-23, code sweep
+F340).
 
 ### 3.8 Public-header hash
 
@@ -759,9 +764,11 @@ class CONJURE_API module_manager {
         void apply_pending();                               // between frames; one relaxed atomic load when idle
 
         [[nodiscard]] const module_registry &registry() const noexcept;
+        [[nodiscard]] std::span<const discover_rejection> rejected_manifests() const noexcept;      // 3.1
         [[nodiscard]] const service_table &services() const noexcept;
         [[nodiscard]] module_id loading() const noexcept;   // the module whose entry or onActivated is running (3.3)
         void refuse_loading(std::string_view reason);       // fails the load of that module (3.3)
+        [[nodiscard]] core::result<void> check_export() const;      // 3.7
         [[nodiscard]] core::result<void> export_layout(
           const std::filesystem::path &outputDirectory,
           build_config targetConfig
@@ -770,6 +777,7 @@ class CONJURE_API module_manager {
 ```
 
 Members: `mDesc`, `mRegistry`, `mServices`, `std::vector<module_consumer *> mConsumers` (non-owning),
+`std::vector<discover_rejection> mRejections`,
 `std::vector<pending_operation> mPending`, `std::atomic<bool> mHasPending`, `core::event_bus *mEvents`.
 
 `add_late_consumer` is for a consumer that exists only after modules have loaded, as the editor's does (the engine

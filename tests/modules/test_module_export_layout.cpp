@@ -212,6 +212,44 @@ TEST_SUITE("modules/module_export_layout") {
         CHECK_FALSE(path_exists(fixture.output.path() / "modules"));
     }
 
+    TEST_CASE("regression - code sweep F340 export_layout refuses a module that requires an editor-only module") {
+        // The editor-only module stays behind, so the exported module could not load in the game.
+        shared_host host = {};
+        const conjure::testing::temp_directory project("modules_export_editor_dependency");
+        const conjure::testing::temp_directory output("modules_export_editor_dependency_out");
+        dependency_spec dependency = {.name = "tools", .version = "*", .optional = false};
+        bool refused = true;
+        SUBCASE("a required dependency") {}
+        SUBCASE("an optional dependency, which the game does without") {
+            dependency.optional = true;
+            refused = false;
+        }
+        CONJURE_REQUIRE_OK(project.write_text(
+          "tools/module.json", manifest_json("tools", "1.0.0", {}, R"(, "editorOnly": true)")));
+        CONJURE_REQUIRE_OK(project.write_text("plain/module.json", manifest_json("plain")));
+        CONJURE_REQUIRE_OK(project.write_text("user/module.json", manifest_json("user", "1.0.0", {dependency})));
+        for (const std::string_view name : {"tools", "plain", "user"}) {
+            const std::filesystem::path manifest = project.path() / name / MODULE_MANIFEST_FILE_NAME;
+            CONJURE_REQUIRE_OK(host.manager.load(host.manager.add_manifest(manifest).value()));
+        }
+
+        const result<void> checked = host.manager.check_export();
+        const result<void> exported = host.manager.export_layout(output.path(), host_build_config());
+        if (!refused) {
+            CONJURE_CHECK_OK(checked);
+            CONJURE_REQUIRE_OK(exported);
+            CHECK(path_exists(output.path() / "modules" / "user" / MODULE_MANIFEST_FILE_NAME));
+            return;
+        }
+        CONJURE_CHECK_ERROR(checked, module_error::EXPORT_FAILED);
+        CONJURE_CHECK_ERROR(exported, module_error::EXPORT_FAILED);
+        REQUIRE_FALSE(exported.has_value());
+        const std::string message = exported.get_error().message();
+        CHECK(message.find("'user' requires 'tools', which is editor-only") != std::string::npos);
+        // Refused before the first module is written.
+        CHECK_FALSE(path_exists(output.path() / "modules"));
+    }
+
     TEST_CASE("module_manager - a missing managed assembly is EXPORT_FAILED") {
         shared_host host = {};
         const conjure::testing::temp_directory project("modules_export_missing_assembly");

@@ -17,6 +17,7 @@
 #include <atomic>
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -42,7 +43,7 @@ namespace conjure::modules {
     }
 
     /// <summary>
-    /// A manifest that module_manager::discover() found and did not add, with the error add_manifest() gave.
+    /// A manifest that module_manager::add_manifest() did not add, with the error it gave.
     /// </summary>
     struct discover_rejection {
         std::filesystem::path manifest = {};
@@ -107,6 +108,7 @@ namespace conjure::modules {
             module_registry mRegistry = {};
             service_table mServices = {};
             std::vector<module_consumer *> mConsumers = {};     // non-owning; attach order
+            std::vector<discover_rejection> mRejections = {};   // see rejected_manifests()
             std::vector<pending_operation> mPending = {};
             std::atomic<bool> mHasPending = false;
             core::event_bus *mEvents = nullptr;
@@ -248,6 +250,15 @@ namespace conjure::modules {
             /// </summary>
             [[nodiscard]] module_registry &registry() noexcept;
 
+            /// <summary>
+            /// The manifests that add_manifest() and discover() found and rejected, in the order they were first
+            /// found, by absolute path and with the last error: why a plugin that is on disk is not in registry().
+            /// Each is in it once. One that is accepted later leaves the list, and so does one whose file is gone when
+            /// it is added again. A folder whose module is registered already is not in it, although finding it again
+            /// is a DUPLICATE_NAME: that plugin is there. Main thread; valid until the next registration.
+            /// </summary>
+            [[nodiscard]] std::span<const discover_rejection> rejected_manifests() const noexcept;
+
             [[nodiscard]] const service_table &services() const noexcept;
             [[nodiscard]] const module_manager_desc &desc() const noexcept;
 
@@ -285,9 +296,17 @@ namespace conjure::modules {
             [[nodiscard]] bool binary_contains(module_id id, const void *address) const noexcept;
 
             /// <summary>
+            /// EXPORT_FAILED when a module export_layout would write requires an editor-only module, which stays
+            /// out of the export: the game could not load it. An optional dependency is no obstacle. Writes nothing;
+            /// a host asks before it starts an export.
+            /// </summary>
+            [[nodiscard]] core::result<void> check_export() const;
+
+            /// <summary>
             /// Writes &lt;out&gt;/modules/&lt;name&gt;/ (manifest without editorOnly, the
             /// bin/&lt;platform&gt;-&lt;arch&gt;-&lt;config&gt;/ directory and the managed assemblies) for every
-            /// LOADED module that is not an engine module, not editor-only and not static.
+            /// LOADED module that is not an engine module, not editor-only and not static, after check_export().
+            /// A module that is not LOADED is left out without a word; the host decides what that means.
             /// The bin directory is copied entry by entry with its subfolders, following links, and leaves
             /// out every file or folder named *.lib, *.exp, *.ilk, *.a, *.pdb or *.dSYM (ASCII case ignored):
             /// dependent libraries and data files ship, link and debug by-products and native symbols do not.
@@ -308,6 +327,8 @@ namespace conjure::modules {
         private:
             [[nodiscard]] bool check_sync_point(const char *operation) const;
             [[nodiscard]] core::result<module_record *> checked_record(module_id id);
+            // Keeps mRejections by what add_manifest() answered for the manifest at this absolute path.
+            void remember_rejection(const std::filesystem::path &manifestPath, const core::result<module_id> &added);
             [[nodiscard]] core::result<module_id> register_manifest(
               module_manifest manifest,
               const std::filesystem::path &rootDirectory,

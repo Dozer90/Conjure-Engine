@@ -1043,7 +1043,13 @@ code sweep F490; amended 2026-12-23, #360).
 3. When scripting is enabled: `dotnet publish managed/Conjure.Bootstrap -c Release -r <rid>
    --self-contained <export_mode == self-contained>` and `dotnet build <project>/Scripts -c Release` into
    `<dir>/managed` (`03_scripting.md` 3.11).
-4. `modules::module_manager::export_layout(<dir>, build_config::DISTRIBUTION)` (`07_modules.md` 3.7).
+4. `modules::module_manager::export_layout(<dir>, build_config::DISTRIBUTION)` (`07_modules.md` 3.7), which ships
+   the loaded modules. Before step 1, with nothing written, the pipeline compares the project's modules with them.
+   `EXPORT_FAILED` names each module that failed to load, whose manifest was rejected
+   (`module_manager::rejected_manifests()`), that did not come back from a reload, that is `FAULTED`, or that is not loaded
+   and required, and a shipped one that requires an editor-only module. An unloaded one that is not required is a
+   warning; one that is `SKIPPED` on this platform, editor-only, or only discovered outside the project's module
+   folders is neither (amended 2026-12-23, code sweep F340).
 5. Copy the Distribution `conjure_runtime` executable, the `conjure_shared` library and `shaders/` (index.json
    + blobs) next to it; from an MSVC build also `nethost.dll`, which `conjure_shared` imports (the output of
    `conjure_scripting_nethost`, `engine/src/scripting/CMakeLists.txt`), and the Visual C++ runtime DLLs the
@@ -1058,7 +1064,8 @@ code sweep F490; amended 2026-12-23, #360).
    `scripting.assembly` names the game assembly in `<dir>/managed`: the file name the project's own value ends in,
    or, when the project names none, `<stem>.dll` of the scripts project once step 3 published it, and otherwise
    none; the report warns when step 3 did not publish the file the project names or the default one
-   (amended 2026-12-15).
+   (amended 2026-12-15). `modules.search_paths` is `["modules"]`, where step 4 put every module, and
+   `modules.required` loses the editor-only modules, with a warning for each (amended 2026-12-23, code sweep F340).
 
 The exported folder runs standalone (`conjure_runtime --project <dir>`); on Windows without the Microsoft Visual
 C++ Redistributable when the distribution directory held the runtime DLLs of step 5, and with a warning in the

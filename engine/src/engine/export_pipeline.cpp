@@ -4,6 +4,7 @@
 #include "engine/export_commands.h"
 #include "engine/runtime_components.h"
 
+#include "conjure/engine/application.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/log_category.h"
@@ -29,6 +30,7 @@
 #include "conjure/core/uuid.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/modules/module_abi.h"
+#include "conjure/modules/module_error.h"
 #include "conjure/modules/module_manager.h"
 #include "conjure/modules/module_manifest.h"
 #include "conjure/modules/module_registry.h"
@@ -1485,6 +1487,172 @@ namespace {
     }
 
     /// <summary>
+    /// True when both name one folder, however they spell it; false when either does not exist.
+    /// </summary>
+    [[nodiscard]] bool is_same_folder(const std::filesystem::path &left, const std::filesystem::path &right) {
+        std::error_code missing = {};
+        return std::filesystem::equivalent(left, right, missing) && !missing;
+    }
+
+    /// <summary>
+    /// The sentence that says why the module 'id' of the registry, which is not loaded, stops an export; empty when
+    /// it does not. 'required': the project requires it by name or it is the game module. 'projectModules': the
+    /// manifests the project loads when it opens (project::module_manifests).
+    /// </summary>
+    [[nodiscard]] std::string missing_module_reason(
+      const modules::module_registry &registry,
+      modules::module_id id,
+      bool required,
+      std::span<const project_module_entry> projectModules
+    ) {
+        const std::string &name = registry.manifest(id).name;
+        if (registry.awaits_reload(id) && registry.state(id) == modules::module_state::UNLOADED) {
+            return std::format(
+              "module '{}' is not loaded: it went out for the reload of a module it needs, and did not come back",
+              name
+            );
+        }
+        switch (registry.state(id)) {
+            case modules::module_state::FAILED: {
+                return std::format("module '{}' is not loaded: {}", name, registry.last_error(id).message());
+            }
+            case modules::module_state::FAULTED: {
+                return std::format("{}; restart the editor", registry.last_error(id).message());
+            }
+            case modules::module_state::UNLOADED: {
+                if (required) {
+                    return std::format("module '{}' is not loaded, and the project requires it", name);
+                }
+                return {};
+            }
+            case modules::module_state::DISCOVERED:
+            case modules::module_state::RESOLVED: {
+                // Somebody looked for modules after the start. Only the project's own load when it opens again.
+                const std::filesystem::path &folder = registry.root_directory(id);
+                const bool isProjects = std::any_of(
+                  projectModules.begin(),
+                  projectModules.end(),
+                  [&folder](const project_module_entry &entry) {
+                      return is_same_folder(entry.manifestPath.parent_path(), folder);
+                  }
+                );
+                if (required || isProjects) {
+                    return std::format("module '{}' is not loaded: it came after the project was opened", name);
+                }
+                return {};
+            }
+            case modules::module_state::LOADED:
+            case modules::module_state::SKIPPED: {
+                break;
+            }
+        }
+        return {};
+    }
+
+    /// <summary>
+    /// The sentence for a manifest the module manager rejected, so that its module is in no registry; empty when the
+    /// game misses nothing: the folder is gone or is neither one of 'projectModules' nor a plugin of the engine, a
+    /// plugin of the engine has a name the project uses (the project's module stands in for it), or the manifest can
+    /// be read and is editor-only or for other platforms.
+    /// </summary>
+    [[nodiscard]] std::string rejected_module_reason(
+      const engine_context &context,
+      const modules::discover_rejection &rejection,
+      std::span<const project_module_entry> projectModules
+    ) {
+        const std::filesystem::path folder = rejection.manifest.parent_path();
+        const bool isProjects = std::any_of(
+          projectModules.begin(),
+          projectModules.end(),
+          [&folder](const project_module_entry &entry) {
+              return is_same_folder(entry.manifestPath.parent_path(), folder);
+          }
+        );
+        const bool isEnginePlugin = context.app != nullptr
+          && is_same_folder(folder.parent_path(), context.app->engine_directory() / "plugins")
+          && !rejection.reason.is(modules::module_error::DUPLICATE_NAME);
+        std::error_code ignored = {};
+        if ((!isProjects && !isEnginePlugin) || !std::filesystem::is_regular_file(rejection.manifest, ignored)) {
+            return {};
+        }
+        const core::result<modules::module_manifest> manifest = modules::load_module_manifest(rejection.manifest);
+        if (manifest.has_value()) {
+            const bool runsHere = has_flag(manifest.value().platforms, modules::host_platform_flag());
+            if (manifest.value().editorOnly || !runsHere) {
+                return {};
+            }
+        }
+        return std::format(
+          "module '{}' is not loaded: its module.json was rejected: {}",
+          display_utf8(folder.filename()),
+          rejection.reason.to_string()
+        );
+    }
+
+    /// <summary>
+    /// Compares the project's modules with the loaded ones before the export writes anything (code sweep F340): the
+    /// export ships what is loaded, so a game would be without the rest. EXPORT_FAILED names each module that failed
+    /// to load, did not come back from a reload, is faulted, has a manifest that was rejected, or is not loaded
+    /// and required (modules.required, the game module in the project's root), with its reason, and says what helps.
+    /// One that was unloaded and is not required was left out by somebody, and is named in 'warnings'. A module for
+    /// other platforms, an editor-only one and one that was only found outside the project are not missed. A shipped
+    /// module that requires an editor-only one is EXPORT_FAILED too.
+    /// </summary>
+    [[nodiscard]] core::result<void> check_modules_ship(
+      const engine_context &context,
+      const project &loaded,
+      std::vector<std::string> &warnings
+    ) {
+        if (context.modules == nullptr) {
+            return core::result<void>::success();
+        }
+        const std::string_view step = export_pipeline::STEP_NAMES[3];
+        const std::vector<std::string> &required = loaded.description().modules.required;
+        const std::vector<project_module_entry> projectModules = loaded.module_manifests();
+        const modules::module_registry &registry = context.modules->registry();
+        std::string missing = {};
+        for (const modules::module_id id : registry.all()) {
+            if (registry.state(id) == modules::module_state::LOADED || !ships_with_export(registry, id)) {
+                continue;
+            }
+            const std::string &name = registry.manifest(id).name;
+            const bool isGameModule =
+              registry.root_directory(id).lexically_normal() == loaded.root_directory().lexically_normal();
+            const bool isRequired =
+              isGameModule || std::find(required.begin(), required.end(), name) != required.end();
+            const std::string reason = missing_module_reason(registry, id, isRequired, projectModules);
+            if (!reason.empty()) {
+                missing += reason + "; ";
+            } else if (registry.state(id) == modules::module_state::UNLOADED) {
+                warnings.push_back(std::format(
+                  "module '{}' is not loaded, so the export leaves it out; if the game needs it, reopen the project "
+                  "and export again",
+                  name
+                ));
+            }
+        }
+        for (const modules::discover_rejection &rejection : context.modules->rejected_manifests()) {
+            const std::string reason = rejected_module_reason(context, rejection, projectModules);
+            if (!reason.empty()) {
+                missing += reason + "; ";
+            }
+        }
+        if (!missing.empty()) {
+            return export_error(
+              step,
+              missing + "the game would be without what is not loaded: build or repair the module and reopen the "
+                "project (an agent can send module.load instead), or take its folder out of the project's module "
+                "folders and reopen the project"
+            );
+        }
+        const core::result<void> checked = context.modules->check_export();
+        if (!checked.has_value()) {
+            return export_error(step, checked.get_error());
+        }
+        return core::result<void>::success();
+    }
+
+    /// <summary>
     /// What ends an export whose modules changed while it ran: names the modules of 'began' that 'now' lacks and
     /// the ones 'now' has on top, so whoever reads it knows which plugin to look at. Both lists are sorted
     /// (shipped_module_names) and differ.
@@ -1745,6 +1913,8 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
     // rendering.defaults as the project has it).
     CONJURE_TRY(check_rendering_defaults(*loaded));
     CONJURE_TRY(check_distribution_shaders(settings));
+    std::vector<std::string> warnings = {};
+    CONJURE_TRY(check_modules_ship(*mContext, *loaded, warnings));
     // Empty: step 3 compiles in a folder of its staging directory (follow-up FU-ARTIFACTS).
     std::filesystem::path artifacts = {};
     if (!settings.artifactsDirectory.empty()) {
@@ -1820,6 +1990,7 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
     initial->jobs = mContext->jobs;
     initial->moduleManager = mContext->modules;
     initial->shippingModules = shipped_module_names(mContext->modules);
+    initial->report.warnings = std::move(warnings);
     initial->output = output;
     initial->artifacts = std::move(artifacts);
     initial->prebuilt = std::move(prebuilt);
@@ -2321,6 +2492,25 @@ core::result<void> export_run::state::write_project() {
     if (!defaultFontCooked) {
         // The game loads what this key names at startup, and its pack is all it can load (19 12.8).
         shipped.description().ui.defaultFont.clear();
+    }
+    if (moduleManager != nullptr) {
+        // Step 4 put every module into modules/, whatever folders the project keeps them in, and left the editor-only
+        // ones out: a game that looked elsewhere, or required one of those, would not start (code sweep F340).
+        modules_settings &shippedModules = shipped.description().modules;
+        shippedModules.searchPaths = {std::filesystem::path(MODULES_DIRECTORY)};
+        const modules::module_registry &registry = moduleManager->registry();
+        std::erase_if(shippedModules.required, [this, &registry](const std::string &name) {
+            const modules::module_id id = registry.find(core::string_id(name));
+            if (!id.is_valid() || !registry.manifest(id).editorOnly) {
+                return false;
+            }
+            report.warnings.push_back(std::format(
+              "the project requires module '{0}', but '{0}' is editor-only and stays out of the game; the exported "
+              "project.json does not require it",
+              name
+            ));
+            return true;
+        });
     }
     if (report.managedPublished) {
         const std::filesystem::path &named = loaded.description().scripting.gameAssembly;

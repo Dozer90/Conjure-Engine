@@ -260,6 +260,7 @@ CONJURE_MODULE_SERVICE(conjure::engine::engine_context)
 <a id="scheduler"></a>
 <a id="script_runtime"></a>
 <a id="structs-and-types"></a>
+<a id="symbol-discover-report"></a>
 <a id="tests"></a>
 <a id="threading-model"></a>
 <a id="variables-and-properties"></a>

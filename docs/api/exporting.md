@@ -42,7 +42,7 @@ The export works in six steps, which the progress bar and the Console name:
 | `build_game_module` | builds a native game module, when your project has one; the editor skips it |
 | `cook_assets` | packs the assets your game uses into one file ([What goes into the pack](#what-goes-into-the-pack)) |
 | `publish_managed` | builds your C# scripts and copies them, with Conjure's own assemblies, into `managed` ([Scripts from an older editor](#scripts-from-an-older-editor)) |
-| `export_modules` | copies the modules your project uses |
+| `export_modules` | copies the modules your project uses ([Modules](#modules)) |
 | `copy_runtime` | copies the program that runs your game, its shaders, its licence notices and the runtime components your game needs ([Runtime components](#runtime-components)) |
 | `write_project` | writes the game's own `project.json` |
 
@@ -127,6 +127,15 @@ UI_NO_FONT: text with no font in node 'Score' of 'assets://ui/hud.ui.json'; set 
 Give each named label a font, or set `ui.default_font`. [Fonts](fonts.md#text-with-no-font) explains both. A UI
 document that failed to import stops the export with its own import error.
 
+## Modules
+
+The export copies the modules that are loaded in the editor. Before it writes anything, it looks for the ones that are
+not. It stops when a module failed to load, when Conjure could not read its `module.json`, or when your project requires
+one that is not loaded. It names each of them, with the reason. A module that was unloaded, and that your project does
+not require, is left out, with a warning in the Export panel. Modules made only for the editor are always left out.
+
+After you repair a module, reopen the project: that loads it. An agent can load it with `module.load` instead.
+
 ## Runtime components
 
 Some parts of Conjure ship with your game only when it needs them. These are runtime components. The only one so far
@@ -181,6 +190,10 @@ export failed: IO_ERROR export step 'cook_assets' failed: UI_NO_FONT: text with 
 | `NOT_AVAILABLE assets_root changed` or `NOT_AVAILABLE modules changed` | reopen the project to load the new assets folder or modules, then export again |
 | `project.json ui.registry '...' is not a known asset` or `project.json ui.default_font '...' is not a known asset` | correct or empty the setting ([What goes into the pack](#what-goes-into-the-pack)) |
 | `UI_NO_FONT: ...` | give the named labels a font, or set `ui.default_font` |
+| `module '...' is not loaded: ...` | the module did not load, for the reason that follows. Build or repair it, then reopen the project. If your game does not need it, take its folder out of your project's module folders and reopen the project ([Modules](#modules)) |
+| `module '...' is not loaded, and the project requires it; ...` | reopen the project, which loads the module, then export again |
+| `module '...' is faulted: ...; restart the editor; ...` | something still used the module when it was unloaded. Restart the editor, then export again |
+| `module '...' requires '...', which is editor-only and stays out of the game; ...` | ask the module's author: a module your game uses cannot need one made for the editor |
 | `'.../shaders/index.json' does not exist, so the exported game could not draw; ...` | the folder an agent's `project.export` named as `distributionDirectory` lacks the engine's shaders. Name the editor's `player` folder, or that of a complete Distribution build |
 | `the runtime component 'freetype' needs '...' from the distribution directory '...', which does not hold it; ...` | the folder an agent's `project.export` named as `distributionDirectory` lacks the FreeType library or its notice. Copy `conjure_freetype.dll` (`libconjure_freetype.so` on Linux) and `THIRD_PARTY_NOTICES.freetype.txt` into it from the editor's `player` folder |
 | `the editor's player folder '...' has no ...` | part of your Conjure install is missing, such as the FreeType library or its notice. Every export checks the whole folder before it writes anything, even for a game without text: reinstall Conjure ([Getting Conjure](getting-conjure.md#exporting-your-game)) |

@@ -116,6 +116,12 @@ that is not an engine module, not `editorOnly` and not static it writes:
   managed/<assemblies>                          each listed assembly copied
 ```
 
+The export stops, before it writes anything, when a module failed to load or its `module.json` was rejected, when one
+that the project requires is not loaded, or when a module it ships requires an `editorOnly` one; it names each
+module. A module that was unloaded and is not required is left out with a warning, and one that `module.discover` only
+found outside the project's module folders without a word. The exported `project.json` looks for modules in `modules/`, whatever
+`search_paths` the project uses, and does not require `editorOnly` ones.
+
 A module whose Distribution binary is missing fails with `BINARY_NOT_FOUND` and the message "build the project in
 Distribution first"; a copy error is `EXPORT_FAILED` naming the file. Content directories are not copied raw: the
 asset pipeline cooks them into the game's asset bundles. The runtime then runs section 3 over `<out>/modules/`.

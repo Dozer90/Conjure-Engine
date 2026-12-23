@@ -61,6 +61,13 @@ class CONJURE_API module_registry
 
 <p>Every registered module, in registration order.</p>
 
+#### `awaits_reload` {#function-awaits-reload}
+
+<div class="function-declaration" id="function-awaits-reload-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> awaits_reload(
+    <a href="../module-types/module-id.html">module_id</a> id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True for a module that went out for a reload and has not come back: its own load failed, or that of a module it depends on. The snapshot of what it held waits for its next load.</p>
+
 #### `binary_path` {#function-binary-path}
 
 <div class="function-declaration" id="function-binary-path-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::filesystem::path &amp;binary_path(

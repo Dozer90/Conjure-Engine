@@ -392,6 +392,7 @@ requests; `editor_module_consumer` applies module panels and commands (R14).
 3. `dotnet publish managed/Conjure.Bootstrap` (framework-dependent or self-contained) and `dotnet build` of
    the game scripts -> `<dir>/managed/` (skipped when scripting is disabled).
 4. `modules::module_manager::export_layout(<dir>, DISTRIBUTION)` -> `<dir>/modules/<name>/{module.json, bin/<triplet>/, managed/}`.
+   A module that failed to load, or that the project requires and is not loaded, stops the export before step 1.
 5. Copy the Distribution `conjure_runtime`, `conjure_shared` and `shaders/` (index.json + DXIL/SPIR-V blobs; a
    distribution directory without the index stops the export before step 1),
    with `THIRD_PARTY_NOTICES.txt`, the licence notices the build wrote next to the runtime (06 D15; a

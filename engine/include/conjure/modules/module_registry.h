@@ -58,6 +58,12 @@ namespace conjure::modules {
             [[nodiscard]] const core::error &last_error(module_id id) const noexcept;
 
             /// <summary>
+            /// True for a module that went out for a reload and has not come back: its own load failed, or that of a
+            /// module it depends on. The snapshot of what it held waits for its next load.
+            /// </summary>
+            [[nodiscard]] bool awaits_reload(module_id id) const noexcept;
+
+            /// <summary>
             /// The directory the manifest lives in; empty for static modules.
             /// </summary>
             [[nodiscard]] const std::filesystem::path &root_directory(module_id id) const noexcept;
