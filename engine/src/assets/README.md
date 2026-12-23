@@ -369,6 +369,10 @@ with `TYPE_VERSION_MISMATCH`, so a pack cooked before a type's version changed s
 (code sweep F185; the cache already treated such blobs as stale). The pack reader also rejects non-zero header
 flags and header padding as `PACK_CORRUPT`, because the content hash covers only what follows the header.
 
+When the source is already gone, `capture_missing_asset()` stores its family of records, dependencies
+and exact optional sidecar. `restore_missing_asset()` restores only that missing family after checking
+the destination and all claimed ids. A returned source, a new owner or an occupied sidecar stops it.
+
 Deletion checks the source and sidecar before staging either under a unique sibling name. It preserves
 read handles for large files and copies small files. The database removes the records and cached blobs
 only after both removals succeed. A failed staging or removal restores the original names. If recovery

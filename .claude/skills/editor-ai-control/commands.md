@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `182c2c58f6bb01dc`
+- schemaHash: `e310a4c0a4dc9e67`
 - commands: 128
 
 ## `asset.create_folder`
@@ -65,12 +65,13 @@ Result:
 
 Flags: `mutates`, `requires_project`, `on_disk`
 
-Deletes an asset (source, .meta and cooked blobs) or an empty folder; undo restores it with the same uuid. The file
-behind the open scene is refused unless closeOpenScene is true, which also closes the scene (unsaved changes are
-dropped and the undo history cleared; undoing the delete restores the file without reopening it). Deleting the
-project's startup scene succeeds and emits warning {code: "STARTUP_SCENE_DELETED"}. previous is what an import's
-undo passes: the .meta (metaBase64) and the record (registered) that were there before the file came, which are left
-as they were.
+For a missing source, removes its record and remaining .meta. If scenes or prefabs reference it, requires force and
+reports missingSource, path, count and up to 20 paths in references on refusal. Deletes an asset (source, .meta and
+cooked blobs) or an empty folder; undo restores it with the same uuid. The file behind the open scene is refused
+unless closeOpenScene is true, which also closes the scene (unsaved changes are dropped and the undo history
+cleared; undoing the delete restores the file without reopening it). Deleting the project's startup scene succeeds
+and emits warning {code: "STARTUP_SCENE_DELETED"}. previous is what an import's undo passes: the .meta (metaBase64)
+and the record (registered) that were there before the file came, which are left as they were.
 
 Arguments:
 
@@ -78,6 +79,7 @@ Arguments:
 |---|---|---|---|
 | `asset` | `string` | yes | |
 | `closeOpenScene` | `boolean` | no | |
+| `force` | `boolean` | no | |
 | `previous` | `object` | no | |
 | `previous.metaBase64` | `string` | no | |
 | `previous.registered` | `boolean` | no | |
@@ -180,13 +182,14 @@ Result:
 
 Flags: `mutates`, `requires_project`, `on_disk`
 
-Requires contentBase64 or metaBase64 or both. Metadata alone restores only the .meta of a registered asset with the
-same uuid. It keeps current sub-asset ids and restores old paths only if their ids are unused in this .meta. It
-overwrites external changes to the importer and settings and imports the current source unless the saved importer is
-empty. A failed metadata restore reports unchanged when it preserved the previous settings. With content, replaces
-the source and optionally its .meta. A failed import restores previous files or keeps a new file marked failed for
-another attempt. Undo restores the replaced bytes or deletes a new asset. Refreshes it and changed sub-assets,
-retrying failed loads. Restoring a different importer can change the slot's type.
+History alone may restore a missing record via missingUuid and missingBase64. Other requests require contentBase64
+or metaBase64 or both. Metadata alone restores only the .meta of a registered asset with the same uuid. It keeps
+current sub-asset ids and restores old paths only if their ids are unused in this .meta. It overwrites external
+changes to the importer and settings and imports the current source unless the saved importer is empty. A failed
+metadata restore reports unchanged when it preserved the previous settings. With content, replaces the source and
+optionally its .meta. A failed import restores previous files or keeps a new file marked failed for another attempt.
+Undo restores the replaced bytes or deletes a new asset. Refreshes it and changed sub-assets, retrying failed loads.
+Restoring a different importer can change the slot's type.
 
 Arguments:
 
@@ -194,6 +197,8 @@ Arguments:
 |---|---|---|---|
 | `path` | `string` | yes | |
 | `contentBase64` | `string` | no | |
+| `missingBase64` | `string` | no | |
+| `missingUuid` | `string` | no | |
 | `metaBase64` | `string` | no | |
 
 Result:
@@ -1486,8 +1491,8 @@ Flags: `mutates`, `requires_project`, `requires_scene`, `async`, `on_disk`, `syn
 Writes an instance's current state back into its prefab asset. While playing the file change is kept: play.stop
 records it for undo with the session's other file changes. Asynchronous: it answers once the prefab is loaded (at
 once when it is resident or inside editor.batch) and applies the instance as it is then, with STALE_STATE when the
-scene or the play state changed or the entity left the instance. An instance of a prefab in the engine's or a
-module's read-only content is READ_ONLY_MOUNT.
+scene or the play state changed or the entity left the instance. An instance of a prefab in the engine's read-only
+content is READ_ONLY_MOUNT.
 
 Arguments:
 
@@ -1509,7 +1514,7 @@ Flags: `mutates`, `requires_project`, `requires_scene`, `editing_only`, `async`,
 Saves an entity's subtree as a .prefab.json asset and marks the subtree as its first instance. Editing state only:
 play.stop would discard the marked instance and keep the file. Asynchronous: it answers once the new prefab has
 loaded (inside editor.batch at once), with STALE_STATE and the file removed when the scene, the play state, the
-entity or its subtree changed meanwhile. A path in the engine's or a module's read-only content is READ_ONLY_MOUNT.
+entity or its subtree changed meanwhile. A path in the engine's read-only content is READ_ONLY_MOUNT.
 
 Arguments:
 
@@ -2074,7 +2079,7 @@ Result:
 Flags: `mutates`, `requires_scene`, `editing_only`, `no_undo`
 
 Writes the open scene to its path. Editing state only: while playing, the scene holds the play session's state,
-which play.stop discards. A scene whose path is in the engine's or a module's read-only content is READ_ONLY_MOUNT.
+which play.stop discards. A scene whose path is in the engine's read-only content is READ_ONLY_MOUNT.
 
 Arguments:
 
@@ -2089,7 +2094,7 @@ Result:
 Flags: `mutates`, `requires_scene`, `editing_only`, `no_undo`
 
 Writes the open scene to a new path, which becomes its path. Editing state only, like scene.save. A path in the
-engine's or a module's read-only content is READ_ONLY_MOUNT.
+engine's read-only content is READ_ONLY_MOUNT.
 
 Arguments:
 
@@ -2413,8 +2418,7 @@ one). When ui.registry is empty it also writes the empty registry assets://ui/pr
 file exists) and sets ui.registry to it, and sets ui.default_font to the engine font when that is empty too; values
 already set are kept. A contract name another document of the project uses, UiLibrary, a name the generated code
 takes, Conjure, System or the name of a Conjure SDK type (Log, Time...) is UI_CONTRACT_NAME_TAKEN; a path in the
-engine's or a module's read-only content is READ_ONLY_MOUNT. This version creates SCREEN documents. Undo removes
-what it wrote.
+engine's read-only content is READ_ONLY_MOUNT. This version creates SCREEN documents. Undo removes what it wrote.
 
 Arguments:
 
@@ -2446,7 +2450,7 @@ route). A node is named by its id or its name, a member by its name; ids are ass
 expectedRevision is the revision ui.get gave: another one is STALE_STATE with details.revision. A document the edit
 leaves invalid is refused with every problem in details.diagnostics. The reply's documentRevision is the next
 expectedRevision; contractChanged says when ui.generate has new code to write. Edit, undo and redo refresh the
-loaded document. A path in the engine's or a module's read-only content is READ_ONLY_MOUNT.
+loaded document. A path in the engine's read-only content is READ_ONLY_MOUNT.
 
 Arguments:
 

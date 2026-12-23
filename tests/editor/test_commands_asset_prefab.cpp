@@ -49,6 +49,7 @@
 #include <format>
 #include <fstream>
 #include <optional>
+#include <random>
 #include <span>
 #include <string>
 #include <string_view>
@@ -3965,6 +3966,421 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK_FALSE(editor.context().has_scene());
     }
 
+    TEST_CASE("regression - #382 a missing model is still used by a prefab and a resaved scene through its mesh") {
+        editor_test::headless_editor editor = {};
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        constexpr std::string_view PATH = "assets://models/robot.gltf";
+        const auto file = editor.project_directory() / "assets" / "models" / "robot.gltf";
+        write_file(file, TRIANGLE_GLTF);
+        (void) editor.ok("asset.import", core::json::object({{"source", PATH}}));
+        const auto id = database.find_by_path(PATH);
+        const auto mesh = database.find_by_path("assets://models/robot.gltf#mesh/0");
+        REQUIRE(id.has_value());
+        REQUIRE(mesh.has_value());
+
+        // First save registers the empty scene. The edit is saved over the same path and closed before
+        // a watcher pass. The prefab and both scene entities refer to the child uuid, never the model's.
+        (void) editor.ok("scene.save");
+        const auto component = core::json::object({{"mesh", mesh->to_string()}});
+        const auto components = core::json::object({{"conjure.renderer.mesh_renderer", component}});
+        const auto args = core::json::object({{"name", "Robot"}, {"components", components}});
+        const auto created = editor.ok("entity.create", args);
+        (void) editor.ok("prefab.create", core::json::object({
+          {"entity", created.root()["guid"].as_string()},
+          {"path", "prefabs/robot"},
+        }));
+        (void) editor.ok("entity.create", args);
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.close");
+
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(file, error));
+        CONJURE_REQUIRE_OK(database.mark_source_missing(*id));
+        const auto meta = editor.project_directory() / "assets" / "models" / "robot.gltf.meta";
+        const auto before = editor_test::read_text_file(meta);
+        const u64 revision = editor.context().undo().revision();
+        const auto refused = editor.send("asset.delete", core::json::object({{"asset", id->to_string()}}));
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+        const auto details = refused.errorDetails.root();
+        CHECK(details["missingSource"].as_bool());
+        CHECK(details["path"].as_string() == PATH);
+        CHECK(details["count"].as_u64() == 2);
+        REQUIRE(details["references"].size() == 2);
+        CHECK(details["references"][0].as_string() == "assets://prefabs/robot.prefab.json");
+        CHECK(details["references"][1].as_string() == TEST_SCENE);
+        CHECK(database.contains(*id));
+        CHECK(database.contains(*mesh));
+        CHECK(editor_test::read_text_file(meta) == before);
+        CHECK(editor.context().undo().revision() == revision);
+        (void) editor.ok("asset.delete", core::json::object({{"asset", PATH}, {"force", true}}));
+        CHECK_FALSE(database.contains(*id));
+        CHECK_FALSE(database.contains(*mesh));
+        CHECK_FALSE(std::filesystem::exists(meta));
+        for (usize round = 0; round < 2; ++round) {
+            REQUIRE(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+            CHECK(database.find_by_path(PATH) == id);
+            CHECK(database.find_by_path("assets://models/robot.gltf#mesh/0") == mesh);
+            CHECK_FALSE(std::filesystem::exists(file));
+            CHECK(editor_test::read_text_file(meta) == before);
+            REQUIRE(editor.ok("history.redo").root()["applied"].as_u64() == 1);
+            CHECK_FALSE(database.contains(*id));
+            CHECK_FALSE(database.contains(*mesh));
+            CHECK_FALSE(std::filesystem::exists(meta));
+        }
+    }
+
+    TEST_CASE("regression - #382 a missing texture reports the full count and the first twenty paths in order") {
+        editor_test::headless_editor editor = {};
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        constexpr std::string_view PATH = "assets://textures/cell.png";
+        const auto file = editor_test::write_tiny_png(editor.project_directory() / "assets" / "textures" / "cell.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", PATH}}));
+        const auto texture = database.find_by_path(PATH);
+        REQUIRE(texture.has_value());
+        const std::string sprite = editor.create_entity("Cell");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", sprite},
+          {"type", "sprite"},
+          {"value", core::json::object({{"texture", texture->to_string()}})},
+        }));
+
+        // The first alphabetical path drops its reference on a second save. An entity named with
+        // the exact uuid is just text and must not bring the scene back into the list.
+        for (u32 index = 22; index > 0; --index) {
+            CAPTURE(index);
+            const auto path = std::format("scenes/ref-{:02}", index);
+            (void) editor.ok("scene.save_as", core::json::object({{"path", path}}));
+        }
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", sprite}}));
+        (void) editor.create_entity(texture->to_string());
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.close");
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(file, error));
+        CONJURE_REQUIRE_OK(database.mark_source_missing(*texture));
+        const auto refused = editor.send("asset.delete", core::json::object({{"asset", PATH}}));
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+        const auto details = refused.errorDetails.root();
+        CHECK(details["missingSource"].as_bool());
+        CHECK(details["path"].as_string() == PATH);
+        CHECK(details["count"].as_u64() == 21);
+        const auto names = details["references"];
+        REQUIRE(names.size() == 20);
+        for (usize index = 0; index < names.size(); ++index) {
+            CAPTURE(index);
+            CHECK(names[index].as_string() == std::format("assets://scenes/ref-{:02}.scene.json", index + 2));
+        }
+    }
+
+    TEST_CASE("regression - #382 the edit scene counts once when it has an unsaved reference to a missing asset") {
+        editor_test::headless_editor editor = {};
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        constexpr std::string_view PATH = "assets://textures/sky.png";
+        const auto file = editor_test::write_tiny_png(editor.project_directory() / "assets" / "textures" / "sky.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", PATH}}));
+        const auto texture = database.find_by_path(PATH);
+        REQUIRE(texture.has_value());
+        (void) editor.ok("scene.save");
+        const auto sprite = core::json::object({{"texture", texture->to_string()}});
+        const auto components = core::json::object({{"conjure.renderer.sprite", sprite}});
+        (void) editor.ok("entity.create", core::json::object({{"name", "Sky"}, {"components", components}}));
+        REQUIRE(editor.context().scene_dirty());
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(file, error));
+        CONJURE_REQUIRE_OK(database.mark_source_missing(*texture));
+        const auto refused = editor.send("asset.delete", core::json::object({{"asset", PATH}}));
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(refused.errorDetails.root()["count"].as_u64() == 1);
+        CHECK(refused.errorDetails.root()["references"][0].as_string() == TEST_SCENE);
+        CHECK(editor.context().scene_dirty());
+    }
+
+    TEST_CASE("regression - #382 a missing file or sidecar that comes back is protected in both directions") {
+        editor_test::headless_editor editor = {};
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto file = editor.project_directory() / "assets" / "gone.cmat";
+        const auto meta = editor.project_directory() / "assets" / "gone.cmat.meta";
+        const auto created = editor.ok("asset.create_material", core::json::object({{"path", "gone"}}));
+        const auto id = core::uuid::parse(created.root()["uuid"].as_string());
+        REQUIRE(id.has_value());
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(file, error));
+        REQUIRE(std::filesystem::remove(meta, error));
+        (void) editor.ok("asset.delete", core::json::object({{"asset", "gone.cmat"}}));
+        REQUIRE_FALSE(database.contains(*id));
+        testing::log_capture logs = {};
+        SUBCASE("source returned before undo") {
+            write_file(file, "outside");
+            (void) editor.ok("history.undo");
+            (void) editor.ok("history.redo");
+            CHECK_FALSE(database.contains(*id));
+            CHECK_FALSE(std::filesystem::exists(meta));
+            CHECK(editor_test::read_text_file(file) == "outside");
+        }
+        SUBCASE("sidecar returned after undo") {
+            (void) editor.ok("history.undo");
+            REQUIRE(database.contains(*id));
+            CHECK_FALSE(std::filesystem::exists(meta));
+            write_file(meta, "another sidecar");
+            (void) editor.ok("history.redo");
+            (void) editor.ok("history.undo");
+            CHECK(database.contains(*id));
+            CHECK_FALSE(std::filesystem::exists(file));
+            CHECK(editor_test::read_text_file(meta) == "another sidecar");
+        }
+        CHECK(logs.contains(core::log_level::WARN, "gone.cmat"));
+        CHECK(logs.count(core::log_level::WARN) == 1);
+    }
+
+    TEST_CASE("regression - #382 a live file without a sidecar comes back with its known ids") {
+        editor_test::headless_editor editor = {};
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto root = editor.project_directory() / "assets";
+        write_file(root / "rock.gltf", TRIANGLE_GLTF);
+        (void) editor.ok("asset.import", core::json::object({{"source", "rock.gltf"}}));
+        const auto primary = database.find_by_path("assets://rock.gltf");
+        const auto child = database.find_by_path("assets://rock.gltf#mesh/0");
+        REQUIRE(primary.has_value());
+        REQUIRE(child.has_value());
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(root / "rock.gltf.meta", error));
+        (void) editor.ok("asset.delete", core::json::object({{"asset", "rock.gltf"}}));
+        (void) editor.ok("history.undo");
+        CHECK(database.find_by_path("assets://rock.gltf") == primary);
+        CHECK(database.find_by_path("assets://rock.gltf#mesh/0") == child);
+        (void) editor.ok("history.redo");
+        CHECK_FALSE(std::filesystem::exists(root / "rock.gltf"));
+        CHECK_FALSE(database.contains(*child));
+    }
+
+    TEST_CASE("regression - #382 outside settings and a client-supplied previous state cannot bypass deletion guards") {
+        editor_test::headless_editor editor = {};
+        const auto created = editor.ok("asset.create_material", core::json::object({{"path", "paint"}}));
+        const auto id = created.root()["uuid"].as_string();
+        const auto meta = editor.project_directory() / "assets" / "paint.cmat.meta";
+        const auto request = core::json::object({
+          {"asset", id}, {"previous", core::json::object({{"registered", true}})}
+        });
+        CHECK(editor.fail("asset.delete", request) == protocol_error_code::INVALID_ARGS);
+        REQUIRE(std::filesystem::is_regular_file(meta));
+        (void) editor.ok("asset.delete", core::json::object({{"asset", id}}));
+        (void) editor.ok("history.undo");
+        auto changed = core::json::document::parse(editor_test::read_text_file(meta));
+        CONJURE_REQUIRE_OK(changed);
+        changed.value().set("settings", core::json::object({{"external", 1}}));
+        const auto text = changed.value().to_string();
+        write_file(meta, text);
+        testing::log_capture logs = {};
+        (void) editor.ok("history.redo");
+        (void) editor.ok("history.undo");
+        REQUIRE(std::filesystem::is_regular_file(meta));
+        CHECK(editor_test::read_text_file(meta) == text);
+        CHECK(logs.contains(core::log_level::WARN, "paint.cmat"));
+    }
+
+    TEST_CASE("regression - #382 redo of a deletion leaves outside changes in place") {
+        editor_test::headless_editor editor = {};
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto file = editor.project_directory() / "assets" / "shared.cmat";
+        const auto meta = editor.project_directory() / "assets" / "shared.cmat.meta";
+        const auto created = editor.ok("asset.create_material", core::json::object({{"path", "shared"}}));
+        const auto id = core::uuid::parse(created.root()["uuid"].as_string());
+        REQUIRE(id.has_value());
+        (void) editor.ok("asset.delete", core::json::object({{"asset", "shared.cmat"}}));
+        REQUIRE_FALSE(database.contains(*id));
+        (void) editor.ok("history.undo");
+        REQUIRE(database.contains(*id));
+        const auto previous = editor_test::read_text_file(meta);
+        write_file(file, "outside");
+        testing::log_capture logs = {};
+        (void) editor.ok("history.redo");
+        (void) editor.ok("history.undo");
+        CHECK(database.contains(*id));
+        CHECK(editor_test::read_text_file(file) == "outside");
+        CHECK(editor_test::read_text_file(meta) == previous);
+        CHECK(logs.contains(core::log_level::WARN, "shared.cmat"));
+        CHECK(logs.count(core::log_level::WARN) == 1);
+    }
+
+    TEST_CASE("regression - #379 asset history preserves outside edits and one file per uuid [slow]") {
+        enum class operation : u8 {
+            IMPORT_FILE,
+            DELETE_FILE,
+            STEP_BACK,
+            STEP_FORWARD,
+            EDIT_FILE,
+            MOVE_FILE
+        };
+
+        struct source {
+            assets::asset_id id = {};
+            std::string path = {};
+            std::string text = {};
+            bool present = true;
+            bool external = false;
+        };
+
+        struct change {
+            usize index = 0;
+            bool created = false;
+        };
+
+        editor_test::headless_editor editor = {};
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        auto &files = editor.context().filesystem();
+        auto &history = editor.context().undo();
+        const usize initialRecords = database.record_count();
+        constexpr std::string_view FOLDER = "assets://history";
+        constexpr std::string_view ORIGINAL = "imported";
+        CONJURE_REQUIRE_OK(files.create_directories(FOLDER));
+        write_file(editor.project_directory() / "incoming.txt", ORIGINAL);
+        usize protectedUndos = 0;
+        usize protectedRedos = 0;
+        for (u64 sequence = 0; sequence < 500; ++sequence) {
+            const u64 seed = 0xC025379ULL + sequence;
+            CAPTURE(sequence);
+            CAPTURE(seed);
+            std::mt19937_64 random(seed);
+            const auto pick = [&random](const auto &choices) {
+                REQUIRE_FALSE(choices.empty());
+                return choices[static_cast<usize>(random() % choices.size())];
+            };
+            std::vector<source> sources = {};
+            std::vector<change> changes = {};
+            usize cursor = 0;
+            // One snapshot for the group. Commands still write the actual source files and sidecars.
+            database.hold_snapshot();
+            for (usize step = 0; step < 10; ++step) {
+                CAPTURE(step);
+                std::vector<usize> present = {};
+                std::vector<usize> deletable = {};
+                for (usize index = 0; index < sources.size(); ++index) {
+                    if (sources[index].present) {
+                        present.push_back(index);
+                        if (!sources[index].external) {
+                            deletable.push_back(index);
+                        }
+                    }
+                }
+                std::vector<operation> choices = {};
+                if (sources.size() < 3) {
+                    choices.push_back(operation::IMPORT_FILE);
+                }
+                if (!deletable.empty()) {
+                    choices.push_back(operation::DELETE_FILE);
+                }
+                if (!present.empty()) {
+                    choices.push_back(operation::MOVE_FILE);
+                    choices.push_back(operation::EDIT_FILE);
+                }
+                if (cursor > 0) {
+                    choices.push_back(operation::STEP_BACK);
+                }
+                if (cursor < changes.size()) {
+                    choices.push_back(operation::STEP_FORWARD);
+                }
+                const operation action = pick(choices);
+                CAPTURE(static_cast<u32>(action));
+                const std::string path = std::format("{}/{}.txt", FOLDER, step);
+                if (action == operation::IMPORT_FILE) {
+                    const auto imported = editor.ok("asset.import", core::json::object({
+                      {"source", "incoming.txt"}, {"destination", path}, {"keepUnclaimed", true}
+                    }));
+                    const auto id = core::uuid::parse(imported.root()["uuid"].as_string());
+                    REQUIRE(id.has_value());
+                    changes.resize(cursor);
+                    changes.push_back({.index = sources.size(), .created = true});
+                    ++cursor;
+                    sources.push_back({.id = *id, .path = path, .text = std::string(ORIGINAL)});
+                } else if (action == operation::DELETE_FILE) {
+                    const usize index = pick(deletable);
+                    (void) editor.ok("asset.delete", core::json::object({{"asset", sources[index].id.to_string()}}));
+                    changes.resize(cursor);
+                    changes.push_back({.index = index, .created = false});
+                    ++cursor;
+                    sources[index].present = false;
+                } else if (action == operation::STEP_BACK || action == operation::STEP_FORWARD) {
+                    const bool undo = action == operation::STEP_BACK;
+                    const auto result = editor.ok(undo ? "history.undo" : "history.redo");
+                    CHECK(result.root()["applied"].as_u64() == 1);
+                    const change &entry = changes[undo ? cursor - 1 : cursor];
+                    source &item = sources[entry.index];
+                    const bool restore = undo != entry.created;
+                    if (!item.external) {
+                        item.present = restore;
+                    } else if (!restore) {
+                        // An earlier import or delete no longer owns the file. Both directions leave it alone.
+                        if (undo) {
+                            ++protectedUndos;
+                        } else {
+                            ++protectedRedos;
+                        }
+                    }
+                    cursor = undo ? cursor - 1 : cursor + 1;
+                } else {
+                    source &item = sources[pick(present)];
+                    item.external = true;
+                    if (action == operation::MOVE_FILE) {
+                        CONJURE_REQUIRE_OK(files.rename(item.path, path));
+                        CONJURE_REQUIRE_OK(files.rename(assets::meta_path_of(item.path), assets::meta_path_of(path)));
+                        const auto moved = database.add_file(path);
+                        CONJURE_REQUIRE_OK(moved);
+                        CHECK(moved.value() == item.id);
+                        item.path = path;
+                    } else {
+                        item.text = std::format("edit {}", step);
+                        CONJURE_REQUIRE_OK(files.write_text_file(item.path, item.text));
+                    }
+                }
+                CHECK(history.can_undo() == (cursor > 0));
+                CHECK(history.can_redo() == (cursor < changes.size()));
+                usize live = 0;
+                for (const source &item : sources) {
+                    CAPTURE(item.path);
+                    const std::string sidecar = assets::meta_path_of(item.path);
+                    if (!item.present) {
+                        CHECK_FALSE(files.exists(item.path));
+                        CHECK_FALSE(files.exists(sidecar));
+                        CHECK_FALSE(database.find(item.id).has_value());
+                        continue;
+                    }
+                    ++live;
+                    const auto content = files.read_text_file(item.path);
+                    CONJURE_REQUIRE_OK(content);
+                    CHECK(content.value() == item.text);
+                    const auto meta = assets::read_asset_meta(files, sidecar);
+                    CONJURE_REQUIRE_OK(meta);
+                    CHECK(meta.value().id == item.id);
+                    CHECK(database.find_by_path(item.path) == item.id);
+                    CHECK(database.asset_path_of(item.id) == item.path);
+                }
+                // No extra pair under an old path and no record unaccounted for by the model.
+                usize count = 0;
+                CONJURE_REQUIRE_OK(files.enumerate(
+                  FOLDER,
+                  core::vfs::enumerate_flags::FILES,
+                  [&](std::string_view, const core::vfs::file_stat &) { ++count; }
+                ));
+                CHECK(count == 2 * live);
+                CHECK(database.record_count() == initialRecords + live);
+            }
+            history.clear();
+            editor.clear_events();
+            for (const source &item : sources) {
+                if (item.present) {
+                    CONJURE_REQUIRE_OK(database.delete_asset(item.id));
+                }
+            }
+            CONJURE_REQUIRE_OK(database.release_snapshot());
+            CHECK(database.record_count() == initialRecords);
+        }
+        CHECK(protectedUndos > 0);
+        CHECK(protectedRedos > 0);
+    }
+
     TEST_CASE("regression - code sweep F656 an asset whose source file vanished answers PATH_NOT_FOUND, an unknown "
       "reference ASSET_NOT_FOUND") {
         editor_test::headless_editor editor = {};
@@ -3983,10 +4399,14 @@ TEST_SUITE("editor/commands_asset_prefab") {
         REQUIRE_FALSE(set.ok);
         CHECK(set.errorCode == protocol_error_code::PATH_NOT_FOUND);
         CHECK(set.errorMessage.find("gone.cmat") != std::string::npos);
-        CHECK(editor.fail(
-          "asset.delete",
-          core::json::object({{"asset", uuid}})
-        ) == protocol_error_code::PATH_NOT_FOUND);
+        // Removing just the missing record remains undoable, including before a watcher pass.
+        const auto meta = editor.project_directory() / "assets" / "materials" / "gone.cmat.meta";
+        const std::string sidecar = editor_test::read_text_file(meta);
+        (void) editor.ok("asset.delete", core::json::object({{"asset", uuid}}));
+        CHECK_FALSE(std::filesystem::exists(meta));
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(meta) == sidecar);
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "materials" / "gone.cmat"));
         // asset.reimport hands the asset to the importer, whose report of the failed read carries no code: the
         // command looks first, and a reimport that cannot read its source does not switch the importer either.
         const protocol_response reimported = editor.send(

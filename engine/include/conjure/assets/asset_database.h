@@ -469,6 +469,22 @@ namespace conjure::assets {
             [[nodiscard]] core::result<void> mark_source_present(const asset_id &id);
 
             /// <summary>
+            /// Captures a primary whose file is absent, its children and its optional .meta for undo. The watcher
+            /// need not have run. Main thread only. The result is opaque and valid only within this database.
+            /// </summary>
+            [[nodiscard]] core::result<std::vector<std::byte>> capture_missing_asset(const asset_id &id) const;
+
+            /// <summary>
+            /// Restores the captured family as MISSING_SOURCE and its original .meta if present. Never creates
+            /// a source. Refuses a new file, sidecar, record or uuid owner. Main thread only.
+            /// </summary>
+            [[nodiscard]] core::result<void> restore_missing_asset(
+              const asset_id &id,
+              std::string_view assetPath,
+              std::span<const std::byte> backup
+            );
+
+            /// <summary>
             /// Reads the .meta of a primary (or of a sub-asset's primary).
             /// </summary>
             [[nodiscard]] core::result<asset_meta> read_meta(const asset_id &id) const;

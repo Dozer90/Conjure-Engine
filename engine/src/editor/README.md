@@ -111,6 +111,10 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    For a numeric enum edit, the editor checks the reflected names and accepts combinations covered by a flag
    enum's declared bits. The check includes nested fields and arrays. Files can still load older numeric
    values. The Inspector may send them back unchanged with another edit, and undo can restore them.
+   If its source is gone, `asset.delete` can forget a record and any surviving sidecar. References in
+   scenes or prefabs require `force`. A refusal reports the full count with up to 20 sorted paths.
+   Undo restores the family and sidecar while leaving its source missing. Redo checks for a returned
+   source, sidecar changes and changes of ownership before forgetting it again.
    `asset.delete` dispatches a second command: for the file behind the open scene, and only with
    `closeOpenScene: true`, it deletes the file and then runs `scene.close {discard: true}` (D20). The delete comes
    first because it is the step that can fail: a file the file system will not remove leaves the scene open

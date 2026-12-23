@@ -120,6 +120,13 @@ class CONJURE_API asset_database
 
 <p>The cache opened by <code><a href="#function-open-1">open</a>()</code>, or <code>nullptr</code>.</p>
 
+#### `capture_missing_asset` {#function-capture-missing-asset}
+
+<div class="function-declaration" id="function-capture-missing-asset-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;std::vector&lt;std::byte&gt;&gt; capture_missing_asset(
+    <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id) <span class="k">const</span>;</code></pre></div>
+
+<p>Captures a primary whose file is absent, its children and its optional .meta for undo. The watcher need not have run. Main thread only. The result is opaque and valid only within this database.</p>
+
 #### `collect_dependents` {#function-collect-dependents}
 
 <div class="function-declaration" id="function-collect-dependents-1"><pre><code><span class="k">void</span> collect_dependents(
@@ -327,6 +334,15 @@ class CONJURE_API asset_database
     std::string_view originalPath);</code></pre></div>
 
 <p>Remembers that a copy took over the uuid of a primary whose own source, at <code>originalPath</code> (an asset path), and its .meta had gone. The hot reload controller calls it; a <code><a href="#function-scan-1">scan</a>()</code> that gives a uuid to a file it knows for a copy remembers the same. The snapshot saves it, so the source gets the uuid back when it returns to that path with its own .meta: from the hot reload controller while the editor is open, else from the next <code><a href="#function-scan-1">scan</a>()</code>. It ends when the asset is at that path again, however it came there, when <code><a href="#function-move-asset-1">move_asset</a>()</code> moves it, and at the first <code><a href="#function-scan-1">scan</a>()</code> that finds no record of the uuid (the asset was deleted, and the delete was not undone). It also ends once the copy is the file people work on: a <code><a href="#function-scan-1">scan</a>()</code> notes what the copy holds, and a later one that finds other content there, and the source still away, ends it. An asset keeps the last 8 such paths.</p>
+
+#### `restore_missing_asset` {#function-restore-missing-asset}
+
+<div class="function-declaration" id="function-restore-missing-asset-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; restore_missing_asset(
+    <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id,
+    std::string_view assetPath,
+    std::span&lt;<span class="k">const</span> std::byte&gt; backup);</code></pre></div>
+
+<p>Restores the captured family as <code>MISSING_SOURCE</code> and its original .meta if present. Never creates a source. Refuses a new file, sidecar, record or uuid owner. Main thread only.</p>
 
 #### `revision` {#function-revision}
 

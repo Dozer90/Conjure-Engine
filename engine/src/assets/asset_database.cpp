@@ -1,5 +1,6 @@
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/log_category.h"
+#include "assets/binary_io.h"
 #include "assets/database_snapshot.h"
 #include "assets/fnv1a.h"
 #include "assets/path_filters.h"
@@ -3008,6 +3009,210 @@ core::result<void> asset_database::set_importer(const asset_id &id, std::string_
     meta.importerVersion = importer->version();
     meta.settings = importer->default_settings();
     return write_meta(id, meta);
+}
+
+namespace {
+    [[nodiscard]] bool restorable_asset_name(std::string_view relative) {
+        return stays_in_mount(relative) && path_utils::normalize(relative) == relative &&
+          first_unportable_name(relative).empty() && relative.find('#') == std::string_view::npos &&
+          !is_meta_path(relative) && !detail::is_temporary_path(relative);
+    }
+
+    /// <summary>
+    /// A missing family can include both children with records and ids retained only in the .meta.
+    /// Neither set may claim the same id under two names or put another id under a name already taken.
+    /// </summary>
+    [[nodiscard]] core::result<std::vector<asset_id>> missing_family_ids(
+      const detail::database_snapshot &family,
+      std::span<const std::byte> sidecar
+    ) {
+        const asset_record &owner = family.records.front().record;
+        core::flat_hash_map<std::string, asset_id> paths = {};
+        core::flat_hash_set<asset_id> ids = {};
+        std::vector<asset_id> claims = {};
+        for (const detail::snapshot_record &item : family.records) {
+            const asset_record &record = item.record;
+            const bool primary = claims.empty();
+            if (record.status != asset_record_status::MISSING_SOURCE || record.mountIndex != owner.mountIndex ||
+                record.relativePath != owner.relativePath || record.is_sub_asset() == primary ||
+                record.parentId != (primary ? asset_id{} : owner.id) || record.id.is_null() ||
+                !ids.insert(record.id).second || !paths.try_emplace(record.subPath, record.id).second) {
+                return core::make_error(assets_error::CACHE_CORRUPT, "inconsistent missing asset records");
+            }
+            for (const std::string &side : item.sideFiles) {
+                const auto parts = split_asset_path(side);
+                if (!parts.has_value() || !stays_in_mount(path_utils::normalize(parts->relativePath))) {
+                    return core::make_error(assets_error::CACHE_CORRUPT, "invalid side file in a missing asset");
+                }
+            }
+            claims.push_back(record.id);
+        }
+        if (sidecar.empty()) {
+            return claims;
+        }
+        std::string_view text(reinterpret_cast<const char *>(sidecar.data()), sidecar.size());
+        if (text.starts_with("\xEF\xBB\xBF")) {
+            text.remove_prefix(3);
+        }
+        CONJURE_TRY_ASSIGN(const auto meta, parse_asset_meta(text));
+        if (meta.id != owner.id) {
+            return core::make_error(assets_error::META_INVALID, "the .meta belongs to a different asset");
+        }
+        std::string_view previous = {};
+        for (const sub_asset_entry &child : meta.subAssets) {
+            const auto [at, added] = paths.try_emplace(child.subPath, child.id);
+            if (child.subPath == previous || at->second != child.id || (added && !ids.insert(child.id).second)) {
+                return core::make_error(assets_error::META_INVALID, "conflicting id for '{}'", child.subPath);
+            }
+            previous = child.subPath;
+            if (added) {
+                claims.push_back(child.id);
+            }
+        }
+        return claims;
+    }
+}
+
+core::result<std::vector<std::byte>> asset_database::capture_missing_asset(const asset_id &id) const {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "capture_missing_asset is main-thread only");
+    CONJURE_TRY(ensure_open());
+    detail::database_snapshot family = {};
+    for (const asset_mount &mount : mMounts) {
+        family.mountNames.push_back(mount.name);
+    }
+    {
+        const std::shared_lock lock(mMutex);
+        const entry *primary = find_entry_locked(id);
+        if (primary == nullptr) {
+            return core::make_error(assets_error::NOT_FOUND, "asset {} is unknown", id);
+        }
+        if (primary->record.is_sub_asset() || is_transient(primary->record.status)) {
+            return core::error(core::error_code::INVALID_ARGUMENT, "only a primary with a stable uuid can be saved");
+        }
+        const auto append = [&family](const entry &item) {
+            family.records.push_back(detail::snapshot_record{
+              .record = item.record,
+              .dependencies = item.dependencies,
+              .sideFiles = item.sideFiles
+            });
+            family.records.back().record.status = asset_record_status::MISSING_SOURCE;
+        };
+        append(*primary);
+        for (const usize child : mChildren[static_cast<usize>(primary - mEntries.data())]) {
+            append(mEntries[child]);
+        }
+    }
+    const asset_record &owner = family.records.front().record;
+    CONJURE_TRY(ensure_writable(owner.mountIndex, owner.relativePath));
+    if (!restorable_asset_name(owner.relativePath) || is_cache_source(owner.mountIndex, owner.relativePath)) {
+        return core::error(core::error_code::INVALID_ARGUMENT, "the missing asset's name cannot be restored");
+    }
+    const std::string path = make_asset_path(mMounts[owner.mountIndex].name, owner.relativePath);
+    const std::string file = file_path_for(owner.mountIndex, owner.relativePath);
+    core::vfs::file_system &files = file_system_of(owner.mountIndex);
+    CONJURE_TRY_ASSIGN(const bool present, delete_file_present(files, file));
+    if (present || find_by_path(path) != id) {
+        return core::error(core::error_code::ALREADY_EXISTS, std::format("'{}' is no longer missing", path));
+    }
+    const std::string metaPath = meta_path_of(file);
+    CONJURE_TRY_ASSIGN(const bool hasMeta, delete_file_present(files, metaPath));
+    std::vector<std::byte> meta = {};
+    if (hasMeta) {
+        CONJURE_TRY_ASSIGN(meta, files.read_file(metaPath));
+        if (meta.empty()) {
+            return core::make_error(assets_error::META_INVALID, "'{}' is empty", metaPath);
+        }
+    }
+    CONJURE_TRY_ASSIGN(const auto claims, missing_family_ids(family, meta));
+    {
+        const std::shared_lock lock(mMutex);
+        for (const asset_id &claimed : claims) {
+            if (claimed == id) {
+                continue;
+            }
+            const entry *known = find_entry_locked(claimed);
+            if ((known != nullptr && known->record.parentId != id) || sub_asset_owner_locked(id, claimed).has_value()) {
+                return core::make_error(assets_error::DUPLICATE_UUID, "another asset owns {} in '{}'", claimed, path);
+            }
+        }
+    }
+    // Retain the exact bytes including unknown keys, whitespace and any byte order mark.
+    std::vector<std::byte> backup = {};
+    detail::byte_writer writer(backup);
+    writer.u64_value(meta.size());
+    writer.bytes(meta);
+    writer.bytes(detail::write_database_snapshot(family));
+    return backup;
+}
+
+core::result<void> asset_database::restore_missing_asset(
+  const asset_id &id,
+  std::string_view assetPath,
+  std::span<const std::byte> backup
+) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "restore_missing_asset is main-thread only");
+    CONJURE_TRY(ensure_open());
+    detail::byte_reader reader(backup);
+    u64 size = 0;
+    std::span<const std::byte> meta = {};
+    if (!reader.u64_value(size) || size > reader.remaining() || !reader.bytes(static_cast<usize>(size), meta)) {
+        return core::make_error(assets_error::CACHE_CORRUPT, "missing asset backup is truncated");
+    }
+    CONJURE_TRY_ASSIGN(auto family, detail::parse_database_snapshot(backup.subspan(reader.cursor())));
+    if (family.records.empty() || !family.taken.empty() || family.mountNames.size() != mMounts.size()) {
+        return core::make_error(assets_error::CACHE_CORRUPT, "invalid missing asset backup");
+    }
+    const asset_record &owner = family.records.front().record;
+    const u32 mount = owner.mountIndex;   // checked by parse_database_snapshot
+    const std::string &relative = owner.relativePath;
+    if (owner.id != id || family.mountNames[mount] != mMounts[mount].name ||
+        make_asset_path(mMounts[mount].name, relative) != assetPath ||
+        !restorable_asset_name(relative) || is_cache_source(mount, relative)) {
+        return core::error(core::error_code::INVALID_ARGUMENT, "the backup does not name this primary asset");
+    }
+    CONJURE_TRY(ensure_writable(mount, relative));
+    CONJURE_TRY_ASSIGN(const auto claims, missing_family_ids(family, meta));
+    {
+        const std::shared_lock lock(mMutex);
+        for (const asset_id &claimed : claims) {
+            if (find_entry_locked(claimed) != nullptr || sub_asset_owner_locked(id, claimed).has_value()) {
+                return core::make_error(assets_error::DUPLICATE_UUID, "{} has a new owner", claimed);
+            }
+        }
+    }
+    core::vfs::file_system &files = file_system_of(mount);
+    const std::string file = file_path_for(mount, relative);
+    const std::string metaPath = meta_path_of(file);
+    CONJURE_TRY_ASSIGN(const bool present, delete_file_present(files, file));
+    CONJURE_TRY_ASSIGN(const bool hasMeta, delete_file_present(files, metaPath));
+    if (present || hasMeta || find_by_path(assetPath).has_value()) {
+        return core::error(core::error_code::ALREADY_EXISTS, std::format("'{}' or its .meta is in use", assetPath));
+    }
+    if (!meta.empty()) {
+        const auto written = files.write_file_atomic(metaPath, meta);
+        if (!written.has_value()) {
+            return io_error("restore", metaPath, written.get_error());
+        }
+    }
+    {
+        const std::unique_lock lock(mMutex);
+        for (detail::snapshot_record &saved : family.records) {
+            mEntries.push_back(entry{
+              .record = std::move(saved.record),
+              .dependencies = std::move(saved.dependencies),
+              .sideFiles = std::move(saved.sideFiles)
+            });
+        }
+        rebuild_indexes_locked();
+        rebuild_graphs_locked();
+        detect_cycles_locked();
+    }
+    refresh_stale({});
+    const auto saved = persist_snapshot();
+    if (!saved.has_value()) {
+        CONJURE_LOG_WARN(LOG_ASSETS, "restored '{}', but could not save its record: {}", assetPath, saved.get_error());
+    }
+    return core::status::success();
 }
 
 core::result<void> asset_database::mark_source_missing(const asset_id &id) {

@@ -756,6 +756,144 @@ TEST_SUITE("assets/asset_database") {
         CHECK(reopened.status_of(robot) == asset_record_status::MISSING_SOURCE);
     }
 
+    TEST_CASE("regression - #382 restoring a missing source keeps its family and the optional original sidecar") {
+        pipeline_fixture fixture = {};
+        fixture.write_source("leaf.ta", "leaf");
+        fixture.write_source("data.bin", "shared");
+        fixture.write_source("top.ta", "dep-path leaf.ta\nside data.bin\nsub Part\nmodel");
+        fixture.scan_and_import();
+        const asset_id top = fixture.id_of("top.ta");
+        const asset_id part = fixture.id_of("top.ta#Part");
+        const asset_id leaf = fixture.id_of("leaf.ta");
+        const auto previous = fixture.database->find(part);
+        REQUIRE(previous.has_value());
+        auto &files = *fixture.fileSystem;
+        auto &database = *fixture.database;
+        CONJURE_REQUIRE_OK(files.remove("assets/top.ta"));
+        const auto meta = files.read_text_file("assets/top.ta.meta");
+        CONJURE_REQUIRE_OK(meta);
+        const std::string original = meta.value() + " \n";
+        bool withMeta = true;
+        SUBCASE("the watcher has yet to report the removal") {
+            CONJURE_REQUIRE_OK(files.write_text_file("assets/top.ta.meta", original));
+        }
+        SUBCASE("the watcher marked the family and the sidecar was removed too") {
+            CONJURE_REQUIRE_OK(database.mark_source_missing(top));
+            CONJURE_REQUIRE_OK(files.remove("assets/top.ta.meta"));
+            withMeta = false;
+        }
+
+        const auto backup = database.capture_missing_asset(top);
+        CONJURE_REQUIRE_OK(backup);
+        for (u32 pass = 0; pass < 2; ++pass) {
+            CAPTURE(pass);
+            CONJURE_REQUIRE_OK(database.delete_asset(top));
+            CHECK_FALSE(database.find(part).has_value());
+            CHECK_FALSE(files.exists("assets/top.ta.meta"));
+            CONJURE_REQUIRE_OK(database.restore_missing_asset(top, "assets://top.ta", backup.value()));
+            CHECK_FALSE(files.exists("assets/top.ta"));
+            CHECK(files.exists("assets/top.ta.meta") == withMeta);
+            if (withMeta) {
+                const auto restored = files.read_text_file("assets/top.ta.meta");
+                CONJURE_REQUIRE_OK(restored);
+                CHECK(restored.value() == original);
+            }
+            const auto repeated = database.capture_missing_asset(top);
+            CONJURE_REQUIRE_OK(repeated);
+            CHECK(repeated.value() == backup.value());
+        }
+
+        asset_database reopened(files, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        CONJURE_REQUIRE_OK(reopened.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(reopened.add_mount("engine", "engine"));
+        CONJURE_REQUIRE_OK(reopened.open(".conjure/cache", "test"));
+        for (const auto *current : {&database, &reopened}) {
+            CHECK(current->find_by_path("assets://top.ta") == top);
+            CHECK(current->find_by_path("assets://top.ta#Part") == part);
+            CHECK(current->status_of(top) == asset_record_status::MISSING_SOURCE);
+            const auto child = current->find(part);
+            REQUIRE(child.has_value());
+            CHECK(child->status == asset_record_status::MISSING_SOURCE);
+            CHECK(child->parentId == top);
+            CHECK(child->type == previous->type);
+            CHECK(child->payloadHash == previous->payloadHash);
+            CHECK(current->dependencies_of(top) == std::vector<asset_id>{leaf});
+            CHECK(current->dependents_of(leaf) == std::vector<asset_id>{top});
+            CHECK(current->owners_of_side_file("assets://data.bin") == std::vector<asset_id>{top});
+        }
+    }
+
+    TEST_CASE("regression - #382 a missing asset never overwrites files or takes an id back from a new owner") {
+        pipeline_fixture fixture(PROBED_DATABASE);
+        fixture.write_source("top.ta", "sub Part\nmodel");
+        fixture.scan_and_import();
+        const asset_id top = fixture.id_of("top.ta");
+        const asset_id part = fixture.id_of("top.ta#Part");
+        auto &files = *fixture.fileSystem;
+        auto &database = *fixture.database;
+        CHECK_FALSE(database.capture_missing_asset(top).has_value());
+        CONJURE_REQUIRE_OK(files.remove("assets/top.ta"));
+        CHECK_FALSE(database.capture_missing_asset(part).has_value());
+        auto backup = database.capture_missing_asset(top);
+        CONJURE_REQUIRE_OK(backup);
+        CONJURE_REQUIRE_OK(database.delete_asset(top));
+        std::string_view path = "assets://top.ta";
+        SUBCASE("a new source") {
+            fixture.write_source("top.ta", "new work");
+        }
+        SUBCASE("a new sidecar") {
+            write_committed_meta(files, "assets/top.ta", 567);
+        }
+        SUBCASE("a different primary holds the old child's id") {
+            fixture.write_source("new.ta", "another model");
+            asset_meta other = {};
+            other.id = part;
+            CONJURE_REQUIRE_OK(write_asset_meta(files, "assets/new.ta.meta", other));
+            CONJURE_REQUIRE_OK(database.add_file("assets://new.ta"));
+        }
+        SUBCASE("a different path") {
+            path = "assets://different.ta";
+        }
+        SUBCASE("the saved record is truncated") {
+            backup.value().pop_back();
+        }
+        SUBCASE("the write is refused") {
+            fixture.probe.fail_call(probe_file_system::operation::WRITE_FILE_ATOMIC, "top.ta.meta", 1);
+        }
+        const auto before = file_contents(files);
+        const u64 revision = database.revision();
+        CHECK_FALSE(database.restore_missing_asset(top, path, backup.value()).has_value());
+        CHECK_FALSE(database.find(top).has_value());
+        CHECK(database.revision() == revision);
+        CHECK(file_contents(files) == before);
+    }
+
+    TEST_CASE("regression - #382 capture refuses an unrelated or broken sidecar before deleting anything") {
+        pipeline_fixture fixture = {};
+        fixture.write_source("top.ta", "model");
+        fixture.scan_and_import();
+        const asset_id top = fixture.id_of("top.ta");
+        CONJURE_REQUIRE_OK(fixture.fileSystem->remove("assets/top.ta"));
+        SUBCASE("the sidecar names another primary") {
+            write_committed_meta(*fixture.fileSystem, "assets/top.ta", 891);
+        }
+        SUBCASE("a retained sub-asset id now belongs to another primary") {
+            fixture.write_source("other.ta", "other");
+            const auto other = fixture.database->add_file("assets://other.ta");
+            CONJURE_REQUIRE_OK(other);
+            auto saved = fixture.database->read_meta(top);
+            CONJURE_REQUIRE_OK(saved);
+            saved.value().subAssets.push_back({.subPath = "lost", .id = other.value()});
+            CONJURE_REQUIRE_OK(write_asset_meta(*fixture.fileSystem, "assets/top.ta.meta", saved.value()));
+        }
+        SUBCASE("the sidecar is empty") {
+            CONJURE_REQUIRE_OK(fixture.fileSystem->write_file("assets/top.ta.meta", {}));
+        }
+        const auto before = file_contents(*fixture.fileSystem);
+        CHECK_FALSE(fixture.database->capture_missing_asset(top).has_value());
+        CHECK(file_contents(*fixture.fileSystem) == before);
+    }
+
     TEST_CASE("regression - cycle detection handles a long chain with and without a closing edge") {
         pipeline_fixture fixture = {};
         conjure::testing::log_capture logs = {};
