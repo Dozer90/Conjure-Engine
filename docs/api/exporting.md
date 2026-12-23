@@ -14,8 +14,9 @@ the player it copies into your game, exporting again into the same folder, and h
 ## Exporting your game
 
 1. Choose **File > Export...**. The **Export** panel opens as a floating panel.
-2. Check the **Output directory**. It starts as the `export` folder inside your project. A relative path is inside
-   the project folder.
+2. Check the **Output directory**. It starts as the `export` folder inside your project. A relative path is inside the
+   project folder. **...** at its end opens your system's folder dialog, starting at the folder the field names when it
+   exists.
 3. Press **Export**.
 
 Export uses your current [Project settings](project-settings.md), including changes you just made or undid.

@@ -349,9 +349,9 @@ problem concerns takes the invalid mark.
   the active theme again.
 - **Save** sends `editor.theme.save` with the copy under the name it has. Renamed, the copy is saved as a new theme
   and the original stays; a name another user theme has is refused with `ALREADY_EXISTS`.
-- **Import** reads a theme file from an absolute path typed into the panel and saves it through
-  `editor.theme.save`. **Export** writes the selected theme's file to an absolute path, atomically: a folder takes
-  the theme's file name, anything else is the file.
+- **Import** reads a theme file from an absolute path typed into the panel or chosen with **...** and saves it through
+  `editor.theme.save`. **Export** writes the selected theme's file to an absolute path, typed or chosen with **...**,
+  atomically: a folder takes the theme's file name, anything else is the file.
 - **Two files that name one theme.** The library lists the later one with a `NAME` problem. It can be selected, but
   it offers no action, since the commands act by name; rename its theme or remove its file.
 

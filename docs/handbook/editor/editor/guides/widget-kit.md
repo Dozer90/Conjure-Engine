@@ -74,7 +74,7 @@ current kit context, takes a slot of that size at the layout position, opens the
 | draw shapes, icons, pictures, and text in tokens | `painter` ([Painting](#painting)) |
 | write a widget of your own | a props struct, `measure()`, `draw(widget_scope &, props)`, and `submit()` ([The widget pattern](#the-widget-pattern)) |
 | draw a button, toggle, checkbox, badge, label, or dropdown | the [controls](#controls) |
-| edit a text, a number, a vector, an angle, an enum, or a colour | the [fields](#fields), each returning an `edit_result` |
+| edit a text, a number, a vector, an angle, an enum, a colour, or a path | the [fields](#fields), each returning an `edit_result` |
 | lay out a toolbar, a status bar, a panel, or an inspector | the [containers](#containers) |
 | open a menu, a list, a dialog, or a tooltip | the [popups](#popups) |
 | show many rows or tiles | `tree_view`, `grid_view`, `list_view`, `table_view` ([Views](#views)) |
@@ -279,6 +279,7 @@ does not parse) in the frame it ends. The editor's undo stack coalesces on these
 | `reference_field` | an entity reference: shows a display name at rest, edits the value itself |
 | `colour_swatch` | an 8-bit colour or 3 or 4 float channels; opens the [colour picker](#the-colour-picker), carries its colour by drag and drop, and copies or pastes its hex from its context menu |
 | `asset_slot` | a 22 px thumbnail and a text field. At rest the field shows `display` (the asset's name where the value is its guid), or the value when `display` is empty; an edit edits the value, never the display |
+| `path_field` | a text field for a path (`MONO`; its placeholder a sentence in `BODY`) and a "..." button after it that asks the kit context's `path_picker` (`path_field_props`: `kind` `OPEN_FILE` or `PICK_FOLDER`, one file type as `filterName` and `extensions`, the start `folder`, `live`). The chosen path fills the field as one whole edit (`started`, `changed` and `committed` in one frame); a cancel leaves it, and only the caller acts on the path. A folder field with no `folder` opens at its own path. The button is disabled, its tooltip saying why, while the context has no picker or the marks hold `READ_ONLY`. The picker waits for the person: the frame stands still until the dialog closes |
 
 `format_number` and `parse_number` are the text rules of number fields.
 
@@ -476,6 +477,12 @@ Game panel, have the next frame's events.
 registry, the edit session text fields share, and the frame record. `begin_frame()` and `end_frame()` bracket a kit
 frame. `current()`, `set_current()`, and `current_kit_scope` choose the context the free functions use.
 
+`picker()` and `set_picker()` hold the `path_picker` that path fields ask: `pick`, a
+`std::function<std::optional<std::string>(const path_request &)>` that shows a dialog and waits, and `unavailable`, the
+sentence the disabled "..." shows when there is none. The kit knows no platform. The editor's layer fills it from
+`platform::file_picker` in a session a person runs and empties it on detach; a test sets one that answers at once, and a
+context without one keeps "..." disabled.
+
 `apply_theme(theme, uiScale)` resolves the tokens at `uiScale` and writes ImGui's global style through the stock
 colour table (`stock_colours()`), which puts every ImGui colour in one group: `PRIMITIVE` (a token, drawn by ImGui's
 own primitives), `HIDDEN` (transparent) or `STOCK_WIDGET` (read only by ImGui's stock widgets).
@@ -570,6 +577,7 @@ to try. The Theme dropdown names the shown theme, and its menu switches between 
 | `edit_result vector_field(std::string_view key, std::span<f32> values, const vector_field_props &props = {}, const std::optional<rect> &bounds = std::nullopt)` | 2 to 4 floats; `angle_field` edits degrees alike |
 | `edit_result enum_field(std::string_view key, usize &selected, const enum_field_props &props, const std::optional<rect> &bounds = std::nullopt)` | a choice from a list of names |
 | `edit_result colour_swatch(std::string_view key, theme_colour &value, const colour_swatch_props &props = {}, const std::optional<rect> &bounds = std::nullopt)` | a colour; an overload takes `std::span<f32>` channels |
+| `edit_result path_field(std::string_view key, std::string &value, const path_field_props &props = {}, const std::optional<rect> &bounds = std::nullopt)` | a path, typed or chosen in the system's dialog; its text field is keyed `key` itself, its button `"pick"` under the key |
 | `std::optional<f64> parse_number(std::string_view text)` | the text rule of number fields; `format_number` writes one |
 | `edit_result colour_picker(std::string_view key, theme_colour &value, const colour_picker_props &props = {}, const std::optional<rect> &bounds = std::nullopt)` | the colour picker; an overload takes float channels |
 | `edit_result gradient_stops(std::string_view key, std::vector<theme_gradient_stop> &stops, const gradient_stops_props &props = {}, const std::optional<rect> &bounds = std::nullopt)` | the gradient stop editor |

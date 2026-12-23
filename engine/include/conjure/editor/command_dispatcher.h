@@ -127,7 +127,7 @@ namespace conjure::editor {
 
             /// <summary>
             /// Moves the deadline of every pending request 'seconds' later: time the editor stood still where no
-            /// request could complete (a system file dialog the person had open, #316) does not count against their
+            /// request could complete (a system file dialog the person had open) does not count against their
             /// timeout. The editor's file picker calls it with how long its dialog was up. 0 or less changes nothing.
             /// </summary>
             void extend_deadlines(f64 seconds) noexcept;

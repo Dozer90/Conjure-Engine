@@ -128,7 +128,8 @@ clipboard, monitors), `user_config_directory()` (it reads the process environmen
 thread could change) and every `input` mutation (`apply`, `inject`, `end_frame`, `release_all`) is **main thread
 only** and asserts `core::jobs::is_main_thread()` in Debug and Development. `input::snapshot()` may be read from
 any thread between two `end_frame()` calls; the reference must not be held across one. GLFW callbacks run on the
-main thread inside `glfwPollEvents` and only append to the window's event vector. The module creates no threads.
+main thread inside `glfwPollEvents`, or a file picker's `glfwWaitEventsTimeout`, and only append to the window's event
+vector. The module creates no threads but the file picker's, while its dialog is up.
 
 ## Dependencies
 

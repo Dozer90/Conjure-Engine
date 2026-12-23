@@ -14,7 +14,8 @@
 // core::process (an argument list, never a shell) on a thread of its own, tied to the window on X11 (on Wayland the
 // desktop places it). Both keep the window answering the desktop meanwhile, dropping the input that arrives but for
 // the newest pointer move. macOS (no backend yet), a Linux desktop with neither program and a window of the null
-// backend (headless, --exec and --export runs) have none. Paths come back with '/'. Main thread only.
+// backend (headless runs) have none, and the editor makes none for a windowed --exec or --export run. Paths come
+// back with '/'. Main thread only.
 
 namespace conjure::platform {
 

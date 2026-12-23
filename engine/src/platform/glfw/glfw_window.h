@@ -26,7 +26,7 @@
 // pump_events swaps the pending vector into the delivered one, exactly like the null backend: GLFW
 // raises resize, focus and iconify callbacks synchronously inside setters on Win32 and Cocoa, so a
 // pending buffer that is never cleared at pump start is the only way those events survive until the
-// next pump. Everything runs on the main thread inside pump_events or a setter.
+// next pump. Everything runs on the main thread inside pump_events, a setter or a file picker's wait_events.
 // Fullscreen is borderless (P12): the window drops its decoration and covers its monitor's rectangle without owning
 // the monitor, so focus loss neither minimises it nor keeps it above the application the user switched to. Wayland
 // clients cannot place windows, so there the window owns the monitor through the compositor instead, with GLFW's

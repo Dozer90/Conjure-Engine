@@ -480,7 +480,7 @@ one. `editor_layer` owns it, next to its kit context.
   sets the active one, and edits a working copy: Duplicate makes a copy under a new name, and changing a built-in
   makes a duplicate, since built-ins are read-only. While it has a copy, the whole editor previews the last version of
   it that passes `validate_theme`, so a value typed half-way never makes the editor unreadable. Everything that lasts
-  goes through the `editor.theme.*` commands; Export writes a theme file atomically to a typed path.
+  goes through the `editor.theme.*` commands; Export writes a theme file atomically to a typed or chosen path.
 <!-- doc-content:breakdown:end -->
 
 ## Threading Model

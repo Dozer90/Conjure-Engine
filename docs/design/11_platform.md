@@ -27,7 +27,7 @@ test harness's `input_script` - consumes these three types and nothing else.
 | P5 | Key codes use GLFW's numbering (`key::SPACE == 32`, ..., `key::MENU == 348`, `KEY_COUNT = 512`); mouse buttons, gamepad buttons and axes likewise mirror `GLFW_MOUSE_BUTTON_*`, `GLFW_GAMEPAD_BUTTON_*`, `GLFW_GAMEPAD_AXIS_*`. `key::UNKNOWN = 0` replaces `GLFW_KEY_UNKNOWN (-1)`. | The glfw backend maps with a range check instead of a table; the null backend, the C# `Key` enum and the editor protocol share one stable numbering. |
 | P6 | The snapshot's key bitsets are `key_bitset { std::array<u64, 8> words; }` (512 bits) and gamepads are `std::array<gamepad_state, 4>` with six `f32` axes and `u32` button masks - the same shape as `conjure_input_block` (`03_scripting.md` 2.1). | The scripting subsystem copies the snapshot field by field into the frame block without conversion; the layout is asserted by `static_assert`s on sizes. |
 | P7 | GLFW is initialised **once per process**: the first `create_window(GLFW)` calls `glfwInit()`, a main-thread reference count tracks live glfw windows, and `glfwTerminate()` runs when the last one is destroyed. The error callback is installed before `glfwInit()` and routes every GLFW error to `CONJURE_LOG_ERROR(LOG_PLATFORM, ...)` and into a last-error string that `make_error` messages quote. Amended 2026-12-22: an error the caller expects and reports itself, inside a `glfw::expected_error_scope`, logs at DEBUG instead (6). | GLFW is a process-global library; two owners would double-init or terminate under each other. Tests that create and destroy windows repeatedly stay correct because GLFW documents re-initialisation after terminate. |
-| P8 | Every platform call is **main-thread only** (`CONJURE_ASSERT(core::jobs::is_main_thread())` in Debug on `create_window`, `pump_events`, `inject`, `end_frame`, every window setter, clipboard); the only cross-thread read is `input::snapshot()` between two `end_frame()` calls. No thread is created by this module. | GLFW requires it; the engine already runs the pump and all orchestration on main (`06_engine_loop.md` D1, 5). |
+| P8 | Every platform call is **main-thread only** (`CONJURE_ASSERT(core::jobs::is_main_thread())` in Debug on `create_window`, `pump_events`, `inject`, `end_frame`, every window setter, clipboard); the only cross-thread read is `input::snapshot()` between two `end_frame()` calls. No thread is created by this module, except one short-lived `dedicated_thread` while a file picker's dialog is up (4.6). | GLFW requires it; the engine already runs the pump and all orchestration on main (`06_engine_loop.md` D1, 5). |
 | P9 | Sizes come in two coordinate systems and both are always available: `window_size()` in logical screen coordinates and `framebuffer_size()` in pixels; `content_scale()` is their ratio per axis. Mouse positions are reported in logical coordinates. The glfw backend sets `GLFW_SCALE_TO_MONITOR` and `GLFW_SCALE_FRAMEBUFFER` (3.4) so high-DPI behaves the same on Windows, X11, Wayland and macOS. | The swapchain needs pixels, ImGui and picking need logical coordinates plus the scale; exposing both removes every per-OS branch outside the backend. |
 | P10 | Resize events are **coalesced**: a pump that saw several framebuffer size callbacks appends exactly one `framebuffer_resized_event` with the final size at the end of the pump. A `0 x 0` framebuffer (minimised) is delivered as-is; `is_minimised()` becomes true. | The engine resizes the swapchain per event (`06_engine_loop.md` 3.1 step 3); ten resizes in one drag must not mean ten swapchain rebuilds. |
 | P11 | Gamepads are polled, not event driven: each pump calls `glfwGetGamepadState` for the up to four connected gamepad-mapped joysticks and diffs against the previous poll, emitting `gamepad_button_event`s (edges) and `gamepad_axis_event`s (changed values). Joysticks without a gamepad mapping are ignored. Triggers are remapped from GLFW's `[-1, 1]` to `[0, 1]`; sticks stay `[-1, 1]`; no dead zone is applied here. | GLFW has no gamepad button events; polling once per frame on main is the documented pattern. Dead zones are a gameplay/bindings concern and must be identical on both backends, which is only possible if the platform layer applies none. |
@@ -291,7 +291,7 @@ release a no-op.
    `glfwCreateWindow(width, height, title, monitor, nullptr)`; failure -> `WINDOW_CREATE_FAILED`.
 4. `glfwSetWindowUserPointer(this)`; install callbacks: key, char, cursor pos, cursor enter, mouse button, scroll,
    drop, framebuffer size, window content scale, focus, iconify, close, joystick (process-wide; dispatched to the
-   single live window). Callbacks only ever run inside `glfwPollEvents`, i.e. inside `pump_events` on main.
+   single live window). Callbacks run on main, inside `pump_events` or a file picker's wait (`wait_events`, 4.6).
 5. Read the initial `framebuffer_size`, `window_size`, `content_scale`, focus and iconified state; scan joysticks
    `GLFW_JOYSTICK_1..16`, assign up to four `glfwJoystickIsGamepad` ones to slots in id order and queue a
    `gamepad_connection_event` for each so the first pump reports them. Apply `gamepadMappings` if non-empty.
@@ -372,6 +372,7 @@ classes with out-of-line definitions and on free functions defined in `.cpp`.
 | `window.h` | `window_flags`, `display_server_hint`, `cursor_mode`, `cursor_shape`, `window_desc`, `class window`, `create_window` |
 | `null_backend.h` | `class null_backend final : public window` with the simulation controls of 3.5 |
 | `user_directories.h` | `[[nodiscard]] core::result<std::filesystem::path> user_config_directory()` (P16) |
+| `file_picker.h` | `file_picker_kind`, `file_picker_filter`, `file_picker_request`, `class file_picker` (`pick`, `available`, `unavailable_reason`), 4.6 (added 2026-12-23, #316) |
 | `platform.h` | umbrella include; `[[nodiscard]] std::string_view backend_version_string(backend_kind) noexcept` (`glfwGetVersionString()` / `"null"`) |
 
 ### 4.1 `platform_error.h` and `backend.h`
@@ -542,15 +543,47 @@ namespace conjure::platform {
 `[[nodiscard]] usize pending_event_count() const noexcept`, and `static std::unique_ptr<null_backend> create(const window_desc &)`
 (what `create_window` calls for `NULL_BACKEND`). `as_null()` returns `this`.
 
+### 4.6 `file_picker.h` (added 2026-12-23, #316)
+
+`class CONJURE_API file_picker final` is the system's open-file and pick-folder dialog of one window, which must outlive
+it. `explicit file_picker(window &)` finds the dialog; `available()` and `unavailable_reason()` say whether there is
+one, the reason a sentence for the person. `pick(const file_picker_request &) -> std::optional<std::string>` shows the
+dialog and waits until the person closes it, on the main thread only: the caller's frame stands still. A request holds
+`file_picker_kind` (`OPEN_FILE` or `PICK_FOLDER`, an existing file or folder), the file types (`file_picker_filter
+{name, extensions}`, extensions without dots and a space apart, `*` any file; files only, the first chosen as it opens)
+and the start folder (empty or missing: the system's choice; relative: against the working folder). Paths are UTF-8 both
+ways and come back with `/`; `nullopt` is a cancel, no picker, or a failure that is logged.
+
+- **Windows:** the COM `IFileOpenDialog`, owned by the window, on the main thread when that is in a single-threaded
+  apartment and otherwise on a `dedicated_thread` of its own (ole32, shell32 and uuid ship with Windows).
+- **Linux:** `zenity`, or `kdialog` when there is no zenity on `PATH`, run through `core::process` (an argument list,
+  never a shell) on a `dedicated_thread` until its output is drained. On X11 the dialog is tied to the window with
+  `--attach`; a zenity that refuses it (exit 255) runs once more without it. On Wayland the desktop places it. Exit 0 is
+  a pick and 1 a cancel; any other code is a WARN with the program's first line of standard error. Only the answer's
+  final line break is stripped.
+- **Everywhere:** a path given back that does not exist is a WARN and no pick. While the dialog runs on a thread of its
+  own, `glfw_window::wait_events` keeps the window answering the desktop and drops the presses, text and scrolls that
+  arrive and every pointer move but the newest, so the first click afterwards lands where the pointer is; releases and
+  window events are kept. On a Windows main thread in a single-threaded apartment the dialog shows on that thread, and
+  its own message loop serves the window.
+- **None:** macOS (no dialog yet), a Linux desktop with neither program ("No file picker found (zenity or kdialog): type
+  the path, or install one.") and a window of the null backend (headless runs). In a windowed `--exec` or `--export` run
+  the editor makes no picker (`04_editor.md` 3.14).
+
+No new dependency: the editor reaches it through the kit's `path_picker` hook (`04_editor.md` 3.16, `kit_context.h`),
+which `editor_layer` fills.
+
 ### 4.5 Files
 
 `engine/src/platform/`: `platform.cpp` (log category, `create_window`, backend queries, version string),
 `platform_error.cpp`, `enum_names.cpp` (all `to_string`/`parse_*`), `event.cpp`, `input_state.cpp`, `input.cpp`,
-`null_backend.cpp`, `glfw/glfw_window.{h,cpp}` (window + callbacks + gamepad poll), `glfw/glfw_context.{h,cpp}`
-(init reference count, error callback, last error, joystick dispatch), `glfw/glfw_native.cpp` (the only file
-including `glfw3native.h`, one `#if CONJURE_PLATFORM_*` block per OS, CONVENTIONS 3), `user_directories.cpp` +
+`null_backend.cpp`, `glfw/glfw_window.{h,cpp}` (window + callbacks + gamepad poll), `glfw/glfw_context.{h,cpp}` (init
+reference count, error callback, last error, joystick dispatch), `glfw/glfw_native.cpp` (the only file including
+`glfw3native.h`, one `#if CONJURE_PLATFORM_*` block per OS, CONVENTIONS 3), `user_directories.cpp` +
 `user_directories_internal.h` (the pure resolver of P16) with `user_directories_windows.cpp` or
-`user_directories_posix.cpp` (picked by `if(WIN32)`), `README.md`. CMake:
+`user_directories_posix.cpp`, `file_picker.cpp` + `file_picker_internal.h` (the argument lists, the output and exit-code
+rules and the input filter, tested without a dialog) with `file_picker_windows.cpp` or `file_picker_posix.cpp` (both
+pairs picked by `if(WIN32)`), `README.md`. CMake:
 `conjure_add_module(platform SOURCES ... PUBLIC_DEPS conjure_core PRIVATE_DEPS $<$<BOOL:${CONJURE_PLATFORM_GLFW}>:conjure::thirdparty::glfw>)`
 with the new option `CONJURE_PLATFORM_GLFW` (default ON; OFF yields a null-only library for server builds;
 listed in `ARCHITECTURE.md` 9, R59), private definition `CONJURE_PLATFORM_HAS_GLFW=0|1`. `Dependencies.cmake` pins GLFW `3.4` with `GLFW_BUILD_DOCS/EXAMPLES/TESTS
@@ -566,8 +599,8 @@ libxkbcommon-dev wayland-protocols xorg-dev`), `GLFW_LIBRARY_TYPE STATIC`.
 | `create_window`, `~window`, `pump_events`, every window setter/getter that touches GLFW, clipboard, `monitors()` | main only | asserted in Debug via `core::jobs::is_main_thread()`; GLFW's own rule |
 | `input::apply/inject/end_frame/release_all` | main only | the editor's protocol server polls on main (R38), so `input.inject` is main too |
 | `input::snapshot()` | any | returns a reference to data written only inside `end_frame()`; readers must not hold it across an `end_frame()` (the engine reads it in frame step 5, scripting copies it into the frame block) |
-| GLFW callbacks, joystick callback | main, inside `glfwPollEvents` | they only append to `mEvents`; no callback calls back into the engine |
-| Threads created | none | `08_testing.md` 8.1 and CONVENTIONS 3 |
+| GLFW callbacks, joystick callback | main, inside `glfwPollEvents` or a file picker's `glfwWaitEventsTimeout` (4.6) | they only append to `mEvents`; no callback calls back into the engine |
+| Threads created | none, except one short-lived `dedicated_thread` while a file picker's dialog is up (4.6) | `08_testing.md` 8.1 and CONVENTIONS 3 |
 
 Ownership: `engine::application` owns the `window` and the `input` through `engine_services` (`platform_subsystem`,
 startup step 6, shut down last, R22) and exposes `engine_context::window` / `input` as non-owning pointers. The
@@ -713,6 +746,7 @@ fixture owns a `memory_guard` and a `log_capture`; no test needs a display unles
 | `test_window.cpp` | `window_desc` defaults; `INVALID_DESC` for zero size and long title; `create_window(NULL_BACKEND)` happy path; `as_null()` non-null; title/size/cursor/clipboard round trips; `set_fullscreen` resizes to the virtual mode and `MONITOR_NOT_FOUND` for index 1; `required_vulkan_instance_extensions` empty; `create_vulkan_surface` -> `VULKAN_UNSUPPORTED`; second window asserts (`CONJURE_CHECK_ASSERTS`) |
 | `test_null_backend.cpp` | 1280x720 under headless size; `pump_events` empty by default; `push_event` delivered exactly once on the next pump and the span invalidated by the following pump; `simulate_resize` -> one `framebuffer_resized_event` with `framebuffer == round(size * scale)`; `simulate_content_scale`; `simulate_focus(false)` -> `focus_event`; `simulate_minimise`; `simulate_close` -> `close_event` and `should_close()`; `simulate_drop_files` paths valid until next pump; pump after the first frame allocation-free |
 | `test_platform.cpp` | umbrella compiles alone; `backend_version_string(NULL_BACKEND) == "null"` |
+| `test_file_picker.cpp` | a null-backend window has no picker, says why and never opens; the presses, text and scrolls a waiting picker drops and the newest pointer move it keeps, in order; extension patterns; the zenity and kdialog argument lists and the X11 parent; the answer without its final break; the exit-code WARN text; a relative start folder made absolute; a pick that does not exist is logged and no pick |
 | `test_user_directories.cpp` | the rule of each convention through the private resolver with the environment given as values: APPDATA and the USERPROFILE fallback, backslashes and UNC folders, XDG_CONFIG_HOME absolute / relative / unset, the user database's home, macOS ignoring XDG_CONFIG_HOME, user names outside ASCII, lexical normalisation, `NOT_FOUND`; `is_absolute_for` on every host; the host's own answer is absolute, normal and named Conjure / conjure, or `NOT_FOUND` |
 | `test_window_events.cpp` | full frame of 3.1 against a null window: resize delivered and coalesced (two `simulate_resize` -> last size only), focus loss releases held keys through `input::apply`, close requested, drop files |
 | `test_backend_selection.cpp` | `create_window` with `GLFW` when not compiled -> `BACKEND_NOT_COMPILED`; `parse_backend_kind` error; `window_settings` -> `window_desc` mapping used by the engine (headless -> null, 1280x720) |

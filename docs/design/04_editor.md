@@ -1088,17 +1088,28 @@ As built (2026-11-17), the shell around the panels (code sweep F105, F107):
   button is gone since 2026-12-09 (editor UX round 2, #249): no toolbar control pins, and the Persist panel lists the
   pins (3.13).
 - **Menus.** As drawn above, with these choices: Edit > Preferences > Themes... opens the Theme editor (3.15; also on
-  the start screen, since themes belong to no project); Assets holds Import, New Folder and New Material (`asset.import`, `asset.create_folder`,
-  `asset.create_material`), then, after a separator, New script... (`script.create {name, template}`) and Compile
-  scripts (`script.compile`, then `script.reload`); Entity holds Create Empty (a root entity), Create Child and
-  Duplicate for the primary selection, Delete for the selection, then a group of Attach script...
-  (`script.attach {entity, className}`) and Create prefab... (`prefab.create {entity, path}`) for the primary
-  selection, and Focus (`view.focus` without an entity: it frames the selection, or the whole scene when nothing is
-  selected); Help holds About (version, build configuration, GPU adapter, AI port) and the
-  port. There is no native file dialog (it would be a new dependency): paths are typed or pasted into in-app fields
-  that check them first and say what to do. Import's Into is a folder: a file from outside the project is copied into
-  it under its own name. While one of the workspace's dialogs is up the global shortcuts wait (ImGui's global routes
-  pass a modal popup).
+  the start screen, since themes belong to no project); Assets holds Import, New Folder and New Material
+  (`asset.import`, `asset.create_folder`, `asset.create_material`), then, after a separator, New script...
+  (`script.create {name, template}`) and Compile scripts (`script.compile`, then `script.reload`); Entity holds Create
+  Empty (a root entity), Create Child and Duplicate for the primary selection, Delete for the selection, then a group of
+  Attach script... (`script.attach {entity, className}`) and Create prefab... (`prefab.create {entity, path}`) for the
+  primary selection, and Focus (`view.focus` without an entity: it frames the selection, or the whole scene when nothing
+  is selected); Help holds About (version, build configuration, GPU adapter, AI port) and the port. The menu dialogs
+  take paths typed or pasted into in-app fields that check them first and say what to do. Import's Into is a folder: a
+  file from outside the project is copied into it under its own name. Amended 2026-12-23 (#316): the start screen's Open
+  and Folder fields, the Assets panel's import field, the Export dialog's output folder and the theme editor's Import
+  and Export rows are `kit::path_field`s, a text field with a "..." button that opens the system's file or folder dialog
+  through `platform::file_picker` (`11_platform.md` 4.6): the COM `IFileOpenDialog` on Windows, zenity or else kdialog
+  run as a program on Linux, so no new dependency. A pick only fills the field, as one edit; the field's own button
+  still acts, as does Enter while a start screen field or the Assets import field is being edited (the Export dialog and
+  the theme rows act on their button only), and typing still works. `editor_layer` gives the kit a picker only in a
+  session a person runs (windowed; not `--exec`, `--export` or headless) and drops it in `on_detach`. While the dialog
+  is up the editor stands still, so Play and protocol requests wait; `command_dispatcher::extend_deadlines` moves the
+  pending deadlines by the time it was up, so none times out for it. A windowed AI session counts as run by a person: an
+  agent that presses "..." blocks the protocol until a person closes the dialog. On Wayland the desktop places the
+  dialog, maybe behind a full-screen editor. macOS has no picker yet, nor has a Linux desktop without zenity or kdialog:
+  there "..." is disabled and its tooltip says why. While one of the workspace's dialogs is up the global shortcuts wait
+  (ImGui's global routes pass a modal popup).
 - **Script and prefab items (as built, code sweep W5-EDITOR-MENUS-B and -C, `editor_workspace_script_menus.cpp`).**
   New script... is in every build and needs a project. Compile scripts is drawn only in a build with the scripting
   module and needs a project, `scripts/Game.csproj`, and no compile pending (the editor's or a protocol client's).

@@ -255,8 +255,9 @@ the engine font, is not listed: you name it by its `engine://` path ([Fonts](fon
 **Type** or **Status**, drag the line just before its name; **Path** takes the rest of the width.
 
 - **Filter** narrows the table to the paths that contain what you type. Letter case must match.
-- The wide field beside it takes a file to import, as a full path or one relative to `assets://`. Press Enter or
-  **Import** to copy it into the project.
+- The wide field beside it takes a file to import, as a full path or one relative to `assets://`. Type it, or press
+  **...** at its end to choose the file in your system's file dialog. Choosing a file only fills the field: press
+  **Import** to copy it into the project, or Enter while you are typing in the field.
 - Double-click a row, or press Enter on it, to open it. A scene opens in place of the current one, and a prefab is
   added to the scene.
 
@@ -611,8 +612,21 @@ For example, a pin on an entity destroyed during play is skipped. Pins are clear
 ![The Help menu](images/editor-tour/menu-help.jxl)
 
 An item that cannot be used right now is greyed. A menu whose items are all greyed has a greyed title. Items whose
-names end in "..." open a dialog first. The editor has no system file picker: dialogs that need a file or folder take
-a typed or pasted path, and check it before anything happens.
+names end in "..." open a dialog first. The dialogs from these menus that need a file or folder take a typed or pasted
+path, and check it before anything happens.
+
+Some path fields have a **...** button at their end: the folder fields of the start screen, the import field of the
+[Assets](#assets) panel, the Export dialog's **Output directory**, and the **Import** and **Export** rows of the
+**Themes** panel. It opens your system's file or folder dialog, and the path you choose fills the field. Nothing else
+happens until you press the button that goes with the field. In the start screen's fields and the Assets import field,
+Enter does the same while you are typing in the field. You can still type the path instead.
+
+> [!NOTE]
+> While the system's dialog is open, the editor stands still until you close it: a game in Play mode does not move, and
+> the requests of an AI tool wait. The editor does not count that wait against their time limits. On Linux the dialog
+> comes from zenity or kdialog: with neither installed, **...** is greyed and its tooltip says to type the path or
+> install one. On macOS there is no dialog yet, so **...** is always greyed. On Wayland your desktop decides where the
+> dialog opens, and it can open behind a full-screen editor.
 
 | Menu | Items |
 |---|---|

@@ -90,7 +90,11 @@ path in one) reaches the client with U+FFFD in place of each bad byte, so every 
   (`BUSY`), each timing out after `--timeout-seconds` (`TIMEOUT`, default 120 s). The prefab commands also carry
   `sync_in_batch`: inside `editor.batch`, or an undo or redo step, they answer at once. Every other asynchronous
   command is `not_in_batch`. A `project.open` restarts the engine and answers every pending request with
-  `CANCELLED`.
+  `CANCELLED`. While a path field's system dialog is up the editor stands still, so every request waits for it; the
+  dispatcher moves the pending deadlines on by the time the dialog was up (`command_dispatcher::extend_deadlines`),
+  so none times out for it. A windowed editor counts as run by a person: a press on "...", by a person or by a tool
+  that drives the real mouse, holds the protocol until a person closes the dialog. A headless, `--exec` or
+  `--export` session has no picker.
 - A headless session that serves the protocol (`--ai-stdio`, `--ai-port`, or plain `--headless`, which serves the
   default port, a bounded `--frames` run included) is paced: its frames come at 60 a second, or at `--target-hz`, and it
   sleeps between them. A request is answered within one frame, as in the window. Requests are taken once a frame, 256 at

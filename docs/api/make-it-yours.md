@@ -171,13 +171,15 @@ colours: a flat colour becomes two equal stops, and a gradient made flat keeps i
 
 ### Share, import and delete themes
 
-The **Files** section and the **Delete** button handle theme files. There is no file browser: type or paste a full
-path, starting at the drive or the root.
+The **Files** section and the **Delete** button handle theme files. Type or paste a full path, starting at the drive or
+the root, or press **...** at the end of the row's field, just before its button, to choose it in your system's dialog.
+Choosing only fills the row: press its button to act.
 
-- **Export.** Select any theme, built-in ones included. Type a folder or a file path into the **Export** row and press
-  **Export**. A folder gets the theme's own file name.
-- **Import.** Type the full path of a theme file into the **Import** row and press **Import**. The theme is saved as
-  one of yours. It replaces a theme of yours that has the same name.
+- **Export.** Select any theme, built-in ones included. Type a folder or a file path into the **Export** row, or choose
+  a folder with **...**, and press **Export**. A folder gets the theme's own file name.
+- **Import.** Type the full path of a theme file into the **Import** row, or choose one with **...** (the dialog shows
+  `.json` files), and press **Import**. The theme is saved as one of yours. It replaces a theme of yours that has the
+  same name.
 - **Delete.** Select one of your themes, press **Delete** and confirm in the **Delete theme** dialog. Deleting the
   theme in use switches the editor to Midnight.
 

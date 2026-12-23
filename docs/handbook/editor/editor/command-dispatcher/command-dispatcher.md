@@ -153,7 +153,7 @@ class CONJURE_API command_dispatcher
 <div class="function-declaration" id="function-extend-deadlines-1"><pre><code><span class="k">void</span> extend_deadlines(
     <a href="../../../engine/core/types.html#symbol-f64">f64</a> seconds) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Moves the deadline of every pending request <code>seconds</code> later: time the editor stood still where no request could complete (a system file dialog the person had open, #316) does not count against their timeout. The editor&#x27;s file picker calls it with how long its dialog was up. 0 or less changes nothing.</p>
+<p>Moves the deadline of every pending request <code>seconds</code> later: time the editor stood still where no request could complete (a system file dialog the person had open) does not count against their timeout. The editor&#x27;s file picker calls it with how long its dialog was up. 0 or less changes nothing.</p>
 
 #### `in_batch` {#function-in-batch}
 

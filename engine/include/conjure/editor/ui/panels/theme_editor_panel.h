@@ -42,9 +42,9 @@
 //   unreadable. Discarding the copy, or closing the panel, shows the active theme again.
 // - Everything that lasts goes through the commands, as a protocol client's would: Set active is editor.theme.set,
 //   Save editor.theme.save, Delete editor.theme.delete (user themes only, after a dialog naming the file), Import reads
-//   a theme file from a path typed into the panel, parses it and saves it through editor.theme.save. Export writes the
-//   selected theme's file to a typed path atomically (a folder takes the theme's file name); the file is no editor
-//   state, so no command exists for it.
+//   a theme file from a path typed into the panel or chosen with "...", parses it and saves it through
+//   editor.theme.save. Export writes the selected theme's file to a typed or chosen path atomically (a folder takes
+//   the theme's file name); the file is no editor state, so no command exists for it.
 //
 // The operations are public, so tests and embedders drive the panel without its widgets. Main thread only.
 

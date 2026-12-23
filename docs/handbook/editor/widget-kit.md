@@ -505,12 +505,12 @@ keyboard focused.
   passive frame scope that never takes the hover (`detail::frame_options`), a `layout_guard`, then one toggle per item
   keyed by index. The checkbox's tick is the icon `check.tick`.
 - **Fields** (`conjure/editor/kit/fields.h`, `fields.cpp`): text, search, number, vector, and angle fields, the enum
-  and reference fields, the colour swatch, and the asset slot. Fields are passive scopes that test the click and the
-  navigation activation themselves, because `ButtonBehavior` would clear the active id on release and end the edit it
-  started. The value is written only on a commit, and the undo stack coalesces from `started` to `committed`. Number
-  fields edit the shortest text that reads back exactly and parse with `std::from_chars`, never ImGui's
-  `TempInputScalar`; integer fields keep 64-bit integers throughout, and infinities and NaN are spelt `inf`, `-inf`
-  and `nan`. A keyboard tweak (Space, then the arrows) is a
+  and reference fields, the colour swatch, the asset slot, and the path field. Fields are passive scopes that test the
+  click and the navigation activation themselves, because `ButtonBehavior` would clear the active id on release and end
+  the edit it started. The value is written only on a commit, and the undo stack coalesces from `started` to
+  `committed`. Number fields edit the shortest text that reads back exactly and parse with `std::from_chars`, never
+  ImGui's `TempInputScalar`; integer fields keep 64-bit integers throughout, and infinities and NaN are spelt `inf`,
+  `-inf` and `nan`. A keyboard tweak (Space, then the arrows) is a
   drag, and Enter during it opens the text edit as the same transaction. A number field with `joinedLeft` paints its
   frame inside `shared_edge_clip`, so the control on its left (the toolbar's Snap button) keeps their shared column.
   A vector field's components abut (`GAP_VECTOR` is 0), each a number field joined to its 15 px axis tag
