@@ -23,6 +23,8 @@
 //                          streams, print "spawned" and exit at once, leaving the grandchild
 //   hold-writers <mode>    keep a child's pipe writers open through wait or destruction (Windows)
 //   share-writers <pid>    give hold-writers copies of both output handles, then exit (Windows)
+//   detached-writers <mode> exercise run, wait or destruction with a detached pipe writer (POSIX)
+//   escape-writers         leave both pipes with a descendant in a new session, then exit (POSIX)
 //   fds                    print how many descriptors from 3 to 1023 are open (POSIX); print 0
 //                          on Windows, where inheritance is limited to the standard handles
 //   wait-for <path>        poll every 5 ms until <path> exists, then exit 0; exit 4 after 60 s
@@ -68,11 +70,14 @@
     #include <Windows.h>
 #else
     #include <fcntl.h>
+    #include <poll.h>
     #include <spawn.h>
+    #include <sys/wait.h>
     #include <unistd.h>
 #endif
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <chrono>
 #include <csignal>
@@ -384,6 +389,69 @@ namespace {
         CloseHandle(child);
         return exited && code == static_cast<DWORD>(SHARED_WRITERS_EXIT_CODE) ? 0 : REPORT_ERROR_EXIT_CODE;
     }
+#else
+    constexpr int DETACHED_WRITERS_EXIT_CODE = 17;
+
+    // A group leader cannot call setsid(), so leave a descendant holding both captured streams.
+    // Only report success after it has left the group and written to each pipe.
+    int escape_writers() {
+        std::array<int, 2> ready = {-1, -1};
+        if (::pipe(ready.data()) != 0) {
+            return REPORT_ERROR_EXIT_CODE;
+        }
+        const pid_t writer = ::fork();
+        if (writer == 0) {
+            ::close(ready[0]);
+            if (::setsid() < 0 || ::write(STDOUT_FILENO, "out", 3) != 3 || ::write(STDERR_FILENO, "err", 3) != 3 ||
+                ::write(ready[1], "!", 1) != 1) {
+                ::_exit(REPORT_ERROR_EXIT_CODE);
+            }
+            ::close(ready[1]);
+            // Watch only for the reader going away, including when the outer timeout kills the helper.
+            // A separate backstop outlasts that timeout in case the host never reports the hangup.
+            pollfd stream = {STDOUT_FILENO, 0, 0};
+            const int result = ::poll(&stream, 1, 15000);
+            ::_exit(result > 0 ? 0 : GIVE_UP_EXIT_CODE);
+        }
+        ::close(ready[1]);
+        char confirmation = 0;
+        const bool escaped = writer > 0 && ::read(ready[0], &confirmation, 1) == 1;
+        ::close(ready[0]);
+        return escaped ? DETACHED_WRITERS_EXIT_CODE : REPORT_ERROR_EXIT_CODE;
+    }
+
+    int detached_writers(const char *self, std::string_view mode) {
+        conjure::core::process_desc desc = {};
+        desc.executable = self;
+        desc.arguments = {"escape-writers"};
+        desc.timeoutSeconds = mode == "destroy" ? 0.0 : 1.0;
+        const auto forward = [](const auto &finished) {
+            if (!finished.has_value() || !finished->timedOut || finished->exitCode != DETACHED_WRITERS_EXIT_CODE) {
+                return REPORT_ERROR_EXIT_CODE;
+            }
+            std::cout << finished->standardOutput;
+            std::cerr << finished->standardError;
+            return 0;
+        };
+        if (mode == "run") {
+            return forward(conjure::core::process::run(desc));
+        }
+        auto started = conjure::core::process::start(desc);
+        if (!started.has_value()) {
+            return REPORT_ERROR_EXIT_CODE;
+        }
+        if (mode == "wait") {
+            return forward(started->wait());
+        }
+        if (mode != "destroy") {
+            return usage(mode);
+        }
+        // Observe the launcher's exit without reaping it or calling process::wait().
+        siginfo_t information = {};
+        const int status = ::waitid(P_PID, static_cast<id_t>(started->process_id()), &information, WEXITED | WNOWAIT);
+        const bool exited = status == 0 && information.si_code == CLD_EXITED;
+        return exited && information.si_status == DETACHED_WRITERS_EXIT_CODE ? 0 : REPORT_ERROR_EXIT_CODE;
+    }
 #endif
 
     // Descriptors beyond the standard three that this process inherited (nothing here opens any).
@@ -655,6 +723,13 @@ int main(int argc, char **argv) {
     }
     if (mode == "hold-writers") {
         return rest.empty() ? usage(mode) : hold_writers(argv[0], rest.front());
+    }
+#else
+    if (mode == "escape-writers") {
+        return escape_writers();
+    }
+    if (mode == "detached-writers") {
+        return rest.empty() ? usage(mode) : detached_writers(argv[0], rest.front());
     }
 #endif
     if (mode == "fds") {

@@ -1357,6 +1357,30 @@ TEST_SUITE("core/process") {
         CHECK_FALSE(finished->timedOut);
         CHECK(finished->exitCode == 0);
     }
+#else
+    TEST_CASE("regression - #377 a detached pipe writer cannot hold run or wait past the timeout") {
+        for (const std::string_view mode : {"run", "wait"}) {
+            CAPTURE(mode);
+            process_desc desc = child({"detached-writers", std::string(mode)});
+            // An independent limit on the helper bounds a regression in its own reader join.
+            desc.timeoutSeconds = 10.0;
+            const auto finished = process::run(desc);
+            CONJURE_REQUIRE_OK(finished);
+            CHECK_FALSE(finished->timedOut);
+            CHECK(finished->exitCode == 0);
+            CHECK(finished->standardOutput == "out");
+            CHECK(finished->standardError == "err");
+        }
+    }
+
+    TEST_CASE("regression - #377 destruction returns while a detached process holds both pipes") {
+        process_desc desc = child({"detached-writers", "destroy"});
+        desc.timeoutSeconds = 10.0;
+        const auto finished = process::run(desc);
+        CONJURE_REQUIRE_OK(finished);
+        CHECK_FALSE(finished->timedOut);
+        CHECK(finished->exitCode == 0);
+    }
 #endif
 
     TEST_CASE("process - a grandchild holding the output does not stall wait past the timeout") {

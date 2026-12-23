@@ -1,5 +1,5 @@
 // POSIX backend of core::process: posix_spawnp with pipes, the child in its own process group so
-// kill() and the timeout take the whole tree down, and one reader thread (a named
+// kill() and the timeout reach the group's descendants, and one reader thread (a named
 // jobs::dedicated_thread) that poll()s both pipes so a child writing to both streams never blocks
 // on a full pipe.
 
@@ -111,7 +111,7 @@ namespace {
         return make_error(detail::error_code_from_errno(code), "{}: {}", what, detail::errno_message(code));
     }
 
-    // A pipe whose write end the child receives through dup2 in the spawn file actions. Both
+    // The spawn file actions pass only the captured streams' write ends to the child. Both
     // descriptors are close-on-exec from the moment they exist, so a child another thread spawns
     // at the same time cannot inherit them (and keep this child's reader waiting for end-of-file).
     result<void> create_pipe(unique_fd &readEnd, unique_fd &writeEnd) {
@@ -299,13 +299,15 @@ namespace {
 // Pipe reader
 
 namespace {
-    // Runs on its own thread until both pipes (or the one that is captured) reached end-of-file.
-    void drain_pipes(int standardOutput, int standardError, detail::process_output *output) {
+    // The private wake pipe interrupts even an idle poll when a descendant kept either stream
+    // open after leaving the process group. Check it before reading more from a busy writer too.
+    void drain_pipes(int standardOutput, int standardError, int wake, detail::process_output *output) {
         std::array<char, 16 * 1024> chunk = {};
-        std::array<pollfd, 2> watched = {};
+        std::array<pollfd, 3> watched = {};
+        watched[0] = pollfd{wake, static_cast<short>(POLLIN), 0};
 
         while (standardOutput >= 0 || standardError >= 0) {
-            nfds_t count = 0;
+            nfds_t count = 1;
             if (standardOutput >= 0) {
                 watched[count] = pollfd{standardOutput, static_cast<short>(POLLIN), 0};
                 ++count;
@@ -323,7 +325,10 @@ namespace {
                 return;
             }
 
-            for (nfds_t index = 0; index < count; ++index) {
+            if (watched[0].revents != 0) {
+                return;
+            }
+            for (nfds_t index = 1; index < count; ++index) {
                 const pollfd &entry = watched[index];
                 if (entry.revents == 0) {
                     continue;
@@ -357,6 +362,8 @@ namespace {
         pid_t processId = -1;
         unique_fd standardOutputRead = {};
         unique_fd standardErrorRead = {};
+        unique_fd wakeRead = {};
+        unique_fd wakeWrite = {};
         conjure::f64 timeoutSeconds = 0;
     };
 }
@@ -371,6 +378,8 @@ class process::state {
         pid_t mProcessId = -1;
         unique_fd mStandardOutputRead = {};
         unique_fd mStandardErrorRead = {};
+        unique_fd mWakeRead = {};
+        unique_fd mWakeWrite = {};
         detail::process_output mOutput = {};
         detail::completion_latch mReaderDone = {};
         // A named jobs::dedicated_thread (docs/design/10_core.md C4). Declared after the buffers
@@ -405,6 +414,7 @@ class process::state {
         void record_lost_exit() noexcept;
         [[nodiscard]] bool poll_exit() noexcept;
         void wait_exit() noexcept;
+        void cancel_reader() noexcept;
         void join_reader();
         [[nodiscard]] i32 exit_code() const noexcept;
 };
@@ -413,24 +423,26 @@ process::state::state(launch &&launched) :
     mProcessId(launched.processId),
     mStandardOutputRead(std::move(launched.standardOutputRead)),
     mStandardErrorRead(std::move(launched.standardErrorRead)),
+    mWakeRead(std::move(launched.wakeRead)),
+    mWakeWrite(std::move(launched.wakeWrite)),
     mTimeoutSeconds(detail::clamp_timeout(launched.timeoutSeconds)) {
     if (mStandardOutputRead.is_valid() || mStandardErrorRead.is_valid()) {
         mHasReader.store(true);
         mReader.start(detail::COMBINED_READER_NAME, mReaderDone, [this] {
-            drain_pipes(mStandardOutputRead.get(), mStandardErrorRead.get(), &mOutput);
+            drain_pipes(mStandardOutputRead.get(), mStandardErrorRead.get(), mWakeRead.get(), &mOutput);
         });
     }
     mStartTime = steady_clock::now();
 }
 
 process::state::~state() {
-    // Destruction means the owner wants nothing more from the child: take the whole tree down
-    // first, because the reader only finishes once every holder of the pipes is gone.
+    // No caller needs the remaining output. Reap the child and stop the reader without a drain period.
     if (mProcessId >= 0 && !mFinished.load()) {
         terminate();
         if (!mExited.load()) {
             wait_exit();
         }
+        cancel_reader();
     }
     join_reader();
 }
@@ -479,12 +491,16 @@ result<process_result> process::state::wait() {
         wait_exit();
     }
 
-    // The reader ends when the last writer closes, which includes anything the child spawned and
-    // handed the pipe to. The timeout bounds that too: past the deadline the tree is killed.
+    // A descendant can keep a pipe open after the child has exited.
     if (hasDeadline) {
         if (!mReaderDone.wait_until(deadline)) {
             timedOut = true;
             terminate();
+            // As on Windows, allow a final drain of bytes already written before stopping capture.
+            constexpr auto DRAIN_GRACE = std::chrono::milliseconds(250);
+            if (!mReaderDone.wait_until(steady_clock::now() + DRAIN_GRACE)) {
+                cancel_reader();
+            }
         }
     } else {
         mReaderDone.wait();
@@ -507,7 +523,7 @@ void process::state::terminate() noexcept {
     }
 
     // The child leads its own process group (POSIX_SPAWN_SETPGROUP), so the negative id reaches
-    // every process it spawned, also after the child itself was reaped: a group id stays
+    // every remaining member, also after the child itself was reaped: a group id stays
     // reserved while any member lives. Once the child is gone and nothing holds the pipes any
     // more there is nothing observable left to kill, and signalling the id could hit a process
     // that reused it.
@@ -578,8 +594,23 @@ void process::state::wait_exit() noexcept {
     }
 }
 
+void process::state::cancel_reader() noexcept {
+    if (!mWakeWrite.is_valid()) {
+        return;
+    }
+    // Only this call writes to the empty pipe, and the read end stays open through the join.
+    // Send a byte so that even a copy of the write end inherited across fork cannot delay the wake.
+    while (::write(mWakeWrite.get(), "!", 1) < 0 && errno == EINTR) {
+    }
+    mWakeWrite.reset();
+}
+
 void process::state::join_reader() {
     mReader.join();
+    mWakeWrite.reset();
+    mWakeRead.reset();
+    mStandardOutputRead.reset();
+    mStandardErrorRead.reset();
 }
 
 conjure::i32 process::state::exit_code() const noexcept {
@@ -638,6 +669,9 @@ result<process> process::start(const process_desc &desc) {
     if (!desc.mergeStderr && desc.captureStderr) {
         CONJURE_TRY(create_pipe(launched.standardErrorRead, childStandardError));
     }
+    if (launched.standardOutputRead.is_valid() || launched.standardErrorRead.is_valid()) {
+        CONJURE_TRY(create_pipe(launched.wakeRead, launched.wakeWrite));
+    }
 
     std::string workingDirectory = {};
     if (!desc.workingDirectory.empty()) {
@@ -681,7 +715,7 @@ result<process> process::start(const process_desc &desc) {
         posix_spawn_file_actions_addchdir_np(&fileActions, workingDirectory.c_str());
     }
 
-    // Its own process group so kill() can address the whole tree; an empty signal mask and
+    // Its own process group so kill() can address all members; an empty signal mask and
     // default dispositions so the child does not inherit what the engine blocks or ignores on
     // the spawning thread (job threads, SIGPIPE for networking).
     posix_spawnattr_t attributes = {};

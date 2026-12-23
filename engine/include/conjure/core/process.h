@@ -84,9 +84,8 @@ namespace conjure::core {
         /// <summary>
         /// Wall-clock deadline for the child to exit and its captured output to close. At the
         /// deadline the child and reachable descendants are killed and process_result::timedOut
-        /// is set. Windows allows up to 250 ms more to drain the pipes before cancelling reads.
-        /// On Linux and macOS a descendant that leaves the process group with setsid() can
-        /// delay the return past the deadline until it closes its copy of the output pipe.
+        /// is set. The readers have up to 250 ms more to drain the pipes before capture stops,
+        /// even if a detached process keeps a pipe open.
         /// Zero means no limit. The value must be finite and non-negative. Values above
         /// process::MAX_TIMEOUT_SECONDS are clamped.
         /// </summary>
@@ -170,9 +169,7 @@ namespace conjure::core {
     /// <summary>
     /// A child process started by start(), or run to completion by run(). Move-only. Destroying a
     /// process that was not waited for terminates the child and its reachable descendants.
-    /// On Windows it also stops capture if a process outside the job keeps the output open.
-    /// On Linux and macOS a descendant that leaves the process group with setsid() can
-    /// delay destruction until it closes its copy of the output pipe.
+    /// Destruction stops capture without waiting for a detached process to close its output.
     ///
     /// Threading: read_output(), read_error(), is_running() and kill() may be called from any
     /// thread, including while another thread blocks in wait(). start(), wait() and destruction
@@ -251,8 +248,8 @@ namespace conjure::core {
             /// stops the child and reachable descendants. Returns the child's exit code and
             /// the output not yet consumed by read_output() / read_error(). Without a timeout a
             /// descendant that inherited the output pipe delays the return until it closes it.
-            /// On Linux and macOS the same delay applies even with a timeout if that descendant
-            /// left the process group with setsid().
+            /// After a timeout it returns the bytes captured during the run and up to 250 ms of
+            /// final draining, even if a detached descendant keeps writing.
             /// Fails with INVALID_STATE when the process was never started or wait() was already
             /// called.
             /// </summary>

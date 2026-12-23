@@ -176,10 +176,9 @@ namespace conjure::core::detail {
     /// <summary>
     /// The thread that drains the captured pipes of a child: a named jobs::dedicated_thread, which
     /// is the only way core::system creates a thread (docs/design/10_core.md C2 and C4). Both
-    /// process backends start their readers through this class. The thread ends when its drain
-    /// function returns, which is when every writer of the pipe is gone: a stop request cannot
-    /// interrupt a blocking read, so the owner ends a reader by killing the writers. Not
-    /// thread-safe: start(), join() and destruction belong to one thread, as process::start(),
+    /// process backends start their readers through this class. The drain returns at end of file
+    /// or when the owner cancels it through CancelIoEx on Windows or the wake pipe on POSIX.
+    /// The reader is not thread-safe. start(), join() and destruction belong to one thread, as process::start(),
     /// wait() and destruction do.
     /// </summary>
     class pipe_reader {
@@ -190,7 +189,7 @@ namespace conjure::core::detail {
             pipe_reader() = default;
 
             /// <summary>
-            /// Joins a reader that is still running; the owner makes sure its pipe has closed.
+            /// Joins a reader that is still running. The owner first closes the pipe or cancels the drain.
             /// </summary>
             ~pipe_reader() = default;
 

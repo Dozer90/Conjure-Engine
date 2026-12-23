@@ -91,14 +91,12 @@ needs the operating system directly for a few of its modes.
   readers can concatenate without duplicates. `wait()` may be called once; `INVALID_STATE` after.
 - `wait()` joins the readers, which normally finish when the last writer closes. If a grandchild
   keeps the pipe open past the deadline, `wait()` terminates reachable descendants, sets
-  `timedOut` and keeps the child's own exit code. On Windows the readers then have up to 250 ms
-  to drain buffered output before the engine cancels pending reads. A writer outside the job
-  can survive, and the caller receives only bytes captured before cancellation. Without a
-  timeout `wait()` waits for the last writer to close the pipe.
+  `timedOut` and keeps the child's own exit code. The readers then have up to 250 ms to drain
+  buffered output before the engine stops capture. A writer outside the Windows job or POSIX
+  process group can survive, and the caller receives only bytes captured before cancellation.
+  Without a timeout `wait()` waits for the last writer to close the pipe.
 - Destroying (or move-assigning over) a `process` that was not waited for terminates the child
-  and reachable descendants before joining its readers. Windows cancels pending reads immediately.
-  On Linux and macOS a descendant that leaves the process group with `setsid()` can delay both
-  destruction and `wait()` until it closes its copy of the output pipe, even after a timeout.
+  and reachable descendants, then stops its readers without a drain period.
 - Error codes: `INVALID_ARGUMENT` for an inconsistent description, `NOT_FOUND` for the executable
   or working directory, `PERMISSION_DENIED` / `BACKEND_FAILURE` from the OS with its message text.
   A non-zero exit code is a result, not an error.
@@ -193,8 +191,10 @@ needs the operating system directly for a few of its modes.
   `process-pipes` on POSIX (one `poll()` loop for both); each name fits the 15 bytes Linux keeps.
   A stop token alone cannot interrupt a blocking read. Windows sets a stop flag and repeats
   `CancelIoEx` until the readers finish, covering a read started just after the flag was checked.
-  POSIX waits for the last writer to close the pipe. If the operating system refuses to start
-  a reader, the process ends as for any `dedicated_thread` (`docs/CONVENTIONS.md` section 3).
+  On POSIX the reader also watches a private close-on-exec pipe. A single byte wakes `poll()`
+  on cancellation, and the reader checks this pipe before consuming more output. The owner
+  closes the read ends after joining the reader. If the operating system refuses to start a
+  reader, the process ends as for any `dedicated_thread` (`docs/CONVENTIONS.md` section 3).
 - `runtime_loading`: the window and the enforcement flag are atomics; the listing is replaced whole under
   a mutex, and `admit()` copies the entries it needs before it hashes a file outside the lock.
 - `dynamic_library`: no shared state; the OS loader serialises loading. One instance is not meant
