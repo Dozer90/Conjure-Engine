@@ -116,7 +116,7 @@
     {"name": "scene-view:toolbar", "area": "scene-view", "kind": "click", "then": "escape",
      "points": [[282, 113], [314, 113], [358, 113], [1390, 113], [1422, 113], [1454, 113], [1486, 113],
                 [1518, 113], [1558, 113], [1534, 174]]},
-    {"name": "scene-view:tabs", "area": "scene-view", "kind": "click", "points": [[305, 81], [383, 81]]},
+    {"name": "scene-view:tabs", "area": "scene-view", "kind": "click", "points": [[305, 81], [352, 81]]},
     {"name": "assets:rows", "area": "assets", "kind": "rows", "at": [300, 922], "pitch": 30, "count": 2,
      "menu": [200, 110], "context": [
        {"label": "Reimport", "offset": [45, 15]},
