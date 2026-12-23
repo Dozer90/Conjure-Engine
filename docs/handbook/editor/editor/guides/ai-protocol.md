@@ -793,7 +793,7 @@ Four commands author the game's UI documents (`.ui.json`) and the C# scripts rea
   that is empty; the answer says what it used (`registry`, `registryCreated`, `defaultFont`). One undo takes all of it
   back.
 - `ui.get {path, form?}` answers the document as a tree (`"TREE"`, the default) or as text (`"SOURCE"`), with its
-  `revision` and `readOnly`, true for the engine's own documents, which it reads too.
+  `revision` and `readOnly`, true for the engine's own documents and a module's, which it reads too.
 - `ui.edit {path, expectedRevision, ops}` applies `ops` in order, all or nothing: `add_node`, `remove_node`, `set`,
   `bind`, `unbind`, `add_member`, `set_member`, `remove_member` and `set_route`. `expectedRevision` is the `revision` of
   the last `ui.get` or the `documentRevision` of the last edit; another one answers `STALE_STATE` with the current one

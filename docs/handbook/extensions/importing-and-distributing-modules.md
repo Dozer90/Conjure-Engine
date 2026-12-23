@@ -106,7 +106,8 @@ itself through `modules://` does not work in an exported game.
 
 - In a module inside the project, the editor writes the missing `.meta` files beside the content. Commit them.
 - In one outside the project it writes nothing. Ship a plugin with its `.meta` files: a file without one is no usable
-  asset, and an export that ships the plugin fails.
+  asset. An export that ships the plugin fails over it when an importer reads that kind of file, and leaves any other
+  file, such as a readme, out with a warning.
 - A content folder that is the project's assets folder, or lies in it, is `assets://` already and is not indexed again.
 - A changed file is picked up by the next start of the editor or the next export; hot reload does not watch the folder.
 

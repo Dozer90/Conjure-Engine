@@ -365,8 +365,9 @@ list.
 - a font or UI document that nothing references.
 
 A file an importer reads and that has no usable `.meta` fails the cook. A folder that is the project's assets folder,
-lies in it or holds it is not mounted as `modules://<name>/`: the files of the assets folder follow the rules for
-`assets://`, and the report says nothing about such a folder.
+lies in it or holds it is not indexed as `modules://<name>/` assets: the files of the assets folder follow the rules for
+`assets://`, and the report says nothing about such a folder. In the editor the module can still open its files through
+`modules://<name>/`.
 
 ### The game UI in an export
 

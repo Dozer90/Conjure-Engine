@@ -562,7 +562,10 @@ root path it shares.
 unknown root), `scan()`, roots = `roots` + `alwaysInclude` + every `engine://` record (or all records with
 `includeAll`, minus the `NO_IMPORTER` and `MISSING_SOURCE` strays that `roots` and `alwaysInclude` do not name;
 a skipped stray outside the final closure becomes a `cook_report::warnings` entry and a WARN, one a member
-depends on gets the usual non-cookable failure). A record of a type registered with
+depends on gets the usual non-cookable failure). `rootPrefixes` adds every record below an asset path prefix to the
+roots, with or without `includeAll`, but for such strays and a file without a `.meta` that no importer claims, which
+are left out with a warning; `skipPrefixes` keeps the records below one from being roots unless `roots`,
+`alwaysInclude` or a root prefix names them. A record of a type registered with
 `asset_type_flags::COOK_WHEN_REFERENCED` (the font and UI types) is a root in neither case unless `roots` or
 `alwaysInclude` names it. Its type is known only once it is imported, so the stale candidates whose status can cook
 are imported first (the set an older cook imported as roots); a candidate whose import fails fails the cook only when

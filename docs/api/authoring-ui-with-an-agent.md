@@ -94,7 +94,7 @@ ui.get {"path": "ui/hud.ui.json"}
 | `form` | no | `"TREE"` (the default): the document as JSON. `"SOURCE"`: the file's text. |
 
 The answer has the document in `tree` or `source`, its `revision`, and `readOnly`, which is `true` for a document that
-comes with the engine ([Engine content is read-only](#engine-content-is-read-only)).
+comes with the engine, a plugin or a module ([Engine content is read-only](#engine-content-is-read-only)).
 
 ## Changing a document
 

@@ -18,7 +18,7 @@ alphabetical; engine type names are in code spans.
 | Assertion | A check for a programmer error that can never fail in a correct program (`CONJURE_ASSERT`); compiled out of Distribution builds | [Logging and assertions](../engine/core/guides/logging-and-assertions.md) |
 | Assert handler | The function called when an assertion fails; returns `BREAK`, `CONTINUE` or `ABORT` | [Logging and assertions](../engine/core/guides/logging-and-assertions.md) |
 | Asset / `asset_id` | One unit of content identified by a `uuid` that stays stable when the file moves or is renamed | [Assets](../engine/assets/guides/index.md) |
-| Asset path | `mount://relative/path#sub`: a human-readable way to name an asset, with the mounts `assets://` (the project) and `engine://` (built-in content) | [Assets](../engine/assets/guides/index.md) |
+| Asset path | `mount://relative/path#sub`: a human-readable way to name an asset, with the mounts `assets://` (the project), `engine://` (built-in content) and `modules://<name>/` (a module's content) | [Assets](../engine/assets/guides/index.md) |
 | `asset_ref<T>` / `asset_handle` | A non-owning 24-byte reference you store in components, and the owning strong reference that keeps an asset loaded | [Referencing and loading assets](../engine/assets/guides/referencing-and-loading.md) |
 | Attenuation model | How a 3D voice gets quieter with distance: `INVERSE`, `LINEAR`, `EXPONENTIAL` or `NONE` | [Playing sounds](../engine/audio/guides/playing-sounds.md#3d-sound-and-the-listener) |
 | Backend (audio) | The driver behind `audio_engine`: miniaudio for a real device, the null backend for tests and servers | [Clips and decoding](../engine/audio/guides/clips-and-decoding.md#backends) |
