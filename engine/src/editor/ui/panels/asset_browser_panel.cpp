@@ -223,7 +223,9 @@ namespace conjure::editor::ui {
             const std::optional<std::string> assetPath = database.asset_path_of(record.id);
             const std::string_view path = assetPath.has_value() ? std::string_view(*assetPath) :
               std::string_view(record.relativePath);
-            if (!mFilter.empty() && path.find(mFilter) == std::string_view::npos) {
+            // Case is ignored for every letter that has one: "player" finds Player.prefab.json (code sweep F531),
+            // "écran" finds Écran.png.
+            if (!mFilter.empty() && !core::str::icontains_unicode(path, mFilter)) {
                 continue;
             }
             if (count == mRows.size()) {

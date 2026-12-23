@@ -15,7 +15,8 @@
 // ASCII-oriented string helpers used throughout the engine for identifiers, paths, config values
 // and log output. Case conversion and classification are ASCII only on purpose: engine identifiers
 // are ASCII, and locale-aware behaviour would make builds non-deterministic. UTF-8 is treated as
-// opaque bytes everywhere except the explicit UTF-8 <-> UTF-16/UTF-32 conversions.
+// opaque bytes everywhere except the explicit UTF-8 <-> UTF-16/UTF-32 conversions and
+// icontains_unicode(), the search for text people type, which folds Unicode case (no locale).
 
 namespace conjure::core::str {
 
@@ -363,6 +364,16 @@ namespace conjure::core::str {
     /// points above U+10FFFF). The empty string is valid.
     /// </summary>
     [[nodiscard]] CONJURE_API bool is_valid_utf8(std::string_view text) noexcept;
+
+    /// <summary>
+    /// contains() ignoring case for every letter that has one, not only A-Z: both sides are read as UTF-8 and compared
+    /// code point by code point after Unicode simple case folding (CaseFolding.txt's one-to-one C and S entries,
+    /// Unicode 16.0.0), so "écran" finds "Écran.png" and "σ" finds "Σ". No locale rules and no folds to several
+    /// characters: "STRASSE" does not find "straße", as ß has no simple fold. Bytes that are not valid UTF-8 compare
+    /// as they are. Every string contains "". iequals() and its siblings stay ASCII only, for identifiers and file
+    /// extensions; this is for names a person searches.
+    /// </summary>
+    [[nodiscard]] CONJURE_API bool icontains_unicode(std::string_view text, std::string_view needle) noexcept;
 
     /*-----------------------------------------------------------------------*/
     // Identifiers

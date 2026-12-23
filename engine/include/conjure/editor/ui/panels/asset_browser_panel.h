@@ -20,9 +20,11 @@
 // filter, the file to import and Import; all through asset.* and prefab.instantiate, and scenes opened through the
 // workspace (scene.open behind its unsaved-changes question).
 //
-// - The filter narrows the rows to the paths that hold its text, as it is typed. The import field takes a file
-//   (absolute, or relative to assets://); Enter in it, or Import, sends asset.import and clears it. Import is disabled
-//   while the field is empty.
+// - The filter narrows the rows to the paths that hold its text, as it is typed, ignoring case for every letter that
+//   has one (Unicode simple case folding, core::str::icontains_unicode): "player" finds Player.prefab.json and "écran"
+//   finds Écran.png. No locale rules and no folds to several letters: "STRASSE" does not find straße. The import
+//   field takes a file (absolute, or relative to assets://); Enter in it, or Import, sends asset.import and clears it.
+//   Import is disabled while the field is empty.
 // - A click selects a row (the selection is the panel's); the pointer resting on a row shows its uuid. A double click
 //   on a row, or Enter on the row the keyboard is on (kit::table_row::activated), opens its asset: a scene is asked of
 //   the workspace (take_open_scene_request), which opens it as File > Open scene does, asking first while the open
@@ -178,7 +180,8 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
-            /// The filter's text: a row is listed when its path holds it.
+            /// The filter's text: a row is listed when its path holds it, ignoring case by Unicode simple case folding
+            /// ("écran" finds Écran.png; no locale rules).
             /// </summary>
             [[nodiscard]] const std::string &filter() const noexcept {
                 return mFilter;

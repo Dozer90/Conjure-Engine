@@ -131,6 +131,51 @@ TEST_SUITE("core/string_utils") {
         CHECK(str::iends_with("x", ""));
     }
 
+    TEST_CASE("string_utils - icontains_unicode ignores case by Unicode simple case folding") {
+        // ASCII, and the empty cases.
+        CHECK(str::icontains_unicode("assets://Player.prefab.json", "player"));
+        CHECK(str::icontains_unicode("PLAYER", "layE"));
+        CHECK_FALSE(str::icontains_unicode("play", "player"));
+        CHECK_FALSE(str::icontains_unicode("player", "plays"));
+        CHECK(str::icontains_unicode("x", ""));
+        CHECK(str::icontains_unicode("", ""));
+        CHECK_FALSE(str::icontains_unicode("", "a"));
+        // Latin-1: "écran" finds "Écran.png" and "ÉCRAN" finds "écran"; accents are not stripped.
+        CHECK(str::icontains_unicode("assets://\xC3\x89" "cran.png", "\xC3\xA9" "cran"));
+        CHECK(str::icontains_unicode("\xC3\xA9" "cran", "\xC3\x89" "CRAN"));
+        CHECK_FALSE(str::icontains_unicode("ecran", "\xC3\xA9" "cran"));
+        // Greek: "ΣΟ" finds "σο", and the final sigma folds to sigma.
+        CHECK(str::icontains_unicode("\xCE\xA3\xCE\x9F", "\xCF\x83\xCE\xBF"));
+        CHECK(str::icontains_unicode("\xCF\x82", "\xCE\xA3"));
+        // A run of alternating capital and small letters (stride 2): "č" finds "Č" and "ł" finds "Ł", both ways.
+        CHECK(str::icontains_unicode("\xC4\x8C" "esky", "\xC4\x8D" "esky"));
+        CHECK(str::icontains_unicode("\xC4\x8D", "\xC4\x8C"));
+        CHECK(str::icontains_unicode("\xC5\x81" "\xC3\xB3" "d\xC5\xBA", "\xC5\x82" "\xC3\xB3" "d\xC5\xBA"));
+        // Only the pair matches, not the next letter of the run: "č" does not find "Ď".
+        CHECK_FALSE(str::icontains_unicode("\xC4\x8D", "\xC4\x8E"));
+        // Cyrillic: "ЁД" finds "ёд".
+        CHECK(str::icontains_unicode("\xD0\x81\xD0\x94", "\xD1\x91\xD0\xB4"));
+        // Beyond the BMP (Deseret), a fold to fewer bytes (the Kelvin sign is k), an S entry (ẞ is ß) and a fold new
+        // in Unicode 16 (U+1C89 is U+1C8A).
+        CHECK(str::icontains_unicode("\xF0\x90\x90\x80", "\xF0\x90\x90\xA8"));
+        CHECK(str::icontains_unicode("\xE2\x84\xAA" "elvin", "kel"));
+        CHECK(str::icontains_unicode("STRA\xE1\xBA\x9E" "E", "stra\xC3\x9F"));
+        CHECK(str::icontains_unicode("\xE1\xB2\x89", "\xE1\xB2\x8A"));
+        // An S entry that is not the lower case (Unicode 15.1): the long s t ligature folds to the s t one.
+        CHECK(str::icontains_unicode("\xEF\xAC\x86", "\xEF\xAC\x85"));
+        // No folds to several characters ("STRASSE" does not find "straße") and no Turkic rules (İ is not i).
+        CHECK_FALSE(str::icontains_unicode("stra\xC3\x9F" "e", "STRASSE"));
+        CHECK_FALSE(str::icontains_unicode("\xC4\xB0", "i"));
+        // A script without case (日本) is found as it is.
+        CHECK(str::icontains_unicode("assets://\xE6\x97\xA5\xE6\x9C\xAC.png", "\xE6\x97\xA5\xE6\x9C\xAC"));
+        CHECK_FALSE(str::icontains_unicode("\xE6\x97\xA5", "\xE6\x9C\xAC"));
+        // Bytes that are not UTF-8 compare as they are, and never equal a code point.
+        CHECK(str::icontains_unicode("A\xFF" "B", "a\xFF" "b"));
+        CHECK_FALSE(str::icontains_unicode("A\xFF" "B", "a\xFE" "b"));
+        CHECK(str::icontains_unicode("x\xC3", "\xC3"));
+        CHECK_FALSE(str::icontains_unicode("\xC3" "x", "\xC3\xA9"));
+    }
+
     TEST_CASE("string_utils - contains finds substrings and characters") {
         static_assert(str::contains("hello world", "o w"));
         static_assert(!str::contains("hello", "xyz"));

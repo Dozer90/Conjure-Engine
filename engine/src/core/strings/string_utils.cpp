@@ -1,11 +1,15 @@
 #include "conjure/core/string_utils.h"
 
+#include "core/strings/case_folding_table.h"
+
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <format>
+#include <iterator>
 #include <limits>
 #include <version>
 
@@ -533,4 +537,66 @@ bool conjure::core::str::is_valid_utf8(std::string_view text) noexcept {
         }
     }
     return true;
+}
+
+namespace {
+    // A byte of malformed UTF-8 compares as itself: offset past U+10FFFF, it never equals a code point.
+    constexpr char32_t RAW_BYTE_FIRST = MAX_CODE_POINT + 1u;
+
+    [[nodiscard]] char32_t simple_case_fold(char32_t codePoint) noexcept {
+        if (codePoint < 0x80) {
+            return static_cast<char32_t>(to_lower(static_cast<char>(codePoint)));
+        }
+        const auto &runs = conjure::core::str::detail::CASE_FOLDING_RUNS;
+        // The last run starting at or before the code point.
+        const auto after = std::upper_bound(
+          runs.begin(),
+          runs.end(),
+          codePoint,
+          [](char32_t value, const conjure::core::str::detail::fold_run &run) {
+              return value < run.first;
+          }
+        );
+        if (after == runs.begin()) {
+            return codePoint;
+        }
+        const conjure::core::str::detail::fold_run &run = *std::prev(after);
+        if (codePoint > run.last || (codePoint - run.first) % run.stride != 0) {
+            return codePoint;
+        }
+        return static_cast<char32_t>(static_cast<conjure::i64>(codePoint) + run.delta);
+    }
+
+    // The folded code point at 'position', or the raw byte there when it starts no valid UTF-8; advances past it.
+    [[nodiscard]] char32_t next_folded(std::string_view text, conjure::usize &position) noexcept {
+        conjure::usize next = position;
+        char32_t codePoint = 0;
+        if (!decode_utf8(text, next, codePoint)) {
+            return static_cast<char32_t>(RAW_BYTE_FIRST + static_cast<conjure::u8>(text[position++]));
+        }
+        position = next;
+        return simple_case_fold(codePoint);
+    }
+}
+
+bool conjure::core::str::icontains_unicode(std::string_view text, std::string_view needle) noexcept {
+    conjure::usize start = 0;
+    while (true) {
+        conjure::usize at = start;
+        conjure::usize in = 0;
+        bool same = true;
+        while (in < needle.size()) {
+            if (at >= text.size() || next_folded(text, at) != next_folded(needle, in)) {
+                same = false;
+                break;
+            }
+        }
+        if (same) {
+            return true;
+        }
+        if (start >= text.size()) {
+            return false;
+        }
+        static_cast<void>(next_folded(text, start));
+    }
 }

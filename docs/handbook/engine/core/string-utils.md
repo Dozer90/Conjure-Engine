@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/core/string_utils.h` |
 | C++ guides | [Strings and identifiers](guides/strings-and-identifiers.md) |
 
-<p>ASCII-oriented string helpers used throughout the engine for identifiers, paths, config values and log output. Case conversion and classification are ASCII only on purpose: engine identifiers are ASCII, and locale-aware behaviour would make builds non-deterministic. UTF-8 is treated as opaque bytes everywhere except the explicit UTF-8 &lt;-&gt; UTF-16/UTF-32 conversions.</p>
+<p>ASCII-oriented string helpers used throughout the engine for identifiers, paths, config values and log output. Case conversion and classification are ASCII only on purpose: engine identifiers are ASCII, and locale-aware behaviour would make builds non-deterministic. UTF-8 is treated as opaque bytes everywhere except the explicit UTF-8 &lt;-&gt; UTF-16/UTF-32 conversions and <code>icontains_unicode()</code>, the search for text people type, which folds Unicode case (no locale).</p>
 
 ## Constants
 
@@ -69,6 +69,12 @@ kind: header
 <div class="function-declaration" id="function-str-from-wide-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string from_wide(std::wstring_view wide);</code></pre></div>
 
 <p>Platform wide string to UTF-8. Inverse of <code>to_wide()</code>; unpaired surrogates and invalid UTF-32 code points become U+FFFD, as in <code>from_utf16()</code>/from_utf32().</p>
+
+#### `str::icontains_unicode` {#function-str-icontains-unicode}
+
+<div class="function-declaration" id="function-str-icontains-unicode-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> icontains_unicode(std::string_view text, std::string_view needle) <span class="k">noexcept</span>;</code></pre></div>
+
+<p><code>contains()</code> ignoring case for every letter that has one, not only A-Z: both sides are read as UTF-8 and compared code point by code point after Unicode simple case folding (<code>CaseFolding.txt</code>&#x27;s one-to-one C and S entries, Unicode 16.0.0), so &quot;écran&quot; finds &quot;Écran.png&quot; and &quot;σ&quot; finds &quot;Σ&quot;. No locale rules and no folds to several characters: &quot;STRASSE&quot; does not find &quot;straße&quot;, as ß has no simple fold. Bytes that are not valid UTF-8 compare as they are. Every string contains &quot;&quot;. <code>iequals()</code> and its siblings stay ASCII only, for identifiers and file extensions; this is for names a person searches.</p>
 
 #### `str::iends_with` {#function-str-iends-with}
 

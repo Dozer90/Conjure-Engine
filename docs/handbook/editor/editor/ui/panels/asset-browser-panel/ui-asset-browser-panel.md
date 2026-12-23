@@ -112,7 +112,7 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 
 <div class="function-declaration" id="function-filter-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;filter() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The filter&#x27;s text: a row is listed when its path holds it.</p>
+<p>The filter&#x27;s text: a row is listed when its path holds it, ignoring case by Unicode simple case folding (&quot;écran&quot; finds Écran.png; no locale rules).</p>
 
 #### `has_pending_delete` {#function-has-pending-delete}
 

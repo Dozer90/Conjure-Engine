@@ -485,6 +485,49 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(record().text_of(items_of(kit::widget_kind::TABLE_ROW)[0]).starts_with("assets://one.png"));
     }
 
+    TEST_CASE("regression - code sweep F531 the filter ignores case: \"player\" finds Player.prefab.json") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Player");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/Player"}}));
+        // Écran.png, written and imported by its UTF-8 name.
+        const std::filesystem::path screen = std::filesystem::path(std::u8string_view(u8"\u00C9cran.png"));
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / screen);
+        (void) editor.ok("asset.import", core::json::object({{"source", "\xC3\x89" "cran.png"}}));
+        (void) editor.ok("scene.save");
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        REQUIRE(panel.rows_drawn() == 3);
+        const kit::record_item *filter = record().find("##" + std::string(asset_browser_panel::FILTER_KEY));
+        REQUIRE(filter != nullptr);
+        ImGui::ActivateItemByID(filter->id);
+        frames(scope, panel, editor, 2);
+        SUBCASE("ASCII letters") {
+            ImGui::GetIO().AddInputCharactersUTF8("player");
+            frames(scope, panel, editor, 2);
+            CHECK(panel.filter() == "player");
+            REQUIRE(panel.rows_drawn() == 1);
+            CHECK(record().text_of(items_of(kit::widget_kind::TABLE_ROW)[0]).starts_with(
+              "assets://prefabs/Player.prefab.json"
+            ));
+            // Upper case in the filter finds the lower case of the path as well.
+            ImGui::GetIO().AddInputCharactersUTF8(".PREFAB");
+            frames(scope, panel, editor, 2);
+            CHECK(panel.filter() == "player.PREFAB");
+            CHECK(panel.rows_drawn() == 1);
+        }
+        SUBCASE("letters beyond A-Z: \"ecran\" with e acute finds Ecran.png with capital E acute") {
+            ImGui::GetIO().AddInputCharactersUTF8("\xC3\xA9" "cran");
+            frames(scope, panel, editor, 2);
+            CHECK(panel.filter() == "\xC3\xA9" "cran");
+            REQUIRE(panel.rows_drawn() == 1);
+            CHECK(record().text_of(items_of(kit::widget_kind::TABLE_ROW)[0]).starts_with(
+              "assets://\xC3\x89" "cran.png"
+            ));
+        }
+    }
+
     TEST_CASE("asset_browser_panel - Import is disabled until a path is typed, then Enter or Import imports it") {
         editor_test::headless_editor editor = {};
         (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "one.png");
