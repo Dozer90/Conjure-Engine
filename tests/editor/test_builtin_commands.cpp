@@ -61,7 +61,7 @@ namespace {
         "history.undo", "history.redo", "history.list", "history.clear",
         "console.read", "console.clear",
         "project.create", "project.open", "project.save", "project.info", "project.list_scenes", "project.set_settings",
-        "project.export", "project.trust", "project.revoke_trust", "project.trust_state",
+        "project.export", "project.cancel_export", "project.trust", "project.revoke_trust", "project.trust_state",
         "scene.new", "scene.open", "scene.save", "scene.save_as", "scene.close", "scene.info", "scene.query",
         "scene.get_hierarchy", "scene.set_settings",
         "entity.create", "entity.create_many", "entity.destroy", "entity.destroy_many", "entity.restore",

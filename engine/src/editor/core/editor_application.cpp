@@ -308,6 +308,7 @@ namespace conjure::editor {
         mContext->set_trust(&mTrust);
         mContext->set_trust_prompt_enabled(can_ask_about_trust(options));
         mContext->set_system_dialogs_enabled(run_by_a_person(options));
+        mContext->set_unattended(!options.execFile.empty() || !options.exportDirectory.empty());
         if (mContext->raise_trust_prompt(plan.unanswered)) {
             CONJURE_LOG_WARN(
               LOG_EDITOR,
@@ -355,11 +356,13 @@ namespace conjure::editor {
                 break;
             }
             // A headless session whose only transport is stdio has nobody left to serve once standard input
-            // ended; a windowed editor, or one with a TCP server, keeps running for its other clients. A quit
-            // asked for in the same frame keeps its own exit code.
+            // ended; a windowed editor, or one with a TCP server, keeps running for its other clients. An export
+            // goes on without its client, so it is finished first. A quit asked for in the same frame keeps its own
+            // exit code.
             const bool stdioOnly = mOptions.headless && mOptions.aiStdio && !mOptions.wants_tcp_server();
             const bool quitPending = mQuitRequested || mEngine->is_quit_requested();
-            if (stdioOnly && !quitPending && mServer != nullptr && mServer->stdio_closed()) {
+            const bool isExporting = mContext != nullptr && mContext->export_cancel_flag() != nullptr;
+            if (stdioOnly && !quitPending && !isExporting && mServer != nullptr && mServer->stdio_closed()) {
                 CONJURE_LOG_INFO(LOG_EDITOR, "ai protocol: standard input closed; quitting");
                 request_quit(static_cast<int>(engine::exit_code::OK));
             }

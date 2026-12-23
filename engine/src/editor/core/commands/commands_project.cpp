@@ -25,6 +25,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -777,8 +778,235 @@ namespace conjure::editor::support {
             return sameOnDisk && !error;
         }
 
+        /// <summary>
+        /// Tells the clients how far a project.export is: one progress event for each step, and one more whenever the
+        /// export starts to wait for the person.
+        /// </summary>
+        class export_progress {
+            private:
+                event_broadcaster *mEvents = nullptr;
+                std::string mStep = "";
+                std::string mWaitingFor = "";
+                f32 mFraction = 0.0f;
+                u32 mClientId = 0;
+
+            public:
+                /// <summary>
+                /// 'events' outlives this: the editor's context owns both it and the frame task that exports.
+                /// </summary>
+                export_progress(event_broadcaster &events, u32 clientId) :
+                    mEvents(&events),
+                    mClientId(clientId) {}
+
+            public:
+                void tell_step(std::string_view step, f32 fraction) {
+                    mStep = step;
+                    mFraction = fraction;
+                    mWaitingFor.clear();
+                    emit();
+                }
+
+                /// <summary>
+                /// 'text' is export_run::waiting_for(); told once, not in every frame that waits.
+                /// </summary>
+                void tell_waiting(std::string_view text) {
+                    if (text != mWaitingFor) {
+                        mWaitingFor = text;
+                        emit();
+                    }
+                }
+
+            private:
+                void emit() const {
+                    core::json::document data = core::json::object({
+                      {"operation", "project.export"},
+                      {"fraction", mFraction},
+                      {"message", std::string_view(mStep)},
+                      {"clientId", mClientId},
+                    });
+                    if (!mWaitingFor.empty()) {
+                        data.set("waitingFor", std::string_view(mWaitingFor));
+                    }
+                    mEvents->emit(editor_event::PROGRESS, std::move(data));
+                }
+        };
+
+        /// <summary>
+        /// Answers a project.export that was refused or failed. The refusal to replace an exported game names it, for
+        /// the question a person is asked.
+        /// </summary>
+        void fail_export(const async_reply &reply, const core::error &failure, const std::filesystem::path &folder) {
+            const bool isRefused = failure.generic_code() == core::error_code::ALREADY_EXISTS;
+            reply.fail(
+              classify_error(failure),
+              isRefused
+                ? std::format(
+                    "'{}' holds an exported game: pass overwrite: true (with --export: --overwrite) to replace it",
+                    display_path(folder)
+                  )
+                : failure.message(),
+              isRefused ? core::json::object({{"exportedGame", display_path(folder)}})
+                        : core::json::document::object()
+            );
+        }
+
+        /// <summary>
+        /// What an export_task answers, and to whom.
+        /// </summary>
+        struct export_request {
+            std::filesystem::path folder = {};
+            std::string missingPlayer = "";             // the folder without a player, for the warning; empty: none
+            async_reply reply = {};
+            u32 clientId = 0;
+            std::unique_ptr<export_note> note{};        // removed only after the export let go of the folder
+            core::stopwatch watch = {};
+        };
+
+        /// <summary>
+        /// Runs a project.export over the frames of the editor, one piece of work in each, and answers it. The export
+        /// is cancelled when its flag says so (project.cancel_export) and when the engine it works on shuts down. It
+        /// goes on when whoever asked for it has gone: a script may send it and leave. The Console then has the result.
+        /// </summary>
+        class export_task final : public frame_task {
+            private:
+                export_request mRequest = {};
+                std::unique_ptr<engine::export_run> mRun{};     // null once the request was answered
+                std::shared_ptr<export_progress> mProgress = nullptr;
+                std::shared_ptr<bool> mCancel = nullptr;        // editor_context::export_cancel_flag() while this lives
+
+            public:
+                export_task(
+                  std::unique_ptr<engine::export_run> run,
+                  export_request request,
+                  std::shared_ptr<export_progress> progress,
+                  std::shared_ptr<bool> cancel
+                ) :
+                    mRequest(std::move(request)),
+                    mRun(std::move(run)),
+                    mProgress(std::move(progress)),
+                    mCancel(std::move(cancel)) {}
+
+                ~export_task() override {
+                    drop();
+                }
+
+            public:
+                bool tick(editor_context &context) override {
+                    if (mRun == nullptr) {
+                        return true;
+                    }
+                    const bool isAnswered = mRequest.reply.is_valid();
+                    // Whoever could close the program that uses the folder: the person at the window, or the client
+                    // that reads waitingFor. With neither, the export waits a moment and then fails.
+                    const bool isWatched = !context.is_unattended() && (isAnswered || !context.is_headless());
+                    if (*mCancel) {
+                        mRun->cancel();
+                    } else if (mRun->waiting_for().empty() || isWatched) {
+                        mRun->advance(engine::export_wait::POLL);
+                    } else {
+                        mRun->advance(engine::export_wait::BLOCK);
+                    }
+                    if (!mRun->finished()) {
+                        mProgress->tell_waiting(mRun->waiting_for());
+                        return false;
+                    }
+                    const core::result<engine::export_report> report = mRun->take_result();
+                    mRun.reset();
+                    mRequest.note.reset();
+                    if (report.has_value()) {
+                        succeed(report.value());
+                    } else {
+                        if (!isAnswered && !*mCancel) {
+                            // Nobody gets the answer; the pipeline itself logs an export that worked.
+                            CONJURE_LOG_ERROR(
+                              LOG_EDITOR,
+                              "the export into '{}' did not finish: {}",
+                              display_path(mRequest.folder),
+                              report.get_error().message()
+                            );
+                        }
+                        fail_export(mRequest.reply, report.get_error(), mRequest.folder);
+                    }
+                    return true;
+                }
+
+                void release_engine(editor_context &context) override {
+                    (void) context;
+                    drop();
+                }
+
+            private:
+                /// <summary>
+                /// Ends an export that has not finished, with the folder as it was before.
+                /// </summary>
+                void drop() {
+                    if (mRun == nullptr) {
+                        return;
+                    }
+                    mRun.reset();
+                    mRequest.note.reset();
+                    CONJURE_LOG_INFO(
+                      LOG_EDITOR,
+                      "the export into '{}' was stopped before it finished",
+                      display_path(mRequest.folder)
+                    );
+                    mRequest.reply.fail(
+                      protocol_error_code::CANCELLED,
+                      "project.export was dropped before it finished"
+                    );
+                }
+
+                void succeed(const engine::export_report &report) const {
+                    core::json::document steps = core::json::document::array();
+                    for (const std::string &step : report.steps) {
+                        steps.push_back(std::string_view(step));
+                    }
+                    core::json::document warnings = core::json::document::array();
+                    for (const std::string &warning : report.warnings) {
+                        warnings.push_back(std::string_view(warning));
+                    }
+                    if (!mRequest.missingPlayer.empty()) {
+                        const std::string text = std::format(
+                          "no distribution directory given and no player in '{}'; the runtime executable, library "
+                          "and shaders were not copied (pass distributionDirectory, or --distribution with --export)",
+                          mRequest.missingPlayer
+                        );
+                        warnings.push_back(std::string_view(text));
+                        if (!mRequest.reply.is_valid()) {
+                            // As the pipeline's own warnings, for an export whose client has gone.
+                            CONJURE_LOG_WARN(LOG_EDITOR, "export: {}", text);
+                        }
+                    }
+                    core::json::document result = core::json::object({
+                      {"directory", mRequest.folder.generic_string()},
+                      {"bytes", report.packBytes},
+                      {"durationMs", mRequest.watch.elapsed_seconds() * 1000.0},
+                      {"assetCount", report.assetCount},
+                      {"steps", steps},
+                      {"warnings", warnings},
+                    });
+                    // The runtime executable the pipeline actually copied (its name carries the platform suffix), or
+                    // null when the runtime was not copied: a path that does not exist would mislead a client.
+                    result.set_null("runtimePath");
+                    for (const std::string &copied : report.copiedFiles) {
+                        const bool topLevel = copied.find('/') == std::string::npos;
+                        if (topLevel && core::vfs::path_utils::stem(copied) == "conjure_runtime") {
+                            result.set("runtimePath", (mRequest.folder / copied).generic_string());
+                            break;
+                        }
+                    }
+                    mRequest.reply.succeed(std::move(result));
+                }
+        };
+
         core::result<command_outcome> project_export(command_invocation &invocation) {
             editor_context &context = invocation.context;
+            if (context.export_cancel_flag() != nullptr) {
+                return core::make_error(
+                  protocol_error_code::BUSY,
+                  "an export is still running: wait for it, or stop it with project.cancel_export"
+                );
+            }
             CONJURE_TRY_ASSIGN(const std::string_view directoryText, require_string(invocation.args, "directory"));
             if (directoryText.empty()) {
                 return invalid_args("args.directory: an output directory is required");
@@ -847,12 +1075,8 @@ namespace conjure::editor::support {
             }
             settings.dotnetExecutable = context.dotnet_executable();
 
-            const async_reply reply = invocation.reply;
-            const u32 clientId = invocation.clientId;
-            event_broadcaster &events = context.events();
-            const core::stopwatch watch = {};
-            // project.set_settings and ui.create update the editor's project. Borrow it for this synchronous export
-            // without changing the running application's context or the project its services opened.
+            // project.set_settings and ui.create update the editor's project: the export takes that one, not the one
+            // its services opened. begin() copies the project and the configuration, so both may change meanwhile.
             engine::engine_context exportContext = context.engine_context();
             exportContext.project = context.project();
             // The publish steps read these switches from the configuration. Preserve the running host's availability
@@ -862,76 +1086,48 @@ namespace conjure::editor::support {
             exportConfig.scripting.exportDebugSymbols =
               exportContext.project->description().scripting.exportDebugSymbols;
             exportContext.config = &exportConfig;
-            engine::export_pipeline pipeline(exportContext);
-            const export_note note(context.project()->root_directory(), settings.outputDirectory);
-            core::result<engine::export_report> report = pipeline.run(
-              settings,
-              [&events, clientId](std::string_view step, f32 fraction) {
-                  events.emit(
-                    editor_event::PROGRESS,
-                    core::json::object({
-                      {"operation", "project.export"},
-                      {"fraction", fraction},
-                      {"message", step},
-                      {"clientId", clientId},
-                    })
-                  );
-              }
-            );
-            if (!report.has_value()) {
-                const core::error &failure = report.get_error();
-                const bool isRefused = failure.generic_code() == core::error_code::ALREADY_EXISTS;
-                reply.fail(
-                  classify_error(failure),
-                  isRefused
-                    ? std::format(
-                        "'{}' holds an exported game: pass overwrite: true (with --export: --overwrite) to replace it",
-                        display_path(settings.outputDirectory)
-                      )
-                    : failure.message(),
-                  isRefused ? core::json::object({{"exportedGame", display_path(settings.outputDirectory)}})
-                            : core::json::document::object()
-                );
-                return command_outcome{};
-            }
-            core::json::document steps = core::json::document::array();
-            for (const std::string &step : report.value().steps) {
-                steps.push_back(std::string_view(step));
-            }
-            core::json::document warnings = core::json::document::array();
-            for (const std::string &warning : report.value().warnings) {
-                warnings.push_back(std::string_view(warning));
-            }
+
+            export_request request = {};
+            request.folder = settings.outputDirectory;
             // A plain export is the pack and the project files only: say so, or the folder looks runnable.
             if (settings.distributionDirectory.empty() && !invocation.args.contains("copyRuntime")) {
-                warnings.push_back(
-                  std::format(
-                    "no distribution directory given and no player in '{}'; the runtime executable, library and "
-                    "shaders were not copied (pass distributionDirectory, or --distribution with --export)",
-                    display_path(player_directory(context))
-                  )
-                );
+                request.missingPlayer = display_path(player_directory(context));
             }
-            core::json::document result = core::json::object({
-              {"directory", settings.outputDirectory.generic_string()},
-              {"bytes", report.value().packBytes},
-              {"durationMs", watch.elapsed_seconds() * 1000.0},
-              {"assetCount", report.value().assetCount},
-              {"steps", steps},
-              {"warnings", warnings},
-            });
-            // The runtime executable the pipeline actually copied (its name carries the platform suffix), or
-            // null when the runtime was not copied: a path that does not exist would mislead a client.
-            result.set_null("runtimePath");
-            for (const std::string &copied : report.value().copiedFiles) {
-                const bool topLevel = copied.find('/') == std::string::npos;
-                if (topLevel && core::vfs::path_utils::stem(copied) == "conjure_runtime") {
-                    result.set("runtimePath", (settings.outputDirectory / copied).generic_string());
-                    break;
-                }
+            request.reply = invocation.reply;
+            request.clientId = invocation.clientId;
+            request.note =
+              std::make_unique<export_note>(context.project()->root_directory(), settings.outputDirectory);
+            const std::shared_ptr<export_progress> progress =
+              std::make_shared<export_progress>(context.events(), invocation.clientId);
+            engine::export_pipeline pipeline(exportContext);
+            core::result<std::unique_ptr<engine::export_run>> started = pipeline.begin(
+              settings,
+              [progress](std::string_view step, f32 fraction) {
+                  progress->tell_step(step, fraction);
+              }
+            );
+            if (!started.has_value()) {
+                fail_export(invocation.reply, started.get_error(), settings.outputDirectory);
+                return command_outcome{};
             }
-            reply.succeed(std::move(result));
+            const std::shared_ptr<bool> cancel = std::make_shared<bool>(false);
+            context.set_export_cancel_flag(cancel);
+            // An export takes as long as it takes: its task answers in every case.
+            invocation.reply.exempt_from_timeout();
+            context.add_frame_task(
+              std::make_unique<export_task>(std::move(started).value(), std::move(request), progress, cancel)
+            );
             return command_outcome{};
+        }
+
+        core::result<command_outcome> project_cancel_export(command_invocation &invocation) {
+            const std::shared_ptr<bool> cancel = invocation.context.export_cancel_flag();
+            if (cancel != nullptr) {
+                *cancel = true;
+            }
+            command_outcome outcome = {};
+            outcome.result = core::json::object({{"cancelling", cancel != nullptr}});
+            return outcome;
         }
     }
 
@@ -1083,7 +1279,12 @@ namespace conjure::editor::support {
             "A directory that holds an exported game is refused (INVALID_ARGS, details.exportedGame names it) unless "
             "overwrite is true: ask the person first. A Conjure project's directory is always refused. The earlier "
             "game stays whole until the new one is complete, and after an export that fails; "
-            "one that still runs refuses the export (IO_ERROR naming the file in use). "
+            "one that still runs refuses the export (IO_ERROR naming the file in use), and one started meanwhile is "
+            "waited for: the progress event's waitingFor then says what the person has to close (with --exec or "
+            "--export, which nobody watches, it fails after a moment). "
+            "The export runs over many frames and answers when it ends, without a time limit; a second one meanwhile "
+            "answers BUSY. project.cancel_export stops it, and so do project.open and editor.quit: CANCELLED, with "
+            "the directory as it was before. It goes on when its client leaves, and the log then has the result. "
             "publishManaged (default: the project enables scripting) copies the "
             "prebuilt SDK of the editor's managed/ folder when that folder holds its manifest (an installed editor), "
             "otherwise publishes Conjure.Bootstrap from the engine source the editor was built from, and builds "
@@ -1101,6 +1302,18 @@ namespace conjure::editor::support {
             R"("steps":{"type":"array"},"warnings":{"type":"array"}},"additionalProperties":true})",
             command_flags::ASYNC | command_flags::REQUIRES_PROJECT,
             &project_export
+          )
+        );
+        add_command(
+          registry,
+          make_command(
+            "project.cancel_export",
+            "Stops the running project.export, whoever started it: that request answers CANCELLED, and its directory "
+            "is as it was before the export. cancelling is false when no export runs.",
+            EMPTY_SCHEMA.data(),
+            R"({"type":"object","properties":{"cancelling":{"type":"boolean"}},"required":["cancelling"]})",
+            command_flags::REQUIRES_PROJECT,
+            &project_cancel_export
           )
         );
     }

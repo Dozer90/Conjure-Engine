@@ -239,6 +239,7 @@ namespace conjure::editor {
             std::vector<std::pair<u32, response_sink>> mResponseSinks = {};
             std::vector<std::unique_ptr<frame_task>> mFrameTasks = {};
             std::weak_ptr<void> mScriptCompileToken = {};   // held by the running script.compile task
+            std::weak_ptr<bool> mExportCancel = {};         // held by the running project.export task
             std::string mScenePath = "";
             std::string mDotnetExecutable = "dotnet";
             // Where project.export finds the managed SDK it ships (owner decision OWN-INSTALL); set by the constructor.
@@ -261,6 +262,7 @@ namespace conjure::editor {
             bool mConsumerInstalled = false;
             bool mTrustPromptEnabled = false;           // a window is there to ask in (set by the application)
             bool mSystemDialogs = false;                // a person may be shown the system's file picker
+            bool mUnattended = false;                   // --exec or --export: nobody watches
 
         public:
             /// <summary>
@@ -545,6 +547,18 @@ namespace conjure::editor {
             }
 
             /// <summary>
+            /// A run nobody watches (--exec, --export): a project.export whose folder a program uses then fails after a
+            /// moment, instead of waiting until somebody closes that program. The application sets it.
+            /// </summary>
+            void set_unattended(bool unattended) noexcept {
+                mUnattended = unattended;
+            }
+
+            [[nodiscard]] bool is_unattended() const noexcept {
+                return mUnattended;
+            }
+
+            /// <summary>
             /// Makes 'projectRoot' the project the window asks about ("Do you trust the authors of this
             /// project?"), replacing an earlier one, and returns true. The question keeps the folder as
             /// project_trust::project_key resolves it (absolute, links followed), which is what an answer
@@ -818,6 +832,21 @@ namespace conjure::editor {
             /// </summary>
             void set_script_compile_token(const std::shared_ptr<void> &token) noexcept {
                 mScriptCompileToken = token;
+            }
+
+            /// <summary>
+            /// The cancel flag of the running project.export, null when none runs: set to true, it makes the export's
+            /// task cancel the export at its next tick.
+            /// </summary>
+            [[nodiscard]] std::shared_ptr<bool> export_cancel_flag() const noexcept {
+                return mExportCancel.lock();
+            }
+
+            /// <summary>
+            /// Registers the flag the running project.export task owns (see export_cancel_flag).
+            /// </summary>
+            void set_export_cancel_flag(const std::shared_ptr<bool> &flag) noexcept {
+                mExportCancel = flag;
             }
 
             /// <summary>

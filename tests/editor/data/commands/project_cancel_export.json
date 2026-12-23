@@ -1,0 +1,13 @@
+{
+  "setup": [],
+  "request": {
+    "cmd": "project.cancel_export",
+    "args": {}
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "cancelling": false
+    }
+  }
+}

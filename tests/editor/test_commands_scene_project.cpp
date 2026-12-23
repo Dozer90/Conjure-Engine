@@ -14,6 +14,7 @@
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/editor/editor_application.h"
 #include "conjure/editor/editor_options.h"
+#include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/undo_stack.h"
@@ -37,6 +38,7 @@
 #include <format>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -144,6 +146,37 @@ namespace {
           {"copyRuntime", false},
           {"publishManaged", false},
         });
+    }
+
+    /// <summary>
+    /// The steps the progress events of project.export told this client so far.
+    /// </summary>
+    std::vector<std::string> told_steps(const editor_test::parked_client &client) {
+        std::vector<std::string> steps = {};
+        for (const protocol_event &event : client.events()) {
+            if (event.name == to_string(editor_event::PROGRESS)) {
+                steps.emplace_back(event.data.root()["message"].as_string(""));
+            }
+        }
+        return steps;
+    }
+
+    /// <summary>
+    /// Pumps the editor, frame by frame, until the client's export has been told to work on 'step'.
+    /// </summary>
+    void pump_to_step(
+      editor_test::headless_editor &editor,
+      const editor_test::parked_client &client,
+      std::string_view step
+    ) {
+        for (u32 frame = 0; frame < 20 && !client.reply().has_value(); ++frame) {
+            const std::vector<std::string> steps = told_steps(client);
+            if (!steps.empty() && steps.back() == step) {
+                return;
+            }
+            editor.pump(1);
+        }
+        FAIL("the export never came to " << step);
     }
 
     /// <summary>
@@ -1047,6 +1080,190 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK_FALSE(std::filesystem::exists(note));
         CHECK_FALSE(std::filesystem::exists(output / ".conjure_export"));
     }
+
+    TEST_CASE("regression - F490 project.export runs over several frames and tells each step before it works on it") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const std::filesystem::path output = editor.project_directory() / "export_frames";
+        editor_test::parked_client client(editor);
+        REQUIRE_FALSE(client.dispatch("project.export", plain_export_args(output)).has_value());
+        CHECK(told_steps(client) == std::vector<std::string>{"build_game_module"});
+        CHECK_FALSE(std::filesystem::exists(output / "project.json"));
+        // One frame, one step: the window is drawn with the step's name before the frame that works on it.
+        const std::array<std::string_view, 6> next = {
+          "cook_assets", "publish_managed", "export_modules", "copy_runtime", "write_project", "done",
+        };
+        for (const std::string_view step : next) {
+            CAPTURE(step);
+            CHECK_FALSE(client.reply().has_value());
+            const usize before = told_steps(client).size();
+            editor.pump(1);
+            const std::vector<std::string> steps = told_steps(client);
+            REQUIRE(steps.size() == before + 1);
+            CHECK(steps.back() == step);
+        }
+        editor.pump(1);
+        REQUIRE(client.reply().has_value());
+        CHECK(client.reply()->ok);
+        CHECK(std::filesystem::is_regular_file(output / "project.json"));
+        CHECK(editor.context().frame_task_count() == 0);
+    }
+
+    TEST_CASE("project.export - no timeout answers it, however long it takes") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        editor.context().dispatcher().set_async_timeout_seconds(0.0);
+        const protocol_response response =
+          editor.send("project.export", plain_export_args(editor.project_directory() / "export_long"));
+        editor.context().dispatcher().set_async_timeout_seconds(30.0);
+        CAPTURE(response.errorMessage);
+        CHECK(response.ok);
+    }
+
+    TEST_CASE("project.export - a second export meanwhile is BUSY, and the first one finishes") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const std::filesystem::path root = editor.project_directory();
+        editor_test::parked_client client(editor);
+        REQUIRE_FALSE(client.dispatch("project.export", plain_export_args(root / "first")).has_value());
+        editor.pump(1);
+        const protocol_response second = editor.send("project.export", plain_export_args(root / "second"));
+        CHECK_FALSE(second.ok);
+        CHECK(second.errorCode == protocol_error_code::BUSY);
+        CHECK(second.errorMessage.find("project.cancel_export") != std::string::npos);
+        CHECK(client.wait().ok);
+        CHECK(std::filesystem::is_regular_file(root / "first" / "project.json"));
+        CHECK_FALSE(std::filesystem::exists(root / "second"));
+        (void) editor.ok("project.export", plain_export_args(root / "second"));
+    }
+
+    TEST_CASE("project.cancel_export - stops the running export and leaves the earlier game as it was") {
+        testing::log_capture logs = {};
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        CHECK_FALSE(editor.ok("project.cancel_export").root()["cancelling"].as_bool(true));
+        const std::filesystem::path output = editor.project_directory() / "export_cancelled";
+        (void) editor.ok("project.export", plain_export_args(output));
+        {
+            std::ofstream stream(output / "cooked" / "mark.bin", std::ios::binary | std::ios::trunc);
+            REQUIRE(stream.is_open());
+            stream << "of the first export";
+        }
+        const std::string before = editor_test::read_text_file(output / "project.json");
+        core::json::document args = plain_export_args(output);
+        args.set("overwrite", true);
+
+        editor_test::parked_client client(editor);
+        REQUIRE_FALSE(client.dispatch("project.export", args).has_value());
+        // The assets are cooked by then: the export has written into its own folder.
+        pump_to_step(editor, client, "copy_runtime");
+        CHECK(std::filesystem::exists(editor.project_directory() / ".conjure" / "export.json"));
+        CHECK(editor.ok("project.cancel_export").root()["cancelling"].as_bool());
+        const protocol_response cancelled = client.wait();
+        CHECK_FALSE(cancelled.ok);
+        CHECK(cancelled.errorCode == protocol_error_code::CANCELLED);
+        CHECK(cancelled.errorMessage.find("copy_runtime") != std::string::npos);
+        CHECK(editor_test::read_text_file(output / "project.json") == before);
+        CHECK(std::filesystem::is_regular_file(output / "cooked" / "mark.bin"));
+        CHECK_FALSE(std::filesystem::exists(output / ".conjure_export"));
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / ".conjure" / "export.json"));
+        // Nothing is left of it: there is none to cancel, and the next export runs.
+        CHECK_FALSE(editor.ok("project.cancel_export").root()["cancelling"].as_bool(true));
+        (void) editor.ok("project.export", args);
+        CHECK_FALSE(std::filesystem::exists(output / "cooked" / "mark.bin"));
+    }
+
+    TEST_CASE("project.export - goes on without the client that asked for it, and ends with the project") {
+        testing::log_capture logs = {};
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const std::filesystem::path root = editor.project_directory();
+        const std::filesystem::path output = root / "export_left";
+        std::optional<editor_test::parked_client> client(std::in_place, editor);
+        REQUIRE_FALSE(client->dispatch("project.export", plain_export_args(output)).has_value());
+        pump_to_step(editor, *client, "copy_runtime");
+        SUBCASE("the client disconnects") {
+            editor.context().dispatcher().cancel_client(client->client_id());
+            client.reset();
+            for (u32 frame = 0; frame < 20 && editor.context().export_cancel_flag() != nullptr; ++frame) {
+                editor.pump(1);
+            }
+            CHECK(editor.context().export_cancel_flag() == nullptr);
+            CHECK(editor.context().frame_task_count() == 0);
+            CHECK(std::filesystem::is_regular_file(output / "project.json"));
+            // The pipeline's line about the export that worked.
+            CHECK(logs.contains(core::log_level::INFO, "module(s) into '"));
+        }
+        SUBCASE("another project opens") {
+            const std::filesystem::path other = root / "other";
+            (void) editor.ok(
+              "project.create",
+              core::json::object({{"path", other.generic_string()}, {"name", "Other"}})
+            );
+            CONJURE_REQUIRE_OK(editor.application().request_open_project(other));
+            const protocol_response dropped = client->wait();
+            CHECK(dropped.errorCode == protocol_error_code::CANCELLED);
+            CHECK(editor.context().project()->description().name == "Other");
+            CHECK_FALSE(std::filesystem::exists(output));
+            CHECK_FALSE(std::filesystem::exists(root / ".conjure" / "export.json"));
+            CHECK(editor.context().export_cancel_flag() == nullptr);
+        }
+    }
+
+#if CONJURE_PLATFORM_WINDOWS
+    TEST_CASE("project.export - an export waits for the earlier game to be closed, and says so once") {
+        testing::log_capture logs = {};
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const std::filesystem::path output = editor.project_directory() / "export_waits";
+        (void) editor.ok("project.export", plain_export_args(output));
+        core::json::document args = plain_export_args(output);
+        args.set("overwrite", true);
+        editor_test::parked_client client(editor);
+        REQUIRE_FALSE(client.dispatch("project.export", args).has_value());
+        pump_to_step(editor, client, "write_project");
+        std::ifstream game(output / "cooked" / "content.cpak", std::ios::binary);
+        REQUIRE(game.is_open());
+        editor.pump(5);
+        CHECK_FALSE(client.reply().has_value());
+        usize asked = 0;
+        for (const protocol_event &event : client.events()) {
+            if (event.data.root().contains("waitingFor")) {
+                ++asked;
+                CHECK(event.data.root()["message"].as_string() == "write_project");
+                const std::string text(event.data.root()["waitingFor"].as_string());
+                CHECK(text.find("content.cpak' is in use: close the program") != std::string::npos);
+            }
+        }
+        CHECK(asked == 1);
+        SUBCASE("it finishes by itself once the game is closed") {
+            game.close();
+            CHECK(client.wait().ok);
+        }
+        SUBCASE("it can be cancelled") {
+            (void) editor.ok("project.cancel_export");
+            CHECK(client.wait().errorCode == protocol_error_code::CANCELLED);
+            game.close();
+        }
+        SUBCASE("a run nobody watches fails instead of waiting for ever") {
+            editor.context().set_unattended(true);
+            const protocol_response failed = client.wait();
+            CHECK(failed.errorCode == protocol_error_code::IO_ERROR);
+            CHECK(failed.errorMessage.find("content.cpak' is in use") != std::string::npos);
+            game.close();
+        }
+        SUBCASE("without its client and without a window it fails, and the log says why") {
+            logs.allow_errors();
+            editor.context().dispatcher().cancel_client(client.client_id());
+            editor.pump(1);
+            CHECK(editor.context().export_cancel_flag() == nullptr);
+            CHECK(logs.contains(core::log_level::ERR, "content.cpak' is in use"));
+            game.close();
+        }
+        CHECK(std::filesystem::is_regular_file(output / "project.json"));
+        CHECK_FALSE(std::filesystem::exists(output / ".conjure_export"));
+    }
+#endif
 
     TEST_CASE("project.export - a changed asset root or module set requires reopening before export") {
         editor_test::headless_editor editor = {};
