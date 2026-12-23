@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "about": [
+    "Calls outside core/vfs and the platform backends that hand the system a path in its usual form on purpose (code sweep",
+    "F190). Windows refuses that form past 260 characters, so tools/check_portability.py asks every other call for",
+    "core::native_path or core::native_walk_root (conjure/core/native_path.h). A row names one call and why it is right:",
+    "'file', 'call' (the text the check prints) and 'reason'. No row stands for a folder or a whole file."
+  ],
+  "calls": []
+}

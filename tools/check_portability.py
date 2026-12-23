@@ -28,6 +28,10 @@ Runtime-loaded components (the allowlist, tools/portability/runtime_components.j
 File IO through core::vfs
   file-io             std::ifstream/ofstream/fstream, fopen and the std::filesystem calls that open, write, list or
                       delete, outside core/vfs, platform and the platform backends (*_windows, *_posix, ...)
+  plain-path          a std::filesystem call or a stream outside core/vfs and the platform backends, the editor's code
+                      included, takes its path through core::native_path or native_walk_root (conjure/core/
+                      native_path.h): Windows refuses the usual form of a path past 260 characters. A call that is
+                      right without it is listed with its reason in tools/portability/plain_path_calls.json
 Narrow seams
   os-header           operating-system headers outside platform, core/system, core/vfs and the backends
   graphics-api        Vulkan, D3D12 and DXGI headers (and NVRHI's API-specific ones) outside rhi
@@ -70,6 +74,7 @@ EXIT_USAGE = 2
 COMPONENTS_FILE = "tools/portability/runtime_components.json"
 EXISTING_FILE = "tools/portability/existing_violations.json"
 BUDGETS_FILE = "tools/portability/memory_budgets.json"
+PLAIN_PATHS_FILE = "tools/portability/plain_path_calls.json"
 CONVENTIONS_FILE = "docs/CONVENTIONS.md"
 ENGINE_MODULES_FILE = "engine/CMakeLists.txt"
 
@@ -93,6 +98,21 @@ FILE_IO_PATTERN = re.compile(
     r"|create_hard_link|create_symlink|create_directory_symlink|remove|remove_all|rename|resize_file"
     r"|last_write_time|permissions|directory_iterator|recursive_directory_iterator)\b"
 )
+# Calls that hand a path to the operating system, with the number of paths they take. status objects and
+# directory_entry members are no such calls.
+PATH_CALL_PATTERN = re.compile(
+    r"\bstd\s*::\s*filesystem\s*::\s*(?P<two>copy|copy_file|copy_symlink|create_hard_link|create_symlink"
+    r"|create_directory_symlink|equivalent|rename)\s*\("
+    r"|\bstd\s*::\s*filesystem\s*::\s*(?:canonical|weakly_canonical|create_directory|create_directories|exists"
+    r"|file_size|is_directory|is_empty|is_regular_file|is_symlink|last_write_time|permissions|read_symlink|remove"
+    r"|remove_all|resize_file|space|status|symlink_status)\s*\("
+    r"|\bstd\s*::\s*filesystem\s*::\s*(?:recursive_)?directory_iterator(?:\s+(?P<walker>\w+))?\s*\("
+    r"|\bstd\s*::\s*(?:i|o)?fstream(?:\s+\w+)?\s*\("
+)
+STREAM_PATTERN = re.compile(r"\bstd\s*::\s*(?:i|o)?fstream\s+(\w+)\b")
+FILE_STATUS_PATTERN = re.compile(r"\w*[sS]tatus|.*\bsymlink_status\s*\(.*\)", re.DOTALL)
+PLAIN_PATHS_ROOTS = ("engine/src/", "engine/include/", "runtime/src/", "editor/src/")
+PLAIN_PATHS_ALLOWED = ("engine/src/core/vfs/",)
 OS_HEADER_PATTERN = re.compile(
     r"^\s*#\s*include\s*<(?:windows|Windows|winbase|winnt|winuser|shlobj|ShlObj|shellapi|objbase|combaseapi"
     r"|unistd|dlfcn|pthread|fcntl|poll|signal|spawn|termios|dirent|pwd|grp|sys/[A-Za-z0-9_]+|mach/[A-Za-z0-9_]+"
@@ -604,11 +624,109 @@ def check_existing(repo: repository, components: dict) -> list[finding]:
 
 
 #------------------------------------------------------------------------------
+# Paths past Windows' classic limit
+#------------------------------------------------------------------------------
+
+def call_arguments(code: str, start: int) -> list[str]:
+    """The arguments of the call whose '(' ends right before 'start', as text."""
+    arguments: list[str] = []
+    depth = 1
+    begin = start
+    for index in range(start, len(code)):
+        character = code[index]
+        if character in "([{":
+            depth += 1
+        elif character in ")]}":
+            depth -= 1
+            if depth == 0:
+                arguments.append(code[begin:index].strip())
+                break
+        elif character == "," and depth == 1:
+            arguments.append(code[begin:index].strip())
+            begin = index + 1
+    return arguments
+
+
+def is_native_argument(argument: str, before: str, long: bool = False) -> bool:
+    """True when 'argument' is a path in a form Windows takes: a native_path or native_walk_root call, a name that
+    'before' (the function up to the call) sets to one, or an entry of a walk. With 'long' the path must carry the
+    long form whatever its length, because more is appended to it: only native_walk_root gives that one."""
+    if re.match(r"(?:core::)?native_walk_root\s*\(", argument):
+        return True
+    if re.match(r"(?:core::)?native_path\s*\(", argument):
+        return not long
+    joined = re.match(r"(.+?)\s+/\s+[^/]+$", argument, re.DOTALL)
+    if joined is not None:
+        return is_native_argument(joined.group(1), before, True)
+    match = re.match(r"(\w+)(?:\s*(->|\.)\s*path\s*\(\s*\))?$", argument)
+    if match is None:
+        return False
+    name, member = match.groups()
+    if member == "->":
+        opened = list(re.finditer(rf"directory_iterator\s+{name}\s*\(", before))
+        return bool(opened) and is_native_argument(call_arguments(before, opened[-1].end())[0],
+                                                   before[:opened[-1].start()], True)
+    assigned = list(re.finditer(rf"\b{name}\s*=(?!=)\s*([^;]*);", before))
+    if not assigned:
+        return False
+    value = assigned[-1].group(1).strip()
+    earlier = before[:assigned[-1].start()]
+    if member == ".":
+        return value.startswith("*") and is_native_argument(value[1:] + "->path()", earlier, long)
+    return is_native_argument(value, earlier, long)
+
+
+def plain_path_calls(repo: repository) -> list[tuple[str, int, str]]:
+    """(file, line, text) of every call that hands a path to the system as it is."""
+    found: list[tuple[str, int, str]] = []
+    for path in repo.files:
+        if not path.endswith(CPP_SUFFIXES) or not is_under(path, PLAIN_PATHS_ROOTS):
+            continue
+        if is_under(path, PLAIN_PATHS_ALLOWED) or BACKEND_FILE_PATTERN.search(path) is not None:
+            continue
+        text = repo.text(path)
+        code = blank_comments_and_strings(text)
+        calls = [(match.start(), match.end(), 2 if match.group("two") else 1)
+                 for match in PATH_CALL_PATTERN.finditer(code)]
+        for stream in set(STREAM_PATTERN.findall(code)):
+            calls += [(match.start(), match.end(), 1) for match in re.finditer(rf"\b{stream}\s*\.\s*open\s*\(", code)]
+        for start, end, count in sorted(calls):
+            arguments = call_arguments(code, end)
+            if not arguments or not arguments[0] or FILE_STATUS_PATTERN.fullmatch(arguments[0]):
+                continue
+            before = code[max(0, enclosing_function_start(code, start)):start]
+            if not all(is_native_argument(argument, before) for argument in arguments[:count]):
+                shown = " ".join(text[start:end].split()) + ", ".join(arguments[:count])
+                found.append((path, line_of(code, start), " ".join(shown.split())))
+    return found
+
+
+def check_plain_paths(repo: repository) -> list[finding]:
+    findings: list[finding] = []
+    listed = {(row["file"], row["call"]): row.get("reason", "") for row in repo.json(PLAIN_PATHS_FILE)["calls"]}
+    used: set[tuple[str, str]] = set()
+    for path, line, call in plain_path_calls(repo):
+        if (path, call) in listed:
+            used.add((path, call))
+            continue
+        findings.append(finding(path, line, "plain-path",
+                                f"'{call}' hands the system a path as it is, which Windows refuses past 260 "
+                                "characters; wrap it in core::native_path, or list the call with its reason in "
+                                f"{PLAIN_PATHS_FILE}"))
+    for (path, call), reason in listed.items():
+        if not reason:
+            findings.append(finding(PLAIN_PATHS_FILE, 1, "plain-path", f"'{call}' in '{path}' states no reason"))
+        if (path, call) not in used:
+            findings.append(finding(PLAIN_PATHS_FILE, 1, "stale", f"'{path}' has no call '{call}' any more; remove it"))
+    return findings
+
+
+#------------------------------------------------------------------------------
 # Entry point
 #------------------------------------------------------------------------------
 
 def check_repository(repo: repository) -> list[finding]:
-    for required in (COMPONENTS_FILE, EXISTING_FILE, BUDGETS_FILE):
+    for required in (COMPONENTS_FILE, EXISTING_FILE, BUDGETS_FILE, PLAIN_PATHS_FILE):
         if not repo.exists(required):
             return [finding(required, 1, "setup", "the file does not exist")]
     components = repo.json(COMPONENTS_FILE)
@@ -619,6 +737,7 @@ def check_repository(repo: repository) -> list[finding]:
     findings.extend(check_third_party(repo, components))
     findings.extend(check_docs(repo, components))
     findings.extend(check_existing(repo, components))
+    findings.extend(check_plain_paths(repo))
     return findings
 
 

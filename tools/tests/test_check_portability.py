@@ -4,10 +4,10 @@
 Each case builds a small repository in a temporary folder (the allowlist files, the gate header, CONVENTIONS.md
 section 9, a third_party CMake list and the sources the case is about) and checks the findings: a listed loading site
 and its admit call, a raw operating-system loader, a library's own startup entry point, the C# loaders, the
-FetchContent classification, the table in CONVENTIONS.md, the existing-violation counts with their stale check and
-the memory budgets. The last case runs the checker over this checkout, which must be clean. Runs as
-`python tools/check_portability.py --self-test` (the style-and-headers CI job); no third-party test framework is
-needed.
+FetchContent classification, the table in CONVENTIONS.md, the existing-violation counts with their stale check,
+the memory budgets and the calls that hand Windows a path in its usual form. The last case runs the checker over this
+checkout, which must be clean. Runs as `python tools/check_portability.py --self-test` (the style-and-headers CI job);
+no third-party test framework is needed.
 """
 
 from __future__ import annotations
@@ -100,6 +100,7 @@ def base_files() -> dict[str, str]:
         "tools/portability/memory_budgets.json": json.dumps(
             {"version": 1, "subsystems": [{"module": "core", "budget": "1 MiB of arenas",
                                            "checked_by": "tests/core/test_budget.cpp"}]}),
+        "tools/portability/plain_path_calls.json": json.dumps({"version": 1, "calls": []}),
         "engine/CMakeLists.txt": "set(CONJURE_ENGINE_MODULES\n    core\n    editor\n)\n",
         "engine/include/conjure/core/runtime_loading.h": GATE_HEADER,
         "engine/src/core/system/runtime_loading.cpp": "void runtime_loading::set_enforced(bool on) noexcept {}\n",
@@ -246,7 +247,8 @@ def entries_match_the_gate_and_the_table(tool) -> None:
 
 
 def existing_violations_only_shrink(tool) -> None:
-    io = "void save() {\n    std::ofstream out(path);\n    std::filesystem::remove(old);\n}\n"
+    io = ("void save() {\n    std::ofstream out(core::native_path(path));\n"
+          "    std::filesystem::remove(core::native_path(old));\n}\n")
     new = run(tool, {"engine/src/scene/save.cpp": io})
     check(rules(new) == [("file-io", "engine/src/scene/save.cpp", 1)], f"new file IO outside vfs: {rules(new)}")
     listed = {"version": 1, "file_io": {"engine/src/scene/save.cpp": 2}, "os_headers": {}, "graphics_api": {},
@@ -254,7 +256,7 @@ def existing_violations_only_shrink(tool) -> None:
     known = run(tool, {"engine/src/scene/save.cpp": io,
                        "tools/portability/existing_violations.json": json.dumps(listed)})
     check(not known, f"listed existing file IO: {rules(known)}")
-    smaller = io.replace("    std::filesystem::remove(old);\n", "")
+    smaller = io.replace("    std::filesystem::remove(core::native_path(old));\n", "")
     stale = run(tool, {"engine/src/scene/save.cpp": smaller,
                        "tools/portability/existing_violations.json": json.dumps(listed)})
     check([item.rule for item in stale] == ["stale"], f"a listed count above the code: {rules(stale)}")
@@ -288,6 +290,44 @@ def memory_budgets(tool) -> None:
           f"a budget names its check, and the listed module is stale: {rules(unchecked)}")
 
 
+def paths_take_the_form_windows_opens(tool) -> None:
+    source = "engine/src/editor/files.cpp"      # the editor's code is checked too
+
+    def lines(body: str, listed: list[dict] | None = None) -> list[tuple[str, int]]:
+        changes = {source: "void f(const path &p) {\n" + body + "}\n"}
+        if listed is not None:
+            changes["tools/portability/plain_path_calls.json"] = json.dumps({"version": 1, "calls": listed})
+        return [(item.rule, item.line) for item in run(tool, changes)]
+
+    check(lines("    std::filesystem::exists(p, error);\n    std::ifstream stream(p);\n    std::ofstream out = {};\n"
+                "    out.open(p);\n    std::filesystem::equivalent(core::native_path(p), q, error);\n"
+                "    std::filesystem::directory_iterator walker(p, error);\n")
+          == [("plain-path", 2), ("plain-path", 3), ("plain-path", 5), ("plain-path", 6), ("plain-path", 7)],
+          "every call that hands the system a path as it is, the second of two included")
+    check(not lines("    std::filesystem::exists(core::native_path(p / name), error);\n"
+                    "    const path opened = core::native_path(p);\n    std::ifstream stream(opened);\n"
+                    "    const path root = core::native_walk_root(p);\n"
+                    "    std::filesystem::exists(root / name, error);\n"
+                    "    std::filesystem::directory_iterator walker(root, error);\n"
+                    "    std::filesystem::remove(walker->path(), error);\n"
+                    "    const directory_entry &entry = *walker;\n    std::filesystem::remove(entry.path(), error);\n"
+                    "    std::filesystem::is_regular_file(status);\n    // std::filesystem::exists(p) is a comment\n"),
+          "a wrapped path, a name set to one, a walk's entries, a status and a comment pass")
+    check(lines("    const path opened = core::native_path(p);\n    std::filesystem::exists(opened / name, error);\n"
+                "    std::filesystem::directory_iterator walker(opened, error);\n"
+                "    std::filesystem::remove(walker->path(), error);\n")
+          == [("plain-path", 3), ("plain-path", 5)],
+          "what is appended to a short path can pass the limit: only native_walk_root covers it")
+    check(not run(tool, {"engine/src/core/vfs/native.cpp": "void f() { std::filesystem::exists(p); }\n",
+                         "engine/src/engine/tool_windows.cpp": "void f() { std::filesystem::exists(p); }\n"}),
+          "core/vfs and the platform backends make the form themselves")
+    row = {"file": source, "call": "std::filesystem::exists(p", "reason": "a drive's root"}
+    check(not lines("    std::filesystem::exists(p, error);\n", [row]), "a listed call passes")
+    check(lines("    std::filesystem::exists(p, error);\n", [{**row, "reason": ""}]) == [("plain-path", 1)],
+          "a listed call states its reason")
+    check(lines("", [row]) == [("stale", 1)], "a listed call that is gone is stale")
+
+
 def the_repository_is_clean(tool) -> None:
     findings = tool.check_repository(tool.repository(REPOSITORY))
     check(not findings, f"this checkout passes: {[str(item) for item in findings]}")
@@ -305,6 +345,7 @@ def main() -> int:
         ("the entries match runtime_component and the CONVENTIONS.md table", entries_match_the_gate_and_the_table),
         ("existing violations are listed and only shrink", existing_violations_only_shrink),
         ("every engine module has a memory-budget row", memory_budgets),
+        ("paths reach the system in a form Windows opens at any length", paths_take_the_form_windows_opens),
         ("the repository passes", the_repository_is_clean),
     ]
     failures: list[str] = []
