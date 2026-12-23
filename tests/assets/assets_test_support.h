@@ -389,6 +389,11 @@ namespace conjure::assets::testing {
                 usize bytes = 0;   // what one read_at asked for
             };
 
+            struct shown_file {
+                std::string innerPath = {};
+                std::string shownPath = {};
+            };
+
             class probed_file;
 
             core::vfs::file_system *mInner = nullptr;
@@ -396,6 +401,7 @@ namespace conjure::assets::testing {
             std::vector<call> mCalls = {};                              // guarded by mMutex
             std::vector<file_read> mReads = {};                         // guarded by mMutex
             std::array<failure_rule, OPERATION_COUNT> mFailures = {};   // guarded by mMutex
+            std::vector<shown_file> mShown = {};                        // guarded by mMutex
 
         public:
             explicit probe_file_system(core::vfs::file_system &inner);
@@ -443,6 +449,14 @@ namespace conjure::assets::testing {
 
             void clear_failures();
 
+            /// <summary>
+            /// From now on enumerate() lists the inner file 'innerPath' as 'shownPath' instead, and stat(),
+            /// exists(), read_file() and open_read() of 'shownPath' reach that file: a file under a name no
+            /// file system here would create ("x.", "what?.ta"), as another program leaves one on a platform
+            /// that takes the name. Every other call is forwarded as it is.
+            /// </summary>
+            void show_as(std::string_view innerPath, std::string_view shownPath);
+
             [[nodiscard]] core::result<std::vector<std::byte>> read_file(std::string_view path) override;
             [[nodiscard]] core::result<std::string> read_text_file(std::string_view path) override;
             [[nodiscard]] core::result<void> write_file(
@@ -475,6 +489,11 @@ namespace conjure::assets::testing {
             [[nodiscard]] core::result<void> admit(operation kind, std::string_view path, bool *leavesHalf = nullptr);
 
             void note_read(std::string_view path, usize bytes);
+
+            /// <summary>
+            /// The inner path of a file show_as() gave another name, or 'path' itself.
+            /// </summary>
+            [[nodiscard]] std::string inner_path(std::string_view path) const;
     };
 
     /// <summary>

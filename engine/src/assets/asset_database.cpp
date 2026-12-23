@@ -661,6 +661,16 @@ core::result<scan_report> asset_database::scan() {
               mount.name,
               metaRead.get_error().message()
             );
+        } else if (metaRead.get_error().is(assets_error::NOT_FOUND) &&
+                   !first_unportable_name(source.relativePath).empty()) {
+            // Put here outside the editor, on a platform that takes the name. It gets no meta: the project
+            // would not open on a platform that cannot hold the name. The file system refuses most such metas
+            // anyway, with a line about the meta's name; this one names the file and says what to do.
+            CONJURE_LOG_WARN(
+              LOG_ASSETS,
+              "{}; rename the file to make it an asset",
+              not_portable(assetPath, first_unportable_name(source.relativePath)).message()
+            );
         } else if (metaRead.get_error().is(assets_error::NOT_FOUND)) {
             asset_meta fresh = {};
             fresh.id = asset_id::generate();
@@ -1908,6 +1918,12 @@ core::result<asset_id> asset_database::register_source(
           )
         );
     } else if (metaRead.get_error().is(assets_error::NOT_FOUND)) {
+        // As in scan(): a file under a name another platform cannot hold gets no meta. A bad argument, the
+        // answer create_asset and move_asset give, instead of the failed write of a meta.
+        const std::string_view unportable = first_unportable_name(relativePath);
+        if (!unportable.empty()) {
+            return not_portable(make_asset_path(mMounts[mountIndex].name, relativePath), unportable);
+        }
         meta.id = asset_id::generate();
         const asset_importer *byExtension = mImporters->find_for_path(relativePath);
         if (byExtension != nullptr) {

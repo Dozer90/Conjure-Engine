@@ -219,7 +219,11 @@ the string table, so a moved reader stays valid.
 
 Records without a usable uuid (corrupt, duplicate or unwritable meta) carry a transient uuid that lasts for
 one run, so they are browsable (`records()`, `find_by_path`) and loads of them fail with
-`META_INVALID` / `DUPLICATE_UUID`. The record of a copy that was left out is saved in the snapshot, so the next
+`META_INVALID` / `DUPLICATE_UUID`. A source that has no meta and a name that is not portable (`"x."`,
+`"what?.ta"`, put there by another program on a platform that takes it) is one of them: `scan()` writes it no
+meta and logs a WARN that names the file and says to rename it, and `add_file()` answers `INVALID_ARGUMENT`
+with the message `create_asset` and `move_asset` give. One that already has a meta stays an asset. The record
+of a copy that was left out is saved in the snapshot, so the next
 start knows the file for a copy; it gets a new transient uuid there. A sub-asset uuid belongs to one asset. When
 the meta of another source
 names it (a copied `.meta` whose top uuid alone was changed), that source keeps its primary record but gets no record

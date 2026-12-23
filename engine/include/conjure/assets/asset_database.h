@@ -317,7 +317,9 @@ namespace conjure::assets {
             /// The records keep their path order. A scan that finds a source owed an import
             /// for a sub-asset it lost leaves the snapshot to that import. A .meta
             /// that cannot be written leaves its record META_INVALID (retried by the next scan)
-            /// instead of failing the scan. INVALID_STATE before open().
+            /// instead of failing the scan. So does a source without a .meta whose path has a name
+            /// that is not portable (path_utils::is_portable_name): it gets no .meta, and a WARN
+            /// names the file and says to rename it. INVALID_STATE before open().
             /// </summary>
             [[nodiscard]] core::result<scan_report> scan();
 
@@ -359,7 +361,8 @@ namespace conjure::assets {
             /// <summary>
             /// Registers a source that exists on disk but was not scanned yet, creating its .meta.
             /// NOT_FOUND when the file is missing, ALREADY_EXISTS when it is known, INVALID_ARGUMENT
-            /// when the path leaves its mount ("assets://../x", an absolute path) or is inside the cache.
+            /// when the path leaves its mount ("assets://../x", an absolute path), is inside the cache, or
+            /// has no .meta and a name that is not portable (the answer create_asset and move_asset give).
             /// A sub-asset whose uuid in an existing .meta is already taken gets no record (WARN).
             /// A file whose .meta carries the uuid of an asset whose own source is gone is that asset, moved
             /// or renamed with its meta outside the editor: its record and sub-assets are re-pointed to the

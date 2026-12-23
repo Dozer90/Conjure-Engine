@@ -1330,6 +1330,56 @@ TEST_SUITE("assets/asset_database") {
         CHECK(fixture.fileSystem->exists("assets/inside.ta"));
     }
 
+    TEST_CASE("regression - a source whose name is not portable gets no meta, and a line that says to rename it") {
+        // A file another program put in the folder, on a platform that takes its name. No file system here
+        // creates such a name, so the probe shows three ordinary files under other names. The meta of "x." is
+        // "x..meta", a name every platform takes: it was written, and the file became an asset that a
+        // checkout on Windows cannot hold. Any other such name failed the write of its meta, and the one line
+        // about it named the meta, not the file, and did not say what to do.
+        conjure::testing::log_capture logs = {};
+        pipeline_fixture fixture(PROBED_DATABASE);
+        fixture.write_source("first.ta", "one");
+        fixture.write_source("second.ta", "two");
+        fixture.write_source("plain.ta", "plain");
+        fixture.probe.show_as("assets/first.ta", "assets/ends with a dot.");
+        fixture.probe.show_as("assets/second.ta", "assets/art/what?.ta");
+
+        const core::result<scan_report> scanned = fixture.database->scan();
+        CONJURE_REQUIRE_OK(scanned);
+        CHECK(scanned.value().filesScanned == 3);
+        CHECK(scanned.value().metasCreated == 1);   // plain.ta
+        CHECK(scanned.value().invalidMetas == 2);
+        CHECK(logs.contains(
+          core::log_level::WARN,
+          "'assets://ends with a dot.' has a name that is not portable: 'ends with a dot.'; rename the file to make it "
+          "an asset"
+        ));
+        CHECK(logs.contains(
+          core::log_level::WARN,
+          "'assets://art/what?.ta' has a name that is not portable: 'what?.ta'; rename the file to make it an asset"
+        ));
+        CHECK_FALSE(fixture.fileSystem->exists("assets/ends with a dot..meta"));
+        const std::optional<asset_id> dotted = fixture.database->find_by_path("assets://ends with a dot.");
+        const std::optional<asset_id> odd = fixture.database->find_by_path("assets://art/what?.ta");
+        REQUIRE(dotted.has_value());
+        REQUIRE(odd.has_value());
+        CHECK(fixture.database->status_of(*dotted) == std::optional(asset_record_status::META_INVALID));
+        CHECK(fixture.database->status_of(*odd) == std::optional(asset_record_status::META_INVALID));
+        CHECK(fixture.database->status_of(fixture.id_of("plain.ta")) == std::optional(asset_record_status::OK));
+
+        // Hot reload adds a new file through add_file(), which gives the answer create_asset and move_asset
+        // give, and writes no meta either.
+        fixture.write_source("third.ta", "three");
+        fixture.probe.show_as("assets/third.ta", "assets/late ");
+        const core::result<asset_id> added = fixture.database->add_file("assets://late ");
+        REQUIRE_FALSE(added.has_value());
+        CONJURE_CHECK_ERROR(added, core::error_code::INVALID_ARGUMENT);
+        CHECK(added.get_error().message() == "'assets://late ' has a name that is not portable: 'late '");
+        CHECK_FALSE(fixture.fileSystem->exists("assets/late .meta"));
+        CHECK_FALSE(fixture.database->find_by_path("assets://late ").has_value());
+        CHECK(fixture.database->record_count() == 3);
+    }
+
     TEST_CASE("regression - code sweep F753: create_asset and move_asset refuse a name that is not portable first") {
         // The file system refuses to create such a name, but move_asset renames the .meta first, and the meta
         // of "x." is "x..meta", a name it takes: the meta moved, the source was refused and the meta had to be

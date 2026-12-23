@@ -362,9 +362,14 @@ void probe_file_system::clear_failures() {
     mFailures = {};
 }
 
+void probe_file_system::show_as(std::string_view innerPath, std::string_view shownPath) {
+    const std::lock_guard lock(mMutex);
+    mShown.push_back(shown_file{std::string(innerPath), std::string(shownPath)});
+}
+
 core::result<std::vector<std::byte>> probe_file_system::read_file(std::string_view path) {
     CONJURE_TRY(admit(operation::READ_FILE, path));
-    return mInner->read_file(path);
+    return mInner->read_file(inner_path(path));
 }
 
 core::result<std::string> probe_file_system::read_text_file(std::string_view path) {
@@ -389,11 +394,11 @@ core::result<void> probe_file_system::write_file_atomic(std::string_view path, s
 }
 
 core::result<core::vfs::file_stat> probe_file_system::stat(std::string_view path) {
-    return mInner->stat(path);
+    return mInner->stat(inner_path(path));
 }
 
 bool probe_file_system::exists(std::string_view path) {
-    return mInner->exists(path);
+    return mInner->exists(inner_path(path));
 }
 
 core::result<void> probe_file_system::enumerate(
@@ -401,7 +406,29 @@ core::result<void> probe_file_system::enumerate(
   core::vfs::enumerate_flags flags,
   const core::vfs::enumerate_callback &callback
 ) {
-    return mInner->enumerate(directory, flags, callback);
+    std::vector<shown_file> shown = {};
+    {
+        const std::lock_guard lock(mMutex);
+        shown = mShown;
+    }
+    if (shown.empty()) {
+        return mInner->enumerate(directory, flags, callback);
+    }
+    // Entries are listed in path order, so one with another name is put where that name belongs.
+    std::vector<std::pair<std::string, core::vfs::file_stat>> entries = {};
+    CONJURE_TRY(mInner->enumerate(directory, flags, [&](std::string_view path, const core::vfs::file_stat &stat) {
+        const auto renamed = std::find_if(shown.begin(), shown.end(), [path](const shown_file &file) {
+            return file.innerPath == path;
+        });
+        entries.emplace_back(renamed != shown.end() ? renamed->shownPath : std::string(path), stat);
+    }));
+    std::sort(entries.begin(), entries.end(), [](const auto &left, const auto &right) {
+        return left.first < right.first;
+    });
+    for (const auto &[path, stat] : entries) {
+        callback(path, stat);
+    }
+    return core::status::success();
 }
 
 core::result<void> probe_file_system::rename(std::string_view from, std::string_view to) {
@@ -424,7 +451,7 @@ core::result<void> probe_file_system::create_directories(std::string_view path) 
 
 core::result<std::unique_ptr<core::vfs::file>> probe_file_system::open_read(std::string_view path) {
     CONJURE_TRY(admit(operation::OPEN_READ, path));
-    core::result<std::unique_ptr<core::vfs::file>> opened = mInner->open_read(path);
+    core::result<std::unique_ptr<core::vfs::file>> opened = mInner->open_read(inner_path(path));
     if (!opened.has_value()) {
         return opened;
     }
@@ -454,6 +481,16 @@ core::result<void> probe_file_system::admit(operation kind, std::string_view pat
     }
     rule.leavesHalf = false;
     return core::error(core::error_code::IO_FAILURE, std::format("the probe file system refused '{}'", path));
+}
+
+std::string probe_file_system::inner_path(std::string_view path) const {
+    const std::lock_guard lock(mMutex);
+    for (const shown_file &file : mShown) {
+        if (file.shownPath == path) {
+            return file.innerPath;
+        }
+    }
+    return std::string(path);
 }
 
 void probe_file_system::note_read(std::string_view path, usize bytes) {
