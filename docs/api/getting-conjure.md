@@ -187,30 +187,51 @@ with the installer, or unpack the zip or the Linux download again, then export a
 
 ### Exporting again into the same folder
 
-You can export again into the folder of an earlier export. The **Export** panel asks first whether it may replace the
-game there, and does nothing until you choose **Replace**. The new game replaces the earlier one's files (its cooked
-content, its scripts, its modules, its shaders and the program files that run the game), so nothing of the old version
-ships with the new one. The folders `cooked`, `managed`, `modules` and `shaders` are replaced with everything in them,
-so keep your own files out of them. Everything else in the folder stays, such as a readme you added or the saved games
-of someone who played it.
+You can export again into the folder of an earlier export. The editor asks first:
 
-The earlier game stays in place until the new one is complete. If the export fails, you still have it. If the editor
-closes or the power goes before the end, open the project once: that puts the earlier game back if the export had begun
-to replace it. Until the new game is complete, the drive needs room for both.
+> There is already an exported game in 'C:/Games/MyGame/export'.
+>
+> Are you sure you wish to replace it?
+>
+> Only replaced if export is successful.
 
-In a folder that does not hold an earlier export, a file with the same name as one of the exported game's files is
-replaced, and everything else stays. The **Export** panel shows a warning under its result that names the files it
-replaced. If the folder holds other files or folders with the names an export uses, such as a `managed` or a `shaders`
-folder, a second warning names them: the files in them that the new export does not write again go out with your game.
-They stay for this export only. From then on the folder holds an exported game, and the next export replaces `cooked`,
-`managed`, `modules` and `shaders` with everything in them. To start clean, export into an empty folder or into the
-folder of an earlier export.
+**Replace** exports, and the new game takes the place of the earlier one at the very end. **Cancel** changes nothing.
 
-The folder of a Conjure project is refused, so an export never replaces a project's own files. A folder whose
-`project.json` cannot be read, for example because of a comma too many or a merge that is not finished, is refused too:
-it could be a project's or an earlier game's. The message names the file. Repair it, or choose another folder. In a
-folder that holds an earlier export and your project's folder too, the export treats the earlier one like any other
-files, with a warning.
+- **What is replaced:** the folders `cooked`, `managed`, `modules` and `shaders` with everything in them,
+  `project.json`, `THIRD_PARTY_NOTICES.txt`, `CONTENT_NOTICES.txt` and the files that run the game. Nothing of the old
+  version ships with the new one. Keep your own files out of those folders.
+- **What stays:** everything else in the folder, such as a readme you added or the saved games of someone who played it.
+- **Disk space:** until the new game is complete, the drive needs room for both.
+
+#### When an export does not finish
+
+If the export fails, the folder is as it was, and you still have your earlier game.
+
+If the editor closes or the power goes while the export runs, open the project in the editor again. When the export had
+already begun to replace the earlier game, that puts the earlier game back, and the Console says so. Until then the
+exported game may not start. If the folder is on a drive that is not connected, connect it before you open the project.
+Exporting into the folder again repairs it too.
+
+While it works, the export keeps its files in a folder named `.conjure_export` inside the output folder. If you find one
+there after such an accident, leave it: it can hold your earlier game. When the editor cannot put a file back because
+another one is in its place, it changes nothing, and a warning in the Console names every such file. Move them somewhere
+else and open the project again.
+
+#### Exporting into a folder with other files
+
+- **A folder with files of your own** keeps them, except a file with the same name as one of the exported game's: that
+  one is replaced, and a warning in the **Export** panel names it. If the folder holds a `cooked`, `managed`, `modules`
+  or `shaders` folder, another warning says that the files in it go out with your game. They stay for this export only.
+  From then on the folder holds an exported game, and the next export replaces those folders with everything in them.
+- **The folder of a Conjure project** is refused, your own project's or another one's, so an export never replaces a
+  project's files. A folder inside your project's assets folder is refused too: the exported files would become assets.
+- **A folder whose `project.json` cannot be read** is refused too, for example after a comma too many or a merge that is
+  not finished: it could be a project's. The message names the file. Repair it, or choose another folder.
+- **A folder that holds your project** somewhere inside it, as well as an earlier export: the export replaces only files
+  of the same name. Files of the old game that the new one does not have stay there and go out with it. A warning in the
+  **Export** panel says so.
+
+To start clean, export into an empty folder or into the folder of an earlier export.
 
 > [!IMPORTANT]
 > On Windows, close your exported game before you export into its folder. While the game runs, Windows does not let

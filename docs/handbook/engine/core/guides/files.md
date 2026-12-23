@@ -234,8 +234,8 @@ symbolic link, broken or not, or a Windows junction) that they meet in a folder 
   cannot be removed ends the removal with `IO_FAILURE`, and the message names that entry and the system's reason
   (`remove '<entry>': ...`, or `list '<folder>': ...` for a folder it cannot read). What was removed before it stays
   removed, and nothing after it is touched. A path that names no entry (empty, ending in a separator, or ending in
-  `.` or `..`) is `INVALID_ARGUMENT`, with nothing removed. Some versions of Windows refuse to delete a read-only file: with
-  `read_only_files::REMOVE` as the second argument its attribute is cleared then and the file removed. On Linux and
+  `.` or `..`) is `INVALID_ARGUMENT`, with nothing removed. Some versions of Windows refuse to delete a read-only file:
+  with `read_only_files::REMOVE` as the second argument its attribute is cleared then and the file removed. On Linux and
   macOS what is in a folder without its owner's write permission cannot be removed; with `REMOVE` the owner gets the
   permission first.
 

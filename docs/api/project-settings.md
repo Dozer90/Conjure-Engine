@@ -161,7 +161,7 @@ and the game keeps running meanwhile.
 | Row | What it is | At first |
 |---|---|---|
 | **Hot reload** | imports a file again when it changes on disk, while the project is open | on |
-| **Always include** | the assets that every export packs, because only your code names them ([Exporting](exporting.md#what-goes-into-the-pack)) | none |
+| **Always include** | the assets that every export packs, because the export cannot find them by itself ([Exporting](exporting.md#what-goes-into-the-pack)) | none |
 
 **Always include** is shown read only. Close the project and list the asset paths in `project.json`, or ask an AI agent
 to change the setting:
@@ -172,8 +172,9 @@ to change the setting:
 }
 ```
 
-Each entry is a full asset path such as `assets://...` or `engine://...`. The project does not open with any other
-value.
+Each entry is a full asset path such as `assets://...` or `engine://...`. The project does not open when an entry is
+written in any other way, and the message says which one is wrong. A path that names no asset does not stop it: the
+export warns about that one.
 
 ## Scripting
 

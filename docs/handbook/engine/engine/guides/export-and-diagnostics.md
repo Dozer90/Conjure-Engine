@@ -30,7 +30,8 @@ Usage and complete examples are described in the reference sections below.
 | Export a project from code | `export_pipeline pipeline(app.context()); pipeline.run(settings)` |
 | Export while the host keeps drawing | `pipeline.begin(settings)`, then `run->advance(export_wait::POLL)` each frame until `run->finished()` ([Exporting over several frames](#exporting-over-several-frames)) |
 | Export from the editor | `conjure_editor --headless --project <dir> --trust-project --export <out>` (on Windows `conjure_editor_cli`, the console twin a shell waits for; `--trust-project` answers for a project the editor has not been told to trust, C++ guide: [Project trust](../../../editor/editor/guides/headless-and-commands.md#project-trust)) or the `project.export` command |
-| Choose what goes into the folder | `export_settings`: `alwaysInclude`, `copyRuntime`, `copyShaders`, `publishManaged`, `buildNativeModule` |
+| Choose what goes into the folder | `export_settings`: `alwaysInclude`, `copyRuntime`, `copyShaders`, `publishManaged`, `buildNativeModule`; the project's own `assets.always_include` ([What scripts name](#what-scripts-name)) |
+| Replace an exported game | `export_settings::replaceEarlierExport`, once the person agreed ([Exporting into the same folder again](#exporting-into-the-same-folder-again)) |
 | Know what was written | the returned `export_report` |
 | Know why a font or a runtime component ships | `export_report::notes`, also logged as `export: ...` ([The game UI in an export](#the-game-ui-in-an-export)) |
 | Report a check from engine code | `context.checks->report(name, passed, detail, frame)` |
@@ -146,10 +147,11 @@ core::result<engine::export_report> report = exportRun->take_result();  // the r
 
 - **Modules.** The modules that ship are the ones loaded when `begin()` is called. A host that advances over several
   frames can unload or load a module in between, which `run()` never allows. `cook_assets` asks before it cooks, and
-  `export_modules` before it copies the modules: when the modules that ship are no longer the same, the step fails with `EXPORT_FAILED` and names them ("the
-  project's modules changed while the export ran (no longer loaded: extras); load them again before you export, or the
-  game ships without them"). A second export ships what is loaded then, so load the module first; when modules were only
-  added, the message ends in "export again". A module unloaded and loaded again in between changes nothing.
+  `export_modules` before it copies the modules: when the modules that ship are no longer the same, the step fails with
+  `EXPORT_FAILED` and names them ("the project's modules changed while the export ran (no longer loaded: extras); load
+  them again before you export, or the game ships without them"). A second export ships what is loaded then, so load the
+  module first; when modules were only added, the message ends in "export again". A module unloaded and loaded again in
+  between changes nothing.
 
 - **What the run holds.** Copies of the project and the engine configuration taken at `begin()`, so a change to either
   after that does not reach the export, and pointers to the engine's asset database, job system and module manager: use
@@ -204,9 +206,10 @@ in `<out>` does not start until an export copies the runtime again.
 > On Windows a game that runs from `<out>` holds its files. `begin()` and `run()` then refuse with `EXPORT_FAILED`
 > naming the file, before any work. A game started while the export runs is found before the move: `run()` looks again
 > for about two seconds, since a virus scanner holds a file for a moment, and then fails, and the earlier game stays. An
-> `export_run` advanced with `export_wait::POLL` waits. `waiting_for()` is then a sentence to show, which names the file,
-> and the export finishes with the first `advance()` after the program that uses it was closed. A folder that an
-> Explorer window or a terminal shows does not stop the move; it can stay behind, empty. Linux and macOS replace the files of a running game, which keeps the old ones until it ends.
+> `export_run` advanced with `export_wait::POLL` waits. `waiting_for()` is then a sentence to show, which names the
+> file, and the export finishes with the first `advance()` after the program that uses it was closed. A folder that an
+> Explorer window or a terminal shows does not stop the move; it can stay behind, empty. Linux and macOS replace the
+> files of a running game, which keeps the old ones until it ends.
 
 **Killed exports.** When the process dies during the move, `<out>` holds parts of two exports. `project::load` refuses
 it with `PROJECT_INVALID`, and `repair_interrupted_export(<out>)` puts the earlier files back; every export into `<out>`
@@ -350,7 +353,8 @@ that an `AssetId` field of a component written in C# holds. `project.json` lists
 does not open. The cook takes them with `export_settings::alwaysInclude`; one that names no asset is the export warning
 `always_include '<path>' is not a known asset`. The step scans the asset database before it looks the list up, so files
 that came or went without a file watcher (a headless editor, hot reload off) count as they are on disk. A listed font
-file or licence text, whose type is never packed (`EXCLUDE_FROM_PACK`), is a warning that names the `.font.json` to list.
+file or licence text, whose type is never packed (`EXCLUDE_FROM_PACK`), is a warning that names the `.font.json` to
+list.
 
 **The content folder of a module** is not part of an export yet: the report warns about each module that ships and has a
 file in one, `The plugin 'extras' has a content folder. Exported games don't include it yet.` A folder that is the
@@ -436,12 +440,14 @@ for (const engine::diagnostics::check_record &record : checks.records()) {
 | `result<unique_ptr<export_run>> begin(const export_settings &, const progress_fn & = {})` | the checks `run()` makes before step 1, then a run that has done no step yet |
 | `void export_run::advance(export_wait)` | go on with `current_step()`: `POLL` returns while a tool runs, `BLOCK` waits for it |
 | `bool export_run::finished() const`, `string_view export_run::current_step() const` | the run's place |
+| `string_view export_run::waiting_for() const` | with `POLL`, what a person has to close before the finished export can move into place; empty otherwise |
 | `void export_run::cancel()` | end the export now with `CANCELLED`, killing a running tool |
 | `result<export_report> export_run::take_result()` | the report or the error, once |
+| `result<bool> repair_interrupted_export(const path &)` | puts the earlier game back after an export was killed as it moved into place; true when files came back |
 | `export_pipeline::STEP_NAMES` | the step names, in order |
 | `export_pipeline::NOTICES_FILE_NAME` | `"THIRD_PARTY_NOTICES.txt"`, the licence notices `copy_runtime` ships |
 | `export_pipeline::CONTENT_NOTICES_FILE_NAME` | `"CONTENT_NOTICES.txt"`, the notices of the cooked content `cook_assets` writes |
-| `struct export_settings { outputDirectory, distributionDirectory, alwaysInclude, buildNativeModule, cmakeExecutable, publishManaged, dotnetExecutable, bootstrapProject, scriptsProject, runtimeIdentifier, copyRuntime, copyShaders, processTimeoutSeconds }` | what and where |
+| `struct export_settings { outputDirectory, distributionDirectory, alwaysInclude, buildNativeModule, cmakeExecutable, publishManaged, dotnetExecutable, bootstrapProject, prebuiltManagedDirectory, scriptsProject, artifactsDirectory, runtimeIdentifier, copyRuntime, copyShaders, replaceEarlierExport, processTimeoutSeconds }` | what and where |
 | `struct export_report { assetCount, packBytes, contentHash, modulesExported, nativeModuleBuilt, managedPublished, steps, skippedSteps, copiedFiles, warnings, notes, elapsedSeconds }` | what was done, which steps had nothing to do, and why an optional piece ships |
 | `void check_registry::report(string_view, bool, string_view, u64)` | one verdict |
 | `vector<check_record> records() const` / `bool all_passed() const` / `u64 failed_count() const` / `usize record_count() const` / `void clear()` | reading the verdicts |

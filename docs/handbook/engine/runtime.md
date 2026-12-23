@@ -232,10 +232,11 @@ The test files:
 
 `tests/downloaded/test_export_roundtrip.cpp` (label `downloaded`, so `ctest -L downloaded` runs it) exports a staged
 copy of `samples/feature_test` with its downloaded assets, checks that the startup scene, the sub-scene that a
-script field names and the sample's `assets.always_include` lists, and the prefabs that only script fields name were cooked, and boots the result the same way, headless for 60 frames
-(🛠 Handbook: [Downloaded-asset tests](../development/testing-and-benchmarks.md#downloaded-asset-tests)). The CI
-export smoke exports the same sample with the editor and boots it with `--headless --scripting --frames 120`. The
-runtime has no public headers, so there is no header-mirroring test file.
+script field names and the sample's `assets.always_include` lists, and the prefabs that only script fields name were
+cooked, and boots the result the same way, headless for 60 frames (🛠 Handbook: [Downloaded-asset
+tests](../development/testing-and-benchmarks.md#downloaded-asset-tests)). The CI export smoke exports the same sample
+with the editor and boots it with `--headless --scripting --frames 120`. The runtime has no public headers, so there is
+no header-mirroring test file.
 
 ```
 python tools/build.py --build-dir build/mod_runtime --target conjure_runtime_tests --test -R runtime

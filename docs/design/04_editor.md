@@ -2176,8 +2176,8 @@ from the `editor.schema` dump (below); `conjure_editor` CLI (`--project`, `--hea
 `--keep-going`, `--offscreen` (needs `--headless`; a real device only with the engine option `--software-adapter`,
 D14), `--ai-port`, `--ai-stdio`, `--ai-token`, `--ai-inspect-token`, `--timeout-seconds`, `--export`,
 `--distribution`, `--overwrite`, `--trust-project`, `--trust-store`, `--no-scripting`,
-`--scripting` (an engine flag `HELP_TEXT` lists: it turns scripting on for a windowed session of a project that disables it),
-`--dotnet`: a headless session keeps the real .NET script host instead of the null host, for play tests that
+`--scripting` (an engine flag `HELP_TEXT` lists: it turns scripting on for a windowed session of a project that disables
+it), `--dotnet`: a headless session keeps the real .NET script host instead of the null host, for play tests that
 run C#; `--user-config <dir>`, added 2026-11-16: the per-user configuration folder instead of the platform's, 3.15).
 
 **The agent skill is generated.** `python tools/generate_agent_skills.py` writes the skill's `commands.md` and the

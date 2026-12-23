@@ -460,10 +460,10 @@ Every command an agent can send is listed in Learn the Source:
 ### Export, Themes and Widget gallery
 
 - **Export** opens from **File > Export...**. Give it an **Output directory** (a relative one is inside the project
-  folder) and press **Export** to build a version of your game that runs without the editor. A progress bar and a
-  status line follow the export. The exported game leaves out its scripts' debug symbols (the `.pdb` files) unless
-  the `scripting` section of `project.json` sets `"debug_symbols": true`. Kept symbols hold no address of your
-  project's repository, and their source paths read `/_/...` in place of your project's folders.
+  folder) and press **Export** to build a version of your game that runs without the editor. It asks before it replaces
+  an exported game. A progress bar and a status line follow the export. The exported game leaves out its scripts' debug
+  symbols (the `.pdb` files) unless the `scripting` section of `project.json` sets `"debug_symbols": true`. Kept symbols
+  hold no address of your project's repository, and their source paths read `/_/...` in place of your project's folders.
   [Exporting](exporting.md) explains what the export packs and ships, and its messages.
 - **Themes** opens from **Edit > Preferences > Themes...** and changes how the editor looks. Each of its sections
   has its own line between the names and the values, which you drag as in the Inspector. See

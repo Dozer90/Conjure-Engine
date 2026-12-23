@@ -233,9 +233,9 @@ without one, a `project.json` without a `scripting` section included, gets `scri
 ## project.json
 
 `project::load(directory)` reads `<directory>/project.json` (schema version 1, snake_case keys): `name`,
-`version`, `assets_root`, `cooked_root`, `startup_scene`, the `window`, `time`, `physics`, `rendering`, `audio`,
-`assets` (`hot_reload`, `always_include`), `scripting`, `modules` and `ui` (`registry`, `default_font`, `text`) sections, `layers` (the
-32 scene layer names), `cooked` and `runtime_components` (below).
+`version`, `engine_version`, `assets_root`, `cooked_root`, `startup_scene`, the `window`, `time`, `physics`,
+`rendering`, `audio`, `assets` (`hot_reload`, `always_include`), `scripting`, `modules` and `ui` (`registry`,
+`default_font`, `text`) sections, `layers` (at most 32 scene layer names), `cooked` and `runtime_components` (below).
 Unknown top-level keys are kept in `extensions` and written back by `save()`; when `extensions` already has a member of
 the same name, that member is kept and the top-level key is dropped with a warning. Schema 1 reserves `"assets"`, so a
 file that used that key for its own data is parsed as the section and its unknown members are dropped on `save()` like

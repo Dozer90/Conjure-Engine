@@ -308,9 +308,9 @@ Distribution `conjure_runtime`, `conjure_shared` and `shaders/` (with the licenc
 names the step, and the output is as it was before the export: the steps write into a folder of their own, and what
 they wrote moves into the output at the very end ([Exporting into the same folder
 again](engine/guides/export-and-diagnostics.md#exporting-into-the-same-folder-again)). Step 5 copies file by file
-(`std::filesystem::copy_file`, so a folder where a file belongs is an error). The output may not be the project directory
-itself or another project's (step 6 would replace the source `project.json`) nor lie inside the assets root (the next
-scan would import it): each is `BAD_ARGUMENTS`. The editor's `--export` and `project.export` call it;
+(`std::filesystem::copy_file`, so a folder where a file belongs is an error). The output may not be the project
+directory itself or another project's (step 6 would replace the source `project.json`) nor lie inside the assets root
+(the next scan would import it): each is `BAD_ARGUMENTS`. The editor's `--export` and `project.export` call it;
 `tests/runtime/test_runtime_boot.cpp` and `tests/downloaded/test_export_roundtrip.cpp` prove the round trip. The second
 (label `downloaded`, tagged `[slow]`) exports the staged `samples/feature_test`, checks that both roots (the startup
 scene and `sub_scene`) were cooked and boots the exported runtime headless for 60 frames; the CI Development export

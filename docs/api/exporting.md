@@ -17,7 +17,8 @@ the player it copies into your game, exporting again into the same folder, and h
 2. Check the **Output directory**. It starts as the `export` folder inside your project. A relative path is inside the
    project folder. **...** at its end opens your system's folder dialog, starting at the folder the field names when it
    exists.
-3. Press **Export**.
+3. Press **Export**. If the folder already holds an exported game, the editor asks before it replaces it
+   ([Exporting again](getting-conjure.md#exporting-again-into-the-same-folder)).
 
 Export uses your current [Project settings](project-settings.md), including changes you just made or undid.
 For example, you can change the window width or default font and export again straight away. If you change
@@ -97,10 +98,10 @@ The export does not pack every file in your `assets` folder. It starts from your
 scene and everything it uses, such as its meshes, materials, textures, sounds and prefabs, and what those use in
 turn. With no startup scene, the export considers all your assets.
 
-What your scripts' fields hold is packed as well: the prefab you picked for a spawner in the Inspector, a list of
-sounds, another scene. That includes a path typed into a text field, such as `assets://scenes/level2.scene.json` for
-`Scene.Load`. If you deleted such an asset since, the export still works, and a warning names the field and the entity
-that ask for it, and the script where the export knows its name:
+The assets that your scripts' fields hold are packed as well: the prefab you picked for a spawner in the Inspector, a
+list of sounds, another scene. That includes a path typed into a text field, such as `assets://scenes/level2.scene.json`
+for `Scene.Load`. If you have deleted such an asset, the export still works, and a warning names the field, the entity
+and, where the export knows it, the script:
 
 ```text
 field 'Sound' of script 'Game.Spawner' on 'Spawn point' in 'assets://scenes/start.scene.json' holds the id 11111111-0000-4000-8000-00000000dead, which is no asset of this project
@@ -109,10 +110,14 @@ field 'Sound' of script 'Game.Spawner' on 'Spawn point' in 'assets://scenes/star
 Pick another asset for the field, or clear it, and export again. When the field holds an id of your own that has nothing
 to do with assets, leave it as it is.
 
-The export cannot see an asset that only your code names, such as `Scene.Load("assets://scenes/bonus.scene.json")` or a
-value that a field gets in the script and that you never set in the Inspector. Either set it in a field, or list its path
-in [Always include](project-settings.md#assets), and every export packs it with everything it uses. A listed path that
-names no file is a warning:
+Some assets the export cannot see. List their paths in [Always include](project-settings.md#assets), and every export
+packs them with everything they use:
+
+- an asset that only your code names, such as `Scene.Load("assets://scenes/bonus.scene.json")`;
+- an asset that your script itself gives a field as its starting value, when you never set the field in the Inspector;
+- an asset in an `AssetId` field of a component that you wrote in C#. The export does not follow these yet.
+
+A listed path that names no asset is a warning:
 
 ```text
 always_include 'assets://scenes/bonus.scene.json' is not a known asset
@@ -120,7 +125,7 @@ always_include 'assets://scenes/bonus.scene.json' is not a known asset
 
 To include a font, list its `.font.json`. A font file such as a `.ttf` is not packed by itself, and a warning says so.
 
-A plugin's own content folder is not in the exported game yet. A warning names each plugin that has one.
+A plugin's own content folder is not in the exported game yet. A warning names each plugin with files in one.
 
 Fonts and UI documents are packed only when something uses them. Your game's UI joins the pack this way:
 
@@ -217,6 +222,16 @@ export failed: IO_ERROR export step 'cook_assets' failed: UI_NO_FONT: text with 
 | `NOT_AVAILABLE assets_root changed` or `NOT_AVAILABLE modules changed` | reopen the project to load the new assets folder or modules, then export again |
 | `project.json ui.registry '...' is not a known asset` or `project.json ui.default_font '...' is not a known asset` | correct or empty the setting ([What goes into the pack](#what-goes-into-the-pack)) |
 | `UI_NO_FONT: ...` | give the named labels a font, or set `ui.default_font` |
+| `'...' is in use, so the game in '...' cannot be replaced; ...` | close the program that uses the file, most often the exported game, and export again |
+| `'.../project.json' belongs to a project, and the export would replace it. ...` | choose another folder |
+| `export output '...' is the project directory; choose a separate folder` | choose another folder, such as `export` inside your project |
+| `export output '...' lies inside the assets root '...'; ...` | choose a folder outside your project's assets folder |
+| `'.../project.json' can't be read as a project. ...` | repair that file, or choose another folder |
+| `exporting needs at least ... on the drive of '...', ...` | free more space than the message says is missing, or export to another drive. Before the export starts, the number leaves out your packed assets, which come on top |
+| `another export is writing into '...'` | wait until the other export has ended |
+| `'...' is a link to another folder, ...` | remove the link, or choose another folder |
+| `'...' is a folder, and the export has a file of that name; ...`, or the other way round | something of yours in the output folder has the name of a file or folder of the game. Move it away and export again. This message comes at the end of the export |
+| `... is in the way: ...` or `... are in the way: ...` | an earlier export was interrupted, and the named files stand where the earlier game's belong. Move them somewhere else, then open the project again ([When an export does not finish](getting-conjure.md#when-an-export-does-not-finish)) |
 | `module '...' is not loaded: ...` | the module did not load, for the reason that follows. Build or repair it, then reopen the project. If your game does not need it, take its folder out of your project's module folders and reopen the project ([Modules](#modules)) |
 | `module '...' is not loaded, and the project requires it; ...` | reopen the project, which loads the module, then export again |
 | `module '...' is faulted: ...; restart the editor; ...` | something still used the module when it was unloaded. Restart the editor, then export again |

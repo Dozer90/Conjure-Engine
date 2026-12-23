@@ -857,8 +857,8 @@ runtime and its warning names the folder where the player was looked for.
 
 The answer's `steps` lists the export steps that did work, in order; a step that had nothing to do, such as the
 native module of a project without one, is not in it, and the answer has no list of the skipped steps. Its
-`warnings` carry the export's own, for example the names in a folder that no export made, which stay and ship with the game
-([Exporting into the same folder
+`warnings` carry the export's own, for example the names in a folder that no export made, which stay and ship with the
+game ([Exporting into the same folder
 again](../../../engine/engine/guides/export-and-diagnostics.md#exporting-into-the-same-folder-again)).
 
 > [!NOTE]

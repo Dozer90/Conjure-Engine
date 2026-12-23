@@ -1035,9 +1035,10 @@ earlier export; it also warns when the earlier runtime went and step 5 copied no
 (`core::vfs::is_file_in_use`). `begin()` looks at every file of an earlier export and refuses, naming the one in use,
 before any work. The move looks again, at every file it replaces: with `POLL` it moves nothing while a file is in use,
 `export_run::waiting_for()` says what to close, and the next `advance()` asks again, so a finished export is not lost;
-with `BLOCK` it asks for about two seconds, longer than a virus scanner holds a file, and is `EXPORT_FAILED` then. Linux and macOS replace such a file, and the running game keeps the old one.
-`begin()` also refuses a drive with less room than the files steps 3 to 5 copy need, and step 2 asks again once the
-pack is written: its size is not known before. An earlier export larger than the free space is a warning only.
+with `BLOCK` it asks for about two seconds, longer than a virus scanner holds a file, and is `EXPORT_FAILED` then. Linux
+and macOS replace such a file, and the running game keeps the old one. `begin()` also refuses a drive with less room
+than the files steps 3 to 5 copy need, and step 2 asks again once the pack is written: its size is not known before. An
+earlier export larger than the free space is a warning only.
 
 A host that has to stay responsive while it exports calls `export_pipeline::begin(settings, progress) ->
 core::result<std::unique_ptr<export_run>>` instead, and then `export_run::advance()` once a frame. `begin()` makes the
@@ -1046,19 +1047,20 @@ work and names the next step before it returns, so the host draws a step's name 
 work. A step that runs a tool (cmake in step 1, each dotnet command of step 3) starts it and returns: with
 `export_wait::POLL` the calls after that return at once while the tool runs, so the host keeps drawing, and with
 `BLOCK` a call waits for the tool to exit. What still blocks inside one call is the engine's own work: the cook above
-all, the copies of steps 4 and 5, and the `dotnet --version` that step 3 asks before its first command. One wait for a
-tool is left: a tool that has exited while a process it started keeps its output open is waited for until the output
-closes or the tool's timeout passes (dotnet runs with MSBuild's node reuse off for that reason; a cmake generator that
-leaves a server behind is not covered). `run()` is `begin()` and a loop over `advance(BLOCK)`, so both routes write
-the same export. The run holds copies of the project and the engine configuration, so an edit between two calls does
-not reach it. Only one run may be active for an output directory: a second one is refused. `export_run::cancel()`, or destroying the run, ends it with `CANCELLED` (core) and kills a tool
-that is running. The call returns once the tool and whatever holds its output are gone; the other processes the tool
-started are told to end and are not waited for, so step 3's staging directory can still be in use, and then it stays,
-with a warning. `<dir>` is as it was before the export. `begin()` records the modules that ship, and steps 2 and 4 fail with
-`EXPORT_FAILED` naming `cook_assets` or `export_modules`, and the modules that came or went, when they are no longer
-the same: step 2 asks before it cooks, step 4 before it copies the modules. Only a host that
-advances over several frames can cause that, because inside `run()` no module request is applied (amended 2026-12-22,
-code sweep F490; amended 2026-12-23, #360).
+all, the copies of steps 4 and 5, the `dotnet --version` that step 3 asks before its first command, and the flush and
+the renames that end step 6, up to about two seconds for a new file that a program holds. One wait for a tool is left: a
+tool that has exited while a process it started keeps its output open is waited for until the output closes or the
+tool's timeout passes (dotnet runs with MSBuild's node reuse off for that reason; a cmake generator that leaves a server
+behind is not covered). `run()` is `begin()` and a loop over `advance(BLOCK)`, so both routes write the same export. The
+run holds copies of the project and the engine configuration, so an edit between two calls does not reach it. Only one
+run may be active for an output directory: a second one is refused. `export_run::cancel()`, or destroying the run, ends
+it with `CANCELLED` (core) and kills a tool that is running. The call returns once the tool and whatever holds its
+output are gone; the other processes the tool started are told to end and are not waited for, so step 3's staging
+directory can still be in use, and then it stays, with a warning. `<dir>` is as it was before the export. `begin()`
+records the modules that ship, and steps 2 and 4 fail with `EXPORT_FAILED` naming `cook_assets` or `export_modules`, and
+the modules that came or went, when they are no longer the same: step 2 asks before it cooks, step 4 before it copies
+the modules. Only a host that advances over several frames can cause that, because inside `run()` no module request is
+applied (amended 2026-12-22, code sweep F490; amended 2026-12-23, #360).
 
 1. If the project has a native game module (`<project>/module.json` with a `binary`), build it in Distribution
    through `core::process` (CMake preset named in `project.json` `extensions.build`), else skip.
@@ -1101,12 +1103,13 @@ report when it did not (D14). It carries the licence notices of the engine binar
 directory held `THIRD_PARTY_NOTICES.txt`, as the bin folder of every build does, and the report warns when it did
 not (D15). `tests/downloaded/test_export_roundtrip.cpp` (label `downloaded`, its case tagged `[slow]`) stages
 `samples/feature_test` with its downloaded assets (no `Game.dll`, no sample plugin), exports it through
-`export_pipeline`, checks that the startup scene, `sub_scene` (which a script field names and the sample's `assets.always_include` lists) and
-the prefabs that only script fields name are in the cooked manifest, runs the exported `conjure_runtime` headless as a process for
-60 frames (exit 0), and loads the exported folder into the same component counts as the development project. The CI
-`windows-msvc-dev` export smoke exports the same sample with `conjure_editor_cli --export` (the editor's console
-twin, 04_editor.md D29) and boots the result with `--headless --scripting` for 120 frames, so the exported
-`Game.dll` runs on the CLR; only the two exit codes gate the step.
+`export_pipeline`, checks that the startup scene, `sub_scene` (which a script field names and the sample's
+`assets.always_include` lists) and the prefabs that only script fields name are in the cooked manifest, runs the
+exported `conjure_runtime` headless as a process for 60 frames (exit 0), and loads the exported folder into the same
+component counts as the development project. The CI `windows-msvc-dev` export smoke exports the same sample with
+`conjure_editor_cli --export` (the editor's console twin, 04_editor.md D29) and boots the result with
+`--headless --scripting` for 120 frames, so the exported `Game.dll` runs on the CLR; only the two exit codes gate the
+step.
 
 ---
 
