@@ -254,7 +254,8 @@ is the file `assets/scenes/main.scene.json`. Hover over a row to see the asset's
 the engine font, is not listed: you name it by its `engine://` path ([Fonts](fonts.md#the-engine-font)). To resize
 **Type** or **Status**, drag the line just before its name; **Path** takes the rest of the width.
 
-- **Filter** narrows the table to the paths that contain what you type. Letter case must match.
+- **Filter** narrows the table to the paths that contain what you type. Letter case does not matter, for accented
+  letters too: `écran` finds `Écran.png`. The accent itself does: `ecran` does not find it.
 - The wide field beside it takes a file to import, as a full path or one relative to `assets://`. Type it, or press
   **...** at its end to choose the file in your system's file dialog. Choosing a file only fills the field: press
   **Import** to copy it into the project, or Enter while you are typing in the field.

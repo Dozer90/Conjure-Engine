@@ -160,7 +160,7 @@ Purpose: hashed identifiers, ASCII string helpers, a packed bit set and a stable
 | Header | Contents |
 |---|---|
 | `conjure/core/string_id.h` | `string_id` (64-bit FNV-1a, `explicit` constructor, `intern`, `from_hash`, `view`/`c_str`/`to_string`, `interned_count`), `"name"_sid` in `inline namespace literals`, `std::hash`, `std::formatter` |
-| `conjure/core/string_utils.h` | `namespace str`: ASCII case and classification, `trim*`, `starts_with`/`ends_with` (+ `i` variants), `iequals`, `contains`, `split`/`split_lines`/`join`/`replace_all`, `parse_integer<T>`/`parse_int`/`parse_uint`/`parse_double`/`parse_float`/`parse_bool`, `format_bytes`, UTF-8 <-> UTF-16/UTF-32/wide, `is_valid_utf8`, `is_valid_identifier` |
+| `conjure/core/string_utils.h` | `namespace str`: ASCII case and classification, `trim*`, `starts_with`/`ends_with` (+ `i` variants), `iequals`, `contains`, `icontains_unicode` (Unicode simple case folding, no locale), `split`/`split_lines`/`join`/`replace_all`, `parse_integer<T>`/`parse_int`/`parse_uint`/`parse_double`/`parse_float`/`parse_bool`, `format_bytes`, UTF-8 <-> UTF-16/UTF-32/wide, `is_valid_utf8`, `is_valid_identifier` |
 | `conjure/core/bit_vector.h` | `bit_vector`: 64-bit words, `set`/`reset`/`test`, `any`/`none`/`all`, `count`, `find_first_set/clear`, bitwise ops, `set_bits()` range |
 | `conjure/core/radix_sort.h` | `radix_sort_u64` / `radix_sort_u32`, keys with optional `u32` payloads, caller-provided scratch |
 
