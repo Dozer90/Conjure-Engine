@@ -592,7 +592,7 @@ namespace conjure::editor::game_ui {
             }
             if (error) {
                 // A file that may exist (access denied, say) is not "no file": undo would remove it.
-                return io_failure(file, "read", error.message());
+                return io_failure(file, "read", core::system_error_message(error));
             }
             if (status.type() != std::filesystem::file_type::regular) {
                 return io_failure(file, "read", "not a regular file");
@@ -618,7 +618,7 @@ namespace conjure::editor::game_ui {
             std::error_code error = {};
             std::filesystem::remove(file, error);
             if (error) {
-                return io_failure(file, "remove", error.message());
+                return io_failure(file, "remove", core::system_error_message(error));
             }
             return core::result<void>::success();
         }

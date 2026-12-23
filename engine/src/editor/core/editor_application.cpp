@@ -5,6 +5,7 @@
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/user_settings.h"
 
+#include "conjure/core/error.h"
 #include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/engine/command_line.h"
@@ -498,7 +499,7 @@ namespace conjure::editor {
                   LOG_EDITOR,
                   "--user-config: the folder cannot be made absolute ({}); user settings and recent projects are kept "
                   "in memory only",
-                  error.message()
+                  core::system_error_message(error)
                 );
                 return {};
             }

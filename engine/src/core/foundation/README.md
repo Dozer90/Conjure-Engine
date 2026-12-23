@@ -31,6 +31,8 @@ There is no copy-control base class. A type that must not be copied or moved del
   `std::string_view`.
 - Error categories are the FNV-1a 32 of the category name; `error::generic_code()` is `error_code::NONE` for
   module errors, so compare with `is(<enum>::VALUE)` rather than through the generic code.
+- `system_error_message` formats native Windows system errors as UTF-8, trimming trailing spaces
+  and line endings. A missing message retains the Win32 number. Other categories keep their own text.
 - Log messages are formatted only when the category and the global level allow them; `log::write` delivers to
   the sinks outside the logger lock, so a sink may itself log or add/remove sinks. Each delivery
   holds an immutable list. Only a registration change copies that list.

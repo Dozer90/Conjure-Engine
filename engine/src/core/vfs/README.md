@@ -113,7 +113,8 @@ Windows: a file another program holds open without sharing deletion is not repla
   still goes through `std::ofstream` and does not flush. The measured price is in
   `tests/benchmarks/README.md` (`assets.first_scan_100`).
 - `native_file_system` uses only the `std::error_code` overloads of `std::filesystem` for
-  directory work; nothing throws. Reading goes through `native_platform.h`: `open_read_handle`
+  directory work. `system_error_message` keeps Windows file errors in UTF-8, with the numeric code
+  as a fallback. Reading goes through `native_platform.h` and `open_read_handle`
   (`CreateFileW` with `FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE` on Windows,
   `open(O_RDONLY | O_CLOEXEC)` on POSIX) and positional `read_at` (`ReadFile` with an `OVERLAPPED`
   offset, `pread`). The delete sharing is the point: a `std::ifstream` reader would make every

@@ -107,6 +107,13 @@ Binds an <code><a href="error/error.html">error</a></code> enumeration to a cate
 
 <p>Builds an <code><a href="error/error.html">error</a></code> from an enumerator with a fixed detail message (possibly empty).</p>
 
+#### `system_error_message` {#function-system-error-message}
+
+<div class="function-declaration" id="function-system-error-message-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string system_error_message(
+    <span class="k">const</span> std::error_code &amp;code);</code></pre></div>
+
+<p>Formats an operating system <code><a href="error/error.html">error</a></code> for an engine diagnostic. On Windows, reads <code>system_category()</code> messages as UTF-16 and converts them to UTF-8, falling back to &quot;Win32 <code><a href="error/error.html">error</a></code> N&quot; for unknown codes. Other categories and platforms retain the text returned by the category.</p>
+
 #### `to_string` {#function-to-string}
 
 <div class="function-declaration" id="function-to-string-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string_view to_string(

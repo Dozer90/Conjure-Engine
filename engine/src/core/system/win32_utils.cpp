@@ -2,7 +2,7 @@
 
 #include <Windows.h>
 
-#include <format>
+#include <system_error>
 
 using namespace conjure::core;
 
@@ -25,62 +25,13 @@ std::wstring conjure::core::detail::to_wide(std::string_view utf8) {
     return wide;
 }
 
-std::string conjure::core::detail::from_wide(std::wstring_view wide) {
-    if (wide.empty()) {
-        return {};
-    }
-
-    const int length = WideCharToMultiByte(
-      CP_UTF8,
-      0,
-      wide.data(),
-      static_cast<int>(wide.size()),
-      nullptr,
-      0,
-      nullptr,
-      nullptr
-    );
-    if (length <= 0) {
-        return {};
-    }
-
-    std::string utf8(static_cast<std::size_t>(length), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), utf8.data(), length, nullptr, nullptr);
-    return utf8;
-}
-
 
 /*===========================================================================*/
 /*===========================================================================*/
 // Errors
 
 std::string conjure::core::detail::win32_error_message(unsigned long code) {
-    wchar_t *buffer = nullptr;
-    const DWORD length = FormatMessageW(
-      FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
-      nullptr,
-      code,
-      MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
-      reinterpret_cast<LPWSTR>(&buffer),
-      0,
-      nullptr
-    );
-
-    std::string message = {};
-    if (length > 0 && buffer != nullptr) {
-        message = from_wide(std::wstring_view(buffer, length));
-    }
-    if (buffer != nullptr) {
-        LocalFree(buffer);
-    }
-
-    while (!message.empty() && (message.back() == '\r' || message.back() == '\n' || message.back() == ' ')) {
-        message.pop_back();
-    }
-    if (message.empty()) {
-        message = std::format("Win32 error {}", code);
-    }
-    return message;
+    return system_error_message(std::error_code(static_cast<int>(code), std::system_category()));
 }
 
 error_code conjure::core::detail::error_code_from_win32(unsigned long code) noexcept {

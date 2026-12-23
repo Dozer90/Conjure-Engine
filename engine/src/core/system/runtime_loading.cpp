@@ -5,6 +5,7 @@
 
 #include "core/system/system_internal.h"
 
+#include "conjure/core/error.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
@@ -251,7 +252,7 @@ result<std::string> conjure::core::runtime_loading::file_identity(const std::fil
           error_code::IO_FAILURE,
           "'{}' has no absolute path: {}",
           detail::path_to_utf8(file),
-          failure.message()
+          system_error_message(failure)
         );
     }
     vfs::native_file_system directory(absolute.parent_path(), true);

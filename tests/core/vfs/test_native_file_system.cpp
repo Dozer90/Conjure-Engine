@@ -6,6 +6,7 @@
 
 #include "vfs_test_helpers.h"
 
+#include "conjure/core/error.h"
 #include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/vfs/native_file_system.h"
@@ -130,6 +131,17 @@ namespace {
 }
 
 TEST_SUITE("core/native_file_system") {
+
+#if CONJURE_PLATFORM_WINDOWS
+    TEST_CASE("regression - code sweep F752 a Windows file error retains its code when no system text exists") {
+        // A customer-defined code has no Windows message, even when all the installed messages are ASCII.
+        constexpr int CUSTOM_CODE = 0x2000F752;
+        const std::error_code code(CUSTOM_CODE, std::system_category());
+        const error failure = internal::io_error("read", "scene.json", code);
+        CHECK(failure.generic_code() == error_code::IO_FAILURE);
+        CHECK(failure.message() == "read 'scene.json': Win32 error " + std::to_string(CUSTOM_CODE));
+    }
+#endif
 
     TEST_CASE("native_file_system - root is stored normalised without a trailing separator") {
         const native_file_system plain(std::filesystem::path("some") / "root");

@@ -2,6 +2,7 @@
 
 #include "core/system/system_internal.h"
 #include "conjure/core/assert.h"
+#include "conjure/core/error.h"
 
 #include <stb_image.h>
 #include <stb_image_write.h>
@@ -226,7 +227,7 @@ result<image> image::load_file(const std::filesystem::path &path) {
           error_code::IO_FAILURE,
           "image::load_file: cannot read the size of '{}': {}",
           detail::path_to_utf8(path),
-          sizeError.message()
+          system_error_message(sizeError)
         );
     }
 

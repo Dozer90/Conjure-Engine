@@ -1,5 +1,6 @@
 #include "core/vfs/vfs_internal.h"
 
+#include "conjure/core/error.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/vfs/path_utils.h"
 
@@ -190,7 +191,7 @@ error internal::not_found(std::string_view path) {
 }
 
 error internal::io_error(std::string_view operation, std::string_view path, const std::error_code &code) {
-    return make_error(error_code::IO_FAILURE, std::format("{} '{}': {}", operation, path, code.message()));
+    return make_error(error_code::IO_FAILURE, std::format("{} '{}': {}", operation, path, system_error_message(code)));
 }
 
 std::filesystem::path internal::path_from_utf8(std::string_view utf8) {

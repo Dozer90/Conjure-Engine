@@ -1,9 +1,13 @@
 #include "conjure/testing/doctest.h"
 
 #include "conjure/core/error.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/result.h"
+#include "conjure/core/string_utils.h"
 
 #include <format>
+#include <string>
+#include <system_error>
 #include <utility>
 
 using namespace conjure;
@@ -49,6 +53,23 @@ namespace {
 }
 
 TEST_SUITE("core/error") {
+
+    TEST_CASE("system_error_message - preserves generic errors and reports a native file error") {
+        const std::error_code generic = std::make_error_code(std::errc::permission_denied);
+        CHECK(system_error_message(generic) == generic.message());
+
+        const std::error_code native(2, std::system_category());
+        const std::string message = system_error_message(native);
+#if CONJURE_PLATFORM_WINDOWS
+        // ERROR_FILE_NOT_FOUND has a localized message. Its language depends on the machine.
+        REQUIRE_FALSE(message.empty());
+        CHECK(message != "Win32 error 2");
+        CHECK(str::is_valid_utf8(message));
+        CHECK(message.find_last_not_of("\r\n ") == message.size() - 1);
+#else
+        CHECK(message == native.message());
+#endif
+    }
 
     TEST_CASE("error - default error is core NONE with an empty message") {
         const error value = {};

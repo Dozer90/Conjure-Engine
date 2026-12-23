@@ -16,11 +16,6 @@ namespace conjure::core::detail {
     [[nodiscard]] std::wstring to_wide(std::string_view utf8);
 
     /// <summary>
-    /// UTF-16 to UTF-8.
-    /// </summary>
-    [[nodiscard]] std::string from_wide(std::wstring_view wide);
-
-    /// <summary>
     /// The system's message for a Win32 error code, trimmed of trailing whitespace. Falls back to
     /// "Win32 error N" when the system has no text.
     /// </summary>

@@ -30,7 +30,7 @@ runtime_loading.cpp          startup window, listing, identity, admit()
 image.cpp                    pixel access and the PNG codec
 system_internal.{h,cpp}      description validation, timeout clamping, thread-safe output buffers,
                              reader completion latch, pipe_reader (the reader thread), path -> UTF-8
-win32_utils.{h,cpp}          UTF-8 <-> UTF-16, FormatMessageW, Win32 -> error_code mapping
+win32_utils.{h,cpp}          UTF-8 to UTF-16, foundation system error text, Win32 -> error_code mapping
 ```
 
 The platform files are selected in `CMakeLists.txt`; `#if CONJURE_PLATFORM_*` appears only inside

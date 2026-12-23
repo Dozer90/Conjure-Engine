@@ -8,6 +8,7 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <type_traits>
 #include <utility>
 
@@ -55,6 +56,13 @@ namespace conjure::core {
     /// Returns the stable, upper-case name of a generic error code (e.g. "NOT_FOUND").
     /// </summary>
     [[nodiscard]] CONJURE_API std::string_view to_string(error_code code) noexcept;
+
+    /// <summary>
+    /// Formats an operating system error for an engine diagnostic. On Windows, reads system_category()
+    /// messages as UTF-16 and converts them to UTF-8, falling back to "Win32 error N" for unknown codes.
+    /// Other categories and platforms retain the text returned by the category.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string system_error_message(const std::error_code &code);
 
     /// <summary>
     /// Function that names a code of one category. Returns "" for unknown values.

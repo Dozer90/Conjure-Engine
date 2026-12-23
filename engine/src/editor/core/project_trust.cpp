@@ -5,6 +5,7 @@
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/protocol/audit_log.h"
 
+#include "conjure/core/error.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/core/string_utils.h"
@@ -73,7 +74,7 @@ namespace conjure::editor {
         if (failure) {
             return core::error(
               core::error_code::IO_FAILURE,
-              std::format("the project path cannot be made absolute: {}", failure.message())
+              std::format("the project path cannot be made absolute: {}", core::system_error_message(failure))
             );
         }
         // Resolved by the file system, not lexically: a link to a trusted folder is that folder, and a folder
@@ -82,7 +83,7 @@ namespace conjure::editor {
         if (failure) {
             return core::error(
               core::error_code::IO_FAILURE,
-              std::format("the project path cannot be resolved: {}", failure.message())
+              std::format("the project path cannot be resolved: {}", core::system_error_message(failure))
             );
         }
         if (!resolved.has_filename() && resolved.has_relative_path()) {
@@ -240,7 +241,7 @@ namespace conjure::editor {
         if (failure) {
             return core::error(
               core::error_code::IO_FAILURE,
-              std::format("its size cannot be read: {}", failure.message())
+              std::format("its size cannot be read: {}", core::system_error_message(failure))
             );
         }
         if (size > MAX_STORE_BYTES) {
@@ -335,7 +336,7 @@ namespace conjure::editor {
             if (failure) {
                 return core::error(
                   core::error_code::IO_FAILURE,
-                  std::format("its folder cannot be created: {}", failure.message())
+                  std::format("its folder cannot be created: {}", core::system_error_message(failure))
                 );
             }
         }

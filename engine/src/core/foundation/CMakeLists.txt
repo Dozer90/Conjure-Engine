@@ -15,13 +15,15 @@ set(CONJURE_CORE_FOUNDATION_SOURCES
 if(WIN32)
     list(APPEND CONJURE_CORE_FOUNDATION_SOURCES
         console_output_windows.cpp
+        error_windows.cpp
         local_time_windows.cpp
     )
     # Each Windows backend below includes <windows.h> and must compile alone in unity builds.
-    set_source_files_properties(console_output_windows.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+    set_source_files_properties(console_output_windows.cpp error_windows.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 else()
     list(APPEND CONJURE_CORE_FOUNDATION_SOURCES
         console_output_posix.cpp
+        error_posix.cpp
         local_time_posix.cpp
     )
 endif()
