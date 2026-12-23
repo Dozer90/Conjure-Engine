@@ -48,6 +48,7 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">CLIP_<wbr>KIND_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"clip_kind"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">COPY_<wbr>UUID_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"copy_uuid"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">DELETE_<wbr>DIALOG_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"delete_<wbr>open_<wbr>scene"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">DELETE_ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"delete"</span></code></td><td></td></tr>
@@ -68,6 +69,7 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">m<wbr>Built<wbr>Revision</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mBuiltScene</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mBuiltTypes</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mClipKinds</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../asset-browser-panel.html">clip_<wbr>kinds</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Confirm<wbr>Open<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDiskFolders</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../asset-browser-panel.html">asset_<wbr>folder_<wbr>list</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDropOffer</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -341,6 +343,14 @@ class CONJURE_API asset_browser_panel final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 <p>The open folder as tiles (#183): the rows of <code>draw_table</code>, with its selection, opening and menu.</p>
+
+#### `kind_of` {#function-kind-of}
+
+<div class="function-declaration" id="function-kind-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../asset-browser-panel.html#symbol-ui-clip-kind-shown">clip_kind_shown</a> kind_of(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="ui-asset-browser-panel-asset-row.html">asset_row</a> &amp;row);</code></pre></div>
+
+<p>The kind of a row&#x27;s audio clip as far as it is read (<code><a href="../asset-browser-panel.html">clip_kinds</a>.h</code>); <code>UNKNOWN</code> for any other asset.</p>
 
 #### `open_folder` {#function-open-folder}
 

@@ -12,8 +12,8 @@
 #include <optional>
 #include <string>
 
-// Reading an asset's cooked file from a job (#183): what the Assets panel shows of an asset beside its record (a
-// texture's picture) lies in that file, and no job may use the engine's own file system,
+// Reading an asset's cooked file from a job (#183, #383): what the Assets panel shows of an asset beside its record (a
+// texture's picture, whether a clip is streamed) lies in that file, and no job may use the engine's own file system,
 // which an engine restart replaces. A job takes a cooked_place by value and opens the files itself, read-only.
 // Private to conjure_editor_ui.
 

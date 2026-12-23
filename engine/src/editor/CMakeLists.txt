@@ -598,6 +598,8 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/scene_overlays.h
     ui/asset_pictures.cpp
     ui/asset_pictures.h
+    ui/clip_kinds.cpp
+    ui/clip_kinds.h
     ui/cooked_files.cpp
     ui/cooked_files.h
     ui/scene_picture.cpp
@@ -635,6 +637,10 @@ set(CONJURE_EDITOR_UI_SOURCES
 set(CONJURE_EDITOR_UI_PRIVATE_DEPS conjure::thirdparty::imgui conjure::thirdparty::editor_fonts)
 if(CONJURE_WITH_RENDERER AND TARGET conjure::renderer)
     list(APPEND CONJURE_EDITOR_UI_PRIVATE_DEPS conjure::renderer)
+endif()
+# The Assets panel tells music from sounds by the clips' cooked headers (ui/clip_kinds.cpp).
+if(CONJURE_WITH_AUDIO AND TARGET conjure::audio)
+    list(APPEND CONJURE_EDITOR_UI_PRIVATE_DEPS conjure::audio)
 endif()
 # The inspector's "changed in play" marker reads the script classes' field defaults (04_editor.md 3.13).
 if(CONJURE_WITH_SCRIPTING AND TARGET conjure::scripting)

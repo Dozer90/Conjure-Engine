@@ -1,6 +1,7 @@
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
 
 #include "editor/ui/asset_pictures.h"
+#include "editor/ui/clip_kinds.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_drop.h"
 #include "editor/ui/panels/asset_folders.h"
@@ -48,6 +49,17 @@ namespace conjure::editor::ui {
         constexpr std::string_view FOLDER_TILE_ICON = "tile.folder";
         constexpr std::string_view EMPTY_FOLDER_TILE_ICON = "tile.folder.empty";
         constexpr std::string_view PROBLEM_ICON = "asset.problem";
+
+        // An audio clip's import setting that says what it is (audio::clip_import_settings::kind), and its values: what
+        // the clip's menu sends.
+        constexpr std::string_view CLIP_KIND = "kind";
+        constexpr std::string_view MUSIC_KIND = "music";
+        constexpr std::string_view SOUND_KIND = "sound";
+
+        [[nodiscard]] constexpr std::string_view title_of_kind(clip_kind_shown kind) noexcept {
+            return kind == clip_kind_shown::MUSIC ? "Music" : "Sound";
+        }
+
         constexpr std::string_view SCENE_SUFFIX = ".scene.json";
         constexpr std::string_view PREFAB_SUFFIX = ".prefab.json";
 
@@ -140,6 +152,7 @@ namespace conjure::editor::ui {
     asset_browser_panel::asset_browser_panel() :
         editor_panel("Assets"),
         mPictures(std::make_unique<asset_pictures>()),
+        mClipKinds(std::make_unique<clip_kinds>()),
         mDiskFolders(std::make_unique<asset_folder_list>()) {}
 
     asset_browser_panel::~asset_browser_panel() = default;
@@ -496,6 +509,8 @@ namespace conjure::editor::ui {
                 row.tileBand = kit::colour_token::CLEAR;
                 row.picture = {};
                 row.payloadHash = 0;
+                row.clip = {};
+                row.settingsHash = 0;
                 row.empty = folder.empty;
                 row.problem = false;
             }
@@ -532,6 +547,8 @@ namespace conjure::editor::ui {
             row.tileBand = look.band;
             row.picture = look.icon == TEXTURE_TILE_ICON && !row.problem ? record.id : assets::asset_id();
             row.payloadHash = record.payloadHash;
+            row.clip = look.icon == SOUND_TILE_ICON ? record.id : assets::asset_id();
+            row.settingsHash = record.settingsHash;
             row.status.assign(title_of_status(assets::to_string(record.status)));
             row.uuid = record.id.to_string();
             row.hint = std::format("{}\n{}", row.path, row.uuid);
@@ -741,6 +758,7 @@ namespace conjure::editor::ui {
             table.reveal(*shown);
         }
         mMenuDrawn = false;
+        mClipKinds->begin();
         std::optional<usize> opened = std::nullopt;
         while (table.step()) {
             for (usize index = table.first(); index < table.last(); ++index) {
@@ -765,12 +783,15 @@ namespace conjure::editor::ui {
                 } else {
                     row.icon_text(0, FILE_ICON, entry.name, kit::type_role::MONO);
                 }
-                row.text(1, entry.type);
+                // An audio clip says which kind it is, once that is read.
+                const clip_kind_shown kind = kind_of(context, entry);
+                row.text(1, kind == clip_kind_shown::UNKNOWN ? std::string_view(entry.type) : title_of_kind(kind));
                 const kit::colour_token status = entry.problem ? kit::colour_token::WARNING : kit::colour_token::MUTED;
                 row.text(2, entry.status, kit::type_role::BODY, status);
                 ++mRowsDrawn;
             }
         }
+        mClipKinds->end(context);
         if (!mMenuDrawn) {
             mMenuUuid.clear();
         }
@@ -781,6 +802,7 @@ namespace conjure::editor::ui {
 
     void asset_browser_panel::draw_tiles(editor_context &context) {
         kit::grid_view_events events = {};
+        mClipKinds->begin();
         // A filter lists assets of many folders: a second line says which.
         const bool notes = !mFilter.empty();
         const std::optional<usize> shown = row_to_reveal();
@@ -808,7 +830,7 @@ namespace conjure::editor::ui {
                       .caption = entry.folder ? std::string_view(entry.name) :
                         asset_tile_caption(entry.name, entry.tileIcon),
                       .note = notes ? asset_tile_folder(entry.name) : std::string_view(),
-                      .icon = entry.tileIcon,
+                      .icon = kind_of(context, entry) == clip_kind_shown::MUSIC ? MUSIC_TILE_ICON : entry.tileIcon,
                       .hint = entry.problem ? problem : entry.hint,
                       .thumbnail = entry.picture.is_null() ? 0 :
                         mPictures->show(context, entry.picture, entry.payloadHash),
@@ -824,6 +846,7 @@ namespace conjure::editor::ui {
             events = grid.events();
         }
         mPictures->end(context);
+        mClipKinds->end(context);
         if (events.select.has_value()) {
             const usize row = events.select->row;
             mSelectedPath = row < mRows.size() ? mRows[row].path : std::string();
@@ -921,9 +944,30 @@ namespace conjure::editor::ui {
         draw_menu_items(context, row);
     }
 
+    clip_kind_shown asset_browser_panel::kind_of(editor_context &context, const asset_row &row) {
+        return row.clip.is_null() ? clip_kind_shown::UNKNOWN :
+          mClipKinds->kind_of(context, row.clip, row.settingsHash, row.payloadHash);
+    }
+
     void asset_browser_panel::draw_menu_items(editor_context &context, const asset_row &row) {
         if (kit::menu_item(REIMPORT_ITEM, {.label = "Reimport"})) {
             support::fire_command(context, "asset.reimport", core::json::object({{"asset", row.uuid}}));
+        }
+        if (!row.clip.is_null()) {
+            // The kind it is not. The import that takes the setting makes the change one undo step.
+            const bool music = kind_of(context, row) == clip_kind_shown::MUSIC;
+            const kit::menu_item_props change = {
+              .label = music ? "Change to sound" : "Change to music",
+              .enabled = !row.problem,
+            };
+            if (kit::menu_item(CLIP_KIND_ITEM, change)) {
+                const core::json::document options = core::json::object({{CLIP_KIND, music ? SOUND_KIND : MUSIC_KIND}});
+                support::fire_command(
+                  context,
+                  "asset.import",
+                  core::json::object({{"source", row.path}, {"options", options}})
+                );
+            }
         }
         if (core::str::ends_with(row.path, SCENE_SUFFIX) && kit::menu_item(OPEN_SCENE_ITEM, {.label = "Open scene"})) {
             (void) open_asset(context, row.path, row.uuid);

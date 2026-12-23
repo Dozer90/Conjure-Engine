@@ -168,7 +168,9 @@ files that include `miniaudio.h`), one `.cpp` per public header.
   wrap into a huge allocation) and opens streamed bytes to check their format against the header
   (with the header's frame count, so a Vorbis stream is not counted). `audio_clip_importer` and
   `audio_clip_loader` are thin adapters; the importer warns when `forceMono`, `sampleRate` or
-  `normalize` is set on a clip it cooks as STREAMED. The loader needs no engine (A6, R43) and its
+  `normalize` is set on a clip it cooks as STREAMED. The setting `kind` (`music` or `sound`) is there only where a
+  person chose one; the editor shows a clip without it as music when it is streamed (`read_clip_blob_header` over the
+  cooked file) and as a sound otherwise. Playback never reads it. The loader needs no engine (A6, R43) and its
   fallback is the 0.1 s silent clip.
 
 ## Threading model

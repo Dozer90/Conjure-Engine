@@ -12,6 +12,7 @@
 #include "conjure/core/json/writer.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
+#include "conjure/core/vfs/file_system.h"
 
 #include <array>
 #include <cstddef>
@@ -82,10 +83,26 @@ namespace conjure::audio {
     [[nodiscard]] CONJURE_API std::string_view to_string(clip_storage_setting value) noexcept;
 
     /// <summary>
+    /// What a clip is to the person making the game. It decides how the editor shows the clip and nothing else: not
+    /// its storage, and not how it plays.
+    /// </summary>
+    enum class clip_kind : u8 {
+        SOUND,
+        MUSIC
+    };
+
+    /// <summary>
+    /// Lower-case JSON spelling ("sound", "music").
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string_view to_string(clip_kind value) noexcept;
+
+    /// <summary>
     /// Importer settings, mirrored by the JSON object
     /// { "storage": "auto", "streamThresholdSeconds": 10.0, "forceMono": false, "sampleRate": 0, "normalize": false }.
     /// forceMono, sampleRate and normalize apply to PCM storage only; STREAMED keeps the file, and
-    /// the importer reports a warning when one of them is set on a clip it streams.
+    /// the importer reports a warning when one of them is set on a clip it streams. "kind" ("music" or "sound") is a
+    /// member only where a person chose one: without it the editor shows a streamed clip as music and any other as a
+    /// sound. Any other value counts as no choice, and the importer warns of it.
     /// </summary>
     struct CONJURE_API clip_import_settings {
         clip_storage_setting storage = clip_storage_setting::AUTO;
@@ -93,6 +110,7 @@ namespace conjure::audio {
         bool forceMono = false;
         u32 sampleRate = 0;                 // 0 keeps the source rate
         bool normalize = false;
+        std::optional<clip_kind> kind = std::nullopt;   // nullopt: not chosen, and no member of the object
 
         /// <summary>
         /// Reads the settings object; missing keys keep their defaults. Fails with INVALID_SETTINGS
@@ -136,6 +154,16 @@ namespace conjure::audio {
     /// frameCount * channels * 4. Fails with INVALID_CLIP naming the mismatch.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<clip_blob_header> read_clip_blob_header(std::span<const byte> blob);
+
+    /// <summary>
+    /// The header of a clip blob of 'size' bytes that begins at 'offset' of a file, validated as the other overload
+    /// does without reading the samples behind it. Any thread. Also fails as the file does.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<clip_blob_header> read_clip_blob_header(
+      core::vfs::file &file,
+      u64 offset,
+      u64 size
+    );
 
     /// <summary>
     /// Turns a blob into a self-contained clip: PCM samples are copied into a fresh pcm_buffer,

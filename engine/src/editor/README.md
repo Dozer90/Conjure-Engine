@@ -53,7 +53,7 @@ kit/text/              the typography's font files (font_loader: conjure_text's 
 kit/icons/             the built-in icons (*.svg) and embed_builtin_icons.cmake, which embeds them at build time
 ui/                    editor_layer, editor_workspace (+ editor_workspace_layout.cpp: the layout file and the
                        default layout; editor_workspace_menus.cpp: menus, shortcuts, dialogs, the unsaved-changes
-                       question; editor_workspace_script_menus.cpp: Assets' New script... and Compile scripts,
+                       question; editor_workspace_script_menus.cpp: Assets' Compile scripts, the New script dialog,
                        Entity's Attach script... and Create prefab..., their dialogs and the answers they wait
                        for through support::tracked_command), editor_panel, hierarchy_cache,
                        property_drawer, gizmo_controller, imgui_frame_scope, start_screen, status_bar,

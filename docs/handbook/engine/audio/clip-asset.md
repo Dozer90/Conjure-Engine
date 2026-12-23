@@ -18,7 +18,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`clip_blob_header`](clip-asset/clip-blob-header.md) | 32-byte little-endian header of a cooked clip, written verbatim and followed by <code>dataBytes</code> of interleaved <code><a href="../core/types.html#symbol-f32">f32</a></code> samples (<code>PCM</code>) or the original encoded file (<code>STREAMED</code>). |
-| [`clip_import_settings`](clip-asset/clip-import-settings.md) | Importer settings, mirrored by the JSON object { &quot;storage&quot;: &quot;auto&quot;, &quot;<code>streamThresholdSeconds</code>&quot;: 10.0, &quot;<code>forceMono</code>&quot;: <code>false</code>, &quot;<code>sampleRate</code>&quot;: 0, &quot;normalize&quot;: <code>false</code> }. <code>forceMono</code>, <code>sampleRate</code> and normalize apply to <code>PCM</code> storage only; <code>STREAMED</code> keeps the file, and the importer reports a warning when one of them is set on a clip it streams. |
+| [`clip_import_settings`](clip-asset/clip-import-settings.md) | Importer settings, mirrored by the JSON object { &quot;storage&quot;: &quot;auto&quot;, &quot;<code>streamThresholdSeconds</code>&quot;: 10.0, &quot;<code>forceMono</code>&quot;: <code>false</code>, &quot;<code>sampleRate</code>&quot;: 0, &quot;normalize&quot;: <code>false</code> }. <code>forceMono</code>, <code>sampleRate</code> and normalize apply to <code>PCM</code> storage only; <code>STREAMED</code> keeps the file, and the importer reports a warning when one of them is set on a clip it streams. &quot;kind&quot; (&quot;music&quot; or &quot;sound&quot;) is a member only where a person chose one: without it the editor shows a streamed clip as music and any other as a sound. Any other value counts as no choice, and the importer warns of it. |
 
 ## Classes
 
@@ -28,6 +28,17 @@ kind: header
 | [`audio_clip_loader`](clip-asset/audio-clip-loader.md) | The <code>conjure.audio.clip</code> loader: blob -&gt; <code><a href="clip/audio-clip.html">audio_clip</a></code> on the load job; finalise returns the clip unchanged; the fallback is the silent clip. |
 
 ## Enumerations
+
+### `clip_kind` {#symbol-clip-kind}
+
+```cpp
+enum class clip_kind : u8 {
+    SOUND,
+    MUSIC
+};
+```
+
+What a clip is to the person making the game. It decides how the editor shows the clip and nothing else: not its storage, and not how it plays.
 
 ### `clip_storage_setting` {#symbol-clip-storage-setting}
 
@@ -83,6 +94,13 @@ The storage choice of an import: <code>AUTO</code> picks <code>STREAMED</code> a
 
 <p>Validates and returns the header of a blob: magic, version, storage and encoding values, channels 1 or 2, sample rate in range, <code>dataBytes</code> equal to the payload size and (<code>PCM</code>) equal to <code>frameCount</code> * channels * 4. Fails with <code>INVALID_CLIP</code> naming the mismatch.</p>
 
+<div class="function-declaration" id="function-read-clip-blob-header-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<a href="clip-asset/clip-blob-header.html">clip_blob_header</a>&gt; read_clip_blob_header(
+    <a href="../core/vfs/file-system/vfs-file.html">core::vfs::file</a> &amp;file,
+    <a href="../core/types.html#symbol-u64">u64</a> offset,
+    <a href="../core/types.html#symbol-u64">u64</a> size);</code></pre></div>
+
+<p>The header of a clip blob of <code>size</code> bytes that begins at <code>offset</code> of a file, validated as the other overload does without reading the samples behind it. Any thread. Also fails as the file does.</p>
+
 #### `register_asset_types` {#function-register-asset-types}
 
 <div class="function-declaration" id="function-register-asset-types-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; register_asset_types(
@@ -97,6 +115,11 @@ The storage choice of an import: <code>AUTO</code> picks <code>STREAMED</code> a
     <a href="clip-asset.html#symbol-clip-storage-setting">clip_storage_setting</a> value) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Lower-case JSON spelling (&quot;auto&quot;, &quot;pcm&quot;, &quot;streamed&quot;).</p>
+
+<div class="function-declaration" id="function-to-string-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string_view to_string(
+    <a href="clip-asset.html#symbol-clip-kind">clip_kind</a> value) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Lower-case JSON spelling (&quot;sound&quot;, &quot;music&quot;).</p>
 
 <!-- doc-content:notes:start -->
 

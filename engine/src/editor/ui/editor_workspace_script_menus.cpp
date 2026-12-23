@@ -26,12 +26,12 @@
 #include <utility>
 #include <vector>
 
-// The script items of editor_workspace's Assets menu (code sweep W5-EDITOR-MENUS-B): New script..., which sends
-// script.create, and Compile scripts, which sends script.compile and, once the build succeeded, script.reload; with
-// them the New script and Script errors dialogs. The compile's answer comes frames later (the command parks): a
-// support::tracked_command waits for it, and poll_script_requests() takes it once per frame, before the dialogs draw.
-// A build that failed with an error to list opens Script errors; any other refusal is a message; a compile cancelled
-// by the engine going away is neither. What the answer opens waits while another dialog is up.
+// The scripts of editor_workspace's Assets menu (code sweep W5-EDITOR-MENUS-B): the dialog of Create > Script..., which
+// sends script.create, and Compile scripts, which sends script.compile and, once the build succeeded, script.reload;
+// with them the New script and Script errors dialogs. The compile's answer comes frames later (the command parks): a
+// support::tracked_command waits for it, and poll_script_requests() takes it once per frame, before the dialogs draw. A
+// build that failed with an error to list opens Script errors; any other refusal is a message; a compile cancelled by
+// the engine going away is neither. What the answer opens waits while another dialog is up.
 //
 // The Entity menu's Attach script... and Create prefab... (code sweep W5-EDITOR-MENUS-C) and their dialogs, which act
 // on the entity that was the primary selection as the dialog opened: Attach script sends script.attach with a class
@@ -46,7 +46,7 @@ namespace conjure::editor::ui {
 
     namespace {
         // Compile scripts is drawn only in a build with the scripting module: without it script.compile can only
-        // answer NOT_AVAILABLE. New script... is drawn in every build (script.create writes files alone).
+        // answer NOT_AVAILABLE. Create > Script... is drawn in every build (script.create writes files alone).
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         constexpr bool SCRIPTING_BUILT = true;
 #else
@@ -234,12 +234,9 @@ namespace conjure::editor::ui {
     }
 
     void editor_workspace::draw_script_items(editor_context &context) {
-        // script.create changes the project's files, which play.stop keeps (D21): New script... needs a project only.
-        const bool hasProject = context.has_project();
-        if (kit::menu_item("New script...", {.label = "New script...", .enabled = hasProject})) {
-            open_dialog(context, dialog_kind::NEW_SCRIPT);
-        }
         if constexpr (SCRIPTING_BUILT) {
+            const bool hasProject = context.has_project();
+            kit::menu_separator();
             // One build at a time, the editor's or a protocol client's; and none before script.create made the
             // project file (the file system query comes last, and only while this menu is open).
             const bool waiting = mCompileRequest != nullptr && mCompileRequest->waiting();
@@ -561,7 +558,7 @@ namespace conjure::editor::ui {
             // Without a class Attach is disabled, so the only problem is script.list's refusal, which says why the
             // list is empty; the hint would not be true then.
             if (mDialogProblem.empty()) {
-                support::hint_line("This project has no script yet: Assets > New script makes one.");
+                support::hint_line("This project has no script yet: Assets > Create > Script makes one.");
             }
         } else {
             mScriptChoice = std::min(mScriptChoice, mScriptClasses.size() - 1);

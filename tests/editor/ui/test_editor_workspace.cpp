@@ -275,9 +275,40 @@ namespace {
         return popup;
     }
 
+    // What Attach script says in a project without a script.
+    constexpr std::string_view NO_SCRIPT_YET = "This project has no script yet: Assets > Create > Script makes one.";
+
     /// <summary>
-    /// Opens a menu of the main menu bar and clicks one of its items the way keyboard navigation does, drawing the
-    /// frames that takes.
+    /// Opens the submenus that 'path' names before its last part ("Create > Audio > Music...") in the open menu
+    /// 'popup', the way keyboard navigation does; the last one's window, and the last part in 'item'.
+    /// </summary>
+    [[nodiscard]] ImGuiWindow *open_submenus(
+      editor_test::headless_editor &editor,
+      editor_workspace &workspace,
+      imgui_frame_scope &scope,
+      ImGuiWindow *popup,
+      std::string_view path,
+      std::string &item
+    ) {
+        constexpr std::string_view SEPARATOR = " > ";
+        for (int depth = 1; path.find(SEPARATOR) != std::string_view::npos; ++depth) {
+            const usize end = path.find(SEPARATOR);
+            ImGui::ActivateItemByID(popup->GetID(std::string(path.substr(0, end)).c_str()));
+            draw_frame(editor, workspace, scope);
+            draw_frame(editor, workspace, scope);
+            // A menu inside a menu is the next menu popup.
+            popup = ImGui::FindWindowByName(std::format("###Menu_{:02}", depth).c_str());
+            REQUIRE(popup != nullptr);
+            REQUIRE(popup->Active);
+            path.remove_prefix(end + SEPARATOR.size());
+        }
+        item = std::string(path);
+        return popup;
+    }
+
+    /// <summary>
+    /// Opens a menu of the main menu bar and clicks one of its items, or an item of its submenus ("Create >
+    /// Folder..."), the way keyboard navigation does, drawing the frames that takes.
     /// </summary>
     void click_menu(
       editor_test::headless_editor &editor,
@@ -286,8 +317,10 @@ namespace {
       const char *menu,
       const char *item
     ) {
-        ImGuiWindow *popup = open_menu(editor, workspace, scope, menu);
-        ImGui::ActivateItemByID(popup->GetID(item));
+        std::string last = {};
+        ImGuiWindow *popup =
+          open_submenus(editor, workspace, scope, open_menu(editor, workspace, scope, menu), item, last);
+        ImGui::ActivateItemByID(popup->GetID(last.c_str()));
         draw_frame(editor, workspace, scope);
         draw_frame(editor, workspace, scope);
         close_menus(editor, workspace, scope);
@@ -746,11 +779,12 @@ namespace {
       const char *menu,
       std::string_view label
     ) {
-        (void) open_menu(editor, workspace, scope, menu);
-        const kit::record_item *item = kit::current()->record().find(label);
+        std::string last = {};
+        (void) open_submenus(editor, workspace, scope, open_menu(editor, workspace, scope, menu), label, last);
+        const kit::record_item *item = kit::current()->record().find(last);
         REQUIRE(item != nullptr);
         const bool enabled = !item->has(kit::item_state_flags::DISABLED);
-        press_escape(editor, workspace, scope);
+        close_menus(editor, workspace, scope);
         return enabled;
     }
 
@@ -802,7 +836,7 @@ namespace {
     /// </summary>
     [[nodiscard]] std::vector<std::array<const char *, 3>> script_and_prefab_dialogs() {
         std::vector<std::array<const char *, 3>> dialogs = {
-            {"Assets", "New script...", "new_script"},
+            {"Assets", "Create > Script...", "new_script"},
             {"Entity", "Create prefab...", "create_prefab"},
         };
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
@@ -850,7 +884,7 @@ namespace {
     }
 
     /*-----------------------------------------------------------------------*/
-    // Assets > New script... and Compile scripts (code sweep W5-EDITOR-MENUS-B)
+    // Assets > Create > Script... and Compile scripts (code sweep W5-EDITOR-MENUS-B)
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     /// <summary>
@@ -2202,13 +2236,15 @@ TEST_SUITE("editor/ui/editor_workspace") {
     }
 
     TEST_CASE("editor_workspace - the menus open their dialogs, and Escape closes them") {
-        const std::array<std::array<const char *, 3>, 7> dialogs = {{
+        const std::array<std::array<const char *, 3>, 9> dialogs = {{
             {"File", "Open project...", "open_project"},
             {"File", "New project...", "new_project"},
             {"File", "Open scene...", "open_scene"},
             {"Assets", "Import...", "import_asset"},
-            {"Assets", "New folder...", "new_folder"},
-            {"Assets", "New material...", "new_material"},
+            {"Assets", "Create > Folder...", "new_folder"},
+            {"Assets", "Create > Material...", "new_material"},
+            {"Assets", "Create > Audio > Music...", "new_music"},
+            {"Assets", "Create > Audio > Sound...", "new_sound"},
             {"Help", "About Conjure...", "about"},
         }};
         editor_test::headless_editor editor = {};
@@ -2451,7 +2487,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
             imgui_frame_scope scope{};
             editor_test::ui_kit uiKit;
             draw_frame(editor, workspace, scope);
-            click_menu(editor, workspace, scope, "Assets", "New folder...");
+            click_menu(editor, workspace, scope, "Assets", "Create > Folder...");
             REQUIRE(popup_open(editor, workspace, scope, FOLDER_DIALOG));
             // Nothing typed: a sentence, nothing sent, the dialog stays.
             type_into_dialog(editor, workspace, scope, FOLDER_DIALOG, "path", "   ", true);
@@ -2472,7 +2508,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
             imgui_frame_scope scope{};
             editor_test::ui_kit uiKit;
             draw_frame(editor, workspace, scope);
-            click_menu(editor, workspace, scope, "Assets", "New folder...");
+            click_menu(editor, workspace, scope, "Assets", "Create > Folder...");
             type_into_dialog(editor, workspace, scope, FOLDER_DIALOG, "path", "textures/ui", true);
             CHECK(popup_open(editor, workspace, scope, FOLDER_DIALOG));
             CHECK(workspace.dialog_problem().find("already exists") != std::string::npos);
@@ -2483,7 +2519,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
             imgui_frame_scope scope{};
             editor_test::ui_kit uiKit;
             draw_frame(editor, workspace, scope);
-            click_menu(editor, workspace, scope, "Assets", "New material...");
+            click_menu(editor, workspace, scope, "Assets", "Create > Material...");
             type_into_dialog(editor, workspace, scope, MATERIAL_DIALOG, "path", "materials/stone.cmat", true);
             CHECK(std::filesystem::is_regular_file(assets / "materials" / "stone.cmat"));
             CHECK(workspace.dialog_problem().empty());
@@ -2529,6 +2565,44 @@ TEST_SUITE("editor/ui/editor_workspace") {
               editor.project_directory() / "assets" / "imported" / "cell.png.meta"
             ));
         }
+    }
+
+    TEST_CASE("editor_workspace - Create > Audio imports an audio file as music or as a sound, and no other file") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        const std::filesystem::path incoming = editor.project_directory() / "incoming";
+        for (const char *name : {"steps.wav", "theme.WAV"}) {
+            (void) editor_test::write_silent_wav(incoming / name, 0.1);
+        }
+        const std::filesystem::path picture = editor_test::write_tiny_png(incoming / "hero.png");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        const auto create = [&](const char *item, const char *dialog, const std::filesystem::path &file) {
+            click_menu(editor, workspace, scope, "Assets", item);
+            type_into_dialog(editor, workspace, scope, dialog, "file", file.generic_string().c_str(), false);
+            click_dialog_button(editor, workspace, scope, dialog, "confirm");
+        };
+        const auto kind_of = [&editor](const char *asset) {
+            const core::json::document info = editor.ok("asset.info", core::json::object({{"asset", asset}}));
+            return std::string(info.root()["settings"]["kind"].as_string());
+        };
+        // Both are short: only the choice makes one of them music.
+        create("Create > Audio > Music...", "new_music", incoming / "theme.WAV");
+        CHECK(workspace.dialog_problem().empty());
+        CHECK_FALSE(popup_open(editor, workspace, scope, "new_music"));
+        CHECK(kind_of("theme.WAV") == "music");
+        create("Create > Audio > Sound...", "new_sound", incoming / "steps.wav");
+        CHECK(kind_of("steps.wav") == "sound");
+        // Undo takes the file away again.
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(assets / "steps.wav"));
+        create("Create > Audio > Sound...", "new_sound", picture);
+        CHECK(workspace.dialog_problem() == "Choose an audio file: .wav, .ogg, .mp3 or .flac.");
+        CHECK(popup_open(editor, workspace, scope, "new_sound"));
+        CHECK_FALSE(std::filesystem::exists(assets / "hero.png"));
     }
 
     TEST_CASE("editor_workspace - Import, New folder and New material go to the Assets panel's open folder, / the "
@@ -2578,23 +2652,23 @@ TEST_SUITE("editor/ui/editor_workspace") {
         import_into("/");
         CHECK(std::filesystem::is_regular_file(assets / "hero.png"));
 
-        // New folder... and New material... start there too.
+        // Create > Folder... and Material... start there too.
         const auto create = [&](const char *item, const char *dialog, const char *path) {
             click_menu(editor, workspace, scope, "Assets", item);
             type_into_dialog(editor, workspace, scope, dialog, "path", path, true);
             CHECK(workspace.dialog_problem().empty());
             CHECK_FALSE(popup_open(editor, workspace, scope, dialog));
         };
-        create("New folder...", "new_folder", "ui");
+        create("Create > Folder...", "new_folder", "ui");
         CHECK(std::filesystem::is_directory(assets / "textures" / "ui"));
-        create("New folder...", "new_folder", "/music/loops");
+        create("Create > Folder...", "new_folder", "/music/loops");
         CHECK(std::filesystem::is_directory(assets / "music" / "loops"));
         CHECK_FALSE(std::filesystem::exists(assets / "textures" / "music"));
-        create("New material...", "new_material", "stone.cmat");
+        create("Create > Material...", "new_material", "stone.cmat");
         CHECK(std::filesystem::is_regular_file(assets / "textures" / "stone.cmat"));
         if (std::filesystem::exists(assets / "Textures")) {
             // A disk that ignores letter case: a path typed in another one is the folder that is there.
-            create("New material...", "new_material", "/Textures/UI/brick.cmat");
+            create("Create > Material...", "new_material", "/Textures/UI/brick.cmat");
             CHECK(editor.ok("asset.info", core::json::object({{"asset", "textures/ui/brick.cmat"}}))
                     .root()["path"].as_string() == "assets://textures/ui/brick.cmat");
         }
@@ -3157,8 +3231,10 @@ TEST_SUITE("editor/ui/editor_workspace") {
             {"File", "New project...", "new_project"},
             {"File", "Open scene...", "open_scene"},
             {"Assets", "Import...", "import_asset"},
-            {"Assets", "New folder...", "new_folder"},
-            {"Assets", "New material...", "new_material"},
+            {"Assets", "Create > Folder...", "new_folder"},
+            {"Assets", "Create > Material...", "new_material"},
+            {"Assets", "Create > Audio > Music...", "new_music"},
+            {"Assets", "Create > Audio > Sound...", "new_sound"},
             {"Help", "About Conjure...", "about"},
         };
         const std::vector<std::array<const char *, 3>> scriptAndPrefab = script_and_prefab_dialogs();
@@ -3338,7 +3414,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         }
         SUBCASE("New script") {
             dialog = "new_script";
-            click_menu(editor, workspace, scope, "Assets", "New script...");
+            click_menu(editor, workspace, scope, "Assets", "Create > Script...");
             dismiss = [&]() {
                 press_escape(editor, workspace, scope);
             };
@@ -4613,8 +4689,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
             {"File", "Open project...", "open_project", "##folder"},
             {"File", "New project...", "new_project", "##name"},
             {"Assets", "Import...", "import_asset", "##file"},
-            {"Assets", "New folder...", "new_folder", "##path"},
-            {"Assets", "New material...", "new_material", "##path"},
+            {"Assets", "Create > Folder...", "new_folder", "##path"},
+            {"Assets", "Create > Material...", "new_material", "##path"},
         }};
         for (const std::array<const char *, 4> &dialog : dialogs) {
             const std::string_view key = dialog[2];
@@ -4637,7 +4713,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         draw_frame(editor, workspace, scope);
         ImGuiIO &io = ImGui::GetIO();
         // New folder: its path typed straight away and Enter, which commits it and confirms.
-        click_menu(editor, workspace, scope, "Assets", "New folder...");
+        click_menu(editor, workspace, scope, "Assets", "Create > Folder...");
         REQUIRE(popup_open(editor, workspace, scope, "new_folder"));
         io.AddInputCharactersUTF8("typed_folder");
         draw_frame(editor, workspace, scope);
@@ -4649,7 +4725,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(workspace.dialog_problem().empty());
         CHECK(std::filesystem::is_directory(editor.project_directory() / "assets" / "typed_folder"));
         // New material: a text typed, then Escape puts the field's text back and keeps the dialog; a second closes it.
-        click_menu(editor, workspace, scope, "Assets", "New material...");
+        click_menu(editor, workspace, scope, "Assets", "Create > Material...");
         REQUIRE(popup_open(editor, workspace, scope, "new_material"));
         io.AddInputCharactersUTF8("abandoned");
         draw_frame(editor, workspace, scope);
@@ -5112,8 +5188,10 @@ TEST_SUITE("editor/ui/editor_workspace") {
             {"File", "New project...", "new_project"},
             {"File", "Open scene...", "open_scene"},
             {"Assets", "Import...", "import_asset"},
-            {"Assets", "New folder...", "new_folder"},
-            {"Assets", "New material...", "new_material"},
+            {"Assets", "Create > Folder...", "new_folder"},
+            {"Assets", "Create > Material...", "new_material"},
+            {"Assets", "Create > Audio > Music...", "new_music"},
+            {"Assets", "Create > Audio > Sound...", "new_sound"},
             {"Help", "About Conjure...", "about"},
         };
         const std::vector<std::array<const char *, 3>> scriptAndPrefab = script_and_prefab_dialogs();
@@ -5471,7 +5549,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
 
     /*===========================================================================*/
     /*===========================================================================*/
-    // Assets > New script... and Compile scripts, the Script errors dialog (code sweep W5-EDITOR-MENUS-B)
+    // Assets > Create > Script... and Compile scripts, the Script errors dialog (code sweep W5-EDITOR-MENUS-B)
 
     TEST_CASE("editor_workspace - New script writes the class named in its dialog and keeps a refusal in it") {
         constexpr const char *SCRIPT_DIALOG = "new_script";
@@ -5493,7 +5571,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
 
         // The name field has the keyboard as the dialog appears; the template is Behaviour; the hint says where the
         // script goes.
-        click_menu(editor, workspace, scope, "Assets", "New script...");
+        click_menu(editor, workspace, scope, "Assets", "Create > Script...");
         REQUIRE(popup_open(editor, workspace, scope, SCRIPT_DIALOG));
         CHECK(ImGui::GetActiveID() == dialog_item(SCRIPT_DIALOG, "##name"));
         CHECK(template_shown() == "Behaviour");
@@ -5532,7 +5610,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(mover.find("OnUpdate") != std::string::npos);
 
         // The same name again: the command's refusal stays in the open dialog, and Cancel closes it.
-        click_menu(editor, workspace, scope, "Assets", "New script...");
+        click_menu(editor, workspace, scope, "Assets", "Create > Script...");
         type_into_dialog(editor, workspace, scope, SCRIPT_DIALOG, "name", "Mover", true);
         CHECK(popup_open(editor, workspace, scope, SCRIPT_DIALOG));
         CHECK(workspace.dialog_problem().find("already exists") != std::string::npos);
@@ -5540,7 +5618,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK_FALSE(popup_open(editor, workspace, scope, SCRIPT_DIALOG));
 
         // The Empty template, chosen in the list under the template field, writes the class without its methods.
-        click_menu(editor, workspace, scope, "Assets", "New script...");
+        click_menu(editor, workspace, scope, "Assets", "Create > Script...");
         REQUIRE(popup_open(editor, workspace, scope, SCRIPT_DIALOG));
         CHECK(workspace.dialog_problem().empty());
         ImGui::ActivateItemByID(dialog_item(SCRIPT_DIALOG, "template"));
@@ -5563,7 +5641,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(marker.find("OnUpdate") == std::string::npos);
 
         // The template is Behaviour again each time the dialog opens.
-        click_menu(editor, workspace, scope, "Assets", "New script...");
+        click_menu(editor, workspace, scope, "Assets", "Create > Script...");
         REQUIRE(popup_open(editor, workspace, scope, SCRIPT_DIALOG));
         CHECK(template_shown() == "Behaviour");
         press_escape(editor, workspace, scope);
@@ -5588,8 +5666,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         draw_frame(editor, workspace, scope);
         (void) editor.ok("play.start");
         draw_frame(editor, workspace, scope);
-        CHECK(menu_item_enabled(editor, workspace, scope, "Assets", "New script..."));
-        click_menu(editor, workspace, scope, "Assets", "New script...");
+        CHECK(menu_item_enabled(editor, workspace, scope, "Assets", "Create > Script..."));
+        click_menu(editor, workspace, scope, "Assets", "Create > Script...");
         REQUIRE(popup_open(editor, workspace, scope, "new_script"));
         type_into_dialog(editor, workspace, scope, "new_script", "name", "Runner", true);
         CHECK(workspace.dialog_problem().empty());
@@ -5924,7 +6002,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
             CHECK_FALSE(popup_open(editor, workspace, scope, opened));
         };
         SUBCASE("New folder") {
-            click_menu(editor, workspace, scope, "Assets", "New folder...");
+            click_menu(editor, workspace, scope, "Assets", "Create > Folder...");
             answer_while_up("new_folder", [&]() {
                 click_dialog_button(editor, workspace, scope, "new_folder", "cancel");
             });
@@ -6042,10 +6120,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         imgui_frame_scope scope{};
         editor_test::ui_kit uiKit;
         draw_frame(editor, workspace, scope);
+        CHECK(menu_item_enabled(editor, workspace, scope, "Assets", "Create > Script..."));
         ImGuiWindow *assets = open_menu(editor, workspace, scope, "Assets");
-        const kit::record_item *item = kit::current()->record().find("New script...");
-        REQUIRE(item != nullptr);
-        CHECK_FALSE(item->has(kit::item_state_flags::DISABLED));
         CHECK(kit::current()->record().find("Compile scripts") == nullptr);
         {
             const testing::log_capture logs;
@@ -6058,7 +6134,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
             CHECK(logs.count(core::log_level::WARN) == 0);
         }
         // New script works as with the module.
-        click_menu(editor, workspace, scope, "Assets", "New script...");
+        click_menu(editor, workspace, scope, "Assets", "Create > Script...");
         REQUIRE(popup_open(editor, workspace, scope, "new_script"));
         type_into_dialog(editor, workspace, scope, "new_script", "name", "Timer", true);
         CHECK(workspace.dialog_problem().empty());
@@ -6095,8 +6171,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         click_menu(editor, workspace, scope, "Entity", "Attach script...");
         REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
         CHECK(find_text(kit::widget_kind::LABEL, "Adds the script to 'Target'.") != nullptr);
-        CHECK(find_text(kit::widget_kind::LABEL, "This project has no script yet: Assets > New script makes one.") !=
-          nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, NO_SCRIPT_YET) != nullptr);
         CHECK(kit::current()->record().find_id(dialog_item(ATTACH_DIALOG, "script")) == nullptr);
         CHECK_FALSE(dialog_button_enabled(ATTACH_DIALOG, "confirm"));
         press_escape(editor, workspace, scope);
@@ -6107,8 +6182,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
         click_menu(editor, workspace, scope, "Entity", "Attach script...");
         REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
-        CHECK(find_text(kit::widget_kind::LABEL, "This project has no script yet: Assets > New script makes one.") ==
-          nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, NO_SCRIPT_YET) == nullptr);
         CHECK(dialog_button_enabled(ATTACH_DIALOG, "confirm"));
         CHECK(dropdown_text(ATTACH_DIALOG, "script") == "Game.Mover");
         ImGui::ActivateItemByID(dialog_item(ATTACH_DIALOG, "script"));
@@ -6270,8 +6344,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         const kit::record_item *problem = find_text(kit::widget_kind::LABEL, workspace.dialog_problem());
         REQUIRE(problem != nullptr);
         CHECK(problem->text == kit::colour_token::ERR);
-        CHECK(find_text(kit::widget_kind::LABEL, "This project has no script yet: Assets > New script makes one.") ==
-          nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, NO_SCRIPT_YET) == nullptr);
         CHECK(kit::current()->record().find_id(dialog_item(ATTACH_DIALOG, "script")) == nullptr);
         CHECK_FALSE(dialog_button_enabled(ATTACH_DIALOG, "confirm"));
         // A click on the disabled Attach sends nothing.
@@ -6685,7 +6758,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         SUBCASE("a refusal after Cancel is a message, held while another dialog is up") {
             press_escape(editor, workspace, scope);
             CHECK_FALSE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
-            click_menu(editor, workspace, scope, "Assets", "New folder...");
+            click_menu(editor, workspace, scope, "Assets", "Create > Folder...");
             REQUIRE(popup_open(editor, workspace, scope, "new_folder"));
             (void) editor.create_entity("Added", crate);
             pump_answer(editor, workspace, scope);

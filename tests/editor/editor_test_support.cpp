@@ -972,4 +972,34 @@ namespace editor_test {
         output.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
         return path;
     }
+
+    std::filesystem::path write_silent_wav(const std::filesystem::path &path, f64 seconds) {
+        constexpr u32 SAMPLE_RATE = 8000;
+        const u32 dataBytes = static_cast<u32>(seconds * SAMPLE_RATE) * 2;
+        std::string bytes = {};
+        const auto append = [&bytes](u32 value, int count) {
+            for (int index = 0; index < count; ++index) {
+                bytes.push_back(static_cast<char>((value >> (index * 8)) & 0xffu));
+            }
+        };
+        bytes += "RIFF";
+        append(36 + dataBytes, 4);
+        bytes += "WAVEfmt ";
+        append(16, 4);
+        append(1, 2);                   // PCM
+        append(1, 2);                   // one channel
+        append(SAMPLE_RATE, 4);
+        append(SAMPLE_RATE * 2, 4);     // bytes a second
+        append(2, 2);                   // bytes a frame
+        append(16, 2);                  // bits a sample
+        bytes += "data";
+        append(dataBytes, 4);
+        bytes.append(dataBytes, '\0');
+        std::error_code ignored = {};
+        std::filesystem::create_directories(path.parent_path(), ignored);
+        std::ofstream output(path, std::ios::binary | std::ios::trunc);
+        REQUIRE_MESSAGE(output.is_open(), path.generic_string());
+        output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        return path;
+    }
 }

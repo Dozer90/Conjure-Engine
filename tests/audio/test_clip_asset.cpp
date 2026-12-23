@@ -490,6 +490,78 @@ TEST_SUITE("audio/clip_asset") {
         CHECK(import_warnings(wav, R"({"storage":"streamed"})").empty());
     }
 
+    TEST_CASE("audio_clip_importer - warns of a kind that is neither music nor sound, and imports the clip") {
+        const std::vector<byte> wav = tone_wav(0.1, 2);
+        for (const char *unknown : {R"({"kind":"Music"})", R"({"kind":"song"})", R"({"kind":1})", R"({"kind":null})"}) {
+            CAPTURE(unknown);
+            const std::vector<std::string> warnings = import_warnings(wav, unknown);
+            REQUIRE(warnings.size() == 1);
+            CHECK(warnings[0].find("\"music\"") != std::string::npos);
+            CHECK(warnings[0].find("\"sound\"") != std::string::npos);
+        }
+        CHECK(import_warnings(wav, "{}").empty());
+        CHECK(import_warnings(wav, R"({"kind":"music"})").empty());
+        CHECK(import_warnings(wav, R"({"kind":"sound"})").empty());
+    }
+
+    TEST_CASE("read_clip_blob_header - reads a blob's header out of a file, behind other bytes") {
+        clip_import_settings streamed = {};
+        streamed.storage = clip_storage_setting::STREAMED;
+        const std::vector<byte> wav = tone_wav(0.1);
+        for (const clip_import_settings &settings : {clip_import_settings{}, streamed}) {
+            const core::result<std::vector<byte>> blob = cook_clip(wav, settings);
+            CONJURE_REQUIRE_OK(blob);
+            constexpr usize OFFSET = 96;
+            std::vector<byte> stored(OFFSET);
+            stored.insert(stored.end(), blob.value().begin(), blob.value().end());
+            core::vfs::memory_file_system files = {};
+            CONJURE_REQUIRE_OK(files.write_file("clip.cab", stored));
+            core::result<std::unique_ptr<core::vfs::file>> file = files.open_read("clip.cab");
+            CONJURE_REQUIRE_OK(file);
+            const core::result<clip_blob_header> whole = read_clip_blob_header(blob.value());
+            CONJURE_REQUIRE_OK(whole);
+            core::result<clip_blob_header> header =
+              read_clip_blob_header(*file.value(), OFFSET, blob.value().size());
+            CONJURE_REQUIRE_OK(header);
+            CHECK(header.value() == whole.value());
+            // Another size than the header declares, a place that holds no header, and the end of the file.
+            header = read_clip_blob_header(*file.value(), OFFSET, blob.value().size() - 1);
+            CONJURE_CHECK_ERROR(header, audio_error::INVALID_CLIP);
+            header = read_clip_blob_header(*file.value(), 0, blob.value().size());
+            CONJURE_CHECK_ERROR(header, audio_error::INVALID_CLIP);
+            header = read_clip_blob_header(*file.value(), stored.size() - 8, blob.value().size());
+            CONJURE_CHECK_ERROR(header, audio_error::INVALID_CLIP);
+        }
+    }
+
+    TEST_CASE("clip_import_settings - the kind is music, sound or not chosen, and changes no byte of the clip") {
+        CHECK_FALSE(clip_import_settings{}.kind.has_value());
+        CHECK_FALSE(clip_import_settings{}.to_document().root().contains("kind"));
+        const std::vector<byte> wav = tone_wav(0.1);
+        const core::result<std::vector<byte>> plain = cook_clip(wav, clip_import_settings{});
+        CONJURE_REQUIRE_OK(plain);
+        for (const clip_kind kind : {clip_kind::MUSIC, clip_kind::SOUND}) {
+            clip_import_settings settings = {};
+            settings.kind = kind;
+            const core::json::document written = settings.to_document();
+            CHECK(written.root()["kind"].as_string() == to_string(kind));
+            const core::result<clip_import_settings> read = clip_import_settings::from_json(written.root());
+            CONJURE_REQUIRE_OK(read);
+            CHECK(read.value() == settings);
+            const core::result<std::vector<byte>> cooked = cook_clip(wav, settings);
+            CONJURE_REQUIRE_OK(cooked);
+            CHECK(cooked.value() == plain.value());
+        }
+        // Anything else is no choice, and no reason to refuse the clip.
+        for (const char *unknown : {R"({"kind":"song"})", R"({"kind":1})", R"({"kind":null})"}) {
+            CAPTURE(unknown);
+            const core::json::document document = core::json::document::parse(unknown).value();
+            const core::result<clip_import_settings> read = clip_import_settings::from_json(document.root());
+            CONJURE_REQUIRE_OK(read);
+            CHECK_FALSE(read.value().kind.has_value());
+        }
+    }
+
     TEST_CASE("register_asset_types - registers the clip type and importer once") {
         assets::asset_type_registry types = {};
         assets::importer_registry importers = {};

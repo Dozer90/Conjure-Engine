@@ -88,9 +88,9 @@ namespace conjure::editor::ui {
         }
 
         // By dialog_kind: NONE, OPEN_PROJECT, NEW_PROJECT, OPEN_SCENE, IMPORT_ASSET, CREATE_FOLDER, CREATE_MATERIAL,
-        // NEW_SCRIPT, SCRIPT_ERRORS, ATTACH_SCRIPT, CREATE_PREFAB, UNSAVED_CHANGES, ABOUT, MESSAGE (draw_dialogs
-        // asserts the count).
-        constexpr std::array<dialog_text, 14> DIALOGS = {{
+        // IMPORT_MUSIC, IMPORT_SOUND, NEW_SCRIPT, SCRIPT_ERRORS, ATTACH_SCRIPT, CREATE_PREFAB, UNSAVED_CHANGES, ABOUT,
+        // MESSAGE (draw_dialogs asserts the count).
+        constexpr std::array<dialog_text, 16> DIALOGS = {{
             {},
             {.key = "open_project", .title = "Open project"},
             {.key = "new_project", .title = "New project"},
@@ -98,6 +98,8 @@ namespace conjure::editor::ui {
             {.key = "import_asset", .title = "Import asset"},
             {.key = "new_folder", .title = "New folder"},
             {.key = "new_material", .title = "New material"},
+            {.key = "new_music", .title = "New music"},
+            {.key = "new_sound", .title = "New sound"},
             {.key = "new_script", .title = "New script"},
             {.key = "script_errors", .title = "Script errors"},
             {.key = "attach_script", .title = "Attach script"},
@@ -333,6 +335,26 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
+        /// The files a path field's picker offers: their name there and their extensions, a space apart; none: any.
+        /// </summary>
+        struct file_type {
+            std::string_view name = {};
+            std::string_view extensions = {};
+        };
+
+        // What the audio importer reads (audio::CLIP_EXTENSIONS), said again here since a build can leave the audio
+        // module out.
+        constexpr file_type AUDIO_FILES = {.name = "Audio", .extensions = "wav ogg mp3 flac"};
+
+        [[nodiscard]] bool is_audio_file(std::string_view path) noexcept {
+            constexpr std::array<std::string_view, 4> ENDINGS = {".wav", ".ogg", ".mp3", ".flac"};
+            return std::any_of(ENDINGS.begin(), ENDINGS.end(), [path](std::string_view ending) {
+                return path.size() > ending.size() &&
+                  core::str::iequals(path.substr(path.size() - ending.size()), ending);
+            });
+        }
+
+        /// <summary>
         /// A dialog's field for a file or folder anywhere on the computer: path_field with a "..." button after it,
         /// which chooses one with the system's dialog (kit::path_field). A path chosen there only fills the field.
         /// </summary>
@@ -342,11 +364,14 @@ namespace conjure::editor::ui {
           std::string &value,
           std::string_view hint,
           kit::path_kind kind,
-          bool takeFocus = false
+          bool takeFocus = false,
+          const file_type &files = {}
         ) {
             kit::label({.text = label, .role = kit::type_role::BODY, .colour = kit::colour_token::MUTED});
             const kit::path_field_props props = {
               .kind = kind,
+              .filterName = files.name,
+              .extensions = files.extensions,
               .placeholder = hint,
               .height = kit::field_height::REGULAR,
               .takeFocus = takeFocus,
@@ -927,17 +952,30 @@ namespace conjure::editor::ui {
         if (!menu.open()) {
             return;
         }
+        if (const kit::menu create("Create", {.label = "Create", .enabled = hasProject}); create.open()) {
+            if (item("Folder...", {}, hasProject)) {
+                open_dialog(context, dialog_kind::CREATE_FOLDER);
+            }
+            if (item("Material...", {}, hasProject)) {
+                open_dialog(context, dialog_kind::CREATE_MATERIAL);
+            }
+            if (item("Script...", {}, hasProject)) {
+                open_dialog(context, dialog_kind::NEW_SCRIPT);
+            }
+            // An audio file of the project's, and what it is there: its kind decides its icon, not how it plays (#383).
+            if (const kit::menu audio("Audio", {.label = "Audio", .enabled = hasProject}); audio.open()) {
+                if (item("Music...", {}, hasProject)) {
+                    open_dialog(context, dialog_kind::IMPORT_MUSIC);
+                }
+                if (item("Sound...", {}, hasProject)) {
+                    open_dialog(context, dialog_kind::IMPORT_SOUND);
+                }
+            }
+        }
         if (item("Import...", {}, hasProject)) {
             open_dialog(context, dialog_kind::IMPORT_ASSET);
         }
-        if (item("New folder...", {}, hasProject)) {
-            open_dialog(context, dialog_kind::CREATE_FOLDER);
-        }
-        if (item("New material...", {}, hasProject)) {
-            open_dialog(context, dialog_kind::CREATE_MATERIAL);
-        }
-        kit::menu_separator();
-        // New script... and Compile scripts (editor_workspace_script_menus.cpp).
+        // Compile scripts (editor_workspace_script_menus.cpp).
         draw_script_items(context);
     }
 
@@ -1218,9 +1256,20 @@ namespace conjure::editor::ui {
                 }
                 break;
             }
-            case dialog_kind::IMPORT_ASSET: {
+            case dialog_kind::IMPORT_ASSET:
+            case dialog_kind::IMPORT_MUSIC:
+            case dialog_kind::IMPORT_SOUND: {
+                const bool audio = kind != dialog_kind::IMPORT_ASSET;
                 const std::string_view fileHint = "file to import (full path, or relative to assets://)";
-                system_path_field(FILE_FIELD, "File", mDialogField, fileHint, kit::path_kind::OPEN_FILE, appearing);
+                system_path_field(
+                  FILE_FIELD,
+                  "File",
+                  mDialogField,
+                  fileHint,
+                  kit::path_kind::OPEN_FILE,
+                  appearing,
+                  audio ? AUDIO_FILES : file_type{}
+                );
                 // Left empty, the file goes to the Assets panel's open folder, which the hint names.
                 const std::string openFolder = open_assets_folder(context);
                 const std::string intoHint = openFolder.empty() ? std::string("folder under assets:// (optional)") :
@@ -1237,8 +1286,16 @@ namespace conjure::editor::ui {
                     mDialogProblem = "Enter the file to import.";
                     break;
                 }
+                if (audio && !is_audio_file(source)) {
+                    mDialogProblem = "Choose an audio file: .wav, .ogg, .mp3 or .flac.";
+                    break;
+                }
                 const std::string spelledSource = spelled_asset_path(context, source);
                 core::json::document args = core::json::object({{"source", std::string_view(spelledSource)}});
+                if (audio) {
+                    const std::string_view chosen = kind == dialog_kind::IMPORT_MUSIC ? "music" : "sound";
+                    args.set("options", core::json::object({{"kind", chosen}}));
+                }
                 std::string_view folder = support::trim_path_text(mDialogSecondField);
                 const bool folderTyped = !folder.empty();
                 while (!folder.empty() && (folder.back() == '/' || folder.back() == '\\')) {

@@ -65,7 +65,7 @@
 // the context's trust_prompt() names a project, over the start screen or the panels; it closes when the person
 // answers it or when somebody else does (a protocol client trusts the project, or it is opened).
 //
-// Assets > New script... and Assets > Compile scripts (code sweep W5-EDITOR-MENUS-B) send script.create, and
+// Assets > Create > Script... and Assets > Compile scripts (code sweep W5-EDITOR-MENUS-B) send script.create, and
 // script.compile followed by script.reload, from the UI client; the compile's answer arrives frames later through a
 // support::tracked_command (editor/ui/ui_common.h, private), which this header only names. A build that failed with
 // an error among its diagnostics opens the Script errors dialog with them; any other refusal is a message, except a
@@ -191,6 +191,8 @@ namespace conjure::editor::ui {
                 IMPORT_ASSET,
                 CREATE_FOLDER,
                 CREATE_MATERIAL,
+                IMPORT_MUSIC,
+                IMPORT_SOUND,
                 NEW_SCRIPT,
                 SCRIPT_ERRORS,
                 ATTACH_SCRIPT,
@@ -614,7 +616,7 @@ namespace conjure::editor::ui {
             [[nodiscard]] bool assets_importing() noexcept;
 
             /// <summary>
-            /// The Assets panel's open folder, where Import..., New folder... and New material... put what they make
+            /// The Assets panel's open folder, where Import... and Create's items put what they make
             /// (asset_browser_panel::import_folder); "" for the top of assets://, or without the panel.
             /// </summary>
             [[nodiscard]] std::string open_assets_folder(editor_context &context);

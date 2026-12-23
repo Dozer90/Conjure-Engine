@@ -2387,6 +2387,159 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(asset_tile_folder("cell.png").empty());
     }
 
+    TEST_CASE("asset_browser_panel - a streamed clip shows as music, another as a sound, and no .meta is written") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        for (const std::string_view name : {"steps.wav", "theme.wav"}) {
+            (void) editor_test::write_silent_wav(assets / name, 0.1);
+        }
+        (void) editor.ok("asset.import", core::json::object({{"source", "steps.wav"}}));
+        const core::json::document streamed = core::json::object({{"storage", "streamed"}});
+        (void) editor.ok("asset.import", core::json::object({{"source", "theme.wav"}, {"options", streamed}}));
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        const auto row = [](std::string_view name) {
+            for (const kit::record_item &item : items_of(kit::widget_kind::TABLE_ROW)) {
+                if (record().text_of(item).starts_with(name)) {
+                    return std::string(record().text_of(item));
+                }
+            }
+            return std::string();
+        };
+        // The kinds are read by a job.
+        REQUIRE(editor_test::step_until([&] {
+            draw_frame(scope, panel, editor);
+        }, [&] {
+            return row("theme.wav") == "theme.wav Music OK";
+        }));
+        CHECK(row("steps.wav") == "steps.wav Sound OK");
+        for (const char *name : {"steps.wav", "theme.wav"}) {
+            const core::json::document info = editor.ok("asset.info", core::json::object({{"asset", name}}));
+            CHECK_FALSE(info.root()["settings"].contains("kind"));
+        }
+        // Stored in memory from now on, it is a sound again.
+        const core::json::document inMemory = core::json::object({{"storage", "pcm"}});
+        (void) editor.ok("asset.import", core::json::object({{"source", "theme.wav"}, {"options", inMemory}}));
+        CHECK(editor_test::step_until([&] {
+            draw_frame(scope, panel, editor);
+        }, [&] {
+            return row("theme.wav") == "theme.wav Sound OK";
+        }));
+    }
+
+    TEST_CASE("asset_browser_panel - a clip whose cooked file cannot be read has no kind until it can") {
+        editor_test::headless_editor editor = {};
+        (void) editor_test::write_silent_wav(editor.project_directory() / "assets" / "theme.wav", 0.1);
+        const core::json::document streamed = core::json::object({{"storage", "streamed"}});
+        (void) editor.ok("asset.import", core::json::object({{"source", "theme.wav"}, {"options", streamed}}));
+        assets::asset_database &database = *editor.context().asset_database();
+        const std::optional<assets::asset_id> id = database.find_by_path("assets://theme.wav");
+        REQUIRE(id.has_value());
+        CONJURE_REQUIRE_OK(database.cache()->vfs().remove(database.cache()->blob_path(*id)));
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        const auto row = [] {
+            for (const kit::record_item &item : items_of(kit::widget_kind::TABLE_ROW)) {
+                if (record().text_of(item).starts_with("theme.wav")) {
+                    return std::string(record().text_of(item));
+                }
+            }
+            return std::string();
+        };
+        core::jobs::job_system *jobs = editor.context().engine_context().jobs;
+        REQUIRE(jobs != nullptr);
+        for (int frame = 0; frame < 5; ++frame) {
+            draw_frame(scope, panel, editor);
+            jobs->wait_idle();
+        }
+        CHECK(row() == "theme.wav Audio clip OK");
+        // Imported again, the file is back with the hashes it had: only the second try can find it.
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", "theme.wav"}}));
+        CHECK(editor_test::step_until([&] {
+            draw_frame(scope, panel, editor);
+        }, [&] {
+            return row() == "theme.wav Music OK";
+        }));
+    }
+
+    TEST_CASE("asset_browser_panel - an audio clip's menu changes its kind, music or sound, as one undo step") {
+        editor_test::headless_editor editor = {};
+        (void) editor_test::write_silent_wav(editor.project_directory() / "assets" / "clip.wav", 0.1);
+        (void) editor.ok("asset.import", core::json::object({{"source", "clip.wav"}}));
+        // "" while nobody chose one.
+        const auto chosen = [&editor] {
+            const core::json::document info = editor.ok("asset.info", core::json::object({{"asset", "clip.wav"}}));
+            return std::string(info.root()["settings"]["kind"].as_string());
+        };
+        CHECK(chosen().empty());
+        editor.context().user_settings().assetsView = assets_view::TILES;
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        const auto clip_at = [] {
+            for (const kit::record_item &tile : items_of(kit::widget_kind::GRID_TILE)) {
+                if (record().text_of(tile) == "clip") {
+                    return tile.bounds.centre();
+                }
+            }
+            FAIL("no tile for the clip");
+            return math::vec2(0.0f, 0.0f);
+        };
+        const auto close_menu = [&] {
+            ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+            frames(scope, panel, editor, 1);
+            ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+            frames(scope, panel, editor, 2);
+        };
+        // The two kinds' icons are different drawings, so a frame with one has not as many vertices as with the other.
+        const auto vertices = [&] {
+            scope.set_mouse(math::vec2(1200.0f, 700.0f), false);
+            frames(scope, panel, editor, 3);
+            return ImGui::GetDrawData()->TotalVtxCount;
+        };
+        // Frames until the clip's menu offers 'item' (the kind is read by a job); the menu stays open.
+        const auto open_menu_with = [&](std::string_view item) {
+            REQUIRE(editor_test::step_until([&] {
+                close_menu();
+                right_click_at(editor, panel, scope, clip_at());
+            }, [&] {
+                const std::vector<std::string> labels = menu_labels();
+                return std::find(labels.begin(), labels.end(), item) != labels.end();
+            }));
+            CHECK(menu_labels() == std::vector<std::string>{"Reimport", std::string(item), "Copy UUID", "Delete"});
+        };
+        frames(scope, panel, editor, 3);
+        open_menu_with("Change to music");
+        close_menu();
+        const int asSound = vertices();
+        const usize steps = editor.context().undo().size();
+        open_menu_with("Change to music");
+        ImGui::ActivateItemByID(record().find(asset_browser_panel::CLIP_KIND_ITEM)->id);
+        frames(scope, panel, editor, 3);
+        CHECK(chosen() == "music");
+        REQUIRE(editor.context().undo().size() == steps + 1);
+        CHECK(editor.context().undo().entries().back()->label == "Change 'clip.wav' to music");
+        // Any other change of the settings in place has the general words.
+        const core::json::document both = core::json::object({{"kind", "music"}, {"normalize", true}});
+        (void) editor.ok("asset.import", core::json::object({{"source", "clip.wav"}, {"options", both}}));
+        CHECK(editor.context().undo().entries().back()->label == "Change import settings of 'clip.wav'");
+        (void) editor.ok("history.undo");
+        // The menu now offers the way back; a reimport keeps the choice.
+        open_menu_with("Change to sound");
+        close_menu();
+        CHECK(vertices() != asSound);
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", "clip.wav"}}));
+        CHECK(chosen() == "music");
+        // Undone, nobody has chosen.
+        (void) editor.ok("history.undo");
+        CHECK(chosen().empty());
+        open_menu_with("Change to music");
+        close_menu();
+        CHECK(vertices() == asSound);
+    }
+
     TEST_CASE("asset_browser_panel - Tiles shows the open folder as tiles, which select, open and have the menu of "
       "the list's rows") {
         editor_test::headless_editor editor = {};

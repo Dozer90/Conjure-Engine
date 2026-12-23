@@ -730,4 +730,9 @@ namespace editor_test {
     /// Writes tiny_png_bytes() to a file and returns the path.
     /// </summary>
     [[nodiscard]] std::filesystem::path write_tiny_png(const std::filesystem::path &path);
+
+    /// <summary>
+    /// Writes a mono 16-bit WAV of 'seconds' of silence at 8 kHz and returns the path.
+    /// </summary>
+    [[nodiscard]] std::filesystem::path write_silent_wav(const std::filesystem::path &path, conjure::f64 seconds);
 }

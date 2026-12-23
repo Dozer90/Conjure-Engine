@@ -32,6 +32,7 @@ struct CONJURE_API clip_import_settings
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature">forceMono</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">kind</code></td><td><code class="signature">std::optional&lt;<a href="../clip-asset.html#symbol-clip-kind">clip_kind</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">normalize</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">sampleRate</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">storage</code></td><td><code class="signature"><a href="../clip-asset.html#symbol-clip-storage-setting">clip_storage_setting</a></code></td><td><code class="signature">clip_<wbr>storage_<wbr>setting::<wbr>AUTO</code></td><td></td></tr>

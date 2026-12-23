@@ -254,7 +254,7 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-open-assets-folder-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string open_assets_folder(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>The Assets panel&#x27;s open folder, where Import..., New folder... and New material... put what they make (<code>asset_browser_panel::import_folder</code>); &quot;&quot; for the top of assets://, or without the panel.</p>
+<p>The Assets panel&#x27;s open folder, where Import... and Create&#x27;s items put what they make (<code>asset_browser_panel::import_folder</code>); &quot;&quot; for the top of assets://, or without the panel.</p>
 
 #### `open_panel` {#function-open-panel}
 

@@ -1014,6 +1014,16 @@ namespace conjure::editor::support {
             );
             const bool replaced = copiedIn && backup.content.has_value();
             outcome.label = std::format("Import '{}'", assetPath);
+            // In place the options change the asset's settings: the step says so, since undoing it takes no file away.
+            // An audio clip given a kind alone has the words of its menu (#383).
+            const core::json::value options = invocation.args["options"];
+            if (!copiedIn && options.size() > 0) {
+                const std::string_view kind = options["kind"].as_string();
+                const bool kindAlone = options.size() == 1 && (kind == "music" || kind == "sound");
+                const std::string_view name = core::vfs::path_utils::filename(assetPath);
+                outcome.label = kindAlone ? std::format("Change '{}' to {}", name, kind) :
+                  std::format("Change import settings of '{}'", name);
+            }
             outcome.result = std::move(result);
             outcome.result.set("copied", copiedIn);
             outcome.result.set("replaced", replaced);

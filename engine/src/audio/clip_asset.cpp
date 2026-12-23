@@ -7,6 +7,7 @@
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/path_utils.h"
 
+#include <array>
 #include <bit>
 #include <cstring>
 #include <format>
@@ -24,6 +25,7 @@ namespace {
     constexpr std::string_view KEY_FORCE_MONO = "forceMono";
     constexpr std::string_view KEY_SAMPLE_RATE = "sampleRate";
     constexpr std::string_view KEY_NORMALIZE = "normalize";
+    constexpr std::string_view KEY_KIND = "kind";
 
     [[nodiscard]] bool parse_storage(std::string_view text, clip_storage_setting &out) noexcept {
         if (text == "auto") {
@@ -49,6 +51,85 @@ namespace {
         return value <= static_cast<u8>(clip_encoding::FLAC);
     }
 
+    [[nodiscard]] core::result<void> check_header_fits(u64 blobBytes) {
+        if (blobBytes < sizeof(clip_blob_header)) {
+            return core::make_error(
+              audio_error::INVALID_CLIP,
+              "clip blob is {} bytes, shorter than the {}-byte header",
+              blobBytes,
+              sizeof(clip_blob_header)
+            );
+        }
+        return core::result<void>::success();
+    }
+
+    /// <summary>
+    /// Every field of the header of a blob of 'blobBytes' bytes, against each other and against that size.
+    /// </summary>
+    [[nodiscard]] core::result<void> check_header(const clip_blob_header &header, u64 blobBytes) {
+        if (header.magic != clip_blob_header::expected_magic()) {
+            return core::make_error(audio_error::INVALID_CLIP, "clip blob magic is not CJAC");
+        }
+        if (header.version != CLIP_BLOB_VERSION) {
+            return core::make_error(
+              audio_error::INVALID_CLIP,
+              "clip blob version {} is not the supported version {}",
+              header.version,
+              CLIP_BLOB_VERSION
+            );
+        }
+        if (!valid_storage(header.storage)) {
+            return core::make_error(audio_error::INVALID_CLIP, "clip blob storage {} is unknown", header.storage);
+        }
+        if (!valid_encoding(header.encoding)) {
+            return core::make_error(audio_error::INVALID_CLIP, "clip blob encoding {} is unknown", header.encoding);
+        }
+        if (header.channels != 1 && header.channels != 2) {
+            return core::make_error(
+              audio_error::INVALID_CLIP,
+              "clip blob has {} channels; 1 or 2 expected",
+              header.channels
+            );
+        }
+        if (header.sampleRate < MIN_SAMPLE_RATE || header.sampleRate > MAX_SAMPLE_RATE) {
+            return core::make_error(
+              audio_error::INVALID_CLIP,
+              "clip blob sample rate {} is out of range",
+              header.sampleRate
+            );
+        }
+        const u64 payloadBytes = blobBytes - sizeof(clip_blob_header);
+        if (header.dataBytes != payloadBytes) {
+            return core::make_error(
+              audio_error::INVALID_CLIP,
+              "clip blob declares {} payload bytes but carries {}",
+              header.dataBytes,
+              payloadBytes
+            );
+        }
+        if (header.storage == static_cast<u8>(clip_storage::PCM)) {
+            // Division instead of frameCount * channels * 4: a forged frameCount must not wrap the product
+            // around to dataBytes, because it sizes the sample allocation in load_clip_blob. Channels are
+            // 1 or 2 here, so frameBytes is never 0.
+            const u64 frameBytes = static_cast<u64>(header.channels) * sizeof(f32);
+            const u64 payloadFrames = header.dataBytes / frameBytes;
+            if (header.dataBytes % frameBytes != 0 || header.frameCount != payloadFrames) {
+                return core::make_error(
+                  audio_error::INVALID_CLIP,
+                  "clip blob PCM payload of {} bytes holds {} frames of {} channels, not the {} its header declares",
+                  header.dataBytes,
+                  payloadFrames,
+                  header.channels,
+                  header.frameCount
+                );
+            }
+        }
+        if (header.frameCount == 0 || header.dataBytes == 0) {
+            return core::make_error(audio_error::INVALID_CLIP, "clip blob is empty");
+        }
+        return core::result<void>::success();
+    }
+
     void append_bytes(std::vector<byte> &out, const void *data, usize size) {
         const byte *bytes = static_cast<const byte *>(data);
         out.insert(out.end(), bytes, bytes + size);
@@ -69,6 +150,10 @@ std::string_view conjure::audio::to_string(clip_storage_setting value) noexcept 
             return "streamed";
     }
     return "auto";
+}
+
+std::string_view conjure::audio::to_string(clip_kind value) noexcept {
+    return value == clip_kind::MUSIC ? "music" : "sound";
 }
 
 core::result<clip_import_settings> clip_import_settings::from_json(const core::json::value &source) {
@@ -128,6 +213,14 @@ core::result<clip_import_settings> clip_import_settings::from_json(const core::j
         }
         settings.normalize = normalize.as_bool();
     }
+    if (source.contains(KEY_KIND)) {
+        const core::json::value kind = source[KEY_KIND];
+        for (const clip_kind known : {clip_kind::SOUND, clip_kind::MUSIC}) {
+            if (kind.is_string() && kind.as_string() == to_string(known)) {
+                settings.kind = known;
+            }
+        }
+    }
     return settings;
 }
 
@@ -135,6 +228,10 @@ void clip_import_settings::to_json(core::json::writer &out) const {
     out.begin_object();
     out.key(KEY_FORCE_MONO);
     out.value(forceMono);
+    if (kind.has_value()) {
+        out.key(KEY_KIND);
+        out.value(to_string(*kind));
+    }
     out.key(KEY_NORMALIZE);
     out.value(normalize);
     out.key(KEY_SAMPLE_RATE);
@@ -149,6 +246,9 @@ void clip_import_settings::to_json(core::json::writer &out) const {
 core::json::document clip_import_settings::to_document() const {
     core::json::document document = core::json::document::object();
     document.set(KEY_FORCE_MONO, forceMono);
+    if (kind.has_value()) {
+        document.set(KEY_KIND, to_string(*kind));
+    }
     document.set(KEY_NORMALIZE, normalize);
     document.set(KEY_SAMPLE_RATE, sampleRate);
     document.set(KEY_STORAGE, to_string(storage));
@@ -224,77 +324,22 @@ core::result<std::vector<byte>> conjure::audio::cook_clip(
 }
 
 core::result<clip_blob_header> conjure::audio::read_clip_blob_header(std::span<const byte> blob) {
-    if (blob.size() < sizeof(clip_blob_header)) {
-        return core::make_error(
-          audio_error::INVALID_CLIP,
-          "clip blob is {} bytes, shorter than the {}-byte header",
-          blob.size(),
-          sizeof(clip_blob_header)
-        );
-    }
+    CONJURE_TRY(check_header_fits(blob.size()));
     clip_blob_header header = {};
     std::memcpy(&header, blob.data(), sizeof(header));
+    CONJURE_TRY(check_header(header, blob.size()));
+    return header;
+}
 
-    if (header.magic != clip_blob_header::expected_magic()) {
-        return core::make_error(audio_error::INVALID_CLIP, "clip blob magic is not CJAC");
-    }
-    if (header.version != CLIP_BLOB_VERSION) {
-        return core::make_error(
-          audio_error::INVALID_CLIP,
-          "clip blob version {} is not the supported version {}",
-          header.version,
-          CLIP_BLOB_VERSION
-        );
-    }
-    if (!valid_storage(header.storage)) {
-        return core::make_error(audio_error::INVALID_CLIP, "clip blob storage {} is unknown", header.storage);
-    }
-    if (!valid_encoding(header.encoding)) {
-        return core::make_error(audio_error::INVALID_CLIP, "clip blob encoding {} is unknown", header.encoding);
-    }
-    if (header.channels != 1 && header.channels != 2) {
-        return core::make_error(
-          audio_error::INVALID_CLIP,
-          "clip blob has {} channels; 1 or 2 expected",
-          header.channels
-        );
-    }
-    if (header.sampleRate < MIN_SAMPLE_RATE || header.sampleRate > MAX_SAMPLE_RATE) {
-        return core::make_error(
-          audio_error::INVALID_CLIP,
-          "clip blob sample rate {} is out of range",
-          header.sampleRate
-        );
-    }
-    const u64 payloadBytes = blob.size() - sizeof(clip_blob_header);
-    if (header.dataBytes != payloadBytes) {
-        return core::make_error(
-          audio_error::INVALID_CLIP,
-          "clip blob declares {} payload bytes but carries {}",
-          header.dataBytes,
-          payloadBytes
-        );
-    }
-    if (header.storage == static_cast<u8>(clip_storage::PCM)) {
-        // Division instead of frameCount * channels * 4: a forged frameCount must not wrap the product
-        // around to dataBytes, because it sizes the sample allocation in load_clip_blob. Channels are
-        // 1 or 2 here, so frameBytes is never 0.
-        const u64 frameBytes = static_cast<u64>(header.channels) * sizeof(f32);
-        const u64 payloadFrames = header.dataBytes / frameBytes;
-        if (header.dataBytes % frameBytes != 0 || header.frameCount != payloadFrames) {
-            return core::make_error(
-              audio_error::INVALID_CLIP,
-              "clip blob PCM payload of {} bytes holds {} frames of {} channels, not the {} its header declares",
-              header.dataBytes,
-              payloadFrames,
-              header.channels,
-              header.frameCount
-            );
-        }
-    }
-    if (header.frameCount == 0 || header.dataBytes == 0) {
-        return core::make_error(audio_error::INVALID_CLIP, "clip blob is empty");
-    }
+core::result<clip_blob_header> conjure::audio::read_clip_blob_header(core::vfs::file &file, u64 offset, u64 size) {
+    CONJURE_TRY(check_header_fits(size));
+    std::array<byte, sizeof(clip_blob_header)> bytes = {};
+    usize count = 0;
+    CONJURE_TRY_ASSIGN(count, file.read_at(offset, bytes));
+    CONJURE_TRY(check_header_fits(count));
+    clip_blob_header header = {};
+    std::memcpy(&header, bytes.data(), sizeof(header));
+    CONJURE_TRY(check_header(header, size));
     return header;
 }
 
@@ -388,6 +433,9 @@ core::result<assets::import_output> audio_clip_importer::import(assets::import_c
               "keeps its file untouched (set \"storage\": \"pcm\" or raise streamThresholdSeconds)"
             );
         }
+    }
+    if (!requested.kind.has_value() && context.settings().contains(KEY_KIND)) {
+        context.add_warning("the import setting kind is neither \"music\" nor \"sound\" and counts as not chosen");
     }
 
     assets::imported_asset primary = {};

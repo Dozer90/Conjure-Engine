@@ -30,7 +30,8 @@
 //   file type by a filled icon and a colour band (asset_tile.h) and its name without the ending that says the type,
 //   which a file without a type of its own keeps; while a filter is typed, a second line names the folder it lies in;
 //   an asset with a problem (a missing source) is dimmed and marked. A texture shows its own picture, which a job reads
-//   small once its tile is on screen, and again after a reimport; the icon stands in until then (asset_pictures.h).
+//   small once its tile is on screen, and again after a reimport; the icon stands in until then (asset_pictures.h). An
+//   audio clip has the icon of its kind, music or sound, and the list's Type column names it (clip_kinds.h, #383).
 //   Selection, opening, menu, tooltip and filter are the list's. A switch brings the selected row into view.
 // - The panel opens on the top of assets://. A click on a folder in the tree, or a double click on one in the list
 //   (or Enter on it), opens it, and so does collapsing a folder above the open one. Every folder under assets://
@@ -52,9 +53,10 @@
 //   opens its asset: a scene is asked of the workspace (take_open_scene_request), which opens it as File > Open scene
 //   does, asking first while the open scene has unsaved changes; a prefab is instantiated into the open scene
 //   (prefab.instantiate); other assets have no opening.
-// - A row's context menu (the right button released over it, which also selects it), in sentence case: Reimport, Open
-//   scene (a scene, as a double click opens it), Instantiate (a prefab; disabled without an open scene), Copy UUID,
-//   then Delete. It closes when rows that come or go would put another asset in its place.
+// - A row's context menu (the right button released over it, which also selects it), in sentence case: Reimport, Change
+//   to music or Change to sound (an audio clip, the kind it is not; one undo step), Open scene (a scene, as a double
+//   click opens it), Instantiate (a prefab; disabled without an open scene), Copy UUID, then Delete. It closes when
+//   rows that come or go would put another asset in its place.
 // - Rows are not dragged out: nothing in the editor takes an asset dropped on it yet (04b 3.16.12).
 // - Deleting the file behind the open scene asks first: a dialog, "Delete open scene", whose Close and delete closes
 //   the scene and deletes its file (code sweep F656; disabled while playing, as the command refuses it then; a press
@@ -88,6 +90,8 @@ namespace conjure::editor::ui {
 
     class asset_folder_list;
     class asset_pictures;
+    class clip_kinds;
+    enum class clip_kind_shown : u8;
     struct drop_plan;
     struct drop_progress;
 
@@ -113,6 +117,7 @@ namespace conjure::editor::ui {
             static constexpr std::string_view MENU_KEY = "asset_menu";
             static constexpr std::string_view TILE_MENU_KEY = "tile_menu";
             static constexpr std::string_view REIMPORT_ITEM = "reimport";
+            static constexpr std::string_view CLIP_KIND_ITEM = "clip_kind";
             static constexpr std::string_view OPEN_SCENE_ITEM = "open_scene";
             static constexpr std::string_view INSTANTIATE_ITEM = "instantiate";
             static constexpr std::string_view COPY_UUID_ITEM = "copy_uuid";
@@ -164,6 +169,8 @@ namespace conjure::editor::ui {
                 kit::colour_token tileBand = kit::colour_token::CLEAR;
                 assets::asset_id picture = {};          // the texture its tile shows a picture of; null: none
                 u64 payloadHash = 0;                    // of its last import, which tells a new picture is due
+                assets::asset_id clip = {};             // the audio clip it is, whose kind the tile shows; null: none
+                u64 settingsHash = 0;                   // of its import settings, where a chosen kind is
                 bool folder = false;
                 bool empty = false;                     // a folder with no asset in it or below it
                 bool problem = false;                   // its status is one to act on (a missing source)
@@ -198,6 +205,7 @@ namespace conjure::editor::ui {
             std::set<std::string, std::less<>> mExpanded = {""};    // the folders whose folders the tree shows
             std::string mFolder = "";                   // the open folder, "" for the top of assets://
             std::unique_ptr<asset_pictures> mPictures{};    // the pictures on the tiles of textures
+            std::unique_ptr<clip_kinds> mClipKinds{};       // whether the audio clips shown are music or sounds
             std::unique_ptr<asset_folder_list> mDiskFolders{};  // the folders on the disk, empty ones included
             std::vector<worded_title> mTypeTitles = {};     // each type's title, worded once (a project has few)
             std::vector<worded_title> mStatusTitles = {};   // each status's title, worded once
@@ -427,6 +435,11 @@ namespace conjure::editor::ui {
             /// The menu asked for on a tile: it stays with its asset, and closes when that is no longer listed.
             /// </summary>
             void draw_tile_menu(editor_context &context);
+
+            /// <summary>
+            /// The kind of a row's audio clip as far as it is read (clip_kinds.h); UNKNOWN for any other asset.
+            /// </summary>
+            [[nodiscard]] clip_kind_shown kind_of(editor_context &context, const asset_row &row);
 
             /// <summary>
             /// The items of an asset's menu, for its row and its tile.

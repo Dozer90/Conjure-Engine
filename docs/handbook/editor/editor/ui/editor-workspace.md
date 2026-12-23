@@ -42,6 +42,8 @@ enum class dialog_kind : u8 {
     IMPORT_ASSET,
     CREATE_FOLDER,
     CREATE_MATERIAL,
+    IMPORT_MUSIC,
+    IMPORT_SOUND,
     NEW_SCRIPT,
     SCRIPT_ERRORS,
     ATTACH_SCRIPT,

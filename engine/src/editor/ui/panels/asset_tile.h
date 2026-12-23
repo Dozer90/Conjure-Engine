@@ -19,6 +19,12 @@ namespace conjure::editor::ui {
     inline constexpr std::string_view TEXTURE_TILE_ICON = "tile.texture";
 
     /// <summary>
+    /// An audio clip's icon, by its kind (clip_kinds.h, #383).
+    /// </summary>
+    inline constexpr std::string_view SOUND_TILE_ICON = "tile.sound";
+    inline constexpr std::string_view MUSIC_TILE_ICON = "tile.music";
+
+    /// <summary>
     /// A file type's icon (of the kit's "tile.*" set) and band.
     /// </summary>
     struct asset_tile_look {
@@ -46,7 +52,7 @@ namespace conjure::editor::ui {
             {"conjure.renderer.texture", {TEXTURE_TILE_ICON, kit::colour_token::BAND_TEXTURE}},
             {"conjure.renderer.material", {"tile.material", kit::colour_token::BAND_MATERIAL}},
             {"conjure.renderer.environment", {"tile.environment", kit::colour_token::BAND_ENVIRONMENT}},
-            {"conjure.audio.clip", {"tile.sound", kit::colour_token::BAND_SOUND}},
+            {"conjure.audio.clip", {SOUND_TILE_ICON, kit::colour_token::BAND_SOUND}},
             {"conjure.text.font", {"tile.font", kit::colour_token::BAND_FONT}},
             {"conjure.text.font_file", {"tile.font", kit::colour_token::BAND_FONT}},
             {"conjure.ui.document", {"tile.ui", kit::colour_token::BAND_UI}},

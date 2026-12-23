@@ -27,6 +27,14 @@ kind: header
 |---|---|
 | [`ui::asset_browser_panel`](asset-browser-panel/ui-asset-browser-panel.md) |  |
 
+## Enumerations
+
+### `ui::clip_kind_shown` {#symbol-ui-clip-kind-shown}
+
+```cpp
+enum class clip_kind_shown : u8;
+```
+
 ## Forward Declarations
 
 ### `ui::asset_folder_list` {#symbol-ui-asset-folder-list}
@@ -39,6 +47,12 @@ class asset_folder_list;
 
 ```cpp
 class asset_pictures;
+```
+
+### `ui::clip_kinds` {#symbol-ui-clip-kinds}
+
+```cpp
+class clip_kinds;
 ```
 
 ### `ui::drop_plan` {#symbol-ui-drop-plan}
