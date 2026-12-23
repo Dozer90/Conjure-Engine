@@ -5,12 +5,15 @@
 
 #include "editor_test_support.h"
 
+#include "conjure/core/clock.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/uuid.h"
 #include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/editor/builtin_commands.h"
 #include "conjure/editor/command_dispatcher.h"
+#include "conjure/editor/command_registry.h"
 #include "conjure/editor/editor_application.h"
+#include "conjure/editor/editor_command.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/editor_options.h"
@@ -68,6 +71,26 @@ namespace {
                 return mRemaining <= 0;
             }
     };
+
+    /// <summary>
+    /// Registers "test.long_work": a command that is exempt from the timeout and leaves its reply in 'parked' for the
+    /// case to answer.
+    /// </summary>
+    void add_long_work(command_registry &registry, const std::shared_ptr<async_reply> &parked) {
+        command_descriptor work = {};
+        work.name = "test.long_work";
+        work.summary = "A stand-in that takes as long as the case wants.";
+        work.argsSchema = R"({"type":"object"})";
+        work.resultSchema = R"({"type":"object"})";
+        work.flags = command_flags::ASYNC;
+        work.owner = "test";
+        work.handler = [parked](command_invocation &invocation) -> core::result<command_outcome> {
+            invocation.reply.exempt_from_timeout();
+            *parked = invocation.reply;
+            return command_outcome{};
+        };
+        CONJURE_REQUIRE_OK(registry.add(std::move(work)));
+    }
 
     /// <summary>
     /// The payloads of the selection.changed events the editor's client received since its last clear_events().
@@ -560,6 +583,39 @@ TEST_SUITE("editor/editor_context") {
         context.unregister_response_sink(client);
         context.events().unregister_client(client);
         CHECK(context.events().client_count() == clientsBefore);
+    }
+
+    TEST_CASE("editor.exec_file - a file takes as long as a request that is exempt from the timeout") {
+        // Declared first so it outlives the editor whose dispatcher reads it.
+        core::manual_clock clock = {};
+        editor_test::headless_editor editor = {};
+        const std::shared_ptr<async_reply> parked = std::make_shared<async_reply>();
+        add_long_work(editor.context().registry(), parked);
+        command_dispatcher &dispatcher = editor.context().dispatcher();
+        dispatcher.set_clock(&clock);
+        const std::filesystem::path file = editor.project_directory() / "long.json";
+        {
+            std::ofstream output(file, std::ios::binary | std::ios::trunc);
+            REQUIRE(output.is_open());
+            output << R"([{"cmd":"test.long_work"}])";
+        }
+        editor_test::parked_client client(editor);
+        REQUIRE_FALSE(
+          client.dispatch("editor.exec_file", core::json::object({{"path", file.generic_string()}})).has_value()
+        );
+        // The first frame starts the file's request, the second waits for it.
+        editor.pump(2);
+        REQUIRE(parked->is_valid());
+        clock.advance(1000.0);
+        editor.pump(2);
+        CHECK_FALSE(client.reply().has_value());
+        REQUIRE(parked->is_valid());
+        parked->succeed(core::json::document::object());
+        editor.pump(3);
+        REQUIRE(client.reply().has_value());
+        CHECK(client.reply()->ok);
+        CHECK(client.reply()->result.root()["succeeded"].as_u64() == 1);
+        dispatcher.set_clock(nullptr);
     }
 
     TEST_CASE("editor_context - describe_state carries project, scene, play state, selection and clients") {

@@ -161,11 +161,13 @@ namespace conjure::editor {
                 // An asynchronous reply arrives through the sink some frames later. The dispatcher's own timeout
                 // runs on the engine clock (wall time) and answers every pending request with TIMEOUT, so a reply
                 // always arrives in a well-behaved editor; this bound is a fallback for a dispatcher that never
-                // answers. It is in seconds, not frames: a request that waits on a real process (script.compile
+                // answers, and does not count while the request is exempt from the timeout (project.export): its frame
+                // task answers it. It is in seconds, not frames: a request that waits on a real process (script.compile
                 // runs dotnet) needs real seconds, however fast a headless frame is. engine() is fetched on every
                 // frame because a project restart replaces the engine.
-                const f64 pumpStart = application.engine().clock().now_seconds();
+                f64 pumpStart = application.engine().clock().now_seconds();
                 const f64 pumpLimit = context.dispatcher().async_timeout_seconds() * 2.0 + 5.0;
+                bool wasExempt = false;
                 while (!captured.has_value()) {
                     const core::result<void> stepped = application.pump_frame();
                     ++mFramesPumped;
@@ -178,9 +180,15 @@ namespace conjure::editor {
                         abandoned = true;
                         break;
                     }
-                    if (application.engine().clock().now_seconds() - pumpStart >= pumpLimit) {
+                    const f64 now = application.engine().clock().now_seconds();
+                    const bool isExempt = context.dispatcher().has_request_without_timeout(clientId);
+                    if (isExempt || wasExempt) {
+                        // Its task answers in one frame and the next one delivers the answer: 'wasExempt' covers that.
+                        pumpStart = now;
+                    } else if (now - pumpStart >= pumpLimit) {
                         break;
                     }
+                    wasExempt = isExempt;
                 }
                 if (!captured.has_value()) {
                     captured = make_error_response(

@@ -14,6 +14,7 @@
 #include "conjure/core/uuid.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/command_registry.h"
+#include "conjure/editor/editor_command.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/play_controller.h"
@@ -27,6 +28,7 @@
 #include <filesystem>
 #include <format>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -46,6 +48,26 @@ namespace {
         request.args = std::move(args);
         request.clientId = clientId;
         return request;
+    }
+
+    /// <summary>
+    /// Registers "test.long_work": a command that is exempt from the timeout and leaves its reply in 'parked' for the
+    /// case to answer.
+    /// </summary>
+    void add_long_work(command_registry &registry, const std::shared_ptr<async_reply> &parked) {
+        command_descriptor work = {};
+        work.name = "test.long_work";
+        work.summary = "A stand-in that takes as long as the case wants.";
+        work.argsSchema = R"({"type":"object"})";
+        work.resultSchema = R"({"type":"object"})";
+        work.flags = command_flags::ASYNC;
+        work.owner = "test";
+        work.handler = [parked](command_invocation &invocation) -> core::result<command_outcome> {
+            invocation.reply.exempt_from_timeout();
+            *parked = invocation.reply;
+            return command_outcome{};
+        };
+        CONJURE_REQUIRE_OK(registry.add(std::move(work)));
     }
 
     usize scene_changed_count(const editor_test::headless_editor &editor) {
@@ -538,6 +560,40 @@ TEST_SUITE("editor/command_dispatcher") {
         CHECK_FALSE(response.ok);
         CHECK(response.errorCode == protocol_error_code::TIMEOUT);
         CHECK(dispatcher.pending_count() == 0);
+        dispatcher.set_async_timeout_seconds(30.0);
+    }
+
+    TEST_CASE("command_dispatcher - a request exempt from the timeout stays parked until it is answered") {
+        // Declared first so it outlives the editor whose dispatcher reads it.
+        core::manual_clock clock = {};
+        editor_test::headless_editor editor = {};
+        const std::shared_ptr<async_reply> parked = std::make_shared<async_reply>();
+        add_long_work(editor.context().registry(), parked);
+        command_dispatcher &dispatcher = editor.context().dispatcher();
+        dispatcher.set_clock(&clock);
+        dispatcher.set_async_timeout_seconds(10.0);
+        editor_test::parked_client client(editor);
+        editor_test::parked_client other(editor);
+        REQUIRE_FALSE(client.dispatch("test.long_work").has_value());
+        REQUIRE_FALSE(other.dispatch("editor.wait_frames", core::json::object({{"frames", 1000000}})).has_value());
+        CHECK(dispatcher.has_request_without_timeout(client.client_id()));
+        CHECK_FALSE(dispatcher.has_request_without_timeout(other.client_id()));
+
+        clock.advance(1000.0);
+        editor.pump(2);
+        CHECK_FALSE(client.reply().has_value());
+        // Every other request keeps its deadline.
+        REQUIRE(other.reply().has_value());
+        CHECK(other.reply()->errorCode == protocol_error_code::TIMEOUT);
+
+        parked->succeed(core::json::object({{"done", true}}));
+        CHECK_FALSE(dispatcher.has_request_without_timeout(client.client_id()));
+        editor.pump(1);
+        REQUIRE(client.reply().has_value());
+        CHECK(client.reply()->ok);
+        // Nothing on a reply that was answered.
+        parked->exempt_from_timeout();
+        dispatcher.set_clock(nullptr);
         dispatcher.set_async_timeout_seconds(30.0);
     }
 

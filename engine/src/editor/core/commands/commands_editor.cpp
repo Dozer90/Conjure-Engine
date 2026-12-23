@@ -106,6 +106,10 @@ namespace conjure::editor::support {
                     for (u32 budget = 0; budget < 64; ++budget) {
                         if (mWaiting) {
                             if (!mCaptured.has_value()) {
+                                if (context.dispatcher().has_request_without_timeout(mClientId)) {
+                                    // The file takes as long as the request it waits for (project.export).
+                                    mReply.exempt_from_timeout();
+                                }
                                 return false;
                             }
                             record(*mCaptured);

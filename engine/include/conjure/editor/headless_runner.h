@@ -92,10 +92,11 @@ namespace conjure::editor {
             /// neither the counts nor the exit code. ${project} expands to the root of the project open when
             /// each request runs. An asynchronous request is waited for until it answers; the
             /// dispatcher's --timeout-seconds answers it with TIMEOUT, and should it never answer, the runner gives
-            /// up after twice that plus five seconds and ends the run. editor.quit ends the run after its reply. A
-            /// response that cannot be written (the stream failed) ends the run after that request, which is still
-            /// counted, with exitCode RUNTIME_FAILURE (2). A non-zero quit code the application holds at the end
-            /// (editor.quit's exitCode, or EXIT_STARTUP_FAILURE (2) from a project.open whose restart failed for
+            /// up after twice that plus five seconds and ends the run. Neither applies to a request that is exempt from
+            /// the timeout (async_reply::exempt_from_timeout), such as project.export. editor.quit ends the run after
+            /// its reply. A response that cannot be written (the stream failed) ends the run after that request, which
+            /// is still counted, with exitCode RUNTIME_FAILURE (2). A non-zero quit code the application holds at the
+            /// end (editor.quit's exitCode, or EXIT_STARTUP_FAILURE (2) from a project.open whose restart failed for
             /// both projects) becomes exitCode.
             /// </summary>
             [[nodiscard]] exec_summary run_requests(

@@ -7,7 +7,9 @@
 #include "conjure/core/assert.h"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
+#include <limits>
 #include <utility>
 
 namespace conjure::editor {
@@ -118,6 +120,20 @@ namespace conjure::editor {
         for (pending_request &pending : mPending) {
             pending.deadlineSeconds += seconds;
         }
+    }
+
+    void command_dispatcher::exempt_from_timeout(u64 ticket) noexcept {
+        for (pending_request &pending : mPending) {
+            if (pending.ticket == ticket) {
+                pending.deadlineSeconds = std::numeric_limits<f64>::infinity();
+            }
+        }
+    }
+
+    bool command_dispatcher::has_request_without_timeout(u32 clientId) const noexcept {
+        return std::any_of(mPending.begin(), mPending.end(), [clientId](const pending_request &pending) {
+            return pending.clientId == clientId && std::isinf(pending.deadlineSeconds);
+        });
     }
 
     void command_dispatcher::resolve_completed(std::vector<protocol_response> &outResponses) {
@@ -654,7 +670,7 @@ namespace conjure::editor {
             pending.deadlineSeconds = now_seconds() + mAsyncTimeoutSeconds;
             mPending.push_back(std::move(pending));
             invocation.reply = async_reply(*this, ticket);
-            // A handler may complete its reply before returning (project.export, a screenshot refused up front, a
+            // A handler may complete its reply before returning (an export or a screenshot refused up front, a
             // prefab command inside a batch): complete() parks that response here instead of the queue. Saved and
             // restored so a handler that dispatches further requests cannot disturb an outer one.
             const u64 outerTicket = mDispatchingTicket;

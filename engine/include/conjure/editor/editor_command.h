@@ -92,6 +92,12 @@ namespace conjure::editor {
             ) const;
 
             /// <summary>
+            /// The dispatcher's timeout no longer applies to this request: for work that may take any time and whose
+            /// frame task answers in every case (project.export). Nothing on a reply that is no longer valid.
+            /// </summary>
+            void exempt_from_timeout() const;
+
+            /// <summary>
             /// True while the reply refers to a parked request that was not completed yet.
             /// </summary>
             [[nodiscard]] bool is_valid() const noexcept;

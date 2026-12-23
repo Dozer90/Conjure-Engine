@@ -9,6 +9,9 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/editor/command_dispatcher.h"
+#include "conjure/editor/command_registry.h"
+#include "conjure/editor/editor_command.h"
+#include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/headless_runner.h"
 #include "conjure/editor/protocol/protocol_message.h"
@@ -16,16 +19,46 @@
 
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 // headless_runner.h (docs/design/04_editor.md 3.11, 08_testing.md 6.3 item 5).
 
 using namespace conjure;
 using namespace conjure::editor;
+
+namespace {
+    /// <summary>
+    /// Answers its request on its third tick.
+    /// </summary>
+    class third_tick_task final : public frame_task {
+        private:
+            async_reply mReply = {};
+            u32 mTicks = 0;
+
+        public:
+            explicit third_tick_task(async_reply reply) :
+                mReply(reply) {}
+
+            ~third_tick_task() override = default;
+
+        public:
+            [[nodiscard]] bool tick(editor_context &context) override {
+                (void) context;
+                ++mTicks;
+                if (mTicks < 3) {
+                    return false;
+                }
+                mReply.succeed(core::json::document::object());
+                return true;
+            }
+    };
+}
 
 TEST_SUITE("editor/headless_runner") {
 
@@ -335,6 +368,36 @@ TEST_SUITE("editor/headless_runner") {
             }
         }
         CHECK(sawTimeout);
+    }
+
+    TEST_CASE("headless_runner::run_requests - a request exempt from the timeout is not cut by the runner's bound") {
+        editor_test::headless_editor editor = {};
+        command_descriptor work = {};
+        work.name = "test.long_work";
+        work.summary = "A stand-in that answers a few frames later.";
+        work.argsSchema = R"({"type":"object"})";
+        work.resultSchema = R"({"type":"object"})";
+        work.flags = command_flags::ASYNC;
+        work.owner = "test";
+        work.handler = [](command_invocation &invocation) -> core::result<command_outcome> {
+            invocation.reply.exempt_from_timeout();
+            invocation.context.add_frame_task(std::make_unique<third_tick_task>(invocation.reply));
+            return command_outcome{};
+        };
+        CONJURE_REQUIRE_OK(editor.context().registry().add(std::move(work)));
+        // The runner waits twice the timeout plus five seconds: none at all, here.
+        editor.context().dispatcher().set_async_timeout_seconds(-2.5);
+        const core::result<std::vector<protocol_request>> requests =
+          headless_runner::parse_command_file(R"([{"cmd":"test.long_work"}])");
+        CONJURE_REQUIRE_OK(requests);
+        std::ostringstream out = {};
+        headless_runner runner = {};
+        const exec_summary summary = runner.run_requests(editor.application(), requests.value(), out, false);
+        editor.context().dispatcher().set_async_timeout_seconds(30.0);
+        CAPTURE(out.str());
+        CHECK(summary.succeeded == 1);
+        CHECK(summary.failed == 0);
+        CHECK(runner.frames_pumped() >= 3);
     }
 
     TEST_CASE("headless_runner::run_requests - ${project} expands to the project open when the request runs") {

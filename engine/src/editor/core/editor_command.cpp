@@ -73,6 +73,12 @@ namespace conjure::editor {
         mDispatcher->complete(mTicket, std::move(response));
     }
 
+    void async_reply::exempt_from_timeout() const {
+        if (is_valid()) {
+            mDispatcher->exempt_from_timeout(mTicket);
+        }
+    }
+
     bool async_reply::is_valid() const noexcept {
         return mDispatcher != nullptr && mTicket != 0 && mDispatcher->is_pending(mTicket);
     }

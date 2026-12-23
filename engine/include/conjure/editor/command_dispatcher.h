@@ -63,7 +63,7 @@ namespace conjure::editor {
                 u64 coalesceKey = 0;
                 command_flags flags = command_flags::NONE;
                 u32 clientId = 0;
-                f64 deadlineSeconds = 0.0;
+                f64 deadlineSeconds = 0.0;                      // infinity: exempt_from_timeout
             };
 
             editor_context *mContext = nullptr;
@@ -131,6 +131,18 @@ namespace conjure::editor {
             /// timeout. The editor's file picker calls it with how long its dialog was up. 0 or less changes nothing.
             /// </summary>
             void extend_deadlines(f64 seconds) noexcept;
+
+            /// <summary>
+            /// No timeout answers the parked request any more (called by async_reply): its frame task does, however
+            /// long that takes. A ticket that is not pending changes nothing.
+            /// </summary>
+            void exempt_from_timeout(u64 ticket) noexcept;
+
+            /// <summary>
+            /// True while the client has a parked request that no timeout answers. Whoever waits for the client's
+            /// requests with a limit of its own must not apply it then.
+            /// </summary>
+            [[nodiscard]] bool has_request_without_timeout(u32 clientId) const noexcept;
 
             [[nodiscard]] usize pending_count(u32 clientId) const noexcept;
             [[nodiscard]] usize pending_count() const noexcept {
