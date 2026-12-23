@@ -1815,6 +1815,7 @@ namespace conjure::editor::kit {
         ImGuiWindow &window = *ImGui::GetCurrentWindowRead();
         mAppearing = window.Appearing;
         mTopmostBefore = window.StateStorage.GetBool(ImHashStr(TOPMOST_KEY, 0, mId), true);
+        mNote = props.note;
 
         // The header over the chrome: head with the top corners rounded and the line2 rule at the title bar's foot,
         // painted across the window (outside its inner clip, which leaves out the title bar and half the padding).
@@ -1880,6 +1881,9 @@ namespace conjure::editor::kit {
     dialog_choice modal_dialog::buttons(const dialog_buttons &row) {
         if (!mOpen) {
             return dialog_choice::NONE;
+        }
+        if (!mNote.empty()) {
+            label({.text = mNote, .role = type_role::BODY, .colour = colour_token::MUTED});
         }
         const ImGuiContext &context = *ImGui::GetCurrentContext();
         const token_set &tokens = mKit->tokens();

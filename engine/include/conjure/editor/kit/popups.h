@@ -634,6 +634,8 @@ namespace conjure::editor::kit {
     struct dialog_props {
         std::string_view title = {};
         f32 minWidth = DIALOG_MIN_WIDTH;        // at 100 %
+        std::string_view note = {};             // one quiet line under the body, BODY in MUTED. buttons() draws it, so
+                                                // its text has to live until then
     };
 
     /// <summary>
@@ -696,6 +698,7 @@ namespace conjure::editor::kit {
             bool mOpen = false;
             bool mAppearing = false;
             bool mTopmostBefore = true;     // nothing was open above it when the last frame ended
+            std::string_view mNote = {};    // dialog_props::note, which buttons() draws
 
         public:
             /// <summary>
@@ -729,7 +732,8 @@ namespace conjure::editor::kit {
             }
 
             /// <summary>
-            /// The button row, DIALOG_PADDING below the body: kit buttons keyed "confirm", "alternative" and "cancel".
+            /// The dialog's note as the body's last line, when it has one, and the button row, DIALOG_PADDING below
+            /// the body: kit buttons keyed "confirm", "alternative" and "cancel".
             /// Returns the button pressed, or CONFIRM on Enter (when the default button is enabled and not
             /// destructive) and CANCEL on Escape, as long as the dialog has the keyboard and nothing was open above it
             /// when the frame began:

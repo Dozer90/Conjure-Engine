@@ -403,6 +403,7 @@ namespace {
         std::vector<dialog_choice> choices = {};
         std::optional<usize> listChoice = std::nullopt;
         f32 minWidth = DIALOG_MIN_WIDTH;
+        std::string note = {};
         edit_result edit = {};
         bool withField = false;
         bool focusField = false;        // the field takes the focus as the dialog appears
@@ -415,7 +416,7 @@ namespace {
             if (button("open", {.label = "Open"}, opener)) {
                 open_popup("unsaved");
             }
-            modal_dialog dialog("unsaved", {.title = "Unsaved changes", .minWidth = minWidth});
+            modal_dialog dialog("unsaved", {.title = "Unsaved changes", .minWidth = minWidth, .note = note});
             dialogOpen = dialog.open();
             if (!dialog.open()) {
                 return;
@@ -2041,6 +2042,39 @@ TEST_SUITE("editor/kit/popups") {
         CHECK(dialog.choices[1] == dialog_choice::CANCEL);
     }
 
+    TEST_CASE("modal_dialog - a note is a muted line between the body and the buttons") {
+        kit_test::kit_test_frame frame;
+        dialog_fixture dialog;
+        const std::function<void()> body = [&] {
+            dialog.draw();
+        };
+        open_dialog(frame, body);
+        const record_item *without = find(frame, "buttons");
+        const record_item *title = find(frame, "unsaved");
+        REQUIRE(without != nullptr);
+        REQUIRE(title != nullptr);
+        const f32 before = without->bounds.min.y - title->bounds.max.y;
+
+        dialog.note = "The file on the disk stays as it is.";
+        frames(frame, body, 2);
+        const record_item *text = label_with(frame, dialog.text);
+        const record_item *note = label_with(frame, dialog.note);
+        const record_item *row = find(frame, "buttons");
+        title = find(frame, "unsaved");
+        REQUIRE(text != nullptr);
+        REQUIRE(note != nullptr);
+        REQUIRE(row != nullptr);
+        REQUIRE(title != nullptr);
+        CHECK(note->text == colour_token::MUTED);
+        CHECK(note->role == type_role::BODY);
+        CHECK(note->bounds.min.x == text->bounds.min.x);
+        CHECK(note->bounds.min.y >= text->bounds.max.y);
+        CHECK(row->bounds.min.y >= note->bounds.max.y);
+        // The row moved down by the line and the body's spacing alone.
+        const f32 added = note->bounds.height() + frame.kit().tokens().px(metric::GAP_ROW);
+        CHECK(row->bounds.min.y - title->bounds.max.y == doctest::Approx(before + added));
+    }
+
     TEST_CASE("modal_dialog - a destructive dialog opened by Enter takes the next Enter as Cancel") {
         kit_test::kit_test_frame frame;
         enable_keyboard();
@@ -2364,6 +2398,7 @@ TEST_SUITE("editor/kit/popups") {
         list.rows.assign(40, list_row{.text = "Player > Transform > position", .detail = "(1.00, 2.00, 0.00)"});
         dialog_fixture dialog;
         dialog.withField = true;
+        dialog.note = "The file on the disk stays as it is.";
         const std::function<void()> menuBody = [&] {
             menus.draw();
         };

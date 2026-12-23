@@ -390,9 +390,10 @@ namespace conjure::editor::kit {
             {"chosen", "The index of the row clicked or entered; the list closes."},
         }};
 
-        constexpr std::array<prop_desc, 2> DIALOG_PROPS = {{
+        constexpr std::array<prop_desc, 3> DIALOG_PROPS = {{
             {"title", STRING, "", {}, BOUND, "The title row."},
             {"minWidth", NUMBER, "360", {}, FIXED, "The narrowest it is, at 100 %."},
+            {"note", STRING, "", {}, BOUND, "One muted line between the content and the buttons."},
         }};
 
         constexpr std::array<event_desc, 1> DIALOG_EVENTS = {{
