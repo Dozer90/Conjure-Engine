@@ -17,25 +17,6 @@
 namespace conjure::editor::ui {
 
     namespace {
-        [[nodiscard]] bool contains_case_insensitive(std::string_view text, std::string_view needle) noexcept {
-            if (needle.empty()) {
-                return true;
-            }
-            if (needle.size() > text.size()) {
-                return false;
-            }
-            for (usize start = 0; start + needle.size() <= text.size(); ++start) {
-                bool matches = true;
-                for (usize index = 0; index < needle.size() && matches; ++index) {
-                    matches = core::str::to_lower(text[start + index]) == core::str::to_lower(needle[index]);
-                }
-                if (matches) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
         /// <summary>
         /// A pin of a live entity as the rows read it: the entity's packed id and the pin itself (its scope, component
         /// and pointer, for what it keeps).
@@ -380,7 +361,8 @@ namespace conjure::editor::ui {
             }
             const ecs::entity entity = current.entity;
             stack.pop_back();
-            bool matches = contains_case_insensitive(target.name_of(entity).view(), mFilter);
+            // The same search as the Assets panel's: Unicode letters in any case.
+            bool matches = core::str::icontains_unicode(target.name_of(entity).view(), mFilter);
             if (!matches) {
                 for (const ecs::entity child : tree.children_of(entity)) {
                     if (child.index < mMatches.size() && mMatches.test(child.index)) {

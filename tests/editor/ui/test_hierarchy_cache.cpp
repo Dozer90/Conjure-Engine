@@ -116,6 +116,18 @@ TEST_SUITE("editor/ui/hierarchy_cache") {
         CHECK(cache.rows().empty());
     }
 
+    TEST_CASE("hierarchy_cache - the filter ignores case beyond A-Z: e acute finds capital E acute, not a plain E") {
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("\xC3\x89" "cran titre");
+        (void) editor.create_entity("Ecran");
+        hierarchy_cache cache = {};
+        selection_set selection = {};
+        cache.set_filter("\xC3\xA9" "cran");
+        (void) cache.refresh_if_dirty(editor.scene(), selection);
+        REQUIRE(cache.rows().size() == 1);
+        CHECK(cache.rows()[0].nameId.view() == "\xC3\x89" "cran titre");
+    }
+
     TEST_CASE("hierarchy_cache - 10,000 entities produce a flat row list with the selection and state flags") {
         editor_test::headless_editor editor = {};
         const core::json::document created = editor.ok("entity.create_many", core::json::object({{"count", 10000}}));
