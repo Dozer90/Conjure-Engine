@@ -249,6 +249,19 @@ std::string conjure::engine::missing_dotnet_sdk_message(std::string_view detail)
     );
 }
 
+std::string conjure::engine::deep_build_folder_message(const std::filesystem::path &projectRoot) {
+    if (core::can_start_process_in(projectRoot)) {
+        return {};
+    }
+    std::error_code ignored = {};
+    return std::format(
+      "The project's folder is {} characters long. Windows starts no build tool in a folder longer than {}. Move the "
+      "project to a shorter path.",
+      std::filesystem::absolute(projectRoot, ignored).native().size(),
+      core::MAX_WINDOWS_WORKING_DIRECTORY
+    );
+}
+
 core::result<std::string> conjure::engine::find_dotnet_sdk(
   std::string_view dotnet,
   const std::filesystem::path &workingDirectory,

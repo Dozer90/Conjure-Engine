@@ -384,6 +384,44 @@ TEST_SUITE("core/process") {
         CHECK(finished.get_error().message().find("working directory") != std::string::npos);
     }
 
+    TEST_CASE("regression - code sweep F193 process a working directory at Windows' limit works and one past it is "
+      "UNSUPPORTED naming the limit") {
+        // One folder of exactly the longest length and one a character longer. Linux and macOS have no such limit.
+        const testing::temp_directory directory("core_process_deep_cwd");
+        const std::filesystem::path base = testing::long_directory(directory, 160);
+        REQUIRE(base.native().size() + 2 < MAX_WINDOWS_WORKING_DIRECTORY);
+        const usize filler = MAX_WINDOWS_WORKING_DIRECTORY - base.native().size() - 1;
+        const std::filesystem::path longest = base / std::string(filler, 'e');
+        const std::filesystem::path tooLong = base / std::string(filler + 1, 'f');
+        REQUIRE(longest.native().size() == MAX_WINDOWS_WORKING_DIRECTORY);
+        REQUIRE(std::filesystem::create_directory(testing::extended_length_path(longest)));
+        REQUIRE(std::filesystem::create_directory(testing::extended_length_path(tooLong)));
+
+        CHECK(can_start_process_in(longest));
+        CHECK(can_start_process_in(longest / ""));
+        process_desc desc = child({"cwd"});
+        desc.workingDirectory = longest;
+        const result<process_result> fits = process::run(desc);
+        CONJURE_REQUIRE_OK(fits);
+        CHECK(fits->exitCode == 0);
+        CHECK(fits->standardOutput.find(std::string(filler, 'e')) != std::string::npos);
+
+        desc.workingDirectory = tooLong;
+        const result<process_result> refused = process::run(desc);
+        if constexpr (CONJURE_PLATFORM_WINDOWS == 1) {
+            CHECK_FALSE(can_start_process_in(tooLong));
+            CONJURE_CHECK_ERROR(refused, error_code::UNSUPPORTED);
+            REQUIRE_FALSE(refused.has_value());
+            const std::string message = refused.get_error().message();
+            CAPTURE(message);
+            CHECK(message.find("longer than 258 characters") != std::string::npos);
+            CHECK(message.find("has 259") != std::string::npos);
+        } else {
+            CHECK(can_start_process_in(tooLong));
+            CONJURE_CHECK_OK(refused);
+        }
+    }
+
 #if CONJURE_PLATFORM_WINDOWS
     TEST_CASE("process - F749 a bare tool in the current directory requires an explicit path on Windows") {
         const testing::temp_directory directory("core_process_bare");

@@ -50,7 +50,7 @@ namespace conjure::core::detail {
     /// Checks the platform-independent parts of a process description: executable set, no NUL in
     /// the executable, an argument or an environment entry, timeout finite and not negative,
     /// environment names non-empty and free of '=', mergeStderr only together with captureStdout,
-    /// working directory existing.
+    /// working directory existing and short enough for the platform (can_start_process_in()).
     /// </summary>
     [[nodiscard]] status validate_process_desc(const process_desc &desc);
 

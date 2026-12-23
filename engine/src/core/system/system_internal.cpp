@@ -31,6 +31,17 @@ namespace {
 /*===========================================================================*/
 // Validation
 
+bool conjure::core::can_start_process_in(const std::filesystem::path &directory) {
+    if constexpr (CONJURE_PLATFORM_WINDOWS == 1) {
+        std::error_code ignored = {};
+        const std::filesystem::path absolute = std::filesystem::absolute(directory, ignored).lexically_normal();
+        const conjure::usize separator = absolute.has_filename() ? 0 : 1;
+        return absolute.native().size() - separator <= MAX_WINDOWS_WORKING_DIRECTORY;
+    } else {
+        return true;
+    }
+}
+
 status conjure::core::detail::validate_process_desc(const process_desc &desc) {
     if (desc.executable.empty()) {
         return error(error_code::INVALID_ARGUMENT, "process_desc::executable is empty");
@@ -92,6 +103,15 @@ status conjure::core::detail::validate_process_desc(const process_desc &desc) {
               error_code::NOT_FOUND,
               "working directory '{}' does not exist",
               path_to_utf8(desc.workingDirectory)
+            );
+        }
+        if (!can_start_process_in(desc.workingDirectory)) {
+            return make_error(
+              error_code::UNSUPPORTED,
+              "Windows starts no program in a folder longer than {} characters; '{}' has {}",
+              MAX_WINDOWS_WORKING_DIRECTORY,
+              path_to_utf8(desc.workingDirectory),
+              std::filesystem::absolute(desc.workingDirectory, ignored).native().size()
             );
         }
     }

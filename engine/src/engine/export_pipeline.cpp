@@ -990,6 +990,19 @@ namespace {
         return check_outside_module_content(artifacts, loaded, manager, "artifacts directory", "the intermediates");
     }
 
+    /// <summary>
+    /// True when the project's own module.json declares a binary, which step 1 builds.
+    /// </summary>
+    [[nodiscard]] bool has_native_module(const project &loaded) {
+        std::error_code ignored = {};
+        const std::filesystem::path manifestPath = loaded.root_directory() / modules::MODULE_MANIFEST_FILE_NAME;
+        if (!std::filesystem::is_regular_file(core::native_path(manifestPath), ignored)) {
+            return false;
+        }
+        const core::result<modules::module_manifest> manifest = modules::load_module_manifest(manifestPath);
+        return manifest.has_value() && !manifest.value().binary.empty();
+    }
+
     [[nodiscard]] std::string build_preset_of(const project &loaded) {
         const core::json::value build = loaded.description().extensions.root()["build"];
         if (build.is_string()) {
@@ -2386,6 +2399,13 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
     // rendering.defaults as the project has it).
     CONJURE_TRY(check_rendering_defaults(*loaded));
     CONJURE_TRY(check_distribution_shaders(settings));
+    // And before it too: a native module that step 1 could not build in the project's folder.
+    if (settings.buildNativeModule && !build_preset_of(*loaded).empty() && has_native_module(*loaded)) {
+        const std::string tooDeep = deep_build_folder_message(loaded->root_directory());
+        if (!tooDeep.empty()) {
+            return export_error(STEP_NAMES[0], tooDeep);
+        }
+    }
     std::vector<std::string> warnings = {};
     CONJURE_TRY(check_modules_ship(*mContext, *loaded, warnings));
     // The rules of the move, asked here so that a folder it would refuse is refused before any work.
@@ -2641,14 +2661,7 @@ void export_run::state::end_step(phase next, bool didWork) {
 core::result<void> export_run::state::build_module() {
     // 1. Native game module. The piece is visited again once the tool it started has ended, with the module built.
     if (!report.nativeModuleBuilt) {
-        std::error_code fsError = {};
-        const std::filesystem::path manifestPath = loaded.root_directory() / modules::MODULE_MANIFEST_FILE_NAME;
-        bool hasBinary = false;
-        if (std::filesystem::is_regular_file(core::native_path(manifestPath), fsError)) {
-            core::result<modules::module_manifest> manifest = modules::load_module_manifest(manifestPath);
-            hasBinary = manifest.has_value() && !manifest.value().binary.empty();
-        }
-        if (hasBinary && settings.buildNativeModule) {
+        if (settings.buildNativeModule && has_native_module(loaded)) {
             const std::string preset = build_preset_of(loaded);
             if (preset.empty()) {
                 report.warnings.emplace_back(

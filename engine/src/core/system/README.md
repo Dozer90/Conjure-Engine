@@ -98,7 +98,8 @@ needs the operating system directly for a few of its modes.
 - Destroying (or move-assigning over) a `process` that was not waited for terminates the child
   and reachable descendants, then stops its readers without a drain period.
 - Error codes: `INVALID_ARGUMENT` for an inconsistent description, `NOT_FOUND` for the executable
-  or working directory, `PERMISSION_DENIED` / `BACKEND_FAILURE` from the OS with its message text.
+  or working directory, `UNSUPPORTED` for a working directory longer than Windows starts a program in
+  (`can_start_process_in()`), `PERMISSION_DENIED` / `BACKEND_FAILURE` from the OS with its message text.
   A non-zero exit code is a result, not an error.
 - POSIX reaping: `is_running()` and `wait()` both call `waitpid`; a mutex held across the call
   serialises them (`is_running()` uses `try_lock` and reports the published state when a blocking

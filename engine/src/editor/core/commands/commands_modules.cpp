@@ -7,6 +7,7 @@
 #include "conjure/core/native_path.h"
 #include "conjure/core/process.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 #include "conjure/modules/module_manager.h"
 #include "conjure/modules/module_manifest.h"
@@ -554,6 +555,10 @@ namespace conjure::editor::support {
                 if (manifest.value().binary.empty()) {
                     return not_available(std::format("module '{}' declares no native binary", name));
                 }
+            }
+            std::string tooDeep = engine::deep_build_folder_message(project->root_directory());
+            if (!tooDeep.empty()) {
+                return not_available(std::move(tooDeep));
             }
             const std::string preset = build_preset_of(*project);
             std::error_code ignored = {};

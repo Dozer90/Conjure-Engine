@@ -166,6 +166,13 @@ namespace conjure::engine {
       f64 timeoutSeconds
     );
 
+    /// <summary>
+    /// The message for a project whose tools cannot run in its folder because the folder is longer than Windows allows
+    /// (core::can_start_process_in()): how long it is, the limit and what to do. Empty when they can. module.build and
+    /// export step 1 run cmake there and ask this before they start.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string deep_build_folder_message(const std::filesystem::path &projectRoot);
+
     // A game's scripts project written before Conjure.Ui existed references Conjure.Managed.dll alone. Conjure.Managed
     // names types that now live in Conjure.Ui (Color, the base class of the engine's exceptions): its type forwarders
     // let a Game.dll built earlier bind, but a compile of a script that names one of them needs the Conjure.Ui

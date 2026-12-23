@@ -30,6 +30,19 @@
 namespace conjure::core {
 
     /// <summary>
+    /// The longest folder, in UTF-16 code units without a trailing separator, that Windows starts a program in
+    /// (MAX_PATH without the separator and the terminator). The extended-length form does not lift this limit.
+    /// </summary>
+    inline constexpr usize MAX_WINDOWS_WORKING_DIRECTORY = 258;
+
+    /// <summary>
+    /// False when 'directory' is too long to be the working directory of a program: on Windows, when its absolute form
+    /// has more than MAX_WINDOWS_WORKING_DIRECTORY characters. Always true on Linux and macOS. Whether the folder
+    /// exists is not checked. For work that needs a tool to run there and should say so before it starts.
+    /// </summary>
+    [[nodiscard]] CONJURE_API bool can_start_process_in(const std::filesystem::path &directory);
+
+    /// <summary>
     /// Everything needed to launch a child process.
     /// </summary>
     struct process_desc {
@@ -52,7 +65,8 @@ namespace conjure::core {
         std::vector<std::string> arguments = {};
 
         /// <summary>
-        /// Current directory of the child. Empty inherits the parent's. Must exist.
+        /// Current directory of the child. Empty inherits the parent's. Must exist, and is UNSUPPORTED when
+        /// can_start_process_in() refuses it.
         /// </summary>
         std::filesystem::path workingDirectory = {};
 
@@ -119,7 +133,8 @@ namespace conjure::core {
         std::vector<std::string> arguments = {};
 
         /// <summary>
-        /// Current directory of the child. Empty inherits the parent's. Must exist.
+        /// Current directory of the child. Empty inherits the parent's. Must exist, and is UNSUPPORTED when
+        /// can_start_process_in() refuses it.
         /// </summary>
         std::filesystem::path workingDirectory = {};
 
@@ -207,7 +222,8 @@ namespace conjure::core {
             /// <summary>
             /// Starts the child and blocks until it exits or the timeout kills it. Fails with
             /// INVALID_ARGUMENT for an inconsistent description, NOT_FOUND when the executable
-            /// or working directory does not exist, PERMISSION_DENIED or BACKEND_FAILURE when the
+            /// or working directory does not exist, UNSUPPORTED when the working directory is too long
+            /// for Windows, PERMISSION_DENIED or BACKEND_FAILURE when the
             /// operating system refuses to start it. A non-zero exit code is not an error.
             /// </summary>
             [[nodiscard]] static result<process_result> run(const process_desc &desc);
