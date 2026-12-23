@@ -15,6 +15,7 @@ conjure_add_test_module(assets
         test_asset_pack.cpp
         test_asset_payload.cpp
         test_asset_ref.cpp
+        test_asset_sequences.cpp
         test_asset_slot.cpp
         test_asset_source.cpp
         test_asset_type_registry.cpp
@@ -30,6 +31,22 @@ conjure_add_test_module(assets
         test_import_cache.cpp
         test_log_category.cpp
 )
+
+# The long run of test_asset_sequences.cpp carries the [slow] tag (CONVENTIONS.md 6): it gets the label slow, as
+# the side files of tests/editor and tests/downloaded give it, so the test presets leave it out and the runs that
+# take slow cases run it. doctest's discovery already registered every case; this side file runs after the
+# module's label file.
+set(assetsTagLabelsFile "${CMAKE_CURRENT_BINARY_DIR}/conjure_assets_tests_tag_labels.cmake")
+file(WRITE "${assetsTagLabelsFile}"
+    "if(DEFINED conjure_assets_tests_TESTS)\n"
+    "    foreach(entry IN LISTS conjure_assets_tests_TESTS)\n"
+    "        if(entry MATCHES \"\\\\[slow\\\\]\")\n"
+    "            set_tests_properties(\"\${entry}\" PROPERTIES LABELS \"unit;assets;slow\")\n"
+    "        endif()\n"
+    "    endforeach()\n"
+    "endif()\n"
+)
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${assetsTagLabelsFile}")
 
 # Every public header of the module must compile on its own (build-only check, part of ALL).
 conjure_header_check(conjure_assets)
