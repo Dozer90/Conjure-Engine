@@ -55,9 +55,10 @@ namespace {
     constexpr u32 RUNTIME_FRAMES = 60;
 
     /// <summary>
-    /// What the cook has to find by itself: the sample's startup scene; the sub-scene, which SceneLoader loads by its
-    /// path and the sample's project.json lists in assets.always_include (#242); and what only script fields name
-    /// (#267): the prefabs of the spawners, with the material that only the particle prefab uses.
+    /// What the cook has to find by itself: the sample's startup scene; the sub-scene, which a field of SceneLoader
+    /// names and the sample's project.json lists in assets.always_include (#242); the coin, which a component names
+    /// too; and what only script fields name (#267): the prefabs of the spawners, with the material that only the
+    /// particle prefab uses.
     /// </summary>
     constexpr std::array<std::string_view, 6> EXPECTED_ASSETS = {
         "assets://scenes/feature_test.scene.json", "assets://scenes/sub_scene.scene.json",

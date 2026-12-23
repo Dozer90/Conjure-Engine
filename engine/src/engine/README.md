@@ -315,7 +315,9 @@ distribution directory for each runtime component, which the editor's check of i
 
 What scripts name (05 3.8, #267): a script's fields are no dependencies of its scene, so step 2 reads them in every
 cooked scene and prefab (`script_asset_use`, asked by the cook's `extendRoots` until nothing new comes) and makes each
-string that is the id of a project asset a root. An id that no asset has is a warning in the report.
+string that is the id or the path of a project asset a root. An id or an asset path that no asset has is a warning in
+the report. Step 2 scans the database before it looks anything up, and warns about a listed file of a type that is never
+packed (`unpacked_type_warning`). Step 4 warns about a module with a content folder of its own, which F034 will cook.
 
 The game's UI (`docs/design/19_ui_system.md` 12.8, 18.5): step 2 always includes the registry `ui.registry` names
 (`cook_settings::alwaysInclude`, never a root, so a project with no startup scene still cooks every asset) and runs the

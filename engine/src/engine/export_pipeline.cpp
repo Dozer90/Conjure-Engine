@@ -1482,6 +1482,64 @@ namespace {
     }
 
     /// <summary>
+    /// The warning about the asset 'id' of always_include, listed as 'path', whose type never goes into a pack: a font
+    /// file or a licence text, which a font document reads. Empty for any other. Its type is known after the cook.
+    /// </summary>
+    [[nodiscard]] std::string unpacked_type_warning(
+      const assets::asset_database &database,
+      std::string_view path,
+      const assets::asset_id &id
+    ) {
+        const std::optional<assets::asset_type_id> type = database.type_of(id);
+        const assets::asset_type_desc *known = type.has_value() ? database.types().find(*type) : nullptr;
+        if (known == nullptr || !has_flag(known->flags, assets::asset_type_flags::EXCLUDE_FROM_PACK)) {
+            return {};
+        }
+        const std::vector<assets::asset_id> users = database.owners_of_side_file(path);
+        const std::optional<std::string> user = users.empty() ? std::nullopt : database.asset_path_of(users.front());
+        return std::format(
+          "always_include '{}' is a file that is never packed by itself; list {} instead",
+          path,
+          user.has_value() ? std::format("'{}', which uses it,", *user) : std::string("the .font.json that uses it")
+        );
+    }
+
+    /// <summary>
+    /// True when a content folder of the module 'id' holds a file that is no asset of the project's own. The game
+    /// module at the project's root usually names the project's assets folder, which the cook takes from.
+    /// </summary>
+    [[nodiscard]] bool has_content_of_its_own(
+      const modules::module_registry &registry,
+      modules::module_id id,
+      const std::filesystem::path &assetsFolder
+    ) {
+        const std::vector<std::string> &folders = registry.manifest(id).contentDirectories;
+        return std::any_of(folders.begin(), folders.end(), [&](const std::string &name) {
+            const std::filesystem::path folder = registry.root_directory(id) / std::u8string(name.begin(), name.end());
+            if (lies_inside(folder, assetsFolder) || lies_inside(assetsFolder, folder)) {
+                return false;
+            }
+            std::vector<std::filesystem::path> open = {folder};
+            while (!open.empty()) {
+                const core::result<std::vector<core::vfs::native_entry>> listed =
+                  core::vfs::list_native_directory(open.back());
+                open.pop_back();
+                // A folder that is missing or cannot be listed has nothing to warn about.
+                if (!listed.has_value()) {
+                    continue;
+                }
+                for (const core::vfs::native_entry &entry : listed.value()) {
+                    if (entry.kind != core::vfs::native_entry_kind::DIRECTORY) {
+                        return true;
+                    }
+                    open.push_back(entry.path);
+                }
+            }
+            return false;
+        });
+    }
+
+    /// <summary>
     /// The font-use analysis of step 2 (docs/design/19_ui_system.md 12.8), run as the cook's extendRoots over each
     /// stable closure. A text node of a cooked UI document that names no family uses project.json ui.default_font,
     /// so that family joins the cook only when such a node exists; with no default, such a node refuses the export
@@ -2499,6 +2557,15 @@ core::result<void> export_run::state::cook() {
     // Step 1 may have taken minutes, and only from here on does the lock keep other exports out.
     CONJURE_TRY(check_folder_use(export_pipeline::STEP_NAMES[1], folder, settings.replaceEarlierExport));
     assets::asset_database &database = *assetDatabase;
+    if (database.cache() == nullptr) {
+        return export_error(export_pipeline::STEP_NAMES[1], "the asset database is not open");
+    }
+    // The cook scans too, but the paths below are looked up before it. Without a file watcher (a headless editor, hot
+    // reload off) the database does not know what came or went since the project was opened.
+    const core::result<assets::scan_report> scanned = database.scan();
+    if (!scanned.has_value()) {
+        return export_error(export_pipeline::STEP_NAMES[1], scanned.get_error());
+    }
     assets::cook_settings cook = {};
     cook.outputDirectory = std::string(COOKED_DIRECTORY);
     cook.platform = std::string(database.platform());
@@ -2515,12 +2582,14 @@ core::result<void> export_run::state::cook() {
     }
     std::vector<std::string> included = loaded.description().alwaysInclude;
     included.insert(included.end(), settings.alwaysInclude.begin(), settings.alwaysInclude.end());
+    std::vector<std::pair<std::string, assets::asset_id>> listed = {};
     for (const std::string &path : included) {
         // The record of a file deleted while the project is open stays, marked as missing.
         const std::optional<assets::asset_id> id = database.find_by_path(path);
         const std::optional<assets::asset_record> record = id.has_value() ? database.find(*id) : std::nullopt;
         if (record.has_value() && record->status != assets::asset_record_status::MISSING_SOURCE) {
             cook.alwaysInclude.push_back(*id);
+            listed.emplace_back(path, *id);
         } else {
             report.warnings.push_back(std::format("always_include '{}' is not a known asset", path));
         }
@@ -2553,9 +2622,6 @@ core::result<void> export_run::state::cook() {
     }
 
     core::vfs::native_file_system destination(output, false);
-    if (database.cache() == nullptr) {
-        return export_error(export_pipeline::STEP_NAMES[1], "the asset database is not open");
-    }
     export_font_use fontUse(database, *database.cache(), defaultFont);
     engine::detail::script_asset_use scriptUse(database, *database.cache());
     using asset_ids = std::vector<assets::asset_id>;
@@ -2584,6 +2650,12 @@ core::result<void> export_run::state::cook() {
         report.warnings.push_back(warning);
     }
     report.warnings.insert(report.warnings.end(), scriptUse.warnings().begin(), scriptUse.warnings().end());
+    for (const auto &[path, id] : listed) {
+        std::string warning = unpacked_type_warning(database, path, id);
+        if (!warning.empty()) {
+            report.warnings.push_back(std::move(warning));
+        }
+    }
     report.copiedFiles.push_back(std::string(COOKED_DIRECTORY) + "/content.cpak");
     neededComponents = cooked.value().runtimeComponents;
     if (defaultFontCooked && !fontUse.default_user().empty()) {
@@ -2733,6 +2805,13 @@ core::result<void> export_run::state::export_modules() {
             if (ships_with_export(registry, id)) {
                 ++report.modulesExported;
                 report.copiedFiles.push_back(std::format("{}/{}", MODULES_DIRECTORY, manifest.name));
+                if (has_content_of_its_own(registry, id, loaded.assets_directory())) {
+                    report.warnings.push_back(std::format(
+                      "The {} '{}' has a content folder. Exported games don't include it yet.",
+                      manifest.kind == modules::module_kind::PLUGIN ? "plugin" : "module",
+                      manifest.name
+                    ));
+                }
                 const std::filesystem::path binary = modules::module_binary_path(
                   manifest,
                   std::filesystem::path(MODULES_DIRECTORY) / manifest.name,

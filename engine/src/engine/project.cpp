@@ -595,15 +595,20 @@ namespace {
         }
         std::vector<std::string> paths = {};
         for (const value item : listed) {
+            // Counted as a person does. A list can be long, and an entry that is no text shows nothing to look for.
+            const usize place = paths.size() + 1;
             if (!item.is_string()) {
-                return invalid(POINTER, "expected an array of asset paths");
+                return invalid(POINTER, std::format("entry {} of the list is not text; expected an asset path", place));
             }
             std::optional<std::string> path = asset_path_text(item.as_string());
             if (!path.has_value()) {
                 return invalid(
                   POINTER,
                   std::format(
-                    "'{}' is no asset path (expected one such as assets://scenes/name.scene.json)", item.as_string()
+                    "entry {} of the list, '{}', is no asset path (expected one such as "
+                    "assets://scenes/name.scene.json)",
+                    place,
+                    item.as_string()
                   )
                 );
             }

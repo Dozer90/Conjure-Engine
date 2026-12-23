@@ -658,12 +658,13 @@ components. The fields of a script are JSON inside the script component and are 
 not load what its scripts point at, in the editor or in a game. The export hands them to the cook as roots instead,
 through `cook_settings::extendRoots`: it reads the script fields of every cooked scene and prefab in the closure, and
 the cook asks again until nothing new comes, so a prefab that only a script names has its own scripts followed too.
-It goes by the value, not by the declared type of the field: a string that is the id of an asset of the project names
-that asset, alone, in a list or nested in either. The declared types need the game's scripts compiled and loaded, which
+It goes by the value, not by the declared type of the field: a string that is the id of an asset of the project, or its
+path as `Scene.Load` takes it, names that asset, alone, in a list or nested in either. The declared types need the game's scripts compiled and loaded, which
 an export of an untrusted project or after a failed build does not have, and it would then leave assets out without a
 word. The price is that a text spelled like an asset's id ships that asset. Fields marked as entity references are left
 out. An id that no asset has, or whose source is gone, is a warning in the export report naming the field, the script,
-the entity and the document. An asset that is there but cannot cook fails the export, as one that a component names.
+the entity and the document, and so is a path below one of the database's mounts that names nothing. The warning says
+only what the field holds, since the text may be an id of the game's own. An asset that is there but cannot cook fails the export, as one that a component names.
 
 ---
 
@@ -1308,8 +1309,8 @@ through the null RHI; glTF -> model/mesh/material/texture sub-assets with extern
 images; texture reload propagates to material version), `test_assets_scene.cpp` (scene load acquires
 handles, unload + `collect()` releases the whole tree). The engine-level export round trip,
 `tests/downloaded/test_export_roundtrip.cpp` (`08_testing.md` 6.1), exports the staged `samples/feature_test` and
-checks that the startup scene, the sub-scene that `assets.always_include` lists and the prefabs that only script
-fields name were cooked.
+checks that the startup scene, the sub-scene that a script field names and `assets.always_include` lists, and the
+prefabs of the spawners were cooked.
 Re-typing in place is also covered outside this module (amended 2026-12-22, #83):
 `tests/bindings/test_asset_bindings.cpp` (a script's hold checks the new type after an in-place re-import, and a script
 loads the new type after the watcher re-types an unloaded slot) and `tests/editor/test_commands_asset_prefab.cpp`

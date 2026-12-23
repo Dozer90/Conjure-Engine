@@ -873,6 +873,39 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(exported_ui_settings(restored).defaultFont == ENGINE_FONT);
     }
 
+    TEST_CASE("project.export - an asset listed with project.set_settings after opening is in the pack") {
+        // What the documentation tells a person to ask an agent for: the file is written, listed and exported in one
+        // session, and nothing watches the files of a headless editor.
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const std::filesystem::path root = editor.project_directory();
+        std::error_code ignored = {};
+        std::filesystem::create_directories(root / "assets" / "data", ignored);
+        {
+            std::ofstream stream(root / "assets" / "data" / "bonus.bytes", std::ios::binary | std::ios::trunc);
+            REQUIRE(stream.is_open());
+            stream << "bonus";
+        }
+        (void) editor.ok("project.set_settings", startup_scene_patch(editor_test::TEST_SCENE));
+        const auto set_list = [&editor](const core::json::document &list) {
+            const core::json::document assets = core::json::object({{"always_include", list}});
+            (void) editor.ok(
+              "project.set_settings",
+              core::json::object({{"settings", core::json::object({{"assets", assets}})}})
+            );
+        };
+        core::json::document list = core::json::document::array();
+        list.push_back("assets://data/bonus.bytes");
+        set_list(list);
+        (void) editor.ok("project.export", plain_export_args(root / "with"));
+        CHECK(exported_pack_holds(root / "with", "assets://data/bonus.bytes"));
+
+        // Only the list brought it.
+        set_list(core::json::document::array());
+        (void) editor.ok("project.export", plain_export_args(root / "without"));
+        CHECK_FALSE(exported_pack_holds(root / "without", "assets://data/bonus.bytes"));
+    }
+
     TEST_CASE("project.export - a default font set after opening is cooked and written to project.json") {
         // The project opens with no default font, which alone refuses the export: the HUD's labels name no font.
         editor_test::headless_editor editor(hud_fixture_options(""));

@@ -21,22 +21,24 @@ namespace conjure::assets {
 namespace conjure::engine::detail {
 
     /// <summary>
-    /// A script field value that has the form of an asset's id, and where it is.
+    /// A script field value that has the form of an asset's id or of an asset path, and where it is.
     /// </summary>
     struct script_asset_value {
         std::string entity = {};    // the entity's name; empty when it has none
-        std::string script = {};    // the script's class; empty when the file does not say (its class was not loaded)
+        std::string script = {};    // the script's class; empty when it was not loaded as the scene was imported
         std::string field = {};     // the script's own field, also for a value inside a list
-        assets::asset_id id = {};
+        assets::asset_id id = {};   // null for a path
+        std::string path = {};      // "scheme://path" as it was typed; empty for an id
 
         [[nodiscard]] bool operator==(const script_asset_value &) const = default;
     };
 
     /// <summary>
-    /// Every value of a script field in a cooked scene or prefab that reads as an asset id, in file order: single
-    /// values, list elements and anything nested in either. The declared types of the fields are not asked, since the
-    /// scripts may not be compiled or loaded when a project is exported, so a text that is spelled like an id is one.
-    /// Fields marked as entity references and the null id are left out. Fails when the payload is not JSON.
+    /// Every value of a script field in a cooked scene or prefab that reads as an asset id or has the form
+    /// "scheme://path", in file order: single values, list elements and anything nested in either. The declared types
+    /// of the fields are not asked, since the scripts may not be compiled or loaded when a project is exported, so a
+    /// text that is spelled like an id is one, and a web address is among the paths. Fields marked as entity references
+    /// and the null id are left out. Fails when the payload is not JSON.
     /// </summary>
     [[nodiscard]] core::result<std::vector<script_asset_value>> read_script_asset_values(
       std::span<const std::byte> payload
@@ -61,13 +63,14 @@ namespace conjure::engine::detail {
 
         public:
             /// <summary>
-            /// The assets the scripts of 'closure' name, sorted and unique. An id that no asset of the project has, or
-            /// whose file is gone, is left out with a warning. Fails when a cooked document cannot be read.
+            /// The assets the scripts of 'closure' name, sorted and unique. An id or a path that no asset of the
+            /// project has, or whose file is gone, is left out with a warning; a path whose scheme is no mount of the
+            /// database is no asset path. Fails when a cooked document cannot be read.
             /// </summary>
             [[nodiscard]] core::result<std::vector<assets::asset_id>> extend(std::span<const assets::asset_id> closure);
 
             /// <summary>
-            /// One warning for each document and id that names no asset, from the last extend().
+            /// One warning for each document and each id or path in it that names no asset, from the last extend().
             /// </summary>
             [[nodiscard]] const std::vector<std::string> &warnings() const noexcept {
                 return mWarnings;

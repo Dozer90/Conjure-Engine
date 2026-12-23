@@ -98,22 +98,29 @@ scene and everything it uses, such as its meshes, materials, textures, sounds an
 turn. With no startup scene, the export considers all your assets.
 
 What your scripts' fields hold is packed as well: the prefab you picked for a spawner in the Inspector, a list of
-sounds, another scene. If you deleted such an asset since, the export still works, and a warning names the field, the
-script and the entity that ask for it:
+sounds, another scene. That includes a path typed into a text field, such as `assets://scenes/level2.scene.json` for
+`Scene.Load`. If you deleted such an asset since, the export still works, and a warning names the field and the entity
+that ask for it, and the script where the export knows its name:
 
 ```text
-field 'Sound' of script 'Game.Spawner' on 'Spawn point' in 'assets://scenes/start.scene.json' names the asset 11111111-0000-4000-8000-00000000dead, which the project does not have; the game will not find it
+field 'Sound' of script 'Game.Spawner' on 'Spawn point' in 'assets://scenes/start.scene.json' holds the id 11111111-0000-4000-8000-00000000dead, which is no asset of this project
 ```
 
-Pick another asset for the field, or clear it, and export again.
+Pick another asset for the field, or clear it, and export again. When the field holds an id of your own that has nothing
+to do with assets, leave it as it is.
 
-The export cannot see an asset that only your code names, such as `Scene.Load("assets://scenes/bonus.scene.json")`.
-Either give the script a field for it, or list its path in [Always include](project-settings.md#assets), and every
-export packs it with everything it uses. A listed path that names no file is a warning:
+The export cannot see an asset that only your code names, such as `Scene.Load("assets://scenes/bonus.scene.json")` or a
+value that a field gets in the script and that you never set in the Inspector. Either set it in a field, or list its path
+in [Always include](project-settings.md#assets), and every export packs it with everything it uses. A listed path that
+names no file is a warning:
 
 ```text
 always_include 'assets://scenes/bonus.scene.json' is not a known asset
 ```
+
+To include a font, list its `.font.json`. A font file such as a `.ttf` is not packed by itself, and a warning says so.
+
+A plugin's own content folder is not in the exported game yet. A warning names each plugin that has one.
 
 Fonts and UI documents are packed only when something uses them. Your game's UI joins the pack this way:
 

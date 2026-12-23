@@ -6386,14 +6386,21 @@ TEST_SUITE("engine/export_script_assets") {
             );
             expected = {"data/single.bytes", scene};
         }
+        SUBCASE("a path typed into a text field, as Scene.Load takes it") {
+            script =
+              R"("fields": {"Next": "assets://prefabs/chest.prefab.json", "All": ["assets://data/listed.bytes"]})";
+            expected = {"data/listed.bytes", "data/nested.bytes", "prefabs/chest.prefab.json", scene};
+        }
         SUBCASE("text, numbers and the null id name nothing") {
-            script = R"("fields": {"Title": "Level 1", "Speed": 2.5, "None": "00000000-0000-0000-0000-000000000000"})";
+            script = R"("fields": {"Title": "Level 1", "Speed": 2.5, "None": "00000000-0000-0000-0000-000000000000",
+              "Url": "https://example.com/data/single.bytes", "Help": "See assets://data/single.bytes",
+              "Short": "data/single.bytes"})";
             expected = {scene};
         }
         const core::result<export_report> ran = export_script_scene(directory, script);
         CONJURE_REQUIRE_OK(ran);
         CHECK(exported_project_assets(directory) == joined_paths(expected));
-        CHECK(count_warnings(ran.value(), "the project does not have") == 0);
+        CHECK(count_warnings(ran.value(), "is no asset of this project") == 0);
     }
 
     TEST_CASE("export_pipeline - a script field that names a deleted asset is one warning saying where it is") {
@@ -6402,7 +6409,10 @@ TEST_SUITE("engine/export_script_assets") {
         const core::result<export_report> ran = export_script_scene(
           directory,
           std::format(
-            R"("fields": {{"Sound": "{0}", "Sounds": ["{0}", "{1}"]}})", SCRIPT_ASSET_DELETED, SCRIPT_ASSET_LISTED
+            R"("fields": {{"Sound": "{0}", "Sounds": ["{0}", "{1}"], "Next": "assets://scenes/gone.scene.json",
+            "Again": "assets://scenes/gone.scene.json"}})",
+            SCRIPT_ASSET_DELETED,
+            SCRIPT_ASSET_LISTED
           )
         );
         CONJURE_REQUIRE_OK(ran);
@@ -6410,8 +6420,15 @@ TEST_SUITE("engine/export_script_assets") {
         CHECK(count_warnings(ran.value(), SCRIPT_ASSET_DELETED) == 1);
         CHECK(count_warnings(
           ran.value(),
-          "field 'Sound' of script 'Game.Spawner' on 'Spawn point' in 'assets://scenes/start.scene.json'"
+          "field 'Sound' of script 'Game.Spawner' on 'Spawn point' in 'assets://scenes/start.scene.json' holds the id "
+          "11111111-0000-4000-8000-00000000dead, which is no asset of this project"
         ) == 1);
+        CHECK(count_warnings(
+          ran.value(),
+          "field 'Next' of script 'Game.Spawner' on 'Spawn point' in 'assets://scenes/start.scene.json' holds the path "
+          "'assets://scenes/gone.scene.json', which is no asset of this project"
+        ) == 1);
+        CHECK(count_warnings(ran.value(), "gone.scene.json") == 1);
     }
 
     TEST_CASE("regression - #242 an export holds the assets that project.json assets.always_include lists") {
@@ -6432,8 +6449,72 @@ TEST_SUITE("engine/export_script_assets") {
         CHECK(count_warnings(ran.value(), "always_include") == 1);
     }
 
-    TEST_CASE("export_pipeline - a listed or named asset deleted while the project is open is a warning") {
-        // The database keeps the record of a deleted file while the project is open.
+    TEST_CASE("export_pipeline - a font file in always_include is a warning that names what to list") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_listed_font");
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/assets/fonts/title.font.json",
+          R"({"format": "conjure.font", "version": 1, "faces": {"regular": "title.ttf"},
+          "render": {"mode": "DYNAMIC"}})"
+        ));
+        std::error_code copyError = {};
+        std::filesystem::copy_file(
+          core::executable_directory() / "engine" / "fonts" / "inter" / "Inter-Regular.ttf",
+          directory.path() / "project" / "assets" / "fonts" / "title.ttf",
+          copyError
+        );
+        REQUIRE_FALSE(copyError);
+        const core::result<export_report> ran = export_script_scene(
+          directory,
+          R"("fields": {})",
+          R"("assets": {"always_include": ["assets://fonts/title.ttf"]})"
+        );
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(exported_project_assets(directory) == "scenes/start.scene.json");
+        CHECK(count_warnings(
+          ran.value(),
+          "always_include 'assets://fonts/title.ttf' is a file that is never packed by itself; list "
+          "'assets://fonts/title.font.json', which uses it, instead"
+        ) == 1);
+    }
+
+    TEST_CASE("export_pipeline - a plugin's content folder that the game does not get is a warning") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_plugin_content");
+        const project loaded = engine_test::write_project(directory.path() / "project", "content");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        std::string_view place = "project/modules/extras/module.json";
+        std::string_view manifest = STEPWISE_CONTENT_PLUGIN;
+        usize expected = 1;
+        SUBCASE("with a file in it") {
+            CONJURE_REQUIRE_OK(directory.write_text("project/modules/extras/content/tables/loot.bytes", "extras"));
+        }
+        SUBCASE("without a file") {
+            std::error_code error = {};
+            std::filesystem::create_directories(directory.path() / "project/modules/extras/content/tables", error);
+            REQUIRE_FALSE(error);
+            expected = 0;
+        }
+        SUBCASE("that is the project's assets folder, which the cook takes from") {
+            // The game's own module, in the folder of the project.
+            place = "project/module.json";
+            manifest = R"({"schema": 1, "name": "content", "version": "1.0.0", "kind": "game", "engine": "*",
+              "content": ["assets"]})";
+            expected = 0;
+        }
+        CONJURE_REQUIRE_OK(directory.write_text(place, manifest));
+        const core::result<export_report> ran = export_content(loaded, directory.path() / "out");
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(ran.value().modulesExported == 1);
+        constexpr std::string_view WARNING =
+          "The plugin 'extras' has a content folder. Exported games don't include it yet.";
+        CHECK(count_warnings(ran.value(), WARNING) == expected);
+        CHECK(count_warnings(ran.value(), "content folder") == expected);
+    }
+
+    TEST_CASE("export_pipeline - an export sees which assets came and went while the project was open") {
+        // Nothing watches the files of a headless editor, which is how an agent works, or with hot reload off. The
+        // database keeps the record of a deleted file and has none of a new one.
         log_capture logs = {};
         const temp_directory directory("engine_export_deleted_open");
         const std::string script = std::format(R"("fields": {{"Sound": "{}"}})", SCRIPT_ASSET_SINGLE);
@@ -6442,7 +6523,7 @@ TEST_SUITE("engine/export_script_assets") {
           directory.path() / "project",
           "script_fields",
           "scenes/start.scene.json",
-          R"("assets": {"always_include": ["assets://data/listed.bytes"]})"
+          R"("assets": {"always_include": ["assets://data/listed.bytes", "assets://data/late.bytes"]})"
         );
         application app(project_desc(loaded, 0));
         CONJURE_REQUIRE_OK(app.initialise());
@@ -6450,9 +6531,7 @@ TEST_SUITE("engine/export_script_assets") {
             std::error_code failure = {};
             CHECK(std::filesystem::remove(loaded.assets_directory() / "data" / name, failure));
         }
-        // What the file watcher of an open project does about it.
-        REQUIRE(app.context().assetDatabase != nullptr);
-        CONJURE_REQUIRE_OK(app.context().assetDatabase->scan());
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/late.bytes", "late"));
         export_settings settings = {};
         settings.outputDirectory = directory.path() / "out";
         settings.replaceEarlierExport = true;
@@ -6462,7 +6541,8 @@ TEST_SUITE("engine/export_script_assets") {
         const core::result<export_report> ran = export_pipeline(app.context()).run(settings);
         CONJURE_REQUIRE_OK(ran);
         app.shutdown();
-        CHECK(exported_project_assets(directory) == "scenes/start.scene.json");
+        CHECK(exported_project_assets(directory) == "data/late.bytes, scenes/start.scene.json");
+        CHECK(count_warnings(ran.value(), "late.bytes") == 0);
         CHECK(count_warnings(ran.value(), "always_include 'assets://data/listed.bytes' is not a known asset") == 1);
         CHECK(count_warnings(ran.value(), SCRIPT_ASSET_SINGLE) == 1);
     }

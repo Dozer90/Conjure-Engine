@@ -1065,8 +1065,8 @@ code sweep F490; amended 2026-12-23, #360).
 2. `assets::asset_cooker::cook` with roots = startup scene + `always_include` -> `<dir>/cooked/content.cpak`
    + `manifest.json` (`05_assets.md` 3.8). The assets that script fields name join them (05 3.8; amended 2026-12-23,
    #267). `always_include` is project.json's `assets.always_include`, the asset paths that only code names, followed by
-   `export_settings::alwaysInclude`; a path that names no asset is a warning (`19_ui_system.md` 12.8; amended
-   2026-12-23, #242).
+   `export_settings::alwaysInclude`; a path that names no asset is a warning, and so is a font file, which only its
+   `.font.json` brings (`19_ui_system.md` 12.8; amended 2026-12-24, #242). The database is scanned before the lookups.
 3. When scripting is enabled: `dotnet publish managed/Conjure.Bootstrap -c Release -r <rid>
    --self-contained <export_mode == self-contained>` and `dotnet build <project>/Scripts -c Release` into
    `<dir>/managed` (`03_scripting.md` 3.11).
@@ -1077,6 +1077,7 @@ code sweep F490; amended 2026-12-23, #360).
    and required, and a shipped one that requires an editor-only module. An unloaded one that is not required is a
    warning; one that is `SKIPPED` on this platform, editor-only, or only discovered outside the project's module
    folders is neither (amended 2026-12-23, code sweep F340).
+   The content folder of a module that ships is left out until F034 cooks it, with a warning (amended 2026-12-24).
 5. Copy the Distribution `conjure_runtime` executable, the `conjure_shared` library and `shaders/` (index.json
    + blobs) next to it; from an MSVC build also `nethost.dll`, which `conjure_shared` imports (the output of
    `conjure_scripting_nethost`, `engine/src/scripting/CMakeLists.txt`), and the Visual C++ runtime DLLs the
@@ -1100,7 +1101,7 @@ report when it did not (D14). It carries the licence notices of the engine binar
 directory held `THIRD_PARTY_NOTICES.txt`, as the bin folder of every build does, and the report warns when it did
 not (D15). `tests/downloaded/test_export_roundtrip.cpp` (label `downloaded`, its case tagged `[slow]`) stages
 `samples/feature_test` with its downloaded assets (no `Game.dll`, no sample plugin), exports it through
-`export_pipeline`, checks that the startup scene, `sub_scene` (which the sample's `assets.always_include` lists) and
+`export_pipeline`, checks that the startup scene, `sub_scene` (which a script field names and the sample's `assets.always_include` lists) and
 the prefabs that only script fields name are in the cooked manifest, runs the exported `conjure_runtime` headless as a process for
 60 frames (exit 0), and loads the exported folder into the same component counts as the development project. The CI
 `windows-msvc-dev` export smoke exports the same sample with `conjure_editor_cli --export` (the editor's console

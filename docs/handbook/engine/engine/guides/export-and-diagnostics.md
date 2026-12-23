@@ -332,19 +332,29 @@ A scene does not depend on what its scripts' fields point at, so loading it load
 those fields itself, as the cook's `extendRoots`: it reads each cooked scene and prefab and makes every asset that a
 script field names a root, and so on for the prefabs that come in this way.
 
-- It goes by the value: a string that is the id of an asset of the project names it, alone, in a list or nested. The
-  scripts need not be compiled. A text that is spelled like an asset's id ships that asset too.
+- It goes by the value: a string that is the id or the path (`assets://scenes/level2.scene.json`) of an asset of the
+  project names it, alone, in a list or nested. The scripts need not be compiled. A text that is spelled like an asset's
+  id or path ships that asset too.
 - Fields marked as entity references are left out.
 - An id that no asset has, or whose file is gone, is an export warning: `field 'Sound' of script 'Game.Spawner' on
-  'Spawn point' in 'assets://scenes/start.scene.json' names the asset <id>, which the project does not have; the game
-  will not find it`. Each document has one warning for each such id.
+  'Spawn point' in 'assets://scenes/start.scene.json' holds the id <id>, which is no asset of this project`. It says
+  `of a script` when the class was not loaded as the scene was imported. So is a path below a mount of the asset
+  database that names nothing (`holds the path '...'`); other text with a scheme, such as a web address, is not. Each
+  document has one warning for each such id or path.
 - An asset that is there but cannot cook, such as one whose import failed, fails the step, as it does when a component
   names it.
 
-An asset that only code names, by its path, is not found this way. `project.json` lists those in
+An asset that only code names, by its path or as a field's value in the class, is not found this way, and neither is one
+that an `AssetId` field of a component written in C# holds. `project.json` lists those in
 `assets.always_include` (`project_description::alwaysInclude`): `scheme://path` each, inside the mount, else the project
 does not open. The cook takes them with `export_settings::alwaysInclude`; one that names no asset is the export warning
-`always_include '<path>' is not a known asset`.
+`always_include '<path>' is not a known asset`. The step scans the asset database before it looks the list up, so files
+that came or went without a file watcher (a headless editor, hot reload off) count as they are on disk. A listed font
+file or licence text, whose type is never packed (`EXCLUDE_FROM_PACK`), is a warning that names the `.font.json` to list.
+
+**The content folder of a module** is not part of an export yet: the report warns about each module that ships and has a
+file in one, `The plugin 'extras' has a content folder. Exported games don't include it yet.` A folder that is the
+project's assets folder, lies in it or holds it does not count.
 
 ### The game UI in an export
 

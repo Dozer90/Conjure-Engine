@@ -10,12 +10,14 @@
 #include "conjure/core/json/value.h"
 #include "conjure/core/types.h"
 #include "conjure/core/uuid.h"
+#include "conjure/core/vfs/mount_table.h"
 #include "conjure/scene/scene_serializer.h"
 #include "conjure/scripting/script_component.h"
 
 #include <algorithm>
 #include <format>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
 
@@ -29,29 +31,33 @@ namespace {
     constexpr std::string_view NAME_COMPONENT = "conjure.scene.name";
 
     /// <summary>
-    /// Adds the ids in 'item' and in what it holds; 'where' names the entity, the script and the field.
+    /// Adds the ids and paths in 'item' and in what it holds; 'where' names the entity, the script and the field.
     /// </summary>
-    void collect_ids(
+    void collect_values(
       const value &item,
       const engine::detail::script_asset_value &where,
       std::vector<engine::detail::script_asset_value> &out
     ) {
         if (item.is_string()) {
-            const std::optional<core::uuid> id = core::uuid::parse(item.as_string());
+            const std::string_view text = item.as_string();
+            const std::optional<core::uuid> id = core::uuid::parse(text);
             if (id.has_value() && !id->is_null()) {
                 out.push_back(where);
                 out.back().id = *id;
+            } else if (core::vfs::mount_table::split(text).has_value()) {
+                out.push_back(where);
+                out.back().path = std::string(text);
             }
             return;
         }
         if (item.is_array()) {
             for (const value element : item) {
-                collect_ids(element, where, out);
+                collect_values(element, where, out);
             }
             return;
         }
         for (const auto member : item.members()) {
-            collect_ids(member.item, where, out);
+            collect_values(member.item, where, out);
         }
     }
 
@@ -70,15 +76,29 @@ namespace {
     ) {
         const std::string script = where.script.empty() ? "a script" : std::format("script '{}'", where.script);
         const std::string entity = where.entity.empty() ? "an entity" : std::format("'{}'", where.entity);
+        // The field may be any text that looks like an id, so no more is said than what is known.
+        const std::string held =
+          where.path.empty() ? std::format("the id {}", where.id) : std::format("the path '{}'", where.path);
         return std::format(
-          "field '{}' of {} on {} in '{}' names the asset {}, which the project does not have; the game will not find "
-          "it",
+          "field '{}' of {} on {} in '{}' holds {}, which is no asset of this project",
           where.field,
           script,
           entity,
           documentPath,
-          where.id
+          held
         );
+    }
+
+    /// <summary>
+    /// True when 'path' begins with the name of a mount of 'database' ("assets://"), so that it can only mean an asset.
+    /// </summary>
+    [[nodiscard]] bool is_in_a_mount(const assets::asset_database &database, std::string_view path) {
+        const auto parts = core::vfs::mount_table::split(path);
+        const std::span<const assets::asset_mount> mounts = database.mounts();
+        const auto isItsMount = [&parts](const assets::asset_mount &mount) {
+            return mount.name == parts.value().first;
+        };
+        return parts.has_value() && std::any_of(mounts.begin(), mounts.end(), isItsMount);
     }
 }
 
@@ -103,7 +123,7 @@ core::result<std::vector<engine::detail::script_asset_value>> conjure::engine::d
                     continue;
                 }
                 where.field = std::string(field.key);
-                collect_ids(field.item, where, found);
+                collect_values(field.item, where, found);
             }
         }
     }
@@ -153,15 +173,21 @@ core::result<std::vector<assets::asset_id>> engine::detail::script_asset_use::ex
             }
             read = mRead.emplace(id, std::move(values).value()).first;
         }
-        std::vector<assets::asset_id> missing = {};
+        std::vector<const script_asset_value *> missing = {};
         for (const script_asset_value &where : read->second) {
-            const std::optional<assets::asset_record> target = mDatabase->find(where.id);
+            const std::optional<assets::asset_id> asked =
+              where.path.empty() ? std::optional(where.id) : mDatabase->find_by_path(where.path);
+            const std::optional<assets::asset_record> target =
+              asked.has_value() ? mDatabase->find(*asked) : std::nullopt;
             if (target.has_value() && target->status != assets::asset_record_status::MISSING_SOURCE) {
-                named.push_back(where.id);
+                named.push_back(*asked);
                 continue;
             }
-            if (std::find(missing.begin(), missing.end(), where.id) == missing.end()) {
-                missing.push_back(where.id);
+            const bool isKnown = std::any_of(missing.begin(), missing.end(), [&where](const script_asset_value *known) {
+                return known->id == where.id && known->path == where.path;
+            });
+            if (!isKnown && (where.path.empty() || is_in_a_mount(*mDatabase, where.path))) {
+                missing.push_back(&where);
                 mWarnings.push_back(missing_asset_text(where, path));
             }
         }

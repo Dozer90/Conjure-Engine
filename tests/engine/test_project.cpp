@@ -391,6 +391,14 @@ TEST_SUITE("engine/project") {
             CONJURE_CHECK_ERROR(parsed, engine_error::PROJECT_INVALID);
             CHECK(parsed.get_error().message().find("assets/always_include") != std::string::npos);
         }
+        // An entry with no text to look for is named by its place.
+        for (const std::string_view broken : {"null", R"("")"}) {
+            CAPTURE(broken);
+            const core::result<project> parsed =
+              parse_list(std::format(R"(["assets://a.bytes", "assets://b.bytes", {}])", broken));
+            CONJURE_CHECK_ERROR(parsed, engine_error::PROJECT_INVALID);
+            CHECK(parsed.get_error().message().find("entry 3 of the list") != std::string::npos);
+        }
     }
 
     TEST_CASE("project - apply_to copies the project settings and honours headless") {
