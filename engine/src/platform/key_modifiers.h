@@ -65,9 +65,9 @@ namespace conjure::platform::detail {
     /// the state before it, so there a Shift press arrives without SHIFT and its release still with it (code sweep
     /// F283). The key's own flag is therefore taken from the event: set by a PRESS or REPEAT, and after a RELEASE
     /// set only while the key on the other side ('pairedKeyDown') still holds it. Every other flag, and every
-    /// other key's event, passes through as reported. 'code' names the key's place on the keyboard: on X11 and
-    /// Wayland a layout that remaps modifier keys (Caps Lock as Control, Alt and Super swapped) can still leave
-    /// the flag it gives the key set after the release, until the next key event.
+    /// other key's event, passes through as reported. 'code' names the key's place on the keyboard.
+    /// A remapped key can leave a flag set after release until the next key or mouse button event,
+    /// so the mouse wheel and input_state::modifiers can still see it.
     /// </summary>
     [[nodiscard]] constexpr key_modifier_flags event_modifiers(
       key code,

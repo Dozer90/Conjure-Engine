@@ -180,6 +180,7 @@ TEST_SUITE("engine/imgui_layer") {
                 imgui_layer layer = {};
                 int clicks = 0;
                 bool ctrlAtClick = false;
+                platform::key_modifier_flags modifiers = platform::key_modifier_flags::NONE;
                 std::vector<frame_input> seen = {};
 
                 overlap_probe() :
@@ -244,6 +245,7 @@ TEST_SUITE("engine/imgui_layer") {
                     platform::mouse_button_event event = {};
                     event.button = platform::mouse_button::LEFT;
                     event.action = action;
+                    event.modifiers = modifiers;
                     (void) layer.on_event(app.context(), platform::event(event));
                 }
 
@@ -253,6 +255,7 @@ TEST_SUITE("engine/imgui_layer") {
                     event.action = action;
                     event.modifiers = action == platform::button_action::RELEASE ? platform::key_modifier_flags::NONE :
                       platform::key_modifier_flags::CONTROL;
+                    modifiers = event.modifiers;
                     (void) layer.on_event(app.context(), platform::event(event));
                 }
 
@@ -284,6 +287,93 @@ TEST_SUITE("engine/imgui_layer") {
         [[nodiscard]] bool wheeled(const frame_input &input) {
             return input.wheeled;
         }
+    }
+
+    TEST_CASE("regression - #375 the next click clears a remapped key's stale modifier before the press lands") {
+        overlap_probe probe;
+        probe.frame();
+        probe.move(50.0f, 40.0f);
+        probe.frame();
+
+        // X11 with Caps Lock mapped to Control reports Control as it was just before the release. No other key
+        // event arrives before the unmodified click. Its press must already see the corrected state.
+        platform::key_event release = {};
+        release.keyCode = platform::key::CAPS_LOCK;
+        release.action = platform::button_action::RELEASE;
+        release.modifiers = platform::key_modifier_flags::CONTROL;
+        (void) probe.layer.on_event(probe.app.context(), platform::event(release));
+        probe.frame();
+        const ImGuiIO &io = ImGui::GetIO();
+        REQUIRE(io.KeyMods == (io.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl));
+        probe.button(platform::button_action::PRESS);
+        probe.frame();
+        CHECK(probe.mouse_down());
+        CHECK(io.KeyMods == ImGuiMod_None);
+        probe.button(platform::button_action::RELEASE);
+        probe.frame();
+        CHECK(probe.clicks == 1);
+        CHECK_FALSE(probe.ctrlAtClick);
+    }
+
+    TEST_CASE("regression - #375 a plain click after AltGr or swapped Alt and Super uses no stale modifiers") {
+        overlap_probe probe;
+        probe.frame();
+        probe.move(50.0f, 40.0f);
+        probe.frame();
+        const ImGuiIO &io = ImGui::GetIO();
+        platform::key_event release = {};
+        release.action = platform::button_action::RELEASE;
+        ImGuiKeyChord stale = ImGuiMod_None;
+        SUBCASE("AltGr reported as Control and Alt") {
+            // event_modifiers clears the physical Right Alt key's own Alt bit, leaving Control.
+            release.keyCode = platform::key::RIGHT_ALT;
+            release.modifiers = platform::key_modifier_flags::CONTROL;
+            stale = io.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+        }
+        SUBCASE("Super mapped to Alt") {
+            release.keyCode = platform::key::LEFT_SUPER;
+            release.modifiers = platform::key_modifier_flags::ALT;
+            stale = ImGuiMod_Alt;
+        }
+        SUBCASE("Alt mapped to Super") {
+            release.keyCode = platform::key::LEFT_ALT;
+            release.modifiers = platform::key_modifier_flags::SUPER;
+            stale = io.ConfigMacOSXBehaviors ? ImGuiMod_Ctrl : ImGuiMod_Super;
+        }
+        (void) probe.layer.on_event(probe.app.context(), platform::event(release));
+        probe.frame();
+        REQUIRE(io.KeyMods == stale);
+        probe.button(platform::button_action::PRESS);
+        probe.button(platform::button_action::RELEASE);
+        probe.frame();
+        CHECK(probe.mouse_down());
+        CHECK(io.KeyMods == ImGuiMod_None);
+        probe.frame();
+        CHECK_FALSE(probe.mouse_down());
+        CHECK(io.KeyMods == ImGuiMod_None);
+        CHECK(probe.clicks == 1);
+    }
+
+    TEST_CASE("regression - #375 a held press and its release each carry their own modifier snapshot") {
+        overlap_probe probe;
+        probe.frame();
+        const ImGuiIO &io = ImGui::GetIO();
+        // One pump. The pointer jump holds the press for a hover frame, then the release follows a frame later.
+        probe.move(50.0f, 40.0f);
+        probe.modifiers = platform::key_modifier_flags::SHIFT | platform::key_modifier_flags::SUPER;
+        probe.button(platform::button_action::PRESS);
+        probe.modifiers = platform::key_modifier_flags::ALT | platform::key_modifier_flags::CONTROL;
+        probe.button(platform::button_action::RELEASE);
+        probe.frame();
+        CHECK_FALSE(probe.mouse_down());
+        CHECK(io.KeyMods == ImGuiMod_None);
+        probe.frame();
+        CHECK(probe.mouse_down());
+        CHECK(io.KeyMods == (ImGuiMod_Shift | (io.ConfigMacOSXBehaviors ? ImGuiMod_Ctrl : ImGuiMod_Super)));
+        probe.frame();
+        CHECK_FALSE(probe.mouse_down());
+        CHECK(io.KeyMods == (ImGuiMod_Alt | (io.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl)));
+        CHECK(probe.clicks == 1);
     }
 
     TEST_CASE("regression - #265 a press that arrives with a pointer jump lands one frame later on an overlap item") {

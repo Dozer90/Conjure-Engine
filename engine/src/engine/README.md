@@ -220,6 +220,9 @@ real window:
   `ImGuiBackendFlags_RendererHasVtxOffset` in the context it has just created
   (`renderer::imgui_renderer::attach_to_current_context`): the renderer starts before any layer attaches, so the backend
   found no context at creation.
+- `imgui_layer` sends Ctrl, Shift, Alt and Super from each key or mouse button event before the event itself.
+  A click after a remapped key is released on X11 or Wayland therefore uses the click's own modifiers, even when
+  the layer holds the press for a hover frame (#375).
 - With a platform window, `imgui_layer` advertises `ImGuiBackendFlags_HasMouseCursors`. At frame end it sends
   only changed shapes to the window. The game keeps the pointer in hidden and disabled modes. A captured pointer
   stays visible, so the layer keeps setting its shape there too. In normal mode a software cursor or an ImGui request

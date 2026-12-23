@@ -6,6 +6,7 @@
 #include "conjure/engine/log_category.h"
 
 #include "conjure/core/log.h"
+#include "conjure/platform/key.h"
 #include "conjure/platform/window.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
@@ -146,13 +147,19 @@ namespace {
         return index < ImGuiMouseButton_COUNT ? index : -1;
     }
 
+    // Queue each snapshot before its key or button. A remapped key's release on X11 or Wayland can still carry
+    // the old modifier, and a click may be the first event to report that it is up (#375).
+    void feed_imgui_modifiers(ImGuiIO &io, platform::key_modifier_flags modifiers) {
+        io.AddKeyEvent(ImGuiMod_Ctrl, has_flag(modifiers, platform::key_modifier_flags::CONTROL));
+        io.AddKeyEvent(ImGuiMod_Shift, has_flag(modifiers, platform::key_modifier_flags::SHIFT));
+        io.AddKeyEvent(ImGuiMod_Alt, has_flag(modifiers, platform::key_modifier_flags::ALT));
+        io.AddKeyEvent(ImGuiMod_Super, has_flag(modifiers, platform::key_modifier_flags::SUPER));
+    }
+
     // Hands one platform event to ImGui's input queue; the caller has already decided it is not held.
     void feed_imgui(ImGuiIO &io, const platform::event &event) {
         if (const platform::key_event *key = platform::event_as<platform::key_event>(event); key != nullptr) {
-            io.AddKeyEvent(ImGuiMod_Ctrl, has_flag(key->modifiers, platform::key_modifier_flags::CONTROL));
-            io.AddKeyEvent(ImGuiMod_Shift, has_flag(key->modifiers, platform::key_modifier_flags::SHIFT));
-            io.AddKeyEvent(ImGuiMod_Alt, has_flag(key->modifiers, platform::key_modifier_flags::ALT));
-            io.AddKeyEvent(ImGuiMod_Super, has_flag(key->modifiers, platform::key_modifier_flags::SUPER));
+            feed_imgui_modifiers(io, key->modifiers);
             const ImGuiKey mapped = to_imgui_key(key->keyCode);
             if (mapped != ImGuiKey_None) {
                 io.AddKeyEvent(mapped, key->action != platform::button_action::RELEASE);
@@ -165,6 +172,7 @@ namespace {
             io.AddMousePosEvent(move->position.x, move->position.y);
         } else if (const platform::mouse_button_event *button = platform::event_as<platform::mouse_button_event>(event);
                    button != nullptr) {
+            feed_imgui_modifiers(io, button->modifiers);
             const int index = to_imgui_mouse_button(button->button);
             if (index >= 0) {
                 io.AddMouseButtonEvent(index, button->action != platform::button_action::RELEASE);
