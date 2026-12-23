@@ -1278,6 +1278,7 @@ nav:
                   - "imgui_render_stats": handbook/engine/renderer/imgui-renderer/imgui-render-stats.md
                   - "imgui_renderer": handbook/engine/renderer/imgui-renderer/imgui-renderer.md
                   - "imgui_renderer::create_tag": handbook/engine/renderer/imgui-renderer/imgui-renderer-create-tag.md
+                  - "imgui_sampled_texture": handbook/engine/renderer/imgui-renderer/imgui-sampled-texture.md
               - "jpeg_xl.h":
                   - handbook/engine/renderer/jpeg-xl.md
                   - "jpeg_xl_encode_options": handbook/engine/renderer/jpeg-xl/jpeg-xl-encode-options.md

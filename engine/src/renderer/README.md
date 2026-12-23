@@ -276,7 +276,9 @@ last kind:
   display values and passes through; that also means a sprite must not sample an `RGBA8_UNORM` render
   target as colour (it would be encoded twice), which `render_target_desc::colourFormat` documents. Vertex
   colours are never converted, and on an `*_SRGB` target nothing is (the hardware encodes).
-  `imgui_render_stats::srgbEncodedDraws` counts the encoded draws.
+  `imgui_render_stats::srgbEncodedDraws` counts the encoded draws. The resolver also gives the texture's filter, and the
+  binding set takes the point or the linear sampler by it, so a `POINT` texture (pixel art) shows sharp in the editor;
+  the font atlas and the render targets are linear. `imgui_render_stats::pointSampledDraws` counts the point draws.
 - `display_clear_value` turns `set_back_buffer_clear`'s display-referred colour into the swapchain's
   encoding (as given for `RGBA8_UNORM`, linear otherwise; alpha never converted, channels clamped to
   [0, 1], NaN read as 0) once, when the colour is set; the frame only records the clear.

@@ -426,7 +426,22 @@ TEST_SUITE("renderer/imgui_renderer") {
         instance.set_imgui_draw_data(imgui_scope::frame(true, static_cast<ImTextureID>(handle)));
         CONJURE_REQUIRE_OK(instance.render(render_scene()));
         CHECK(instance.stats().drawCalls >= 1);
+        CHECK(instance.imgui()->stats().pointSampledDraws == 0);
         instance.imgui()->unregister_texture(handle);
+        // An uploaded texture is sampled with its own filter: the renderer's resolver hands it on.
+        u32 asset = 1;
+        for (const sampler_filter filter : {sampler_filter::LINEAR, sampler_filter::POINT}) {
+            texture_asset picture =
+              texture_asset::solid_colour(core::rgba8{255, 0, 0, 255}, texture_colour_space::SRGB, 4, 4);
+            picture.set_filter(filter);
+            const gpu_texture_id uploaded = instance.upload_texture(test_asset_id(asset++), picture);
+            CONJURE_REQUIRE_OK(instance.render(render_scene()));
+            const u64 shown = instance.imgui()->register_texture(uploaded);
+            instance.set_imgui_draw_data(imgui_scope::frame(true, static_cast<ImTextureID>(shown)));
+            CONJURE_REQUIRE_OK(instance.render(render_scene()));
+            CHECK(instance.imgui()->stats().pointSampledDraws == (filter == sampler_filter::POINT ? 1u : 0u));
+            instance.imgui()->unregister_texture(shown);
+        }
 
         renderer_desc disabled = desc;
         disabled.enableImGui = false;
@@ -641,6 +656,66 @@ TEST_SUITE("renderer/imgui_renderer") {
                 CHECK(withinOneStep(reds[2], 188));
             }
         }
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("imgui_renderer - [gpu] a POINT texture is drawn sharp, a LINEAR one smooth, a new filter taken up") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        // A 4 x 4 texture, black on its left half and white on its right, drawn 16 times as large: beside the edge at
+        // x 32 a point sample keeps black and white, a linear one mixes them.
+        log_capture logs = {};
+        imgui_scope imgui = {};
+        backend_fixture fixture = make_device_fixture(true);
+        nvrhi::ITexture *texture = add_sampled_texture(fixture, nvrhi::Format::RGBA8_UNORM);
+        sampler_filter filter = sampler_filter::LINEAR;
+        attach_backend(
+          fixture,
+          [texture, &filter](gpu_texture_id) -> imgui_sampled_texture {
+              return {texture, filter};
+          },
+          rhi::texture_format::RGBA8_UNORM
+        );
+        std::array<u8, 4 * 4 * 4> texels = {};
+        for (usize index = 0; index < texels.size(); ++index) {
+            const bool white = index / 4 % 4 >= 2;
+            texels[index] = index % 4 == 3 || white ? u8{255} : u8{0};
+        }
+        fixture.frame.commandList->open();
+        fixture.frame.commandList->writeTexture(texture, 0, 0, texels.data(), 4 * 4);
+        fixture.frame.commandList->close();
+        nvrhi::ICommandList *list = fixture.frame.commandList.Get();
+        fixture.device->native_device()->executeCommandLists(&list, 1);
+        gpu_texture_id id = {};
+        id.index = 1;
+        id.generation = 1;
+        const u64 handle = fixture.backend->register_texture(id);
+        const std::vector<math::uvec2> probes = {math::uvec2(30, 32), math::uvec2(33, 32)};
+        const auto draw = [&] {
+            ImGui::NewFrame();
+            ImGui::GetBackgroundDrawList()->AddImage(
+              static_cast<ImTextureID>(handle),
+              ImVec2(0.0f, 0.0f),
+              ImVec2(64.0f, 64.0f)
+            );
+            ImGui::Render();
+            const std::vector<u8> reds = draw_and_read_red(fixture, ImGui::GetDrawData(), probes);
+            REQUIRE(reds.size() == 2);
+            return reds;
+        };
+        std::vector<u8> reds = draw();
+        CAPTURE(static_cast<i32>(reds[0]));
+        CAPTURE(static_cast<i32>(reds[1]));
+        CHECK(reds[0] > 60);
+        CHECK(reds[0] < 128);
+        CHECK(reds[1] > 128);
+        CHECK(reds[1] < 195);
+        CHECK(fixture.backend->stats().pointSampledDraws == 0);
+        // The same texture with another filter (a reimport): the next frame samples it so.
+        filter = sampler_filter::POINT;
+        reds = draw();
+        CHECK(reds[0] == 0);
+        CHECK(reds[1] == 255);
+        CHECK(fixture.backend->stats().pointSampledDraws == 1);
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 

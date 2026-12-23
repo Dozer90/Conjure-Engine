@@ -59,6 +59,7 @@ namespace {
         gpu_texture_id external = {};
         nvrhi::ITexture *bound = nullptr;           // the texture the binding set was built for
         nvrhi::BindingSetHandle bindingSet = nullptr;
+        sampler_filter filter = sampler_filter::LINEAR;     // the filter the binding set was built for
         bool linear = false;                        // 'bound' samples as linear values (*_SRGB or float format)
         u32 width = 0;
         u32 height = 0;
@@ -80,7 +81,8 @@ struct imgui_renderer::impl {
     nvrhi::BindingLayoutHandle layout = nullptr;
     nvrhi::InputLayoutHandle inputLayout = nullptr;
     nvrhi::GraphicsPipelineHandle pipeline = nullptr;
-    nvrhi::SamplerHandle sampler = nullptr;
+    nvrhi::SamplerHandle linearSampler = nullptr;
+    nvrhi::SamplerHandle pointSampler = nullptr;
     nvrhi::BufferHandle vertices = nullptr;
     u32 vertexCapacity = 0;
     nvrhi::BufferHandle indices = nullptr;
@@ -96,23 +98,31 @@ struct imgui_renderer::impl {
 
     [[nodiscard]] nvrhi::IBindingSet *binding_set(imgui_texture &texture) {
         nvrhi::ITexture *current = texture.owned != nullptr ? texture.owned.Get() : nullptr;
+        sampler_filter filter = sampler_filter::LINEAR;
         if (texture.external.is_valid() && resolver) {
-            current = resolver(texture.external);
+            const imgui_sampled_texture resolved = resolver(texture.external);
+            current = resolved.texture;
+            filter = resolved.filter;
         }
         if (current == nullptr) {
             imgui_texture *font = textures.find(fontTexture);
             current = font != nullptr ? font->owned.Get() : nullptr;
+            filter = sampler_filter::LINEAR;
         }
         if (current == nullptr) {
             return nullptr;
         }
-        if (texture.bindingSet == nullptr || texture.bound != current) {
+        if (texture.bindingSet == nullptr || texture.bound != current || texture.filter != filter) {
             nvrhi::BindingSetDesc desc = {};
             desc.addItem(nvrhi::BindingSetItem::PushConstants(1, gpu::IMGUI_CONSTANTS_SIZE));
             desc.addItem(nvrhi::BindingSetItem::Texture_SRV(0, current));
-            desc.addItem(nvrhi::BindingSetItem::Sampler(0, sampler));
+            desc.addItem(nvrhi::BindingSetItem::Sampler(
+              0,
+              filter == sampler_filter::POINT ? pointSampler : linearSampler
+            ));
             texture.bindingSet = device->createBindingSet(desc, layout);
             texture.bound = current;
+            texture.filter = filter;
             texture.linear = texture_samples_linear(current->getDesc().format);
         }
         return texture.bindingSet.Get();
@@ -409,9 +419,11 @@ core::result<std::unique_ptr<imgui_renderer>> imgui_renderer::create(
     nvrhi::SamplerDesc samplerDesc = {};
     samplerDesc.setAllFilters(true);
     samplerDesc.setAllAddressModes(nvrhi::SamplerAddressMode::Clamp);
-    state.sampler = native.createSampler(samplerDesc);
-    if (state.sampler == nullptr) {
-        return core::make_error(renderer_error::RESOURCE_CREATION_FAILED, "the device refused the imgui sampler");
+    state.linearSampler = native.createSampler(samplerDesc);
+    samplerDesc.setAllFilters(false);
+    state.pointSampler = native.createSampler(samplerDesc);
+    if (state.linearSampler == nullptr || state.pointSampler == nullptr) {
+        return core::make_error(renderer_error::RESOURCE_CREATION_FAILED, "the device refused an imgui sampler");
     }
     if (!state.ensure_buffers(INITIAL_VERTEX_CAPACITY, INITIAL_INDEX_CAPACITY)) {
         return core::make_error(renderer_error::RESOURCE_CREATION_FAILED, "the device refused the imgui buffers");
@@ -562,6 +574,9 @@ void imgui_renderer::render(ImDrawData *drawData, nvrhi::IFramebuffer *target, n
             ++state.stats.drawCalls;
             if (constants.flags != 0) {
                 ++state.stats.srgbEncodedDraws;
+            }
+            if (texture->filter == sampler_filter::POINT) {
+                ++state.stats.pointSampledDraws;
             }
         }
         globalVertexOffset += static_cast<u32>(list->VtxBuffer.Size);

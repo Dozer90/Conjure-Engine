@@ -10,6 +10,8 @@
 // ImGui's display-referred vertex colours are written as authored and blend in sRGB space; a draw that samples a
 // texture holding linear values, an *_SRGB one (a render target, a thumbnail) or a float one (an HDR render target or
 // texture), encodes the texel to sRGB in the shader. On an *_SRGB target nothing is converted.
+// Filtering: a registered texture is sampled with its own filter, so pixel art (sampler_filter::POINT) shows sharp, as
+// in the game; the font atlas and the render targets are linear. Clamped either way.
 // With ImGui >= 1.92 it implements the texture protocol (ImGuiBackendFlags_RendererHasTextures);
 // with the pinned 1.91 it uploads the font atlas once and again when the atlas changed: a new pixel
 // pointer, a new size, a TexID that is not the backend's (io.Fonts->SetTexID(0) after a rebuild), or
@@ -19,6 +21,7 @@
 #if defined(CONJURE_BUILD_EDITOR) && CONJURE_BUILD_EDITOR
 
 #include "conjure/renderer/gpu_ids.h"
+#include "conjure/renderer/texture_asset.h"
 
 #include "conjure/core/api.h"
 #include "conjure/core/result.h"
@@ -41,9 +44,23 @@ namespace nvrhi {
 namespace conjure::renderer {
 
     /// <summary>
-    /// Resolves a renderer texture id to its NVRHI texture (nullptr when stale); supplied by the renderer.
+    /// A texture a registered id resolves to (nullptr when it is stale) and the filter it is sampled with. Made from
+    /// the texture alone it is sampled linearly.
     /// </summary>
-    using imgui_texture_resolver = std::function<nvrhi::ITexture *(gpu_texture_id)>;
+    struct imgui_sampled_texture {
+        nvrhi::ITexture *texture = nullptr;
+        sampler_filter filter = sampler_filter::LINEAR;
+
+        imgui_sampled_texture() = default;
+        imgui_sampled_texture(nvrhi::ITexture *source, sampler_filter sourceFilter = sampler_filter::LINEAR) noexcept :
+            texture(source),
+            filter(sourceFilter) {}
+    };
+
+    /// <summary>
+    /// Resolves a renderer texture id to its NVRHI texture and its filter; supplied by the renderer.
+    /// </summary>
+    using imgui_texture_resolver = std::function<imgui_sampled_texture(gpu_texture_id)>;
 
     /// <summary>
     /// Statistics of the last render().
@@ -58,6 +75,7 @@ namespace conjure::renderer {
         u32 commandsClipped = 0;        // draw commands whose scissor was empty after clamping
         // draws whose texel the shader encoded to sRGB: an *_SRGB or float texture on a UNORM target
         u32 srgbEncodedDraws = 0;
+        u32 pointSampledDraws = 0;      // draws of a texture sampled with sampler_filter::POINT
     };
 
     class CONJURE_API imgui_renderer {
@@ -83,7 +101,7 @@ namespace conjure::renderer {
             /// index lacks a stage of that program (both stages are checked before any device object
             /// is created) or a listed blob file cannot be read (found when that stage is loaded), with
             /// PIPELINE_CREATION_FAILED when the device refuses a shader, the layouts or the pipeline,
-            /// and with RESOURCE_CREATION_FAILED when it refuses the sampler or the buffers. With a null
+            /// and with RESOURCE_CREATION_FAILED when it refuses a sampler or the buffers. With a null
             /// resolver no registered texture ever resolves, so each draws with the font atlas texture.
             /// </summary>
             [[nodiscard]] static core::result<std::unique_ptr<imgui_renderer>> create(

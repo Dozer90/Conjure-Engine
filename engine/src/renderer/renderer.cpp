@@ -477,11 +477,12 @@ core::result<std::unique_ptr<renderer>> renderer::create(const renderer_desc &de
 #if defined(CONJURE_BUILD_EDITOR) && CONJURE_BUILD_EDITOR
     if (desc.enableImGui && desc.swapchain != nullptr) {
         gpu_resource_cache *cache = state.resources.get();
-        imgui_texture_resolver resolver = [cache](gpu_texture_id id) -> nvrhi::ITexture * {
+        imgui_texture_resolver resolver = [cache](gpu_texture_id id) -> imgui_sampled_texture {
             if (!cache->is_texture_ready(id)) {
-                return nullptr;
+                return {};
             }
-            return cache->resolve_texture(id).texture.Get();
+            const gpu_texture &mirror = cache->resolve_texture(id);
+            return {mirror.texture.Get(), mirror.filter};
         };
         CONJURE_TRY_ASSIGN(
           state.imgui,
