@@ -6,6 +6,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/result.h"
 
 #include <string>
@@ -25,7 +26,7 @@ namespace conjure::editor {
 
         void remove_note(const std::filesystem::path &file) {
             std::error_code error = {};
-            std::filesystem::remove(file, error);
+            std::filesystem::remove(core::native_path(file), error);
             if (error) {
                 CONJURE_LOG_WARN(
                   LOG_EDITOR,
@@ -68,7 +69,7 @@ namespace conjure::editor {
         // The note of another folder that still waits for its repair would be lost: this one takes its place.
         repair_noted_export(projectRoot);
         std::error_code ignored = {};
-        std::filesystem::create_directories(mFile.parent_path(), ignored);
+        std::filesystem::create_directories(core::native_path(mFile.parent_path()), ignored);
         core::json::document note = core::json::document::object();
         note.set("directory", to_utf8(folder));
         const core::result<void> written = note.write_file(mFile, true);
@@ -91,7 +92,7 @@ namespace conjure::editor {
     void repair_noted_export(const std::filesystem::path &projectRoot) {
         const std::filesystem::path file = projectRoot / NOTE_FILE;
         std::error_code ignored = {};
-        if (!std::filesystem::exists(file, ignored)) {
+        if (!std::filesystem::exists(core::native_path(file), ignored)) {
             return;
         }
         const core::result<core::json::document> note = core::json::document::parse_file(file);
@@ -102,7 +103,7 @@ namespace conjure::editor {
             remove_note(file);
             return;
         }
-        if (std::filesystem::exists(folder, ignored) && repair(folder)) {
+        if (std::filesystem::exists(core::native_path(folder), ignored) && repair(folder)) {
             remove_note(file);
         }
     }

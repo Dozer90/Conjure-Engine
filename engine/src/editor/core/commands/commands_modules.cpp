@@ -4,6 +4,7 @@
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/play_controller.h"
 
+#include "conjure/core/native_path.h"
 #include "conjure/core/process.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/engine/project.h"
@@ -245,7 +246,7 @@ namespace conjure::editor::support {
                 directory = context.project()->root_directory() / directory;
             }
             std::error_code ignored = {};
-            if (!std::filesystem::is_directory(directory, ignored)) {
+            if (!std::filesystem::is_directory(core::native_path(directory), ignored)) {
                 return unusable_path(directory, "not a directory");
             }
             const core::result<modules::discover_report> found = manager->discover(directory);
@@ -579,7 +580,7 @@ namespace conjure::editor::support {
             }
             if (!preset.empty()) {
                 arguments = {"--build", "--preset", preset, "--config", std::string(configuration)};
-            } else if (std::filesystem::is_directory(moduleRoot / "build", ignored)) {
+            } else if (std::filesystem::is_directory(core::native_path(moduleRoot / "build"), ignored)) {
                 arguments = {"--build", (
                   moduleRoot / "build"
                 ).generic_string(), "--config", std::string(configuration)};

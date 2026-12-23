@@ -8,6 +8,7 @@
 
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/jobs/main_thread.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
@@ -65,7 +66,7 @@ namespace conjure::editor {
         /// Writes an encoded file. The messages leave the path out: finish() names it in the reply.
         /// </summary>
         core::result<void> write_bytes(const std::filesystem::path &path, std::span<const std::byte> bytes) {
-            std::ofstream stream(path, std::ios::binary | std::ios::trunc);
+            std::ofstream stream(core::native_path(path), std::ios::binary | std::ios::trunc);
             if (!stream.is_open()) {
                 return core::make_error(core::error_code::IO_FAILURE, "the file cannot be opened for writing");
             }
@@ -87,7 +88,7 @@ namespace conjure::editor {
         ) {
             std::error_code ignored = {};
             if (request.path.has_parent_path()) {
-                std::filesystem::create_directories(request.path.parent_path(), ignored);
+                std::filesystem::create_directories(core::native_path(request.path.parent_path()), ignored);
             }
             if (request.format == screenshot_format::PNG) {
                 return image.save_png(request.path);

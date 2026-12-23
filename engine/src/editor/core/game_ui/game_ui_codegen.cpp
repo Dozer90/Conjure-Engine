@@ -2,6 +2,7 @@
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/core/error.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/types.h"
 #include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/native_file_system.h"
@@ -586,7 +587,7 @@ namespace conjure::editor::game_ui {
 
         core::result<std::optional<std::string>> read_state(const std::filesystem::path &file) {
             std::error_code error = {};
-            const std::filesystem::file_status status = std::filesystem::symlink_status(file, error);
+            const std::filesystem::file_status status = std::filesystem::symlink_status(core::native_path(file), error);
             if (status.type() == std::filesystem::file_type::not_found) {
                 return std::optional<std::string>();
             }
@@ -597,7 +598,7 @@ namespace conjure::editor::game_ui {
             if (status.type() != std::filesystem::file_type::regular) {
                 return io_failure(file, "read", "not a regular file");
             }
-            std::ifstream input(file, std::ios::binary);
+            std::ifstream input(core::native_path(file), std::ios::binary);
             if (!input.is_open()) {
                 return io_failure(file, "read", "the file cannot be opened");
             }
@@ -616,7 +617,7 @@ namespace conjure::editor::game_ui {
                 return core::result<void>::success();
             }
             std::error_code error = {};
-            std::filesystem::remove(file, error);
+            std::filesystem::remove(core::native_path(file), error);
             if (error) {
                 return io_failure(file, "remove", core::system_error_message(error));
             }

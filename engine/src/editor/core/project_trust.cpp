@@ -8,6 +8,7 @@
 #include "conjure/core/error.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
 
@@ -79,7 +80,8 @@ namespace conjure::editor {
         }
         // Resolved by the file system, not lexically: a link to a trusted folder is that folder, and a folder
         // reached through a link somebody retargeted is not the one that was trusted.
-        std::filesystem::path resolved = std::filesystem::weakly_canonical(absolute, failure);
+        std::filesystem::path resolved =
+          core::display_path(std::filesystem::weakly_canonical(core::native_path(absolute), failure));
         if (failure) {
             return core::error(
               core::error_code::IO_FAILURE,
@@ -237,7 +239,7 @@ namespace conjure::editor {
             );
         }
         std::error_code failure = {};
-        const std::uintmax_t size = std::filesystem::file_size(mStoreFile, failure);
+        const std::uintmax_t size = std::filesystem::file_size(core::native_path(mStoreFile), failure);
         if (failure) {
             return core::error(
               core::error_code::IO_FAILURE,
@@ -251,7 +253,7 @@ namespace conjure::editor {
             );
         }
         std::string text(static_cast<usize>(size), '\0');
-        std::ifstream stream(mStoreFile, std::ios::binary);
+        std::ifstream stream(core::native_path(mStoreFile), std::ios::binary);
         stream.read(text.data(), static_cast<std::streamsize>(text.size()));
         if (!stream.is_open() || static_cast<usize>(stream.gcount()) != text.size()) {
             return core::error(core::error_code::IO_FAILURE, "it cannot be read");
@@ -332,7 +334,7 @@ namespace conjure::editor {
         const std::filesystem::path folder = mStoreFile.parent_path();
         if (!folder.empty()) {
             std::error_code failure = {};
-            std::filesystem::create_directories(folder, failure);
+            std::filesystem::create_directories(core::native_path(folder), failure);
             if (failure) {
                 return core::error(
                   core::error_code::IO_FAILURE,

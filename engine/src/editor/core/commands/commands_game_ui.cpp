@@ -4,6 +4,7 @@
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_meta.h"
 #include "conjure/core/hash.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/core/vfs/path_utils.h"
@@ -972,13 +973,13 @@ namespace conjure::editor::support {
         /// </summary>
         [[nodiscard]] core::result<std::optional<std::string>> read_project_file(const std::filesystem::path &file) {
             std::error_code error = {};
-            if (!std::filesystem::exists(file, error)) {
+            if (!std::filesystem::exists(core::native_path(file), error)) {
                 if (error) {
                     return unusable_path(file, error.message());
                 }
                 return std::optional<std::string>();
             }
-            std::ifstream input(file, std::ios::binary);
+            std::ifstream input(core::native_path(file), std::ios::binary);
             if (!input.is_open()) {
                 return unusable_path(file, "the file cannot be opened");
             }

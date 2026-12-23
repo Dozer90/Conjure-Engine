@@ -5,6 +5,7 @@
 #include "conjure/editor/log_category.h"
 
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/text/font_check.h"
@@ -192,7 +193,7 @@ namespace conjure::editor::kit::text {
     std::optional<font_file> read_font_file(const std::filesystem::path &path, std::string_view family) {
         const std::string shown = font_path_text(path);
         std::error_code ignored = {};
-        const std::uintmax_t size = std::filesystem::file_size(path, ignored);
+        const std::uintmax_t size = std::filesystem::file_size(core::native_path(path), ignored);
         if (ignored || size > MAX_FONT_FILE_SIZE) {
             CONJURE_LOG_WARN(
               LOG_EDITOR,

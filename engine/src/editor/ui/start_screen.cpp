@@ -9,6 +9,7 @@
 #include "conjure/editor/log_category.h"
 
 #include "conjure/core/error.h"
+#include "conjure/core/native_path.h"
 #include "conjure/engine/engine_version.h"
 #include "conjure/engine/project.h"
 
@@ -112,7 +113,7 @@ namespace conjure::editor::ui {
             entry.name = project.name.empty() ? support::utf8_from_path(project.root.filename()) : project.name;
             entry.rootText = support::utf8_from_path(project.root);
             std::error_code ignored = {};
-            entry.missing = !std::filesystem::is_regular_file(project.root / projectFile, ignored);
+            entry.missing = !std::filesystem::is_regular_file(core::native_path(project.root / projectFile), ignored);
             mEntries.push_back(std::move(entry));
         }
         mListed = true;

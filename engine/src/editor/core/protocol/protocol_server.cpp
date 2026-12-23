@@ -6,6 +6,7 @@
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/log_category.h"
 
+#include "conjure/core/native_path.h"
 #include "conjure/core/vfs/native_file_system.h"
 
 #include <algorithm>
@@ -666,12 +667,12 @@ namespace conjure::editor {
         }
         std::error_code ignored = {};
         const std::filesystem::path directory = session_directory(projectRoot);
-        std::filesystem::create_directories(directory, ignored);
+        std::filesystem::create_directories(core::native_path(directory), ignored);
         mSessionDirectory = directory;
         // The tokens first: a client that finds the port file can then read a token beside it.
         write_token_files(directory);
         mPortFile = directory / std::filesystem::path(PORT_FILE_NAME);
-        std::ofstream stream(mPortFile, std::ios::binary | std::ios::trunc);
+        std::ofstream stream(core::native_path(mPortFile), std::ios::binary | std::ios::trunc);
         if (!stream.is_open()) {
             CONJURE_LOG_WARN(LOG_EDITOR, "ai protocol: cannot write {}", mPortFile.generic_string());
             mPortFile.clear();
@@ -711,7 +712,7 @@ namespace conjure::editor {
         // A token file of an earlier session, or one written before the token changed, would name a token
         // that no longer works.
         std::error_code ignored = {};
-        std::filesystem::remove(file, ignored);
+        std::filesystem::remove(core::native_path(file), ignored);
         if (fullControl) {
             CONJURE_LOG_WARN(
               LOG_EDITOR,
@@ -732,15 +733,15 @@ namespace conjure::editor {
     void protocol_server::remove_session_files() {
         std::error_code ignored = {};
         if (!mPortFile.empty()) {
-            std::filesystem::remove(mPortFile, ignored);
+            std::filesystem::remove(core::native_path(mPortFile), ignored);
             mPortFile.clear();
         }
         if (!mTokenFile.empty()) {
-            std::filesystem::remove(mTokenFile, ignored);
+            std::filesystem::remove(core::native_path(mTokenFile), ignored);
             mTokenFile.clear();
         }
         if (!mInspectTokenFile.empty()) {
-            std::filesystem::remove(mInspectTokenFile, ignored);
+            std::filesystem::remove(core::native_path(mInspectTokenFile), ignored);
             mInspectTokenFile.clear();
         }
         mSessionDirectory.clear();

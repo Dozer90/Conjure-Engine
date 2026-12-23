@@ -8,6 +8,7 @@
 #include "conjure/editor/ui/theme_applier.h"
 
 #include "conjure/core/json/document.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/core/vfs/path_utils.h"
@@ -723,9 +724,9 @@ namespace conjure::editor::ui {
         }
         std::filesystem::path target = resolved.value();
         std::error_code ignored = {};
-        if (std::filesystem::is_directory(target, ignored)) {
+        if (std::filesystem::is_directory(core::native_path(target), ignored)) {
             target /= theme_file_name(entry->value.name);
-        } else if (!std::filesystem::is_directory(target.parent_path(), ignored)) {
+        } else if (!std::filesystem::is_directory(core::native_path(target.parent_path()), ignored)) {
             const core::error error(
               core::error_code::NOT_FOUND,
               std::format("The folder {} does not exist.", support::utf8_from_path(target.parent_path()))

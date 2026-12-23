@@ -11,6 +11,7 @@
 
 #include "conjure/core/json/value.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
 #include "conjure/scene/scene.h"
@@ -104,7 +105,8 @@ namespace conjure::editor::ui {
                 return false;
             }
             std::error_code ignored = {};
-            return std::filesystem::exists(folder / std::filesystem::path(SCRIPT_PROJECT_FILE), ignored);
+            const std::filesystem::path project = folder / std::filesystem::path(SCRIPT_PROJECT_FILE);
+            return std::filesystem::exists(core::native_path(project), ignored);
         }
 
         /// <summary>

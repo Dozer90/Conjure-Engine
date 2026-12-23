@@ -6,6 +6,7 @@
 #include "conjure/editor/project_trust.h"
 
 #include "conjure/core/error.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/path_utils.h"
 #include "conjure/engine/project.h"
@@ -49,7 +50,7 @@ namespace conjure::editor::ui::project_flow {
         }
         std::error_code ignored = {};
         const std::filesystem::path projectFile = std::filesystem::path(engine::PROJECT_FILE_NAME);
-        if (folder.filename() == projectFile && std::filesystem::is_regular_file(folder, ignored)) {
+        if (folder.filename() == projectFile && std::filesystem::is_regular_file(core::native_path(folder), ignored)) {
             folder = folder.parent_path();
         }
         // A trailing separator leaves an empty file name behind; the project's own root never has one.
@@ -57,17 +58,17 @@ namespace conjure::editor::ui::project_flow {
             folder = folder.parent_path();
         }
         const std::string shown = support::utf8_from_path(folder);
-        if (!std::filesystem::exists(folder, ignored)) {
+        if (!std::filesystem::exists(core::native_path(folder), ignored)) {
             return core::make_error(core::error_code::NOT_FOUND, "'{}' does not exist.", shown);
         }
-        if (!std::filesystem::is_directory(folder, ignored)) {
+        if (!std::filesystem::is_directory(core::native_path(folder), ignored)) {
             return core::make_error(
               core::error_code::INVALID_ARGUMENT,
               "'{}' is a file. Enter the folder that holds the project's project.json.",
               shown
             );
         }
-        if (!std::filesystem::is_regular_file(folder / projectFile, ignored)) {
+        if (!std::filesystem::is_regular_file(core::native_path(folder / projectFile), ignored)) {
             return core::make_error(
               core::error_code::NOT_FOUND,
               "'{}' is not a Conjure project: it holds no project.json. Pick the project's own folder, or make a new "
@@ -104,32 +105,33 @@ namespace conjure::editor::ui::project_flow {
         }
         std::error_code ignored = {};
         const std::string shownParent = support::utf8_from_path(parent);
-        if (!std::filesystem::exists(parent, ignored)) {
+        if (!std::filesystem::exists(core::native_path(parent), ignored)) {
             return core::make_error(core::error_code::NOT_FOUND, "The folder '{}' does not exist.", shownParent);
         }
-        if (!std::filesystem::is_directory(parent, ignored)) {
+        if (!std::filesystem::is_directory(core::native_path(parent), ignored)) {
             return core::make_error(core::error_code::INVALID_ARGUMENT, "'{}' is a file, not a folder.", shownParent);
         }
         const std::filesystem::path folder = parent / support::path_from_utf8(projectName);
         const std::string shown = support::utf8_from_path(folder);
-        if (!std::filesystem::exists(folder, ignored)) {
+        if (!std::filesystem::exists(core::native_path(folder), ignored)) {
             return folder;
         }
-        if (std::filesystem::is_regular_file(folder / std::filesystem::path(engine::PROJECT_FILE_NAME), ignored)) {
+        const std::filesystem::path projectFile = folder / std::filesystem::path(engine::PROJECT_FILE_NAME);
+        if (std::filesystem::is_regular_file(core::native_path(projectFile), ignored)) {
             return core::make_error(
               core::error_code::ALREADY_EXISTS,
               "'{}' already holds a project. Open it instead, or choose another name.",
               shown
             );
         }
-        if (!std::filesystem::is_directory(folder, ignored)) {
+        if (!std::filesystem::is_directory(core::native_path(folder), ignored)) {
             return core::make_error(
               core::error_code::ALREADY_EXISTS,
               "A file called '{}' is in the way. Choose another name.",
               shown
             );
         }
-        if (!std::filesystem::is_empty(folder, ignored)) {
+        if (!std::filesystem::is_empty(core::native_path(folder), ignored)) {
             return core::make_error(
               core::error_code::ALREADY_EXISTS,
               "'{}' already exists and is not empty. Choose another name.",

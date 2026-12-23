@@ -6,6 +6,7 @@
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_meta.h"
 #include "conjure/assets/asset_type_registry.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/file_system.h"
@@ -548,10 +549,14 @@ namespace conjure::editor::support {
                 return "";
             }
             std::error_code sourceError = {};
-            const std::filesystem::path canonicalSource = std::filesystem::weakly_canonical(source, sourceError);
+            const std::filesystem::path canonicalSource =
+              core::display_path(std::filesystem::weakly_canonical(core::native_path(source), sourceError));
             std::error_code assetsError = {};
             const std::filesystem::path canonicalAssets =
-              std::filesystem::weakly_canonical(context.project()->assets_directory(), assetsError);
+              core::display_path(std::filesystem::weakly_canonical(
+                core::native_path(context.project()->assets_directory()),
+                assetsError
+              ));
             if (sourceError || assetsError) {
                 return "";
             }
@@ -570,14 +575,14 @@ namespace conjure::editor::support {
         /// </summary>
         core::result<std::string> read_source_file(const std::filesystem::path &source) {
             std::error_code error = {};
-            if (!std::filesystem::is_regular_file(source, error)) {
+            if (!std::filesystem::is_regular_file(core::native_path(source), error)) {
                 return unusable_path(source, "not a regular file");
             }
-            const std::uintmax_t size = std::filesystem::file_size(source, error);
+            const std::uintmax_t size = std::filesystem::file_size(core::native_path(source), error);
             if (error) {
                 return unusable_path(source, error.message());
             }
-            std::ifstream input(source, std::ios::binary);
+            std::ifstream input(core::native_path(source), std::ios::binary);
             if (!input.is_open()) {
                 return unusable_path(source, "the file cannot be opened");
             }

@@ -7,6 +7,7 @@
 #include "conjure/core/jobs/dedicated_thread.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/jobs/main_thread.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
@@ -72,19 +73,23 @@ namespace conjure::editor::support {
             // weakly_canonical treats a link to a missing target as a name still to be created and keeps it as
             // written, yet writing through it creates the target, wherever that is.
             std::error_code linkError = {};
-            const std::filesystem::file_status linkStatus = std::filesystem::symlink_status(full, linkError);
-            if (!linkError && std::filesystem::is_symlink(linkStatus) && !std::filesystem::exists(full, linkError)) {
+            const std::filesystem::path nativeFull = core::native_path(full);
+            const std::filesystem::file_status linkStatus = std::filesystem::symlink_status(nativeFull, linkError);
+            const bool isLink = !linkError && std::filesystem::is_symlink(linkStatus);
+            if (isLink && !std::filesystem::exists(nativeFull, linkError)) {
                 return invalid_args(std::format("'{}' is a link to a missing file", text));
             }
             // weakly_canonical resolves links in the existing part of both paths and answers the on-disk
             // spelling, so a drive letter or directory written in another case still compares equal, and the
             // containment test runs on whole components rather than on a byte prefix.
             std::error_code error = {};
-            const std::filesystem::path canonicalRoot = std::filesystem::weakly_canonical(root, error);
+            const std::filesystem::path canonicalRoot =
+              core::display_path(std::filesystem::weakly_canonical(core::native_path(root), error));
             if (error) {
                 return io_error(std::format("cannot resolve '{}': {}", root.generic_string(), error.message()));
             }
-            const std::filesystem::path canonicalFull = std::filesystem::weakly_canonical(full, error);
+            const std::filesystem::path canonicalFull =
+              core::display_path(std::filesystem::weakly_canonical(nativeFull, error));
             if (error) {
                 return invalid_args(std::format("'{}' is not a usable path: {}", text, error.message()));
             }
@@ -118,10 +123,10 @@ namespace conjure::editor::support {
         /// </summary>
         core::result<std::string> read_text(const std::filesystem::path &file) {
             std::error_code probe = {};
-            if (!std::filesystem::is_regular_file(file, probe)) {
+            if (!std::filesystem::is_regular_file(core::native_path(file), probe)) {
                 return unusable_path(file, "not a regular file");
             }
-            std::ifstream input(file, std::ios::binary);
+            std::ifstream input(core::native_path(file), std::ios::binary);
             if (!input.is_open()) {
                 return unusable_path(file, "the file cannot be opened");
             }
@@ -172,7 +177,7 @@ namespace conjure::editor::support {
         core::result<bool> ensure_csproj(const std::filesystem::path &root) {
             const std::filesystem::path project = root / std::filesystem::path(PROJECT_FILE_NAME);
             std::error_code ignored = {};
-            if (std::filesystem::exists(project, ignored)) {
+            if (std::filesystem::exists(core::native_path(project), ignored)) {
                 return false;
             }
             CONJURE_TRY(write_text(project, detail::GAME_PROJECT_TEMPLATE));
@@ -196,7 +201,7 @@ namespace conjure::editor::support {
             core::result<void> written = write_text(file, text);
             if (!written.has_value() && createdProject) {
                 std::error_code ignored = {};
-                std::filesystem::remove(root / std::filesystem::path(PROJECT_FILE_NAME), ignored);
+                std::filesystem::remove(core::native_path(root / std::filesystem::path(PROJECT_FILE_NAME)), ignored);
             }
             return written;
         }
@@ -210,10 +215,11 @@ namespace conjure::editor::support {
         core::result<std::vector<std::filesystem::path>> script_sources(const std::filesystem::path &root) {
             std::vector<std::filesystem::path> files = {};
             std::error_code error = {};
-            if (!std::filesystem::is_directory(root, error)) {
+            if (!std::filesystem::is_directory(core::native_path(root), error)) {
                 return files;
             }
-            std::filesystem::recursive_directory_iterator iterator(root, error);
+            const std::filesystem::path walkRoot = core::native_walk_root(root);
+            std::filesystem::recursive_directory_iterator iterator(walkRoot, error);
             const std::filesystem::recursive_directory_iterator end = {};
             while (!error && iterator != end) {
                 const std::filesystem::directory_entry &entry = *iterator;
@@ -224,7 +230,7 @@ namespace conjure::editor::support {
                         iterator.disable_recursion_pending();
                     }
                 } else if (entry.is_regular_file(ignored) && entry.path().extension() == ".cs") {
-                    files.push_back(entry.path());
+                    files.push_back(root / entry.path().lexically_relative(walkRoot));
                 }
                 iterator.increment(error);
             }
@@ -392,7 +398,7 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(const std::filesystem::path root, scripts_root(context));
             const std::filesystem::path file = root / std::filesystem::path(std::string(name) + ".cs");
             std::error_code ignored = {};
-            if (std::filesystem::exists(file, ignored)) {
+            if (std::filesystem::exists(core::native_path(file), ignored)) {
                 return invalid_args(std::format("'{}' already exists", relative_script_path(root, file)));
             }
             std::string text = core::str::replace_all(source, "{NAMESPACE}", ns);
@@ -428,7 +434,7 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(const std::filesystem::path root, scripts_root(invocation.context));
             const std::string relative = relative_script_path(root, file);
             std::error_code ignored = {};
-            const bool existed = std::filesystem::exists(file, ignored);
+            const bool existed = std::filesystem::exists(core::native_path(file), ignored);
             std::string previous = "";
             if (existed) {
                 CONJURE_TRY_ASSIGN(previous, read_text(file));
@@ -455,7 +461,7 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(const std::filesystem::path root, scripts_root(invocation.context));
             CONJURE_TRY_ASSIGN(const std::string previous, read_text(file));
             std::error_code error = {};
-            if (!std::filesystem::remove(file, error)) {
+            if (!std::filesystem::remove(core::native_path(file), error)) {
                 return io_error(std::format("cannot delete '{}'", file.generic_string()));
             }
             const std::string relative = relative_script_path(root, file);
@@ -464,7 +470,7 @@ namespace conjure::editor::support {
             bool projectRemoved = false;
             if (bool_or(invocation.args, "project", false) && scripts_root_empty(root)) {
                 const std::filesystem::path project = root / std::filesystem::path(PROJECT_FILE_NAME);
-                projectRemoved = std::filesystem::remove(project, error);
+                projectRemoved = std::filesystem::remove(core::native_path(project), error);
             }
             command_outcome outcome = {};
             outcome.label = std::format("Delete '{}'", relative);
@@ -747,7 +753,7 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(const std::filesystem::path root, scripts_root(context));
             const std::filesystem::path project = root / std::filesystem::path(PROJECT_FILE_NAME);
             std::error_code ignored = {};
-            if (!std::filesystem::exists(project, ignored)) {
+            if (!std::filesystem::exists(core::native_path(project), ignored)) {
                 return core::make_error(
                   protocol_error_code::PATH_NOT_FOUND,
                   "no scripts/Game.csproj: create a script first"
@@ -837,7 +843,7 @@ namespace conjure::editor::support {
               project_relative_path(context, project->description().scripting.gameAssembly);
             std::error_code ignored = {};
             if (configured.lexically_normal() == loaded.lexically_normal() ||
-                std::filesystem::equivalent(configured, loaded, ignored)) {
+                std::filesystem::equivalent(core::native_path(configured), core::native_path(loaded), ignored)) {
                 return;
             }
             CONJURE_LOG_WARN(
@@ -872,7 +878,7 @@ namespace conjure::editor::support {
                 assembly = root / "bin" / std::filesystem::path(context.last_script_configuration()) / "Game.dll";
             }
             std::error_code probe = {};
-            if (!std::filesystem::is_regular_file(assembly, probe)) {
+            if (!std::filesystem::is_regular_file(core::native_path(assembly), probe)) {
                 // Nothing there is a build that never ran; something there that is not a file (a directory named
                 // like the assembly) is IO_ERROR as in every other command (D20).
                 core::error unusable = unusable_path(assembly, "not a regular file");

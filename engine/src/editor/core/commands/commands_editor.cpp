@@ -3,6 +3,7 @@
 #include "conjure/editor/headless_runner.h"
 #include "conjure/editor/play_controller.h"
 
+#include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 
 #include <filesystem>
@@ -287,10 +288,10 @@ namespace conjure::editor::support {
             const bool keepGoing = bool_or(invocation.args, "keepGoing", false);
             const std::filesystem::path file = project_relative_path(invocation.context, pathText);
             std::error_code probe = {};
-            if (!std::filesystem::is_regular_file(file, probe)) {
+            if (!std::filesystem::is_regular_file(core::native_path(file), probe)) {
                 return unusable_path(file, "not a regular file");
             }
-            std::ifstream input(file, std::ios::binary);
+            std::ifstream input(core::native_path(file), std::ios::binary);
             if (!input.is_open()) {
                 return unusable_path(file, "the file cannot be opened");
             }

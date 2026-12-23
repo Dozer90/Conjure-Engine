@@ -11,6 +11,7 @@
 #include "conjure/assets/asset_meta.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/native_file_system.h"
@@ -50,10 +51,10 @@ namespace conjure::editor::ui {
         /// </summary>
         [[nodiscard]] std::filesystem::path canonical_assets(editor_context &context) {
             std::error_code error = {};
-            std::filesystem::path assets = std::filesystem::weakly_canonical(
-              context.project()->assets_directory(),
+            std::filesystem::path assets = core::display_path(std::filesystem::weakly_canonical(
+              core::native_path(context.project()->assets_directory()),
               error
-            );
+            ));
             return error ? std::filesystem::path() : assets;
         }
 
@@ -69,7 +70,8 @@ namespace conjure::editor::ui {
                 return std::nullopt;
             }
             std::error_code error = {};
-            const std::filesystem::path canonical = std::filesystem::weakly_canonical(path, error);
+            const std::filesystem::path canonical =
+              core::display_path(std::filesystem::weakly_canonical(core::native_path(path), error));
             if (error) {
                 return std::nullopt;
             }
@@ -93,10 +95,10 @@ namespace conjure::editor::ui {
                 return relative;
             }
             std::error_code error = {};
-            const std::filesystem::path resolved = std::filesystem::weakly_canonical(
-              assets / support::path_from_utf8(relative),
+            const std::filesystem::path resolved = core::display_path(std::filesystem::weakly_canonical(
+              core::native_path(assets / support::path_from_utf8(relative)),
               error
-            );
+            ));
             if (error) {
                 return relative;
             }
@@ -241,7 +243,7 @@ namespace conjure::editor::ui {
         /// </summary>
         [[nodiscard]] u64 size_of(const std::filesystem::path &path) {
             std::error_code error = {};
-            const std::uintmax_t size = std::filesystem::file_size(path, error);
+            const std::uintmax_t size = std::filesystem::file_size(core::native_path(path), error);
             return error ? 0 : static_cast<u64>(size);
         }
 
@@ -308,7 +310,7 @@ namespace conjure::editor::ui {
                         // A link to a folder is never followed (it can lead anywhere, the drop itself included); a
                         // link to a file is copied as the file it names.
                         std::error_code error = {};
-                        if (std::filesystem::is_directory(entry.path, error)) {
+                        if (std::filesystem::is_directory(core::native_path(entry.path), error)) {
                             plan.folderLinks.push_back(support::utf8_from_path(entry.path));
                             plan.reported = true;
                             CONJURE_LOG_WARN(
@@ -318,7 +320,7 @@ namespace conjure::editor::ui {
                             );
                             continue;
                         }
-                        isFile = std::filesystem::is_regular_file(entry.path, error);
+                        isFile = std::filesystem::is_regular_file(core::native_path(entry.path), error);
                     }
                     // Sidecars stay behind: each import writes the .meta of its own copy.
                     if (!isFile || assets::is_meta_path(leaf)) {
@@ -330,7 +332,9 @@ namespace conjure::editor::ui {
                     }
                     found_file file = {};
                     const core::result<std::filesystem::path> readable = reader.to_native(child);
-                    file.disk = readable.has_value() ? readable.value() : entry.path;
+                    // The usual form where it names the file too: the import's messages and the audit log show it.
+                    const bool usual = !readable.has_value() || core::native_path(entry.path) == readable.value();
+                    file.disk = usual ? entry.path : readable.value();
                     file.source = native_utf8(file.disk);
                     file.relative = prefix.empty() ? child : prefix + "/" + child;
                     file.inPlace = inPlace;
@@ -412,7 +416,7 @@ namespace conjure::editor::ui {
         const std::filesystem::path assets = canonical_assets(context);
         std::error_code spaceError = {};
         const std::filesystem::space_info space = std::filesystem::space(
-          context.project()->assets_directory(),
+          core::native_path(context.project()->assets_directory()),
           spaceError
         );
         if (!spaceError) {
@@ -422,7 +426,7 @@ namespace conjure::editor::ui {
         if (paths.size() == 1) {
             const std::filesystem::path path = support::path_from_utf8(paths.front());
             std::error_code error = {};
-            if (!std::filesystem::is_directory(path, error)) {
+            if (!std::filesystem::is_directory(core::native_path(path), error)) {
                 // One file alone: asset.import as a typed path, which refuses what it cannot import with its reason.
                 drop_file file = {};
                 file.source = paths.front();
@@ -459,7 +463,7 @@ namespace conjure::editor::ui {
             }
             const std::filesystem::path path = support::path_from_utf8(dropped);
             std::error_code error = {};
-            if (std::filesystem::is_directory(path, error)) {
+            if (std::filesystem::is_directory(core::native_path(path), error)) {
                 // A dropped drive root has no name: its files keep only their layout.
                 const std::filesystem::path source = path.has_filename() ? path : path.parent_path();
                 const std::optional<std::string> inside = inside_assets(assets, source);
@@ -471,7 +475,7 @@ namespace conjure::editor::ui {
                 walk_folder(source, prefix, inside.has_value(), fileCap, count, plan, found, foundFolders);
                 continue;
             }
-            if (!std::filesystem::is_regular_file(path, error)) {
+            if (!std::filesystem::is_regular_file(core::native_path(path), error)) {
                 CONJURE_LOG_WARN(LOG_EDITOR, "ui: the dropped '{}' is neither a file nor a folder", dropped);
                 plan.reported = true;
                 continue;

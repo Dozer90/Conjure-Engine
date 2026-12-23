@@ -6,6 +6,7 @@
 #include "conjure/editor/protocol/protocol_server.h"
 
 #include "conjure/core/clock.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/native_file_system.h"
@@ -82,11 +83,11 @@ namespace conjure::editor::support {
             const bool notFound = project.get_error().is(engine::engine_error::PROJECT_NOT_FOUND);
             const std::filesystem::path file = root / std::filesystem::path(engine::PROJECT_FILE_NAME);
             std::error_code ignored = {};
-            if (notFound && std::filesystem::exists(file, ignored)) {
+            if (notFound && std::filesystem::exists(core::native_path(file), ignored)) {
                 return unusable_path(file, "not a readable project file");
             }
-            const bool isFolder = std::filesystem::is_directory(root, ignored);
-            if (notFound && !isFolder && std::filesystem::exists(root, ignored)) {
+            const bool isFolder = std::filesystem::is_directory(core::native_path(root), ignored);
+            if (notFound && !isFolder && std::filesystem::exists(core::native_path(root), ignored)) {
                 return unusable_path(root, "not a directory");
             }
             return wrap(project.get_error());
@@ -121,7 +122,7 @@ namespace conjure::editor::support {
             }
             const std::filesystem::path root = std::filesystem::path(std::string(pathText));
             std::error_code ignored = {};
-            if (std::filesystem::exists(root / "project.json", ignored)) {
+            if (std::filesystem::exists(core::native_path(root / "project.json"), ignored)) {
                 return invalid_args(std::format("'{}' already holds a project.json", root.generic_string()));
             }
             // Fresh only when this call made the folder, under the account that runs the editor. An empty folder
@@ -129,11 +130,12 @@ namespace conjure::editor::support {
             // Asking create_directories, not looking first, leaves no moment for someone to make it in between.
             const std::filesystem::path folder = root.has_filename() ? root : root.parent_path();
             std::error_code createFailure = {};
-            const bool freshFolder = std::filesystem::create_directories(folder, createFailure) && !createFailure;
-            std::filesystem::create_directories(root / "assets" / "scenes", ignored);
-            std::filesystem::create_directories(root / "assets" / "prefabs", ignored);
-            std::filesystem::create_directories(root / "scripts", ignored);
-            if (!std::filesystem::is_directory(root, ignored)) {
+            const bool freshFolder =
+              std::filesystem::create_directories(core::native_path(folder), createFailure) && !createFailure;
+            std::filesystem::create_directories(core::native_path(root / "assets" / "scenes"), ignored);
+            std::filesystem::create_directories(core::native_path(root / "assets" / "prefabs"), ignored);
+            std::filesystem::create_directories(core::native_path(root / "scripts"), ignored);
+            if (!std::filesystem::is_directory(core::native_path(root), ignored)) {
                 return io_error(std::format("cannot create '{}'", root.generic_string()));
             }
             // Built as a document so any name (quotes, backslashes, control characters) serialises correctly.
@@ -694,7 +696,7 @@ namespace conjure::editor::support {
             const std::filesystem::path scripts =
               context.project()->root_directory() / std::filesystem::path(SCRIPTS_PROJECT);
             std::error_code probe = {};
-            if (!std::filesystem::is_regular_file(scripts, probe)) {
+            if (!std::filesystem::is_regular_file(core::native_path(scripts), probe)) {
                 return {};
             }
             return scripts;
@@ -730,13 +732,14 @@ namespace conjure::editor::support {
             const std::filesystem::path prebuilt = context.prebuilt_managed_directory();
             const std::filesystem::path manifest =
               prebuilt / std::filesystem::path(engine::export_pipeline::MANAGED_SDK_MANIFEST_NAME);
-            if (!prebuilt.empty() && std::filesystem::is_regular_file(manifest, probe)) {
+            if (!prebuilt.empty() && std::filesystem::is_regular_file(core::native_path(manifest), probe)) {
                 settings.prebuiltManagedDirectory = prebuilt;
                 settings.scriptsProject = game_scripts_project(context);
                 return core::result<void>::success();
             }
             const std::filesystem::path &bootstrap = context.bootstrap_project();
-            const bool fromSource = !bootstrap.empty() && std::filesystem::is_regular_file(bootstrap, probe);
+            const bool fromSource =
+              !bootstrap.empty() && std::filesystem::is_regular_file(core::native_path(bootstrap), probe);
             if (fromSource) {
                 settings.bootstrapProject = bootstrap;
                 settings.scriptsProject = game_scripts_project(context);
@@ -774,7 +777,8 @@ namespace conjure::editor::support {
                 return true;
             }
             std::error_code error = {};
-            const bool sameOnDisk = std::filesystem::equivalent(opened, current, error);
+            const bool sameOnDisk =
+              std::filesystem::equivalent(core::native_path(opened), core::native_path(current), error);
             return sameOnDisk && !error;
         }
 
@@ -1073,7 +1077,7 @@ namespace conjure::editor::support {
                 // missing one answers PATH_NOT_FOUND like every other missing path (code sweep F656) instead of
                 // the pipeline's IO_ERROR for the first file it cannot copy.
                 std::error_code ignored = {};
-                if (!std::filesystem::is_directory(settings.distributionDirectory, ignored)) {
+                if (!std::filesystem::is_directory(core::native_path(settings.distributionDirectory), ignored)) {
                     return unusable_path(settings.distributionDirectory, "not a directory");
                 }
             }

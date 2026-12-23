@@ -5,6 +5,7 @@
 #include "conjure/editor/protocol/protocol_server.h"
 
 #include "conjure/core/assert.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/path_utils.h"
@@ -347,7 +348,7 @@ namespace conjure::editor {
         }
         // equivalent() fails when either file is missing: a path that names nothing names no asset.
         std::error_code error = {};
-        return std::filesystem::equivalent(*named, *owned, error) && !error;
+        return std::filesystem::equivalent(core::native_path(*named), core::native_path(*owned), error) && !error;
     }
 
     bool editor_context::is_open_scene(const assets::asset_id &id) {

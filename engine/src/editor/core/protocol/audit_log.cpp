@@ -4,6 +4,7 @@
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/vfs/native_file_system.h"
 
 #include <algorithm>
@@ -177,7 +178,8 @@ namespace conjure::editor {
         /// </summary>
         [[nodiscard]] bool is_regular_file_itself(const std::filesystem::path &path) {
             std::error_code failure = {};
-            const std::filesystem::file_status status = std::filesystem::symlink_status(path, failure);
+            const std::filesystem::file_status status =
+              std::filesystem::symlink_status(core::native_path(path), failure);
             return !failure && std::filesystem::is_regular_file(status);
         }
     }
@@ -311,16 +313,16 @@ namespace conjure::editor {
 
     bool audit_log::open() {
         std::error_code ignored = {};
-        std::filesystem::create_directories(mDirectory, ignored);
+        std::filesystem::create_directories(core::native_path(mDirectory), ignored);
         // Files beyond the limit were not written under it: keeping them would break the bound.
         for (const std::filesystem::path &candidate : {file(), previous_file()}) {
             if (!is_regular_file_itself(candidate)) {
                 continue;
             }
             std::error_code unreadable = {};
-            const std::uintmax_t candidateSize = std::filesystem::file_size(candidate, unreadable);
+            const std::uintmax_t candidateSize = std::filesystem::file_size(core::native_path(candidate), unreadable);
             if (!unreadable && candidateSize > mMaxFileBytes) {
-                std::filesystem::remove(candidate, ignored);
+                std::filesystem::remove(core::native_path(candidate), ignored);
             }
         }
         const std::filesystem::path current = file();
@@ -345,8 +347,8 @@ namespace conjure::editor {
             }
         }
         std::error_code unreadable = {};
-        const std::uintmax_t size = std::filesystem::file_size(current, unreadable);
-        mStream.open(current, std::ios::binary | std::ios::app);
+        const std::uintmax_t size = std::filesystem::file_size(core::native_path(current), unreadable);
+        mStream.open(core::native_path(current), std::ios::binary | std::ios::app);
         if (unreadable || !mStream.is_open()) {
             // Without its size the file cannot be kept within the limit.
             fail("the file cannot be opened");
@@ -368,9 +370,9 @@ namespace conjure::editor {
             // A volume without owner-only files: an ordinary file is what it has. remove() takes a link
             // itself away, never its target.
             std::error_code ignored = {};
-            std::filesystem::remove(target, ignored);
+            std::filesystem::remove(core::native_path(target), ignored);
         }
-        mStream.open(target, std::ios::binary | std::ios::app);
+        mStream.open(core::native_path(target), std::ios::binary | std::ios::app);
         if (!mStream.is_open()) {
             fail("the file cannot be opened");
             return false;
@@ -383,14 +385,14 @@ namespace conjure::editor {
         close();
         const std::filesystem::path current = file();
         std::error_code failure = {};
-        std::filesystem::rename(current, previous_file(), failure);
+        std::filesystem::rename(core::native_path(current), core::native_path(previous_file()), failure);
         if (!failure) {
             return start_file(current);
         }
         // The move was refused: a folder has the other name, or a program holds one of the two files open in a
         // way that forbids it (a reader on Windows). The bound matters more than these records, so the full
         // file is emptied where it is; that needs no move, and the file keeps the permissions it has.
-        mStream.open(current, std::ios::binary | std::ios::trunc);
+        mStream.open(core::native_path(current), std::ios::binary | std::ios::trunc);
         if (!mStream.is_open()) {
             fail("the full file can neither be moved nor emptied");
             return false;

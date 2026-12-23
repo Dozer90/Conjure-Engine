@@ -9,6 +9,7 @@
 #include "conjure/core/assert.h"
 #include "conjure/core/dynamic_library.h"
 #include "conjure/core/json/writer.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/core/vfs/path_utils.h"
@@ -63,7 +64,7 @@ namespace conjure::editor::support {
 
     core::error unusable_path(const std::filesystem::path &path, std::string_view reason) {
         std::error_code error = {};
-        const std::filesystem::file_status status = std::filesystem::status(path, error);
+        const std::filesystem::file_status status = std::filesystem::status(core::native_path(path), error);
         if (status.type() == std::filesystem::file_type::not_found) {
             return path_not_found(std::format("cannot read '{}': no such file or folder", path.generic_string()));
         }
@@ -1059,7 +1060,7 @@ namespace conjure::editor::support {
     std::string missing_player_entry(const std::filesystem::path &directory) {
         for (const std::string &entry : player_entries()) {
             std::error_code ignored = {};
-            if (!std::filesystem::is_regular_file(directory / entry, ignored)) {
+            if (!std::filesystem::is_regular_file(core::native_path(directory / entry), ignored)) {
                 return entry;
             }
         }
@@ -1077,7 +1078,8 @@ namespace conjure::editor::support {
     core::result<std::filesystem::path> default_distribution_directory(const std::filesystem::path &player) {
         // symlink_status: a dangling link where player/ should be is a broken install too, not an absent one.
         std::error_code ignored = {};
-        if (std::filesystem::symlink_status(player, ignored).type() == std::filesystem::file_type::not_found) {
+        const std::filesystem::file_status status = std::filesystem::symlink_status(core::native_path(player), ignored);
+        if (status.type() == std::filesystem::file_type::not_found) {
             return std::filesystem::path();
         }
         const std::string missing = missing_player_entry(player);

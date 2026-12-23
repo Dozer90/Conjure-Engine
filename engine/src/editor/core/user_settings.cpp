@@ -6,6 +6,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
 
@@ -352,7 +353,8 @@ namespace conjure::editor {
             return false;
         }
         std::error_code error = {};
-        const bool equivalent = std::filesystem::equivalent(firstRoot, secondRoot, error);
+        const bool equivalent =
+          std::filesystem::equivalent(core::native_path(firstRoot), core::native_path(secondRoot), error);
         return equivalent && !error;
     }
 

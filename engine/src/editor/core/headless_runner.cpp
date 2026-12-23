@@ -7,6 +7,7 @@
 
 #include "conjure/core/clock.h"
 #include "conjure/core/json/writer.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/engine/exit_code.h"
 #include "conjure/engine/project.h"
@@ -102,9 +103,9 @@ namespace conjure::editor {
         if (!options.outputFile.empty()) {
             std::error_code ignored = {};
             if (options.outputFile.has_parent_path()) {
-                std::filesystem::create_directories(options.outputFile.parent_path(), ignored);
+                std::filesystem::create_directories(core::native_path(options.outputFile.parent_path()), ignored);
             }
-            file.open(options.outputFile, std::ios::binary | std::ios::trunc);
+            file.open(core::native_path(options.outputFile), std::ios::binary | std::ios::trunc);
             if (!file.is_open()) {
                 return core::make_error(
                   protocol_error_code::IO_ERROR,
@@ -277,8 +278,8 @@ namespace conjure::editor {
         // turned away here: a pipe or a device is as good a source as a regular file.
         std::error_code ignored = {};
         std::ifstream input = {};
-        if (!std::filesystem::is_directory(file, ignored)) {
-            input.open(file, std::ios::binary);
+        if (!std::filesystem::is_directory(core::native_path(file), ignored)) {
+            input.open(core::native_path(file), std::ios::binary);
         }
         if (!input.is_open()) {
             return core::make_error(
