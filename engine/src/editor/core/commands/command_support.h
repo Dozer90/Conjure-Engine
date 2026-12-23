@@ -21,6 +21,7 @@
 #include "conjure/scene/scene.h"
 
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -347,6 +348,17 @@ namespace conjure::editor::support {
     /// inside its mount (contained_relative_path).
     /// </summary>
     [[nodiscard]] core::result<std::string> checked_asset_path(std::string_view text);
+
+    /// <summary>
+    /// Check the file operation attached to an inverse or replay. A refused pair stays inert even when
+    /// history is copied for dispatch or another file later appears at the original path.
+    /// </summary>
+    [[nodiscard]] bool allow_asset_edit(
+      editor_context &context,
+      const std::shared_ptr<asset_edit> &edit,
+      bool undo,
+      bool independent = false
+    );
 
     /// <summary>
     /// The database-relative file path of an asset path ("assets://a/b.png" -> "<mount root>/a/b.png");

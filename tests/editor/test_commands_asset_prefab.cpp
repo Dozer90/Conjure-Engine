@@ -305,6 +305,140 @@ namespace {
 
 TEST_SUITE("editor/commands_asset_prefab") {
 
+    TEST_CASE("regression - #379 undo and redo leave moved, edited and adopted assets alone") {
+        for (std::string_view command : {"asset.import", "asset.create_material", "asset.restore"}) {
+            for (std::string_view change : {"move", "edit", "copy"}) {
+                CAPTURE(command);
+                CAPTURE(change);
+                editor_test::headless_editor editor = {};
+                auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+                const auto root = editor.project_directory() / "assets";
+                const std::string name = command == "asset.create_material" ? "sample.cmat" : "sample.gltf";
+                const auto original = root / name;
+                const auto originalMeta = root / (name + ".meta");
+                (void) editor.ok("asset.create_folder", core::json::object({{"path", "older"}}));
+                auto args = core::json::object({{"path", name}});
+                if (command == "asset.import") {
+                    write_file(editor.project_directory() / "incoming.gltf", TRIANGLE_GLTF);
+                    args = core::json::object({{"source", "incoming.gltf"}, {"destination", name}});
+                } else if (command == "asset.restore") {
+                    args.set("contentBase64", support::base64_encode(std::as_bytes(std::span(TRIANGLE_GLTF))));
+                }
+                const auto created = editor.ok(command, args);
+                const auto id = core::uuid::parse(created.root()["uuid"].as_string());
+                REQUIRE(id.has_value());
+                const std::string path = change == "edit" ? name : "elsewhere/" + name;
+                const auto file = root / path;
+                const auto meta = root / (path + ".meta");
+                if (change == "edit") {
+                    // Same length. The database has not seen the change yet.
+                    std::string bytes = editor_test::read_text_file(file);
+                    REQUIRE_FALSE(bytes.empty());
+                    bytes.back() = bytes.back() == ' ' ? '\n' : ' ';
+                    write_file(file, bytes);
+                } else {
+                    write_file(meta, editor_test::read_text_file(originalMeta));
+                    const std::string extra = change == "copy" ? "\n" : "";
+                    write_file(file, editor_test::read_text_file(original) + extra);
+                    std::error_code error = {};
+                    REQUIRE(std::filesystem::remove(original, error));
+                    REQUIRE(std::filesystem::remove(originalMeta, error));
+                    const auto adopted = database.add_file("assets://" + path);
+                    CONJURE_REQUIRE_OK(adopted);
+                    REQUIRE(adopted.value() == *id);
+                }
+                const std::string before = editor_test::read_text_file(file);
+                const std::string sidecar = editor_test::read_text_file(meta);
+                const auto check = [&]() {
+                    CHECK(database.find_by_path("assets://" + path) == id);
+                    CHECK(std::filesystem::exists(file));
+                    CHECK(std::filesystem::exists(meta));
+                    if (std::filesystem::exists(file) && std::filesystem::exists(meta)) {
+                        CHECK(editor_test::read_text_file(file) == before);
+                        CHECK(editor_test::read_text_file(meta) == sidecar);
+                    }
+                    if (change != "edit") {
+                        CHECK_FALSE(std::filesystem::exists(original));
+                        CHECK_FALSE(std::filesystem::exists(originalMeta));
+                    }
+                };
+                testing::log_capture logs = {};
+                const auto two = core::json::object({{"count", 2}});
+                CHECK(editor.ok("history.undo", two).root()["applied"].as_u64() == 2);
+                CHECK_FALSE(std::filesystem::exists(root / "older"));
+                check();
+                CHECK(logs.contains(core::log_level::WARN, name));
+                CHECK(editor.ok("history.redo", two).root()["applied"].as_u64() == 2);
+                check();
+                CHECK(logs.count(core::log_level::WARN) == 1);
+            }
+        }
+    }
+
+    TEST_CASE("regression - #379 one coalescing key cannot split the undo and redo of two files") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory() / "assets";
+        i64 index = 0;
+        for (std::string_view name : {"first.cmat", "last.cmat"}) {
+            protocol_request request = {};
+            request.id = make_id(++index);
+            request.clientId = editor.client_id();
+            request.command = "asset.create_material";
+            request.args = core::json::object({{"path", name}});
+            request.coalesceKey = 7;
+            const auto response = editor.context().dispatcher().dispatch(request);
+            REQUIRE(response.has_value());
+            REQUIRE(response->ok);
+        }
+        CHECK(editor.context().undo().size() == 2);
+        (void) editor.ok("history.undo");
+        CHECK(std::filesystem::exists(root / "first.cmat"));
+        CHECK_FALSE(std::filesystem::exists(root / "last.cmat"));
+        (void) editor.ok("history.redo");
+        CHECK(std::filesystem::exists(root / "first.cmat"));
+        CHECK(std::filesystem::exists(root / "last.cmat"));
+    }
+
+    TEST_CASE("regression - #379 a large external edit with the same length and timestamp survives undo") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor.project_directory() / "assets/padded.gltf";
+        std::string source = std::string(TRIANGLE_GLTF) + std::string(1024 * 1024, ' ');
+        write_file(editor.project_directory() / "source.gltf", source);
+        (void) editor.ok("asset.import", core::json::object({
+          {"source", "source.gltf"}, {"destination", "padded.gltf"}
+        }));
+        std::error_code error = {};
+        const auto time = std::filesystem::last_write_time(file, error);
+        REQUIRE_FALSE(error);
+        source[source.size() / 2] = '\n';
+        write_file(file, source);
+        std::filesystem::last_write_time(file, time, error);
+        REQUIRE_FALSE(error);
+        testing::log_capture logs = {};
+        (void) editor.ok("history.undo");
+        REQUIRE(std::filesystem::exists(file));
+        CHECK(editor_test::read_text_file(file) == source);
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(file) == source);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+    }
+
+    TEST_CASE("regression - #379 redo of a new asset leaves a new occupant untouched") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("asset.create_material", core::json::object({{"path", "item.cmat"}}));
+        (void) editor.ok("history.undo");
+        const auto file = editor.project_directory() / "assets/item.cmat";
+        write_file(file, "other work");
+        testing::log_capture logs = {};
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(file) == "other work");
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets/item.cmat.meta"));
+        CHECK(logs.contains(core::log_level::WARN, "item.cmat"));
+        (void) editor.ok("history.undo");
+        REQUIRE(std::filesystem::exists(file));
+        CHECK(editor_test::read_text_file(file) == "other work");
+    }
+
     TEST_CASE("asset.import - copies a file into assets://, imports it and undo deletes it with the same uuid") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path source = editor_test::write_tiny_png(

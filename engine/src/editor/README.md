@@ -136,6 +136,9 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    sends it too, because its callers settled the scene first.
    `asset.import` refuses a destination that exists unless `overwrite: true` (D10); the replace keeps the uuid,
    and its undo, like that of an `asset.restore` over an existing file, writes the old bytes and `.meta` back.
+   A copied import, new material or full restore records the destination, uuid, byte count and content hash.
+   Undo checks the current file and ownership. Redo checks what undo left. A move, different owner or external
+   edit leaves that operation and its paired replay inert, with one warning. Other steps remain available.
    An in-place `asset.import` or `asset.reimport` that assigns or switches an importer, or an in-place
    `asset.import` that changes its settings, records only the before and after `.meta` bytes. Restoring
    an unassigned importer returns the record to `NO_IMPORTER` without a cook. Restoring keeps the exact saved

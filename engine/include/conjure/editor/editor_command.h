@@ -11,6 +11,7 @@
 #include "conjure/core/types.h"
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -25,16 +26,21 @@ namespace conjure::editor {
     class command_dispatcher;
     class editor_context;
 
+    /// <summary>File identity shared by both directions of a local history operation.</summary>
+    struct asset_edit;
+
     struct command_request {
         std::string name = "";                              // "entity.create"
         core::json::document args = core::json::document::object();
         u32 clientId = 0;                                   // 0 = the local UI
         u64 coalesceKey = 0;                                // non-zero: merge with the previous entry of equal key
+        std::shared_ptr<asset_edit> fileEdit = {};            // shared with the inverse, local to history
     };
 
     struct command_inverse {
         std::string name = "";
         core::json::document args = core::json::document::object();
+        std::shared_ptr<asset_edit> fileEdit = {};             // shared across copies when undo pops a step
     };
 
     struct command_outcome {

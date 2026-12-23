@@ -39,6 +39,14 @@ using command_handler = std::function<core::result<command_outcome>(command_invo
 
 ## Forward Declarations
 
+### `asset_edit` {#symbol-asset-edit}
+
+```cpp
+struct asset_edit;
+```
+
+File identity shared by both directions of a local history operation.
+
 ### `command_dispatcher` {#symbol-command-dispatcher}
 
 ```cpp

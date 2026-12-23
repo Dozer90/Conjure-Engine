@@ -1,11 +1,14 @@
 #include "editor/core/commands/command_support.h"
 
+#include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/log_category.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_meta.h"
 #include "conjure/assets/asset_type_registry.h"
+#include "conjure/core/hash.h"
+#include "conjure/core/jobs/job_system.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
@@ -19,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -39,9 +43,131 @@
 // asset.* (docs/design/04_editor.md 4.4, R35): the editor-side asset database. Imports are synchronous on
 // the main thread. Commands snapshot the bytes they change for asset.restore, keeping the same uuid.
 
+namespace conjure::editor {
+
+    struct file_stamp {
+        usize size = 0;
+        std::vector<u64> hashes = {};
+    };
+
+    struct asset_edit {
+        assets::asset_id id = {};
+        std::string path = "";
+        file_stamp written = {};
+        std::optional<file_stamp> previous = std::nullopt;
+        std::optional<file_stamp> previousMeta = std::nullopt;
+        bool registered = false;
+        bool kept = false;
+    };
+
+}
+
 namespace conjure::editor::support {
 
     namespace {
+        constexpr usize FILE_BLOCK_BYTES = 16384;
+
+        [[nodiscard]] file_stamp stamp(std::span<const std::byte> bytes) {
+            file_stamp result = {};
+            result.size = bytes.size();
+            while (!bytes.empty()) {
+                const auto block = bytes.first(std::min(bytes.size(), FILE_BLOCK_BYTES));
+                result.hashes.push_back(core::hash::fnv1a64(block));
+                bytes = bytes.subspan(block.size());
+            }
+            return result;
+        }
+
+        [[nodiscard]] bool absent(core::vfs::file_system &files, std::string_view path) {
+            const auto status = files.stat(path);
+            return !status.has_value() && status.get_error().generic_code() == core::error_code::NOT_FOUND;
+        }
+
+        /// <summary>
+        /// Reject a changed size before opening the file. A coarse or restored write time alone cannot
+        /// identify its contents. Check large sources in parallel through the VFS random-access handle.
+        /// </summary>
+        [[nodiscard]] bool matches_file(
+          editor_context &context,
+          std::string_view path,
+          const file_stamp &expected
+        ) {
+            core::vfs::file_system &files = context.filesystem();
+            const auto status = files.stat(path);
+            if (!status.has_value() || !status.value().isRegular || status.value().size != expected.size) {
+                return false;
+            }
+            const auto input = files.open_read(path);
+            if (!input.has_value() || input.value()->size() != expected.size) {
+                return false;
+            }
+            std::atomic<bool> matches = true;
+            const auto verify = [&](usize begin, usize end) {
+                std::array<std::byte, FILE_BLOCK_BYTES> buffer = {};
+                for (usize index = begin; index < end && matches.load(std::memory_order_relaxed); ++index) {
+                    const usize offset = index * FILE_BLOCK_BYTES;
+                    const usize size = std::min(FILE_BLOCK_BYTES, expected.size - offset);
+                    const auto count = input.value()->read_at(offset, buffer);
+                    if (!count.has_value() || count.value() != size ||
+                      core::hash::fnv1a64(std::span(buffer).first(size)) != expected.hashes[index]) {
+                        matches.store(false, std::memory_order_relaxed);
+                        return;
+                    }
+                }
+            };
+            core::jobs::job_system *jobs = context.engine_context().jobs;
+            if (jobs != nullptr && expected.size >= 1024 * 1024) {
+                jobs->parallel_for(expected.hashes.size(), 4, verify);
+            } else {
+                verify(0, expected.hashes.size());
+            }
+            const auto after = files.stat(path);
+            return matches.load(std::memory_order_relaxed) && after.has_value() &&
+              after.value().size == expected.size &&
+              after.value().writeTimeNanoseconds == status.value().writeTimeNanoseconds;
+        }
+
+        [[nodiscard]] bool matches_edit(
+          editor_context &context,
+          const asset_edit &edit,
+          bool undo,
+          bool independent
+        ) {
+            assets::asset_database *database = context.asset_database();
+            if (database == nullptr) {
+                return false;
+            }
+            const auto owner = database->asset_path_of(edit.id);
+            const auto atPath = database->find_by_path(edit.path);
+            core::vfs::file_system &files = context.filesystem();
+            const std::string metaPath = assets::meta_path_of(edit.path);
+            if (!undo && !edit.previous.has_value()) {
+                // Redo must still own the empty spot, including any orphan sidecar the import preserved.
+                if (!absent(files, edit.path) || (owner.has_value() && *owner != edit.path) ||
+                  (atPath.has_value() && *atPath != edit.id) || edit.registered != owner.has_value()) {
+                    return false;
+                }
+                return edit.previousMeta.has_value() ? matches_file(context, metaPath, *edit.previousMeta) :
+                  absent(files, metaPath);
+            }
+            if (independent && undo && !owner.has_value() && !atPath.has_value() && absent(files, edit.path)) {
+                // A client already deleted a member of a drop. The independent rollback tolerates that.
+                return true;
+            }
+            if (owner != edit.path || atPath != edit.id) {
+                return false;
+            }
+            const auto meta = assets::read_asset_meta(files, metaPath);
+            if (!meta.has_value() || meta.value().id != edit.id) {
+                return false;
+            }
+            if (independent && undo && !edit.previous.has_value() && absent(files, edit.path)) {
+                // An absent source can still leave this drop's record and sidecar to remove.
+                return true;
+            }
+            return matches_file(context, edit.path, undo ? edit.written : *edit.previous);
+        }
+
         core::result<assets::asset_database *> require_database(editor_context &context) {
             assets::asset_database *database = context.asset_database();
             if (database == nullptr) {
@@ -201,6 +327,26 @@ namespace conjure::editor::support {
             std::optional<std::vector<std::byte>> meta = std::nullopt;        // nullopt: no regular .meta was there
             bool registered = false;                                          // the database held a record for it
         };
+
+        void guard_file(
+          command_outcome &outcome,
+          const assets::asset_id &id,
+          std::string_view path,
+          file_stamp written,
+          const source_backup &before
+        ) {
+            auto edit = std::make_shared<asset_edit>();
+            edit->id = id;
+            edit->path = path;
+            edit->written = std::move(written);
+            edit->registered = before.registered;
+            if (before.content.has_value()) {
+                edit->previous = stamp(*before.content);
+            } else if (before.meta.has_value()) {
+                edit->previousMeta = stamp(*before.meta);
+            }
+            outcome.inverse->fileEdit = std::move(edit);
+        }
 
         /// <summary>
         /// The source at 'filePath' (a database file path) and its .meta as they are now, and whether the database
@@ -903,7 +1049,8 @@ namespace conjure::editor::support {
           assets::asset_database &database,
           const std::filesystem::path &source,
           const std::string &assetPath,
-          source_backup &outBackup
+          source_backup &outBackup,
+          file_stamp &outWritten
         ) {
             editor_context &context = invocation.context;
             CONJURE_TRY_ASSIGN(const std::string filePath, file_path_for(database, assetPath));
@@ -915,6 +1062,7 @@ namespace conjure::editor::support {
             }
             CONJURE_TRY_ASSIGN(const std::string content, read_source_file(source));
             CONJURE_TRY_ASSIGN(outBackup, back_up_source(database, filePath));
+            outWritten = stamp(std::as_bytes(std::span(content)));
             // The asset is replaced in one step (docs/design/10_core.md C11): a copy that fails part way, or a replace
             // the system refuses, leaves it as it was.
             const core::result<void> written = context.filesystem().write_file_atomic(
@@ -962,6 +1110,7 @@ namespace conjure::editor::support {
                     assetPath = candidate;
                 }
             }
+            file_stamp copied = {};
             const bool copiedIn = assetPath.empty();
             if (!copiedIn) {
                 CONJURE_TRY(require_writable(context, assetPath));
@@ -984,7 +1133,9 @@ namespace conjure::editor::support {
                     ));
                 }
                 CONJURE_TRY(require_writable(context, assetPath));
-                CONJURE_TRY_ASSIGN(record, copy_in_and_import(invocation, *database, source, assetPath, backup));
+                CONJURE_TRY_ASSIGN(record, copy_in_and_import(
+                  invocation, *database, source, assetPath, backup, copied
+                ));
             } else {
                 CONJURE_TRY_ASSIGN(record, import_in_place(
                   context,
@@ -1003,6 +1154,7 @@ namespace conjure::editor::support {
                 }
                 outcome.inverse = backup.content.has_value() ? restore_request_of(backup, assetPath) :
                   removal_of(backup, id);
+                guard_file(outcome, id, assetPath, std::move(copied), backup);
                 outcome.replay = command_request{restore.value().name, std::move(restore.value().args)};
             } else if (!outcome.inverse.has_value()) {
                 outcome.skipRecording = true;
@@ -1145,20 +1297,11 @@ namespace conjure::editor::support {
                 CONJURE_TRY(check_open_scene_delete(invocation, shownPath));
             }
             const bool startupScene = context.names_asset(startup_scene_asset_path(context), id);
-            core::result<command_inverse> backup = restore_inverse_for(*database, id);
-            if (!backup.has_value()) {
-                // Undo and rollbacks go on when the source is gone already (deleted outside the editor): the record
-                // and the .meta go too. Anywhere else the delete is refused, as nothing could bring the file back.
-                const core::result<core::vfs::file_stat> source = source_files(*database, id).stat(
-                  database->file_path_of(id).value_or("")
-                );
-                const bool sourceGone = !source.has_value() &&
-                  source.get_error().generic_code() == core::error_code::NOT_FOUND;
-                if (!invocation.takingBack || !sourceGone) {
-                    return core::error(backup.get_error());
-                }
+            // A replay already owns the backup. A batch still needs its own for rollback on failure.
+            command_inverse restore = {};
+            if (!invocation.takingBack || context.dispatcher().in_batch() || openScene) {
+                CONJURE_TRY_ASSIGN(restore, restore_inverse_for(*database, id));
             }
-            command_inverse restore = backup.has_value() ? std::move(backup).value() : command_inverse{};
             // The blobs the delete removes, the asset's and its sub-assets', read while the records exist.
             std::vector<assets::asset_id> removedIds = {id};
             for (const assets::asset_record &candidate : database->records()) {
@@ -1313,6 +1456,7 @@ namespace conjure::editor::support {
             outcome.label = std::format("Create material '{}'", path);
             outcome.result = core::json::object({{"uuid", id.to_string()}, {"path", path}});
             outcome.inverse = command_inverse{"asset.delete", core::json::object({{"asset", id.to_string()}})};
+            guard_file(outcome, id, path, stamp(std::as_bytes(std::span(text))), {});
             command_request replay = {};
             replay.name = restore.name;
             replay.args = std::move(restore.args);
@@ -1580,6 +1724,7 @@ namespace conjure::editor::support {
             // Undone, a restore over a file that was there writes that file back; one over nothing deletes the asset.
             outcome.inverse = backup.content.has_value() ? restore_request_of(backup, assetPath) :
               removal_of(backup, id);
+            guard_file(outcome, id, assetPath, stamp(content), backup);
             command_request replay = {};
             replay.name = replayInverse.value().name;
             replay.args = std::move(replayInverse.value().args);
@@ -1597,6 +1742,34 @@ namespace conjure::editor::support {
             }
             return restored;
         }
+    }
+
+    bool allow_asset_edit(
+      editor_context &context,
+      const std::shared_ptr<asset_edit> &edit,
+      bool undo,
+      bool independent
+    ) {
+        if (!edit) {
+            return true;
+        }
+        if (edit->kept) {
+            return false;
+        }
+        if (matches_edit(context, *edit, undo, independent)) {
+            return true;
+        }
+        edit->kept = true;
+        const auto *database = context.asset_database();
+        const auto current = database != nullptr ? database->asset_path_of(edit->id) : std::nullopt;
+        CONJURE_LOG_WARN(
+          LOG_EDITOR,
+          "{} left '{}' alone. The file from '{}' moved, changed or could not be verified.",
+          undo ? "Undo" : "Redo",
+          current.value_or(edit->path),
+          edit->path
+        );
+        return false;
     }
 
     void register_asset_commands(command_registry &registry) {

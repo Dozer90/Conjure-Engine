@@ -1,5 +1,7 @@
 #include "conjure/editor/command_dispatcher.h"
 
+#include "editor/core/commands/command_support.h"
+
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/log_category.h"
@@ -378,6 +380,9 @@ namespace conjure::editor {
             ++mSuppressRecording;
             for (usize inverseIndex = batch.entry.undo.size(); inverseIndex > 0; --inverseIndex) {
                 const command_inverse &inverse = batch.entry.undo[inverseIndex - 1];
+                if (!support::allow_asset_edit(*mContext, inverse.fileEdit, true)) {
+                    continue;
+                }
                 protocol_request request = {};
                 request.id = null_id();
                 request.command = inverse.name;
@@ -460,6 +465,9 @@ namespace conjure::editor {
         ++mSuppressRecording;
         for (usize index = entry.undo.size(); index > first; --index) {
             const command_inverse &inverse = entry.undo[index - 1];
+            if (!support::allow_asset_edit(*mContext, inverse.fileEdit, true, true)) {
+                continue;
+            }
             protocol_request request = {};
             request.id = null_id();
             request.command = inverse.name;
@@ -491,6 +499,9 @@ namespace conjure::editor {
         core::result<void> outcome = core::result<void>::success();
         for (usize index = inverses.size(); index > 0; --index) {
             const command_inverse &inverse = inverses[index - 1];
+            if (!support::allow_asset_edit(*mContext, inverse.fileEdit, true)) {
+                continue;
+            }
             protocol_request request = {};
             request.id = null_id();
             request.command = inverse.name;
@@ -519,6 +530,9 @@ namespace conjure::editor {
         ++mSuppressRevision;
         for (usize index = inverses.size(); index > 0; --index) {
             const command_inverse &inverse = inverses[index - 1];
+            if (!support::allow_asset_edit(*mContext, inverse.fileEdit, true, true)) {
+                continue;
+            }
             protocol_request request = {};
             request.id = null_id();
             request.command = inverse.name;
@@ -547,6 +561,9 @@ namespace conjure::editor {
         ++mSuppressRevision;
         core::result<void> outcome = core::result<void>::success();
         for (const command_request &replay : replays) {
+            if (!support::allow_asset_edit(*mContext, replay.fileEdit, false)) {
+                continue;
+            }
             protocol_request request = {};
             request.id = null_id();
             request.command = replay.name;
@@ -838,8 +855,11 @@ namespace conjure::editor {
             replay.name = request.command;
             replay.args = request.args;
         }
+        replay.fileEdit = outcome.inverse->fileEdit;
         replay.clientId = request.clientId;
-        replay.coalesceKey = request.coalesceKey;
+        // A shared coalescing key must not pair the first file's inverse with the last file's replay.
+        const u64 coalesceKey = replay.fileEdit ? 0 : request.coalesceKey;
+        replay.coalesceKey = coalesceKey;
         const bool onDisk = has_flag(flags, command_flags::ON_DISK);
         // A running batch always collects its children's inverses, even while playing or while the batch itself
         // runs as an undo or redo step: its atomic rollback needs them. run_batch decides afterwards whether the
@@ -878,7 +898,7 @@ namespace conjure::editor {
           std::move(*outcome.inverse),
           outcome.label,
           request.clientId,
-          request.coalesceKey
+          coalesceKey
         );
     }
 
