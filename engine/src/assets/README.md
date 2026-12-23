@@ -227,8 +227,14 @@ and the asset itself, is refused before the importer runs when an import is aske
 a model that was imported stays usable. The same entry twice (one sub path, one uuid: a merge that kept both
 sides) counts once. Uuids are never rewritten for the user. After the entry is removed from the copy's meta,
 the copy has to be imported again (Reimport) to give its sub-asset a uuid of its own, and after it the original
-if that was the one refused (A9-4). The same copy made without changing the top uuid is a repeated primary
-uuid: the first source in the same claim order keeps it, whoever had it before. A uuid edited in an existing
+if that was the one refused (A9-4). The same copy made without changing the top uuid (a model copied together
+with its `.meta` in a file manager) is a repeated primary uuid, and the same rule decides: the asset that had
+the uuid before the scan keeps it while its source is at its path and its meta still declares it, and the copy
+is `DUPLICATE_UUID`, whichever of the two names is asked first. So does a meta whose top uuid is another
+asset's sub-asset. An asset whose source has left its path keeps nothing (the file that carries its uuid is
+that asset, moved), nor does a path whose meta the scan had to write (a new asset), and a read-only mount's
+uuids still come first. With no such asset (a fresh clone, or the original gone) the first source in the claim
+order keeps the uuid. A uuid edited in an existing
 `.meta` is refused at scan (ERROR,
 in-memory uuid kept), except for a meta the scan itself created and for the uuid of a known asset
 that left its old place (moved here). Removed sources become `MISSING_SOURCE` (at scan, or at once

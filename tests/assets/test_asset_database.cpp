@@ -238,7 +238,7 @@ TEST_SUITE("assets/asset_database") {
         CHECK(fixture.database->record_count() == 3);
     }
 
-    TEST_CASE("asset_database - duplicate uuid policy keeps the first path in sorted order") {
+    TEST_CASE("asset_database - duplicate uuid policy keeps the asset that had the uuid, whichever sorts first") {
         pipeline_fixture fixture = {};
         conjure::testing::log_capture logs = {};
         fixture.write_source("b.ta", "B");
@@ -252,22 +252,178 @@ TEST_SUITE("assets/asset_database") {
         core::result<scan_report> report = fixture.database->scan();
         CONJURE_REQUIRE_OK(report);
         CHECK(report.value().duplicateUuids == 1);
-        CHECK(fixture.id_of("a.ta") == id);
-        const std::optional<asset_id> second = fixture.database->find_by_path("assets://b.ta");
+        CHECK(fixture.id_of("b.ta") == id);
+        const std::optional<asset_id> second = fixture.database->find_by_path("assets://a.ta");
         REQUIRE(second.has_value());
         CHECK(*second != id);
         CHECK(fixture.database->find(*second)->status == asset_record_status::DUPLICATE_UUID);
-        CHECK(fixture.database->find(id)->relativePath == "a.ta");
+        CHECK(fixture.database->find(id)->relativePath == "b.ta");
         CHECK(logs.contains(core::log_level::WARN, "already owned"));
 
         // The duplicate is never rewritten and its transient id is stable across rescans.
-        CHECK(fixture.fileSystem->read_text_file("assets/b.ta.meta").value() == meta.value());
+        CHECK(fixture.fileSystem->read_text_file("assets/a.ta.meta").value() == meta.value());
         CONJURE_REQUIRE_OK(fixture.database->scan());
-        CHECK(fixture.database->find_by_path("assets://b.ta") == second);
+        CHECK(fixture.database->find_by_path("assets://a.ta") == second);
         core::result<import_report> imported = fixture.database->import(std::vector<asset_id>{*second}, fixture.jobs);
         CONJURE_REQUIRE_OK(imported);
         CHECK(imported.value().sourcesSkipped == 1);
         CHECK(imported.value().sourcesImported == 0);
+
+        // What refers to the uuid still gets the original's content, also once everything stale is imported.
+        CONJURE_REQUIRE_OK(fixture.database->import_stale(fixture.jobs));
+        asset_handle original = fixture.manager->load(id);
+        fixture.manager->flush();
+        REQUIRE(original.state() == asset_state::LOADED);
+        CHECK(original.get<test_asset>()->content == "B");
+    }
+
+    TEST_CASE("regression - a model copied with its meta leaves the original its uuid and its sub-asset") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        fixture.write_source("robot.ta", "sub Body\nrobot");
+        fixture.scan_and_import();
+        const asset_id robot = fixture.id_of("robot.ta");
+        const asset_id body = fixture.database->find_by_path("assets://robot.ta#Body").value();
+        const std::string meta = fixture.fileSystem->read_text_file("assets/robot.ta.meta").value();
+
+        // A file manager copies the model together with its meta. The copy's name is shorter and sorts first,
+        // so whatever the order, the copy is asked before the original.
+        fixture.write_source("bot.ta", "sub Body\nrobot");
+        CONJURE_REQUIRE_OK(fixture.fileSystem->write_file("assets/bot.ta.meta", bytes_of(meta)));
+
+        std::unique_ptr<asset_database> restarted = nullptr;
+        asset_database *database = fixture.database.get();
+        SUBCASE("found by a scan while the editor runs") {}
+        SUBCASE("found at the next start") {
+            restarted = std::make_unique<asset_database>(
+              *fixture.fileSystem,
+              fixture.importers,
+              fixture.manager->types(),
+              &fixture.jobs
+            );
+            CONJURE_REQUIRE_OK(restarted->add_mount("assets", "assets"));
+            CONJURE_REQUIRE_OK(restarted->add_mount("engine", "engine"));
+            CONJURE_REQUIRE_OK(restarted->open(".conjure/cache", "test"));
+            database = restarted.get();
+        }
+
+        core::result<scan_report> report = database->scan();
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().duplicateUuids == 1);
+        CHECK(database->find_by_path("assets://robot.ta") == std::optional<asset_id>(robot));
+        CHECK(database->find_by_path("assets://robot.ta#Body") == std::optional<asset_id>(body));
+        CHECK(database->status_of(robot) == std::optional(asset_record_status::OK));
+        CHECK(database->status_of(body) == std::optional(asset_record_status::OK));
+        const std::optional<asset_id> copy = database->find_by_path("assets://bot.ta");
+        REQUIRE(copy.has_value());
+        CHECK(database->status_of(*copy) == std::optional(asset_record_status::DUPLICATE_UUID));
+        CHECK_FALSE(database->find_by_path("assets://bot.ta#Body").has_value());
+        CHECK(logs.contains(core::log_level::WARN, "assets://bot.ta declares uuid"));
+        CHECK(logs.contains(core::log_level::WARN, "already owned by assets://robot.ta; excluded"));
+        CHECK(database->stale_ids().empty());   // the original's cached files are as good as before
+
+        // The same at every later scan, and the copy's meta is never rewritten.
+        CONJURE_REQUIRE_OK(database->scan());
+        CHECK(database->find_by_path("assets://robot.ta") == std::optional<asset_id>(robot));
+        CHECK(database->find_by_path("assets://bot.ta") == copy);
+        CHECK(fixture.fileSystem->read_text_file("assets/bot.ta.meta").value() == meta);
+
+        // Deleting the original afterwards makes the copy the asset: a copy and a delete are a move.
+        CONJURE_REQUIRE_OK(fixture.fileSystem->remove("assets/robot.ta"));
+        CONJURE_REQUIRE_OK(fixture.fileSystem->remove("assets/robot.ta.meta"));
+        CONJURE_REQUIRE_OK(database->scan());
+        CHECK(database->find_by_path("assets://bot.ta") == std::optional<asset_id>(robot));
+        CHECK(database->find_by_path("assets://bot.ta#Body") == std::optional<asset_id>(body));
+        CHECK_FALSE(database->find_by_path("assets://robot.ta").has_value());
+    }
+
+    TEST_CASE("regression - a copy does not take the uuid of an original whose meta cannot be read for one start") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        fixture.write_source("robot.ta", "robot");
+        fixture.scan_and_import();
+        const asset_id robot = fixture.id_of("robot.ta");
+        const std::string meta = fixture.fileSystem->read_text_file("assets/robot.ta.meta").value();
+        fixture.write_source("bot.ta", "robot");
+        CONJURE_REQUIRE_OK(fixture.fileSystem->write_file("assets/bot.ta.meta", bytes_of(meta)));
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        REQUIRE(fixture.database->find_by_path("assets://robot.ta") == std::optional<asset_id>(robot));
+
+        // A merge leaves its conflict markers in the original's meta, and they stay for two scans.
+        const std::string conflicted = "<<<<<<< ours\n" + meta + "=======\n" + meta + ">>>>>>> theirs\n";
+        CONJURE_REQUIRE_OK(fixture.fileSystem->write_file("assets/robot.ta.meta", bytes_of(conflicted)));
+        for (u32 start = 0; start < 2; ++start) {
+            CAPTURE(start);
+            CONJURE_REQUIRE_OK(fixture.database->scan());
+            const std::optional<asset_id> original = fixture.database->find_by_path("assets://robot.ta");
+            REQUIRE(original.has_value());
+            CHECK(fixture.database->status_of(*original) == std::optional(asset_record_status::META_INVALID));
+            const std::optional<asset_id> copy = fixture.database->find_by_path("assets://bot.ta");
+            REQUIRE(copy.has_value());
+            CHECK(*copy != robot);
+            CHECK(fixture.database->status_of(*copy) == std::optional(asset_record_status::DUPLICATE_UUID));
+        }
+
+        // The meta is repaired: the original is the asset again, and the copy is still the copy.
+        CONJURE_REQUIRE_OK(fixture.fileSystem->write_file("assets/robot.ta.meta", bytes_of(meta)));
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        CHECK(fixture.database->find_by_path("assets://robot.ta") == std::optional<asset_id>(robot));
+        CHECK(fixture.database->status_of(robot) == std::optional(asset_record_status::OK));
+        const std::optional<asset_id> copy = fixture.database->find_by_path("assets://bot.ta");
+        REQUIRE(copy.has_value());
+        CHECK(fixture.database->status_of(*copy) == std::optional(asset_record_status::DUPLICATE_UUID));
+    }
+
+    TEST_CASE("regression - a meta whose top uuid is another asset's sub-asset leaves that asset its sub-asset") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        fixture.write_source("robot.ta", "sub Body\nrobot");
+        fixture.scan_and_import();
+        const asset_id body = fixture.id_of("robot.ta#Body");
+
+        // A meta written by hand or by a script gives a new source the uuid of robot's Body, and its shorter
+        // name is asked first.
+        asset_meta taken = {};
+        taken.id = body;
+        taken.importerId = std::string(test_importer::ID);
+        taken.importerVersion = 1;
+        fixture.write_source("bot.ta", "bot");
+        CONJURE_REQUIRE_OK(write_asset_meta(*fixture.fileSystem, "assets/bot.ta.meta", taken));
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        CHECK(fixture.database->find_by_path("assets://robot.ta#Body") == std::optional<asset_id>(body));
+        const std::optional<asset_id> other = fixture.database->find_by_path("assets://bot.ta");
+        REQUIRE(other.has_value());
+        CHECK(fixture.database->status_of(*other) == std::optional(asset_record_status::DUPLICATE_UUID));
+        CHECK(logs.contains(core::log_level::WARN, "already owned by assets://robot.ta#Body; excluded"));
+        CHECK(fixture.database->stale_ids().empty());
+    }
+
+    TEST_CASE("asset_database - a read-only mount's asset takes its uuid from a project asset that had it") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        core::vfs::memory_file_system content = {};
+        asset_database database(*fixture.fileSystem, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        CONJURE_REQUIRE_OK(database.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(database.add_mount("engine", "", content, true));
+        CONJURE_REQUIRE_OK(database.open(".conjure/cache", "test"));
+        fixture.write_source("prop.ta", "project prop");
+        write_committed_meta(*fixture.fileSystem, "assets/prop.ta", 1);
+        CONJURE_REQUIRE_OK(database.scan());
+        REQUIRE(database.find_by_path("assets://prop.ta") == std::optional<asset_id>(test_id(1)));
+
+        // An update of the read-only content brings an asset with that uuid. Nobody can edit its meta and the
+        // engine names its content by uuid, so the read-only source comes first whoever had the uuid before.
+        CONJURE_REQUIRE_OK(content.write_file("kit.ta", bytes_of("engine kit")));
+        write_committed_meta(content, "kit.ta", 1);
+        core::result<scan_report> scanned = database.scan();
+        CONJURE_REQUIRE_OK(scanned);
+        CHECK(scanned.value().duplicateUuids == 1);
+        CHECK(database.find_by_path("engine://kit.ta") == std::optional<asset_id>(test_id(1)));
+        const std::optional<asset_id> project = database.find_by_path("assets://prop.ta");
+        REQUIRE(project.has_value());
+        CHECK(database.status_of(*project) == std::optional(asset_record_status::DUPLICATE_UUID));
+        CHECK(logs.contains(core::log_level::WARN, "already owned by engine://kit.ta; excluded"));
     }
 
     TEST_CASE("asset_database - a moved file keeps its uuid") {

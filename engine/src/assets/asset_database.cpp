@@ -685,6 +685,33 @@ core::result<scan_report> asset_database::scan() {
         }
 
         const std::string *owner = owner_other_than(meta->id, assetPath);
+        // A source copied together with its meta, which is what a file manager does, declares the uuid of the
+        // asset it was copied from. The asset that had the uuid before this scan keeps it while a source is at
+        // its path and its meta still declares it, whichever of the two is asked first: what refers to the
+        // original keeps resolving, and the copy is the one excluded. An asset whose source has left its path
+        // keeps nothing: the file that carries its uuid now is that asset, moved, and the claim order decides
+        // between two such files. Nor does a path whose meta this scan had to write: what is there is a new
+        // asset (D1). A read-only mount's source is not asked: its uuids come first whoever had them. The
+        // owner's meta is read only for a uuid known at another path.
+        std::optional<std::string> keptAt = std::nullopt;
+        const bool asks = owner == nullptr && !readOnlyClaims.contains(meta->id);   // a reserved uuid is its own
+        const auto prior = asks ? previousById.find(meta->id) : previousById.end();
+        if (prior != previousById.end()) {
+            const asset_record &priorRecord = previous[prior->second].record;
+            const bool primaryRecord = !priorRecord.is_sub_asset();
+            const bool sameFile = primaryRecord && priorRecord.mountIndex == source.mountIndex &&
+              priorRecord.relativePath == source.relativePath;
+            const std::string &priorMount = mMounts[priorRecord.mountIndex].name;
+            const bool gone = primaryRecord && !sameFile &&
+              !scannedPaths.contains(make_asset_path(priorMount, priorRecord.relativePath));
+            const auto renewed = [&meta](const replaced_identity &lost) {
+                return lost.previous == meta->id;
+            };
+            if (!sameFile && !gone && std::none_of(replaced.begin(), replaced.end(), renewed)) {
+                keptAt = previous_owner(meta->id, asset_id(), assetPath);
+                owner = keptAt.has_value() ? &*keptAt : nullptr;
+            }
+        }
         if (owner != nullptr) {
             CONJURE_LOG_WARN(
               LOG_ASSETS,

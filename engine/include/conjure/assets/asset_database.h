@@ -36,7 +36,7 @@ namespace conjure::assets {
         OK = 0,
         MISSING_SOURCE,         // the source file disappeared; a loaded payload stays loaded
         META_INVALID,           // the sidecar is corrupt; never overwritten
-        DUPLICATE_UUID,         // another source owns this uuid: the one scan() asks first
+        DUPLICATE_UUID,         // another source owns this uuid: the asset that had it, else the one asked first
         IMPORT_FAILED,          // the last import failed; the previous blob, if any, is kept
         NO_IMPORTER,            // no importer for the extension; browsable, never loadable
         CYCLIC_DEPENDENCY       // member of a dependency cycle found at import
@@ -293,7 +293,9 @@ namespace conjure::assets {
             /// Walks every mount, creates missing .meta files, applies the duplicate-uuid policy,
             /// hashes changed sources, marks removed sources MISSING_SOURCE, computes the stale set,
             /// deletes leftover *.tmp blobs and saves the snapshot. A uuid that two sources declare
-            /// stays with the one asked first: a read-only mount's source, then by mount, then the
+            /// stays with a read-only mount's source, then with the asset that had it before the
+            /// scan while its source is at its path and its meta still declares it (so a copy made
+            /// with its meta is the one excluded), then with the one asked first: by mount, then the
             /// shorter path, then the path that sorts first (a copy nearly always has the longer
             /// name). The records keep their path order. A scan that finds a source owed an import
             /// for a sub-asset it lost leaves the snapshot to that import. A .meta
