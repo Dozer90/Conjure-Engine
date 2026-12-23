@@ -15,6 +15,7 @@
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_manager.h"
+#include "conjure/assets/asset_meta.h"
 #include "conjure/assets/asset_type_registry.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/jobs/job_system.h"
@@ -928,6 +929,8 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         frames(scope, panel, editor, 1);
         CHECK(folder_icon_vertices("music", 1) == filled);
         CHECK(folder_icon_vertices("blank", 1) == outlined);
+        const auto original = uuid_of(editor, "music/loops/cover.png");
+        REQUIRE_FALSE(original.empty());
         (void) editor.ok("asset.delete", core::json::object({{"asset", "music/loops/cover.png"}}));
         frames(scope, panel, editor, 1);
         CHECK(folder_icon_vertices("music", 1) == outlined);
@@ -957,10 +960,28 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CONJURE_REQUIRE_OK(editor.context().asset_database()->scan());
         frames(scope, panel, editor, 1);
         CHECK(folder_icon_vertices("music", 1) == filled);
-        (void) editor.ok("history.redo");
+        const auto sidecar = assets / "music" / "loops" / "cover.png.meta";
+        const auto metadata = assets::parse_asset_meta(editor_test::read_text_file(sidecar));
+        CONJURE_REQUIRE_OK(metadata);
+        const auto replacement = uuid_of(editor, "music/loops/cover.png");
+        CAPTURE(original);
+        CAPTURE(replacement);
+        REQUIRE(replacement == metadata->id.to_string());
+        REQUIRE(replacement != original);
+        // Same name and pixels, different asset. Only a new deletion owns this replacement.
+        {
+            const testing::log_capture logs = {};
+            (void) editor.ok("history.redo");
+            CHECK(logs.contains(core::log_level::WARN, "music/loops/cover.png"));
+            CHECK(logs.count(core::log_level::WARN) == 1);
+        }
+        frames(scope, panel, editor, 1);
+        CHECK(folder_icon_vertices("music", 1) == filled);
+        CHECK(uuid_of(editor, "music/loops/cover.png") == replacement);
+        (void) editor.ok("asset.delete", core::json::object({{"asset", "music/loops/cover.png"}}));
         frames(scope, panel, editor, 1);
         CHECK(folder_icon_vertices("music", 1) == outlined);
-        // Undo of the folder the command made: it goes from the tree.
+        // Undo of the new deletion fills the folder again.
         (void) editor.ok("history.undo");
         frames(scope, panel, editor, 1);
         CHECK(folder_icon_vertices("music", 1) == filled);

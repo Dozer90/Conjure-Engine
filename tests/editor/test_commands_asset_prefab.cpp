@@ -16,6 +16,7 @@
 #include "conjure/assets/cooked_blob.h"
 #include "conjure/assets/file_watcher.h"
 #include "conjure/assets/hot_reload.h"
+#include "conjure/core/enum_flags.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
@@ -107,17 +108,20 @@ namespace {
     /// <summary>
     /// Let stat find one sidecar regardless of the host's case rules. The directory still reports its real
     /// spelling, or omits it to reproduce the file disappearing between stat and enumeration.
+    /// Optionally count recursive walks of the asset mount during a history step.
     /// </summary>
     class sidecar_lookup final : public core::vfs::file_system {
         private:
             core::vfs::file_system *&mSlot;
             core::vfs::file_system &mFiles;
+            usize *mMountWalks = nullptr;
             bool mOmit = false;
 
         public:
-            sidecar_lookup(editor_context &context, bool omit) :
+            sidecar_lookup(editor_context &context, bool omit, usize *mountWalks = nullptr) :
                 mSlot(context.engine_context().filesystem),
                 mFiles(context.filesystem()),
+                mMountWalks(mountWalks),
                 mOmit(omit) {
                 mSlot = this;
             }
@@ -136,6 +140,10 @@ namespace {
               core::vfs::enumerate_flags flags,
               const core::vfs::enumerate_callback &callback
             ) override {
+                if (mMountWalks != nullptr && directory == "assets://" &&
+                  has_flag(flags, core::vfs::enumerate_flags::RECURSIVE)) {
+                    ++(*mMountWalks);
+                }
                 return mFiles.enumerate(directory, flags, [&](std::string_view path, const core::vfs::file_stat &info) {
                     if (!mOmit || path != "assets://level.scene.json.meta") {
                         callback(path, info);
@@ -321,6 +329,38 @@ namespace {
     bool is_instance(editor_test::headless_editor &editor, std::string_view guid) {
         const core::json::document info = editor.ok("entity.get", core::json::object({{"entity", guid}}));
         return info.root()["components"].contains("conjure.scene.prefab_instance");
+    }
+
+    /// <summary>
+    /// A missing link is significant when undo restores a child added after prefab creation.
+    /// </summary>
+    std::string prefab_link_of(editor_test::headless_editor &editor, std::string_view guid) {
+        const auto info = editor.ok("entity.get", core::json::object({{"entity", guid}}));
+        const auto components = info.root()["components"];
+        if (!components.contains("conjure.scene.prefab_link")) {
+            return {};
+        }
+        const auto link = components["conjure.scene.prefab_link"]["assetGuid"].as_string();
+        CHECK_FALSE(link.empty());
+        return std::string(link);
+    }
+
+    /// <summary>
+    /// Read entry identities from the file independently of the live instance and its cached asset.
+    /// </summary>
+    std::vector<std::string> prefab_entry_guids(std::string_view text) {
+        const auto parsed = core::json::document::parse(text);
+        CONJURE_REQUIRE_OK(parsed);
+        const auto entries = parsed->root()["archive"]["entities"];
+        std::vector<std::string> guids = {};
+        for (usize index = 0; index < entries.size(); ++index) {
+            const auto guid = entries[index]["components"]["conjure.scene.guid"]["value"].as_string();
+            const auto id = core::uuid::parse(guid);
+            REQUIRE(id.has_value());
+            CHECK_FALSE(id->is_null());
+            guids.emplace_back(guid);
+        }
+        return guids;
     }
 
     /// <summary>
@@ -531,7 +571,12 @@ TEST_SUITE("editor/commands_asset_prefab") {
             } else {
                 CHECK(logs.contains(core::log_level::WARN, "hero.prefab.json"));
                 CHECK(editor.ok("history.redo").root()["applied"].as_u64() == 1);
-                CHECK_FALSE(is_instance(editor, guid));
+                CHECK(is_instance(editor, guid));
+                const auto entityId = core::uuid::parse(guid);
+                REQUIRE(entityId.has_value());
+                const auto entity = editor.scene().find_guid(*entityId);
+                const auto *marker = editor.context().world().get<const scene::prefab_instance>(entity);
+                CHECK(CONJURE_REQUIRE_NOT_NULL(marker).prefab.id() == *id);
                 CHECK(database.contains(*id));
                 REQUIRE(std::filesystem::exists(file));
                 CHECK(editor_test::read_text_file(file) == bytes);
@@ -539,6 +584,68 @@ TEST_SUITE("editor/commands_asset_prefab") {
                 CHECK(std::filesystem::exists(original) == (change == "edit"));
             }
         }
+    }
+
+    TEST_CASE("regression - #379 kept prefab replay verifies ownership even before the next scan") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Hero");
+        const auto result = editor.ok("prefab.create", core::json::object({{"entity", guid}, {"path", "hero"}}));
+        const auto id = core::uuid::parse(result.root()["uuid"].as_string());
+        REQUIRE(id.has_value());
+        const auto files = editor.project_directory() / "assets";
+        const auto file = files / "hero.prefab.json";
+        const auto meta = files / "hero.prefab.json.meta";
+        const auto bytes = editor_test::read_text_file(file);
+        const auto settings = editor_test::read_text_file(meta);
+
+        write_file(file, bytes + "\n");
+        (void) editor.ok("history.undo");
+        REQUIRE_FALSE(is_instance(editor, guid));
+        bool reconnect = true;
+        SUBCASE("a locked sidecar keeps redo for retry") {
+            const source_read_blocker denied(meta);
+            const bool readable = std::ifstream(meta, std::ios::binary).is_open();
+            if constexpr (CONJURE_PLATFORM_WINDOWS == 0) {
+                if (readable) {
+                    MESSAGE("This account bypasses read permissions. The unreadable case did not run.");
+                    return;
+                }
+            }
+            REQUIRE_FALSE(readable);
+            const auto response = editor.send("history.redo");
+            CHECK_FALSE(response.ok);
+            CHECK(response.errorCode == protocol_error_code::IO_ERROR);
+            CHECK(response.errorDetails.root()["willSkip"].as_bool());
+            CHECK_FALSE(is_instance(editor, guid));
+        }
+        SUBCASE("another prefab has taken the path") {
+            auto replacement = assets::parse_asset_meta(settings);
+            CONJURE_REQUIRE_OK(replacement);
+            replacement->id = core::uuid::generate();
+            write_file(meta, assets::serialize_asset_meta(replacement.value()));
+            SUBCASE("the original moved") {
+                write_file(files / "elsewhere.prefab.json", bytes);
+                write_file(files / "elsewhere.prefab.json.meta", settings);
+            }
+            SUBCASE("the original is gone") {
+                reconnect = false;
+            }
+        }
+        const auto foreign = editor_test::read_text_file(meta);
+        CHECK(editor.ok("history.redo").root()["applied"].as_u64() == 1);
+        CHECK(is_instance(editor, guid) == reconnect);
+        if (reconnect) {
+            const auto entityId = core::uuid::parse(guid);
+            REQUIRE(entityId.has_value());
+            const auto entity = editor.scene().find_guid(*entityId);
+            const auto *marker = editor.context().world().get<const scene::prefab_instance>(entity);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(marker).prefab.id() == *id);
+        }
+        CHECK(editor_test::read_text_file(file) == bytes + "\n");
+        CHECK(editor_test::read_text_file(meta) == foreign);
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(is_instance(editor, guid));
+        CHECK(editor_test::read_text_file(meta) == foreign);
     }
 
     TEST_CASE("regression - #379 undo of a missing drop crosses saved references and keeps redo") {
@@ -641,6 +748,8 @@ TEST_SUITE("editor/commands_asset_prefab") {
                 (void) editor.ok("history.redo");
                 CHECK(editor_test::read_text_file(meta) == edited);
                 CHECK(logs.contains(core::log_level::WARN, "rock.cmat"));
+                CHECK(logs.contains(core::log_level::WARN, "rock.cmat.meta"));
+                CHECK(logs.count(core::log_level::WARN) == 1);
             }
         }
     }
@@ -687,6 +796,8 @@ TEST_SUITE("editor/commands_asset_prefab") {
         testing::log_capture logs = {};
         (void) editor.ok("history.undo");
         CHECK(logs.contains(core::log_level::WARN, "2 assets stay deleted"));
+        CHECK(logs.contains(core::log_level::WARN, "Free the path, then Redo, then Undo"));
+        CHECK(logs.count(core::log_level::WARN) == 1);
         CHECK(logs.contains(core::log_level::WARN, "two.cmat"));
         CHECK_FALSE(std::filesystem::exists(root / "one.cmat"));
         std::error_code error = {};
@@ -698,6 +809,40 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(editor_test::read_text_file(root / "one.cmat") == first);
         CHECK(editor_test::read_text_file(root / "two.cmat") == second);
         CHECK(editor_test::read_text_file(root / "kept.cmat") == "outside");
+    }
+
+    TEST_CASE("regression - #379 undo of a deletion names the new home of a restored asset") {
+        editor_test::headless_editor editor = {};
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto root = editor.project_directory() / "assets";
+        (void) editor.ok("asset.create_material", core::json::object({{"path", "stone"}}));
+        const auto id = database.find_by_path("assets://stone.cmat");
+        REQUIRE(id.has_value());
+        const auto bytes = editor_test::read_text_file(root / "stone.cmat");
+        const auto sidecar = editor_test::read_text_file(root / "stone.cmat.meta");
+        (void) editor.ok("asset.delete", core::json::object({{"asset", "stone.cmat"}}));
+
+        // A checkout brought the asset and its uuid back elsewhere. The old path is already free.
+        write_file(root / "moved/stone.cmat", bytes);
+        write_file(root / "moved/stone.cmat.meta", sidecar);
+        SUBCASE("the watcher has seen the new path") {
+            CONJURE_REQUIRE_OK(database.add_file("assets://moved/stone.cmat"));
+            REQUIRE(database.find_by_path("assets://moved/stone.cmat") == id);
+        }
+        SUBCASE("the watcher has not seen the new path") {
+            CHECK_FALSE(database.contains(*id));
+        }
+        const auto previous = database.asset_path_of(*id);
+        const testing::log_capture logs = {};
+        (void) editor.ok("history.undo");
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.contains(core::log_level::WARN, "moved/stone.cmat"));
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "until the path is free"));
+        CHECK_FALSE(std::filesystem::exists(root / "stone.cmat"));
+        CHECK_FALSE(std::filesystem::exists(root / "stone.cmat.meta"));
+        CHECK(database.asset_path_of(*id) == previous);
+        CHECK(editor_test::read_text_file(root / "moved/stone.cmat") == bytes);
+        CHECK(editor_test::read_text_file(root / "moved/stone.cmat.meta") == sidecar);
     }
 
     TEST_CASE("regression - #379 a missing record cannot block recovery of a different asset at its path") {
@@ -893,6 +1038,132 @@ TEST_SUITE("editor/commands_asset_prefab") {
             }
             CHECK(editor.ok(command).root()["applied"].as_u64() == 1);
             CHECK(editor_test::read_text_file(file) == (command == "history.undo" ? original : edited));
+        }
+    }
+
+    TEST_CASE("regression - #379 a read failure midway through a transaction skips only that member for good") {
+        const auto exercise = [](bool redo) {
+            editor_test::headless_editor editor = {};
+            const auto root = editor.project_directory() / "assets";
+            const auto file = root / "glass.cmat";
+            const auto glass = core::json::object({{"path", "glass"}});
+            if (redo) {
+                // Redo an edit so there is still a file to lock after the first undo.
+                (void) editor.ok("asset.create_material", glass);
+            }
+            (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Materials"}}));
+            (void) editor.ok("asset.create_material", core::json::object({{"path", "first"}}));
+            if (redo) {
+                (void) editor.ok("asset.set", core::json::object({
+                  {"asset", "glass.cmat"}, {"path", "metallicFactor"}, {"value", 0.75},
+                }));
+            } else {
+                (void) editor.ok("asset.create_material", glass);
+            }
+            (void) editor.ok("asset.create_material", core::json::object({{"path", "last"}}));
+            (void) editor.ok("editor.end_transaction");
+            if (redo) {
+                (void) editor.ok("history.undo");
+            }
+            const auto bytes = editor_test::read_text_file(file);
+            const auto sidecar = editor_test::read_text_file(root / "glass.cmat.meta");
+            const auto check = [&](bool present) {
+                CHECK(std::filesystem::exists(root / "first.cmat") == present);
+                CHECK(std::filesystem::exists(root / "last.cmat") == present);
+                CHECK(editor_test::read_text_file(file) == bytes);
+                CHECK(editor_test::read_text_file(root / "glass.cmat.meta") == sidecar);
+            };
+            const std::string_view command = redo ? "history.redo" : "history.undo";
+            const testing::log_capture logs = {};
+            {
+                const source_read_blocker blocked(file);
+                const bool readable = std::ifstream(file, std::ios::binary).is_open();
+                if constexpr (CONJURE_PLATFORM_WINDOWS == 0) {
+                    if (readable) {
+                        MESSAGE("This account bypasses read permissions. The unreadable case did not run.");
+                        return;
+                    }
+                }
+                REQUIRE_FALSE(readable);
+                CHECK(editor.ok(command).root()["applied"].as_u64() == 1);
+            }
+            check(redo);
+            CHECK(logs.contains(core::log_level::WARN, "glass.cmat"));
+            CHECK(editor.ok(redo ? "history.undo" : "history.redo").root()["applied"].as_u64() == 1);
+            check(!redo);
+            CHECK(editor.ok(command).root()["applied"].as_u64() == 1);
+            check(redo);
+            CHECK(logs.count(core::log_level::WARN) == 1);
+        };
+        SUBCASE("undo a creation") {
+            exercise(false);
+        }
+        SUBCASE("redo an edit") {
+            exercise(true);
+        }
+    }
+
+    TEST_CASE("regression - #379 unreadable importer or prefab steps do not discard their transaction") {
+        const auto exercise = [](bool prefab, bool sidecar) {
+            editor_test::headless_editor editor = {};
+            const auto root = editor.project_directory() / "assets";
+            constexpr std::string_view MODEL = "models/locked.gltf";
+            const auto file = root / (prefab ? "locked.prefab.json" : MODEL);
+            std::string entity = {};
+            if (prefab) {
+                entity = editor.create_entity("Locked");
+            } else {
+                (void) import_triangle_with_settings(editor, MODEL);
+            }
+            (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "File edits"}}));
+            if (prefab) {
+                (void) editor.ok("prefab.create", core::json::object({{"entity", entity}, {"path", "locked"}}));
+            } else {
+                (void) editor.ok("asset.import", core::json::object({
+                  {"source", MODEL}, {"options", core::json::object({{"weld_distance", 0.02}})},
+                }));
+            }
+            (void) editor.ok("asset.create_material", core::json::object({{"path", "other"}}));
+            (void) editor.ok("editor.end_transaction");
+            auto meta = file;
+            meta += ".meta";
+            const auto before = editor_test::read_text_file(file);
+            const auto settings = editor_test::read_text_file(meta);
+            const auto &locked = sidecar ? meta : file;
+            const testing::log_capture logs = {};
+            {
+                const source_read_blocker denied(locked);
+                const bool readable = std::ifstream(locked, std::ios::binary).is_open();
+                if constexpr (CONJURE_PLATFORM_WINDOWS == 0) {
+                    if (readable) {
+                        MESSAGE("This account bypasses read permissions. The unreadable case did not run.");
+                        return;
+                    }
+                }
+                REQUIRE_FALSE(readable);
+                CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+            }
+            CHECK_FALSE(std::filesystem::exists(root / "other.cmat"));
+            CHECK(logs.contains(core::log_level::WARN, "locked."));
+            CHECK(editor.ok("history.redo").root()["applied"].as_u64() == 1);
+            CHECK(std::filesystem::exists(root / "other.cmat"));
+            CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+            CHECK_FALSE(std::filesystem::exists(root / "other.cmat"));
+            CHECK(editor_test::read_text_file(file) == before);
+            CHECK(editor_test::read_text_file(meta) == settings);
+            CHECK(logs.count(core::log_level::WARN) == 1);
+            if (prefab) {
+                CHECK(is_instance(editor, entity));
+            }
+        };
+        SUBCASE("locked source of an importer change") {
+            exercise(false, false);
+        }
+        SUBCASE("locked settings of an importer change") {
+            exercise(false, true);
+        }
+        SUBCASE("locked prefab leaves its instance intact across subsequent undo and redo") {
+            exercise(true, false);
         }
     }
 
@@ -1503,6 +1774,71 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(textures.root()["assets"][0]["path"].as_string() == "assets://a.png");
         const core::json::document filtered = editor.ok("asset.list", core::json::object({{"filter", "scenes/"}}));
         CHECK(filtered.root()["count"].as_i64() == 1);
+    }
+
+    TEST_CASE("regression - #379 one history step searches the mount once for all missing assets") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        auto &files = context.filesystem();
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        (void) editor_test::write_tiny_png(editor.project_directory() / "incoming.png");
+        undo_entry drop = {};
+        drop.independent = true;
+        drop.clientId = editor.client_id();
+        std::array<core::uuid, 8> ids = {};
+        auto names = core::json::document::array();
+        for (usize index = 0; index < ids.size(); ++index) {
+            CAPTURE(index);
+            const auto name = std::format("tile{}.png", index);
+            const auto args = core::json::object({{"source", "incoming.png"}, {"destination", name}});
+            CONJURE_REQUIRE_OK(context.dispatcher().run_step({"asset.import", args}, drop));
+            const auto id = database.find_by_path("assets://" + name);
+            REQUIRE(id.has_value());
+            ids[index] = *id;
+            names.push_back(name);
+        }
+        context.undo().push(std::move(drop));
+
+        bool redo = false;
+        bool moved = false;
+        SUBCASE("undo an independent drop after the files were deleted outside") {
+            redo = false;
+        }
+        SUBCASE("undo must also find the moved member visited last") {
+            moved = true;
+        }
+        SUBCASE("redo a grouped delete after the restored files were deleted outside") {
+            (void) editor.ok("asset.delete", core::json::object({{"assets", names}}));
+            (void) editor.ok("history.undo");
+            redo = true;
+        }
+
+        // Leave the database at the old paths until the next watcher scan.
+        for (usize index = 0; index < ids.size(); ++index) {
+            CAPTURE(index);
+            const auto path = database.asset_path_of(ids[index]);
+            REQUIRE(path.has_value());
+            if (moved && index == 0) {
+                CONJURE_REQUIRE_OK(files.rename(*path, "assets://kept.png"));
+                CONJURE_REQUIRE_OK(files.rename(*path + ".meta", "assets://kept.png.meta"));
+            } else {
+                CONJURE_REQUIRE_OK(files.remove(*path));
+                CONJURE_REQUIRE_OK(files.remove(*path + ".meta"));
+            }
+        }
+
+        usize mountWalks = 0;
+        const sidecar_lookup lookup(context, false, &mountWalks);
+        CHECK(editor.ok(redo ? "history.redo" : "history.undo").root()["applied"].as_u64() == 1);
+        CHECK(mountWalks == 1);
+        for (usize index = 0; index < ids.size(); ++index) {
+            CAPTURE(index);
+            CHECK(database.contains(ids[index]) == (moved && index == 0));
+        }
+        if (moved) {
+            CHECK(files.exists("assets://kept.png"));
+            CHECK(files.exists("assets://kept.png.meta"));
+        }
     }
 
     TEST_CASE("regression - F191 a scene saved under another spelling keeps its real file and uuid") {
@@ -2501,7 +2837,9 @@ TEST_SUITE("editor/commands_asset_prefab") {
         REQUIRE(editor.context().undo().size() == 1);
 
         const auto step = [&](std::string_view command) {
+            const testing::log_capture logs = {};
             REQUIRE(editor.ok(command).root()["applied"].as_u64() == 1);
+            CHECK(logs.count(core::log_level::WARN) == 0);
             const auto current = assets::parse_asset_meta(editor_test::read_text_file(meta));
             CONJURE_REQUIRE_OK(current);
             CHECK(CONJURE_REQUIRE_NOT_NULL(current.value().find_sub_asset("mesh/0")).id == *moved);
@@ -2562,8 +2900,20 @@ TEST_SUITE("editor/commands_asset_prefab") {
             CHECK(current.value().settings.root()["scale"].as_f64() == doctest::Approx(scale));
             CHECK(current.value().settings.root()["generateTangents"].as_bool());
         };
+        testing::log_capture logs = {};
         checkStep("history.undo", 1.5);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.contains(core::log_level::WARN, "models/checkout.gltf.meta"));
+        logs.clear();
         checkStep("history.redo", 2.0);
+        checkStep("history.undo", 1.5);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+
+        // Another checkout before redo must also be reported, even before a reimport.
+        write_file(meta, assets::serialize_asset_meta(outside.value()));
+        checkStep("history.redo", 2.0);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.contains(core::log_level::WARN, "models/checkout.gltf.meta"));
     }
 
     TEST_CASE("regression - #341 undo and redo keep a saved scene's reference to a mesh added after an options edit") {
@@ -3731,6 +4081,8 @@ TEST_SUITE("editor/commands_asset_prefab") {
         REQUIRE(editor_test::read_text_file(file) != original);
         (void) editor.ok("history.undo");
         REQUIRE(editor_test::read_text_file(file) == original);
+        // Undo removed the link Apply gave the added child. Start the refusal with that scene saved.
+        (void) editor.ok("scene.save");
         fixture.strip();
         fixture.fail_read();
         const undo_stack &history = editor.context().undo();
@@ -6349,7 +6701,15 @@ TEST_SUITE("editor/commands_asset_prefab") {
         editor_test::headless_editor editor = {};
         const std::string root = editor.create_entity("Cell");
         (void) editor.ok("component.add", core::json::object({{"entity", root}, {"type", "sprite"}}));
-        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/edited"}}));
+        const auto created = editor.ok(
+          "prefab.create",
+          core::json::object({{"entity", root}, {"path", "prefabs/edited"}})
+        );
+        const auto id = core::uuid::parse(created.root()["uuid"].as_string());
+        REQUIRE(id.has_value());
+        constexpr std::string_view PATH = "assets://prefabs/edited.prefab.json";
+        const std::filesystem::path file = editor.project_directory() / "assets" / "prefabs" / "edited.prefab.json";
+        const std::string before = editor_test::read_text_file(file);
         (void) editor.ok(
           "component.set",
           core::json::object({{"entity", root}, {"path", "sprite.size"}, {"value", core::json::array({3.0f, 3.0f})}})
@@ -6357,13 +6717,297 @@ TEST_SUITE("editor/commands_asset_prefab") {
         (void) editor.ok("prefab.apply", core::json::object({{"entity", root}}));
         const undo_entry *entry = editor.context().undo().entries().back();
         REQUIRE(entry->redo.size() == 1);
-        CHECK(entry->redo[0].name == "prefab.apply");
-        const std::filesystem::path file = editor.project_directory() / "assets" / "prefabs" / "edited.prefab.json";
         const std::string applied = editor_test::read_text_file(file);
+        CHECK(entry->redo[0].name == "asset.restore");
+        CHECK(entry->redo[0].args.root()["path"].as_string() == PATH);
+        const auto encoded = support::base64_encode(std::as_bytes(std::span(applied)));
+        CHECK(entry->redo[0].args.root()["contentBase64"].as_string() == encoded);
+        const auto guids = prefab_entry_guids(applied);
+        REQUIRE(guids.size() == 1);
+        CHECK(guids.front() == root);
         (void) editor.ok("history.undo");
         CHECK(editor_test::read_text_file(file) != applied);
+        CHECK(editor_test::read_text_file(file) == before);
         (void) editor.ok("history.redo");
         CHECK(editor_test::read_text_file(file) == applied);
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        CHECK(database.find_by_path(PATH) == id);
+        CHECK(prefab_link_of(editor, root) == root);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == before);
+    }
+
+    TEST_CASE("regression - #379 prefab.apply keeps the entry guids of added and duplicated children across redo") {
+        for (bool duplicate : {false, true}) {
+            CAPTURE(duplicate);
+            editor_test::headless_editor editor = {};
+            const auto root = editor.create_entity("Hero");
+            const auto original = editor.create_entity("Hand", root);
+            (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "hero"}}));
+            const auto file = editor.project_directory() / "assets" / "hero.prefab.json";
+            const auto before = editor_test::read_text_file(file);
+            std::string child = {};
+            if (duplicate) {
+                const auto copy = editor.ok("entity.duplicate", core::json::object({{"entity", original}}));
+                REQUIRE(copy.root()["guids"].size() == 1);
+                child = copy.root()["guids"][0].as_string();
+            } else {
+                child = editor.create_entity("Arm", root);
+            }
+            const std::string previousLink = duplicate ? original : "";
+            CHECK(prefab_link_of(editor, child) == previousLink);
+            const auto target = core::json::object({{"entity", root}});
+            (void) editor.ok("prefab.apply", target);
+            const auto applied = editor_test::read_text_file(file);
+            const auto entries = prefab_entry_guids(applied);
+            REQUIRE(entries.size() == 3);
+            CHECK(entries[0] == root);
+            CHECK(entries[1] == original);
+            CHECK(entries[2] != root);
+            CHECK(entries[2] != original);
+            const auto checkLinks = [&](std::string_view childLink) {
+                CHECK(prefab_link_of(editor, root) == root);
+                CHECK(prefab_link_of(editor, original) == original);
+                CHECK(prefab_link_of(editor, child) == childLink);
+            };
+            checkLinks(entries[2]);
+
+            testing::log_capture logs = {};
+            for (int cycle = 0; cycle < 2; ++cycle) {
+                CAPTURE(cycle);
+                CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+                CHECK(editor_test::read_text_file(file) == before);
+                checkLinks(previousLink);
+                CHECK(editor.ok("history.redo").root()["applied"].as_u64() == 1);
+                CHECK(editor_test::read_text_file(file) == applied);
+                checkLinks(entries[2]);
+            }
+            CHECK_FALSE(logs.contains(core::log_level::WARN, "hero.prefab.json"));
+
+            // With a missing or repeated link the next Apply would mint another entry guid.
+            (void) editor.ok("prefab.apply", target);
+            CHECK(prefab_entry_guids(editor_test::read_text_file(file)) == entries);
+            checkLinks(entries[2]);
+        }
+    }
+
+    TEST_CASE("regression - #379 only marker changes dirty a saved scene during prefab history") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.create_entity("Hero");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "hero"}}));
+        const auto target = core::json::object({{"entity", root}});
+        const auto save = [&]() {
+            (void) editor.ok("scene.save");
+            REQUIRE_FALSE(editor.context().scene_dirty());
+        };
+        const auto cycle = [&](bool dirty) {
+            for (std::string_view command : {"history.undo", "history.redo"}) {
+                CAPTURE(command);
+                save();
+                CHECK(editor.ok(command).root()["applied"].as_u64() == 1);
+                CHECK(editor.context().scene_dirty() == dirty);
+            }
+        };
+        cycle(true);
+        const auto child = editor.create_entity("Hand", root);
+        save();
+        SUBCASE("editing records new links once") {
+            (void) editor.ok("prefab.apply", target);
+            CHECK(editor.context().scene_dirty());
+            CHECK_FALSE(prefab_link_of(editor, child).empty());
+            cycle(true);
+            save();
+            (void) editor.ok("prefab.apply", target);
+            CHECK_FALSE(editor.context().scene_dirty());
+            cycle(false);
+        }
+        SUBCASE("Play links belong to the running scene alone") {
+            (void) editor.ok("play.start");
+            (void) editor.ok("prefab.apply", target);
+            CHECK_FALSE(prefab_link_of(editor, child).empty());
+            CHECK(editor.ok("play.stop").root()["fileChanges"].as_u64() == 1);
+            CHECK_FALSE(editor.context().scene_dirty());
+            CHECK(prefab_link_of(editor, child).empty());
+            cycle(false);
+            CHECK(prefab_link_of(editor, child).empty());
+        }
+    }
+
+    TEST_CASE("regression - #379 two prefab applies can both be undone and redone after adding a child") {
+        for (bool renameChild : {false, true}) {
+            CAPTURE(renameChild);
+            editor_test::headless_editor editor = {};
+            const auto root = editor.create_entity("Hero");
+            (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "hero"}}));
+            const auto file = editor.project_directory() / "assets" / "hero.prefab.json";
+            const auto before = editor_test::read_text_file(file);
+            const auto child = editor.create_entity("Hand", root);
+            const auto target = core::json::object({{"entity", root}});
+            (void) editor.ok("prefab.apply", target);
+            const auto first = editor_test::read_text_file(file);
+            if (renameChild) {
+                (void) editor.ok("entity.rename", core::json::object({{"entity", child}, {"name", "Glove"}}));
+            }
+            (void) editor.ok("prefab.apply", target);
+            const auto second = editor_test::read_text_file(file);
+            CHECK(first != before);
+            if (renameChild) {
+                CHECK(second != first);
+                CHECK(second.find("Glove") != std::string::npos);
+            } else {
+                CHECK(second == first);
+            }
+            const auto entries = prefab_entry_guids(first);
+            REQUIRE(entries.size() == 2);
+            CHECK(prefab_entry_guids(second) == entries);
+
+            testing::log_capture logs = {};
+            const u32 count = renameChild ? 2u : 1u;
+            const auto steps = core::json::object({{"count", count}});
+            CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+            CHECK(editor_test::read_text_file(file) == first);
+            CHECK(editor.ok("history.undo", steps).root()["applied"].as_u64() == count);
+            CHECK(editor_test::read_text_file(file) == before);
+            CHECK(prefab_link_of(editor, child).empty());
+            CHECK(editor.ok("history.redo").root()["applied"].as_u64() == 1);
+            CHECK(editor_test::read_text_file(file) == first);
+            CHECK(prefab_link_of(editor, child) == entries[1]);
+            CHECK(editor.ok("history.redo", steps).root()["applied"].as_u64() == count);
+            CHECK(editor_test::read_text_file(file) == second);
+            CHECK(prefab_link_of(editor, child) == entries[1]);
+            CHECK_FALSE(logs.contains(core::log_level::WARN, "hero.prefab.json"));
+        }
+    }
+
+    TEST_CASE("regression - #379 undo of prefab.create restores the entry guids of a nested wheel") {
+        editor_test::headless_editor editor = {};
+        const auto source = editor.create_entity("Wheel");
+        const auto rim = editor.create_entity("Rim", source);
+        const auto wheel = editor.ok("prefab.create", core::json::object({{"entity", source}, {"path", "wheel"}}));
+        const auto wheelId = wheel.root()["uuid"].as_string();
+        const auto files = editor.project_directory() / "assets";
+        const auto wheelFile = files / "wheel.prefab.json";
+        const auto wheelEntries = prefab_entry_guids(editor_test::read_text_file(wheelFile));
+        REQUIRE(wheelEntries.size() == 2);
+        CHECK(wheelEntries[0] == source);
+        CHECK(wheelEntries[1] == rim);
+
+        const auto car = editor.create_entity("Car");
+        (void) editor.ok("prefab.instantiate", core::json::object({{"prefab", wheelId}, {"parent", car}}));
+        const auto members = member_guids(editor, car);
+        REQUIRE(members.size() == 2);
+        CHECK(members[0] != source);
+        CHECK(members[1] != rim);
+        const auto checkWheel = [&]() {
+            CHECK(is_instance(editor, members[0]));
+            CHECK(prefab_link_of(editor, members[0]) == source);
+            CHECK(prefab_link_of(editor, members[1]) == rim);
+        };
+        checkWheel();
+        const auto created = editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}}));
+        const auto carId = core::uuid::parse(created.root()["uuid"].as_string());
+        REQUIRE(carId.has_value());
+        const auto carFile = files / "car.prefab.json";
+        const auto createdBytes = editor_test::read_text_file(carFile);
+        const auto nestedLink = prefab_link_of(editor, members[0]);
+        const auto rimLink = prefab_link_of(editor, members[1]);
+
+        testing::log_capture logs = {};
+        const auto undoCreate = [&]() {
+            CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+            CHECK_FALSE(std::filesystem::exists(carFile));
+            CHECK_FALSE(std::filesystem::exists(files / "car.prefab.json.meta"));
+            CHECK_FALSE(is_instance(editor, car));
+            CHECK(prefab_link_of(editor, car).empty());
+            checkWheel();
+        };
+        undoCreate();
+        CHECK(editor.ok("history.redo").root()["applied"].as_u64() == 1);
+        CHECK(editor_test::read_text_file(carFile) == createdBytes);
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        CHECK(database.find_by_path("assets://car.prefab.json") == carId);
+        CHECK(is_instance(editor, car));
+        CHECK(is_instance(editor, members[0]));
+        CHECK(prefab_link_of(editor, members[0]) == nestedLink);
+        CHECK(prefab_link_of(editor, members[1]) == rimLink);
+        undoCreate();
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "car.prefab.json"));
+
+        // Applying the wheel must still match the entries used by the other instance.
+        const auto applied = editor.ok("prefab.apply", core::json::object({{"entity", members[0]}}));
+        CHECK(applied.root()["uuid"].as_string() == wheelId);
+        CHECK(prefab_entry_guids(editor_test::read_text_file(wheelFile)) == wheelEntries);
+        CHECK(prefab_link_of(editor, source) == source);
+        CHECK(prefab_link_of(editor, rim) == rim);
+        checkWheel();
+    }
+
+    TEST_CASE("regression - #379 redo links a kept prefab to its instance before later edits and Apply") {
+        for (bool moved : {false, true}) {
+            CAPTURE(moved);
+            editor_test::headless_editor editor = {};
+            auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+            const auto root = editor.create_entity("Hero");
+            const auto child = editor.create_entity("Hand", root);
+            const auto created = editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "hero"}}));
+            const auto id = core::uuid::parse(created.root()["uuid"].as_string());
+            REQUIRE(id.has_value());
+            const auto files = editor.project_directory() / "assets";
+            const auto original = files / "hero.prefab.json";
+            const auto originalMeta = files / "hero.prefab.json.meta";
+            const auto file = moved ? files / "moved.prefab.json" : original;
+            const auto meta = moved ? files / "moved.prefab.json.meta" : originalMeta;
+            const auto path = moved ? "assets://moved.prefab.json" : "assets://hero.prefab.json";
+            if (moved) {
+                std::error_code error = {};
+                std::filesystem::rename(original, file, error);
+                REQUIRE_FALSE(error);
+                std::filesystem::rename(originalMeta, meta, error);
+                REQUIRE_FALSE(error);
+                const auto adopted = database.add_file(path);
+                CONJURE_REQUIRE_OK(adopted);
+                CHECK(adopted.value() == *id);
+            } else {
+                write_file(file, editor_test::read_text_file(file) + "\n");
+            }
+            const auto outside = editor_test::read_text_file(file);
+            (void) editor.ok("entity.rename", core::json::object({{"entity", child}, {"name", "Glove"}}));
+            const auto target = core::json::object({{"entity", root}});
+            (void) editor.ok("prefab.apply", target);
+            const auto applied = editor_test::read_text_file(file);
+            CHECK(applied != outside);
+            CHECK(applied.find("Glove") != std::string::npos);
+
+            const auto two = core::json::object({{"count", 2}});
+            CHECK(editor.ok("history.undo", two).root()["applied"].as_u64() == 2);
+            const auto sidecar = editor_test::read_text_file(meta);
+            const auto checkOutside = [&]() {
+                CHECK(database.find_by_path(path) == id);
+                CHECK(editor_test::read_text_file(file) == outside);
+                CHECK(editor_test::read_text_file(meta) == sidecar);
+                CHECK(std::filesystem::exists(original) == !moved);
+                CHECK(std::filesystem::exists(originalMeta) == !moved);
+            };
+            testing::log_capture logs = {};
+            CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+            CHECK(logs.contains(core::log_level::WARN, "hero.prefab.json"));
+            CHECK_FALSE(is_instance(editor, root));
+            CHECK(prefab_link_of(editor, child).empty());
+            checkOutside();
+            CHECK(editor.ok("history.redo").root()["applied"].as_u64() == 1);
+            CHECK(is_instance(editor, root));
+            CHECK(prefab_link_of(editor, root) == root);
+            CHECK(prefab_link_of(editor, child) == child);
+            checkOutside();
+            CHECK(editor.ok("history.redo", two).root()["applied"].as_u64() == 2);
+            CHECK(editor_test::read_text_file(file) == applied);
+
+            // A file-only replay could succeed even if the instance was still unpacked.
+            const auto next = editor.ok("prefab.apply", target);
+            CHECK(next.root()["uuid"].as_string() == created.root()["uuid"].as_string());
+            CHECK(next.root()["path"].as_string() == path);
+            CHECK(editor_test::read_text_file(file) == applied);
+        }
     }
 
     TEST_CASE("regression - code sweep F089 prefab.create answers WRONG_PLAY_STATE while playing and writes nothing") {

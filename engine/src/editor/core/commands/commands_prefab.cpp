@@ -15,6 +15,9 @@
 #include "conjure/core/json/writer.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/path_utils.h"
+#include "conjure/ecs/command_buffer.h"
+#include "conjure/ecs/entity_archive.h"
+#include "conjure/ecs/world.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/prefab.h"
 #include "conjure/scene/register.h"
@@ -24,6 +27,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cstring>
 #include <format>
 #include <functional>
 #include <memory>
@@ -44,6 +48,60 @@
 // Only a command that waits counts toward the client's cap of pending requests (command_dispatcher, BUSY beyond it).
 
 namespace conjure::editor::support {
+
+    bool prefab_history::restore(editor_context &context, bool undo) const {
+        // A Play rollback still has the running scene. History after play.stop has the saved scene instead.
+        if ((!create && links.empty()) || (duringPlay && context.play().is_editing())) {
+            return false;
+        }
+        auto &scene = context.scene();
+        const auto entity = scene.find_guid(root);
+        if (entity.is_null()) {
+            return false;
+        }
+        auto &world = scene.world();
+        auto *instance = world.get<scene::prefab_instance>(entity);
+        const auto current = instance != nullptr ? std::optional(instance->prefab.id()) : std::nullopt;
+        if (current != (create && !undo ? previous : asset)) {
+            return false;
+        }
+        ecs::command_buffer commands(world);
+        if (create) {
+            const auto wanted = undo ? previous : asset;
+            if (!wanted.has_value()) {
+                commands.remove<scene::prefab_instance>(entity);
+            } else {
+                const auto ref = context.assets()->bind<scene::prefab_asset>(*wanted);
+                if (instance != nullptr) {
+                    instance->prefab = ref;
+                } else {
+                    commands.add<scene::prefab_instance>(entity, scene::prefab_instance{ref});
+                }
+            }
+        }
+        for (const auto &change : links) {
+            const auto member = scene.find_guid(change.entity);
+            if (member.is_null()) {
+                continue;
+            }
+            auto *link = world.get<scene::prefab_link>(member);
+            const auto value = undo ? change.before : change.after;
+            if (!value.has_value()) {
+                if (link != nullptr) {
+                    commands.remove<scene::prefab_link>(member);
+                }
+            } else if (link != nullptr) {
+                link->assetGuid = *value;
+            } else {
+                commands.add<scene::prefab_link>(member, scene::prefab_link{*value});
+            }
+        }
+        (void) world.flush(commands);
+        if (!duringPlay) {
+            context.set_scene_dirty(true);
+        }
+        return true;
+    }
 
     namespace {
         std::string normalise_prefab_path(std::string_view text) {
@@ -441,6 +499,50 @@ namespace conjure::editor::support {
         }
 
         /// <summary>
+        /// Create links each member to its own guid. Apply assigns a fresh entry guid to a new child or
+        /// repeated link. Capture uses the same pre-order as collect_subtree, even across nested instances.
+        /// </summary>
+        [[nodiscard]] core::result<std::unique_ptr<prefab_history>> prefab_changes(
+          editor_context &context,
+          ecs::entity root,
+          const assets::asset_id &id,
+          const ecs::entity_archive *applied
+        ) {
+            auto &scene = context.scene();
+            auto edit = std::make_unique<prefab_history>();
+            edit->asset = id;
+            edit->create = applied == nullptr;
+            edit->duringPlay = !context.play().is_editing();
+            const auto *instance = scene.world().get<scene::prefab_instance>(root);
+            if (instance != nullptr) {
+                edit->previous = instance->prefab.id();
+            }
+            std::vector<ecs::entity> members = {};
+            scene.tree().collect_subtree(root, members);
+            for (usize index = 0; index < members.size(); ++index) {
+                const auto member = members[index];
+                CONJURE_TRY_ASSIGN(const auto guid, scene.ensure_guid(member));
+                if (member == root) {
+                    edit->root = guid;
+                }
+                scene::prefab_link next{guid};
+                if (applied != nullptr) {
+                    const auto bytes = applied->component_bytes(static_cast<u32>(index), scene.ids().prefabLink);
+                    if (bytes.size() != sizeof(next)) {
+                        return stale("prefab.apply", "the prefab entry has no link");
+                    }
+                    std::memcpy(&next, bytes.data(), sizeof(next));
+                }
+                const auto *link = scene.world().get<scene::prefab_link>(member);
+                if (link == nullptr || *link != next) {
+                    const auto before = link != nullptr ? std::optional(link->assetGuid) : std::nullopt;
+                    edit->links.push_back({guid, before, next.assetGuid});
+                }
+            }
+            return edit;
+        }
+
+        /// <summary>
         /// What prefab.create's completion needs: the root it marks, the name and the prefab text the dispatch
         /// wrote (the subtree must still serialise to it), the asset path and the new asset's uuid.
         /// </summary>
@@ -480,32 +582,31 @@ namespace conjure::editor::support {
             if (nowText != target.text) {
                 return stale("prefab.create", "the entity's subtree changed");
             }
-            const core::result<void> marked = scene::prefab::mark_instance(
-              scene,
-              target.root,
-              context.assets()->bind<scene::prefab_asset>(target.id)
-            );
-            if (!marked.has_value()) {
-                return wrap(marked.get_error());
+            const auto metaPath = assets::meta_path_of(target.path);
+            const auto meta = context.filesystem().read_file(metaPath);
+            if (!meta.has_value()) {
+                return read_failure(metaPath, meta.get_error());
             }
-            CONJURE_TRY_ASSIGN(const std::string guid, guid_string(scene, target.root));
+            CONJURE_TRY_ASSIGN(auto markers, prefab_changes(context, target.root, target.id, nullptr));
+            const std::string guid = markers->root.to_string();
             const std::string uuid = target.id.to_string();
+            markers->restore(context, false);
+            command_outcome outcome = {};
+            outcome.label = std::format("Create prefab '{}'", target.path);
+            outcome.result = core::json::object({{"uuid", uuid}, {"path", target.path}, {"guid", guid}});
+            outcome.inverse = command_inverse{"asset.delete", core::json::object({{"asset", uuid}})};
+            guard_asset_write(
+              context, *outcome.inverse, target.id, target.path, target.text, std::nullopt, std::move(markers)
+            );
+            outcome.replay = command_request{"asset.restore", core::json::object({
+              {"path", target.path},
+              {"contentBase64", base64_encode(std::as_bytes(std::span(target.text)))},
+              {"metaBase64", base64_encode(meta.value())},
+            })};
             context.events().emit(
               editor_event::ASSET_IMPORTED,
               core::json::object({{"uuid", uuid}, {"path", target.path}})
             );
-            std::vector<command_inverse> inverses = {};
-            inverses.push_back(command_inverse{"asset.delete", core::json::object({{"asset", uuid}})});
-            inverses.push_back(command_inverse{"prefab.unpack", core::json::object({{"entity", guid}})});
-            command_outcome outcome = {};
-            outcome.label = std::format("Create prefab '{}'", target.path);
-            outcome.result = core::json::object({{"uuid", uuid}, {"path", target.path}, {"guid", guid}});
-            outcome.inverse = command_inverse{"editor.batch", batch_args(inverses, "Undo prefab")};
-            guard_asset_write(context, *outcome.inverse, target.id, target.path, target.text, std::nullopt, guid);
-            command_request replay = {};
-            replay.name = "prefab.create";
-            replay.args = core::json::object({{"entity", guid}, {"path", target.path}, {"uuid", uuid}});
-            outcome.replay = std::move(replay);
             return outcome;
         }
 
@@ -717,13 +818,15 @@ namespace conjure::editor::support {
             }
             CONJURE_TRY_ASSIGN(const std::string text, prefab_text(document.value()));
             const std::span<const std::byte> bytes(reinterpret_cast<const std::byte *>(text.data()), text.size());
+            CONJURE_TRY_ASSIGN(auto markers, prefab_changes(context, root, id, document.value().archive.get()));
             const core::result<void> written = database->vfs().write_file_atomic(*filePath, bytes);
             if (!written.has_value()) {
                 return io_error(std::format("cannot write '{}': {}", *filePath, written.get_error().message()));
             }
             CONJURE_TRY(import_now(context, *database, id));
             refresh_imported_asset(context, id);
-            CONJURE_TRY_ASSIGN(const std::string guid, guid_string(scene, root));
+            const std::string guid = markers->root.to_string();
+            markers->restore(context, false);
             // The previous file content, base64 encoded through asset.restore's contract.
             const std::string encoded = base64_encode(previous.value());
             command_outcome outcome = {};
@@ -736,18 +839,11 @@ namespace conjure::editor::support {
             const std::string_view before(
               reinterpret_cast<const char *>(previous.value().data()), previous.value().size()
             );
-            guard_asset_write(context, *outcome.inverse, id, *assetPath, text, before);
-            if (!context.play().is_editing()) {
-                // The redo runs after play.stop restored the scene (D21): the instance may be gone or hold other
-                // values by then, so it writes the bytes applied here back instead of applying again.
-                command_request replay = {};
-                replay.name = "asset.restore";
-                replay.args = core::json::object({
-                  {"path", *assetPath},
-                  {"contentBase64", base64_encode(bytes)},
-                });
-                outcome.replay = std::move(replay);
-            }
+            guard_asset_write(context, *outcome.inverse, id, *assetPath, text, before, std::move(markers));
+            // Recapturing on redo would allocate different guids and invalidate this very step's file stamp.
+            outcome.replay = command_request{"asset.restore", core::json::object({
+              {"path", *assetPath}, {"contentBase64", base64_encode(bytes)},
+            })};
             return outcome;
         }
 
@@ -854,8 +950,7 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(const std::string text, prefab_text(document.value()));
             const std::span<const std::byte> bytes(reinterpret_cast<const std::byte *>(text.data()), text.size());
 
-            // The file and its .meta are written the same way whether the uuid is chosen (a redo) or fresh, so an
-            // undo / redo round trip leaves identical bytes on disk.
+            // Save both files before marking the subtree. History keeps the original bytes and chosen uuid.
             CONJURE_TRY_ASSIGN(const std::string filePath, file_path_for(*database, path));
             const core::result<void> written = database->vfs().write_file(filePath, bytes);
             if (!written.has_value()) {
@@ -1106,6 +1201,22 @@ namespace conjure::editor::support {
             outcome.inverse = command_inverse{"editor.batch", batch_args(restores, "Repack prefab")};
             return outcome;
         }
+    }
+
+    core::result<void> prefab_history::check_apply(editor_context &context) const {
+        // #376. A code reload can leave the old payload resident with component values stripped.
+        // Preserve Apply's synchronous check even though redo writes the recorded bytes.
+        auto &manager = *context.assets();
+        const auto loaded = manager.load_blocking(asset, assets::blocking_load_warning::EXPECTED);
+        if (!loaded.has_value()) {
+            return stripped_prefab(manager.find_slot(asset)) ?
+              wrap(incomplete_prefab(asset)) : wrap(loaded.get_error());
+        }
+        const auto payload = prefab_payload(loaded.value());
+        if (!payload.has_value()) {
+            return wrap(payload.get_error());
+        }
+        return core::result<void>::success();
     }
 
     void register_prefab_commands(command_registry &registry) {

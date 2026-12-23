@@ -205,7 +205,9 @@ TEST_SUITE("editor/game_ui/commands") {
         const auto project = editor.project_directory() / "project.json";
         const auto registry = editor.project_directory() / "assets" / "ui" / "project.uiregistry.json";
         (void) editor.ok("ui.create", core::json::object({{"path", "ui/score"}, {"kind", "SCREEN"}}));
+        std::string_view conflict = "project.json";
         SUBCASE("the registry was edited") {
+            conflict = FIRST_REGISTRY;
             write_file(registry, editor_test::read_text_file(registry) + "\n");
         }
         SUBCASE("project.json was edited") {
@@ -220,6 +222,8 @@ TEST_SUITE("editor/game_ui/commands") {
             const auto after = editor_test::capture_snapshot(editor);
             CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
         }
+        CHECK(logs.contains(core::log_level::WARN, conflict));
+        CHECK(logs.contains(core::log_level::WARN, "3 files"));
         CHECK(logs.count(core::log_level::WARN) == 1);
     }
 

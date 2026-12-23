@@ -92,7 +92,7 @@ namespace conjure::editor {
         std::optional<import_stamp> previousSettings = std::nullopt;
         std::filesystem::path native = {};
         std::filesystem::path resolved = {};
-        std::string unpackGuid = "";
+        std::unique_ptr<support::prefab_history> prefab = {};
         std::string command = "";
         bool folder = false;
         bool sourceOnly = false;
@@ -328,19 +328,11 @@ namespace conjure::editor::support {
             return false;
         }
 
-        /// <summary>
-        /// When a source and its sidecar disappear together, the watcher may still be catching up with
-        /// a rename. Only this ambiguous case needs a walk. Do not create a second copy of a moved uuid.
-        /// </summary>
-        [[nodiscard]] core::result<bool> moved_before_scan(
+        [[nodiscard]] core::result<void> index_mount(
           core::vfs::file_system &files,
-          const asset_edit &edit
+          const std::string &root,
+          history_step::mount_index &index
         ) {
-            const auto parts = assets::split_asset_path(edit.path);
-            if (!parts.has_value()) {
-                return cannot_verify(edit.path);
-            }
-            const std::string root = std::format("{}://", parts->mount);
             std::vector<std::string> sidecars = {};
             const auto listed = files.enumerate(
               root, core::vfs::enumerate_flags::RECURSIVE | core::vfs::enumerate_flags::FILES,
@@ -359,19 +351,54 @@ namespace conjure::editor::support {
                     return cannot_verify(path);
                 }
                 const auto meta = parse_metadata(bytes.value());
-                if (meta.has_value() && meta.value().id == edit.id) {
-                    return true;
+                if (meta.has_value()) {
+                    const auto extension = path.rfind('.');
+                    index.sources.try_emplace(meta.value().id, path.substr(0, extension));
                 }
             }
-            return false;
+            return core::result<void>::success();
         }
 
+        [[nodiscard]] core::result<std::string> moved_before_scan(
+          history_step &step,
+          core::vfs::file_system &files,
+          const asset_edit &edit
+        ) {
+            const auto parts = assets::split_asset_path(edit.path);
+            if (!parts.has_value()) {
+                return cannot_verify(edit.path);
+            }
+            const std::string root = std::format("{}://", parts->mount);
+            const auto [position, inserted] = step.mounts.try_emplace(root);
+            auto &index = position->second;
+            if (inserted) {
+                const auto indexed = index_mount(files, root, index);
+                if (!indexed.has_value()) {
+                    index.failure = indexed.get_error();
+                }
+            }
+            if (index.failure.has_value()) {
+                return core::error(*index.failure);
+            }
+            const auto found = index.sources.find(edit.id);
+            return found == index.sources.end() ? std::string() : found->second;
+        }
+
+        struct file_check {
+            bool gone = false;
+            bool sidecar = false;
+            std::string moved = "";
+        };
+
         [[nodiscard]] core::result<bool> matches_edit(
+          history_step &step,
           editor_context &context,
           const asset_edit &edit,
           bool undo,
-          bool &gone
+          file_check &check
         ) {
+            check = {};
+            bool &gone = check.gone;
             if (!edit.native.empty()) {
                 return matches_native(edit, undo, gone);
             }
@@ -380,6 +407,10 @@ namespace conjure::editor::support {
                 return false;
             }
             const auto owner = database->asset_path_of(edit.id);
+            if (owner.has_value() && *owner != edit.path) {
+                check.moved = *owner;
+                return false;
+            }
             const auto atPath = database->find_by_path(edit.path);
             core::vfs::file_system &files = context.filesystem();
             const std::string metaPath = assets::meta_path_of(edit.path);
@@ -387,21 +418,31 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(const bool missing, vacant(files, edit.path));
             if (!expectWritten && !edit.previous.has_value()) {
                 // Another missing record may also be waiting here. Only a live file occupies the path.
-                if (!missing || (owner.has_value() && *owner != edit.path) || edit.registered != owner.has_value() ||
+                if (!missing || edit.registered != owner.has_value() ||
                   (atPath.has_value() && *atPath != edit.id &&
                     database->status_of(*atPath) != assets::asset_record_status::MISSING_SOURCE)) {
                     return false;
                 }
-                return edit.previousMeta.has_value() ? matches_file(context, metaPath, *edit.previousMeta) :
-                  vacant(files, metaPath);
+                check.sidecar = true;
+                if (edit.previousMeta.has_value()) {
+                    return matches_file(context, metaPath, *edit.previousMeta);
+                }
+                CONJURE_TRY_ASSIGN(const bool noMeta, vacant(files, metaPath));
+                if (noMeta && edit.removal && !owner.has_value()) {
+                    // A checkout can put a deleted pair back elsewhere before the watcher reports it.
+                    CONJURE_TRY_ASSIGN(check.moved, moved_before_scan(step, files, edit));
+                    check.sidecar = false;
+                    return check.moved.empty();
+                }
+                return noMeta;
             }
-            if ((owner.has_value() && *owner != edit.path) || (atPath.has_value() && *atPath != edit.id)) {
+            if (atPath.has_value() && *atPath != edit.id) {
                 return false;
             }
             CONJURE_TRY_ASSIGN(const bool noMeta, vacant(files, metaPath));
             if (missing && noMeta && !edit.previous.has_value() && !edit.missing) {
-                CONJURE_TRY_ASSIGN(const bool moved, moved_before_scan(files, edit));
-                if (moved) {
+                CONJURE_TRY_ASSIGN(check.moved, moved_before_scan(step, files, edit));
+                if (!check.moved.empty()) {
                     return false;
                 }
                 // A client may already have removed the record as well as the file.
@@ -411,6 +452,7 @@ namespace conjure::editor::support {
             if (owner != edit.path || atPath != edit.id) {
                 return false;
             }
+            check.sidecar = true;
             if (edit.missing) {
                 const auto family = database->capture_missing_asset(edit.id);
                 if (!family.has_value()) {
@@ -446,6 +488,7 @@ namespace conjure::editor::support {
                 // Still remove our own record and orphaned sidecar and undo any scene changes.
                 return true;
             }
+            check.sidecar = false;
             return matches_file(context, edit.path, expectWritten ? edit.written : *edit.previous);
         }
 
@@ -2817,14 +2860,14 @@ namespace conjure::editor::support {
       std::string_view path,
       std::string_view written,
       std::optional<std::string_view> previous,
-      std::string_view unpackGuid
+      std::unique_ptr<prefab_history> prefab
     ) {
         auto &edit = append_file(inverse);
         edit.id = id;
         edit.path = path;
         edit.written = stamp(std::as_bytes(std::span(written)));
         edit.settings = current_settings(context, path);
-        edit.unpackGuid = unpackGuid;
+        edit.prefab = std::move(prefab);
         if (previous.has_value()) {
             edit.previous = stamp(std::as_bytes(std::span(*previous)));
             edit.previousSettings = edit.settings;
@@ -2870,7 +2913,8 @@ namespace conjure::editor::support {
         // An intervening outside edit also breaks the chain, even for a drag that never changed keys.
         if (a->command != b->command || a->id != b->id || a->path != b->path || a->resolved != b->resolved ||
           a->settingsOnly != b->settingsOnly ||
-          a->removal || b->removal || a->kept || !a->together.empty() || !b->together.empty() ||
+          a->removal || b->removal || a->kept || a->prefab || b->prefab ||
+          !a->together.empty() || !b->together.empty() ||
           b->previous != a->written || (!a->sourceOnly && a->settings != b->previousSettings) ||
           (a->command == "asset.set" &&
             first.args.root()["path"].as_string() != next.args.root()["path"].as_string())) {
@@ -2882,84 +2926,215 @@ namespace conjure::editor::support {
         return true;
     }
 
-    core::result<bool> prepare_history_request(
+    namespace {
+        [[nodiscard]] core::result<bool> prefab_at(
+          core::vfs::file_system &files,
+          const std::string &path,
+          const assets::asset_id &id
+        ) {
+            const auto metaPath = assets::meta_path_of(path);
+            const auto bytes = files.read_file(metaPath);
+            if (!bytes.has_value()) {
+                if (bytes.get_error().generic_code() == core::error_code::NOT_FOUND) {
+                    return false;
+                }
+                return cannot_verify(metaPath);
+            }
+            const auto meta = parse_metadata(bytes.value());
+            if (!meta.has_value() || meta.value().id != id || meta.value().importerId != scene::PREFAB_IMPORTER_ID) {
+                return false;
+            }
+            const auto source = files.stat(path);
+            if (!source.has_value() && source.get_error().generic_code() != core::error_code::NOT_FOUND) {
+                return cannot_verify(path);
+            }
+            return source.has_value() && source.value().isRegular;
+        }
+
+        /// <summary>
+        /// An outside change protects the files in both directions. Create still has a scene half.
+        /// Reattach only if the uuid still belongs to a prefab, even before a rename reaches the watcher.
+        /// </summary>
+        [[nodiscard]] core::result<bool> restore_kept_prefab(
+          history_step &step,
+          editor_context &context,
+          const asset_edit &edit,
+          bool undo
+        ) {
+            if (!edit.prefab || !edit.prefab->create) {
+                return false;
+            }
+            if (!undo) {
+                const auto *database = context.asset_database();
+                const auto record = database != nullptr ? database->find(edit.id) : std::nullopt;
+                if (!record.has_value() || record->importerId != scene::PREFAB_IMPORTER_ID) {
+                    return false;
+                }
+                auto &files = context.filesystem();
+                const auto path = database->asset_path_of(edit.id).value_or(edit.path);
+                CONJURE_TRY_ASSIGN(const bool present, prefab_at(files, path, edit.id));
+                if (!present) {
+                    CONJURE_TRY_ASSIGN(const auto moved, moved_before_scan(step, files, edit));
+                    if (moved.empty() || moved == path) {
+                        return false;
+                    }
+                    CONJURE_TRY_ASSIGN(const bool found, prefab_at(files, moved, edit.id));
+                    if (!found) {
+                        return false;
+                    }
+                }
+            }
+            if (edit.prefab->restore(context, undo)) {
+                step.applied = true;
+            }
+            return false;
+        }
+
+        [[nodiscard]] core::result<bool> prepare_history_request(
+          history_step &step,
+          editor_context &context,
+          const std::shared_ptr<asset_edit> &edit,
+          bool undo,
+          protocol_request &request,
+          std::span<const command_inverse> independent
+        ) {
+            if (!edit) {
+                return true;
+            }
+            if (edit->kept || (!undo && edit->blockedRestore)) {
+                return restore_kept_prefab(step, context, *edit, undo);
+            }
+            if (edit->settingsOnly) {
+                // #341 restores saved settings over a checkout. Report only a settings or importer change,
+                // and only after the restore succeeded. Recooking can update sub-asset ids independently.
+                const auto metaPath = assets::meta_path_of(edit->path);
+                const auto bytes = context.filesystem().read_file(metaPath);
+                if (step.applied) {
+                    if (!bytes.has_value() && bytes.get_error().generic_code() != core::error_code::NOT_FOUND) {
+                        return cannot_verify(metaPath);
+                    }
+                    auto *database = context.asset_database();
+                    if (database != nullptr) {
+                        const auto source = require_source_file(*database, edit->id);
+                        if (!source.has_value() && source.get_error().is(protocol_error_code::IO_ERROR)) {
+                            return core::error(source.get_error());
+                        }
+                    }
+                }
+                if (bytes.has_value()) {
+                    const auto live = settings_of(bytes.value());
+                    step.outsideSettings = live.has_value() && live != edit->settings && live != edit->previousSettings;
+                }
+                return true;
+            }
+            if (edit->folder) {
+                return prepare_folder(context, edit->path, request.command == "asset.create_folder", independent);
+            }
+            file_check check = {};
+            CONJURE_TRY_ASSIGN(const bool matches, matches_edit(step, context, *edit, undo, check));
+            const bool gone = check.gone;
+            const asset_edit *conflict = matches ? nullptr : edit.get();
+            if (matches) {
+                for (const auto &member : edit->together) {
+                    CONJURE_TRY_ASSIGN(const bool same, matches_edit(step, context, member, undo, check));
+                    if (!same || check.gone) {
+                        conflict = &member;
+                        break;
+                    }
+                }
+            }
+            if (conflict == nullptr) {
+                edit->blockedRestore = false;
+                if (undo && edit->sourceOnly && request.args.root().contains("metaBase64")) {
+                    // asset.set only edited the source. Its saved sidecar is a fallback for a lost uuid.
+                    const auto metaPath = assets::meta_path_of(edit->path);
+                    CONJURE_TRY_ASSIGN(const bool missing, vacant(context.filesystem(), metaPath));
+                    if (!missing) {
+                        request.args = core::json::object({
+                          {"path", edit->path}, {"contentBase64", request.args.root()["contentBase64"].as_string()},
+                        });
+                    }
+                }
+                if (gone) {
+                    return restore_kept_prefab(step, context, *edit, undo);
+                }
+                if (!undo && edit->prefab && !edit->prefab->create && !edit->prefab->duringPlay) {
+                    CONJURE_TRY(edit->prefab->check_apply(context));
+                }
+                return true;
+            }
+            const usize count = 1 + edit->together.size();
+            const auto path = check.sidecar ? assets::meta_path_of(conflict->path) : conflict->path;
+            if (undo && edit->removal) {
+                // Nothing was restored. Redo has nothing to remove, but another undo can retry the whole selection.
+                edit->blockedRestore = true;
+                if (check.moved.empty()) {
+                    CONJURE_LOG_WARN(
+                      LOG_EDITOR,
+                      "Undo left '{}' alone. {} {}. Free the path, then Redo, then Undo to restore the selection.",
+                      path,
+                      count,
+                      count == 1 ? "file stays deleted" : "assets stay deleted"
+                    );
+                } else {
+                    CONJURE_LOG_WARN(
+                      LOG_EDITOR,
+                      "Undo left '{}' alone because the asset now lives at '{}'. Skipped {} {}.",
+                      path,
+                      check.moved,
+                      count,
+                      count == 1 ? "file" : "files"
+                    );
+                }
+                return false;
+            }
+            edit->kept = true;
+            const auto reason = check.moved.empty() ? std::format("'{}' changed", path) :
+              std::format("'{}' moved to '{}'", path, check.moved);
+            CONJURE_LOG_WARN(
+              LOG_EDITOR, "{} left {} {} alone because {}.",
+              undo ? "Undo" : "Redo", count, count == 1 ? "file" : "files", reason
+            );
+            return restore_kept_prefab(step, context, *edit, undo);
+        }
+    }
+
+    core::result<bool> history_step::prepare(
       editor_context &context,
       const std::shared_ptr<asset_edit> &edit,
       bool undo,
       protocol_request &request,
       std::span<const command_inverse> independent
     ) {
-        // A settings-only restore checks ownership itself and recooks the current source (#341).
-        // The stamps distinguish drags, including commands normalized to the same asset.restore.
-        if (!edit || edit->settingsOnly) {
-            return true;
+        outsideSettings = false;
+        auto checked = prepare_history_request(*this, context, edit, undo, request, independent);
+        if (checked.has_value() || !applied || !edit || !independent.empty()) {
+            return checked;
         }
-        if (edit->folder) {
-            return prepare_folder(context, edit->path, request.command == "asset.create_folder", independent);
-        }
-        if (edit->kept || (!undo && edit->blockedRestore)) {
-            return false;
-        }
-        bool gone = false;
-        CONJURE_TRY_ASSIGN(const bool matches, matches_edit(context, *edit, undo, gone));
-        const asset_edit *conflict = matches ? nullptr : edit.get();
-        if (matches) {
-            for (const auto &member : edit->together) {
-                bool memberGone = false;
-                CONJURE_TRY_ASSIGN(const bool same, matches_edit(context, member, undo, memberGone));
-                if (!same || memberGone) {
-                    conflict = &member;
-                    break;
-                }
-            }
-        }
-        if (conflict == nullptr) {
-            edit->blockedRestore = false;
-            if (undo && edit->sourceOnly && request.args.root().contains("metaBase64")) {
-                // asset.set only edited the source. Its saved sidecar is a fallback for a lost uuid.
-                CONJURE_TRY_ASSIGN(const bool missing, vacant(context.filesystem(), assets::meta_path_of(edit->path)));
-                if (!missing) {
-                    request.args = core::json::object({
-                      {"path", edit->path}, {"contentBase64", request.args.root()["contentBase64"].as_string()},
-                    });
-                }
-            }
-            if (!gone || !undo || edit->unpackGuid.empty()) {
-                return !gone;
-            }
-            request.command = "prefab.unpack";
-            request.args = core::json::object({{"entity", edit->unpackGuid}});
-            return true;
-        }
-        if (undo && edit->removal) {
-            // Nothing was restored. Redo has nothing to remove, but another undo can retry the whole selection.
-            edit->blockedRestore = true;
-            const usize count = 1 + edit->together.size();
-            CONJURE_LOG_WARN(
-              LOG_EDITOR,
-              "Undo left '{}' alone. {} {} until the path is free.",
-              conflict->path,
-              count,
-              count == 1 ? "file stays deleted" : "assets stay deleted"
-            );
-            return false;
-        }
+        // Retrying a partially applied transaction would repeat its successful commands. Keep just
+        // the unreadable member out of both directions, leaving subsequent members and redo available.
         edit->kept = true;
-        const auto *database = context.asset_database();
-        const auto current = database != nullptr ? database->asset_path_of(conflict->id) : std::nullopt;
+        edit->prefab.reset();   // A read failure skipped the scene half too.
         CONJURE_LOG_WARN(
-          LOG_EDITOR,
-          "{} left '{}' alone. The file from '{}' moved or changed.",
-          undo ? "Undo" : "Redo",
-          current.value_or(conflict->path),
-          conflict->path
+          LOG_EDITOR, "{} skipped '{}'. {}", undo ? "Undo" : "Redo", edit->path, checked.get_error().message()
         );
-        if (undo && !edit->unpackGuid.empty()) {
-            request.command = "prefab.unpack";
-            request.args = core::json::object({{"entity", edit->unpackGuid}});
-            return true;
-        }
         return false;
+    }
+
+    void history_step::complete(editor_context &context, const std::shared_ptr<asset_edit> &edit, bool undo) {
+        applied = true;
+        if (!edit) {
+            return;
+        }
+        if (outsideSettings) {
+            CONJURE_LOG_WARN(
+              LOG_EDITOR, "{} replaced outside import settings in '{}'.",
+              undo ? "Undo" : "Redo", assets::meta_path_of(edit->path)
+            );
+        }
+        if (edit->prefab) {
+            edit->prefab->restore(context, undo);
+        }
     }
 
     void register_asset_commands(command_registry &registry) {

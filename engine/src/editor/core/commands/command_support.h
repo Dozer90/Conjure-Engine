@@ -27,6 +27,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 // Shared helpers of the command implementations (engine/src/editor/core/commands/*.cpp): argument readers
@@ -370,6 +371,28 @@ namespace conjure::editor::support {
     );
 
     /// <summary>
+    /// File replay never regenerates prefab ids. Restore the corresponding scene markers by entity guid,
+    /// including the links that belonged to nested instances before Create.
+    /// </summary>
+    struct prefab_history {
+        struct link_change {
+            core::uuid entity = {};
+            std::optional<core::uuid> before = std::nullopt;
+            core::uuid after = {};
+        };
+
+        core::uuid root = {};
+        assets::asset_id asset = {};
+        std::optional<assets::asset_id> previous = std::nullopt;
+        std::vector<link_change> links = {};
+        bool create = false;
+        bool duringPlay = false;
+
+        [[nodiscard]] core::result<void> check_apply(editor_context &context) const;
+        bool restore(editor_context &context, bool undo) const;
+    };
+
+    /// <summary>
     /// Record both versions of a file. A command that writes several files checks all of them together.
     /// </summary>
     void guard_asset_write(
@@ -379,7 +402,7 @@ namespace conjure::editor::support {
       std::string_view path,
       std::string_view written,
       std::optional<std::string_view> previous = std::nullopt,
-      std::string_view unpackGuid = {}
+      std::unique_ptr<prefab_history> prefab = {}
     );
 
     void guard_native_file(
@@ -397,16 +420,29 @@ namespace conjure::editor::support {
     [[nodiscard]] bool merge_file_edits(const command_request &first, command_request &next);
 
     /// <summary>
-    /// Check every file before dispatch. A conflict leaves the file alone but can still require scene work.
-    /// A read error leaves the caller free to retry the same step.
+    /// Local to one undo, redo or rollback. A missing source and sidecar can mean a rename ahead of
+    /// the watcher. Read the mount just once, even if hundreds of members need that check.
     /// </summary>
-    [[nodiscard]] core::result<bool> prepare_history_request(
-      editor_context &context,
-      const std::shared_ptr<asset_edit> &edit,
-      bool undo,
-      protocol_request &request,
-      std::span<const command_inverse> independent = {}
-    );
+    struct history_step {
+        struct mount_index {
+            std::unordered_map<assets::asset_id, std::string> sources = {};
+            std::optional<core::error> failure = std::nullopt;
+        };
+
+        std::unordered_map<std::string, mount_index> mounts = {};
+        bool applied = false;
+        bool outsideSettings = false;
+
+        [[nodiscard]] core::result<bool> prepare(
+          editor_context &context,
+          const std::shared_ptr<asset_edit> &edit,
+          bool undo,
+          protocol_request &request,
+          std::span<const command_inverse> independent = {}
+        );
+
+        void complete(editor_context &context, const std::shared_ptr<asset_edit> &edit, bool undo);
+    };
 
     /// <summary>
     /// The database-relative file path of an asset path ("assets://a/b.png" -> "<mount root>/a/b.png");

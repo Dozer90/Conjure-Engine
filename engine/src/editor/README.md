@@ -146,10 +146,15 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    File history compares the destination, byte count and content hashes before undo and redo.
    Whole-file asset changes also check the uuid, importer and settings. Recooked sub-asset ids can change.
    `asset.set` restores the source alone when the .meta still exists. A move or outside edit leaves the
-   affected pair inert with a warning. Undoing prefab creation still unpacks the instance. Script history
-   checks the resolved path and only removes a generated Game.csproj while it holds the original template.
-   UI creation checks the document, registry and project settings together. An unreadable file is retryable
-   until some part of the step has run. A drag merges only continuous edits of the same file and command.
+   affected pair inert with a warning. History searches a mount at most once per step for missing pairs
+   moved ahead of the watcher. A blocked prefab creation still undoes its scene markers. Redo reconnects
+   them if the uuid still belongs to a prefab. Create and Apply replay the recorded bytes and restore the
+   corresponding links by entity guid, including earlier links on nested instances. Apply installs the new
+   entry guids of added or duplicated members. Changing the markers dirties the edit scene.
+   Script history checks the resolved path and only removes a generated Game.csproj while it holds the
+   original template. UI creation checks the document, registry and project settings together.
+   An unreadable file is retryable until some part of the step has run. After that, history warns and
+   skips that member in both directions. A drag merges only continuous edits of the same file and command.
    History cleans up stale records without asking about references. A folder holding a protected file
    stays on disk. If a path blocks undo of a selection deletion, the warning names it and counts the files.
    No member is restored. Free the path, redo and undo again to recover the entire selection.
@@ -174,6 +179,7 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    overwrite external edits to those fields. Registering a file or importing again with unchanged
    metadata records no undo entry. Reimporting a sub-asset cooks its primary, reports any failure of that
    source and refuses an importer switch because the two share a sidecar.
+   Undo and redo warn when they replace outside importer settings in a sidecar.
    A metadata-only `asset.restore` never writes the source. On failure it reports `unchanged` if no write
    took place or rollback restored the settings. When this is the first command of a step, undo or redo
    leaves the scene clean and reports `blockedLabel` and `willSkip`. A second consecutive failure skips
@@ -231,7 +237,7 @@ dispatcher sorts what a handler returned by the command's flags while the stack 
 `ON_DISK` promises that the inverse and the replay touch no scene state (they run after the restore); the registry
 refuses it without `MUTATES` or with `NO_UNDO`, and `editor_module_consumer` drops it from module commands.
 `prefab.apply` keeps the promise by replaying as an `asset.restore` of the bytes it wrote when it ran while
-playing.
+playing. After `play.stop`, those history steps never reinstall links on the restored scene.
 
 After a code module change, a failed reread can leave a prefab resident without some component values
 (#376). The Inspector hides the override count even if it cached one at the same version. Revert and Apply
