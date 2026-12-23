@@ -311,6 +311,7 @@ def paths_take_the_form_windows_opens(tool) -> None:
                     "    std::filesystem::directory_iterator walker(root, error);\n"
                     "    std::filesystem::remove(walker->path(), error);\n"
                     "    const directory_entry &entry = *walker;\n    std::filesystem::remove(entry.path(), error);\n"
+                    "    const std::filesystem::file_status status = std::filesystem::status(opened, error);\n"
                     "    std::filesystem::is_regular_file(status);\n    // std::filesystem::exists(p) is a comment\n"),
           "a wrapped path, a name set to one, a walk's entries, a status and a comment pass")
     check(lines("    const path opened = core::native_path(p);\n    std::filesystem::exists(opened / name, error);\n"
@@ -318,6 +319,44 @@ def paths_take_the_form_windows_opens(tool) -> None:
                 "    std::filesystem::remove(walker->path(), error);\n")
           == [("plain-path", 3), ("plain-path", 5)],
           "what is appended to a short path can pass the limit: only native_walk_root covers it")
+    refused = {
+        "a name appended behind the call": "std::filesystem::exists(core::native_path(p) / name, error);",
+        "a text appended behind the call": "std::ifstream stream(core::native_path(p) / \"a.json\");",
+        "one side of a choice": "std::filesystem::exists(deep ? core::native_path(p) : p, error);",
+        "a brace-initialised stream": "std::ifstream stream{p};",
+        "a brace-initialised walk": "std::filesystem::directory_iterator walker{p};",
+        "a walk from the short form": "for (const auto &entry : std::filesystem::directory_iterator("
+                                      "core::native_path(p))) { std::filesystem::remove(entry.path()); }",
+        "a name that is no file_status": "const path status = p; std::filesystem::is_regular_file(status);",
+        "the library's own resolving": "std::filesystem::weakly_canonical(core::native_path(p), error);",
+        "the C library": "std::FILE *file = std::fopen(name, mode);",
+        "another name for the library": "namespace fs = std::filesystem;",
+        "the library's names without it": "using namespace std::filesystem;",
+        "one of its calls without it": "using std::filesystem::exists;",
+        "another name for a stream": "using stream = std::ifstream;",
+    }
+    for what, body in refused.items():
+        check(lines(f"    {body}\n") == [("plain-path", 2)], f"refused: {what}")
+    accepted = {
+        "the whole namespace": "std::filesystem::exists(conjure::core::native_path(p), error);",
+        "a name in parentheses": "const path q(core::native_path(p)); std::filesystem::exists(q, error);",
+        "a name in braces": "const path q{core::native_path(p / name)}; std::filesystem::exists(q, error);",
+        "both sides of a choice": "std::filesystem::exists(b ? core::native_path(p) : core::native_path(q), error);",
+        "braces": "std::ifstream stream{core::native_path(p)}; std::ofstream none{};",
+        "a loop over a walk": "for (const auto &entry : std::filesystem::directory_iterator("
+                              "core::native_walk_root(p))) { std::filesystem::remove(entry.path()); }",
+        "a loop over a named walk": "std::filesystem::directory_iterator walker{core::native_walk_root(p)}; "
+                                    "for (const auto &entry : walker) { std::filesystem::remove(entry.path()); }",
+        "a status asked in place": "std::filesystem::exists(std::filesystem::status(core::native_path(p), error));",
+    }
+    for what, body in accepted.items():
+        check(not lines(f"    {body}\n"), f"accepted: {what}")
+    member = {"engine/src/editor/core/log.h": "class log { std::ofstream mStream = {}; };\n"}
+    for body in ("void log::f() { mStream.open(p); }\n", "log::log(const path &p) : mStream(p) {}\n"):
+        check([(item.rule, item.path) for item in run(tool, {**member, source: body})] == [("plain-path", source)],
+              "a stream declared in a header and opened in another file")
+    check(not run(tool, {**member, source: "void log::f() { mStream.open(core::native_path(p)); }\n"}),
+          "such a stream opened in the form Windows takes")
     check(not run(tool, {"engine/src/core/vfs/native.cpp": "void f() { std::filesystem::exists(p); }\n",
                          "engine/src/engine/tool_windows.cpp": "void f() { std::filesystem::exists(p); }\n"}),
           "core/vfs and the platform backends make the form themselves")

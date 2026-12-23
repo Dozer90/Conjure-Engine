@@ -106,11 +106,19 @@ PATH_CALL_PATTERN = re.compile(
     r"|\bstd\s*::\s*filesystem\s*::\s*(?:canonical|weakly_canonical|create_directory|create_directories|exists"
     r"|file_size|is_directory|is_empty|is_regular_file|is_symlink|last_write_time|permissions|read_symlink|remove"
     r"|remove_all|resize_file|space|status|symlink_status)\s*\("
-    r"|\bstd\s*::\s*filesystem\s*::\s*(?:recursive_)?directory_iterator(?:\s+(?P<walker>\w+))?\s*\("
-    r"|\bstd\s*::\s*(?:i|o)?fstream(?:\s+\w+)?\s*\("
+    r"|\bstd\s*::\s*filesystem\s*::\s*(?:recursive_)?directory_iterator(?:\s+\w+)?\s*[({]"
+    r"|\bstd\s*::\s*(?:i|o)?fstream(?:\s+\w+)?\s*[({]"
+    r"|\b_?w?fopen(?:_s)?\s*\("
+)
+# Other names for std::filesystem or its calls, behind which the pattern above would find none of them.
+PATH_ALIAS_PATTERN = re.compile(
+    r"\bnamespace\s+\w+\s*=\s*std\s*::\s*filesystem\b|\busing\s+namespace\s+std\s*::\s*filesystem\b"
+    r"|\busing\s+std\s*::\s*filesystem\s*::\s*\w+"
+    r"|\busing\s+\w+\s*=\s*std\s*::\s*(?:(?:i|o)?fstream|filesystem\s*::\s*(?:recursive_)?directory_iterator)\b"
 )
 STREAM_PATTERN = re.compile(r"\bstd\s*::\s*(?:i|o)?fstream\s+(\w+)\b")
-FILE_STATUS_PATTERN = re.compile(r"\w*[sS]tatus|.*\bsymlink_status\s*\(.*\)", re.DOTALL)
+NATIVE_CALL_PATTERN = re.compile(r"(?:(?:conjure\s*::\s*)?core\s*::\s*)?native_(?:path|(?P<walk>walk_root))\s*\(")
+STATUS_CALL_PATTERN = re.compile(r".*\b(?:symlink_)?status\s*\(.*\)", re.DOTALL)
 PLAIN_PATHS_ROOTS = ("engine/src/", "engine/include/", "runtime/src/", "editor/src/")
 PLAIN_PATHS_ALLOWED = ("engine/src/core/vfs/",)
 OS_HEADER_PATTERN = re.compile(
@@ -647,38 +655,101 @@ def call_arguments(code: str, start: int) -> list[str]:
     return arguments
 
 
+def split_top_level(text: str, pattern: str) -> list[str]:
+    """'text' cut at every match of 'pattern' that no bracket encloses."""
+    parts: list[str] = []
+    begin = 0
+    for match in re.finditer(pattern, text):
+        ahead = text[:match.start()]
+        if sum(ahead.count(opening) for opening in "([{") == sum(ahead.count(closing) for closing in ")]}"):
+            parts.append(text[begin:match.start()].strip())
+            begin = match.end()
+    return parts + [text[begin:].strip()]
+
+
+def is_walk_over_native_root(expression: str, before: str) -> bool:
+    """True when 'expression' is a directory iterator, or the name of one, whose entries all carry the long form."""
+    made = re.match(r"(?:std\s*::\s*filesystem\s*::\s*)?(?:recursive_)?directory_iterator\s*[({]", expression)
+    if made is not None:
+        return is_native_argument(call_arguments(expression, made.end())[0], before, True)
+    name = re.fullmatch(r"\w+", expression)
+    opened = list(re.finditer(rf"directory_iterator\s+{expression}\s*[({{]", before)) if name is not None else []
+    return bool(opened) and is_native_argument(call_arguments(before, opened[-1].end())[0],
+                                               before[:opened[-1].start()], True)
+
+
+def is_native_name(name: str, member: str | None, before: str, long: bool) -> bool:
+    """is_native_argument() for a name, or for the path() of an entry with that name: what its last definition gives."""
+    loops = [(match.start(), "loop", split_top_level(before[match.end():], r"\)")[0])
+             for match in re.finditer(rf"\bfor\s*\([^;(){{}}]*\b{name}\s*:(?!:)\s*", before)]
+    values = [(match.start(), "value", match.group(1).strip())
+              for match in re.finditer(rf"\b{name}\s*=(?!=)\s*([^;]*);", before)]
+    values += [(match.start(), "value", call_arguments(before, match.end())[0])
+               for match in re.finditer(rf"\bpath\s+{name}\s*[({{]", before)]
+    defined = max(loops + values, default=None)
+    if defined is None:
+        return False
+    start, kind, value = defined
+    if member == ".":
+        walked = value if kind == "loop" else value.removeprefix("*").strip()
+        return (kind == "loop" or value.startswith("*")) and is_walk_over_native_root(walked, before[:start])
+    return kind == "value" and is_native_argument(value, before[:start], long)
+
+
 def is_native_argument(argument: str, before: str, long: bool = False) -> bool:
     """True when 'argument' is a path in a form Windows takes: a native_path or native_walk_root call, a name that
     'before' (the function up to the call) sets to one, or an entry of a walk. With 'long' the path must carry the
     long form whatever its length, because more is appended to it: only native_walk_root gives that one."""
-    if re.match(r"(?:core::)?native_walk_root\s*\(", argument):
-        return True
-    if re.match(r"(?:core::)?native_path\s*\(", argument):
-        return not long
-    joined = re.match(r"(.+?)\s+/\s+[^/]+$", argument, re.DOTALL)
-    if joined is not None:
-        return is_native_argument(joined.group(1), before, True)
+    chosen = split_top_level(argument, r"\?")
+    if len(chosen) == 2:
+        return all(is_native_argument(side, before, long) for side in split_top_level(chosen[1], r"(?<!:):(?!:)"))
+    joined = split_top_level(argument, r"/")
+    if len(joined) > 1:
+        return is_native_argument(joined[0], before, True)
+    call = NATIVE_CALL_PATTERN.match(argument)
+    if call is not None:
+        return call.group("walk") is not None or not long
     match = re.match(r"(\w+)(?:\s*(->|\.)\s*path\s*\(\s*\))?$", argument)
     if match is None:
         return False
     name, member = match.groups()
     if member == "->":
-        opened = list(re.finditer(rf"directory_iterator\s+{name}\s*\(", before))
-        return bool(opened) and is_native_argument(call_arguments(before, opened[-1].end())[0],
-                                                   before[:opened[-1].start()], True)
-    assigned = list(re.finditer(rf"\b{name}\s*=(?!=)\s*([^;]*);", before))
-    if not assigned:
+        return is_walk_over_native_root(name, before)
+    return is_native_name(name, member, before, long)
+
+
+def is_file_status(argument: str, before: str) -> bool:
+    """True when 'argument' is a file_status, which names no file: the answer of a status call, or a name 'before'
+    declares as one."""
+    if STATUS_CALL_PATTERN.fullmatch(argument) is not None:
+        return True
+    if re.fullmatch(r"\w+", argument) is None:
         return False
-    value = assigned[-1].group(1).strip()
-    earlier = before[:assigned[-1].start()]
-    if member == ".":
-        return value.startswith("*") and is_native_argument(value[1:] + "->path()", earlier, long)
-    return is_native_argument(value, earlier, long)
+    if re.search(rf"\bfile_status\s*&?\s*{argument}\b", before) is not None:
+        return True
+    given = list(re.finditer(rf"\bauto\s*&?\s*{argument}\s*=\s*([^;]*);", before))
+    return bool(given) and STATUS_CALL_PATTERN.fullmatch(given[-1].group(1).strip()) is not None
+
+
+def text_before_call(code: str, start: int) -> str:
+    """The function around 'start', from its parameters to 'start'."""
+    opening = enclosing_function_start(code, start)
+    if opening < 0:
+        return code[:start]
+    header = max(code.rfind(mark, 0, opening) for mark in ";}{") + 1
+    return code[header:start]
+
+
+def member_streams(repo: repository) -> set[str]:
+    """The file stream members the headers declare, which other files open by name."""
+    return {name for path in repo.files if path.endswith(".h") and is_under(path, PLAIN_PATHS_ROOTS)
+            for name in STREAM_PATTERN.findall(blank_comments_and_strings(repo.text(path))) if name.startswith("m")}
 
 
 def plain_path_calls(repo: repository) -> list[tuple[str, int, str]]:
     """(file, line, text) of every call that hands a path to the system as it is."""
     found: list[tuple[str, int, str]] = []
+    members = member_streams(repo)
     for path in repo.files:
         if not path.endswith(CPP_SUFFIXES) or not is_under(path, PLAIN_PATHS_ROOTS):
             continue
@@ -688,16 +759,25 @@ def plain_path_calls(repo: repository) -> list[tuple[str, int, str]]:
         code = blank_comments_and_strings(text)
         calls = [(match.start(), match.end(), 2 if match.group("two") else 1)
                  for match in PATH_CALL_PATTERN.finditer(code)]
-        for stream in set(STREAM_PATTERN.findall(code)):
+        for stream in members | set(STREAM_PATTERN.findall(code)):
             calls += [(match.start(), match.end(), 1) for match in re.finditer(rf"\b{stream}\s*\.\s*open\s*\(", code)]
+        for stream in members:
+            calls += [(match.start(), match.end(), 1)
+                      for match in re.finditer(rf"(?<![\w.>]){stream}\s*[({{](?!\s*[)}}])", code)]
         for start, end, count in sorted(calls):
             arguments = call_arguments(code, end)
-            if not arguments or not arguments[0] or FILE_STATUS_PATTERN.fullmatch(arguments[0]):
+            if not arguments or not arguments[0]:
                 continue
-            before = code[max(0, enclosing_function_start(code, start)):start]
-            if not all(is_native_argument(argument, before) for argument in arguments[:count]):
+            before = text_before_call(code, start)
+            if is_file_status(arguments[0], before):
+                continue
+            # weakly_canonical is wrong in either form: core::canonical_path takes its place.
+            replaced = "weakly_canonical" in code[start:end]
+            if replaced or not all(is_native_argument(argument, before) for argument in arguments[:count]):
                 shown = " ".join(text[start:end].split()) + ", ".join(arguments[:count])
                 found.append((path, line_of(code, start), " ".join(shown.split())))
+        for match in PATH_ALIAS_PATTERN.finditer(code):
+            found.append((path, line_of(code, match.start()), " ".join(match.group().split())))
     return found
 
 
@@ -709,10 +789,15 @@ def check_plain_paths(repo: repository) -> list[finding]:
         if (path, call) in listed:
             used.add((path, call))
             continue
+        if "weakly_canonical" in call:
+            problem = "loses its way in Windows' long form; use core::canonical_path"
+        elif PATH_ALIAS_PATTERN.match(call) is not None:
+            problem = "hides the file calls behind it from this check; write std:: names in full"
+        else:
+            problem = ("hands the system a path as it is, which Windows refuses past 260 characters; wrap it in "
+                       "core::native_path")
         findings.append(finding(path, line, "plain-path",
-                                f"'{call}' hands the system a path as it is, which Windows refuses past 260 "
-                                "characters; wrap it in core::native_path, or list the call with its reason in "
-                                f"{PLAIN_PATHS_FILE}"))
+                                f"'{call}' {problem}, or list the call with its reason in {PLAIN_PATHS_FILE}"))
     for (path, call), reason in listed.items():
         if not reason:
             findings.append(finding(PLAIN_PATHS_FILE, 1, "plain-path", f"'{call}' in '{path}' states no reason"))
