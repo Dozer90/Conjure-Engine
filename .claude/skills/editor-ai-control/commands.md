@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `54d8101ada4e8f3c`
+- schemaHash: `182c2c58f6bb01dc`
 - commands: 128
 
 ## `asset.create_folder`
@@ -1486,8 +1486,8 @@ Flags: `mutates`, `requires_project`, `requires_scene`, `async`, `on_disk`, `syn
 Writes an instance's current state back into its prefab asset. While playing the file change is kept: play.stop
 records it for undo with the session's other file changes. Asynchronous: it answers once the prefab is loaded (at
 once when it is resident or inside editor.batch) and applies the instance as it is then, with STALE_STATE when the
-scene or the play state changed or the entity left the instance. An instance of a prefab in the engine's read-only
-content is READ_ONLY_MOUNT.
+scene or the play state changed or the entity left the instance. An instance of a prefab in the engine's or a
+module's read-only content is READ_ONLY_MOUNT.
 
 Arguments:
 
@@ -1509,7 +1509,7 @@ Flags: `mutates`, `requires_project`, `requires_scene`, `editing_only`, `async`,
 Saves an entity's subtree as a .prefab.json asset and marks the subtree as its first instance. Editing state only:
 play.stop would discard the marked instance and keep the file. Asynchronous: it answers once the new prefab has
 loaded (inside editor.batch at once), with STALE_STATE and the file removed when the scene, the play state, the
-entity or its subtree changed meanwhile. A path in the engine's read-only content is READ_ONLY_MOUNT.
+entity or its subtree changed meanwhile. A path in the engine's or a module's read-only content is READ_ONLY_MOUNT.
 
 Arguments:
 
@@ -2074,7 +2074,7 @@ Result:
 Flags: `mutates`, `requires_scene`, `editing_only`, `no_undo`
 
 Writes the open scene to its path. Editing state only: while playing, the scene holds the play session's state,
-which play.stop discards. A scene whose path is in the engine's read-only content is READ_ONLY_MOUNT.
+which play.stop discards. A scene whose path is in the engine's or a module's read-only content is READ_ONLY_MOUNT.
 
 Arguments:
 
@@ -2089,7 +2089,7 @@ Result:
 Flags: `mutates`, `requires_scene`, `editing_only`, `no_undo`
 
 Writes the open scene to a new path, which becomes its path. Editing state only, like scene.save. A path in the
-engine's read-only content is READ_ONLY_MOUNT.
+engine's or a module's read-only content is READ_ONLY_MOUNT.
 
 Arguments:
 
@@ -2413,7 +2413,8 @@ one). When ui.registry is empty it also writes the empty registry assets://ui/pr
 file exists) and sets ui.registry to it, and sets ui.default_font to the engine font when that is empty too; values
 already set are kept. A contract name another document of the project uses, UiLibrary, a name the generated code
 takes, Conjure, System or the name of a Conjure SDK type (Log, Time...) is UI_CONTRACT_NAME_TAKEN; a path in the
-engine's read-only content is READ_ONLY_MOUNT. This version creates SCREEN documents. Undo removes what it wrote.
+engine's or a module's read-only content is READ_ONLY_MOUNT. This version creates SCREEN documents. Undo removes
+what it wrote.
 
 Arguments:
 
@@ -2445,7 +2446,7 @@ route). A node is named by its id or its name, a member by its name; ids are ass
 expectedRevision is the revision ui.get gave: another one is STALE_STATE with details.revision. A document the edit
 leaves invalid is refused with every problem in details.diagnostics. The reply's documentRevision is the next
 expectedRevision; contractChanged says when ui.generate has new code to write. Edit, undo and redo refresh the
-loaded document. A path in the engine's read-only content is READ_ONLY_MOUNT.
+loaded document. A path in the engine's or a module's read-only content is READ_ONLY_MOUNT.
 
 Arguments:
 

@@ -1115,8 +1115,8 @@ namespace conjure::editor::support {
             "Saves an entity's subtree as a .prefab.json asset and marks the subtree as its first instance. Editing "
             "state only: play.stop would discard the marked instance and keep the file. Asynchronous: it answers "
             "once the new prefab has loaded (inside editor.batch at once), with STALE_STATE and the file removed "
-            "when the scene, the play state, the entity or its subtree changed meanwhile. A path in the engine's "
-            "read-only content is READ_ONLY_MOUNT.",
+            "when the scene, the play state, the entity or its subtree changed meanwhile. A path in the engine's or "
+            "a module's read-only content is READ_ONLY_MOUNT.",
             std::format(
               R"({{"type":"object","properties":{{"entity":{},"path":{{"type":"string"}},"uuid":{{"type":"string"}}}},)"
               R"("required":["entity","path"]}})",
@@ -1161,7 +1161,7 @@ namespace conjure::editor::support {
             "play.stop records it for undo with the session's other file changes. Asynchronous: it answers once the "
             "prefab is loaded (at once when it is resident or inside editor.batch) and applies the instance as it is "
             "then, with STALE_STATE when the scene or the play state changed or the entity left the instance. An "
-            "instance of a prefab in the engine's read-only content is READ_ONLY_MOUNT.",
+            "instance of a prefab in the engine's or a module's read-only content is READ_ONLY_MOUNT.",
             std::format(R"({{"type":"object","properties":{{"entity":{}}},"required":["entity"]}})", entityRef),
             R"({"type":"object","properties":{"uuid":{"type":"string"},"path":{"type":"string"},)"
             R"("guid":{"type":"string"},"revision":{"type":"integer"}}})",

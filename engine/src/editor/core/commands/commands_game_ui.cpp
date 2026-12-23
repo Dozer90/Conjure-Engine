@@ -1159,8 +1159,9 @@ namespace conjure::editor::support {
             "assets://ui/project.uiregistry.json (unless that file exists) and sets ui.registry to it, and sets "
             "ui.default_font to the engine font when that is empty too; values already set are kept. A contract name "
             "another document of the project uses, UiLibrary, a name the generated code takes, Conjure, System or the "
-            "name of a Conjure SDK type (Log, Time...) is UI_CONTRACT_NAME_TAKEN; a path in the engine's read-only "
-            "content is READ_ONLY_MOUNT. This version creates SCREEN documents. Undo removes what it wrote.",
+            "name of a Conjure SDK type (Log, Time...) is UI_CONTRACT_NAME_TAKEN; a path in the engine's or a "
+            "module's read-only content is READ_ONLY_MOUNT. This version creates SCREEN documents. Undo removes what "
+            "it wrote.",
             R"({"type":"object","properties":{"path":{"type":"string"},)"
             R"("kind":{"type":"string","enum":["SCREEN"]},"contract":{"type":"string"}},)"
             R"("required":["path","kind"]})",
@@ -1200,7 +1201,7 @@ namespace conjure::editor::support {
             "another one is STALE_STATE with details.revision. A document the edit leaves invalid is refused with "
             "every problem in details.diagnostics. The reply's documentRevision is the next expectedRevision; "
             "contractChanged says when ui.generate has new code to write. Edit, undo and redo refresh the loaded "
-            "document. A path in the engine's read-only content is READ_ONLY_MOUNT.",
+            "document. A path in the engine's or a module's read-only content is READ_ONLY_MOUNT.",
             R"({"type":"object","properties":{"path":{"type":"string"},"expectedRevision":{"type":"string"},)"
             R"("ops":{"type":"array","items":{"type":"object","properties":{"op":{"type":"string"}},)"
             R"("required":["op"],"additionalProperties":true}}},"required":["path","expectedRevision","ops"]})",
