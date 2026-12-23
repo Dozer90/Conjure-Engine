@@ -165,6 +165,9 @@ ignored (and listed when you pass a vector). Anything else fails with `INVALID_A
 and a message that starts with the field path, for example
 `field 'parts[1].weight': expected number, found bool`.
 
+Field paths are built only for an error or for the list of unknown members, so converting a large array that is in order
+allocates nothing for them.
+
 JSON has no number for an infinity or for NaN, so floats (`f32`, `f64` and every component of a vector,
 quaternion, matrix or transform) use three other spellings, and each reads back as the value written:
 

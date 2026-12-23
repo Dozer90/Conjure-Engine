@@ -57,7 +57,7 @@ void load_level(std::string_view name, int enemyCount) {
 |---|---|
 | Print a message from your system | `CONJURE_LOG_INFO(LOG_GAME, "spawned {} enemies", count)` |
 | Give your system its own channel | `CONJURE_DECLARE_LOG_CATEGORY(LOG_GAME);` in a header, `CONJURE_DEFINE_LOG_CATEGORY(LOG_GAME, "game");` in one `.cpp` |
-| Hide chatter from one channel | `LOG_GAME.set_level(log_level::WARN)` or `log::set_category_level("game", log_level::WARN)` |
+| Hide chatter from one channel | `LOG_GAME.set_level(log_level::WARN)` or `CONJURE_VERIFY(log::set_category_level("game", log_level::WARN))`, which is `false` for an unknown name |
 | Hide everything below a level | `log::set_global_level(log_level::INFO)` |
 | Write the log to a file | `log::add_sink(std::make_shared<file_log_sink>(path))` |
 | Show messages in your own UI | `callback_log_sink` with a lambda |
@@ -78,8 +78,9 @@ Types, fields, and state are described in the reference sections below.
 
 A `log_category` is a named channel with its own minimum level. Categories are global objects that register
 themselves on construction, so tools can list and adjust them at runtime (`log::categories()`,
-`log::find_category("game")`, `log::set_category_level("game", level)`). The engine's own messages use `LOG_CORE`
-and one category per module (`"renderer"`, `"ecs"`,...); your game declares its own the same way.
+`log::find_category("game")`, `log::set_category_level("game", level)`). `set_category_level` answers `false` for a name
+no category has, and the compiler warns when you ignore the answer. The engine's own messages use `LOG_CORE` and one
+category per module (`"renderer"`, `"ecs"`,...); your game declares its own the same way.
 
 > [!IMPORTANT]
 > Declare a category once in a header (`CONJURE_DECLARE_LOG_CATEGORY(NAME);`) and define it in exactly one source
@@ -139,9 +140,14 @@ Every delivered message goes to every registered `log_sink`. Three are built in:
 
 | Sink | What it does |
 |---|---|
-| `console_log_sink` | stdout below `WARN`, stderr from `WARN` up, optional ANSI colour. One is active by default; `log::set_console_enabled(false)` turns it off |
+| `console_log_sink` | stdout below `WARN`, stderr from `WARN` up, each line flushed as it is written, with ANSI colour on a terminal. One is active by default; `log::set_console_enabled(false)` turns it off |
 | `file_log_sink(path, truncate = true)` | writes formatted lines to a file, creating parent directories. The file is emptied first; pass `truncate = false` to append to an existing log. `is_open()` is false when the file could not be opened and messages are then dropped silently |
 | `callback_log_sink(callback)` | forwards each `log_message` to a callable (an in-game console, a test) |
+
+`console_log_sink()` chooses colour for each stream on its own: a stream that goes to a terminal gets it, one that is
+redirected to a file or a pipe is plain text, and a `NO_COLOR` environment variable that is not empty turns it off for
+both. `console_log_sink(true)` and `console_log_sink(false)` force it either way. On Windows the first sink that chooses
+on its own turns on the console's escape sequences, and the last one to go turns off what was turned on.
 
 Sinks are added and removed as `std::shared_ptr<log_sink>` so you can keep the handle for removal:
 
@@ -174,7 +180,9 @@ class console_panel {
 ```
 
 `format_log_line(message)` produces the same `"HH:MM:SS.mmm [LEVEL] [category] text"` layout the console and file
-sinks use. `log::flush()` flushes every sink; `log::clear_sinks()` removes them all.
+sinks use. `log::flush()` flushes every sink; `log::clear_sinks()` removes them all. Adding or removing a sink makes a
+new list of sinks, and a message that is being delivered keeps the list it started with. So a sink you just removed may
+still get a message that was under way on another thread, and it lives until that call returns.
 
 > [!WARNING]
 > `write()` is called from whichever thread logged, possibly from several at once, and without any lock held by the
@@ -274,10 +282,10 @@ void run_without_breaking() {
 | `log::is_enabled(const log_category &, log_level)` | would a message be delivered |
 | `log::add_sink(std::shared_ptr<log_sink>)` / `remove_sink(...)` / `clear_sinks()` / `flush()` | sink management |
 | `log::set_console_enabled(bool)` / `log::console_enabled()` | the default console sink |
-| `log::categories()` / `log::find_category(std::string_view)` / `log::set_category_level(std::string_view, log_level)` | category registry |
+| `log::categories()` / `log::find_category(std::string_view)` / `bool log::set_category_level(std::string_view, log_level)` | category registry |
 | `struct log_message { level, category, text, timestamp, threadId, file, line }` | what a sink receives |
 | `class log_sink { virtual void write(const log_message &) = 0; virtual void flush(); }` | sink base |
-| `console_log_sink(bool useColour = true)` / `file_log_sink(path, bool truncate = true)` / `callback_log_sink(callback)` | built-in sinks |
+| `console_log_sink()` / `console_log_sink(bool useColour)` / `file_log_sink(path, bool truncate = true)` / `callback_log_sink(callback)` | built-in sinks |
 | `std::string format_log_line(const log_message &)` | standard line layout |
 | `extern log_category LOG_CORE` | the engine's own category |
 | `CONJURE_ASSERT(condition, ...)` / `CONJURE_VERIFY(condition, ...)` / `CONJURE_FATAL_ASSERT(condition, ...)` | assertions |

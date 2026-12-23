@@ -89,7 +89,7 @@ close-on-exec descriptors out).
 
 | Field | Default | Meaning |
 |---|---|---|
-| `executable` | `""` | a path, or a bare name searched in `PATH` (a relative path is resolved against the parent's current directory, not `workingDirectory`) |
+| `executable` | `""` | a path, or a bare name that is searched for ([Finding the program](#finding-the-program)); a relative path is resolved against the parent's current directory, not `workingDirectory` |
 | `arguments` | `{}` | `argv[1..]`, unquoted |
 | `workingDirectory` | inherit | must exist (`NOT_FOUND` otherwise) |
 | `environment` | `{}` | `{name, value}` pairs; `""` removes |
@@ -101,6 +101,18 @@ close-on-exec descriptors out).
 missing executable or working directory, and `PERMISSION_DENIED` or `BACKEND_FAILURE` when the operating
 system refuses to start the child. The result carries `exitCode`, `standardOutput`, `standardError`,
 `timedOut` and `elapsedSeconds`.
+
+### Finding the program
+
+A bare name, one without a slash or a drive, is searched for in the parent's `PATH`, not in the `environment` you give
+the child. On Windows the engine does the search itself, for `start_detached()` too:
+
+- It looks beside the parent program first, then in each absolute `PATH` entry. Empty and relative entries are skipped,
+  and the current directory is never searched: a project folder could hold a program named like a build tool.
+- A name without a dot gets `.exe`. A tool that is not found is `NOT_FOUND`, and the message says where the engine
+  looked.
+- To start a program from the current directory, name its path, for example `./tool`. An explicit path is used as given
+  when that file exists; otherwise the same path with `.exe` is tried.
 
 ### Running in the background
 
@@ -141,16 +153,22 @@ std::optional<process_result> poll_cook(process &cooker, std::string &log) {
 > `kill()`: that is how the exit code and the remaining output are collected.
 
 > [!WARNING]
-> Destroying a `process` that was never waited for **kills the child and its whole process tree**. Keep
-> the `process` alive for as long as the tool should run, and move it rather than letting a temporary die.
+> Destroying a `process` that was never waited for **kills the child and the processes it started that are still within
+> reach** (below). Keep the `process` alive for as long as the tool should run, and move it rather than letting a
+> temporary die.
 
 > [!WARNING]
-> Without a timeout, `wait()` blocks until every descendant that inherited the output pipe has closed it.
-> A tool that forks a daemon keeps you waiting. Set `timeoutSeconds` for anything you do not fully control;
-> when it elapses the tree is killed, `timedOut` is set and a child that already exited keeps its own exit
-> code.
+> Without a timeout, `wait()` blocks until every process that inherited the output pipe has closed it. A tool that forks
+> a daemon keeps you waiting. Set `timeoutSeconds` for anything you do not fully control: when it elapses the child and
+> its descendants are killed, `timedOut` is set, and a child that already exited keeps its own exit code.
 
-`kill()` terminates the child and every process it spawned, including grandchildren that outlived it, and
+A descendant can be out of reach and keep the output open. On Windows that is one outside the child's job object: after
+a timeout the engine reads for up to 250 ms more, then stops reading, so `wait()` returns with the output captured so
+far and the writer may live on. Destroying the `process` stops reading at once. On Linux and macOS it is one that left
+the process group with `setsid()`: `wait()` and the destructor then wait until it closes the pipe, even after the
+timeout.
+
+`kill()` terminates the child and its descendants within reach, including grandchildren that outlived it, and
 is harmless once the child is gone. A killed child reports `process::KILLED_EXIT_CODE` (-1), and so does a
 child whose exit status could not be obtained (Linux and macOS: the host ignores `SIGCHLD` or reaped the
 child itself), so a lost status never reads as success. Timeouts above
@@ -198,8 +216,8 @@ result<u32> open_in_code(
 ```
 
 > [!IMPORTANT]
-> On Windows a bare name resolves to `name.exe` only, and a `.bat` or `.cmd` file is `INVALID_ARGUMENT`, as for
-> `run()`. So a launcher that `PATH` offers as a script is refused: Visual Studio Code's `code` command is
+> On Windows a bare name without a dot resolves to `name.exe` only, and a `.bat` or `.cmd` file is `INVALID_ARGUMENT`,
+> as for `run()`. So a launcher that `PATH` offers as a script is refused: Visual Studio Code's `code` command is
 > `bin\code.cmd`. Pass the full path of `Code.exe`, in the folder above `bin`, instead.
 
 What the child gets from this process differs by platform. On Windows:

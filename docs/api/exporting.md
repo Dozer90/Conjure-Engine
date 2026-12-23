@@ -134,7 +134,8 @@ not. It stops when a module failed to load, when Conjure could not read its `mod
 one that is not loaded. It names each of them, with the reason. A module that was unloaded, and that your project does
 not require, is left out, with a warning in the Export panel. Modules made only for the editor are always left out.
 
-After you repair a module, reopen the project: that loads it. An agent can load it with `module.load` instead.
+After you repair a module, reopen the project: that loads it. An agent can send `module.load` instead. If Conjure could
+not read the `module.json`, the agent first sends `module.discover` for the folder that holds the module's folder.
 
 ## Runtime components
 

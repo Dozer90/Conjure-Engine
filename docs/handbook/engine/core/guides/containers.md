@@ -235,6 +235,10 @@ class component_registry {
 > insertion can move the slot where iteration starts. Iteration order is slot order; it changes on rehash and is
 > never sorted. Arguments to an inserting call must not refer to elements of the same map.
 
+A key must be copyable: growing the table and erasing from it copy keys, because a stored key is `const`. A move-only
+key is a compile error that says so. Keys that are expensive to copy, such as long strings, are one more reason to call
+`reserve()` when you know the size.
+
 ## Sorted maps: `flat_map`
 
 `flat_map<K, V, Compare = std::less<K>>` keeps `std::pair<K, V>` entries in a sorted vector: lookups are a binary

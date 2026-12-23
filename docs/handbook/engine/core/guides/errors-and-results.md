@@ -207,6 +207,16 @@ error describe_wait(int elapsedMilliseconds) {
 `error` also has direct constructors for the generic codes: `error(error_code::IO_FAILURE)` and
 `error(error_code::IO_FAILURE, "disk full")`.
 
+For a failure the operating system reported as a `std::error_code`, put `system_error_message(code)`
+(`conjure/core/error.h`) into the message, not `code.message()`. On Windows it reads the system's own text and converts
+it to UTF-8, where `message()` answers in the user's code page, which turns into broken characters in a UTF-8 log. A
+code the system has no text for becomes `Win32 error N`. A code of another category, and any code on Linux and macOS,
+keeps the text its category gives.
+
+```cpp
+return make_error(error_code::IO_FAILURE, "cannot open '{}': {}", name, system_error_message(code));
+```
+
 ## Declaring your own error category
 
 Each game system (or module) declares its own enumeration and binds it to a named category once, in a public
@@ -277,6 +287,7 @@ message)` is the lower-level form `make_error` uses.
 | `CONJURE_TRY_ASSIGN(declaration, expression);` |...otherwise bind the value |
 | `enum class error_code : u16` | generic codes, `NONE`.. `CANCELLED` |
 | `std::string_view to_string(error_code)` | code name |
+| `std::string system_error_message(const std::error_code &)` | an operating system error as UTF-8 text |
 | `error()` / `error(error_code)` / `error(error_code, std::string)` | generic errors |
 | `error make_error(E code)` / `make_error(E code, std::string_view)` / `make_error(E code, fmt, args...)` | build an error from any bound enumeration |
 | `static error error::from(E code, std::string message = {})` | same, without formatting |

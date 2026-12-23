@@ -155,7 +155,8 @@ json::document make_save() {
     });
     save.set("checkpoint", "bridge");       // appended as the last member
     save.set("level", 4);                   // replaced in place, member order kept
-    save.set_pointer("/stats/health", 100); // creates the "stats" object on the way
+    // Creates the "stats" object on the way. The path is fixed, so a failure is a mistake in this code.
+    CONJURE_VERIFY(save.set_pointer("/stats/health", 100));
     save.erase("tags");                     // removes every member with that key
     return save;
 }
@@ -181,16 +182,20 @@ ones signed.
 
 `at_pointer()` and `set_pointer()` follow RFC 6901 (`"/a/b/0"`, `""` is the root, `~0` and `~1` escape
 `~` and `/`). `set_pointer()` creates missing intermediate objects; in an array the last token replaces an
-existing index while `-` or an index equal to the current size appends. It returns `false` for a
-malformed pointer, a scalar parent or an index past the end.
+existing index while `-` or an index equal to the current size appends. It returns `false` for a malformed pointer, a
+scalar parent or an index past the end. Both functions are `[[nodiscard]]`, so the compiler
+makes you look at the answer.
 
 `merge_patch()` applies an RFC 7386 patch: object members merge recursively, a `null` member removes the
 target member, anything else replaces the target. This is the right tool for "apply the user's overrides
-on top of the defaults".
+on top of the defaults". It returns `false` only when memory runs out; the document is then unchanged.
 
 ```cpp
-json::document apply_user_settings(json::document defaults, const json::document &userFile) {
-    defaults.merge_patch(userFile);   // {"volume":7,"theme":"dark"} removes "muted" when it is null
+result<json::document> apply_user_settings(json::document defaults, const json::document &userFile) {
+    // {"volume": 7, "muted": null} sets the volume and removes "muted".
+    if (!defaults.merge_patch(userFile)) {
+        return make_error(error_code::OUT_OF_MEMORY, "the user settings could not be applied");
+    }
     return defaults;
 }
 ```

@@ -511,12 +511,13 @@ is `FIELD`, `COMPONENT` or `ENTITY`.
 `stop(play_stop_mode::APPLY_PINS)` reads the pinned values with `persist_list::capture(context, snapshot)` before the
 script runtime leaves play mode (its `OnDestroy` calls may change the scene), restores the snapshot and applies them
 with `persist_list::apply(context, captured)` as one undo entry, labelled with `persist_list::UNDO_LABEL_FORMAT`
-("Persist from play ({})"). Each pin is all or nothing. `last_persist_report()` is the
-`persist_report { applied, skipped, undoLabel }`; its `to_json()` is the `persist.applied` event and the matching
+("Persist from play ({})"). Each pin is all or nothing: one that holds a reference to an entity which cannot be put back
+at its place in the component is skipped, with the reason, before anything of it is written. `last_persist_report()` is
+the `persist_report { applied, skipped, undoLabel }`; its `to_json()` is the `persist.applied` event and the matching
 members of the `play.stop` answer. `stop()` alone means `DISCARD_PINS`, for a scene that is thrown away next (the
-shutdown, the restart of `project.open`); `play.stop`, `editor.quit {saveChanges}` and a module detach apply them.
-The entry is built with the dispatcher's `run_step` and `rollback_steps`, through the ordinary commands, so a redo
-replays it.
+shutdown, the restart of `project.open`); `play.stop`, `editor.quit {saveChanges}` and a module detach apply them. The
+entry is built with the dispatcher's `run_step` and `rollback_steps`, through the ordinary commands, so a redo replays
+it.
 
 `snapshot()` is the session's `scene::scene_snapshot`, and `snapshot_component_json(guid, type)` reads a component
 as play found it, in `component.get`'s form, cached for the session. An unchanged component compares equal, with two

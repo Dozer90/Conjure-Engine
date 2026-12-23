@@ -94,7 +94,7 @@ error codes, so one error-handling path works everywhere:
 | `INVALID_STATE` | `remove()` on a non-empty directory (use `remove_all()`) |
 | `PERMISSION_DENIED` | the backend is read-only, or the path tries to escape the root |
 | `OUT_OF_RANGE` | `file::read_at()` past the end of the file |
-| `IO_FAILURE` | the operating system refused, and the message carries its text; or a write or rename would replace a [read-only file](#reading-and-writing) |
+| `IO_FAILURE` | the operating system refused, and the message carries its text as UTF-8 (on Windows in the user's language, or `Win32 error N` for a code without one); or a write or rename would replace a [read-only file](#reading-and-writing) |
 
 > [!WARNING]
 > Anything that would leave the backend root (`../x`, `/../x`, `C:/x`, `//server/x`) is

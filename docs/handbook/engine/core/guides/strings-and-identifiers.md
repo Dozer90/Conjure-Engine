@@ -104,10 +104,10 @@ with hash 0; `is_null()` tests for it.
 ### Using ids
 
 `string_id` works as a key in `std::unordered_map` (via `std::hash`), in `flat_hash_map`, and in sorted containers
-(`<=>` compares hashes). `std::format("{}", id)` prints the interned name or `#` followed by the 16-digit hex hash
-when the name is unknown. Interning and lookup are thread-safe, and lookups (and re-interning a name the table
-already holds) only take a shared lock, so many threads can resolve names at once. Names are never removed, so a
-`view()` stays valid for the life of the process.
+(`<=>` compares hashes). `std::format("{}", id)` prints the interned name, or `#` followed by the 16-digit hex hash when
+the name is unknown. The empty name `string_id("")` prints as nothing, and the null id as `#0000000000000000`. Interning
+and lookup are thread-safe, and lookups (and re-interning a name the table already holds) only take a shared lock, so
+many threads can resolve names at once. Names are never removed, so a `view()` stays valid for the life of the process.
 
 > [!WARNING]
 > `string_id` is for bounded vocabularies: component, event, asset, tag and module names. Every distinct name that

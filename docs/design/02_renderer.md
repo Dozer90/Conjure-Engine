@@ -610,6 +610,10 @@ gpu_texture_id) -> ImTextureID` exposes render-target colour textures to the edi
 colour id is stable across `resize_render_target`: the resize waits for the GPU, points the id's cache entry at
 the new texture (`gpu_resource_cache::replace_external_texture`) and retires the replacement's id, so the handle
 the viewport registered once follows every panel resize (sweep-2026-11-12 F385).
+A registered texture is sampled with its own filter (amended 2026-12-23, #183): the resolver answers an
+`imgui_sampled_texture`, the texture and whether it is `POINT`, and the binding set takes the point or the linear
+sampler by it, from the next frame on when the filter changes. A resolver that answers the texture alone samples
+linearly, as render targets and the font atlas do.
 Shutdown destroys everything in `ImGui::GetPlatformIO().Textures`. ImGuizmo needs nothing extra.
 
 As built (code sweep F400, decision B): the editor's swapchain is `RGBA8_UNORM`, so ImGui's display-referred

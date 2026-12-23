@@ -39,7 +39,7 @@ Usage and complete examples are described in the reference sections below.
 | Run a prepared command file and exit | `conjure_editor --project <dir> --trust-project --headless --exec commands.json [--out replies.ndjson] [--keep-going]` (on Windows `conjure_editor_cli`, which a shell waits for; without `--out` standard output carries only the NDJSON and the log goes to stderr) |
 | Choose a token yourself | `--ai-token <t>` replaces the generated full-control token, `--ai-inspect-token <t>` the inspect-only one; either makes stdio and loopback clients present a token too. A command line is visible to other users of the machine, so prefer the generated tokens there |
 | Discover commands, components, assets | `editor.schema`, `reflection.components`, `reflection.type`, `reflection.asset_types`, `editor.state` |
-| Address an entity | by guid string or by hierarchy path `"Board/Cell_3"`, matched by name from the scene roots: a root's name alone is a one-segment path. A segment that matches several siblings answers `INVALID_ARGS` with their guids in `details.candidates` |
+| Address an entity | by guid string or by hierarchy path `"Board/Cell_3"`, matched by name from the scene roots: a root's name alone is a one-segment path. A segment that matches several siblings answers `INVALID_ARGS` with their guids in `details.candidates`. An entity without a name shows as `#` and its index in the paths the editor answers; such a segment is for reading, so address the entity by its guid |
 | Address a field | `transform.position.x`, `script.scripts[0].fields.mine`, `camera.cameraData.projection` |
 | Attach a script whose fields point at other entities | `script.attach {entity, className, fields, entityRefs}`, naming each entity by guid (see [Attaching scripts](#attaching-scripts)) |
 | Connect from a C++ test without sockets | `loopback_transport` added through `protocol_server::add_transport`, `loopback_client` on the other end |
@@ -894,19 +894,19 @@ arguments, 4 the graphics device was lost. The runner's section below says when 
 `run(application, options, requests)` runs it: the file is a JSON array of request objects or
 NDJSON (a leading UTF-8 byte order mark, as Windows PowerShell 5.1 writes, is skipped), a missing `id` becomes the
 zero-based index, `${project}` in string arguments expands to the root of the project that is open when that
-request runs (so it follows a `project.open` earlier in the file), frames are pumped until each asynchronous reply
-exists (the dispatcher answers `TIMEOUT` after `--timeout-seconds`; should it never answer, the runner gives up
-after twice that plus five seconds and ends the run), responses and events are written as NDJSON to `--out` or
-standard output, and the run stops at the first failure unless `--keep-going`. `editor.quit` ends the run after
-its reply, and a non-zero `exitCode` becomes the process exit code (its default 0 still reports 1 when an earlier
-request failed under `--keep-going`). The warning logged for a failed request names its 1-based position and its
-`id`. Exit codes of `conjure_editor`: 0 every request ok, 1 a request failed (the NDJSON names the index), 2 the
-project or engine failed to start (`editor::EXIT_STARTUP_FAILURE`: project.json missing or invalid, a project
-nobody answered for and no `--trust-project`, a device or subsystem that did not start, a busy explicit
-`--ai-port`, or a `project.open` in the file whose restart failed for the new and the previous project) or the
-responses could not be written (the run stops after the request whose answer was lost); a
-windowed editor (no `--headless`, `--exec` or `--export`) whose `--project` cannot be opened does not exit but
-starts on the start screen, which says why
+request runs (so it follows a `project.open` earlier in the file; every member is expanded in order, a repeated key's
+own values too, and keys stay as they are), frames are pumped until each asynchronous reply exists (the dispatcher
+answers `TIMEOUT` after `--timeout-seconds`; should it never answer, the runner gives up after twice that plus five
+seconds and ends the run), responses and events are written as NDJSON to `--out` or standard output, and the run stops
+at the first failure unless `--keep-going`. `editor.quit` ends the run after its reply, and a non-zero `exitCode`
+becomes the process exit code (its default 0 still reports 1 when an earlier request failed under `--keep-going`). The
+warning logged for a failed request names its 1-based position and its `id`. Exit codes of `conjure_editor`: 0 every
+request ok, 1 a request failed (the NDJSON names the index), 2 the project or engine failed to start
+(`editor::EXIT_STARTUP_FAILURE`: project.json missing or invalid, a project nobody answered for and no
+`--trust-project`, a device or subsystem that did not start, a busy explicit `--ai-port`, or a `project.open` in the
+file whose restart failed for the new and the previous project) or the responses could not be written (the run stops
+after the request whose answer was lost); a windowed editor (no `--headless`, `--exec` or `--export`) whose `--project`
+cannot be opened does not exit but starts on the start screen, which says why
 ([The startup order](headless-and-commands.md#the-startup-order)); 3 bad
 arguments (an option neither the editor nor the engine knows, a bad flag value, a flag that makes
 the configuration invalid) or a command file that is missing or does not parse, 4 the graphics device was lost (only

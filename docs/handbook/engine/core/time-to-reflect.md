@@ -341,9 +341,10 @@ Purpose: operating-system services the rest of the engine must not touch directl
 `read_output`, `read_error`, `is_running` and `kill` may be called while another thread blocks in `wait()`. The
 pipe readers are `jobs::dedicated_thread`s (`system` links `jobs` privately), started by both backends through
 `detail::pipe_reader` in `system_internal.h`. Debuggers and profilers
-show them as `process-stdout` and `process-stderr` on Windows and `process-pipes` on POSIX. A reader ends when
-the last writer of its pipe is gone, not on a stop request (a blocking read cannot be interrupted), so the
-destructor kills the process tree before it joins, and `wait()` does once its timeout has passed.
+show them as `process-stdout` and `process-stderr` on Windows and `process-pipes` on POSIX. The destructor kills
+the child and its descendants within reach before it joins the readers, and `wait()` does so once its timeout has
+passed. On Linux and macOS a reader ends when the last writer of its pipe is gone. On Windows the engine also cancels
+a blocked read: at once in the destructor, and 250 ms after the timeout in `wait()`.
 
 ### 5.4 Tests
 

@@ -119,8 +119,8 @@ chapter lists every `--conjure-*` flag, environment variable and precondition, a
 
 ## IDE notes
 
-- **Visual Studio.** `cmake --preset windows-vs` writes `build/windows-vs/Conjure.sln` with the `Debug` and
-  `Development` configurations (`Distribution` appears only with `-DCONJURE_BUILD_EDITOR=OFF`, see
+- **Visual Studio.** `cmake --preset windows-vs` writes the solution `build/windows-vs/Conjure.slnx` with the `Debug`
+  and `Development` configurations (`Distribution` appears only with `-DCONJURE_BUILD_EDITOR=OFF`, see
   [Choosing a Configuration](../development/building-and-configuration.md#4-configurations)).
   Targets are grouped by the `FOLDER` property (`Engine`, `Engine/core`, `ThirdParty`,
   `Tests`, `Tests/HeaderChecks`, `Executables`) and sources by `source_group(TREE ...)`. Opening the
