@@ -381,8 +381,10 @@ namespace conjure::editor::ui {
             import = kit::button(IMPORT_KEY, {.label = "Import", .height = kit::control_height::TINY}) || import;
         }
         (void) kit::tooltip("Imports the file into the project's assets");
-        if (import && !mImportPath.empty()) {
-            import_file(context, mImportPath, import_folder(context));
+        // A path copied from a file manager often has quotes around it, here as in the dialogs' fields.
+        const std::string_view source = support::trim_path_text(mImportPath);
+        if (import && !source.empty()) {
+            import_file(context, source, import_folder(context));
             mImportPath.clear();
         }
     }

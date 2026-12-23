@@ -2137,6 +2137,9 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK_FALSE(std::filesystem::exists(assets / "textures" / "here.png"));
         import(dropped_path(assets / "here.png"));
         CHECK_FALSE(std::filesystem::exists(assets / "textures" / "here.png"));
+        // A path as a file manager copies it, with quotes around it, and with a space pasted along.
+        import("\"" + dropped_path(editor_test::write_tiny_png(outside.path() / "quoted.png")) + "\" ");
+        CHECK(std::filesystem::is_regular_file(assets / "textures" / "quoted.png"));
     }
 
     TEST_CASE("asset_browser_panel - a drop with a row's context menu open is not taken") {
