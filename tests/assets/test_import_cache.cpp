@@ -479,6 +479,34 @@ TEST_SUITE("assets/import_cache") {
         }
     }
 
+    TEST_CASE("regression - a source put back with its old write time after an import is stale at the next scan") {
+        pipeline_fixture fixture = {};
+        fixture.write_source("prop.ta", "first");
+        fixture.scan_and_import();
+        const asset_id prop = fixture.id_of("prop.ta");
+
+        // The first version is kept aside (a move keeps a file's write time). An edit is saved in its place and
+        // imported without a scan, as hot reload and the editor's import do.
+        CONJURE_REQUIRE_OK(fixture.fileSystem->create_directories("kept"));
+        CONJURE_REQUIRE_OK(fixture.fileSystem->rename("assets/prop.ta", "kept/prop.ta"));
+        fixture.write_source("prop.ta", "an edit");
+        core::result<import_report> report = fixture.database->import(
+          std::span<const asset_id>(&prop, 1),
+          fixture.jobs
+        );
+        CONJURE_REQUIRE_OK(report);
+        REQUIRE(report.value().sourcesImported == 1);
+
+        // The editor is closed and the first version put back. The cached file is the edit's, so the next start
+        // has to import the source: its size and write time are those of the scan before the edit.
+        CONJURE_REQUIRE_OK(fixture.fileSystem->rename("kept/prop.ta", "assets/prop.ta"));
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        CHECK(fixture.database->stale_ids() == std::vector<asset_id>{prop});
+        report = fixture.database->import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(text_of(fixture.cache().read(prop).value().payload) == "first");
+    }
+
     TEST_CASE("regression - A9-6 a cached blob cut short is stale at the next scan and re-imported") {
         pipeline_fixture fixture = {};
         fixture.write_source("a.ta", "A");

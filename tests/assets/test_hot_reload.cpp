@@ -1276,6 +1276,142 @@ TEST_SUITE("assets/hot_reload") {
         }
     }
 
+    TEST_CASE("regression - hot reload imports nothing again that another caller wrote and imported") {
+        reload_fixture fixture = {};
+        pipeline_fixture &pipeline = fixture.pipeline;
+        conjure::testing::log_capture logs = {};
+        const auto import_now = [&pipeline](const asset_id &id) {
+            const core::result<import_report> report = pipeline.database->import(
+              std::span<const asset_id>(&id, 1),
+              pipeline.jobs
+            );
+            CONJURE_REQUIRE_OK(report);
+            REQUIRE(report.value().sourcesImported == 1);
+        };
+
+        SUBCASE("a file the editor copied in") {
+            // The editor's import command: the file is written in one step, registered and imported. The watcher
+            // reports the file and its meta a moment later.
+            CONJURE_REQUIRE_OK(pipeline.fileSystem->write_file_atomic("assets/new.ta", bytes_of("new")));
+            const core::result<asset_id> added = pipeline.database->add_file("assets://new.ta");
+            CONJURE_REQUIRE_OK(added);
+            import_now(added.value());
+            CHECK(fixture.tick() == 0);
+            CHECK(fixture.controller.last_report().changesSeen == 2);
+            CHECK(fixture.controller.last_report().sourcesReimported == 0);
+        }
+        SUBCASE("a file the editor copied over an asset") {
+            CONJURE_REQUIRE_OK(pipeline.fileSystem->write_file_atomic("assets/texture.ta", bytes_of("other pixels")));
+            import_now(fixture.texture);
+            CHECK(fixture.tick() == 0);
+            CHECK(fixture.controller.last_report().changesSeen == 1);
+            CHECK(fixture.controller.last_report().sourcesReimported == 0);
+
+            // What is saved afterwards is imported as ever, also when the file keeps its size: its write time is
+            // another.
+            pipeline.write_source("texture.ta", "OTHER PIXELS");
+            fixture.tick();
+            CHECK(fixture.controller.last_report().sourcesReimported == 1);
+            CHECK(text_of(pipeline.cache().read(fixture.texture).value().payload) == "OTHER PIXELS");
+        }
+        SUBCASE("a file the start-up scan found after the watcher's first look") {
+            pipeline.write_source("between.ta", "between");
+            pipeline.scan_and_import();
+            CHECK(fixture.tick() == 0);
+            CHECK(fixture.controller.last_report().changesSeen == 2);
+            CHECK(fixture.controller.last_report().sourcesReimported == 0);
+        }
+    }
+
+    TEST_CASE("regression - a reported source with the size and write time of its record is imported when owed") {
+        reload_fixture fixture = {};
+        pipeline_fixture &pipeline = fixture.pipeline;
+        core::vfs::file_system &files = *pipeline.fileSystem;
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        // What the editor's import command does, with or without its import.
+        const auto copy_in = [&pipeline, &files](std::string_view name, std::string_view content, bool imported) {
+            CONJURE_REQUIRE_OK(files.write_file_atomic("assets/" + std::string(name), bytes_of(content)));
+            const core::result<asset_id> added = pipeline.database->add_file("assets://" + std::string(name));
+            CONJURE_REQUIRE_OK(added);
+            if (imported) {
+                const core::result<import_report> report = pipeline.database->import(
+                  std::span<const asset_id>(&added.value(), 1),
+                  pipeline.jobs
+                );
+                CONJURE_REQUIRE_OK(report);
+                REQUIRE(report.value().sourcesImported == 1);
+            }
+            return added.value();
+        };
+
+        SUBCASE("it was registered and never imported") {
+            const asset_id added = copy_in("new.ta", "new", false);
+            fixture.tick();
+            CHECK(fixture.controller.last_report().sourcesReimported == 1);
+            CHECK(text_of(pipeline.cache().read(added).value().payload) == "new");
+        }
+        SUBCASE("a scan took its edit up and nothing has imported it") {
+            // The record has the size and write time of the edit already, and no meta is reported beside it.
+            pipeline.write_source("texture.ta", "pixels v2");
+            CONJURE_REQUIRE_OK(pipeline.database->scan());
+            REQUIRE(pipeline.database->is_stale(fixture.texture));
+            fixture.tick();
+            CHECK(fixture.controller.last_report().sourcesReimported == 1);
+            CHECK(text_of(pipeline.cache().read(fixture.texture).value().payload) == "pixels v2");
+        }
+        SUBCASE("its import failed, and the version the record knows is put back") {
+            // The good version is kept aside (a move keeps a file's write time) and a broken one saved in its
+            // place. Its import fails, so the record still has the size, time and hashes of the good version.
+            CONJURE_REQUIRE_OK(files.create_directories("kept"));
+            CONJURE_REQUIRE_OK(files.rename("assets/texture.ta", "kept/texture.ta"));
+            pipeline.write_source("texture.ta", "fail\nbroken");
+            fixture.tick();
+            REQUIRE(pipeline.database->status_of(fixture.texture) == std::optional(asset_record_status::IMPORT_FAILED));
+
+            CONJURE_REQUIRE_OK(files.rename("kept/texture.ta", "assets/texture.ta"));
+            fixture.tick();
+            CHECK(fixture.controller.last_report().sourcesReimported == 1);
+            CHECK(pipeline.database->status_of(fixture.texture) == std::optional(asset_record_status::OK));
+        }
+        SUBCASE("it is read by another source as a side file") {
+            pipeline.write_source("reader.ta", "side new.ta\nreader");
+            fixture.tick();
+            const asset_id reader = pipeline.id_of("reader.ta");
+            REQUIRE(pipeline.database->status_of(reader) == std::optional(asset_record_status::IMPORT_FAILED));
+            fixture.tick();   // the reader's own meta is reported, and asks for nothing
+
+            static_cast<void>(copy_in("new.ta", "new", true));
+            fixture.tick();
+            CHECK(fixture.controller.last_report().sourcesReimported == 1);   // the reader, not the file
+            CHECK(pipeline.database->status_of(reader) == std::optional(asset_record_status::OK));
+        }
+        SUBCASE("its cached file is damaged") {
+            const asset_id added = copy_in("new.ta", "new", true);
+            damage_cached_payload(pipeline, added);
+            const asset_handle handle = pipeline.manager->load(added);
+            pipeline.manager->flush();
+            REQUIRE(handle.state() == asset_state::FAILED);
+            fixture.tick();
+            CHECK(fixture.controller.last_report().sourcesReimported == 1);
+            CHECK(handle.state() == asset_state::LOADED);
+        }
+        SUBCASE("an older version is put back with its old write time") {
+            // The record has to describe the bytes that were imported last. With the size and time of the scan
+            // before it, the file that is put back would pass for them.
+            CONJURE_REQUIRE_OK(files.create_directories("kept"));
+            CONJURE_REQUIRE_OK(files.rename("assets/texture.ta", "kept/texture.ta"));
+            pipeline.write_source("texture.ta", "pixels, edited");
+            fixture.tick();
+            REQUIRE(fixture.controller.last_report().sourcesReimported == 1);
+
+            CONJURE_REQUIRE_OK(files.rename("kept/texture.ta", "assets/texture.ta"));
+            fixture.tick();
+            CHECK(fixture.controller.last_report().sourcesReimported == 1);
+            CHECK(text_of(pipeline.cache().read(fixture.texture).value().payload) == "pixels v1");
+        }
+    }
+
     TEST_CASE("hot_reload - the meta written by an import does not trigger a second import") {
         reload_fixture fixture = {};
         fixture.pipeline.write_source("fresh.ta", "fresh");

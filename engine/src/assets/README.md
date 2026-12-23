@@ -154,7 +154,14 @@ The size and write time in a record are those the source file had when the recor
 `add_file()`, by a move, or by an import, which takes them before it reads the bytes. A scan does not read a source
 that still has both (one with side files is always read) and keeps the record's hash. An import used to set the hash
 alone, which left the size and time of the last scan beside it: a file put back as it was at that scan, with its old
-write time (a copy keeps it), was then taken for the version that had been imported.
+write time (a copy keeps it), was then taken for the version that had been imported. Hot reload uses the same test
+for a source the watcher reports as added or changed: when no import is owed (the record is `OK`, has a type and is
+not stale) and the file has the record's size and write time, nothing is imported. That is so for every file the
+editor wrote and imported itself (the watcher reports it a moment later, and it used to be imported a second time),
+and for a file that arrived between the watcher's first look and the start-up scan. The sources that read such a file
+as a side file are imported as before, and so is the source of a damaged cached file. Such a source is not part of
+the update, so hot reload does not ask its failed loads again: the caller that imported it does, as the editor's
+commands do.
 
 Mounts (`asset_mount`) address a root directory as `<name>://`. A mount added over another file system reads its
 sources, metas and side files there, while the cache and the snapshot stay in the database's: the engine's content is

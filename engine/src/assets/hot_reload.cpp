@@ -103,6 +103,26 @@ namespace {
     }
 
     /// <summary>
+    /// Whether the source at 'filePath' is the file its record was imported from: no import is owed (the record
+    /// is OK, has a type and is not stale), and the file has the size and write time the record holds, which is
+    /// how a scan decides not to read a source again. The watcher reports the editor's own writes like anyone's,
+    /// a moment after the editor imported them itself (a file copied in, an asset replaced), and it reports what
+    /// arrived between its first look and the start-up scan. An edit that keeps the size has another write time.
+    /// </summary>
+    bool is_as_imported(const asset_database &database, const asset_id &owner, std::string_view filePath) {
+        const std::optional<asset_record> record = database.find(owner);
+        if (!record.has_value() || record->status != asset_record_status::OK) {
+            return false;   // an import that failed is tried again when its source is reported
+        }
+        if (record->type == asset_type_id::INVALID || database.is_stale(owner)) {
+            return false;
+        }
+        const core::result<core::vfs::file_stat> stat = database.vfs().stat(filePath);
+        return stat.has_value() && stat.value().isRegular && stat.value().size == record->sourceSize &&
+          static_cast<i64>(stat.value().writeTimeNanoseconds) == record->sourceWriteTime;
+    }
+
+    /// <summary>
     /// A source add_file() has just registered. One that arrives imported and up to date is a source that was
     /// moved with its meta: its record was re-pointed, and its cached files are what its bytes and settings
     /// give, so it needs no import. A new file has no type yet and is stale.
@@ -427,6 +447,11 @@ void hot_reload_controller::collect_change(
         if (metaChanged && !meta_needs_import(*mDatabase, *owner, change.kind)) {
             return;
         }
+        // A source that is reported and is the file its record was imported from asks for nothing, and nothing
+        // came back: its record was in service all along. The sources that read it as a side file are told
+        // below all the same, since their imports may be older than the file.
+        const bool asImported = !isMeta && change.kind != file_change_kind::REMOVED &&
+          is_as_imported(*mDatabase, *owner, path);
         if (change.kind == file_change_kind::REMOVED && !isMeta) {
             // Design 3.7: REMOVED -> MISSING_SOURCE. Loaded payloads stay loaded; a fresh load
             // fails NOT_FOUND until the file comes back or the record is deleted.
@@ -441,7 +466,7 @@ void hot_reload_controller::collect_change(
             }
             // Nothing to import for a source that is gone. The sources that read it as a side file are told
             // below, like those of a side file that has no record of its own.
-        } else {
+        } else if (!asImported) {
             if (change.kind == file_change_kind::ADDED && !isMeta) {
                 // The file is back (moved back or re-created): the record returns to service and
                 // is re-imported like any other dirty source.

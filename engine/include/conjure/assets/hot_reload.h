@@ -86,7 +86,9 @@ namespace conjure::assets {
             /// importer or settings differ from the record's, or the owner is stale or not OK; a
             /// meta that appears beside a source whose import failed does not count, and for a
             /// source without an importer a meta counts only once the importer it names is
-            /// registered).
+            /// registered; an added or changed source counts for nothing when no import is owed and
+            /// the file has the size and write time of its record, which is so for what the editor
+            /// wrote and imported itself).
             /// Removed sources are handled before everything else, so a source moved or renamed with
             /// its meta outside the editor keeps its identity whatever its two names are, and it is
             /// not imported again while its cached files are current. A file refused as a copy (its
