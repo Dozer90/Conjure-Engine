@@ -670,8 +670,9 @@ question was answered.
 `asset.import {source, destination?, importer?, overwrite?, options?}` copies a source from outside `assets://` into
 the project and imports it. A source already inside the project is imported where it is: registering a file records
 nothing for undo, and on a file the project already has, a change to its `.meta` (an importer for a file that had none,
-another importer, or new `options`) is one undo step ([Undoing an importer change](#undoing-an-importer-change)). The
-answer describes the asset and adds `copied` and `replaced`.
+another importer, or new `options`) is one undo step ([Undoing an importer change](#undoing-an-importer-change)).
+`options` replace the members they name and keep the others. An audio clip's `{"kind": "music"}` or `{"kind": "sound"}`
+says how the editor shows it, not how it plays. The answer describes the asset and adds `copied` and `replaced`.
 
 - A copy onto a file that is already there is refused with `INVALID_ARGS` ("'<path>' already exists: pass
   overwrite: true to replace it (undo puts it back)") before anything is read or written.

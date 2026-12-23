@@ -79,14 +79,14 @@ does not open or edit them: open the files in `scripts/` from your code editor.
 
 ### New script
 
-1. Choose **Assets** > **New script...**. The menu item needs an open project.
+1. Choose **Assets** > **Create** > **Script...**. The menu item needs an open project.
 2. In **Name**, type a C# class name, such as `Mover`. It may hold letters, digits and underscores, and must not
    start with a digit.
 3. Leave **Template** on **Behaviour**, a script that already moves its entity. **Empty** gives you a class with
    nothing in it.
 4. Choose **Create**.
 
-<!-- screenshot: first-csharp-script/new-script-dialog: the New script dialog with Mover typed in Name and Template set to Behaviour; a new project whose open scene holds an entity named Player with a Sprite component and an entity named Camera with a Camera component, nothing selected, Assets > New script... clicked and Mover typed; Midnight theme, 100 % scale -->
+<!-- screenshot: first-csharp-script/new-script-dialog: the New script dialog with Mover typed in Name and Template set to Behaviour; a new project whose open scene holds an entity named Player with a Sprite component and an entity named Camera with a Camera component, nothing selected, Assets > Create > Script... clicked and Mover typed; Midnight theme, 100 % scale -->
 ![The New script dialog with Mover typed in Name](images/first-csharp-script/new-script-dialog.jxl)
 
 The editor writes `scripts/Mover.cs`. With your first script it also writes `scripts/Game.csproj`. If the name is
@@ -127,8 +127,8 @@ public sealed class Mover : ScriptBehaviour
 
 - `using Conjure;` brings in Conjure's C# API. `using System.Numerics;` brings in `Vector3` and `Quaternion`, the
   vector types Conjure uses.
-- `namespace Game;` puts the class in the `Game` namespace, where **New script...** puts every script. The editor
-  names the script by its full name, `Game.Mover`.
+- `namespace Game;` puts the class in the `Game` namespace, where **Create** > **Script...** puts every script. The
+  editor names the script by its full name, `Game.Mover`.
 - A script is a class that derives from `ScriptBehaviour`. It needs no attribute. It must not be abstract, and it
   needs a public constructor without parameters, which C# gives you when you write no constructor.
 - `Speed` is a field you can change in the Inspector ([Fields in the Inspector](#fields-in-the-inspector)).
@@ -136,7 +136,7 @@ public sealed class Mover : ScriptBehaviour
   ([Make it move](#make-it-move)).
 
 Keep one script class in each file, with the file named after the class. To add a script without the dialog, save a
-new `.cs` file anywhere under `scripts/` from your code editor. Make your first script with **New script...**,
+new `.cs` file anywhere under `scripts/` from your code editor. Make your first script with **Create** > **Script...**,
 though: it writes `scripts/Game.csproj`, which building needs.
 
 ### What the project expects
@@ -656,7 +656,7 @@ Fix the code and compile again, or stop and press Play again: both start the scr
 | A method named `Update` or `Start` never runs | Conjure calls only the lifecycle methods. | Override `OnUpdate`, `OnStart` and the others. |
 | Values you set while playing are gone after Stop | Stop puts back the scene as it was before Play. | Pin the values before you stop. |
 | A script you attached while playing is gone after Stop | Attaching during play changes the running game only. | Attach scripts while you edit. |
-| **Compile scripts** is greyed | The project has no `scripts/Game.csproj` yet, or a build is running. | Make your first script with **Assets** > **New script...**, or wait for the build. |
+| **Compile scripts** is greyed | The project has no `scripts/Game.csproj` yet, or a build is running. | Make your first script with **Assets** > **Create** > **Script...**, or wait for the build. |
 | **Attach script...** is greyed | No entity is selected, or scripting could not start. | Select an entity. Check the Console for a scripting warning, and the .NET SDK. |
 | The Console says a class `has no public parameterless constructor; skipped` | Conjure cannot create the class. | Remove the constructor's parameters, or add a public constructor without any. |
 | An entity's name or tag shows as `#` and 16 letters and digits | The script wrote a `StringId` to the `Name` or `Tag` component, and a `StringId` keeps only a number made from the text. | Copy the entity first, then set its name or tag, which keep the text: `Entity self = Entity;` then `self.Name = "Door";`. |

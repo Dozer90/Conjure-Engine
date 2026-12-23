@@ -613,8 +613,9 @@ the viewport registered once follows every panel resize (sweep-2026-11-12 F385).
 A registered texture is sampled with its own filter (amended 2026-12-23, #183): the resolver answers an
 `imgui_sampled_texture`, the texture and whether it is `POINT`, and the binding set takes the point or the linear
 sampler by it, from the next frame on when the filter changes. A resolver that answers the texture alone samples
-linearly, as render targets and the font atlas do.
-Shutdown destroys everything in `ImGui::GetPlatformIO().Textures`. ImGuizmo needs nothing extra.
+linearly, as render targets and the font atlas do. A texture that is not uploaded yet draws the font atlas, so whoever
+registers one asks `is_texture_ready` first (amended 2026-12-24, #183). Shutdown destroys everything in
+`ImGui::GetPlatformIO().Textures`. ImGuizmo needs nothing extra.
 
 As built (code sweep F400, decision B): the editor's swapchain is `RGBA8_UNORM`, so ImGui's display-referred
 vertex colours land as authored and blend in sRGB space. Since U0 (19_ui_system.md 13.3) the runtime's swapchain and a
@@ -821,6 +822,13 @@ without the decoder would refuse `.jxl` sources a Development one imports.
 ## 4. Public API
 
 All headers: `#pragma once`, Conjure + standard includes only, `/// <summary>` on public methods.
+
+**Thumbnails** (amended 2026-12-24, #183). `texture_asset::read_preview(file, offset, side)` makes a small square
+picture from a cooked `.ctex` blob in a file. It reads the smallest level whose shorter side has at least `side` texels,
+and only the heads of the levels before it. It takes that level's middle square, or the first one at the left or the top
+where the middle is transparent all over, and builds mips of its own. The texture's filter is kept where the picture is
+smaller than `side`, so pixel art keeps its edges when it is enlarged; any other picture is filtered linearly. Only
+RGBA8 textures, and levels of at most 16 MiB (`MAX_PREVIEW_READ_BYTES`), else `UNSUPPORTED`.
 
 ### 4.1 `engine/include/conjure/rhi/`
 
@@ -1101,6 +1109,8 @@ namespace conjure::renderer {
             /// <summary>Returns the gpu id previously uploaded for the asset, or an invalid id.</summary>
             [[nodiscard]] gpu_mesh_id find_mesh(assets::asset_id id) const noexcept;
             [[nodiscard]] gpu_texture_id find_texture(assets::asset_id id) const noexcept;
+            /// <summary>True once the texture's upload has run (amended 2026-12-24, #183).</summary>
+            [[nodiscard]] bool is_texture_ready(gpu_texture_id id) const noexcept;
             [[nodiscard]] gpu_material_id find_material(assets::asset_id id) const noexcept;
             [[nodiscard]] gpu_environment_id find_environment(assets::asset_id id) const noexcept;
 

@@ -53,6 +53,7 @@ core::result<audio_clip> clip_from_file(std::span<const byte> fileBytes) {
 | Reference it from code or a component | `assets::asset_ref<audio_clip>` |
 | Keep a long track out of memory | import setting `"storage": "streamed"` (automatic above 10 s) |
 | Make a 3D effect cheaper | import setting `"forceMono": true` |
+| Show a clip as music or as a sound in the editor | import setting `"kind": "music"` or `"sound"` |
 | Build a clip from samples you generated | `pcm_buffer`, then `make_pcm_clip()` |
 | Decode a file in a tool | `decode_to_pcm(bytes, options)`; `probe(bytes)` for just the format |
 | Decode incrementally | `streaming_decoder` |
@@ -96,10 +97,11 @@ loads through `audio_clip_loader` into an `audio_clip`. The engine registers bot
 
 The cooked payload is a 32-byte `clip_blob_header` (`CJAC`, version, storage, channels, encoding, sample rate,
 frame count, data size) followed by the data. `cook_clip(bytes, settings)` and `load_clip_blob(blob)` are the
-pure functions behind the importer and loader, and `read_clip_blob_header(blob)` validates a header; tools can
-call them directly, as the example shows. A PCM header must declare exactly the frames its data holds, and a
-streamed payload must open with the channels and sample rate its header names (the load opens it with the
-header's frame count, so an Ogg Vorbis file is not decoded just to check it); anything else is `INVALID_CLIP`.
+pure functions behind the importer and loader, and `read_clip_blob_header(blob)` validates a header; tools can call them
+directly, as the example shows. `read_clip_blob_header(file, offset, size)` does the same for a blob inside a file,
+without reading the data behind the header. A PCM header must declare exactly the frames its data holds, and a streamed
+payload must open with the channels and sample rate its header names (the load opens it with the header's frame count,
+so an Ogg Vorbis file is not decoded just to check it); anything else is `INVALID_CLIP`.
 
 ```cpp
 #include "conjure/audio/clip_asset.h"
@@ -131,7 +133,8 @@ core::result<audio_clip> cook_and_load(std::span<const byte> fileBytes, bool str
 ### Import settings
 
 The importer reads a JSON object (`clip_import_settings`, round-tripped by `from_json()`, `to_json()` and
-`to_document()`); missing keys keep their defaults, bad values fail the import with `INVALID_SETTINGS`.
+`to_document()`); missing keys keep their defaults, and a bad value fails the import with `INVALID_SETTINGS`, except for
+`kind`, where it counts as no choice.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -140,6 +143,7 @@ The importer reads a JSON object (`clip_import_settings`, round-tripped by `from
 | `"forceMono"` | `false` | downmix to one channel (PCM only); recommended for 3D effects |
 | `"sampleRate"` | `0` | resample at import (PCM only); `0` keeps the source rate |
 | `"normalize"` | `false` | scale the peak to 1.0 (PCM only) |
+| `"kind"` | not there | `"music"` or `"sound"`: how the editor shows the clip, and nothing else. It is there only where a person chose; without it the editor shows a streamed clip as music and any other as a sound. Another value counts as no choice, with a warning |
 
 > [!NOTE]
 > `forceMono`, `sampleRate` and `normalize` do not apply to streamed clips, which keep the file untouched; the
@@ -279,8 +283,9 @@ bool one_shot_ends_on_time() {
 | `struct clip_info { audio_format format; u64 frameCount; clip_encoding encoding; clip_storage storage; }` | metadata |
 | `struct audio_clip { clip_info info; shared_ptr<const pcm_buffer> pcm; shared_ptr<const vector<byte>> encoded; }` with `is_streamed()`, `is_valid()`, `duration_seconds()` | the asset payload |
 | `audio_clip make_pcm_clip(shared_ptr<const pcm_buffer>, clip_encoding = WAV)` / `audio_clip make_fallback_clip()` | construction helpers |
-| `struct clip_import_settings { clip_storage_setting storage; f64 streamThresholdSeconds; bool forceMono; u32 sampleRate; bool normalize; }` with `from_json()`, `to_json()`, `to_document()` | importer settings |
-| `result<vector<byte>> cook_clip(span<const byte>, clip_import_settings)` / `result<audio_clip> load_clip_blob(span<const byte>)` / `result<clip_blob_header> read_clip_blob_header(span<const byte>)` | the import and load logic |
+| `struct clip_import_settings { clip_storage_setting storage; f64 streamThresholdSeconds; bool forceMono; u32 sampleRate; bool normalize; optional<clip_kind> kind; }` with `from_json()`, `to_json()`, `to_document()` | importer settings |
+| `result<vector<byte>> cook_clip(span<const byte>, clip_import_settings)` / `result<audio_clip> load_clip_blob(span<const byte>)` / `result<clip_blob_header> read_clip_blob_header(span<const byte>)` / `read_clip_blob_header(vfs::file &, u64 offset, u64 size)` | the import and load logic |
+| `enum class clip_kind : u8 { SOUND, MUSIC }`, `string_view to_string(clip_kind)` (`"sound"`, `"music"`) | how the editor shows a clip |
 | `bool is_clip_extension(string_view)`, `CLIP_EXTENSIONS`, `CLIP_IMPORTER_ID`, `CLIP_IMPORTER_VERSION`, `CLIP_BLOB_VERSION` | identity |
 | `class audio_clip_importer : assets::asset_importer` / `class audio_clip_loader : assets::typed_asset_loader<audio_clip, audio_clip>` | the asset adapters |
 | `result<void> register_asset_types(assets::asset_type_registry &, assets::importer_registry &)` | register type, loader and importer |

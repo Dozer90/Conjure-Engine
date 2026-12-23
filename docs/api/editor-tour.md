@@ -254,10 +254,11 @@ panel, the mouse pointer is the editor's again.
 
 The **Assets** panel shows your project's `assets` folder. The tree on the left has all its folders. Beside it you see
 what the open folder holds: its folders first, then its files. **List** shows them as a table, each file with its
-**Type** and **Status**; **Tiles** shows each as a tile with a large icon ([Tiles](#tiles)). Hover over a file to see
-its whole path and its UUID. A path starts with `assets://`, which stands for the `assets` folder:
-`assets://scenes/main.scene.json` is the file `assets/scenes/main.scene.json`. Conjure's own content, such as the engine
-font, is not listed: you name it by its `engine://` path ([Fonts](fonts.md#the-engine-font)).
+**Type** and **Status**; **Tiles** shows each as a tile with a large icon, or with its picture for a texture
+([Tiles](#tiles)). Hover over a file to see its whole path and its UUID. A path starts with `assets://`, which stands
+for the `assets` folder: `assets://scenes/main.scene.json` is the file `assets/scenes/main.scene.json`. Conjure's own
+content, such as the engine font, is not listed: you name it by its `engine://` path
+([Fonts](fonts.md#the-engine-font)).
 
 - Click a folder in the tree to open it, or double-click one beside the tree. A filled folder icon means that there is
   an asset in the folder or below it, an outlined one that there is none.
@@ -276,6 +277,7 @@ Right-click a file for its menu:
 | Item | What it does |
 |---|---|
 | **Reimport** | imports the asset again from its source file. What uses it picks up the new version once that has loaded, and an asset that had failed to load is tried again; prefab copies already placed in a scene stay as they are (**Revert** on one rebuilds it from the prefab) |
+| **Change to music** or **Change to sound** | changes what an audio file is ([Music and sounds](#music-and-sounds)) |
 | **Open scene** | opens it (scenes only) |
 | **Instantiate** | adds an instance of the prefab to the scene (prefabs only) |
 | **Copy UUID** | copies the asset's UUID, to paste into an asset slot in the Inspector |
@@ -288,7 +290,7 @@ open scene while the game plays.
 <!-- screenshot: editor-tour/assets-menu: the Assets panel's row menu open over a prefab row, pointer on Instantiate; feature_test sample project with scenes/feature_test.scene.json open, editing; Midnight theme, 100 % scale -->
 ![The Assets panel's row menu open over a prefab, with Instantiate highlighted](images/editor-tour/assets-menu.jxl)
 
-You cannot drag an asset out of the panel. To make folders, materials and scripts, use the **Assets** menu ([The
+You cannot drag an asset out of the panel. To make folders, materials and scripts, use **Assets > Create** ([The
 menus](#the-menus)). New folders and materials start in the open folder.
 
 #### Tiles
@@ -304,21 +306,39 @@ lighter so that it stands out, and a light theme of your own can make some much 
 | scenes | red |
 | prefabs | light blue |
 | models and collision meshes | orange |
-| textures | green |
+| textures, which show their picture | green |
 | materials | magenta |
 | environments | yellow |
-| sounds | purple |
+| music and sounds, each with its own icon | purple |
 | fonts | brown |
 | UI documents and UI registries | pale pink |
 | all other files | grey |
 
 - **Folders** have no band. A filled folder has an asset in it or below it, an outlined one has none.
-- **Names** leave out the ending, because the icon says what the file is: `grass.png` is **grass**. Files with the grey
+- **Textures** show their own picture. Of a picture that is not square you see the middle. When the middle is empty, as
+  in a strip of sprites that starts at the left, you see its beginning. The icon stands in until the picture is ready,
+  and stays when there is nothing to see there or the file is missing. It also stays for a texture larger than 2048 x
+  2048 that was imported without mipmaps.
+- **Names** leave out the ending, because the tile says what the file is: `grass.png` is **grass**. Files with the grey
   band keep theirs, such as `notes.txt`. Hover over a tile to see its whole path.
 - **A warning triangle** on a dimmed tile means that something is wrong with the file, for example that it is missing.
   Hover over the tile to read what.
 - **While you filter,** a second line under the name says which folder below the open one the file is in. A long path
   loses its first folders.
+
+#### Music and sounds
+
+An audio file is either music or a sound. The **Type** column says which, and as a tile each has its own icon. The
+difference is there for you, to find your way: it does not change how the file plays.
+
+- **Until you choose,** a file longer than 10 seconds counts as music and a shorter one as a sound.
+- **To choose as you import,** use **Assets > Create > Audio > Music...** or **Sound...**. Give the file, a `.wav`,
+  `.ogg`, `.mp3` or `.flac`, and the folder for it, as in **Assets > Import...**. For a file that is in your project
+  already, leave **Into** empty: this changes the choice.
+- **To change it later,** right-click the file and choose **Change to music** or **Change to sound**. **Undo** takes the
+  change back.
+
+Your choice stays with the file when you import it again and when you restart the editor.
 
 #### Dropping files into the project
 
@@ -685,7 +705,7 @@ For example, a pin on an entity destroyed during play is skipped. Pins are clear
 ![The File menu](images/editor-tour/menu-file.jxl)
 <!-- screenshot: editor-tour/menu-edit: the Edit menu open with its Preferences submenu showing; otherwise as editor-tour/menu-file -->
 ![The Edit menu with its Preferences submenu open](images/editor-tour/menu-edit.jxl)
-<!-- screenshot: editor-tour/menu-assets: the Assets menu open; otherwise as editor-tour/menu-file -->
+<!-- screenshot: editor-tour/menu-assets: the Assets menu open with its Create submenu showing; otherwise as editor-tour/menu-file -->
 ![The Assets menu](images/editor-tour/menu-assets.jxl)
 <!-- screenshot: editor-tour/menu-entity: the Entity menu open with Helmet selected; otherwise as editor-tour/menu-file -->
 ![The Entity menu](images/editor-tour/menu-entity.jxl)
@@ -701,7 +721,8 @@ names end in "..." open a dialog first. The dialogs from these menus that need a
 anything happens.
 
 Some path fields have a **...** button at their end: the folder fields of the start screen, of **New project...** and of
-**Open project...**, the file field of **Assets > Import...**, the import field of the [Assets](#assets) panel, the
+**Open project...**, the file field of **Assets > Import...** and of **Music...** and **Sound...** under **Assets >
+Create > Audio** (where the dialog offers audio files first), the import field of the [Assets](#assets) panel, the
 Export dialog's **Output directory**, and the **Import** and **Export** rows of the **Themes** panel. It opens your
 system's file or folder dialog, and the path you choose fills the field. Nothing else happens until you press the button
 that goes with the field. Enter does the same while you are typing in the field, except in the Export dialog and the
@@ -718,7 +739,7 @@ Themes panel. You can still type the path instead.
 |---|---|
 | **File** | **New project...**, **Open project...**, **Recent projects**; **New scene**, **Open scene...**, **Save scene** (Ctrl+S), **Save scene as...**, **Save project** (writes `project.json`); **Export...**; **Quit** |
 | **Edit** | **Undo** (Ctrl+Z), **Redo** (Ctrl+Y); **Create entity**, **Delete selection** (Del); **Preferences** with **Themes...** and **Code ligatures** (see [Make it yours](make-it-yours.md)) |
-| **Assets** | **Import...** (a file and the folder to copy it into; with **Into** empty, the folder open in the Assets panel), **New folder...**, **New material...**; **New script...** and **Compile scripts** (see [Your first C# script](first-csharp-script.md)) |
+| **Assets** | **Create** with **Folder...**, **Material...**, **Script...** (see [Your first C# script](first-csharp-script.md)) and **Audio** with **Music...** and **Sound...** ([Music and sounds](#music-and-sounds)); **Import...** (a file and the folder to copy it into; with **Into** empty, the folder open in the Assets panel); **Compile scripts** |
 | **Entity** | **Create empty** (a root entity), **Create child** (under the selected entity), **Duplicate**, **Delete** (Del); **Attach script...** and **Create prefab...** for the selected entity; **Focus** |
 | **Play** | **Play** (F5), **Pause**, **Resume**, **Step**, **Stop** (Shift+F5) |
 | **Window** | every panel, with a check mark beside the open ones: click one to open or close it; then **Reset layout** |

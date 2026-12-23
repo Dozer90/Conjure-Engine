@@ -59,6 +59,7 @@ them when they become `LOADED`. The example is what a tool without the pipeline 
 | Register the five asset types and four importers | `renderer::register_asset_types(types, importers, jobs)` (the engine does it at start-up) |
 | Build a mesh in code | `mesh_asset::unit_cube()`, `uv_sphere(radius, rings, segments)`, `quad(halfSize)`, `mesh_asset::from_geometry(geometry, name, missingTangents)` |
 | Build a texture in code | `texture_asset::solid_colour(...)`, `checker(...)`, `from_rgba8(...)`, `from_image(image, ...)`, `decode(bytes, ...)` |
+| Make a small picture of a cooked texture | `texture_asset::read_preview(file, offset, side)`: a square of `side` to just under twice `side` texels, smaller for a smaller texture, read without loading the whole texture |
 | Read or write JPEG XL | `decode` reads it like any image; `encode_jpeg_xl(image, options)` writes it ([JPEG XL images](jpeg-xl.md)) |
 | Describe a material | fill a `material_desc` and construct `material_asset(desc, name)`; `material_asset::fallback()` is the magenta one |
 | Import a glTF in code | `gltf_importer().import(path, options)` or `import_bytes(bytes, options, reader)` |

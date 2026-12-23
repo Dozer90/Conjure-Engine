@@ -159,8 +159,8 @@ The shell spans four files. `ui/editor_workspace.cpp` holds the built-in panel t
 and factory per panel), the instances and `draw()`; `ui/editor_workspace_layout.cpp` the layout file, the default
 layout and the open-panel section of the layout file; `ui/editor_workspace_menus.cpp` the menu bar, the global
 shortcuts, Save scene as, the unsaved-changes question and the dialogs the menus open;
-`ui/editor_workspace_script_menus.cpp` the Assets menu's New script... and Compile scripts, the Entity menu's Attach
-script... and Create prefab..., their dialogs, and the answers they wait for. The toolbar
+`ui/editor_workspace_script_menus.cpp` the Assets menu's Compile scripts and the dialog of its Create > Script..., the
+Entity menu's Attach script... and Create prefab..., their dialogs, and the answers they wait for. The toolbar
 (`ui/panels/toolbar_panel`), the status bar (`ui/status_bar`), the start screen (`ui/start_screen`) and the private
 `ui/project_flow` complete it. The menus, dialogs, bars and the start screen draw with the kit alone; the form
 helpers they share are in the private `ui/ui_forms.h`.
@@ -197,12 +197,12 @@ question is up. `play_action(state, hasScene)` in `editor_workspace_menus.cpp` i
 menu's Play follow it. The toolbar's Play/Pause toggle does the same while editing or paused, and while playing it is
 Pause (`play.pause`).
 
-**Script and prefab items.** After a separator, Assets ends with New script... (every build, with a project) and
-Compile scripts (a build with the scripting module, with a project, `scripts/Game.csproj` present, and no compile
-pending, the editor's or a protocol client's). Entity has a group of its own between Delete and Focus: Attach
-script... (a build with the scripting module, with a primary selection and a running scripting runtime, also while
-playing) and Create prefab... (a primary selection, editing, an asset database, so not a cooked project, and no
-prefab request waiting). Their four dialogs:
+**Script and prefab items.** Script... is in the Assets menu's Create menu (every build, with a project). After a
+separator, Assets ends with Compile scripts (a build with the scripting module, with a project, `scripts/Game.csproj`
+present, and no compile pending, the editor's or a protocol client's). Entity has a group of its own between Delete and
+Focus: Attach script... (a build with the scripting module, with a primary selection and a running scripting runtime,
+also while playing) and Create prefab... (a primary selection, editing, an asset database, so not a cooked project, and
+no prefab request waiting). Their four dialogs:
 
 - *New script* has a Name field and a Template dropdown (`Behaviour`, the default, or `Empty`). An empty name, or
   one that is not a C# identifier, is refused in the dialog before `script.create {name, template}` is sent; the

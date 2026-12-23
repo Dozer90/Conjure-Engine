@@ -128,6 +128,12 @@ the assets module), mirrored by `clip_import_settings` with `from_json` / `to_js
 importer resamples with miniaudio's linear resampler (deterministic for a given build); `normalize` scales the peak
 to 1.0.
 
+Amended 2026-12-24 (#383): `kind`, `"music"` or `"sound"` (`clip_kind`), is a member only where a person chose one. It
+decides how the editor shows the clip (`04_editor.md` 3.14) and nothing else: the cooked bytes are the same, and
+playback never reads it. Any other value counts as no choice, with an import warning.
+`read_clip_blob_header(file, offset, size)` reads and checks a clip's header out of a file without the samples behind
+it.
+
 ### 2.3 Voices (`voice.h`)
 
 ```cpp

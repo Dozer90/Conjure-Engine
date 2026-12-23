@@ -1089,30 +1089,33 @@ As built (2026-11-17), the shell around the panels (code sweep F105, F107):
   button is gone since 2026-12-09 (editor UX round 2, #249): no toolbar control pins, and the Persist panel lists the
   pins (3.13).
 - **Menus.** As drawn above, with these choices: Edit > Preferences > Themes... opens the Theme editor (3.15; also on
-  the start screen, since themes belong to no project); Assets holds Import, New Folder and New Material
-  (`asset.import`, `asset.create_folder`, `asset.create_material`), then, after a separator, New script...
-  (`script.create {name, template}`) and Compile scripts (`script.compile`, then `script.reload`); Entity holds Create
-  Empty (a root entity), Create Child and Duplicate for the primary selection, Delete for the selection, then a group of
-  Attach script... (`script.attach {entity, className}`) and Create prefab... (`prefab.create {entity, path}`) for the
-  primary selection, and Focus (`view.focus` without an entity: it frames the selection, or the whole scene when nothing
-  is selected); Help holds About (version, build configuration, GPU adapter, AI port) and the port. The menu dialogs
-  check a path first and say what to do; the folder fields of New project and Open project and Import's File field have
-  a "..." button too (amended 2026-12-23, #316). Import's Into is a folder: a file from outside the project is copied
-  into it under its own name. Amended 2026-12-23 (#316): the start screen's Open and Folder fields, the Assets panel's
-  import field, the Export dialog's output folder and the theme editor's Import and Export rows are `kit::path_field`s,
-  a text field with a "..." button that opens the system's file or folder dialog through `platform::file_picker`
-  (`11_platform.md` 4.6): the COM `IFileOpenDialog` on Windows, zenity or else kdialog run as a program on Linux, so no
-  new dependency. A pick only fills the field, as one edit; the field's own button still acts, as does Enter while the
-  field is being edited (the Export dialog and the theme rows act on their button only), and typing still works.
-  `editor_layer` gives the kit a picker only in a session a person runs (windowed; not `--exec`, `--export` or headless)
-  and drops it in `on_detach`. While the dialog is up the editor stands still, so Play and protocol requests
-  wait; `command_dispatcher::extend_deadlines` moves the pending deadlines by the time it was up, so none times out for
-  it. A windowed AI session counts as run by a person: an agent that presses "..." blocks the protocol until a person
-  closes the dialog. On Wayland the desktop places the dialog, maybe behind a full-screen editor. macOS has no picker
-  yet, nor has a Linux desktop without zenity or kdialog: there "..." is disabled and its tooltip says why. While one of
-  the workspace's dialogs is up the global shortcuts wait (ImGui's global routes pass a modal popup).
+  the start screen, since themes belong to no project); Assets holds Create (amended 2026-12-24, #383) with Folder...
+  (`asset.create_folder`), Material... (`asset.create_material`), Script... (`script.create {name, template}`) and Audio
+  with Music... and Sound... (`asset.import` with `options.kind`; a file that is not `.wav`, `.ogg`, `.mp3` or `.flac`
+  is refused in the dialog), then Import... (`asset.import`), then, after a separator, Compile scripts
+  (`script.compile`, then `script.reload`); Entity holds Create Empty (a root entity), Create Child and Duplicate for
+  the primary selection, Delete for the selection, then a group of Attach script...
+  (`script.attach {entity, className}`) and Create prefab... (`prefab.create {entity, path}`) for the primary selection,
+  and Focus (`view.focus` without an entity: it frames the selection, or the whole scene when nothing is selected); Help
+  holds About (version, build configuration, GPU adapter, AI port) and the port. The menu dialogs check a path first and
+  say what to do; the folder fields of New project and Open project and the File field of Import, Music and Sound have a
+  "..." button too (amended 2026-12-23, #316; for Music and Sound the picker offers audio files first, #383). Import's
+  Into is a folder: a file from outside the project is copied into it under its own name. Amended 2026-12-23 (#316): the
+  start screen's Open and Folder fields, the Assets panel's import field, the Export dialog's output folder and the
+  theme editor's Import and Export rows are `kit::path_field`s, a text field with a "..." button that opens the system's
+  file or folder dialog through `platform::file_picker` (`11_platform.md` 4.6): the COM `IFileOpenDialog` on Windows,
+  zenity or else kdialog run as a program on Linux, so no new dependency. A pick only fills the field, as one edit; the
+  field's own button still acts, as does Enter while the field is being edited (the Export dialog and the theme rows act
+  on their button only), and typing still works. `editor_layer` gives the kit a picker only in a session a person runs
+  (windowed; not `--exec`, `--export` or headless) and drops it in `on_detach`. While the dialog is up the editor stands
+  still, so Play and protocol requests wait; `command_dispatcher::extend_deadlines` moves the pending deadlines by the
+  time it was up, so none times out for it. A windowed AI session counts as run by a person: an agent that presses "..."
+  blocks the protocol until a person closes the dialog. On Wayland the desktop places the dialog, maybe behind a
+  full-screen editor. macOS has no picker yet, nor has a Linux desktop without zenity or kdialog: there "..." is
+  disabled and its tooltip says why. While one of the workspace's dialogs is up the global shortcuts wait (ImGui's
+  global routes pass a modal popup).
 - **Script and prefab items (as built, code sweep W5-EDITOR-MENUS-B and -C, `editor_workspace_script_menus.cpp`).**
-  New script... is in every build and needs a project. Compile scripts is drawn only in a build with the scripting
+  Create > Script... is in every build and needs a project. Compile scripts is drawn only in a build with the scripting
   module and needs a project, `scripts/Game.csproj`, and no compile pending (the editor's or a protocol client's).
   Attach script... is drawn only in a build with the scripting module and needs a primary selection and a scripting
   runtime; it works while playing. Create prefab... needs a primary selection, the editing state, an asset database
@@ -1305,6 +1308,17 @@ As built (2026-12-09, editor UX round 2, #249), the shell and the Scene view now
   but `OK` and `NO_IMPORTER`) is dimmed and marked with `asset.problem`, and its tooltip begins with the status. While a
   filter is typed, a second line names the folder below the open one. The filter's field narrows from 200 px to 100 px
   before Import leaves a narrow strip. The Scene and Game tabs show no icon, as no other tab does (#350).
+  **Pictures** (amended 2026-12-24, #183). A texture's tile shows the texture (`ui/asset_pictures`): a job reads one
+  small level of the cooked file with `texture_asset::read_preview`, for the tiles on screen alone and two at a time,
+  and the picture is uploaded under an id of its own, so the game's copy is not touched and the asset is never loaded.
+  The type's icon stands in until `renderer::is_texture_ready`, and stays for an asset with a problem, one never
+  imported, one whose smallest usable level is over 16 MiB, and one with no visible texel in the square shown. A read
+  that fails for a reason that may pass is tried again after a second. At most 64 MiB and 512 pictures are kept: those
+  shown longest ago go first, one on screen never does. A switch to the list gives them all back.
+  **Music and sounds** (amended 2026-12-24, #383). The Type column and the tile's icon say which an audio clip is
+  (`ui/clip_kinds`): the clip's import setting `kind` where a person chose, else music for a streamed clip and sound for
+  any other, which a job reads from the cooked file's header. Nothing is written for a clip without a choice. Change to
+  music and Change to sound in a clip's menu send `asset.import` in place with `options {kind}`, one undo step.
 
 ### 3.15 Themes
 
