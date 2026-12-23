@@ -1552,6 +1552,13 @@ namespace conjure::editor::support {
             command_outcome outcome = {};
             outcome.label = std::format("Set {} on asset", pathText);
             outcome.result = core::json::object({{"uuid", id.to_string()}, {"path", pathText}, {"previous", previous}});
+            guard_replacement(
+              restore,
+              database->find_by_file_path(*filePath).value_or(id),
+              restore.args.root()["path"].as_string(),
+              std::as_bytes(std::span(text.value())),
+              std::as_bytes(std::span(updated))
+            );
             outcome.inverse = std::move(restore);
             return outcome;
         }
@@ -1689,6 +1696,18 @@ namespace conjure::editor::support {
             // import fail after both were written over a file that was there, they get these bytes back (D4, code
             // sweep F090; failed_restore).
             CONJURE_TRY_ASSIGN(const source_backup backup, back_up_source(*database, filePath));
+            // An export or another checkout may have given a mesh a new id since this snapshot.
+            // Only merge metadata for the same primary. Keep the exact saved bytes when nothing changed.
+            if (meta.has_value() && backup.meta.has_value()) {
+                auto saved = parse_metadata(*meta);
+                const auto live = parse_metadata(*backup.meta);
+                if (saved.has_value() && live.has_value() && saved.value().id == live.value().id &&
+                  keep_sub_assets(saved.value(), live.value())) {
+                    const std::string merged = assets::serialize_asset_meta(saved.value());
+                    const auto bytes = std::as_bytes(std::span(merged));
+                    meta->assign(bytes.begin(), bytes.end());
+                }
+            }
             // Each file is replaced in one step (docs/design/10_core.md C11): a write that fails part way, or a
             // replace the system refuses, leaves that file as it was.
             const core::result<void> written = database->vfs().write_file_atomic(filePath, content);
@@ -1742,6 +1761,22 @@ namespace conjure::editor::support {
             }
             return restored;
         }
+    }
+
+    void guard_replacement(
+      command_inverse &inverse,
+      const assets::asset_id &id,
+      std::string_view path,
+      std::span<const std::byte> before,
+      std::span<const std::byte> written
+    ) {
+        auto edit = std::make_shared<asset_edit>();
+        edit->id = id;
+        edit->path = path;
+        edit->written = stamp(written);
+        edit->previous = stamp(before);
+        edit->registered = true;
+        inverse.fileEdit = std::move(edit);
     }
 
     bool allow_asset_edit(

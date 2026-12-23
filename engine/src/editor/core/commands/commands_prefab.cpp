@@ -732,6 +732,7 @@ namespace conjure::editor::support {
               {"path", *assetPath},
               {"contentBase64", encoded},
             })};
+            guard_replacement(*outcome.inverse, id, *assetPath, previous.value(), bytes);
             if (!context.play().is_editing()) {
                 // The redo runs after play.stop restored the scene (D21): the instance may be gone or hold other
                 // values by then, so it writes the bytes applied here back instead of applying again.

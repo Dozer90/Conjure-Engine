@@ -350,6 +350,17 @@ namespace conjure::editor::support {
     [[nodiscard]] core::result<std::string> checked_asset_path(std::string_view text);
 
     /// <summary>
+    /// Pin both versions of a source that an edit replaced, so its undo cannot recreate a moved asset.
+    /// </summary>
+    void guard_replacement(
+      command_inverse &inverse,
+      const assets::asset_id &id,
+      std::string_view path,
+      std::span<const std::byte> before,
+      std::span<const std::byte> written
+    );
+
+    /// <summary>
     /// Check the file operation attached to an inverse or replay. A refused pair stays inert even when
     /// history is copied for dispatch or another file later appears at the original path.
     /// </summary>

@@ -1365,6 +1365,133 @@ TEST_SUITE("editor/commands_asset_prefab") {
         }
     }
 
+    TEST_CASE("regression - #353 undo of an asset edit leaves no copy behind after an outside move") {
+        editor_test::headless_editor editor = {};
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto dir = editor.project_directory() / "assets";
+        std::string name = {};
+        SUBCASE("material") {
+            name = "stone.cmat";
+            write_file(dir / name, R"({"name": "stone", "metallicFactor": 0.25})");
+            (void) editor.ok("asset.import", core::json::object({{"source", name}}));
+            (void) editor.ok("asset.set", core::json::object({
+              {"asset", name}, {"path", "metallicFactor"}, {"value", 0.5}
+            }));
+        }
+        SUBCASE("prefab") {
+            name = "stone.prefab.json";
+            std::string uuid = {};
+            const auto root = unloaded_prefab(editor, "stone", uuid);
+            (void) editor.ok("component.set", sprite_size_args(root, 2.0f));
+            (void) editor.ok("prefab.apply", core::json::object({{"entity", root}}));
+        }
+        const auto id = database.find_by_path("assets://" + name);
+        REQUIRE(id.has_value());
+        const std::string moved = "moved-" + name;
+        const std::string bytes = editor_test::read_text_file(dir / name);
+        const std::string sidecar = editor_test::read_text_file(dir / (name + ".meta"));
+        std::error_code error = {};
+        std::filesystem::rename(dir / name, dir / moved, error);
+        REQUIRE_FALSE(error);
+        std::filesystem::rename(dir / (name + ".meta"), dir / (moved + ".meta"), error);
+        REQUIRE_FALSE(error);
+        const auto adopted = database.add_file("assets://" + moved);
+        CONJURE_REQUIRE_OK(adopted);
+        REQUIRE(adopted.value() == *id);
+        testing::log_capture logs = {};
+        for (std::string_view command : {"history.undo", "history.redo"}) {
+            CHECK(editor.ok(command).root()["applied"].as_u64() == 1);
+            CHECK_FALSE(std::filesystem::exists(dir / name));
+            CHECK_FALSE(std::filesystem::exists(dir / (name + ".meta")));
+            CHECK(editor_test::read_text_file(dir / moved) == bytes);
+            CHECK(editor_test::read_text_file(dir / (moved + ".meta")) == sidecar);
+            CHECK(database.find_by_path("assets://" + moved) == id);
+        }
+        CHECK(logs.contains(core::log_level::WARN, moved));
+    }
+
+    TEST_CASE("regression - #353 a saved scene keeps its mesh across import replacement undo and redo") {
+        const auto check = [](bool exported, bool redo) {
+            CAPTURE(redo);
+            CAPTURE(exported);
+            editor_test::headless_editor editor = {};
+            const assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+            constexpr std::string_view PATH = "models/expanded.gltf";
+            constexpr std::string_view SECOND = "assets://models/expanded.gltf#mesh/1";
+            const auto file = editor.project_directory() / "assets" / PATH;
+            auto source = core::json::document::parse(TRIANGLE_GLTF);
+            CONJURE_REQUIRE_OK(source);
+            const auto triangle = core::json::document::from_value(source.value().root()["meshes"][0]);
+            source.value().set("meshes", core::json::array({triangle, triangle}));
+            const std::string expanded = source.value().to_string();
+            const std::string original = exported ? std::string(TRIANGLE_GLTF) : expanded;
+            const std::string replacement = original + "\n";
+            write_file(file, original);
+            (void) editor.ok("asset.import", core::json::object({{"source", PATH}}));
+            write_file(editor.project_directory() / "replacement.gltf", replacement);
+            (void) editor.ok("asset.import", core::json::object({
+              {"source", "replacement.gltf"}, {"destination", PATH}, {"overwrite", true}
+            }));
+            if (exported) {
+                // The extra mesh was written by another tool after the replacement.
+                REQUIRE_FALSE(database.find_by_path(SECOND).has_value());
+                write_file(file, expanded);
+            } else {
+                // Both versions have mesh/1. Neither saved sidecar knows its current id.
+                const auto meta = editor.project_directory() / "assets/models/expanded.gltf.meta";
+                auto live = assets::parse_asset_meta(editor_test::read_text_file(meta));
+                CONJURE_REQUIRE_OK(live);
+                for (auto &entry : live.value().subAssets) {
+                    if (entry.subPath == "mesh/1") {
+                        entry.id = core::uuid::generate();
+                    }
+                }
+                write_file(meta, assets::serialize_asset_meta(live.value()));
+            }
+            (void) editor.ok("asset.reimport", core::json::object({{"asset", PATH}}));
+            const auto second = database.find_by_path(SECOND);
+            REQUIRE(second.has_value());
+            const auto rendererValue = core::json::object({{"mesh", second->to_string()}});
+            const auto components = core::json::object({{"conjure.renderer.mesh_renderer", rendererValue}});
+            (void) editor.ok("entity.create", core::json::object({{"name", "Extra"}, {"components", components}}));
+            (void) editor.ok("scene.save");
+
+            // Opening a scene clears history. Reopen the same saved file at each end of the round trip.
+            const auto checkSavedMesh = [&] {
+                (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}, {"discard", true}}));
+                const auto entity = editor.ok("entity.get", core::json::object({{"entity", "Extra"}}));
+                const auto mesh = entity.root()["components"]["conjure.renderer.mesh_renderer"]["mesh"];
+                const auto saved = core::uuid::parse(mesh.as_string());
+                REQUIRE(saved.has_value());
+                CHECK(*saved == *second);
+                REQUIRE(database.contains(*saved));
+                assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+                const auto held = manager.load(*saved);
+                manager.flush();
+                CHECK(CONJURE_REQUIRE_NOT_NULL(held.get<renderer::mesh_asset>()).triangle_count() == 1);
+            };
+            const auto both = core::json::object({{"count", 2}});
+            testing::log_capture logs = {};
+            REQUIRE(editor.ok("history.undo", both).root()["applied"].as_u64() == 2);
+            CHECK(editor_test::read_text_file(file) == (exported ? expanded : original));
+            CHECK(database.find_by_path(SECOND) == second);
+            if (redo) {
+                REQUIRE(editor.ok("history.redo", both).root()["applied"].as_u64() == 2);
+                CHECK(editor_test::read_text_file(file) == (exported ? expanded : replacement));
+                CHECK(database.find_by_path(SECOND) == second);
+            }
+            if (exported) {
+                CHECK(logs.contains(core::log_level::WARN, PATH));
+                CHECK(logs.count(core::log_level::WARN) == 1);
+            }
+            checkSavedMesh();
+        };
+        check(false, false);
+        check(false, true);
+        check(true, false);
+        check(true, true);
+    }
+
     TEST_CASE("regression - #341 reimport by uuid uses the asset path in the undo label") {
         editor_test::headless_editor editor = {};
         constexpr std::string_view PATH = "models/label.gltf";
