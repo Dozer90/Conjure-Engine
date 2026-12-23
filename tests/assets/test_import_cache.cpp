@@ -1627,4 +1627,89 @@ TEST_SUITE("assets/import_cache") {
         CHECK(text_of(fixture.cache().read(tailId).value().payload) == "Tail:v2");
         CHECK(fixture.database->stale_ids().empty());
     }
+
+    TEST_CASE("regression - A9-4 a refused source moved outside the editor is still owed its import") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        const imported_robot original = import_robot(fixture);
+        const std::string source = fixture.fileSystem->read_text_file("assets/robot.ta").value();
+        const std::string meta = fixture.fileSystem->read_text_file("assets/robot.ta.meta").value();
+        const asset_id copy = copy_takes_body_while_robot_is_away(fixture, original);
+
+        // The original is back and is told that the copy has the uuid: IMPORT_FAILED, and not stale.
+        fixture.write_source("robot.ta", source);
+        CONJURE_REQUIRE_OK(fixture.fileSystem->write_file("assets/robot.ta.meta", bytes_of(meta)));
+        fixture.scan_and_import();
+        REQUIRE(fixture.database->status_of(original.robot) == std::optional(asset_record_status::IMPORT_FAILED));
+        REQUIRE_FALSE(fixture.database->is_stale(original.robot));
+
+        // The user deletes the copy in the editor, so nothing is in the model's way any more. The model still
+        // shows its failed import, and only a scan would ask for the import that repairs it.
+        CONJURE_REQUIRE_OK(fixture.database->delete_asset(copy));
+        REQUIRE_FALSE(fixture.database->find(original.body).has_value());
+        REQUIRE(fixture.database->status_of(original.robot) == std::optional(asset_record_status::IMPORT_FAILED));
+
+        // Then the user renames the model with its meta in a file manager. Hot reload marks the old name missing
+        // when the watcher reports it gone, and adds the new name; the two can come either way.
+        move_outside_editor(*fixture.fileSystem, "assets/robot.ta", "assets/robot_mk1.ta");
+        SUBCASE("the old name is reported gone first") {
+            CONJURE_REQUIRE_OK(fixture.database->mark_source_missing(original.robot));
+        }
+        SUBCASE("the new name is reported first") {}
+        const core::result<asset_id> added = fixture.database->add_file("assets://robot_mk1.ta");
+        CONJURE_REQUIRE_OK(added);
+        REQUIRE(added.value() == original.robot);
+
+        // A move repairs nothing: the model does not read as in order without its mesh. The import that failed
+        // is owed at the new place, and there it brings the mesh back, under the uuid that scenes refer to.
+        CHECK(fixture.database->is_stale(original.robot));
+        core::result<import_report> report = fixture.database->import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().sourcesImported == 1);
+        CHECK(report.value().sourcesFailed == 0);
+        CHECK(fixture.database->status_of(original.robot) == std::optional(asset_record_status::OK));
+        const std::optional<asset_record> body = fixture.database->find(original.body);
+        REQUIRE(body.has_value());
+        CHECK(body->parentId == original.robot);
+        CHECK(body->relativePath == "robot_mk1.ta");
+        CHECK(body->status == asset_record_status::OK);
+        CHECK(blob_bytes(fixture, original.body) == original.bodyBlob);
+    }
+
+    TEST_CASE("regression - A9-4 a source that arrives under a new name is told who took its sub-asset meanwhile") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        const imported_robot original = import_robot(fixture);
+        const std::string source = fixture.fileSystem->read_text_file("assets/robot.ta").value();
+        const std::string meta = fixture.fileSystem->read_text_file("assets/robot.ta.meta").value();
+
+        // The original is away for one start (another branch) while a copy whose meta lists the uuid of the
+        // original's Body is in the project: nothing has that uuid then, so the copy takes it. The record of the
+        // original waits as missing, and nothing on it says that its Body went to another asset.
+        const asset_id copy = copy_takes_body_while_robot_is_away(fixture, original);
+        REQUIRE(fixture.database->status_of(original.robot) == std::optional(asset_record_status::MISSING_SOURCE));
+
+        // The original comes back in another folder, with its meta. Its own cached file is still good, so only
+        // the move can ask for the import that says who has the uuid of its Body now.
+        CONJURE_REQUIRE_OK(fixture.fileSystem->write_file("assets/parts/robot.ta", bytes_of(source)));
+        CONJURE_REQUIRE_OK(fixture.fileSystem->write_file("assets/parts/robot.ta.meta", bytes_of(meta)));
+        const core::result<asset_id> added = fixture.database->add_file("assets://parts/robot.ta");
+        CONJURE_REQUIRE_OK(added);
+        REQUIRE(added.value() == original.robot);
+        CHECK(fixture.database->is_stale(original.robot));
+        core::result<import_report> report = fixture.database->import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().sourcesImported == 0);
+        REQUIRE(report.value().failures.size() == 1);
+        CHECK(report.value().failures[0].id == original.robot);
+        CHECK(report.value().failures[0].message.find("assets://robot2.ta#Body") != std::string::npos);
+        CHECK(fixture.database->status_of(original.robot) == std::optional(asset_record_status::IMPORT_FAILED));
+
+        // The copy keeps what it took, and nothing asks for the refused import again until something changes.
+        REQUIRE(fixture.database->find(original.body).has_value());
+        CHECK(fixture.database->find(original.body)->parentId == copy);
+        CHECK_FALSE(fixture.database->is_stale(original.robot));
+    }
 }

@@ -1657,6 +1657,45 @@ TEST_SUITE("assets/hot_reload") {
         CHECK(logs.count(core::log_level::WARN) == 1);
     }
 
+    TEST_CASE("regression - code sweep F299 a moved meta that lacks a sub-asset the records know gets it back") {
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        pipeline_fixture &pipeline = fixture.pipeline;
+        pipeline.write_source("robot.ta", "sub Body\nrobot");
+        pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const asset_id robot = pipeline.id_of("robot.ta");
+        const asset_id body = pipeline.id_of("robot.ta#Body");
+
+        // The model is moved while its first import runs. The import ends after the move and writes the uuid of
+        // the mesh into a meta at the old place; the meta that travelled is the one from before, with no mesh.
+        asset_meta travelled = pipeline.database->read_meta(robot).value();
+        REQUIRE(travelled.subAssets.size() == 1);
+        travelled.subAssets.clear();
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/robot.ta"));
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/robot.ta.meta"));
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->write_file("assets/parts/robot.ta", bytes_of("sub Body\nrobot")));
+        CONJURE_REQUIRE_OK(write_asset_meta(*pipeline.fileSystem, "assets/parts/robot.ta.meta", travelled));
+        fixture.tick();
+        CHECK(pipeline.database->find_by_path("assets://parts/robot.ta") == std::optional<asset_id>(robot));
+        CHECK(pipeline.database->find_by_path("assets://parts/robot.ta#Body") == std::optional<asset_id>(body));
+
+        // The record of the mesh went along, and the meta says so again: a scene that uses the mesh keeps it.
+        core::result<asset_meta> completed = read_asset_meta(*pipeline.fileSystem, "assets/parts/robot.ta.meta");
+        CONJURE_REQUIRE_OK(completed);
+        REQUIRE(completed.value().subAssets.size() == 1);
+        CHECK(completed.value().subAssets[0].subPath == "Body");
+        CHECK(completed.value().subAssets[0].id == body);
+
+        // The next start takes the sub-assets from the meta alone.
+        fixture.tick();
+        pipeline.scan_and_import();
+        CHECK(pipeline.database->find_by_path("assets://parts/robot.ta#Body") == std::optional<asset_id>(body));
+        CHECK(pipeline.database->status_of(robot) == asset_record_status::OK);
+        CHECK(pipeline.database->status_of(body) == asset_record_status::OK);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
     TEST_CASE("regression - code sweep F299 a copy refused before a scan is still taken up after it") {
         reload_fixture fixture = {};
         conjure::testing::log_capture logs = {};

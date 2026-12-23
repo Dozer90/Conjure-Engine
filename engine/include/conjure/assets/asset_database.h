@@ -157,7 +157,7 @@ namespace conjure::assets {
                 std::vector<asset_id> dependencies = {};   // sorted, unique
                 std::vector<std::string> sideFiles = {};   // asset paths, primaries only
                 bool importerSwitched = false;             // meta names another importer; stale until imported
-                bool lostSubAsset = false;                 // a scan found it owed an import; stale until imported
+                bool lostSubAsset = false;                 // a scan or a move found it owed an import; stale until then
                 bool stale = false;                        // the source needs an import; primaries only
                 u32 firstEdge = 0;                         // CSR into mForwardEdges
                 u32 edgeCount = 0;
@@ -346,10 +346,12 @@ namespace conjure::assets {
             /// A sub-asset whose uuid in an existing .meta is already taken gets no record (WARN).
             /// A file whose .meta carries the uuid of an asset whose own source is gone is that asset, moved
             /// or renamed with its meta outside the editor: its record and sub-assets are re-pointed to the
-            /// new path and its uuid is returned. DUPLICATE_UUID when the uuid's source is still there (a
-            /// copy), when the uuid is a sub-asset's, or when either mount is read-only; the message names
-            /// the asset that has the uuid and what to do. A file that a scan left out as a copy counts as
-            /// not known here, and is asked again.
+            /// new path and its uuid is returned. Sub-assets the records know and the moved meta lacks are
+            /// written into it. A move repairs nothing: a source whose import had failed, or whose meta lists
+            /// a sub-asset uuid that another asset has now, is stale and is imported once more. DUPLICATE_UUID
+            /// when the uuid's source is still there (a copy), when the uuid is a sub-asset's, or when either
+            /// mount is read-only; the message names the asset that has the uuid and what to do. A file that
+            /// a scan left out as a copy counts as not known here, and is asked again.
             /// </summary>
             [[nodiscard]] core::result<asset_id> add_file(std::string_view assetPath);
 

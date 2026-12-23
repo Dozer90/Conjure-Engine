@@ -268,7 +268,11 @@ next start. An asset that comes back to the path it had after a copy took its uu
 switched back) takes the uuid back, and the copy is a refused copy again. `add_file()` also asks a file again
 that a scan had left out as a copy (an export scans in the middle of a session), and that record ends when the
 file is registered. The refusal names the asset that has the uuid and what to do: delete the file, or delete
-its `.meta` to make it an asset of its own. A successful re-import retries those
+its `.meta` to make it an asset of its own. A move repairs nothing: a source whose import had failed, or whose
+meta lists a sub-asset uuid that another asset took while it was away, is imported once at its new place, which
+brings the sub-asset back or says who has it. Sub-assets that the records know and the moved `.meta` lacks (an
+import that ended after the move wrote them at the old place) are written into it. A successful re-import
+retries those
 failed loads once for the source and
 its surviving sub-assets, even when the payload hashes are unchanged. A dropped sub-asset stays
 unavailable. The importer named in the `.meta` is authoritative at import time: an importer change made

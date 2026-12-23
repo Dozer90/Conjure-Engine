@@ -1992,6 +1992,8 @@ core::result<asset_id> asset_database::rebind_source(
 ) {
     std::vector<std::string> sideFiles = {};
     std::string oldPath = {};
+    asset_meta completed = meta;   // with the sub-assets the records know and the moved meta lacks
+    bool anotherHolds = false;     // a uuid the meta lists for a sub-asset is with another asset now
     {
         const std::shared_lock lock(mMutex);
         const entry *existing = find_entry_locked(id);
@@ -2000,6 +2002,21 @@ core::result<asset_id> asset_database::rebind_source(
         }
         sideFiles = existing->sideFiles;
         oldPath = make_asset_path(mMounts[existing->record.mountIndex].name, existing->record.relativePath);
+        // An import that ended after the files were moved wrote the uuids of its new sub-assets into a meta at
+        // the old place. The records have them and the meta that came along does not: without them the next
+        // start would call those sub-assets missing, and a later import would give them new uuids.
+        for (const usize child : mChildren[static_cast<usize>(existing - mEntries.data())]) {
+            const asset_record &sub = mEntries[child].record;
+            const auto listed = [&sub](const sub_asset_entry &held) {
+                return held.id == sub.id || held.subPath == sub.subPath;
+            };
+            if (std::none_of(meta.subAssets.begin(), meta.subAssets.end(), listed)) {
+                completed.subAssets.push_back(sub_asset_entry{.subPath = sub.subPath, .id = sub.id});
+            }
+        }
+        for (const sub_asset_entry &held : meta.subAssets) {
+            anotherHolds = anotherHolds || sub_asset_owner_locked(id, held.id).has_value();
+        }
     }
     // The side files keep their recorded paths, as move_asset and a scan leave them: moved along, they are
     // gone from there, the hash differs and the import finds them anew; left behind, they still answer.
@@ -2021,6 +2038,12 @@ core::result<asset_id> asset_database::rebind_source(
         // The meta came along and may name another importer than the record: as in write_meta.
         if (primary->record.type != asset_type_id::INVALID && primary->record.importerId != meta.importerId) {
             primary->importerSwitched = true;
+        }
+        // A move repairs nothing. An import that had failed is owed again at the new place, and so is one that
+        // says who has a sub-asset uuid this source lists: the status below is OK, and without the mark nothing
+        // would ask for either (the source's own cached files are still good).
+        if (primary->record.status == asset_record_status::IMPORT_FAILED || anotherHolds) {
+            primary->lostSubAsset = true;
         }
         primary->record.mountIndex = mountIndex;
         primary->record.relativePath = std::string(relativePath);
@@ -2053,6 +2076,13 @@ core::result<asset_id> asset_database::rebind_source(
         // The status is OK again and no import need follow (the cached files of a moved source are still
         // good), so a member of a dependency cycle is marked here.
         detect_cycles_locked();
+    }
+    if (completed.subAssets.size() != meta.subAssets.size()) {
+        const std::string metaPath = meta_path_of(file_path_for(mountIndex, relativePath));
+        const core::result<void> written = write_asset_meta(file_system_of(mountIndex), metaPath, completed);
+        if (!written.has_value()) {
+            CONJURE_LOG_WARN(LOG_ASSETS, "{}", written.get_error().message());
+        }
     }
     refresh_stale(std::span<const asset_id>(&id, 1));
     CONJURE_LOG_INFO(
@@ -2811,6 +2841,8 @@ core::result<void> asset_database::set_source_status(const asset_id &id, bool pr
 
         asset_record_status status = primary->record.status;
         if (!present) {
+            // The import that failed is still owed when the source is back, at this path or at another.
+            primary->lostSubAsset = primary->lostSubAsset || status == asset_record_status::IMPORT_FAILED;
             status = asset_record_status::MISSING_SOURCE;
         } else if (primary->record.status == asset_record_status::MISSING_SOURCE) {
             const std::string filePath = file_path_for(primary->record.mountIndex, primary->record.relativePath);
