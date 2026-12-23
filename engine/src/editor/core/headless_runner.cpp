@@ -144,6 +144,14 @@ namespace conjure::editor {
 
         bool outputFailed = false;
         for (usize index = 0; index < requests.size(); ++index) {
+            while (context.waits_for_export(requests[index].command)) {
+                // The export of a client beside the file (--ai-port); the file's own were waited for.
+                const core::result<void> stepped = application.pump_frame();
+                ++mFramesPumped;
+                if (!stepped.has_value()) {
+                    break;
+                }
+            }
             protocol_request request = {};
             request.id = requests[index].id;
             request.command = requests[index].command;

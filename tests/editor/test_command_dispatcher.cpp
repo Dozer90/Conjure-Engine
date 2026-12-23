@@ -1061,6 +1061,35 @@ TEST_SUITE("editor/command_dispatcher") {
         CHECK(session.ok("scene.info").root().contains("entityCount"));
     }
 
+    TEST_CASE("command_dispatcher - an inspect-only client's editor.quit is refused at once, also while an export "
+              "runs") {
+        // Held until the export ended, it would run after its client had left, when nothing says what it may do.
+        editor_test::headless_editor editor = {};
+        (void) gated_server(editor);
+        editor_test::loopback_session session(editor);
+        (void) session.ok("session.hello", hello_args(INSPECT_TOKEN));
+        const std::shared_ptr<bool> running = std::make_shared<bool>(false);
+        editor.context().set_export_cancel_flag(running);
+        CHECK(session.request("editor.quit").errorCode == protocol_error_code::UNAUTHORISED);
+        CHECK(
+          session.request("project.open", core::json::object({{"path", "elsewhere"}})).errorCode ==
+          protocol_error_code::UNAUTHORISED
+        );
+        CHECK_FALSE(editor.application().is_quit_requested());
+        // A full-control client's quit waits, and the audit log has it from the moment it was accepted.
+        (void) session.ok("session.hello", hello_args(FULL_TOKEN));
+        protocol_request request = {};
+        request.id = make_id(77);
+        request.command = "editor.quit";
+        session.client().send_raw(serialise(request) + "\n");
+        editor.pump(2);
+        CHECK_FALSE(editor.application().is_quit_requested());
+        const std::vector<core::json::document> records = audit_records(editor);
+        REQUIRE_FALSE(records.empty());
+        CHECK(records.back().root()["cmd"].as_string() == "editor.quit");
+        CHECK(records.back().root()["async"].as_bool(false));
+    }
+
     TEST_CASE("command_dispatcher - an inspect-only client learns that a command is unknown, as any client does") {
         editor_test::headless_editor editor = {};
         (void) gated_server(editor);

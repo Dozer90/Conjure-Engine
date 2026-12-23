@@ -152,7 +152,7 @@ The requests do not wait for each other:
 - The requests behind an asynchronous one (`editor.wait_frames`, `script.compile` and the others above) run while it is
   still pending.
 - While eight are pending, a further asynchronous request answers `BUSY` and did not run.
-- `editor.quit` ends the session without the answers still pending.
+- `editor.quit` ends the session without the answers still pending. It waits for a running `project.export` only.
 - A request that never completes holds the session until it answers `TIMEOUT`.
 
 A list whose steps depend on each other belongs to `--exec`, which waits for each answer ([The headless
@@ -842,18 +842,22 @@ costs nothing ([Exporting into the same folder
 again](../../../engine/engine/guides/export-and-diagnostics.md#exporting-into-the-same-folder-again)). On Windows a
 game that still runs from the folder answers `IO_ERROR` naming the file in use.
 
-The export runs over many frames, one step or part of a step in each, and answers when it ends, without a time limit. Each step's `progress` event (`operation` `project.export`, `message` the step,
-`fraction`) comes in the frame before the step's work. The editor goes on drawing and answering while cmake or dotnet
+The export runs over many frames, one step or part of a step in each, and answers when it ends, without a time limit.
+Each step's `progress` event (`operation` `project.export`, `message` the step, `fraction`) comes in the frame before
+the step's work. The editor goes on drawing and answering while cmake or dotnet
 runs, and stands still while the assets are cooked and files are copied. A game that was started from the folder
 meanwhile holds the finished export up: a `progress` event with `waitingFor`, a sentence that names the file, says what
 to close, and the export ends by itself after that. With `--exec` or `--export`, or once the client of a headless
 session has left, nobody would close it: the export then fails after about two seconds with `IO_ERROR`.
 
 One export runs at a time: another one answers `BUSY`. `project.cancel_export` stops the running one, whoever started
-it, and answers `{cancelling}`, `false` when none runs. The export ends the same way when a `project.open` restarts the engine
-or the editor quits: a script waits for the answer before it sends `editor.quit`. The export's request then answers
-`CANCELLED`, and the folder is as it was before. In the editor window, a person who quits or opens another project
-meanwhile is asked "An export is running. Stop it?" first; the commands do not ask.
+it, and answers `{cancelling}`, `false` when none runs. The export's request then answers `CANCELLED`, and the folder is as
+it was before.
+
+An `editor.quit` or `project.open` that a client sends while an export runs is held until the export has ended, and so
+is everything the client sends after it, except `project.cancel_export`: a script may send the export and the quit at
+once, and leave. In the editor window, a person who quits or opens another project meanwhile is asked "An export is
+running. Stop it?".
 
 A client that disconnects leaves its export running, and the Console and the log have the result. A headless
 `--ai-stdio` session ends only after that. While the export runs,

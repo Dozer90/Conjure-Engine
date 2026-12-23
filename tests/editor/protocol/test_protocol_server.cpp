@@ -2161,6 +2161,94 @@ TEST_SUITE("editor/protocol/protocol_server") {
         CHECK_FALSE(std::filesystem::exists(next / "assets" / "scenes" / "filed.scene.json"));
     }
 
+    TEST_CASE("regression - F490 an editor.quit or project.open sent behind a project.export waits until it ended") {
+        // The export ran inside its handler before it ran over frames, so what a script sent behind it never cut it
+        // off.
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const std::filesystem::path output = editor.project_directory() / "exported";
+        const std::filesystem::path next = editor.project_directory() / "next";
+        editor_test::write_project(next, "Next");
+        editor.trust_project(next);
+        editor_test::loopback_session session(editor);
+        loopback_client &client = session.client();
+        std::vector<pipelined_command> commands = {
+          {"project.export", core::json::object({
+            {"directory", output.generic_string()},
+            {"copyRuntime", false},
+            {"publishManaged", false},
+          })},
+        };
+        const std::filesystem::path game = output / "project.json";
+
+        SUBCASE("editor.quit") {
+            commands.emplace_back("editor.quit", core::json::document::object());
+            client.send_raw(pipelined_packet(commands));
+            editor.pump(1);
+            CHECK_FALSE(editor.application().is_quit_requested());
+            check_answered_in_order(pump_responses(editor, client, commands.size()), commands);
+            CHECK(editor.application().is_quit_requested());
+            CHECK(std::filesystem::is_regular_file(game));
+        }
+        SUBCASE("editor.quit, and the client leaves at once") {
+            commands.emplace_back("editor.quit", core::json::document::object());
+            client.send_raw(pipelined_packet(commands));
+            editor.pump(1);
+            client.disconnect();
+            REQUIRE(editor_test::pump_until(editor, [&editor]() {
+                return editor.application().is_quit_requested();
+            }));
+            CHECK(std::filesystem::is_regular_file(game));
+        }
+        SUBCASE("project.open, with a request behind it that runs on the new project") {
+            commands.emplace_back("project.open", core::json::object({{"path", next.generic_string()}}));
+            commands.emplace_back("project.info", core::json::document::object());
+            client.send_raw(pipelined_packet(commands));
+            const std::vector<protocol_response> responses = pump_responses(editor, client, commands.size());
+            check_answered_in_order(responses, commands);
+            CHECK(responses.back().result.root()["name"].as_string() == "Next");
+            CHECK(std::filesystem::is_regular_file(game));
+        }
+        SUBCASE("project.cancel_export does not wait behind the quit") {
+            commands.emplace_back("editor.quit", core::json::document::object());
+            commands.emplace_back("project.cancel_export", core::json::document::object());
+            client.send_raw(pipelined_packet(commands));
+            const std::vector<protocol_response> responses = pump_responses(editor, client, commands.size());
+            REQUIRE(responses.size() == 3);
+            CHECK(responses[0].id.root().as_i64() == 3);
+            CHECK(responses[1].id.root().as_i64() == 1);
+            CHECK(responses[1].errorCode == protocol_error_code::CANCELLED);
+            CHECK(responses[2].id.root().as_i64() == 2);
+            CHECK(responses[2].ok);
+            CHECK(editor.application().is_quit_requested());
+            CHECK_FALSE(std::filesystem::exists(output));
+        }
+    }
+
+    TEST_CASE("editor.exec_file - an editor.quit in a file waits for another client's export") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const std::filesystem::path file = editor.project_directory() / "quit.json";
+        {
+            std::ofstream output(file, std::ios::binary | std::ios::trunc);
+            REQUIRE(output.is_open());
+            output << R"([{"cmd":"editor.quit"}])";
+        }
+        // What a running export's task holds.
+        std::shared_ptr<bool> running = std::make_shared<bool>(false);
+        editor.context().set_export_cancel_flag(running);
+        editor_test::parked_client client(editor);
+        REQUIRE_FALSE(
+          client.dispatch("editor.exec_file", core::json::object({{"path", file.generic_string()}})).has_value()
+        );
+        editor.pump(3);
+        CHECK_FALSE(editor.application().is_quit_requested());
+        CHECK_FALSE(client.reply().has_value());
+        running.reset();
+        editor.pump(2);
+        CHECK(editor.application().is_quit_requested());
+    }
+
     TEST_CASE("regression - F091 a project.open whose restart fails sends PROJECT_OPEN_FAILED to every client") {
         // project.open answered ok when it was accepted; the restart after the frame is what fails, and no answer is
         // left to say so. Every client hears it, the one that asked and the others.

@@ -235,6 +235,8 @@ namespace conjure::editor {
             // Requests polled behind a project.open, held for the next tick so they run on the new project; rebind()
             // keeps them (code sweep F091).
             std::vector<protocol_request> mDeferredInbound = {};
+            // An editor.quit or project.open sent while an export runs, and what its client sent after it.
+            std::vector<protocol_request> mHeldForExport = {};
             std::vector<protocol_response> mResponses = {};
             std::vector<std::pair<u32, response_sink>> mResponseSinks = {};
             std::vector<std::unique_ptr<frame_task>> mFrameTasks = {};
@@ -843,6 +845,13 @@ namespace conjure::editor {
             }
 
             /// <summary>
+            /// True for the commands that would end a running project.export, editor.quit and project.open, while one
+            /// runs: whoever dispatches a client's request waits with them until the export has ended. The window
+            /// asks its person instead and cancels the export.
+            /// </summary>
+            [[nodiscard]] bool waits_for_export(std::string_view command) const noexcept;
+
+            /// <summary>
             /// Registers the flag the running project.export task owns (see export_cancel_flag).
             /// </summary>
             void set_export_cancel_flag(const std::shared_ptr<bool> &flag) noexcept {
@@ -956,9 +965,16 @@ namespace conjure::editor {
 
             /// <summary>
             /// True while something of the client is still with the editor: a request held back behind a
-            /// project.open, one that is pending, or an answer not sent yet.
+            /// project.open or for an export, one that is pending, or an answer not sent yet.
             /// </summary>
             [[nodiscard]] bool holds_work_of(u32 clientId) const noexcept;
+
+            /// <summary>
+            /// Takes the request into mHeldForExport and returns true when it waits for the running export, or its
+            /// client already has one there: a client's requests keep their order. project.cancel_export never waits,
+            /// and neither does what the client's token refuses.
+            /// </summary>
+            [[nodiscard]] bool hold_for_export(protocol_request &request);
     };
 
     /// <summary>

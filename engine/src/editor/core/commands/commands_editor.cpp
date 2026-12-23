@@ -128,6 +128,11 @@ namespace conjure::editor::support {
                         if (context.host() != nullptr && context.host()->has_pending_project_open()) {
                             return false;
                         }
+                        if (context.waits_for_export(mRequests[mNext].command)) {
+                            // Another client's export: the file goes on once it has ended.
+                            mReply.exempt_from_timeout();
+                            return false;
+                        }
                         protocol_request request = mRequests[mNext];
                         ++mNext;
                         request.clientId = mClientId;

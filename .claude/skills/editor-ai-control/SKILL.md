@@ -314,10 +314,11 @@ mode below), `read_only` (the command changes nothing, so an inspect-only sessio
   `distributionDirectory` to copy the runtime. There is no `config` argument (and `project.create` has
   no `template`); sending one is `INVALID_ARGS`, like any unknown argument. A directory that already holds an
   exported game is `INVALID_ARGS` unless you pass `"overwrite":true`: ask the person first. The earlier game stays
-  whole until the new one is complete, and one that still runs on Windows refuses the export (`IO_ERROR`). Wait for
-  the answer before you send `editor.quit` or `project.open`, which cancel it; disconnecting does not. A `progress` event with `waitingFor`
-  means a person has to close the game first. A second export meanwhile is `BUSY`; `project.cancel_export` stops the
-  running one (`CANCELLED`, the directory as it was before).
+  whole until the new one is complete, and one that still runs on Windows refuses the export (`IO_ERROR`). An
+  `editor.quit` or `project.open` you send meanwhile waits until the export has ended, with everything you send after
+  it but `project.cancel_export`; disconnecting does not stop it either.
+  A `progress` event with `waitingFor` means a person has to close the game first. A second export meanwhile is
+  `BUSY`; `project.cancel_export` stops the running one (`CANCELLED`, the directory as it was before).
 - **Replacing an asset**: `asset.import` onto a file that already exists is refused unless you pass
   `"overwrite":true`; the result then says `replaced`, and undoing the import writes the old file back.
 - **Side effects you cannot undo**: `asset.import` of a file already inside `assets://` records no undo

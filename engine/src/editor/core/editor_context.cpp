@@ -475,6 +475,15 @@ namespace conjure::editor {
         // size limit: the server asks here whether anything of it is still held, running or unanswered, and closes
         // it only after that (#356).
         mInbound.clear();
+        if (!mHeldForExport.empty() && export_cancel_flag() == nullptr) {
+            // The export has ended: what waited for it runs now, after the export's own answer (step 2).
+            mDeferredInbound.insert(
+              mDeferredInbound.begin(),
+              std::make_move_iterator(mHeldForExport.begin()),
+              std::make_move_iterator(mHeldForExport.end())
+            );
+            mHeldForExport.clear();
+        }
         if (mServer != nullptr) {
             const usize room = mDeferredInbound.size() < mRequestsPerFrame
                                  ? mRequestsPerFrame - mDeferredInbound.size()
@@ -490,6 +499,10 @@ namespace conjure::editor {
                 unregister_response_sink(clientId);
                 std::erase_if(mDeferredInbound, [clientId](const protocol_request &request) {
                     return request.clientId == clientId;
+                });
+                // A script may send project.export and editor.quit and leave: the quit (or the open) still happens.
+                std::erase_if(mHeldForExport, [this, clientId](const protocol_request &request) {
+                    return request.clientId == clientId && !waits_for_export(request.command);
                 });
             }
         }
@@ -510,7 +523,7 @@ namespace conjure::editor {
 
         // 3. Inbound requests (the server capped them). Once a project.open is pending, the engine restarts after
         // this frame and rebind() drops the scene, so the rest wait for the new project (code sweep F091), ahead of
-        // any still held from an earlier frame.
+        // any still held from an earlier frame. An editor.quit or project.open waits for a running export.
         for (usize index = 0; index < mInbound.size(); ++index) {
             if (mHost != nullptr && mHost->has_pending_project_open()) {
                 mDeferredInbound.insert(
@@ -519,6 +532,9 @@ namespace conjure::editor {
                   std::make_move_iterator(mInbound.end())
                 );
                 break;
+            }
+            if (hold_for_export(mInbound[index])) {
+                continue;
             }
             std::optional<protocol_response> response = mDispatcher->dispatch(mInbound[index]);
             if (response.has_value()) {
@@ -558,7 +574,52 @@ namespace conjure::editor {
         const auto ofClient = [clientId](const protocol_request &request) {
             return request.clientId == clientId;
         };
-        return std::any_of(mDeferredInbound.begin(), mDeferredInbound.end(), ofClient);
+        return std::any_of(mDeferredInbound.begin(), mDeferredInbound.end(), ofClient) ||
+               std::any_of(mHeldForExport.begin(), mHeldForExport.end(), ofClient);
+    }
+
+    bool editor_context::waits_for_export(std::string_view command) const noexcept {
+        return export_cancel_flag() != nullptr && (command == "editor.quit" || command == "project.open");
+    }
+
+    bool editor_context::hold_for_export(protocol_request &request) {
+        if (request.command == "project.cancel_export") {
+            return false;
+        }
+        const u32 clientId = request.clientId;
+        const bool isBehind = std::any_of(
+          mHeldForExport.begin(),
+          mHeldForExport.end(),
+          [clientId](const protocol_request &held) {
+              return held.clientId == clientId;
+          }
+        );
+        if (!isBehind) {
+            if (!waits_for_export(request.command)) {
+                return false;
+            }
+            if (mServer != nullptr) {
+                // Checked now: a client that has left by the time the request runs has no token any more.
+                if (mServer->access_of_client(clientId) != access_level::FULL_CONTROL) {
+                    return false;
+                }
+                // And recorded now, as accepted, because the audit log knows only the clients that are there.
+                audit_entry entry = {};
+                entry.command = request.command;
+                entry.args = request.args.root();
+                entry.clientId = clientId;
+                entry.async = true;
+                mServer->record_command(entry);
+            }
+            CONJURE_LOG_INFO(
+              LOG_EDITOR,
+              "{} of client {} waits until the running export has ended",
+              request.command,
+              clientId
+            );
+        }
+        mHeldForExport.push_back(std::move(request));
+        return true;
     }
 
     void editor_context::register_response_sink(u32 clientId, response_sink sink) {
