@@ -46,7 +46,9 @@ hook and gives the area its static library (`conjure::core_containers`). Design:
   the table and every slot stores 31 bits of the key's hash, from which `erase` recomputes home
   buckets. So after `reserve(n)` the next `n` insertions move nothing and element pointers stay
   valid, whatever the hash distribution (a hash with only 256 distinct values still fills the
-  table to 0.875). `erase` never rehashes but shifts later elements of the same probe run one slot
+  table to 0.875). The map stores each pair inline with a const key, so growth and shifting require
+  a copy-constructible key. Reserve a known capacity up front to avoid copying keys during growth.
+  `erase` never rehashes but shifts later elements of the same probe run one slot
   back, invalidating pointers to those elements only (`docs/design/10_core.md` 2.3 and
   `09_cross_area_resolutions.md` 3 record this: backward-shift deletion cannot keep every pointer
   stable). Iteration order is the slot order starting after an empty anchor slot that

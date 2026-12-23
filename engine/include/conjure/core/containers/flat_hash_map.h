@@ -661,9 +661,15 @@ namespace conjure::core {
     /// probe run (backward shift). Re-fetch end() after inserting: an insertion can move the slot
     /// the iteration order starts at. Arguments passed to an inserting call must not refer to
     /// elements of the same map.
+    /// Growth copies the immutable keys, so use reserve() to avoid repeated copies when the size is known.
     /// </summary>
     template <typename K, typename V, typename Hash = std::hash<K>, typename Eq = std::equal_to<K>>
     class flat_hash_map {
+        static_assert(
+          std::is_copy_constructible_v<K>,
+          "flat_hash_map requires a copy-constructible key because growth and backward shifts copy const keys"
+        );
+
         public:
             using key_type = K;
             using mapped_type = V;
