@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -55,7 +56,8 @@ namespace conjure::editor::ui {
               picture,
               renderer::texture_asset::read_preview(*cooked.file, cooked.payloadOffset, side)
             );
-            const std::vector<std::byte> &texels = picture.mips().front().pixels;
+            const std::span<const renderer::texture_mip> levels = picture.mips();
+            const std::vector<std::byte> &texels = levels.front().pixels;
             bool visible = false;
             for (usize alpha = 3; alpha < texels.size() && !visible; alpha += 4) {
                 visible = texels[alpha] != std::byte{0};
