@@ -216,6 +216,26 @@ module attaches, and the access is added when a component of that name is regist
 `module_lifecycle::onActivated` runs after the last subsystem attached; `onDeactivating` runs before the first one
 detaches. Both receive your `module_context`.
 
+In the editor, `onActivated` runs once per load. For a module the engine loads as it starts, that is before the editor
+exists, so do not look for the editor's services there. The editor then joins the modules that are loaded. When it
+refuses your editor records at that point, such as a command whose name is taken, the module stays loaded without them
+and the Console names it; a module loaded later fails to load for the same reason.
+
+### When the host refuses
+
+The host can fail a load from inside your code, when you ask one of its services for something it cannot give. From the
+entry, the load ends as if you had called `fail()`: `ENTRY_FAILED` with the host's reason, and nothing is applied. From
+`onActivated` your registrations are applied already, so the module is taken out again: `onDeactivating` runs, the
+subsystems remove what you registered and the library closes. The module is then `FAILED` with the reason, and none of
+its code runs afterwards. Release in `onDeactivating` whatever `onActivated` had set up, also when it did not get to its
+end.
+
+The engine refuses a module that adds an engine subsystem (`application::add_subsystem`), because it cannot yet stop one
+before the module's library closes. The module does not load, and the log, the Console and `module.list` say "it adds an
+engine subsystem, which a module cannot do yet". If the project requires the module, the project does not start.
+Register components and systems in the entry instead, and keep their state in components, in resources of your own that
+`onDeactivating` frees, or behind a service the host offers.
+
 > [!TIP]
 > Register everything your module offers and let the host decide: an `editor.panel` record in a runtime host is
 > simply never read. Check `context.host()` only when a registration would be wrong (not merely unused) elsewhere.

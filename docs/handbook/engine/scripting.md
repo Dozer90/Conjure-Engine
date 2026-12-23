@@ -213,11 +213,13 @@ other platforms link `libnethost.a` statically through `conjure::thirdparty::net
 <!-- doc-content:threading:start -->
 Everything is main-thread only: the CLR is started and every managed call is made from the thread
 `core::jobs::is_main_thread()` names, and every native entry but `log_write` asserts on other threads and fails
-softly. `managed_build_runner` is the one exception: with a running job system the build process runs on a
-`core::jobs::dedicated_thread` named `dotnet-build`, never on a worker, because it blocks for seconds, and its
-report is posted with `core::jobs::post_to_main_thread` (see
-[managed_build.h](scripting/managed-build.md)). A `script_runtime` must be detached (or destroyed) before the `world` it
-is attached to: the component hooks resolve the runtime through `active()` while the world frees its entities.
+softly. Two things run elsewhere, and neither calls a script. With a running job system `managed_build_runner` runs the
+build process on a `core::jobs::dedicated_thread` named `dotnet-build`, never on a worker, because it blocks for seconds,
+and its report is posted with `core::jobs::post_to_main_thread` (see [managed_build.h](scripting/managed-build.md)). And
+an asset job may parse a scene or prefab with scripts: it writes into a table of its own ([The component and the
+store](scripting/guides/scripts-and-components.md#the-component-and-the-store)).
+A `script_runtime` must be detached (or destroyed) before the `world` it is attached to:
+the component hooks resolve the runtime through `active()` while the world frees its entities.
 Declare the runtime after the world and `shutdown()` it before the world dies.
 <!-- doc-content:threading:end -->
 

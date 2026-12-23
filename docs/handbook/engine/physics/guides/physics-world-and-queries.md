@@ -53,6 +53,7 @@ void report_hits(const physics::physics_world &physics, ecs::entity player) {
 | Create the world | `physics_world(settings, jobs)` then `attach(world)`; `detach()` or destruction removes every body and the `scene::interpolated_transform` physics added |
 | Step by hand (tools, tests) | `push_transforms(dt)`, `step(dt)`, `pull_transforms()`, `collect_contact_events()` |
 | Push a body | `add_force`, `add_force_at`, `add_impulse`, `add_impulse_at`, `add_torque`, `add_angular_impulse` |
+| Change a body's motion whatever its mass | `add_velocity_change`, `add_acceleration`, each with an optional world point |
 | Set a velocity | `set_linear_velocity`, `set_angular_velocity` |
 | Move a body instantly / smoothly | `teleport(entity, pose)` / `move_kinematic(entity, pose)` (over one fixed step, after which the body stops; kinematic bodies that do not follow their transform) |
 | Sleep and wake | `wake`, `sleep`, `is_sleeping` |
@@ -124,7 +125,7 @@ Which kind of body takes which command:
 
 | Command | Static (also colliders without a `rigid_body`) | Kinematic | Kinematic with `KINEMATIC_MOVES_WITH_TRANSFORM` | Dynamic | Character |
 |---|---|---|---|---|---|
-| `add_force`, `add_force_at`, `add_impulse`, `add_impulse_at`, `add_torque`, `add_angular_impulse` | refused | refused | refused | yes | refused |
+| `add_force`, `add_force_at`, `add_impulse`, `add_impulse_at`, `add_velocity_change`, `add_acceleration`, `add_torque`, `add_angular_impulse` | refused | refused | refused | yes | refused |
 | `set_linear_velocity`, `set_angular_velocity` | refused | yes | yes, for one step | yes | refused |
 | `move_kinematic` | refused | yes | refused | refused | refused |
 | `teleport` | yes | yes | yes | yes | yes |
@@ -135,6 +136,12 @@ A kinematic body that follows its transform is moved back to its `local_transfor
 set on it lasts one step; move it by writing `local_transform`. A `move_kinematic` lasts one step as well: the push
 after the move's step zeroes the velocity the move gave the body, unless a velocity was set since
 ([Motion types and kinematics](bodies-and-colliders.md#motion-types-and-kinematics)).
+
+`add_velocity_change` (m/s) and `add_acceleration` (m/s^2, over one fixed step) act the same on a light and a heavy
+body. The push turns them into an impulse or a force with the mass the body has then, after it created new bodies and
+applied collider edits, so they also work for a body whose collider supplies the mass and in the frame that creates it.
+At a world point they can turn the body as well. A result that is not finite is dropped and counted in
+`physics_stats::droppedCommands`.
 
 The kind is read from the entity's components at the call (`character_controller`, else `rigid_body::motionType`
 and its flags, else colliders alone), not from the body the last push left. The next push applies those
@@ -306,6 +313,7 @@ drawn while a step is in progress. The renderer's `debug_draw_buffer` is the nat
 | `span<const contact_event> contact_events() const` | last step's contacts |
 | `bool has_body(entity) const` | the body exists (false while it is pending) |
 | `result<void> add_force(entity, const vec3 &)`, `add_force_at(entity, const vec3 &force, const vec3 &point)`, `add_impulse(...)`, `add_impulse_at(...)`, `add_torque(...)`, `add_angular_impulse(...)` | queued forces (dynamic bodies) |
+| `result<void> add_velocity_change(entity, const vec3 &, optional<vec3> point = {})`, `add_acceleration(...)` | queued changes of motion, scaled by the mass at the push (dynamic bodies) |
 | `result<void> set_linear_velocity(entity, const vec3 &)`, `set_angular_velocity(entity, const vec3 &)` | queued velocities (dynamic and kinematic bodies) |
 | `result<void> teleport(entity, const math::transform &)`, `move_kinematic(entity, const math::transform &)` | poses (`teleport`: every kind; `move_kinematic`: kinematic bodies that do not follow their transform) |
 | `result<void> set_gravity(const vec3 &)`, `vec3 gravity() const` | gravity; `INVALID_ARGUMENT` beyond `MAX_GRAVITY_MAGNITUDE` |

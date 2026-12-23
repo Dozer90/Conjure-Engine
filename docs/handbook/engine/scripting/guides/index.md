@@ -87,8 +87,9 @@ The engine does this in its scripting subsystem, with the bindings filling the r
 
 > [!IMPORTANT]
 > Everything is main-thread only: the CLR is started and every managed call is made from the thread
-> `core::jobs::is_main_thread()` names. The one exception is `managed_build_runner`, whose build runs on a job
-> and posts its report to the main-thread queue.
+> `core::jobs::is_main_thread()` names. Two things run elsewhere and call no script: `managed_build_runner` builds on a
+> dedicated thread and posts its report to the main-thread queue, and an asset job may parse a scene or prefab with
+> scripts into a table of its own.
 
 ## Local terms
 

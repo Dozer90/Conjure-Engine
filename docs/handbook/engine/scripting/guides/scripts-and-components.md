@@ -83,6 +83,13 @@ aliasing a store entry. `script_entry_flags`: `STARTED` (`OnStart` ran), `FAULTE
 after three consecutive faults, or every callback because `OnCreate` threw; logged as a WARN either way),
 `CLASS_MISSING` (no class for the hash in the active registry; the JSON is preserved).
 
+A scene or prefab that loads on a worker does not touch that store. Its sets go into a separate table of immutable sets,
+which the parsed archive owns until it is destroyed, and spawning copies one into a new set of the store on the main
+thread. One bit of the handle says which table it names. Each table holds up to `script_store::MAX_SETS` (524,288) sets;
+the copies a Play snapshot makes count as live ones. When the store is full, one ERROR gives the limit, and the copy
+that asked has no scripts. A load that the main thread runs itself, because it waits for it, uses the store directly. No
+script callback runs for a set that is only being read.
+
 The set lives in the runtime's store, so the hooks need a live runtime: without one, writing a component that has
 a set fails with `INVALID_STATE` rather than saving an empty script list, and reading one fails the same way.
 

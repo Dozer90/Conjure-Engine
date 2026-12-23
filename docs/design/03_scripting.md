@@ -41,7 +41,7 @@ Third-party facts verified against the .NET hosting docs (`native-hosting.md`, `
 | D3 | **All traffic after the handshake goes through two C-ABI structs of function pointers**: `conjure_native_api` (native provides) and `conjure_managed_api` (managed provides). The native table is declared once in `native_api.inl` (X-macro); `tools/generate_native_api.py` generates `NativeApi.g.cs` and a 64-bit layout hash baked into both sides. Generated files are committed; a CTest check regenerates and diffs. | `delegate* unmanaged` calls are cheap and allocation-free. One source of truth plus size + version + hash validation turns drift into a clean `ABI_MISMATCH` at startup instead of a crash later. No Python needed to build. |
 | D4 | **Per-frame hot data is shared memory, not calls**: a native-owned, 64-byte-aligned `conjure_frame_block` (time, frame index, full input snapshot) is written once per frame and read directly by `Time`/`Input` in C#. | `Input.IsKeyDown` in 10k scripts would otherwise cost 10k transitions per key per frame. |
 | D5 | **One native->managed call per phase.** Native calls `run_phase(phase, dt)`; managed iterates dense per-class arrays of live instances. Creates, destroys and collision records are each one batched call per phase. | Transition count is O(phases), not O(entities). Per-class loops keep the virtual call site monomorphic and the instruction cache warm. |
-| D6 | **`script_component` is 4 bytes and trivially copyable**: a handle into `script_store` (a `core::slot_map<script_set>`) owned by `script_runtime`. A set holds up to `MAX_SCRIPTS_PER_ENTITY = 8` entries (class hash, managed slot, serialised JSON fields, flags). | Archetype moves stay `memcpy`; chunk layout is not polluted by strings; multiple scripts per entity as in Unity. |
+| D6 | **`script_component` is 4 bytes and trivially copyable**: a handle into `script_store` (a `core::slot_map<script_set>`) owned by `script_runtime`. A set holds up to `MAX_SCRIPTS_PER_ENTITY = 8` entries (class hash, managed slot, serialised JSON fields, flags). Amended 2026-12-23 (#362): a set parsed by a loader on a worker lives in a table of its own, and one bit of the handle says which table it names, so each holds at most 524,288 sets (2.2). | Archetype moves stay `memcpy`; chunk layout is not polluted by strings; multiple scripts per entity as in Unity. |
 | D7 | **Native owns serialised state (JSON in `script_entry`); managed owns the live object.** In **edit mode** JSON is authoritative and no instances exist; in **play mode** the live instance is authoritative and JSON is a snapshot refreshed on reload and on request. A binary `field_blob` is the single wire format for `apply_fields`/`collect_fields`. Amended 2026-12-10 (doc 19 binding): UI-script objects may exist in edit mode for PREVIEW contexts; they hold no serialised state and cannot reach the edit world (`19_ui_system.md` 9.11, D50). | One representation for scene files, prefabs, inspector, undo and reload. The blob is allocation-free and avoids `System.Text.Json` metadata caches, which root game-assembly types and silently defeat ALC unloading. |
 | D8 | **Hot reload = load new ALC first, then collect -> destroy -> unload -> recreate.** If the new assembly fails to load, nothing changes. `OnCreate` runs again, `OnStart` does not (started flag preserved), `OnDestroy` is not called. Unload is bounded (10 GC passes); a leak is logged and tolerated. | A reload must never kill a play session or hang the editor; survivors are exactly the serialised fields. |
 | D9 | **`[UnmanagedCallersOnly]` entry points exist only in `Conjure.Managed`** (default ALC). Native never stores a pointer, `GCHandle` or function pointer that targets the game assembly; it refers to instances only by integer slot. | Confines every native-visible pointer to the non-collectible SDK so unloadability is enforceable by review. |
@@ -222,6 +222,19 @@ the same JSON) and `ops.destruct` (frees the set), plus a custom `component_seri
 `readJson` / `remapEntities` hooks go through `script_runtime::active()`, the single runtime per process.
 Archives, `entity.duplicate`, prefab instantiation and the editor's play-mode snapshot therefore deep-copy
 scripts instead of aliasing store handles, and the scene module needs no dependency on scripting (R29).
+
+Scenes and prefabs parsed in the background (amended 2026-12-23, #362). An asset job used to create and free sets in the
+runtime's store while the main thread used it, and could run pending `OnEnable` and `OnDisable` calls on the worker. Now
+a worker parses into a process-wide table of immutable sets behind a mutex and tests only whether a runtime exists. The
+archive owns its set until it is destroyed, also after the runtime is gone. Taking a set into the world copies it into a
+new set of the ordinary store on the main thread, so neither the archive nor an earlier spawn shares it. A queued load
+that the main thread runs itself while it waits uses the ordinary store. Reading into a fresh set never delivers
+activity; only replacing a set with live instances does.
+
+The handle keeps its 4 bytes and 12 generation bits. Of the other 20 bits one selects the table, so `MAX_SETS` is
+524,288 (it was 1,048,576), for the live sets and for the parsed ones alike. The copies a Play snapshot makes count as
+live sets. The first set refused at the limit logs one ERROR with the number, and a freed set allows the next one. No
+file format changed.
 
 `script_class_registry`: `std::vector<script_class_info>` indexed by dense class index plus
 `std::unordered_map<uint64_t, uint32_t>` hash -> index. It is double buffered (`mActive`, `mStaging`) during

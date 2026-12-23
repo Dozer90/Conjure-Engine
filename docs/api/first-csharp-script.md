@@ -286,6 +286,74 @@ public sealed class Mover : ScriptBehaviour
 - `OnUpdate` turns the entity about the up axis, then moves it along its own forward axis, so it always drives the
   way it faces.
 
+### Pushing a physics body
+
+An entity with a **Rigid body** and a collider moves by itself, and a script pushes it with `AddForce`. The mode says
+what your vector means:
+
+| Mode | Your vector is |
+|---|---|
+| `ForceMode.Force` | a force over the next fixed step; heavier bodies speed up less |
+| `ForceMode.Impulse` | a single hit; heavier bodies speed up less |
+| `ForceMode.Acceleration` | an acceleration over the next fixed step, the same for every mass |
+| `ForceMode.VelocityChange` | a change of speed in metres per second, the same for every mass |
+
+```csharp
+new Rigidbody(Entity).AddForce(Vector3.UnitY * 5.0f, ForceMode.VelocityChange);   // jump at 5 m/s
+```
+
+The push takes effect at the next fixed step. It works in the frame that creates the body too, so a script can throw
+something the moment it spawns it, and with **Mass** at 0, where the collider supplies the mass. `AddForceAtPosition`
+pushes at a point in the world: away from the body's centre, the push turns the body as well.
+
+### Spawning a prefab
+
+`Prefab.Find` finds a prefab by its path, and `Instantiate` puts a copy into the scene. A prefab has to be loaded first:
+
+```csharp
+private Prefab _coin;
+
+protected override void OnCreate()
+{
+    LoadCoin();
+}
+
+protected override void OnReload()
+{
+    LoadCoin();   // you compiled your scripts during play: _coin is empty again
+}
+
+private void LoadCoin()
+{
+    _coin = Prefab.Find("assets://prefabs/coin.prefab.json");
+    if (_coin.IsValid)
+    {
+        _coin.Load();
+    }
+    else
+    {
+        Log.Warn("There is no coin prefab.");
+    }
+}
+
+protected override void OnUpdate(float deltaTime)
+{
+    if (_coin.IsLoaded && Input.IsKeyPressed(Key.Space))
+    {
+        _coin.Instantiate();
+    }
+}
+```
+
+`IsLoaded` says whether you can spawn the prefab now. If you change the prefab while the game plays, it stays true: a
+spawn uses the old version until the new one is ready, then the new one. Copies already in the scene stay as they are.
+It can be false for a moment after a plugin with native code was rebuilt, so check it before each spawn.
+
+> [!WARNING]
+> An exported game holds only what your startup scene uses ([What goes into the
+> pack](exporting.md#what-goes-into-the-pack)). A prefab that only a script names, in its code or in
+> one of its fields, is missing there: put one copy of it in the startup scene, out of the player's sight if need be.
+
 ## Fields in the Inspector
 
 ### Which fields you see

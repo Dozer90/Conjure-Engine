@@ -641,7 +641,9 @@ Test presets inherit `base-test`: output on failure, four parallel jobs, `noTest
 `linux-clang-tsan`, which restricts itself to the labels
 `core|ecs|scene|engine|integration|audio|assets|renderer|physics|text|ui`, excludes `benchmark|build|ui_visual` and
 names `tests/tsan_suppressions.txt` in `TSAN_OPTIONS`; a label filter is a regular expression, so `ui` also matches the
-labels `build` and `ui_visual`, which the exclusion leaves out). `kit_visual` is the widget kit's goldens and
+labels `build` and `ui_visual`, which the exclusion leaves out). `linux-clang-tsan-script-load` runs the cases of scripts
+that load in the background, in the same tree with scripting turned on
+([Continuous integration](continuous-integration.md)). `kit_visual` is the widget kit's goldens and
 `ui_visual` the game UI's, which pull-request CI runs in a step of its own on its Windows legs
 ([Widget kit goldens](testing-and-benchmarks.md#widget-kit-goldens),
 [The game UI goldens](testing-and-benchmarks.md#the-game-ui-goldens)). Two workflow presets, `windows-msvc-debug` and

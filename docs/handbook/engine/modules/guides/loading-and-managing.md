@@ -71,7 +71,8 @@ module_manager manager(desc, events);`. Destroying it unloads everything in reve
 | Reload a rebuilt module keeping state | `manager.reload(id, reload_scope::FULL)` |
 | Change modules from inside a frame | `request_load()` / `request_unload()` / `request_reload()`; the engine calls `apply_pending()` before the next frame opens |
 | Look a module up, read its state or error | `manager.registry().find(name)`, `state(id)`, `last_error(id)` |
-| Apply module registrations in an engine system | derive from `module_consumer`, `manager.add_consumer(consumer)` |
+| Apply module registrations in an engine system | derive from `module_consumer`, `manager.add_consumer(consumer)`; with modules loaded already, `manager.add_late_consumer(consumer)` |
+| Refuse a module from a host service it calls while it loads | `manager.loading()`, `manager.refuse_loading(reason)` |
 | Offer host objects to modules | `manager.provide_service(object)` |
 | Lay out loaded modules for a shipped build | `manager.export_layout(directory, build_config::DISTRIBUTION)` |
 <!-- doc-content:at_a_glance:end -->
@@ -99,7 +100,8 @@ Types, fields, and state are described in the reference sections below.
 | `isInsideFrame`, `insideFrameUser` | `nullptr` | engine hook, called with `insideFrameUser`; when set, mutators assert it returns false |
 
 Before anything is loaded, add consumers (`add_consumer()`, applied in add order) and services
-(`provide_service()`); both assert once a module is `LOADED`.
+(`provide_service()`); both assert once a module is `LOADED`. A consumer that exists only later joins with
+`add_late_consumer()` ([Consumers](#consumers-applying-registrations)).
 
 > [!IMPORTANT]
 > Consumers and services are not owned by the manager. Declare them before the manager so they outlive it: the
@@ -148,6 +150,15 @@ std::vector<module_id> preview_order(const module_manager &manager) {
 }
 ```
 
+### Refusing a load
+
+A host service that a module calls while it loads can turn the load down. `loading()` names the module whose entry or
+`onActivated` is running, and no module at any other time. `refuse_loading(reason)` fails that load. During the entry it
+ends as `ENTRY_FAILED` with your reason, and nothing was attached. From `onActivated` the module is taken out again as
+an unload would: its `onDeactivating` runs, the consumers detach in reverse and the library closes. It ends `FAILED`
+with the reason and may be loaded again; no `module_loaded_event` is published. Several reasons are joined, and a call
+with no module loading asserts and does nothing.
+
 ## Unloading and reloading
 
 | Call | Behaviour |
@@ -159,7 +170,7 @@ std::vector<module_id> preview_order(const module_manager &manager) {
 After an unload the id is stale: `registry().is_valid(id)` is false and operations on it return `STALE_ID`. Find
 the module again by name to load it a second time. A reload that fails half-way leaves that module `FAILED` and
 the rest of the cascade `UNLOADED` with their snapshots kept; the next successful load restores them, so
-fix-rebuild-reload loses nothing.
+fix-rebuild-reload loses nothing. A reload that the host refuses keeps the state in the same way.
 
 > [!WARNING]
 > Every mutator (`load`, `unload`, `reload`, `apply_pending`, `add_consumer`,...) runs on the main thread outside a
@@ -239,6 +250,12 @@ and adding one instance with `add_consumer()`. The manager calls, on the main th
 `reload_context` is a key-value store of byte blobs: `store(key, bytes)`, `fetch(key)` (empty when missing),
 `contains(key)`, `size()`. Consumers own what modules register, tagged by `module_id`, and must remove all of it
 in `detach()`.
+
+`add_late_consumer(consumer)` is for a consumer that exists only after modules have loaded, as the editor's does. It
+validates and attaches each loaded module in load order, with the registrations its entry made; no module is unloaded
+and no entry runs again. A module the consumer refuses stays loaded for the others and is never attached to this one. An
+ERROR names it, and the first refusal is returned as `REGISTRATION_CONFLICT`. The consumer is added either way and is
+one like the others from then on.
 
 ```cpp
 #include "conjure/modules/module_manager.h"
@@ -330,6 +347,8 @@ binary and applies nothing; `FAILED` modules may be loaded again after the cause
 |---|---|
 | `module_manager(const module_manager_desc &, event_bus &)` | the host object; the destructor calls `unload_all()` |
 | `void add_consumer(module_consumer &)` / `void remove_consumer(module_consumer &)` / `void provide_service<T>(T &)` | host set-up, before anything loads |
+| `result<void> add_late_consumer(module_consumer &)` | joins the loaded modules without unloading any |
+| `module_id loading()` / `void refuse_loading(string_view reason)` | the module whose code a load runs; fail that load |
 | `result<module_id> add_static_module(const static_module_desc &)` / `add_manifest(path)` / `result<discover_report> discover(directory)` | registration |
 | `result<void> load_all()` / `load(id)` / `unload(id[, policy])` / `reload(id, scope)` / `void unload_all()` | synchronous operations |
 | `void request_load(id)` / `request_unload(id, policy)` / `request_reload(id, scope)` / `void apply_pending()` / `usize pending_count()` | deferred operations |

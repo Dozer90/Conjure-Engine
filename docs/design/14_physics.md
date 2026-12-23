@@ -622,7 +622,7 @@ value, then `NO_BODY` when there is neither a row nor a pending entry, then, whe
 
 | Command | static, colliders alone | kinematic | kinematic, moves with transform | dynamic | character |
 |---|---|---|---|---|---|
-| `add_force(_at)`, `add_impulse(_at)`, `add_torque`, `add_angular_impulse` | no | no | no | yes | no |
+| `add_force(_at)`, `add_impulse(_at)`, `add_acceleration`, `add_velocity_change`, `add_torque`, `add_angular_impulse` | no | no | no | yes | no |
 | `set_linear_velocity`, `set_angular_velocity` | no | yes | yes (the next push re-poses the body from its transform) | yes | no |
 | `move_kinematic` | no | yes | no | no | no |
 | `teleport` | yes | yes | yes | yes | yes |
@@ -1003,6 +1003,17 @@ class physics_world {                // non-copyable, non-movable (Jolt listener
           const math::vec3 &impulse,
           const math::vec3 &point
         );
+        // Scaled at the push by the mass the body has then: a force, or an impulse (amended 2026-12-23, F451).
+        [[nodiscard]] core::result<void> add_acceleration(
+          ecs::entity target,
+          const math::vec3 &acceleration,
+          std::optional<math::vec3> point = {}
+        );
+        [[nodiscard]] core::result<void> add_velocity_change(
+          ecs::entity target,
+          const math::vec3 &velocityChange,
+          std::optional<math::vec3> point = {}
+        );
         [[nodiscard]] core::result<void> add_torque(ecs::entity target, const math::vec3 &torque);
         [[nodiscard]] core::result<void> add_angular_impulse(ecs::entity target, const math::vec3 &impulse);
         [[nodiscard]] core::result<void> set_linear_velocity(ecs::entity target, const math::vec3 &velocity);
@@ -1237,14 +1248,22 @@ normal, impulse, kind}` sorted by body-id pair, filled in FIXED_END and valid un
 4.2: `physics_raycast(_all)`, `physics_shape_cast`, `physics_overlap_sphere/box` -> the queries; `physics_get/set_linear_velocity`,
 `physics_get/set_angular_velocity` -> the component mirrors / `set_*_velocity`; `physics_add_force(_at)` and
 `physics_add_torque` with `conjure_force_mode` -> `add_force(_at)` (FORCE), `add_impulse(_at)` (IMPULSE),
-`add_impulse(mass * v)` (VELOCITY_CHANGE), `add_force(mass * a)` (ACCELERATION; mass from the mirror, derived mass
-read through `body_pose`'s row), `add_torque` / `add_angular_impulse`; `physics_move_kinematic` -> `move_kinematic`;
-`physics_teleport` -> `teleport`; `physics_is_sleeping/wake` -> `is_sleeping/wake`; `physics_get/set_gravity` ->
-`gravity()/set_gravity`; `physics_layer_index/layer_name/layers_collide` -> `layers().find/name/collides`;
-`physics_character_move` -> `character_move`, `physics_character_is_grounded` -> `character_ground() == ON_GROUND`,
-`physics_character_velocity` -> `character_controller::velocity`. `rigid_body`, the five colliders,
-`physics_material` and `character_controller` get `[NativeComponent]` mirrors with exactly the field lists of 2.3
-(R48), verified by `layout_hash()`; `physics_layer_mask` is a `uint` in C#.
+VELOCITY_CHANGE and ACCELERATION (below), `add_torque` / `add_angular_impulse`; `physics_move_kinematic` ->
+`move_kinematic`; `physics_teleport` -> `teleport`; `physics_is_sleeping/wake` -> `is_sleeping/wake`;
+`physics_get/set_gravity` -> `gravity()/set_gravity`; `physics_layer_index/layer_name/layers_collide` ->
+`layers().find/name/collides`; `physics_character_move` -> `character_move`, `physics_character_is_grounded` ->
+`character_ground() == ON_GROUND`, `physics_character_velocity` -> `character_controller::velocity`. `rigid_body`, the
+five colliders, `physics_material` and `character_controller` get `[NativeComponent]` mirrors with exactly the field
+lists of 2.3 (R48), verified by `layout_hash()`; `physics_layer_mask` is a `uint` in C#.
+
+VELOCITY_CHANGE and ACCELERATION need the body's mass (amended 2026-12-23, code sweep F451). With an explicit
+`rigid_body::mass` the binding multiplies at the call and queues `add_impulse(_at)` or `add_force(_at)`, so a mass
+changed later in the frame does not count. With a mass of 0 the collider supplies it, and the body may not exist yet:
+the binding queues the vector as given through `add_velocity_change` or `add_acceleration`, and the push multiplies it
+after it created the bodies and applied the collider edits. A request therefore works in the frame that creates the
+body, and at a world point, which stays in world space. A body with every translation locked uses its shape's mass, so a
+push off centre can still turn it. A result that is not finite is dropped and counted in
+`physics_stats::droppedCommands`.
 
 **Offers to `editor` (wave 4, `04_editor.md` 8):** `raycast`/`overlap_sphere` for the `physics.raycast` /
 `physics.overlap` commands and gizmo surface snapping; `physics_layer_table::name/find` for the inspector's layer

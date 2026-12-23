@@ -197,23 +197,24 @@ a valid pose.
 
 `Rigidbody` (over `RigidBodyData`): `LinearVelocity`, `AngularVelocity`, `AddForce(force, ForceMode)`,
 `AddForceAtPosition`, `AddTorque`, `MoveKinematic(in TransformData)`, `Teleport`, `IsSleeping`, `WakeUp`. `ForceMode` is
-`Force`, `Impulse`, `VelocityChange` or `Acceleration`, mapped with the body's mass. A request the body's kind cannot
-take throws `ArgumentException`: `AddForce`, `AddForceAtPosition` and `AddTorque` on a body that is not dynamic, a
-velocity setter on a static body, `MoveKinematic` on anything but a kinematic body without
+`Force`, `Impulse`, `VelocityChange` or `Acceleration`. The last two give the same change of motion whatever the mass:
+with an explicit `RigidBodyData.Mass` they use its value at the call, and with a mass of 0 the mass the collider gives
+the body at the next physics step. All four work at a world point and in the frame that creates the body. A request the
+body's kind cannot take throws `ArgumentException`: `AddForce`, `AddForceAtPosition` and `AddTorque` on a body that is
+not dynamic, a velocity setter on a static body, `MoveKinematic` on anything but a kinematic body without
 `KINEMATIC_MOVES_WITH_TRANSFORM`, and all of these on an entity that also has a character controller. `Teleport` works
 on every kind and `WakeUp` does nothing on a static body. A body created since the last fixed step accepts every request
 and drops, with a count, what it cannot take. `MoveKinematic` moves the body to the target over the next fixed step and
-stops it there: the physics push of the step after that zeroes the velocity the move gave it, unless a
-`LinearVelocity` or `AngularVelocity` was set after the move, so a script that follows a path calls it from every
-`OnFixedUpdate` ([motion types and
-kinematics](../../physics/guides/bodies-and-colliders.md#motion-types-and-kinematics)).
-`CharacterController`: `Move(velocity)`, `IsGrounded`, `Velocity`. Both
-velocities are the character's own: the step adds the horizontal velocity of the ground that carries a grounded
-character, so on a moving platform `Move(Vector3.Zero)` stands still on the platform, `Velocity` reads zero there, and a
-jump keeps the platform's speed until the character touches ground again. Only the horizontal part is carried; on a lift
-that rises, or sinks slower than 0.1 m/s, the vertical part of `Velocity` reads the lift's. On a lift that sinks faster
-it is left unchanged (zero for a character that stands still) and `CharacterFlags.StickToFloor` steps the character down
-after the lift, one step of the lift's motion behind ([the character
+stops it there: the physics push of the step after that zeroes the velocity the move gave it, unless a `LinearVelocity`
+or `AngularVelocity` was set after the move, so a script that follows a path calls it from every `OnFixedUpdate`
+([motion types and kinematics](../../physics/guides/bodies-and-colliders.md#motion-types-and-kinematics)).
+`CharacterController`: `Move(velocity)`, `IsGrounded`, `Velocity`. Both velocities are the character's own: the step
+adds the horizontal velocity of the ground that carries a grounded character, so on a moving platform
+`Move(Vector3.Zero)` stands still on the platform, `Velocity` reads zero there, and a jump keeps the platform's speed
+until the character touches ground again. Only the horizontal part is carried; on a lift that rises, or sinks slower
+than 0.1 m/s, the vertical part of `Velocity` reads the lift's. On a lift that sinks faster it is left unchanged (zero
+for a character that stands still) and `CharacterFlags.StickToFloor` steps the character down after the lift, one step
+of the lift's motion behind ([the character
 controller](../../physics/guides/bodies-and-colliders.md#the-character-controller)). The static `Physics` class queries
 the world: `Raycast(origin, direction, maxDistance, out RaycastHit, LayerMask)`, `RaycastAll`, the shape casts,
 `OverlapSphere`, `OverlapBox`, `Gravity` (get and set), `Layer(name)`, `LayerIndex`, `LayerName`, `LayersCollide`. A
@@ -221,15 +222,14 @@ query without a mask tests every layer; a mask you pass is used as given, so `La
 hits nothing. Every query, ray, cast or overlap, skips trigger volumes and includes static bodies; C# cannot change
 either (the native `query_filter` flags are not exposed yet). `maxDistance` must be finite and non-negative
 (`ArgumentException` otherwise); there is no infinite ray, pass a world-sized distance. The casts and overlaps check
-their shapes before the physics world sees them: a non-finite origin, centre, half extent, half height or radius
-throws `ArgumentException`, and so does a negative `OverlapSphere` radius. `BoxCast`, `CapsuleCast` and `OverlapBox`
-also throw for a rotation that is not a unit quaternion, such as an unset `default(Quaternion)`; one whose squared
-length is within 2e-3 of 1, as a rotation that drifted over frames of multiplication is, is accepted and
-normalised. A layer index outside the project's layer table throws `KeyNotFoundException` from `LayerName` and
-`LayersCollide` alike. Setting `LinearVelocity` or `AngularVelocity`, or calling `CharacterController.Move`, changes
-the value the matching getter reads only when the physics world accepted the request: a refused one (a non-finite
-vector, a full command queue, a body of a kind the request does not apply to) throws and leaves the old value in
-place.
+their shapes before the physics world sees them: a non-finite origin, centre, half extent, half height or radius throws
+`ArgumentException`, and so does a negative `OverlapSphere` radius. `BoxCast`, `CapsuleCast` and `OverlapBox` also throw
+for a rotation that is not a unit quaternion, such as an unset `default(Quaternion)`; one whose squared length is within
+2e-3 of 1, as a rotation that drifted over frames of multiplication is, is accepted and normalised. A layer index
+outside the project's layer table throws `KeyNotFoundException` from `LayerName` and `LayersCollide` alike. Setting
+`LinearVelocity` or `AngularVelocity`, or calling `CharacterController.Move`, changes the value the matching getter
+reads only when the physics world accepted the request: a refused one (a non-finite vector, a full command queue, a body
+of a kind the request does not apply to) throws and leaves the old value in place.
 
 `AudioSource` plays the clip of an `audio_source` component: `Play`, `Stop`, `Pause`, `Resume`, `IsPlaying`,
 `Volume`, `Pitch`, `Loop`, `Clip`. The static `Audio` class offers `PlayOneShot(clip, position, volume, group)`,
@@ -301,19 +301,22 @@ public sealed class QualityOptions : ScriptBehaviour
 `IsLoaded`, `State`, `AssetRef<T>.Find(path)`; `T` is one of the asset tags (`PrefabAsset`, `SceneAsset`,
 `AudioClipAsset`, `TextureAsset`, `MeshAsset`, `MaterialAsset`, `ModelAsset`, `EnvironmentAsset`,
 `CollisionMeshAsset`). A public `AssetRef<T>` field is serialised as the uuid and bound when the
-scene loads. `IsLoaded`, `State` and `Version` answer false, `Unloaded` and 0 for a null id or an asset no source
-knows, but throw `ConjureNativeException` (`AssetTypeMismatch`) when the id names an asset of another type than
-`T` and `NotSupportedException` when no asset manager runs. `Path` is `""` for an unknown id and throws
-`NotSupportedException` in a cooked or exported game, which has no path table: use it for tooling and logs, not
-for gameplay that must run in a shipped build.
-`Prefab` wraps `AssetRef<PrefabAsset>`: `Instantiate(parent, local)`, `InstantiateMany(count, roots,
-parent)`, `Prefab.SourceOf(entity)`, `IsInstanceRoot`. The static `Scene` class loads and unloads scene assets by
-path or reference (`Load(path, additive)`, `Unload`, `IsLoaded`, `IsLoadPending`, `ActivePath`, `LoadedCount`,
-`LoadedPath(index)`, `EntityCount`, `StructureVersion`, `GetRoots`); loads complete at the next `FRAME_BEGIN`.
-`ActivePath` follows Unity's meaning: the first loaded scene, which is the scene of the last non-additive load
-(a non-additive load unloads everything before it) or the oldest one when every load was additive. Additive loads
-never change it, and when it is unloaded the oldest remaining scene takes over. `EntityCount` counts the whole
-world all loaded scenes share.
+scene loads. `IsLoaded`, `State` and `Version` answer false, `Unloaded` and 0 for a null id or an asset no source knows,
+and throw `NotSupportedException` when no asset manager runs. When the id names an asset of another type than `T`,
+`IsLoaded` is false, while `State` and `Version` throw `ConjureNativeException` (`AssetTypeMismatch`). `IsLoaded` stays
+true while an asset reloads, because the version before stays usable. The exception is a change of a native code module
+that removed component values from the asset: `IsLoaded` is then false and `Instantiate` throws
+`AssetNotLoadedException` until the asset was read again. `LoadBlocking` reads it at once. When a read fails, `State` is
+`Failed` and `LoadBlocking` throws `AssetNotLoadedException` too. `Path` is `""` for an unknown id and throws
+`NotSupportedException` in a cooked or exported game, which has no path table: use it for tooling and logs, not for
+gameplay that must run in a shipped build. `Prefab` wraps `AssetRef<PrefabAsset>` and spawns the version available at the
+call: `Instantiate(parent, local)`, `InstantiateMany(count, roots, parent)`, `Prefab.SourceOf(entity)`,
+`IsInstanceRoot`. The static `Scene` class loads and unloads scene assets by path or reference
+(`Load(path, additive)`, `Unload`, `IsLoaded`, `IsLoadPending`, `ActivePath`, `LoadedCount`, `LoadedPath(index)`, `EntityCount`,
+`StructureVersion`, `GetRoots`); loads complete at the next `FRAME_BEGIN`. `ActivePath` follows Unity's meaning: the
+first loaded scene, which is the scene of the last non-additive load (a non-additive load unloads everything before
+it) or the oldest one when every load was additive. Additive loads never change it, and when it is unloaded the oldest
+remaining scene takes over. `EntityCount` counts the whole world all loaded scenes share.
 
 ## Diagnostics and modules
 

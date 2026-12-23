@@ -154,7 +154,8 @@ CONJURE_NATIVE_FN(scene,     entity_count,         int32_t,  (void))
 CONJURE_NATIVE_FN(scene,     structure_version,    uint64_t, (void))
 CONJURE_NATIVE_FN(scene,     roots,                int32_t,  (uint64_t *out, int32_t capacity))
 
-// prefab_*  (conjure.scene.prefab assets; the asset must be LOADED, else ASSET_NOT_LOADED)
+// prefab_*  (conjure.scene.prefab assets; spawns need a complete published payload, also during a reload,
+// else ASSET_NOT_LOADED; 3.7)
 CONJURE_NATIVE_FN(prefab,    instantiate,          int32_t,  (const conjure_uuid *prefab, uint64_t parent, const conjure_transform *localOrNull, uint64_t *outRoot))  // struct.
 CONJURE_NATIVE_FN(prefab,    instantiate_many,     int32_t,  (const conjure_uuid *prefab, uint64_t parent, int32_t count, uint64_t *outRoots))              // struct.
 CONJURE_NATIVE_FN(prefab,    source_of,            int32_t,  (uint64_t entity, conjure_uuid *outPrefab))      // prefab_instance component
@@ -681,6 +682,16 @@ are never freed, 05). `asset_ref_get` never loads. `Prefab.Instantiate` on an un
 the recommended pattern is a serialised `AssetRef<PrefabAsset>` field (resident because scene load gates on
 `asset_load_batch::is_complete()`) or `Load()` in `OnCreate`.
 
+A reload keeps the published payload usable (amended 2026-12-23, code sweep F661): `IsLoaded` answers true while the
+slot is `LOADED` or `RELOADING`, and a spawn takes the payload published at the call, so a reload that ends between the
+check and the call gives the new version. `IsLoaded` reads residency and type in one call and answers false on another
+type; `State` and `Version` still throw there. A module change is the exception. It strips the component values that ran
+the module's code out of the cached payload (`asset_slot::componentValuesStripped`), and until a read succeeds
+`asset_ref_get` answers 1 instead of 0: `State` and `Version` still read, `IsLoaded` is false, and a spawn fails with
+`-ASSET_NOT_LOADED` naming the prefab. When that read fails, scripts see `FAILED`, although the manager keeps the
+incomplete payload for a retry at the next module change, and `LoadBlocking` refuses it before it takes a hold. The
+editor and scene loads do not refuse such a payload yet (#376).
+
 A hold cannot be tied to a scene: `asset_load` takes no entity, and holds are keyed by uuid and shared (a second
 `asset_load` of a held uuid, from any scene's script, is a no-op). The `on_before_unload` subscription therefore
 clears `script_residency` only when `scene_manager::unload_leaves_nothing_alive` answers true: `unload_all`'s final
@@ -845,7 +856,7 @@ lists every file explicitly (03 3.10).
 | Output buffer too small (strings, arrays) | writes what fits, returns the full needed length/count; never an error |
 | Structural request inside a query scope | deferred to `deferred_commands()` (B7); `-STRUCTURE_LOCKED` only for a request with no command form |
 | Request on an entity dead at flush time | skipped and counted in `flush_report::skipped` (01), DEBUG log |
-| Prefab asset not `LOADED` / wrong type / payload not an archive | `-ASSET_NOT_LOADED` / `-ASSET_TYPE_MISMATCH` / `-PREFAB_INVALID` |
+| Prefab asset without a complete published payload (never loaded, or stripped by a module change, 3.7) / wrong type / payload not an archive | `-ASSET_NOT_LOADED` / `-ASSET_TYPE_MISMATCH` / `-PREFAB_INVALID` |
 | `asset_load_blocking` inside a frame | permitted on main (R23), `WARN` once per frame in Development, `TIMEOUT` -> `-INTERNAL` with the assets message |
 | Scene path unknown | `-SCENE_NOT_FOUND`; `scene_request_unload` of a scene not loaded is a no-op returning 0 |
 | Layer name unknown / module name unknown / asset path unknown | `-NOT_FOUND` |
@@ -918,10 +929,11 @@ is the string the `scene_*` entries return; path arguments resolve through `asse
 
 **Needs from `physics` (`14_physics.md` 4.2, R49):** entity-keyed `physics_world` API: `set_linear/angular_velocity`
 (reads come from the `rigid_body` mirror), `add_force(_at)`, `add_impulse(_at)`, `add_torque`, `add_angular_impulse`
-(the `conjure_force_mode` mapping is 14 8), `move_kinematic`, `teleport`, `is_sleeping`, `wake`, `gravity()/set_gravity`,
-`raycast`, `raycast_all(span<hit>)`, `shape_cast`, `overlap_sphere/box(span<entity>)`, `layers().find/name/collides`
-(from `project.json` `extensions.physics_layers`), `character_move`, `character_ground`; component field lists are
-14 2.3 and the mirrors of 2.6 follow them (R48).
+`add_velocity_change`, `add_acceleration` (the `conjure_force_mode` mapping, and when it reads the mass, is 14 8),
+`move_kinematic`, `teleport`, `is_sleeping`, `wake`, `gravity()/set_gravity`, `raycast`, `raycast_all(span<hit>)`,
+`shape_cast`, `overlap_sphere/box(span<entity>)`, `layers().find/name/collides` (from `project.json`
+`extensions.physics_layers`), `character_move`, `character_ground`; component field lists are 14 2.3 and the mirrors of
+2.6 follow them (R48).
 
 **Needs from `audio` (`12_audio.md`) and the engine's `audio_subsystem` (R7, R50):** the `audio_source` fields
 `playbackRequest : audio_playback_request` and `isPlaying : bool` (12 2.6; hidden, never serialised); `engine.audio_sync`
