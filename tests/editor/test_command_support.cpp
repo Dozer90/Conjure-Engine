@@ -60,24 +60,13 @@ namespace {
     }
 
     /// <summary>
-    /// The path of a player_entries() entry inside 'player' (a folder's entry ends in '/').
-    /// </summary>
-    std::filesystem::path player_path(const std::filesystem::path &player, std::string_view entry) {
-        return player / entry.substr(0, entry.size() - (entry.ends_with('/') ? 1 : 0));
-    }
-
-    /// <summary>
     /// A complete player in the folder 'name' of 'directory', as the installed editor carries it: every entry of
-    /// player_entries(), each file one byte long and shaders/ empty. Returns its path.
+    /// player_entries(), each one byte long. Returns its path.
     /// </summary>
     std::filesystem::path make_player(const testing::temp_directory &directory, std::string_view name) {
         const std::filesystem::path player = directory.file(name);
         for (const std::string &entry : player_entries()) {
-            if (entry.ends_with('/')) {
-                std::filesystem::create_directories(player_path(player, entry));
-            } else {
-                CONJURE_REQUIRE_OK(directory.write_text(std::format("{}/{}", name, entry), "x"));
-            }
+            CONJURE_REQUIRE_OK(directory.write_text(std::format("{}/{}", name, entry), "x"));
         }
         return player;
     }
@@ -410,7 +399,7 @@ TEST_SUITE("editor/command_support") {
         };
         CHECK(contains(engine::export_pipeline::runtime_executable_name()));
         CHECK(contains(core::dynamic_library::decorate_name("conjure_shared")));
-        CHECK(contains("shaders/"));
+        CHECK(contains("shaders/index.json"));
         CHECK(contains(engine::export_pipeline::NOTICES_FILE_NAME));
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         // conjure_shared of a Windows build with scripting imports nethost.dll when it loads.
@@ -467,7 +456,7 @@ TEST_SUITE("editor/command_support") {
             CAPTURE(entry);
             const testing::temp_directory directory = {};
             const std::filesystem::path player = make_player(directory, "player");
-            std::filesystem::remove_all(player_path(player, entry));
+            std::filesystem::remove_all(player / entry);
             CHECK(missing_player_entry(player) == entry);
             CHECK_FALSE(holds_player(player));
             const core::result<std::filesystem::path> chosen = default_distribution_directory(player);
@@ -484,7 +473,7 @@ TEST_SUITE("editor/command_support") {
         const std::filesystem::path player = make_player(directory, "player");
         std::filesystem::remove_all(player / "shaders");
         CONJURE_REQUIRE_OK(directory.write_text("player/shaders", "not a folder"));
-        CHECK(missing_player_entry(player) == "shaders/");
+        CHECK(missing_player_entry(player) == "shaders/index.json");
         CHECK_FALSE(holds_player(player));
         CONJURE_CHECK_ERROR(default_distribution_directory(player), protocol_error_code::PATH_NOT_FOUND);
 

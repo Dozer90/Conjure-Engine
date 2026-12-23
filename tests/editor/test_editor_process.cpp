@@ -136,17 +136,13 @@ namespace {
     }
 
     /// <summary>
-    /// A player folder at 'folder' that holds every entry support::player_entries() names, each file a stand-in: an
-    /// export only copies them.
+    /// A player folder at 'folder' that holds every entry support::player_entries() names, each a stand-in: an export
+    /// only copies them.
     /// </summary>
     void write_player(const std::filesystem::path &folder) {
         for (const std::string &entry : support::player_entries()) {
-            if (entry.ends_with('/')) {
-                std::filesystem::create_directories(folder / entry.substr(0, entry.size() - 1));
-            } else {
-                std::filesystem::create_directories(folder);
-                write_text(folder / entry, "stand-in");
-            }
+            std::filesystem::create_directories((folder / entry).parent_path());
+            write_text(folder / entry, "stand-in");
         }
     }
 

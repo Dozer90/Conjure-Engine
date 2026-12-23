@@ -1017,7 +1017,7 @@ namespace conjure::editor::support {
 #if defined(CONJURE_PLAYER_LOADS_NETHOST_DLL) && CONJURE_PLAYER_LOADS_NETHOST_DLL
         entries.emplace_back("nethost.dll");
 #endif
-        entries.emplace_back("shaders/");
+        entries.emplace_back("shaders/index.json");
         entries.emplace_back(engine::export_pipeline::NOTICES_FILE_NAME);
         for (std::string &file : engine::export_pipeline::runtime_component_files()) {
             entries.push_back(std::move(file));
@@ -1028,13 +1028,7 @@ namespace conjure::editor::support {
     std::string missing_player_entry(const std::filesystem::path &directory) {
         for (const std::string &entry : player_entries()) {
             std::error_code ignored = {};
-            const bool folder = entry.ends_with('/');
-            const std::size_t length = folder ? entry.size() - 1 : entry.size();
-            const std::string_view name = std::string_view(entry).substr(0, length);
-            const std::filesystem::path path = directory / name;
-            const bool present =
-              folder ? std::filesystem::is_directory(path, ignored) : std::filesystem::is_regular_file(path, ignored);
-            if (!present) {
+            if (!std::filesystem::is_regular_file(directory / entry, ignored)) {
                 return entry;
             }
         }

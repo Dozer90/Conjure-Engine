@@ -1052,6 +1052,8 @@ code sweep F490; amended 2026-12-23, #360).
    `msvcp140.dll`, `msvcp140_1.dll`, `msvcp140_2.dll`, `msvcp140_atomic_wait.dll` and `msvcp140_codecvt_ids.dll`;
    D14). With them goes `THIRD_PARTY_NOTICES.txt`, the licence notices the build wrote next to the runtime (D15).
    The step copies file by file: a copy that fails is `EXPORT_FAILED` and leaves the files copied before it.
+   A distribution directory without `shaders/index.json` refuses the export before step 1, so nothing is written,
+   unless the settings ask for no shaders (amended 2026-12-23, code sweep F028).
 6. Write `<dir>/project.json` with `"cooked": true` and `cooked_root = "cooked"`. When step 3 published managed code,
    `scripting.assembly` names the game assembly in `<dir>/managed`: the file name the project's own value ends in,
    or, when the project names none, `<stem>.dll` of the scripts project once step 3 published it, and otherwise

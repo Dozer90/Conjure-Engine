@@ -469,18 +469,17 @@ namespace conjure::editor::support {
     /// What a player folder holds, in the order missing_player_entry() looks for it: the Distribution runtime an
     /// installed editor carries as player/ (cmake/ConjurePackaging.cmake), which export step 5 copies into a game. The
     /// runtime executable (engine::export_pipeline::runtime_executable_name()), the conjure_shared library
-    /// (core::dynamic_library::decorate_name()), nethost.dll in an MSVC build with scripting (conjure_shared imports
-    /// it when it loads), the shaders/ folder, the third-party notices (engine::export_pipeline::NOTICES_FILE_NAME)
-    /// and, for each runtime component, its library and notices fragment
+    /// (core::dynamic_library::decorate_name()), nethost.dll in an MSVC build with scripting (conjure_shared imports it
+    /// when it loads), the shader index shaders/index.json, the third-party notices
+    /// (engine::export_pipeline::NOTICES_FILE_NAME) and, for each runtime component, its library and notices fragment
     /// (engine::export_pipeline::runtime_component_files(), conjure_freetype for DYNAMIC text): step 5 copies those
-    /// into any game whose cook needs them, so a folder without one would fail only that export, late. A folder's
-    /// name ends in '/'.
+    /// into any game whose cook needs them, so a folder without one would fail only that export, late.
     /// </summary>
     [[nodiscard]] std::vector<std::string> player_entries();
 
     /// <summary>
-    /// The first entry of player_entries() that 'directory' lacks, named as player_entries() names it: a file that is
-    /// no regular file, or a folder that is no directory (links followed). Empty when the folder holds them all.
+    /// The first entry of player_entries() that 'directory' lacks, named as player_entries() names it: one that is no
+    /// regular file (links followed). Empty when the folder holds them all.
     /// </summary>
     [[nodiscard]] std::string missing_player_entry(const std::filesystem::path &directory);
 

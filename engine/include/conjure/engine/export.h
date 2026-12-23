@@ -55,7 +55,9 @@
 //      and the Visual C++ runtime DLLs (every vcruntime140*.dll and msvcp140*.dll but those of the debug runtime);
 //      then the library of each runtime component the cook needs (conjure_freetype for a DYNAMIC font,
 //      docs/design/19_ui_system.md 12.1.15), whose notices THIRD_PARTY_NOTICES.txt gains: the base file's bytes,
-//      then for each component in id order a blank line and the bytes of THIRD_PARTY_NOTICES.<id>.txt
+//      then for each component in id order a blank line and the bytes of THIRD_PARTY_NOTICES.<id>.txt. An export
+//      that asks for the shaders from a distribution directory without shaders/index.json is refused before step 1
+//      (EXPORT_FAILED naming this step), so nothing is written: its game could not draw
 //   6  write <dir>/project.json with "cooked": true, cooked_root "cooked" and rendering.gpu_validation "off" (a
 //      Distribution build never enables GPU validation, code sweep F458; --gpu-validation still sets it for a run);
 //      when step 3 published managed code, scripting.assembly names the game assembly in <dir>/managed: the file

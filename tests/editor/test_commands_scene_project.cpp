@@ -817,12 +817,15 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(plain.root()["runtimePath"].is_null());
 
         // A stand-in distribution directory: both spellings of the runtime executable (the pipeline copies the
-        // one of this platform) and the shared library.
+        // one of this platform), the shared library and the shader index, without which an export is refused.
         const std::filesystem::path distribution = root / "distribution";
         std::error_code ignored = {};
-        std::filesystem::create_directories(distribution, ignored);
-        const std::array<std::string, 3> names = {
-            "conjure_runtime", "conjure_runtime.exe", core::dynamic_library::decorate_name("conjure_shared"),
+        std::filesystem::create_directories(distribution / "shaders", ignored);
+        const std::array<std::string, 4> names = {
+            "conjure_runtime",
+            "conjure_runtime.exe",
+            core::dynamic_library::decorate_name("conjure_shared"),
+            "shaders/index.json",
         };
         for (const std::string &name : names) {
             std::ofstream stream(distribution / name, std::ios::binary | std::ios::trunc);
@@ -1420,7 +1423,7 @@ TEST_SUITE("editor/commands_scene_project") {
         const std::filesystem::path root = editor.project_directory();
         const std::filesystem::path distribution = root / "distribution";
         std::error_code ignored = {};
-        std::filesystem::create_directories(distribution, ignored);
+        std::filesystem::create_directories(distribution / "shaders", ignored);
         const auto standIn = [&distribution](std::string_view name) {
             std::ofstream stream(distribution / name, std::ios::binary | std::ios::trunc);
             REQUIRE(stream.is_open());
@@ -1429,6 +1432,7 @@ TEST_SUITE("editor/commands_scene_project") {
         standIn("conjure_runtime");
         standIn("conjure_runtime.exe");
         standIn(core::dynamic_library::decorate_name("conjure_shared"));
+        standIn("shaders/index.json");
         const auto exported = [&editor, &root, &distribution](std::string_view folder) {
             return editor.ok(
               "project.export",
@@ -1512,9 +1516,12 @@ TEST_SUITE("editor/commands_scene_project") {
             stream << R"({"schema_version": 1, "name": "cli_export", "assets_root": "assets"})";
         }
         const std::filesystem::path distribution = directory.path() / "distribution";
-        std::filesystem::create_directories(distribution, ignored);
-        const std::array<std::string, 3> names = {
-            "conjure_runtime", "conjure_runtime.exe", core::dynamic_library::decorate_name("conjure_shared"),
+        std::filesystem::create_directories(distribution / "shaders", ignored);
+        const std::array<std::string, 4> names = {
+            "conjure_runtime",
+            "conjure_runtime.exe",
+            core::dynamic_library::decorate_name("conjure_shared"),
+            "shaders/index.json",
         };
         for (const std::string &name : names) {
             std::ofstream stream(distribution / name, std::ios::binary | std::ios::trunc);

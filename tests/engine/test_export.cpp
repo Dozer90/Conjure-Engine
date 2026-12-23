@@ -1441,6 +1441,35 @@ TEST_SUITE("engine/export") {
         CHECK(std::find(copied.begin(), copied.end(), "fonts") == copied.end());
     }
 
+    TEST_CASE("regression - code sweep F028 a distribution directory without shaders/index.json refuses the export "
+      "before anything is written") {
+        // It used to be a warning, or nothing at all when the folder was there without its index, and the report said
+        // that an export of a game that cannot draw had succeeded.
+        log_capture logs = {};
+        temp_directory directory("engine_export_no_shaders");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        project loaded = engine_test::write_project(directory.path() / "project", "unshaded");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        write_distribution(directory);
+        SUBCASE("no shaders folder") {}
+        SUBCASE("a shaders folder without its index") {
+            CONJURE_REQUIRE_OK(directory.write_text("dist/shaders/a.vs_main.dxil", "blob"));
+        }
+
+        const core::result<export_report> refused = export_with_runtime(loaded, directory, outputDir, true);
+        CONJURE_CHECK_ERROR(refused, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(refused.has_value());
+        const std::string message = refused.get_error().message();
+        CAPTURE(message);
+        CHECK(message.find("copy_runtime") != std::string::npos);
+        CHECK(message.find("dist/shaders/index.json") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(outputDir));
+
+        // An export that asks for no shaders (a headless server) needs none.
+        CONJURE_REQUIRE_OK(export_with_runtime(loaded, directory, outputDir, false));
+        CHECK_FALSE(std::filesystem::exists(outputDir / "shaders"));
+    }
+
     TEST_CASE("regression - code sweep F790 copy_runtime ships every Visual C++ runtime DLL of the distribution "
       "directory") {
         log_capture logs = {};
@@ -4736,6 +4765,7 @@ TEST_SUITE("engine/export") {
         CONJURE_REQUIRE_OK(loaded);
         const std::filesystem::path outputDir = directory.path() / "out";
         const std::filesystem::path distribution = export_hud_distribution(directory);
+        CONJURE_REQUIRE_OK(directory.write_text("dist/shaders/index.json", "{}"));   // an export without is refused
         const core::result<export_report> ran =
           export_managed(loaded.value(), false, bootstrap, scriptsProject, outputDir, {}, distribution);
         REQUIRE_MESSAGE(ran.has_value(), ran.get_error().to_string());

@@ -63,6 +63,7 @@ namespace {
     constexpr std::string_view MANAGED_DIRECTORY = "managed";
     constexpr std::string_view MODULES_DIRECTORY = "modules";
     constexpr std::string_view SHADERS_DIRECTORY = "shaders";
+    constexpr std::string_view SHADER_INDEX_NAME = "index.json";
     constexpr std::string_view NETHOST_FILE_NAME = "nethost.dll";
     // The folders an export writes directly in its output and so owns there (code sweep F461): steps 2, 3, 4 and 5.
     constexpr std::array<std::string_view, 4> EXPORT_OWNED_FOLDERS = {
@@ -393,7 +394,7 @@ namespace {
             std::error_code status = {};
             const std::filesystem::path &path = walker->path();
             const std::filesystem::path extension = path.extension();
-            const bool shipped = path.filename() == "index.json" || extension == ".dxil" || extension == ".spv";
+            const bool shipped = path.filename() == SHADER_INDEX_NAME || extension == ".dxil" || extension == ".spv";
             if (shipped && walker->is_regular_file(status)) {
                 const std::filesystem::path target = destination / path.lexically_relative(source);
                 std::filesystem::create_directories(target.parent_path(), error);
@@ -1432,6 +1433,29 @@ namespace {
     };
 
     /// <summary>
+    /// EXPORT_FAILED when step 5 is to copy shaders and the distribution directory holds no shader index: the
+    /// exported game could not draw (code sweep F028).
+    /// </summary>
+    [[nodiscard]] core::result<void> check_distribution_shaders(const export_settings &settings) {
+        if (!settings.copyRuntime || !settings.copyShaders || settings.distributionDirectory.empty()) {
+            return core::result<void>::success();
+        }
+        const std::filesystem::path index = settings.distributionDirectory / SHADERS_DIRECTORY / SHADER_INDEX_NAME;
+        std::error_code ignored = {};
+        if (std::filesystem::is_regular_file(index, ignored)) {
+            return core::result<void>::success();
+        }
+        return export_error(
+          export_pipeline::STEP_NAMES[4],
+          std::format(
+            "'{}' does not exist, so the exported game could not draw; name the folder of a complete "
+            "Distribution build",
+            display_utf8(index)
+          )
+        );
+    }
+
+    /// <summary>
     /// True for a module of the registry's load order that the export ships: not an engine module, not editor-only,
     /// and with a root directory (a module linked into the program has none).
     /// </summary>
@@ -1720,6 +1744,7 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
     // Before the output directory is created too: a game the export would ship could not start (step 6 writes
     // rendering.defaults as the project has it).
     CONJURE_TRY(check_rendering_defaults(*loaded));
+    CONJURE_TRY(check_distribution_shaders(settings));
     // Empty: step 3 compiles in a folder of its staging directory (follow-up FU-ARTIFACTS).
     std::filesystem::path artifacts = {};
     if (!settings.artifactsDirectory.empty()) {
@@ -2274,12 +2299,9 @@ core::result<void> export_run::state::copy_runtime() {
                 );
             }
             if (settings.copyShaders) {
+                // begin() found the index there (check_distribution_shaders).
                 const std::filesystem::path shaders(SHADERS_DIRECTORY);
-                if (std::filesystem::is_directory(source / shaders, fsError)) {
-                    CONJURE_TRY(copy_shader_blobs(step, source / shaders, output / shaders, copied, output));
-                } else {
-                    report.warnings.emplace_back("the distribution directory has no shaders/ folder");
-                }
+                CONJURE_TRY(copy_shader_blobs(step, source / shaders, output / shaders, copied, output));
             }
         }
     }

@@ -392,7 +392,8 @@ requests; `editor_module_consumer` applies module panels and commands (R14).
 3. `dotnet publish managed/Conjure.Bootstrap` (framework-dependent or self-contained) and `dotnet build` of
    the game scripts -> `<dir>/managed/` (skipped when scripting is disabled).
 4. `modules::module_manager::export_layout(<dir>, DISTRIBUTION)` -> `<dir>/modules/<name>/{module.json, bin/<triplet>/, managed/}`.
-5. Copy the Distribution `conjure_runtime`, `conjure_shared` and `shaders/` (index.json + DXIL/SPIR-V blobs),
+5. Copy the Distribution `conjure_runtime`, `conjure_shared` and `shaders/` (index.json + DXIL/SPIR-V blobs; a
+   distribution directory without the index stops the export before step 1),
    with `THIRD_PARTY_NOTICES.txt`, the licence notices the build wrote next to the runtime (06 D15; a
    distribution directory without it exports with a warning). Also `nethost.dll` when the folder holds it (a
    Windows build with scripting) and, from an MSVC build, the Visual C++ runtime DLLs (every `vcruntime140*.dll`
