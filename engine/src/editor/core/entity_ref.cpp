@@ -5,6 +5,7 @@
 #include "conjure/core/string_utils.h"
 
 #include <format>
+#include <utility>
 
 namespace conjure::editor {
 
@@ -135,11 +136,11 @@ namespace conjure::editor {
         ecs::entity current = entity;
         while (!current.is_null() && target.contains(current)) {
             const core::string_id name = target.name_of(current);
-            if (name.is_null()) {
-                parts.push_back(std::format("#{}", current.index));
-            } else {
-                parts.push_back(name.to_string());
+            std::string part = name.is_null() ? std::string() : name.to_string();
+            if (part.empty()) {
+                part = std::format("#{}", current.index);
             }
+            parts.push_back(std::move(part));
             current = target.tree().parent_of(current);
         }
         std::string path = "";

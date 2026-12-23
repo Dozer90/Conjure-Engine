@@ -3,10 +3,12 @@
 #include "editor_test_support.h"
 
 #include "conjure/core/json/document.h"
+#include "conjure/core/string_id.h"
 #include "conjure/core/uuid.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/entity_ref.h"
 
+#include <format>
 #include <string>
 #include <vector>
 
@@ -58,6 +60,28 @@ TEST_SUITE("editor/entity_ref") {
           core::json::object({{"v", ""}}).root()["v"]
         );
         CONJURE_CHECK_ERROR(entity_ref::resolve(empty.root(), editor.scene()), protocol_error_code::INVALID_ARGS);
+    }
+
+    TEST_CASE("regression - F589 an empty ancestor cannot turn a child path into another root's name") {
+        editor_test::headless_editor editor = {};
+        scene::scene &target = editor.scene();
+        const auto root = target.create_entity(core::string_id::intern(""));
+        CONJURE_REQUIRE_OK(root);
+        const auto child = target.create_entity(core::string_id::intern("Enemy"), root.value());
+        CONJURE_REQUIRE_OK(child);
+        CONJURE_REQUIRE_OK(target.create_entity(core::string_id::intern("Enemy")));
+
+        const std::string unnamed = std::format("#{}", root.value().index);
+        CHECK(entity_ref::path_of(target, root.value()) == unnamed);
+        const std::string path = entity_ref::path_of(target, child.value());
+        CHECK(path == unnamed + "/Enemy");
+        const auto reference = core::json::init_value(path).to_document();
+        CONJURE_CHECK_ERROR(entity_ref::resolve(reference.root(), target), protocol_error_code::ENTITY_NOT_FOUND);
+
+        CONJURE_REQUIRE_OK(target.set_name(root.value(), core::string_id()));
+        CHECK(entity_ref::path_of(target, child.value()) == unnamed + "/Enemy");
+        CONJURE_REQUIRE_OK(target.set_name(root.value(), core::string_id::from_hash(0xdeadbeefULL)));
+        CHECK(entity_ref::path_of(target, child.value()) == "#00000000deadbeef/Enemy");
     }
 
     TEST_CASE("entity_ref::resolve - an ambiguous path lists the candidates") {

@@ -38,7 +38,8 @@ Headers (`conjure/core/`):
 - The null id is hash 0. Note that `string_id("")` is *not* null: its hash is the FNV offset basis,
   exactly as the C# `NameHash` computes it.
 - `view()` / `c_str()` return the interned spelling or `""`; `to_string()` and the formatter print the
-  name when known, else `#` + 16 hex digits.
+  name when known, including the empty spelling. An unknown id prints `#` and 16 hex digits.
+  The null id still prints `#0000000000000000`.
 - Collision policy: interning a second spelling under an existing hash asserts, logs `ERROR` on
   `LOG_CORE` and keeps the first spelling. The table lock is released before the log and assert
   calls, so log sinks and assert handlers may freely construct, resolve or format ids.

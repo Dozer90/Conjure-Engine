@@ -154,7 +154,8 @@ namespace conjure::core {
             }
 
             /// <summary>
-            /// The interned name when known, otherwise "#" followed by the 16-digit hex hash.
+            /// The interned spelling, even for the empty name. An unknown or null id prints
+            /// "#" followed by the 16-digit hex hash.
             /// </summary>
             [[nodiscard]] std::string to_string() const;
 

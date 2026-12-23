@@ -38,6 +38,14 @@ namespace {
         static name_table *instance = std::construct_at(reinterpret_cast<name_table *>(storage));
         return *instance;
     }
+
+    // A registered spelling is stable, including an empty one. Only a miss needs the hash fallback.
+    const std::string *registered_name(conjure::u64 hash) noexcept {
+        name_table &names = table();
+        const std::shared_lock lock(names.mutex);
+        const auto found = names.names.find(hash);
+        return found == names.names.end() ? nullptr : &found->second;
+    }
 }
 
 void conjure::core::detail::register_string_id_name(conjure::u64 hash, std::string_view name) {
@@ -83,14 +91,8 @@ void conjure::core::detail::register_string_id_name(conjure::u64 hash, std::stri
 }
 
 std::string_view conjure::core::detail::find_string_id_name(conjure::u64 hash) noexcept {
-    name_table &names = table();
-    const std::shared_lock lock(names.mutex);
-
-    const auto found = names.names.find(hash);
-    if (found == names.names.end()) {
-        return std::string_view("", 0);
-    }
-    return found->second;
+    const std::string *name = registered_name(hash);
+    return name == nullptr ? std::string_view("", 0) : std::string_view(*name);
 }
 
 conjure::usize conjure::core::detail::string_id_name_count() noexcept {
@@ -111,9 +113,8 @@ string_id string_id::intern(std::string_view name) {
 }
 
 std::string string_id::to_string() const {
-    const std::string_view name = view();
-    if (!name.empty()) {
-        return std::string(name);
+    if (const std::string *name = registered_name(mHash)) {
+        return *name;
     }
     return std::format("#{:016x}", mHash);
 }

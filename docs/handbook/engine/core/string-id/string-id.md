@@ -96,7 +96,7 @@ class CONJURE_API string_id
 
 <div class="function-declaration" id="function-to-string-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string to_string() <span class="k">const</span>;</code></pre></div>
 
-<p>The interned name when known, otherwise &quot;#&quot; followed by the 16-digit hex hash.</p>
+<p>The interned spelling, even for the empty name. An unknown or <code>null</code> id prints &quot;#&quot; followed by the 16-digit hex hash.</p>
 
 #### `view` {#function-view}
 

@@ -95,6 +95,13 @@ TEST_SUITE("core/string_id") {
         CHECK(literal == constructed);
     }
 
+    TEST_CASE("string_id - an interned empty name prints as empty while a null id prints its hash") {
+        const string_id empty = string_id::intern("");
+        CHECK(empty.to_string().empty());
+        CHECK(std::format("{}", empty).empty());
+        CHECK(string_id::null().to_string() == "#0000000000000000");
+    }
+
     TEST_CASE("string_id - the empty name is a non-null id with the FNV offset basis as hash") {
         constexpr string_id empty("");
         static_assert(!empty.is_null());
