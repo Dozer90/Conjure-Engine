@@ -217,6 +217,22 @@ result<json::document> apply_user_settings(json::document defaults, const json::
 
 Serialisation returns an empty string and logs a warning only when a string holds invalid UTF-8.
 
+### Numbers
+
+An `f32` is written as the shortest decimal that reads back as the same `f32`: `0.1f` is `0.1`, not
+`0.10000000149011612`. That holds for documents, for `writer` and for everything built on them, such as scenes, prefabs
+and scripts. No value changes:
+
+- A whole `f32` below 2^53 keeps its exact integer: `123456792.0f` is `123456792.0`, not `123456790.0`.
+- Negative zero keeps its sign, and a value whose short decimal would not read back exactly is written in full.
+- An `f64` is written as an `f64`. Pass `0.1f` when you mean the short form, and a `double` when you need its digits.
+- Read a number that was saved as an `f32` with `as_f32()` or `to<f32>()`. `as_f64()` gives the decimal in the file,
+  0.1, which is not exactly the `f32`.
+
+Files written before this carry the long decimals and load to the same values. Loading a file does not rewrite it. The
+first save does, so version control shows shorter numbers once, and the canonical text and any hash of it change with
+them.
+
 ## Streaming with `writer`
 
 `json::writer` writes minified JSON straight into a `std::string` without building a tree. Use it for

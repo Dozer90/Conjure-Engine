@@ -569,9 +569,11 @@ any panel or client, brings the Persist panel forward without taking the focus (
   "Sprite", "Whole entity"), the edit (the value when play started, an arrow and the value now), what Stop does
   otherwise than apply it (destroyed in play: skipped; created in play, or a component added in play: kept whole),
   who changed it last (the Inspector, a gizmo drag, the editor, an AI client or the game) and Unpin. A value is shown
-  in short, never as JSON: an f32 in its shortest form, `0.2` rather than `0.20000000298023224` (`value_summary`).
-  While editing the panel says how pins are made and shows what the last stop did: how many pins it applied, and a
-  table of the skipped pins with their reasons, until the next play.
+  in short, never as JSON: an f32 in its shortest form, `0.2`, also when an older file or a client spells it
+  `0.20000000298023224` (`value_summary`). Colours and angles are computed from the stored f32, so both spellings show
+  the same, and the two count as the same value: a pin whose spelling alone differs changes nothing at Stop. While
+  editing the panel says how pins are made and shows what the last stop did: how many pins it applied, and a table of
+  the skipped pins with their reasons, until the next play.
 - **Going to a pin.** A row's click, double click or Enter selects its entity (`selection.set`). The workspace then
   brings the Inspector forward and sends it to the pin (`inspector_panel::reveal_pin`), which scrolls to what the pin
   keeps and lights it in the persist colour for a moment. A pin whose entity was destroyed in play goes nowhere. The

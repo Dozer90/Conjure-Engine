@@ -224,6 +224,13 @@ JSON has no number for an infinity or NaN, so a `FLOAT`, a `DOUBLE`, each compon
 > The class defaults the managed side registers do not use the spellings yet: a C# default of NaN reaches
 > `script_field_info::defaultValue` as 0, and an infinity as the largest finite value of its type.
 
+`FLOAT` fields, vectors, colours, quaternions and lists of them are stored in the short form of [an `f32` in
+JSON](../../core/guides/json.md#numbers): in the defaults the class registers, in what `blob_to_json` collects and in a
+save. A save shortens the long decimals an older file still holds, for fields the class describes. `DOUBLE` fields,
+fields the class does not describe and every field of a class that is not loaded keep their numbers as they are. With
+the class not loaded, an instance saved lately can therefore show an override against an older prefab although the
+values are the same; it goes when the class loads or the prefab is saved.
+
 When a class's description is not loaded (the null host, a class missing from the assembly), `add_script`'s
 `entityFields` argument marks which top-level fields hold entity ids. The entry saves them as `"entityFields"`, the
 sorted field names, written only when there is at least one, and `remap_marked_entity_fields_json` rewrites each one
