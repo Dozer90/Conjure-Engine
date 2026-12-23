@@ -541,6 +541,25 @@ namespace conjure::editor::support {
         }
 
         /// <summary>
+        /// What script.compile adds to a build that failed without naming an error when the path of 'projectFile' is
+        /// past the classic limit: MSBuild keeps that limit unless long paths are turned on in Windows, and says so
+        /// only in output that is no diagnostic. Empty for a shorter path and on Linux and macOS.
+        /// </summary>
+        [[nodiscard]] std::string long_project_file_message(const std::filesystem::path &projectFile) {
+            constexpr usize LONGEST_PATH = 259;    // MAX_PATH without the terminator
+            const usize length = projectFile.native().size();
+            if (CONJURE_PLATFORM_WINDOWS == 0 || length <= LONGEST_PATH) {
+                return {};
+            }
+            return std::format(
+              ". The path of scripts/Game.csproj is {} characters long. Unless long paths are turned on in Windows, "
+              "dotnet builds no project file whose path is longer than {}. Move the project to a shorter path.",
+              length,
+              LONGEST_PATH
+            );
+        }
+
+        /// <summary>
         /// Owns the build runner until the report arrived on the main thread, then answers the reply. A build that
         /// failed the way one without a usable SDK fails (suggests_missing_sdk) first asks dotnet for its SDK on a
         /// dedicated thread (find_dotnet_sdk), so the main thread never waits for dotnet and no worker is held by it.
@@ -718,12 +737,16 @@ namespace conjure::editor::support {
                     });
                     context.events().emit(editor_event::SCRIPT_COMPILED, result);
                     if (!report.succeeded) {
+                        const bool isUnexplained = report.error_count() == 0 && !report.timedOut;
                         mReply.fail(
                           protocol_error_code::COMPILE_FAILED,
                           std::format(
-                            "dotnet build exited with {} ({} error(s))",
+                            "dotnet build exited with {} ({} error(s)){}",
                             report.exitCode,
-                            report.error_count()
+                            report.error_count(),
+                            isUnexplained
+                              ? long_project_file_message(mWorkingDirectory / std::filesystem::path(PROJECT_FILE_NAME))
+                              : std::string()
                           ),
                           std::move(result)
                         );

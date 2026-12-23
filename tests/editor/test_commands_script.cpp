@@ -105,6 +105,21 @@ namespace {
         }
         return count;
     }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    /// <summary>
+    /// Creates and returns a folder below 'directory' whose path has exactly 'length' characters.
+    /// </summary>
+    std::filesystem::path folder_of_length(const testing::temp_directory &directory, usize length) {
+        const std::filesystem::path base = testing::long_directory(directory, 160);
+        REQUIRE(base.native().size() + 2 < length);
+        const std::filesystem::path folder = base / std::string(length - base.native().size() - 1, 'p');
+        std::error_code failure = {};
+        std::filesystem::create_directory(testing::extended_length_path(folder), failure);
+        REQUIRE_FALSE(failure);
+        return folder;
+    }
+#endif
 }
 
 TEST_SUITE("editor/commands_script") {
@@ -628,14 +643,7 @@ TEST_SUITE("editor/commands_script") {
         // The project's own folder is short enough for a tool; scripts/, where dotnet runs, is not.
         editor_test::headless_editor_options options = {};
         options.projectFolder = [](const testing::temp_directory &directory) {
-            const std::filesystem::path base = testing::long_directory(directory, 160);
-            const usize length = core::MAX_WINDOWS_WORKING_DIRECTORY - 4;
-            REQUIRE(base.native().size() + 2 < length);
-            const std::filesystem::path root = base / std::string(length - base.native().size() - 1, 'p');
-            std::error_code failure = {};
-            std::filesystem::create_directory(testing::extended_length_path(root), failure);
-            REQUIRE_FALSE(failure);
-            return root;
+            return folder_of_length(directory, core::MAX_WINDOWS_WORKING_DIRECTORY - 4);
         };
         editor_test::headless_editor editor(options);
         REQUIRE(core::can_start_process_in(editor.project_directory()));
@@ -654,6 +662,39 @@ TEST_SUITE("editor/commands_script") {
         } else {
             CHECK(namesSdk);    // no such limit: the dotnet of these cases is not there
         }
+    }
+#endif
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("regression - code sweep F193 script.compile names the length of Game.csproj's path when dotnet refuses "
+      "it without a diagnostic") {
+        // dotnet starts in scripts/ (250 characters) but refuses the project file in it (262) on a PC where long paths
+        // are not turned on. The stand-in replays what MSBuild prints there, so the case holds on every PC.
+        editor_test::headless_editor_options options = {};
+        options.projectFolder = [](const testing::temp_directory &directory) {
+            return folder_of_length(directory, 242);
+        };
+        editor_test::headless_editor editor(options);
+        (void) editor.ok("script.create", core::json::object({{"name", "Compiled"}}));
+        const testing::temp_directory tools("editor_script_compile_long_path");
+        editor_test::use_fake_dotnet(
+          editor,
+          tools,
+          std::format(
+            "when build echo-exit 1 Path: C:\\deep\\scripts\\Game.csproj exceeds the OS max path limit. The fully "
+            "qualified file name must be less than 260 characters.\necho {}\n",
+            engine::required_dotnet_sdk_version()
+          )
+        );
+
+        const protocol_response response = editor.send("script.compile");
+        REQUIRE_FALSE(response.ok);
+        CAPTURE(response.errorMessage);
+        CHECK(response.errorCode == protocol_error_code::COMPILE_FAILED);
+        CHECK(response.errorMessage.starts_with("dotnet build exited with 1 (0 error(s))"));
+        const bool namesLength =
+          response.errorMessage.find("scripts/Game.csproj is 262 characters long") != std::string::npos;
+        CHECK(namesLength == (CONJURE_PLATFORM_WINDOWS == 1));
     }
 #endif
 
