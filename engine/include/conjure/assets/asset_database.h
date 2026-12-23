@@ -216,6 +216,7 @@ namespace conjure::assets {
             core::flat_hash_map<asset_id, sub_asset_claim> mSubAssetClaims = {};   // by sub-asset uuid; main thread
             u64 mStaleFingerprint = 0;   // the importers and types the last full stale pass saw; main thread
             std::vector<taken_uuid> mTaken = {};   // of one uuid in the order it was taken; saved; main thread
+            core::flat_hash_set<std::string> mLeftOut = {};   // copies add_file() refused since the scan; main thread
             u32 mSnapshotHolds = 0;      // open hold_snapshot() calls; main thread
             bool mSnapshotDue = false;   // an edit asked for the snapshot while a hold was open; main thread
             core::flat_hash_set<std::string> mSharedPaths = {};   // paths of two records or more; with mMutex
@@ -331,7 +332,7 @@ namespace conjure::assets {
             /// that cannot be written leaves its record META_INVALID (retried by the next scan)
             /// instead of failing the scan. So does a source without a .meta whose path has a name
             /// that is not portable (path_utils::is_portable_name): it gets no .meta, and a WARN
-            /// names the file and says to rename it. INVALID_STATE before open().
+            /// names the file and says whether to rename it or its folder. INVALID_STATE before open().
             /// </summary>
             [[nodiscard]] core::result<scan_report> scan();
 
@@ -382,9 +383,9 @@ namespace conjure::assets {
             /// written into it. A move repairs nothing: a source whose import had failed, or whose meta lists
             /// a sub-asset uuid that another asset has now, is stale and is imported once more. DUPLICATE_UUID
             /// when the uuid's source is still there (a copy), when the uuid is a sub-asset's, or when either
-            /// mount is read-only; the message names the asset that has the uuid and what to do. It says to
-            /// delete the file only when the asset's own source and .meta are in place. When another file has
-            /// taken the asset's path, this file may be the asset: the message says to keep both and restart,
+            /// mount is read-only; the message names the asset that has the uuid and what to do. Either
+            /// of the two files can be the one to keep, and the message says how to keep each. When another file
+            /// has taken the asset's path, this file may be the asset: the message says to keep both and restart,
             /// since the next scan() tells them apart. A source whose .meta a scan could not read is still
             /// there, also once the .meta is repaired. A file that a scan left out as a copy counts as not
             /// known here, and is asked again.
@@ -412,13 +413,21 @@ namespace conjure::assets {
 
             /// <summary>
             /// Remembers that a copy took over the uuid of a primary whose own source, at 'originalPath' (an
-            /// asset path), and its .meta had gone. The snapshot saves it, so the source gets the uuid back when
-            /// it returns to that path with its own .meta: from the hot reload controller while the editor is
-            /// open, else from the next scan(). It ends when the asset is at that path again, however it came
-            /// there, and at the first scan() that finds no record of the uuid (the asset was deleted, and the
-            /// delete was not undone). An asset keeps the last 8 such paths.
+            /// asset path), and its .meta had gone. The hot reload controller calls it; a scan() that gives a
+            /// uuid to a file it knows for a copy remembers the same. The snapshot saves it, so the source
+            /// gets the uuid back when it returns to that path with its own .meta: from the hot reload controller
+            /// while the editor is open, else from the next scan(). It ends when the asset is at that path again,
+            /// however it came there, and at the first scan() that finds no record of the uuid (the asset was
+            /// deleted, and the delete was not undone). An asset keeps the last 8 such paths.
             /// </summary>
             void remember_taken_uuid(const asset_id &id, std::string_view originalPath);
+
+            /// <summary>
+            /// Files at these asset paths are gone. The ones that a scan or add_file() had left out as copies
+            /// are forgotten, so that a file which comes to such a path later is not taken for the copy. The
+            /// hot reload controller calls it with the sources the watcher reports removed.
+            /// </summary>
+            void forget_left_out(std::span<const std::string> assetPaths);
 
             /// <summary>
             /// Whether a copy took the uuid from a source at 'assetPath' that has not come back since.
@@ -635,6 +644,8 @@ namespace conjure::assets {
             void compute_stale(const std::vector<asset_id> *only);
             [[nodiscard]] u64 registration_fingerprint() const;
             [[nodiscard]] core::result<void> persist_snapshot();
+            // remember_taken_uuid() without saving.
+            void note_taken_uuid(const asset_id &id, std::string_view originalPath);
             // The asset is at 'assetPath' again: ends what was remembered of that path and of later ones.
             void forget_taken_uuid(const asset_id &id, std::string_view assetPath);
             [[nodiscard]] core::result<void> set_source_status(const asset_id &id, bool present);

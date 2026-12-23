@@ -81,7 +81,8 @@ namespace {
         if (record->status == asset_record_status::IMPORT_FAILED && kind == file_change_kind::ADDED) {
             // The meta appeared: the scan or add_file() wrote it when it registered the source, just before the
             // import that failed. Run again, that import fails the same way and says so a second time. A meta
-            // that was changed is another matter (below): the import may have been refused for what it said.
+            // that was changed is another matter (below): the import may have been refused for what it said. So
+            // is one that is back after it was removed, which the caller knows: the import failed without it.
             return false;
         }
         if (record->status == asset_record_status::NO_IMPORTER) {
@@ -142,6 +143,96 @@ namespace {
         const place second = place_of(right);
         return first.rank != second.rank ? first.rank < second.rank
                                          : detail::claims_before(first.relativePath, second.relativePath);
+    }
+
+    /// <summary>
+    /// How many names of 'before' the path 'now' has kept, at its end and at its start: 2 for "b/props/robot.ta"
+    /// (the folder above was renamed) and for "a/props/hero.ta" (the file was), when it was "a/props/robot.ta".
+    /// </summary>
+    usize kept_names(std::string_view before, std::string_view now) noexcept {
+        usize kept = 0;
+        while (!before.empty() && core::vfs::path_utils::filename(before) == core::vfs::path_utils::filename(now)) {
+            ++kept;
+            before = core::vfs::path_utils::parent(before);
+            now = core::vfs::path_utils::parent(now);
+        }
+        while (!before.empty() && !now.empty()) {
+            const usize nameBefore = std::min(before.find('/'), before.size());
+            const usize nameNow = std::min(now.find('/'), now.size());
+            if (before.substr(0, nameBefore) != now.substr(0, nameNow)) {
+                break;
+            }
+            ++kept;
+            before.remove_prefix(std::min(nameBefore + 1, before.size()));
+            now.remove_prefix(std::min(nameNow + 1, now.size()));
+        }
+        return kept;
+    }
+
+    /// <summary>
+    /// A file that is about to be asked for the uuid its meta carries (null when it has none that can be read).
+    /// </summary>
+    struct uuid_candidate {
+        std::string_view filePath = {};
+        asset_id uuid = {};
+    };
+
+    /// <summary>
+    /// The order in which files are asked, as indices into 'candidates': the scan's claim order, but of the
+    /// files that carry the uuid of one known asset the likeliest to be that asset is asked first. That is the
+    /// file that kept the most names of the asset's path (when the folder above was renamed, a backup in a
+    /// sibling folder has another folder name), then one with the size and write time of the record.
+    /// </summary>
+    std::vector<usize> asking_order(const asset_database &database, std::span<const uuid_candidate> candidates) {
+        struct place {
+            usize index = 0;
+            usize kept = 0;
+            bool sameFile = false;
+        };
+        std::vector<place> places = {};
+        places.reserve(candidates.size());
+        for (usize index = 0; index < candidates.size(); ++index) {
+            places.push_back(place{index, 0, false});
+        }
+        std::stable_sort(places.begin(), places.end(), [&](const place &left, const place &right) {
+            return claims_before(database, candidates[left.index].filePath, candidates[right.index].filePath);
+        });
+        core::flat_hash_map<asset_id, std::vector<usize>> byUuid = {};   // positions in 'places'
+        for (usize position = 0; position < places.size(); ++position) {
+            const asset_id &uuid = candidates[places[position].index].uuid;
+            if (!uuid.is_null()) {
+                byUuid[uuid].push_back(position);
+            }
+        }
+        for (const auto &[uuid, positions] : byUuid) {
+            const std::optional<asset_record> record = positions.size() > 1 ? database.find(uuid) : std::nullopt;
+            if (!record.has_value()) {
+                continue;
+            }
+            std::vector<place> group = {};
+            const std::string before = database.file_path_of(uuid).value_or(std::string());
+            for (const usize position : positions) {
+                place &candidate = places[position];
+                const std::string_view filePath = candidates[candidate.index].filePath;
+                const core::result<core::vfs::file_stat> stat = database.vfs().stat(filePath);
+                candidate.kept = kept_names(before, filePath);
+                candidate.sameFile = stat.has_value() && stat.value().size == record->sourceSize &&
+                  static_cast<i64>(stat.value().writeTimeNanoseconds) == record->sourceWriteTime;
+                group.push_back(candidate);
+            }
+            std::stable_sort(group.begin(), group.end(), [](const place &left, const place &right) {
+                return left.kept != right.kept ? left.kept > right.kept : left.sameFile && !right.sameFile;
+            });
+            for (usize member = 0; member < group.size(); ++member) {
+                places[positions[member]] = group[member];
+            }
+        }
+        std::vector<usize> order = {};
+        order.reserve(places.size());
+        for (const place &item : places) {
+            order.push_back(item.index);
+        }
+        return order;
     }
 
     /// <summary>
@@ -263,6 +354,7 @@ void hot_reload_controller::update() {
 
     mChanges.clear();
     mReturned.clear();
+    mTakenUp.clear();
     mWatcher->poll(mChanges);
     mLastReport.changesSeen = static_cast<u32>(mChanges.size());
 
@@ -295,6 +387,10 @@ void hot_reload_controller::update() {
     for (const asset_id &failed : cacheMisses) {
         if (has_ok_record(*mDatabase, failed)) {
             dirty.push_back(failed);
+            const asset_id source = source_of(*mDatabase, failed);
+            if (std::find(mTakenUp.begin(), mTakenUp.end(), source) != mTakenUp.end()) {
+                std::erase(current, source);   // its cached file is not good after all
+            }
         }
     }
     std::sort(dirty.begin(), dirty.end());
@@ -425,18 +521,27 @@ void hot_reload_controller::collect_dirty(std::vector<asset_id> &outDirty, std::
     // path order asks "robot - Copy.ta" before "robot.ta". So the added sources are asked in this order:
     // - A file at a path that has a record. It is the asset that was there, back again, and it takes its record
     //   up before a copy can be taken for it.
-    // - The others in the scan's claim order (the shorter path first), which is what a start decides for two
-    //   files that both could be the asset that moved.
+    // - The others in the scan's claim order (the shorter path first), except that of two files with one uuid the
+    //   one that looks more like the asset comes first (asking_order).
     const auto removes_a_source = [](const file_change &change) {
         return change.kind == file_change_kind::REMOVED && !core::str::ends_with(change.path, META_SUFFIX) &&
           !detail::is_temporary_path(change.path);
     };
     const auto adds_a_source = [this](const file_change &change) {
-        return change.kind == file_change_kind::ADDED && !core::str::ends_with(change.path, META_SUFFIX) &&
-          !detail::is_temporary_path(change.path) && !mDatabase->is_cache_path(change.path);
+        return !core::str::ends_with(change.path, META_SUFFIX) && !detail::is_temporary_path(change.path) &&
+          !mDatabase->is_cache_path(change.path) && asks_for_a_record(change);
     };
     const cycle_check_hold cycleHold(*mDatabase);   // one check for every source this update finds moved
     mMustImport.clear();
+    std::vector<std::string> gone = {};
+    for (const file_change &change : mChanges) {
+        if (removes_a_source(change) && !mDatabase->is_cache_path(change.path)) {
+            gone.push_back(asset_path_of(*mDatabase, change.path));
+        }
+    }
+    if (!gone.empty()) {
+        mDatabase->forget_left_out(gone);   // a copy that is gone has no record to mark missing
+    }
     bool removed = false;   // a source or a meta went
     for (const file_change &change : mChanges) {
         if (change.kind == file_change_kind::REMOVED && !detail::is_temporary_path(change.path) &&
@@ -459,14 +564,20 @@ void hot_reload_controller::collect_dirty(std::vector<asset_id> &outDirty, std::
             collect_change(change, outDirty, outCurrent);
         }
     }
-    std::stable_sort(arrived.begin(), arrived.end(), [this](const file_change *left, const file_change *right) {
-        return claims_before(*mDatabase, left->path, right->path);
-    });
     for (const file_change *change : returned) {
         collect_change(*change, outDirty, outCurrent);
     }
+    std::vector<uuid_candidate> candidates = {};
+    candidates.reserve(arrived.size());
     for (const file_change *change : arrived) {
-        collect_change(*change, outDirty, outCurrent);
+        candidates.push_back(uuid_candidate{change->path, {}});
+        if (arrived.size() > 1) {
+            const core::result<asset_meta> meta = read_asset_meta(mDatabase->vfs(), meta_path_of(change->path));
+            candidates.back().uuid = meta.has_value() ? meta.value().id : asset_id();
+        }
+    }
+    for (const usize index : asking_order(*mDatabase, candidates)) {
+        collect_change(*arrived[index], outDirty, outCurrent);
     }
 
     // A removal is the reason to ask the refused copies again, and they are asked one watcher pass later. A
@@ -508,19 +619,26 @@ void hot_reload_controller::collect_change(
         path.remove_suffix(META_SUFFIX.size());
     }
 
-    // A file that appears where a scan had left out a copy is a file like any other: that copy went, and an
-    // asset can have been moved to its path.
-    const std::optional<asset_id> owner = change.kind == file_change_kind::ADDED
+    // A file that appears where a scan had left out a copy, or takes its place, is a file like any other: that
+    // copy went, and an asset can have been moved to its path.
+    const bool isSource = !isMeta && change.kind != file_change_kind::REMOVED;
+    const std::optional<asset_id> owner = isSource || change.kind == file_change_kind::ADDED
       ? asset_at(*mDatabase, path)
       : mDatabase->find_by_file_path(path);
     if (owner.has_value()) {
         const bool metaChanged = isMeta && change.kind != file_change_kind::REMOVED;
-        if (metaChanged && !meta_needs_import(*mDatabase, *owner, change.kind)) {
+        if (isMeta && !metaChanged && mDatabase->vfs().exists(path) &&
+            std::find(mLostMetas.begin(), mLostMetas.end(), path) == mLostMetas.end()) {
+            mLostMetas.emplace_back(path);
+        }
+        const bool metaBack = metaChanged && std::erase(mLostMetas, path) != 0 &&
+          mDatabase->status_of(*owner) == asset_record_status::IMPORT_FAILED;
+        if (metaChanged && !metaBack && !meta_needs_import(*mDatabase, *owner, change.kind)) {
             return;
         }
-        // A source that is reported and is the file its record was imported from asks for nothing, and nothing
-        // came back: its record was in service all along. The sources that read it as a side file are told
-        // below all the same, since their imports may be older than the file.
+        // A source that is reported and is the file its record was imported from is not imported. The sources
+        // that read it as a side file are told below all the same, since their imports may be older than the
+        // file.
         const bool asImported = !isMeta && change.kind != file_change_kind::REMOVED &&
           is_as_imported(*mDatabase, *owner, path);
         if (change.kind == file_change_kind::REMOVED && !isMeta) {
@@ -537,8 +655,21 @@ void hot_reload_controller::collect_change(
             }
             // Nothing to import for a source that is gone. The sources that read it as a side file are told
             // below, like those of a side file that has no record of its own.
-        } else if (!asImported) {
-            if (change.kind == file_change_kind::ADDED && !isMeta) {
+        } else if (asImported) {
+            if (change.kind == file_change_kind::ADDED) {
+                // It can be a file that came back and that a scan took up before the watcher reported it (an
+                // export scans in the middle of a session). The loads that failed while it was away are asked
+                // again, as for a source that was moved.
+                outDirty.push_back(*owner);
+                outCurrent.push_back(*owner);
+                mReturned.push_back(*owner);
+                mTakenUp.push_back(*owner);
+            }
+        } else {
+            // (A file that was away only while a scan listed its folder is reported as changed.)
+            const bool isBack = change.kind == file_change_kind::ADDED ||
+              mDatabase->status_of(*owner) == asset_record_status::MISSING_SOURCE;
+            if (isBack && !isMeta) {
                 // The file is back (moved back or re-created): the record returns to service and
                 // is re-imported like any other dirty source.
                 core::result<void> restored = mDatabase->mark_source_present(*owner);
@@ -555,7 +686,7 @@ void hot_reload_controller::collect_change(
             }
             outDirty.push_back(*owner);
         }
-    } else if (change.kind == file_change_kind::ADDED && !isMeta) {
+    } else if (!isMeta && asks_for_a_record(change)) {
         std::string assetPath = asset_path_of(*mDatabase, path);
         if (!assetPath.empty()) {
             core::result<asset_id> added = mDatabase->add_file(assetPath);
@@ -600,6 +731,30 @@ void hot_reload_controller::collect_change(
     }
 }
 
+bool hot_reload_controller::asks_for_a_record(const file_change &change) const {
+    if (change.kind != file_change_kind::MODIFIED) {
+        return change.kind == file_change_kind::ADDED;
+    }
+    const std::optional<asset_id> known = mDatabase->find_by_file_path(change.path);
+    if (known.has_value() && mDatabase->status_of(*known) != asset_record_status::DUPLICATE_UUID) {
+        return false;
+    }
+    const bool refused = std::any_of(mRefused.begin(), mRefused.end(), [&change](const refused_copy &copy) {
+        return copy.filePath == change.path;
+    });
+    if (!known.has_value() && !refused) {
+        return true;   // the file was away only while a scan listed its folder
+    }
+    // A copy that is saved is a copy still. But an asset can have been moved to the place of a copy of it (the
+    // copy replaced by the original): then the file is the one its record was imported from.
+    const core::result<asset_meta> meta = read_asset_meta(mDatabase->vfs(), meta_path_of(change.path));
+    const std::optional<asset_record> record = meta.has_value() ? mDatabase->find(meta.value().id) : std::nullopt;
+    const core::result<core::vfs::file_stat> stat = mDatabase->vfs().stat(change.path);
+    return record.has_value() && record->status == asset_record_status::MISSING_SOURCE && stat.has_value() &&
+      stat.value().size == record->sourceSize &&
+      static_cast<i64>(stat.value().writeTimeNanoseconds) == record->sourceWriteTime;
+}
+
 void hot_reload_controller::remember_refused(std::string assetPath, std::string_view filePath) {
     const auto known = [&assetPath](const refused_copy &copy) {
         return copy.assetPath == assetPath;
@@ -621,14 +776,17 @@ void hot_reload_controller::retry_refused(std::vector<asset_id> &outDirty, std::
     // - The uuid has no record. The editor itself deleted the asset, and undoing that delete registers the file
     //   again, which needs the uuid free. The copy waits for the next start, where a scan decides.
     // A copy whose own meta no longer carries the uuid it was refused for is asked like a new file. Of two
-    // copies the first in the scan's claim order is asked first (the shorter path), as among added sources: the
-    // folder of an asset and its copy that was copied whole, and the old folder deleted, leaves two files that
-    // both could be the asset.
-    std::stable_sort(mRefused.begin(), mRefused.end(), [this](const refused_copy &left, const refused_copy &right) {
-        return claims_before(*mDatabase, left.filePath, right.filePath);
-    });
+    // copies the one that looks more like the asset is asked first, as among added sources: the folder of an
+    // asset and its copy that was copied whole, and the old folder deleted, leaves two files that both could be
+    // the asset.
+    std::vector<uuid_candidate> candidates = {};
+    candidates.reserve(mRefused.size());
+    for (const refused_copy &copy : mRefused) {
+        candidates.push_back(uuid_candidate{copy.filePath, copy.uuid});
+    }
     std::vector<refused_copy> stillRefused = {};
-    for (refused_copy &copy : mRefused) {
+    for (const usize index : asking_order(*mDatabase, candidates)) {
+        refused_copy &copy = mRefused[index];
         const core::result<asset_meta> meta = read_asset_meta(mDatabase->vfs(), meta_path_of(copy.filePath));
         const bool sameUuid = !copy.uuid.is_null() && meta.has_value() && meta.value().id == copy.uuid;
         std::string originalPath = {};

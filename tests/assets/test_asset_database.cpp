@@ -2798,6 +2798,48 @@ TEST_SUITE("assets/asset_database") {
         CHECK(message.find("restart the editor") != std::string::npos);
     }
 
+    TEST_CASE("regression - one file under two spellings is not said to be a copy to delete") {
+        // The editor starts while the .meta holds the markers of a merge conflict, the .meta is repaired, and the
+        // file is renamed in letter case only. On a disk that ignores case both names answer then, which two
+        // files stand in for here.
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        core::vfs::file_system &files = *fixture.fileSystem;
+        fixture.write_source("robot.ta", "robot");
+        fixture.scan_and_import();
+        const core::result<std::vector<std::byte>> meta = files.read_file("assets/robot.ta.meta");
+        CONJURE_REQUIRE_OK(meta);
+        CONJURE_REQUIRE_OK(files.write_file("assets/robot.ta.meta", bytes_of("<<<<<<< ours\n")));
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        CONJURE_REQUIRE_OK(files.write_file("assets/robot.ta.meta", meta.value()));
+        copy_outside_editor(files, "assets/robot.ta", "assets/Robot.ta");
+        const core::result<asset_id> added = fixture.database->add_file("assets://Robot.ta");
+        CONJURE_CHECK_ERROR(added, assets_error::DUPLICATE_UUID);
+        const std::string message = added.get_error().message();
+        CAPTURE(message);
+        CHECK(message.find("elete") == std::string::npos);
+        CHECK(message.find("Keep both files") != std::string::npos);
+        CHECK(message.find("restart the editor") != std::string::npos);
+    }
+
+    TEST_CASE("regression - a folder whose name is not portable is the one to rename") {
+        conjure::testing::log_capture logs = {};
+        pipeline_fixture fixture(PROBED_DATABASE);
+        fixture.write_source("first.ta", "one");
+        fixture.write_source("second.ta", "two");
+        fixture.probe.show_as("assets/first.ta", "assets/aux/rock.ta");
+        fixture.probe.show_as("assets/second.ta", "assets/aux/aux");
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        CHECK(logs.contains(
+          core::log_level::WARN,
+          "'assets://aux/rock.ta' has a name that is not portable: 'aux'; rename the folder to make it an asset"
+        ));
+        CHECK(logs.contains(
+          core::log_level::WARN,
+          "'assets://aux/aux' has a name that is not portable: 'aux'; rename the folder to make it an asset"
+        ));
+    }
+
     TEST_CASE("regression - the restart a refusal asks for gives shifted files their assets back") {
         pipeline_fixture fixture = {};
         conjure::testing::log_capture logs = {};

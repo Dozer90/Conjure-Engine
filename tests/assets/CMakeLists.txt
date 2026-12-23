@@ -35,13 +35,14 @@ conjure_add_test_module(assets
 # The long run of test_asset_sequences.cpp carries the [slow] tag (CONVENTIONS.md 6): it gets the label slow, as
 # the side files of tests/editor and tests/downloaded give it, so the test presets leave it out and the runs that
 # take slow cases run it. doctest's discovery already registered every case; this side file runs after the
-# module's label file.
+# module's label file. The time limit is its own too: 500 sequences of 40 steps take about two minutes in a Debug
+# build on Windows, and several times that under a sanitizer.
 set(assetsTagLabelsFile "${CMAKE_CURRENT_BINARY_DIR}/conjure_assets_tests_tag_labels.cmake")
 file(WRITE "${assetsTagLabelsFile}"
     "if(DEFINED conjure_assets_tests_TESTS)\n"
     "    foreach(entry IN LISTS conjure_assets_tests_TESTS)\n"
     "        if(entry MATCHES \"\\\\[slow\\\\]\")\n"
-    "            set_tests_properties(\"\${entry}\" PROPERTIES LABELS \"unit;assets;slow\")\n"
+    "            set_tests_properties(\"\${entry}\" PROPERTIES LABELS \"unit;assets;slow\" TIMEOUT 1200)\n"
     "        endif()\n"
     "    endforeach()\n"
     "endif()\n"

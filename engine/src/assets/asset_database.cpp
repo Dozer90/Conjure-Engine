@@ -564,8 +564,12 @@ core::result<scan_report> asset_database::scan() {
           read_asset_meta(file_system_of(mountIndex), meta_path_of(file_path_for(mountIndex, relativePath)));
         return declared.has_value() ? std::optional<asset_meta>(std::move(declared).value()) : std::nullopt;
     };
-    // True for a file the scan before this one left out as a copy (its record is saved in the snapshot).
+    // True for a file the scan before this one left out as a copy (its record is saved in the snapshot), or that
+    // add_file() has refused as one since.
     auto known_copy = [&](const std::string &assetPath) -> bool {
+        if (mLeftOut.contains(assetPath)) {
+            return true;
+        }
         const auto before = previousByPath.find(assetPath);
         return before != previousByPath.end() &&
           previous[before->second].record.status == asset_record_status::DUPLICATE_UUID;
@@ -709,10 +713,13 @@ core::result<scan_report> asset_database::scan() {
             // Put here outside the editor, on a platform that takes the name. It gets no meta: the project
             // would not open on a platform that cannot hold the name. The file system refuses most such metas
             // anyway, with a line about the meta's name; this one names the file and says what to do.
+            const std::string_view name = first_unportable_name(source.relativePath);
+            const bool isFolder = name.data() + name.size() != source.relativePath.data() + source.relativePath.size();
             CONJURE_LOG_WARN(
               LOG_ASSETS,
-              "{}; rename the file to make it an asset",
-              not_portable(assetPath, first_unportable_name(source.relativePath)).message()
+              "{}; rename the {} to make it an asset",
+              not_portable(assetPath, name).message(),
+              isFolder ? "folder" : "file"
             );
         } else if (metaRead.get_error().is(assets_error::NOT_FOUND)) {
             asset_meta fresh = {};
@@ -837,6 +844,15 @@ core::result<scan_report> asset_database::scan() {
             continue;
         }
         claimed.try_emplace(meta->id, assetPath);
+        if (prior != previousById.end() && known_copy(assetPath)) {
+            // A known copy is the asset now, because the asset's own file is away. It is noted, as the hot reload
+            // controller notes it, so that the asset takes its uuid back when it returns to its path.
+            const asset_record &before = previous[prior->second].record;
+            const std::string beforePath = make_asset_path(mMounts[before.mountIndex].name, before.relativePath);
+            if (!before.is_sub_asset() && beforePath != assetPath && !scannedPaths.contains(beforePath)) {
+                note_taken_uuid(meta->id, beforePath);
+            }
+        }
 
         // The importer named in the meta wins; a meta without one picks up an importer that was
         // registered since it was written.
@@ -1106,6 +1122,7 @@ core::result<scan_report> asset_database::scan() {
         detect_cycles_locked();
     }
     mSubAssetClaims = std::move(subAssetClaims);
+    mLeftOut.clear();   // each has a record that says so now
     // A taken uuid without a record was deleted, and one whose asset is at its old path is where it belongs.
     std::erase_if(mTaken, [this](const taken_uuid &item) { return !contains(item.id); });
     for (const taken_uuid &item : std::vector<taken_uuid>(mTaken)) {
@@ -1845,7 +1862,9 @@ core::result<asset_id> asset_database::add_file(std::string_view assetPath) {
     if (!registered.has_value()) {
         return registered;
     }
-    forget_taken_uuid(registered.value(), make_asset_path(parts->mount, relative));
+    const std::string registeredPath = make_asset_path(parts->mount, relative);
+    mLeftOut.erase(registeredPath);
+    forget_taken_uuid(registered.value(), registeredPath);
     core::result<void> saved = persist_snapshot();
     if (!saved.has_value()) {
         CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
@@ -1855,6 +1874,14 @@ core::result<asset_id> asset_database::add_file(std::string_view assetPath) {
 
 void asset_database::remember_taken_uuid(const asset_id &id, std::string_view originalPath) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::remember_taken_uuid is main-thread only");
+    note_taken_uuid(id, originalPath);
+    core::result<void> saved = persist_snapshot();
+    if (!saved.has_value()) {
+        CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
+    }
+}
+
+void asset_database::note_taken_uuid(const asset_id &id, std::string_view originalPath) {
     if (was_uuid_taken_from(id, originalPath)) {
         return;
     }
@@ -1867,6 +1894,27 @@ void asset_database::remember_taken_uuid(const asset_id &id, std::string_view or
         mTaken.erase(std::find_if(mTaken.begin(), mTaken.end(), same));
     }
     mTaken.push_back(taken_uuid{id, std::string(originalPath)});
+}
+
+void asset_database::forget_left_out(std::span<const std::string> assetPaths) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::forget_left_out is main-thread only");
+    core::flat_hash_set<std::string> gone = {};
+    for (const std::string &assetPath : assetPaths) {
+        mLeftOut.erase(assetPath);
+        gone.insert(assetPath);
+    }
+    {
+        const std::unique_lock lock(mMutex);
+        const usize dropped = std::erase_if(mEntries, [this, &gone](const entry &item) {
+            return item.record.status == asset_record_status::DUPLICATE_UUID &&
+              gone.contains(make_asset_path(mMounts[item.record.mountIndex].name, item.record.relativePath));
+        });
+        if (dropped == 0) {
+            return;
+        }
+        rebuild_indexes_locked();
+        rebuild_graphs_locked();
+    }
     core::result<void> saved = persist_snapshot();
     if (!saved.has_value()) {
         CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
@@ -2079,26 +2127,33 @@ core::result<asset_id> asset_database::register_source(
             if (!moved) {
                 const std::string holder =
                   make_asset_path(mMounts[existing->mountIndex].name, existing->relativePath, existing->subPath);
-                // Only a copy may be deleted. Another file can have taken the asset's old path while the asset
-                // moved here (numbered files that a rename shifts by one), and then this file is all there is.
-                if (!source_declares(*existing)) {
+                const bool sameLetters = existing->mountIndex == mountIndex &&
+                  core::str::iequals(existing->relativePath, relativePath);
+                // Another file can have taken the asset's old path while the asset moved here (numbered files that a
+                // rename shifts by one), and then this file is all there is. It also is when the two paths are
+                // one file under two spellings, which a record a scan set aside does not tell. Nothing may be
+                // deleted then.
+                if (!source_declares(*existing) || (setAside && sameLetters)) {
                     return core::make_error(
                       assets_error::DUPLICATE_UUID,
                       std::format(
-                        "'{}' is not added yet: its .meta carries uuid {}, which {} had, and the .meta there does "
-                        "not say so now. This file may be that asset, moved. Keep both files and their .meta "
-                        "files, and restart the editor",
+                        "'{}' is not added yet: its .meta carries uuid {}, which {} had, and this file may be "
+                        "that asset, moved. Keep both files and their .meta files, and restart the editor",
                         filePath,
                         meta.id,
                         holder
                       )
                     );
                 }
+                // Either file can be the one to keep: a copy that took the uuid while the asset was away has it now,
+                // and the asset may be this file, back at another path.
+                mLeftOut.insert(make_asset_path(mMounts[mountIndex].name, relativePath));
                 return core::make_error(
                   assets_error::DUPLICATE_UUID,
                   std::format(
-                    "'{}' is left out: its .meta carries uuid {}, which {} has. Delete the file, or delete its "
-                    ".meta to make it an asset of its own",
+                    "'{}' is left out: its .meta carries uuid {}, which {} has, so the project uses that file. If "
+                    "this file is the copy, delete it, or delete its .meta to make it an asset of its own. If this "
+                    "file is the one to keep, remove the other file and its .meta instead",
                     filePath,
                     meta.id,
                     holder

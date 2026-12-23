@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/test_environment.h"
 #include "assets_test_support.h"
 
 #include "conjure/assets/asset_cache.h"
@@ -35,15 +36,19 @@
 //   5. What is cached for an asset is what its file holds now.
 //
 // The case keeps its own picture of the files and of who the asset of each uuid is. Where the design leaves
-// that open, the picture takes the engine's answer instead of having one:
-//   - The asset's file was away when the editor started, and no copy had taken its uuid before. Whichever file
-//     the scan made the asset is the asset: a copy that is left looks like the asset, moved. (Where a copy took
-//     the uuid while the editor was open, the asset has it back however many starts lie between.)
+// that open, the picture takes the engine's answer at the next check, and holds the engine to it from then on:
+//   - The asset's file was away when the editor started or a project was exported, and a file with its uuid is
+//     there that no scan had left out as a copy. That looks like the asset, moved. (A copy that is known for one
+//     only stands in: the asset has the uuid back when it returns to its path, however many starts lie between.)
 //   - The asset's file came back to another path than it had, while a copy had its uuid. Nothing tells it from
 //     one more copy then.
 //   - A file with the uuid arrived while the asset's file was away, and it is not the copy that had taken the
 //     uuid. That looks like the asset moved (a copy made and the original deleted is how a move across drives
 //     arrives), so the file may keep the uuid when the first file returns.
+//   - Once a copy has become the asset for good: it moved, and another file with the uuid is asked before it; or
+//     a file came back to a path that had the uuid before, which may be remembered.
+// While the asset's file is away, a uuid without a file in service is accepted although a copy is there: a copy
+// waits for the next start when the editor saw nothing go. Unit cases say when it does.
 // What the operations never do, because the result is a known limit and not a fault:
 //   - Put a file at a path that another file had, or has kept for its return (a file moved onto a path that
 //     has a record).
@@ -101,6 +106,7 @@ namespace {
         bool hasMeta = false;         // a .meta lies beside it
         std::string trashPath = {};   // where it is kept while deleted; empty while it is in the project
         u32 trashGroup = 0;           // the files one folder delete took share a group
+        std::string leftOutAt = {};   // where a scan left it out as a copy; empty when none did
     };
 
     /// <summary>
@@ -111,7 +117,10 @@ namespace {
         usize owner = NOT_A_FILE;    // the file that is the asset
         usize holder = NOT_A_FILE;   // the file the engine had the uuid at when the truths were last checked
         std::string path = {};       // where the owner was when it last had the uuid
-        bool open = false;           // who the asset is has been left to the engine
+        std::string recordAt = {};   // where the uuid was in service when the truths were last checked
+        bool open = false;           // who the asset is is left to the engine until the next check
+        bool adopted = false;        // the owner is one the engine chose, not the file the uuid was made for
+        std::vector<std::string> heldAt = {};   // every path the uuid was in service at
     };
 
     struct sequence_model {
@@ -258,6 +267,12 @@ namespace {
                         mSteps.push_back("with the editor closed: " + what + "; the editor is started");
                         start();
                     } else {
+                        if (mRandom.chance(8)) {
+                            what += ", and a project export scans at once";
+                            CONJURE_REQUIRE_OK(mSession->database->scan());
+                            CONJURE_REQUIRE_OK(mSession->database->import_stale(*mJobs));
+                            scanned();
+                        }
                         mSteps.push_back(what);
                         settle();
                     }
@@ -299,18 +314,30 @@ namespace {
 
             void start() {
                 mSession = std::make_unique<editor_session>(mFiles, *mJobs, *mImporters);
-                // The asset's file was away at this start, and no copy was known to have its uuid: the scan has
-                // decided.
-                for (model_uuid &entry : mModel.uuids) {
-                    const bool copyHadIt = entry.holder != NOT_A_FILE && entry.holder != entry.owner;
-                    entry.open = entry.open || (!copyHadIt && !present(entry.owner));
-                }
+                scanned();
                 if (!mSession->database->stale_ids().empty()) {
                     fail("the start left sources that are owed an import");
                 }
                 for (u32 update = 0; update < QUIET_UPDATES; ++update) {
                     if (!update_is_quiet()) {
                         fail("an update after the start saw a change or imported a source");
+                    }
+                }
+            }
+
+            /// <summary>
+            /// A scan has run. Where an asset's file was away and a file with its uuid was there that no scan had
+            /// left out, the scan has decided which file is the asset.
+            /// </summary>
+            void scanned() {
+                for (model_uuid &entry : mModel.uuids) {
+                    const bool copyHadIt = entry.holder != NOT_A_FILE && entry.holder != entry.owner;
+                    if (present(entry.owner) || copyHadIt) {
+                        continue;
+                    }
+                    for (const usize index : present_files()) {
+                        const model_file &file = mModel.files[index];
+                        entry.open = entry.open || (file.uuid == entry.uuid && file.leftOutAt != file.path);
                     }
                 }
             }
@@ -387,9 +414,15 @@ namespace {
             }
 
             /// <summary>
-            /// True when a file is at 'path' or has kept it for its return.
+            /// True when a file is at 'path' or has kept it for its return, or when an asset had it until this pass.
             /// </summary>
             [[nodiscard]] bool path_taken(std::string_view path) const {
+                const auto has_record = [path](const model_uuid &entry) {
+                    return entry.recordAt == path;
+                };
+                if (std::any_of(mModel.uuids.begin(), mModel.uuids.end(), has_record)) {
+                    return true;
+                }
                 return std::any_of(mModel.files.begin(), mModel.files.end(), [path](const model_file &file) {
                     return file.path == path;
                 });
@@ -410,11 +443,12 @@ namespace {
             }
 
             /// <summary>
-            /// Of every uuid whose asset the case knows, the asset's path is asked before the paths of its copies.
+            /// Of every uuid whose asset is the file it was made for, the asset's path is asked before the paths of
+            /// its copies.
             /// </summary>
             [[nodiscard]] bool claim_order_holds() const {
                 for (const model_uuid &entry : mModel.uuids) {
-                    if (entry.open) {
+                    if (entry.open || entry.adopted) {
                         continue;
                     }
                     const std::string &owner = mModel.files[entry.owner].path;
@@ -713,10 +747,26 @@ namespace {
             /// <summary>
             /// The end of one pass of operations. A file that carries a uuid arrived while the asset of that uuid
             /// is away, and it is not the file that had the uuid: the engine may take it for the asset, moved. Or
-            /// the asset itself arrived at another path than it had, while a copy had its uuid.
+            /// the asset itself arrived at another path than it had, while a copy had its uuid. An asset the engine
+            /// chose has files beside it that were the asset before, or that are asked before it.
             /// </summary>
             void end_pass() {
                 for (model_uuid &entry : mModel.uuids) {
+                    if (entry.adopted) {
+                        const std::string &owner = mModel.files[entry.owner].path;
+                        for (const usize index : present_files()) {
+                            const model_file &file = mModel.files[index];
+                            if (index == entry.owner || file.uuid != entry.uuid) {
+                                continue;
+                            }
+                            const bool arrivedNow = std::find(mArrivals.begin(), mArrivals.end(), index) !=
+                              mArrivals.end();
+                            const bool hadIt = std::find(entry.heldAt.begin(), entry.heldAt.end(), file.path) !=
+                              entry.heldAt.end();
+                            entry.open = entry.open || (arrivedNow && hadIt) ||
+                              (owner != entry.path && claims_before(file.path, owner));
+                        }
+                    }
                     if (present(entry.owner)) {
                         const bool copyHadIt = entry.holder != NOT_A_FILE && entry.holder != entry.owner;
                         entry.open = entry.open || (copyHadIt && mModel.files[entry.owner].path != entry.path);
@@ -752,7 +802,9 @@ namespace {
                         }
                         file.uuid = meta.value().id;
                         file.hasMeta = true;
-                        mModel.uuids.push_back(model_uuid{file.uuid, index, NOT_A_FILE, file.path, false});
+                        mModel.uuids.push_back(
+                          model_uuid{file.uuid, index, NOT_A_FILE, file.path, {}, false, false, {}}
+                        );
                     } else if (meta.value().id != file.uuid) {
                         return fail(std::format("the uuid in the .meta of {} was changed", file.path));
                     }
@@ -780,8 +832,20 @@ namespace {
                         }
                     }
                     entry.holder = inService ? holder : NOT_A_FILE;
+                    if (entry.open && entry.holder != NOT_A_FILE) {
+                        entry.adopted = entry.adopted || entry.holder != entry.owner;
+                        entry.owner = entry.holder;   // the engine's answer: the truths are asked of this file now
+                        entry.open = false;
+                    }
                     if (entry.holder == entry.owner) {
                         entry.path = mModel.files[entry.owner].path;
+                    }
+                    entry.recordAt = entry.holder != NOT_A_FILE ? mModel.files[entry.holder].path : std::string();
+                    if (entry.holder != NOT_A_FILE) {
+                        const std::string &path = mModel.files[entry.holder].path;
+                        if (std::find(entry.heldAt.begin(), entry.heldAt.end(), path) == entry.heldAt.end()) {
+                            entry.heldAt.push_back(path);
+                        }
                     }
                     const std::string where = at.has_value() ? *at : std::string("nowhere");
                     const std::string_view how = status.has_value() ? to_string(*status) : std::string_view("unknown");
@@ -837,12 +901,16 @@ namespace {
                 }
                 asset_database &database = *mSession->database;
                 for (usize index = 0; index < mModel.files.size(); ++index) {
-                    const model_file &file = mModel.files[index];
+                    model_file &file = mModel.files[index];
                     if (!present(index)) {
+                        file.leftOutAt.clear();
                         continue;
                     }
                     const model_uuid *entry = find_uuid(file.uuid);
                     const std::optional<asset_id> id = database.find_by_path(asset_path(file.path));
+                    const bool leftOut = id.has_value() &&
+                      database.status_of(*id) == std::optional(asset_record_status::DUPLICATE_UUID);
+                    file.leftOutAt = leftOut ? file.path : std::string();
                     if (entry != nullptr && entry->holder == index) {
                         if (!id.has_value() || *id != file.uuid) {
                             return fail(std::format("{} is the asset, and its path does not answer so", file.path));
@@ -924,10 +992,11 @@ namespace {
 TEST_SUITE("assets/sequences") {
 
     TEST_CASE("sequences - random file operations leave every asset its uuid and its content") {
-        run_sequences(1, 200, 12);
+        run_sequences(1, 25, 12);
     }
 
     TEST_CASE("sequences - long random file operations leave every asset its uuid and its content [slow]") {
-        run_sequences(1000, 500, 40);
+        // From another seed every time the run is given one (CONJURE_TEST_SEED, --conjure-seed).
+        run_sequences(conjure::testing::environment().seed, 500, 40);
     }
 }

@@ -50,9 +50,11 @@ namespace conjure::assets {
             std::vector<file_change> mChanges = {};
             std::vector<asset_id> mDeferred = {};   // first discoveries and same-type changes still in flight
             std::vector<asset_id> mReturned = {};   // owners whose source came back in the running update
+            std::vector<asset_id> mTakenUp = {};    // of them: a scan had found the file before it was reported
             std::vector<asset_id> mRacing = {};     // loads that were in flight when their source came back
             std::vector<asset_id> mRepaired = {};      // damaged cached files rebuilt once, until the slot loads
             std::vector<refused_copy> mRefused = {};   // each once
+            std::vector<std::string> mLostMetas = {};   // sources whose .meta was removed from beside them; each once
             std::vector<asset_id> mMustImport = {};    // of the running update: owners of a side file that changed
             u64 mRetryAtPass = 0;                      // the watcher pass that asks mRefused again; 0 = none waits
             hot_reload_report mLastReport = {};
@@ -74,17 +76,18 @@ namespace conjure::assets {
             /// Polls the watcher, classifies changes (a removed source marks its record
             /// MISSING_SOURCE, a re-added one restores it; a .meta change counts only when its
             /// importer or settings differ from the record's, or the owner is stale or not OK; a
-            /// meta that appears beside a source whose import failed does not count, and for a
-            /// source without an importer a meta counts only once the importer it names is
-            /// registered; an added or changed source counts for nothing when no import is owed and
-            /// the file has the size and write time of its record, which is so for what the editor
-            /// wrote and imported itself).
+            /// meta that appears beside a source whose import failed does not count, unless it is
+            /// back after it was removed, and for a source without an importer a meta counts only
+            /// once the importer it names is registered; an added or changed source is not imported
+            /// when no import is owed and the file has the size and write time of its record, which
+            /// is so for what the editor wrote and imported itself).
             /// Removed sources are handled first and added ones last, so a source moved or renamed with
             /// its meta outside the editor keeps its identity whichever of its two names sorts first,
             /// and it is not imported again while its cached files are current. Of the added ones, a
             /// file at a path that has a record comes first, then the others in the order a scan asks
-            /// them (the shorter path first), so an asset that arrives together with a leftover copy
-            /// keeps its uuid when its name is the shorter one, as an original's nearly always is. A
+            /// them (the shorter path first). Of several that carry the uuid of one asset, the one that
+            /// kept the most names of the asset's path comes first, then one with the size and write
+            /// time of its record, so an asset that arrives together with a leftover copy keeps its uuid. A
             /// file refused as a copy (its meta carries the uuid of an asset that is still there) is
             /// asked again one watcher pass after a file was removed, so copying first and deleting the
             /// original later is a move too; several are asked in that same order. The copy waits while
@@ -137,6 +140,9 @@ namespace conjure::assets {
               std::vector<asset_id> &outCurrent
             );
             void remember_refused(std::string assetPath, std::string_view filePath);
+            // Whether a source that no asset has is to be registered: it was added, or it is reported as changed and
+            // no scan has seen it, or it is an asset that was moved to the place of a copy.
+            [[nodiscard]] bool asks_for_a_record(const file_change &change) const;
 
             /// <summary>
             /// Asks the refused copies again. One whose asset has gone, source and meta, becomes that asset.
