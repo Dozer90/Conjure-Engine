@@ -181,10 +181,10 @@ bool poll_intro(audio_engine &engine, voice_id intro) {
 
 | Call | Effect |
 |---|---|
-| `stop(voice, fadeSeconds = 0.005)` | fade to silence, then `STOPPED`; `stop_all(fade)` for every voice. A paused voice, or one whose group is frozen (paused itself or through an ancestor group) or while the master is paused, ends at once without a fade |
-| `pause(voice)` / `resume(voice)` | hold and continue the cursor; a paused voice still counts as `is_playing()`. `resume()` on a voice still `PRIMING` cancels `startPaused`: it starts playing |
+| `stop(voice, fadeSeconds = 0.005)` | fade to silence, then `STOPPED`; `stop_all(fade)` for every voice. A voice that a pause (its own, its group's or the master's) has already silenced ends at once; during a pause fade it ends when the first of the two fades is silent |
+| `pause(voice)` / `resume(voice)` | fade out over 5 ms and hold the cursor, fade back in and go on from there ([Pausing](#pausing)); a paused voice still counts as `is_playing()`. `resume()` on a voice still `PRIMING` cancels `startPaused`: it starts playing |
 | `seek(voice, seconds)` | jump (clamped to the clip length); a streamed voice resumes once its decode job has made the seek, which costs the calling frame nothing with a job system (the same holds for `play_params::startSeconds`), and a seek its decoder cannot reach continues from where the decoder stands (`voice()` reports that frame, WARN) |
-| `set_volume`, `set_pitch`, `set_pan`, `set_loop`, `set_priority`, `set_group` | one field each; volume ramps over 5 ms so it never clicks; a playing voice that changes group takes the new group's gain at once |
+| `set_volume`, `set_pitch`, `set_pan`, `set_loop`, `set_priority`, `set_group` | one field each; volume ramps over 5 ms so it never clicks, and so does the group gain of a playing voice that changes group |
 | `set_spatial(voice, bool)` | switch between flat and 3D; a stereo clip is downmixed to mono while 3D |
 | `apply_params(voice, params)` | volume, pitch, pan, loop, spatial, priority, group and attenuation at once |
 | `apply_source(voice, source, group)` | the same from an `audio_source` component |
@@ -201,18 +201,36 @@ stolen slot), `PLAYING`, `PAUSED`, `STOPPING`, `FINISHED`, `STOPPED`; `is_active
 > thread-safe queries must be called from the main thread; every call that changes something asserts it in
 > Debug and Development builds.
 
+### Pausing
+
+A pause does not cut the sound. After `pause(voice)`, `voice()` reports `PAUSED` at once (a group's or the whole mixer's
+pause leaves it `PLAYING`), but the mixer fades the voice out over 5 ms first, and the cursor moves on until the voice
+is silent. The position of a paused sound is therefore up to 5 ms of output (240 mixed frames at 48 kHz) past the point
+where the mixer received the pause, and `resume()` goes on from exactly there.
+
+- The voice's own pause, its group's and the whole mixer's share one fade. The voice comes back when the last of them is
+  released. Resume during the fade, and it goes on from the level it has reached.
+- A voice that has never played, one started with `startPaused` for example, starts at full level, so its attack is not
+  softened.
+- A clip that reaches its end during the fade finishes as usual and is not left paused.
+- `seek()` on a paused voice holds the target position. A streamed voice that was at full level goes on at full level
+  after a seek; one that a pause had silenced or was still fading fades in.
+- When the device is lost during a pause fade, the voice stays silent when the output returns.
+
 ## Mix groups
 
 Groups form a tree under `MASTER_GROUP` (at most 32 groups, 8 deep). A group's **effective gain** is its own gain
 multiplied up the chain, and every voice is multiplied by the effective gain of its group, so one
 `set_group_gain()` moves a whole category. Group and master gain changes ramp over 5 ms while a voice of the group
-sounds, so a volume slider does not click; with nothing sounding they apply at once. Groups are named with a
-`string_id`; `find_group(name)` looks one up (the null name is `MASTER_GROUP`, an unknown name gives an id whose
-`is_valid()` is false).
+sounds, so a volume slider does not click; with nothing sounding they apply at once. A sounding voice that moves to
+another group, or whose group is removed, ramps from the gain it had. Groups are named with a `string_id`;
+`find_group(name)` looks one up (the null name is `MASTER_GROUP`, an unknown name gives an id whose `is_valid()` is
+false).
 
-Pause follows the tree the same way: `set_group_paused(id, true)` freezes the voices of that group and of every
-group below it, and a group plays again only once neither it nor any ancestor is paused. `group_info::paused` is
-the group's own flag, `group_info::effectivePaused` says whether its voices are frozen right now.
+Pause follows the tree the same way: `set_group_paused(id, true)` pauses the voices of that group and of every group
+below it, with the same 5 ms fade, and a group plays again only once neither it nor any ancestor is paused.
+`group_info::paused` is the group's own flag; `group_info::effectivePaused` includes every ancestor's and changes at the
+call, before the fade has run.
 
 ```cpp
 #include "conjure/audio/audio_engine.h"
@@ -241,7 +259,7 @@ core::result<void> create_mix(audio_engine &engine) {
 void apply_options(audio_engine &engine, f32 musicSlider, f32 effectsSlider, bool muteAll) {
     engine.set_group_gain(engine.find_group(core::string_id("Music")), musicSlider);
     engine.set_group_gain(engine.find_group(core::string_id("Effects")), effectsSlider);
-    engine.set_paused(muteAll);                              // holds every cursor; resumes where it stopped
+    engine.set_paused(muteAll);                              // fades out, then holds every cursor
 }
 ```
 
@@ -250,8 +268,8 @@ void apply_options(audio_engine &engine, f32 musicSlider, f32 effectsSlider, boo
 | `create_group(desc)` | `GROUP_LIMIT_REACHED`, `DUPLICATE_GROUP` (taken or null name), `INVALID_GROUP` (unknown parent), `GROUP_CYCLE` (too deep); a group created under a paused group starts frozen |
 | `remove_group(id)` | children and voices move to the parent and follow its pause from then on (a pause the removed group held goes with it); `INVALID_GROUP` for `MASTER_GROUP` |
 | `set_group_gain(id, gain)` / `set_master_gain(gain)` | gain in `[0, 2]`; descendants update too |
-| `set_group_paused(id, bool)` | freeze a group and every group below it; cursors hold, output is silence |
-| `set_paused(bool)` / `is_paused()` | freeze the whole mixer; a flag of its own, not reported by `effectivePaused` |
+| `set_group_paused(id, bool)` | pause a group and every group below it; the voices fade out over 5 ms, then their cursors hold |
+| `set_paused(bool)` / `is_paused()` | pause the whole mixer with the same fade; a flag of its own, not reported by `effectivePaused` |
 | `group(id)` / `groups()` | `group_info { id, name, parent, gain, effectiveGain, paused, effectivePaused }` |
 
 > [!NOTE]

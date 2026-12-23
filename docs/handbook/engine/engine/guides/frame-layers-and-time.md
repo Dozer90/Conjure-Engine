@@ -140,6 +140,14 @@ pointer to the game in `HIDDEN` and `DISABLED`. A request for no cursor hides th
 `CAPTURED` the arrow shows. The layer honours `ImGuiConfigFlags_NoMouseCursorChange`. Detaching the
 layer releases a hide it requested, leaving the game's cursor mode intact.
 
+### Modifier keys and clicks
+
+Every key and mouse button event carries Ctrl, Shift, Alt and Super flags, and `imgui_layer` gives them to ImGui just
+before the event. On X11 and Wayland the release of a modifier key that the keyboard layout remaps can still carry the
+old flag; the next click brings its own flags, so it does not count as a Ctrl+click. The layer holds a press back until
+ImGui has seen the pointer move before it; the press and its release each keep their own flags. A wheel event carries
+none, so it can still meet an old flag until the next key or mouse button event.
+
 ## Closing the window
 
 When the window is asked to close, the engine asks the layers first, top-down, during the event pump of the frame:

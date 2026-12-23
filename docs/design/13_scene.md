@@ -492,7 +492,8 @@ request_load(assetId, mode)               [main, deferred] push {id, mode, handl
 scene.apply_pending_loads (FRAME_BEGIN, EXCLUSIVE):
     for each pending unload: unload(sceneId)
     for each pending load in request order:
-        FAILED handle -> ERROR log, on_load_failed, drop;  !batch{handle}.is_complete() -> stop
+        FAILED handle, or a payload a module change stripped -> ERROR log, on_load_failed, drop;
+        !batch{handle}.is_complete() -> stop
         apply_document(handle.get<scene_asset>(), mode, batch{handle}); drop
 apply_document(doc, mode, batch):
     REPLACE: unload_all(); scene.settings = doc.settings; scene.name = doc.name
@@ -541,11 +542,13 @@ residency on the same query: a hold names no scene, so only an unload that leave
   other members' guids from it, the `prefab_link` guid and an ordinal, so a command file replays into the same
   guids (04_editor.md 4.4).
 - `instance_root_of`: nearest ancestor (inclusive) with `prefab_instance`.
-- `diff(scene, root)`: requires `prefab_instance.prefab.get()` (else `PREFAB_NOT_LOADED`). Match instance
-  entities to asset entries by `prefab_link::assetGuid` <-> entry `guid`; compare each non-TRANSIENT component
-  through its `component_serializer::writeJson` (canonical strings) -> `MODIFIED` with component names;
-  unmatched instance entities -> `ADDED`; unmatched entries -> `REMOVED`. Baked nested instances are part of
-  the outer diff.
+- `diff(scene, root)`: requires `prefab_instance.prefab.get()` (else `PREFAB_NOT_LOADED`). Amended 2026-12-23 (#376):
+  `diff`, `revert`, `instantiate` and `instantiate_many` answer the same for a prefab whose payload lost component
+  values to a module change (`prefab_asset::componentValuesStripped`), and `scene_manager::load` answers `LOAD_FAILED`
+  for such a scene. `load_file` reads the file and is not affected. Match instance entities to asset entries by
+  `prefab_link::assetGuid` <-> entry `guid`; compare each non-TRANSIENT component through its
+  `component_serializer::writeJson` (canonical strings) -> `MODIFIED` with component names; unmatched instance entities
+  -> `ADDED`; unmatched entries -> `REMOVED`. Baked nested instances are part of the outer diff.
 - `revert(scene, root)`: remember root guid, name, local transform, parent, index, owner; `destroy_now(root)`;
   `instantiate` at the same place with `KEEP` for the root guid (the rest regenerated) and the remembered
   name/transform.

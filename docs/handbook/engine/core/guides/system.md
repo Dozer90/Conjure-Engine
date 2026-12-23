@@ -162,11 +162,10 @@ std::optional<process_result> poll_cook(process &cooker, std::string &log) {
 > a daemon keeps you waiting. Set `timeoutSeconds` for anything you do not fully control: when it elapses the child and
 > its descendants are killed, `timedOut` is set, and a child that already exited keeps its own exit code.
 
-A descendant can be out of reach and keep the output open. On Windows that is one outside the child's job object: after
-a timeout the engine reads for up to 250 ms more, then stops reading, so `wait()` returns with the output captured so
-far and the writer may live on. Destroying the `process` stops reading at once. On Linux and macOS it is one that left
-the process group with `setsid()`: `wait()` and the destructor then wait until it closes the pipe, even after the
-timeout.
+A descendant can be out of reach and keep the output open. On Windows that is one outside the child's job object, on
+Linux and macOS one that left the process group with `setsid()`. After a timeout the engine reads for up to 250 ms more,
+then stops reading, so `wait()` and `run()` return with the output captured so far and the writer may live on.
+Destroying the `process` stops reading at once.
 
 `kill()` terminates the child and its descendants within reach, including grandchildren that outlived it, and
 is harmless once the child is gone. A killed child reports `process::KILLED_EXIT_CODE` (-1), and so does a

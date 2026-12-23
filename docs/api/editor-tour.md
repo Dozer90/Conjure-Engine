@@ -200,9 +200,13 @@ Two components follow rules worth knowing before you set them:
   material none of the first eight has draws with the last slot's, **Materials** [7], and the import warns, naming the
   mesh: reorder the parts in your modelling tool so each material appears among the first eight, or split the mesh.
 
-A prefab instance's root shows a **Prefab** banner with the prefab's path and how many overrides the instance has.
+A prefab instance's root shows a **Prefab** banner with the prefab's path and, if the instance has overrides, how many.
 **Revert** puts the instance back as its prefab has it, and **Apply** writes the instance's changes back into the
-prefab.
+prefab. If your project uses a native code module, a change to it can leave a prefab without some of its values. The
+banner then shows no count, and both buttons are greyed until the prefab has loaded again. That usually takes a moment.
+If it does not happen, repair or rebuild the module, as the buttons' tooltip says. If **Redo** would apply such a
+prefab, it changes nothing, and you can redo again once the prefab is whole. When it is still not whole at the second
+try, Redo skips that step.
 
 The Inspector shows your scripts and their fields as well. [Your first C# script](first-csharp-script.md) covers
 them.

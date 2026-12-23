@@ -343,8 +343,9 @@ pipe readers are `jobs::dedicated_thread`s (`system` links `jobs` privately), st
 `detail::pipe_reader` in `system_internal.h`. Debuggers and profilers
 show them as `process-stdout` and `process-stderr` on Windows and `process-pipes` on POSIX. The destructor kills
 the child and its descendants within reach before it joins the readers, and `wait()` does so once its timeout has
-passed. On Linux and macOS a reader ends when the last writer of its pipe is gone. On Windows the engine also cancels
-a blocked read: at once in the destructor, and 250 ms after the timeout in `wait()`.
+passed. A reader ends when the last writer of its pipe is gone, or when the engine cancels it: at once in the
+destructor, and in `wait()` when the pipe is still open 250 ms after the timeout. Windows cancels the blocked read with
+`CancelIoEx`; on Linux and macOS the reader also polls a private pipe, and one byte in it wakes the reader.
 
 ### 5.4 Tests
 

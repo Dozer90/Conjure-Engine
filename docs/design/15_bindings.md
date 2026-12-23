@@ -689,8 +689,9 @@ type; `State` and `Version` still throw there. A module change is the exception.
 the module's code out of the cached payload (`asset_slot::componentValuesStripped`), and until a read succeeds
 `asset_ref_get` answers 1 instead of 0: `State` and `Version` still read, `IsLoaded` is false, and a spawn fails with
 `-ASSET_NOT_LOADED` naming the prefab. When that read fails, scripts see `FAILED`, although the manager keeps the
-incomplete payload for a retry at the next module change, and `LoadBlocking` refuses it before it takes a hold. The
-editor and scene loads do not refuse such a payload yet (#376).
+incomplete payload for a retry at the next module change, and `LoadBlocking` refuses it before it takes a hold. Scene
+loads from the asset, placing, comparing and reverting a prefab, and the editor's Apply refuse such a payload too (#376,
+`13_scene.md` 3.12).
 
 A hold cannot be tied to a scene: `asset_load` takes no entity, and holds are keyed by uuid and shared (a second
 `asset_load` of a held uuid, from any scene's script, is a no-op). The `on_before_unload` subscription therefore

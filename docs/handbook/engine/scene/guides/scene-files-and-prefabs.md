@@ -132,9 +132,9 @@ system the scheduler runs.
 
 | Call | What happens |
 |---|---|
-| `load(assetId, mode)` | `load_blocking` of the scene asset and its dependencies, then the document is applied; `LOAD_FAILED` when the asset is not a scene |
+| `load(assetId, mode)` | `load_blocking` of the scene asset and its dependencies, then the document is applied; `LOAD_FAILED` when the asset is not a scene, failed to load, or lost component values to a module change ([After a module change](#after-a-module-change)) |
 | `load_file(fs, path, mode)` | parses a file, applies it, and loads the referenced assets as a batch |
-| `request_load(assetId, mode)` | queues; `apply_pending_loads()` (the FRAME_BEGIN system) applies it once the asset is `LOADED`, in request order; a `FAILED` asset drops the request with ERROR and `on_load_failed` |
+| `request_load(assetId, mode)` | queues; `apply_pending_loads()` (the FRAME_BEGIN system) applies it once the asset is `LOADED`, in request order; a `FAILED` asset, or one that lost component values to a module change, drops the request with ERROR and `on_load_failed` |
 | `unload(sceneId)` | fires `on_before_unload(id, roots)` with the roots still alive, destroys them in reverse order, drops the handles and runs `asset_manager::collect()` |
 | `unload_all()` | every scene in reverse load order, then the remaining authored entities; when any entity is left, `on_before_unload` fires once more with `SCENE_ID_AUTHORED` and the remaining roots before they are cleared; a scene a handler loads meanwhile is cleared and unloaded with the rest |
 | `is_loaded(id)`, `find_loaded(assetId)`, `loaded_scenes()`, `info(id)`, `is_load_pending(assetId)` | queries; `loaded_scene_info` lists the current roots on every call |
@@ -183,16 +183,33 @@ transform, and can skip the bind pass.
 | `prefab::unpack(scene, root, recursive = false)` | removes the markers, stopping at nested instance roots unless recursive |
 | `prefab::mark_instance(scene, root, asset_ref)` | marks an existing subtree as an instance (guids generated where missing) |
 
-Errors: `NOT_A_PREFAB_INSTANCE`, `PREFAB_NOT_LOADED` (the root's `prefab_instance` reference is not resident),
-`PREFAB_MULTIPLE_ROOTS` for a document whose entry 0 is not the only root, `BAD_FORMAT` for a document with an
-empty archive or a `layer` index of 32 or more (an entity in the captured subtree, or an entry of the instantiated
-asset), and `DUPLICATE_GUID` from `parse_prefab` when two entries share a guid.
+Errors: `NOT_A_PREFAB_INSTANCE`, `PREFAB_NOT_LOADED` (the root's `prefab_instance` reference is not resident, or the
+prefab lost component values to a module change), `PREFAB_MULTIPLE_ROOTS` for a document whose entry 0 is not the only
+root, `BAD_FORMAT` for a document with an empty archive or a `layer` index of 32 or more (an entity in the captured
+subtree, or an entry of the instantiated asset), and `DUPLICATE_GUID` from `parse_prefab` when two entries share a guid.
 
 `prefab_builder(registry)` builds a document without naming any C++ component type: `add_node(parentIndex, name,
 transform)`, then `add_component_json(node, componentName, value)`, `add_component_raw(node, id, bytes)` or
 `add_tag(node, id)`, and `build(name)`. The engine's model importer turns a glTF node tree into a prefab this way.
 `BUILDER_INVALID` names a bad parent, a second root or a component the builder writes itself (`parent`, `name`,
 `local_transform`, guids, depth tags).
+
+### After a module change
+
+When a code module is unloaded or reloaded, the asset manager takes the values of its component types that are not
+trivially copyable out of every loaded scene and prefab payload, and reads the assets that held some again. If that read
+fails, for instance because a component's own `readJson` hook now refuses what the file holds, the incomplete payload
+stays resident at its old version. Nothing places or compares it:
+
+- `load()` fails with `LOAD_FAILED`, and a queued load is dropped with `on_load_failed`. The open scene stays as it is.
+- `instantiate`, `instantiate_many`, `diff` and `revert` fail with `PREFAB_NOT_LOADED` and change nothing.
+  `refresh_instances` skips the instances, in both modes.
+- All four refuse while the new read is still running too; `diff` does so without a word in the log. After a failed read
+  it logs one WARN for that payload.
+
+Placed instances are entities of their own, so saving the scene writes what they hold. `load_file()` parses the file and
+does not use the cached payload. The next successful read publishes a complete payload, and the same call works again;
+the next module change starts another read.
 
 ## One entity without its children
 

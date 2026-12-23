@@ -32,7 +32,7 @@ The module plays `audio_clip` assets through **voices**, mixes voices into **gro
 | A14 | Device loss is handled on the main thread in `update(dt)`: the backend's notification sets an atomic `device_state`; the engine retries `start()` with a 1 s backoff up to `maxRecoveryAttempts` (5), then swaps to a `null` backend (WARN) so voices keep finishing and `is_playing` stays truthful. Voices are frozen (not advanced) while the device is down. Amended 2026-12-23 (#118): a restart runs as a job when the engine has a job system, `update()` only decides and takes the result, and a loss the backend ends by itself is not restarted (3.8). | Unplugging headphones must not hang gameplay logic that waits for a sound to end. |
 | A15 | Clamp rules are applied **at the API boundary on the main thread**, never in the callback: `volume` and group gain in `[0, 2]`, `pitch` in `[0.25, 4]`, `pan` in `[-1, 1]`, `minDistance >= 0.01`, `maxDistance >= minDistance`, `rolloff` in `[0, 10]`, `dopplerFactor` in `[0, 10]`, Doppler pitch ratio in `[0.5, 2]`; NaN becomes the default. Mixed output is hard-clamped to `[-1, 1]`. | Garbage in from scripts never produces NaN or infinite gain in the callback. |
 | A16 | Performance targets: 256 simultaneous voices; `mixer::render` allocation-free (asserted by `conjure::testing::allocation_scope`); `audio_engine::update(dt)` plus `end_frame()` with 256 active voices < 0.1 ms main-thread time (`bench_audio`); engine memory fixed after construction (~6 MB: mixer slots, 32 stream rings of 16384 stereo frames, mix block, rings). | `00_brief.md` requirement 2 leaves audio a small slice of the frame. |
-| A17 | **Group pause is hierarchical, like group gain** (code sweep F319). Each group keeps its own `paused` flag (what `set_group_paused` stored) and an **effective paused flag**: its own flag or any ancestor's. The main thread recomputes the effective flag with the same subtree walk as the gains in `set_group_paused` and `remove_group` (the whole subtree of each reparented child follows the new parent, as do the moved voices; a pause the removed group held goes with it), seeds it from the parent in `create_group` (a group created under a paused ancestor starts frozen), and sends `SET_GROUP_PAUSED` with the effective flag for every group whose flag changed. **The subtree is not frozen in one step:** the flags reach the mixer as one command per group, and the callback applies whatever has arrived at the top of each `MIX_BLOCK_FRAMES` block, so on a real device two groups of one subtree can freeze or resume apart: normally one block (256 frames), longer when the main thread is preempted between two pushes (nothing bounds that), or an `update()` apart when the command ring is full and the rest of the batch spills. Voices that must stay sample-synchronised belong in the same group, or are held with the whole-mixer `set_paused()`, which is a single command. `group_info` and `null_group_stats` report both (`paused`, `effectivePaused`). `set_group_paused(MASTER_GROUP, true)` therefore freezes every voice; it stays a flag of its own, independent of the whole-mixer `set_paused()` / `is_paused()`, which `effectivePaused` does not report. | The usual bus model: pausing `Music` must pause `Music/Ambience`, as its gain already scales it. Before, `set_group_paused` flipped one bit, so even pausing `MASTER_GROUP` left the voices of child groups playing. The mixer is unchanged: it still tests one bit per voice, which is also why a subtree pause is one command per group and not atomic within a block; a block-atomic subtree pause would need a mixer change and a decision of its own. |
+| A17 | **Group pause is hierarchical, like group gain** (code sweep F319). Each group keeps its own `paused` flag (what `set_group_paused` stored) and an **effective paused flag**: its own flag or any ancestor's. The main thread recomputes the effective flag with the same subtree walk as the gains in `set_group_paused` and `remove_group` (the whole subtree of each reparented child follows the new parent, as do the moved voices; a pause the removed group held goes with it), seeds it from the parent in `create_group` (a group created under a paused ancestor starts frozen), and sends `SET_GROUP_PAUSED` with the effective flag for every group whose flag changed. **The subtree is not frozen in one step:** the flags reach the mixer as one command per group, and the callback applies whatever has arrived at the top of each `MIX_BLOCK_FRAMES` block, so on a real device two groups of one subtree can freeze or resume apart: normally one block (256 frames), longer when the main thread is preempted between two pushes (nothing bounds that), or an `update()` apart when the command ring is full and the rest of the batch spills. Voices that must stay sample-synchronised belong in the same group, or are held with the whole-mixer `set_paused()`, which is a single command. `group_info` and `null_group_stats` report both (`paused`, `effectivePaused`). `set_group_paused(MASTER_GROUP, true)` therefore freezes every voice; it stays a flag of its own, independent of the whole-mixer `set_paused()` / `is_paused()`, which `effectivePaused` does not report. Amended 2026-12-23 (#374): a pause is a fade of `DEFAULT_RAMP_SECONDS` and the cursor holds once it is silent (3.4), so "freeze" in this row means that the fade starts. | The usual bus model: pausing `Music` must pause `Music/Ambience`, as its gain already scales it. Before, `set_group_paused` flipped one bit, so even pausing `MASTER_GROUP` left the voices of child groups playing. The mixer tests one bit per voice, which is also why a subtree pause is one command per group and not atomic within a block; a block-atomic subtree pause would need a mixer change and a decision of its own. |
 
 ## 2. Data model
 
@@ -52,7 +52,7 @@ namespace conjure::audio {
     inline constexpr u32 STREAM_RING_FRAMES = 16384;      // Per streaming voice, stereo f32 (128 KiB).
     inline constexpr u32 STREAM_CHUNK_FRAMES = 4096;      // One decode step; a decode job fills the ring with them.
     inline constexpr u32 COMMAND_RING_CAPACITY = 8192;    // Commands per ring (events: 4096); spill beyond.
-    inline constexpr f32 DEFAULT_RAMP_SECONDS = 0.005f;   // Gain / stop ramps (click suppression).
+    inline constexpr f32 DEFAULT_RAMP_SECONDS = 0.005f;   // Gain, pan, stop, pause, resume and group moves.
     inline constexpr f32 DEFAULT_SPEED_OF_SOUND = 343.0f;
 
     enum class sample_format : u8 { F32 };                 // The only format the mixer and pcm_buffer use.
@@ -303,31 +303,54 @@ render(out, frameCount):                                 no allocation, locks, l
         drain the command ring (bounded by its capacity); drop commands whose generation mismatches
         zero mix[block]
         end the gain ramp of every group nothing sounds in (3.5)
-        for v in mixer_voices with state PLAYING or STOPPING and group not paused:
+        for v in mixer_voices with state PLAYING, PAUSED or STOPPING:
+            paused = v's own, its group's or the master pause; aim v.pauseGain at 0 or 1 (3.4)
+            frames = paused ? min(block, frames left of the pause fade) : block
             ramp gainCurrent -> gainTarget and panCurrent -> panTarget linearly over the block
-            for frame in block:
+            for frame in frames:
                 s = PCM ? lerp(pcm, cursor) : stream.pop()   (empty ring -> 0, one UNDERRUN event per block)
-                s = downmix ? 0.5 * (s.l + s.r) : s;  g = gainCurrent * groupGain[v.group] at this frame
+                s = downmix ? 0.5 * (s.l + s.r) : s;  g = gainCurrent * v.groupGain * v.pauseGain at this frame
                 mix[frame] += (g * cos((pan + 1) * PI / 4) * s, g * sin((pan + 1) * PI / 4) * s);  cursor += step
                 cursor >= frames: loop ? (cursor -= frames; event LOOPED) : (state FINISHED; event FINISHED)
             STOPPING and gainCurrent <= 1e-4: state STOPPED; event STOPPED
+            pause fade done: STOPPING -> STOPPED; paused by its own flag -> state PAUSED, event PAUSED
             store cursor (relaxed) for the main-thread mirror
         move every group gain ramp on by the block
         clamp mix to [-1, 1]; copy to out
 ```
 
-Paused groups and the master pause skip voices without advancing cursors. The group bit the mixer tests is the
+A voice whose pause fade has ended is not mixed and its cursor holds. The group bit the mixer tests is the
 effective flag (the group's own or any ancestor's, A17), so the callback never walks the tree. `groupGain[]` holds a
-ramp per group (`group_gain_ramp`: current, target, step and frames left). Commands applied at the top of the block set
-it, the voice loops only read it, and it moves on once per block, after them.
+ramp per group (`gain_ramp`: current, target, step and frames left). Commands applied at the top of the block set it,
+and it moves on once per block, after the voices. Each voice takes a copy at the start of the block, `v.groupGain`,
+except while it ramps from the group it left (3.5).
 
 ### 3.4 Stop, pause, release, end of frame
 
 `stop(voice, fadeSeconds = DEFAULT_RAMP_SECONDS)` pushes STOP; the callback ramps to zero, then emits STOPPED.
 `release(voice)` on a retained voice stops it if needed and marks it for erasure at the acknowledgement. `pause` /
-`resume` keep the cursor. `stop_all()` and `set_paused(bool)` are single commands. `end_frame()` erases every
+`resume` fade (below). `set_paused(bool)` is a single command, `stop_all()` one STOP per voice. `end_frame()` erases every
 acknowledged one-shot (FINISHED or STOPPED), releases its shared pointers and stream slot, and publishes the frame's
 finished ids through `finished_voices()` (a span valid until the next `end_frame()`).
+
+Amended 2026-12-23 (#374): a pause fades out and a resume fades in over `DEFAULT_RAMP_SECONDS` (5 ms, 240 frames at 48
+kHz). Each voice has one ramp, `pauseGain`, for its own pause, its group's and the master's together: it falls when the
+first of them comes and rises when the last is gone. A change of direction goes on from the level reached and takes only
+the time to go back.
+
+- **State and position.** `voice()` reports `PAUSED` at once after `pause()`. The cursor moves on through the fade and
+  holds at the frame where the voice is silent, so the position of a paused sound is up to 5 ms of output past the start
+  of the block that applied the pause; `resume()` goes on from there. A clip that ends during the fade ends as `FINISHED`.
+- **First playback.** A voice that has not been mixed yet has nothing to fade from: it starts at full level after
+  `startPaused` or a pause, which keeps its attack.
+- **Stop.** On a voice that a pause has silenced it ends the voice at once. During a pause fade both fades run, and the
+  voice ends when the first of them is silent.
+- **Seek.** While any pause holds the voice, the cursor goes to the target frame and stays there, also when the fade was
+  still running. A streamed voice is parked without a fade while its ring is filled again: it goes on at full level if
+  it was at full level, and fades in otherwise. The ring is reset only once the mixer has published `PAUSED` after every
+  `RESUME` it was sent (`resumesApplied`).
+- **Streams.** An empty ring does not stop a fade to silence. A fade in waits for samples.
+- **Device loss.** After a gap in the output (`mixer::interrupt_output()`) a paused voice is silent at once.
 
 ### 3.5 Group gains and group pause
 
@@ -342,8 +365,9 @@ Amended 2026-12-23 (code sweep F320): a group gain ramps like a voice's own, so 
 ramp, and a new gain during a ramp goes on from the gain reached. The ramp is for sound that plays: once a block's
 commands are applied, it ends at its target at once in every group without a voice that was mixed in the last block and
 still plays, so a sound never starts at a gain set before it. A voice that starts while another of its group sounds
-joins the running ramp. A voice that moves to another group takes that group's gain at once, and pausing and resuming
-cut at once (#374).
+joins the running ramp. A sounding voice that moves to another group, by `set_group` or because its group is removed,
+ramps over 5 ms from the group gain it last had to the new group's; when the new group's own ramp runs longer, both end
+together. When the new group is paused, the voice fades out from the level it had (amended 2026-12-23, #374).
 
 `set_group_paused(group, paused)` (A17): store the group's own flag, recompute `effectivePaused = paused ||
 parent.effectivePaused` over the same subtree walk, push one `SET_GROUP_PAUSED { index, effectivePaused }` per group
@@ -781,8 +805,8 @@ warnings stay suppressed. Only `miniaudio_backend.cpp` and `decoder_impl.cpp` in
   and `world::clear`. The record is the truth, not `handle`: the handle is plain component bytes that a duplicated
   entity or a restored snapshot carries along, so a component whose `handle.voice` is not the voice its entity owns
   is reset to a fresh component (its own voice, `playOnStart` applies) and never releases or steers the original's.
-- Pause: the editor's PAUSED simulation mode calls `set_paused(true / false)` (R13); SYNC keeps running so inspector
-  edits take effect when play resumes.
+- Pause: the editor's PAUSED simulation mode is to call `set_paused(true / false)` (R13; not built yet, #386); SYNC keeps
+  running so inspector edits take effect when play resumes.
 
 **Offers to `bindings` (wave 4, R26, R50).** The `audio_*` native entries are entity-keyed and listed in
 `15_bindings.md` 2.3 (that document owns the table): `audio_play/stop/pause/resume(entity)` write

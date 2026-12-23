@@ -96,8 +96,9 @@ Counters and the mirrored device state are available through
 ### Gain, spatialisation, and streaming
 
 The main thread combines voice volume, attenuation, and listener gain. The mixer applies the group's effective gain and
-ramps changes of either to avoid discontinuities. Mono spatial sources use constant-power panning; pitch combines the
-clip-to-mix sample-rate ratio, requested pitch, and Doppler ratio.
+ramps changes of either to avoid discontinuities. Pausing, resuming and moving a sounding voice to another group ramp
+over the same 5 ms; a paused voice's cursor holds once it is silent. Mono spatial sources use constant-power panning;
+pitch combines the clip-to-mix sample-rate ratio, requested pitch, and Doppler ratio.
 
 Streaming voices decode into bounded SPSC rings. An optional job system performs decode work; without it,
 `update()` performs that work inline. One job fills the ring, and makes a pending seek before it decodes. Seeking

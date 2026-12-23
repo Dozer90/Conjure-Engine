@@ -150,9 +150,13 @@ thread and a thread whose start cannot be seen; a thread started by code from ou
 driver's, such as lavapipe's LLVM shader compiler) is not, and a header on each block keeps its free matched
 to its allocation wherever it happens. Both directions have limits: engine code that allocates on a foreign
 thread (a callback a driver runs on a thread of its own) is not counted, and driver code that allocates on an
-engine thread is; and a block reallocated on the other kind of thread moves a gate by one (`tracked_global_new.cpp`
-has the rule and the limits). On Windows a DLL keeps the C runtime's `operator new`, so a driver's allocations
-never reach the counters there.
+engine thread is; and a block reallocated on the other kind of thread moves a gate by one (`tracked_global_new.cpp` has
+the rule and the limits). The Linux integration program adds a rule by caller (amended 2026-12-23, #378): a block that
+`libcoreclr.so` itself asks `operator new` for is not counted, on any thread, because the runtime outlives the case that
+starts it and its workers free such blocks during later cases. What engine code allocates in a callback from the runtime
+is counted, also on a thread the runtime started. Every other program, the benchmarks included, keeps the rule by thread
+alone; only the support library's own test child has the caller rule too, to test it. On Windows a DLL keeps the C
+runtime's `operator new`, so a driver's allocations never reach the counters there.
 
 ### 2.3 Engine support types (`conjure_test_support_engine`)
 

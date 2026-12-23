@@ -25,9 +25,11 @@ benchmarks.
   `build/<preset>/bin` with `--conjure-isolated`. A crash takes down exactly one entry.
 - One static support library `conjure_test_support` (`conjure::test_support`, namespace `conjure::testing`,
   depends on `conjure::core` only). `tests/support/src/test_main.cpp` and `tracked_global_new.cpp` are
-  compiled into every test executable, not into the library, so the heap allocations of a test process are
+  compiled into every test executable, not into the library (a `LINK_ENGINE_SHARED` one gets only `test_main.cpp` and
+  counts nothing), so the heap allocations of a test process are
   counted (on Linux not those of threads started by code from outside the build, such as a graphics driver's;
-  `tracked_global_new.cpp` has the rule) and the shared `main` owns seed, thread count, log sink and assert
+  nor, in the integration program, the .NET runtime's own calls on any thread, while engine code it calls back is
+  counted; `tracked_global_new.cpp` has the rules) and the shared `main` owns seed, thread count, log sink and assert
   handler.
 - Tests run against a real job system (default `clamp(hardware_concurrency(), 2, 8)` workers, `0` = inline)
   and the `null` backends of `platform`, `rhi` and `audio`; nothing may need a GPU, window, audio device or

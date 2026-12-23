@@ -358,18 +358,19 @@ its inverses (or replays) with undo recording suppressed; they bump `revision` t
 A step that fails is discarded and answers `INTERNAL`, and the scene is marked changed with a `scene.changed` whose
 label ends "(failed)", since the commands applied before the failure changed it (6). The one exception (amended
 2026-12-22, #341) is a metadata-only `asset.restore` (4.4) that fails as the first command the step runs and reports
-`details.unchanged`: it wrote nothing, or its rollback put the settings back. The step then answers the restore's own
-code with `Undo again to skip '<label>' if it still fails.` (or Redo) added and `details.blockedLabel` and
-`details.willSkip: true`, `undo_stack::keep_failed_step` puts the cursor back over it, and the revision, the dirty
-flag and `scene.changed` are untouched, so the user can bring the source back or release a locked file and try again.
-A second such failure in the same direction, with no change to the entries or the cursor in between (a new record or a
-coalesce resets it), discards the step whole, a grouped step or a play session's `File changes during play` entry
-(D21) with all its other commands, logs a Console warning naming it and adds its label to `skipped`; the loop goes on
-to the next step. A skipped step does not use up one of `count` unless the request sets `countSkipped`, which the
-History panel does so that a jump to a row stops at that row. When the last step is skipped the answer is `ok` with
-`applied` 0. The dispatcher takes `unchanged` only from the first command of a step (`dispatch_inverses` /
-`dispatch_replays` `outUnchanged`), so a partly applied step is never kept. Every answer carries `skipped`, and an
-error after steps were applied or skipped in the same call carries `applied`, `labels` and `skipped` in its details.
+`details.unchanged`: it wrote nothing, or its rollback put the settings back. Since 2026-12-23 (#376) a redo's
+`prefab.apply` that is refused because a module change left the prefab incomplete reports it too. The step then answers
+the command's own code with `Undo again to skip '<label>' if it still fails.` (or Redo) added and `details.blockedLabel`
+and `details.willSkip: true`, `undo_stack::keep_failed_step` puts the cursor back over it, and the revision, the dirty
+flag and `scene.changed` are untouched, so the user can bring the source back or release a locked file and try again. A
+second such failure in the same direction, with no change to the entries or the cursor in between (a new record or a
+coalesce resets it), discards the step whole, a grouped step or a play session's `File changes during play` entry (D21)
+with all its other commands, logs a Console warning naming it and adds its label to `skipped`; the loop goes on to the
+next step. A skipped step does not use up one of `count` unless the request sets `countSkipped`, which the History panel
+does so that a jump to a row stops at that row. When the last step is skipped the answer is `ok` with `applied` 0. The
+dispatcher takes `unchanged` only from the first command of a step (`dispatch_inverses` / `dispatch_replays`
+`outUnchanged`), so a partly applied step is never kept. Every answer carries `skipped`, and an error after steps were
+applied or skipped in the same call carries `applied`, `labels` and `skipped` in its details.
 
 ### 3.4 Transactions and batches
 
@@ -1950,7 +1951,7 @@ other command. Required args in **bold**. Every mutating result includes `revisi
 | `editor.wait_frames` | A | `{frames?=1}` (at least 1) -> `{frame}` |
 | `editor.exec_file` | A | `{path, keepGoing?}` -> `exec_summary` (a relative `path` is relative to the project root, D24) |
 | `editor.quit` | | `{exitCode?, saveChanges?, discard?}` -> `{exitCode}` (a scene with unsaved changes is refused, `INVALID_ARGS`, unless `saveChanges` or `discard` is true; `saveChanges` on a scene with unsaved changes and no file is refused as well, `scene.save_as` first or `discard` instead, and the editor keeps running (amended 2026-12-11, code sweep F103); `saveChanges` while playing stops the play session first: `scene.save` is editing-only, D21; when that save then fails the answer is the save's error and the editor does not quit: it stays in the editing state, the stop is not taken back) |
-| `history.undo` / `history.redo` | | `{count?, countSkipped?}` -> `{applied, labels, skipped}` (a failure carries `details.applied`, `details.labels` and `details.skipped` for the steps applied or skipped before it; a blocked metadata restore answers `details.blockedLabel` and `details.willSkip`, is kept for one retry, then skipped; `countSkipped` lets a skipped step use up one of `count`, 3.3; amended 2026-12-22, #341) |
+| `history.undo` / `history.redo` | | `{count?, countSkipped?}` -> `{applied, labels, skipped}` (a failure carries `details.applied`, `details.labels` and `details.skipped` for the steps applied or skipped before it; a blocked metadata restore, or a redo's `prefab.apply` refused for an incomplete prefab (#376), answers `details.blockedLabel` and `details.willSkip`, is kept for one retry, then skipped; `countSkipped` lets a skipped step use up one of `count`, 3.3; amended 2026-12-22, #341) |
 | `history.list` / `history.clear` | | `{limit?}` -> `{entries:[{label, clientId}], cursor}` |
 | `console.read` / `console.clear` | | `{sinceSeq?, minLevel?, category?, limit?}` -> `{entries:[{seq, frame, level, category, message}]}` |
 | `project.create` | M | `{path, name}` -> `{path, trust}` (D19: no `template`; `trust` is `session` or `remembered` for a project made in a folder that did not exist, `untrusted` for one made in an existing folder, empty or not, D27) |

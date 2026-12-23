@@ -265,7 +265,10 @@ A key event's `modifiers` are the state after the event on every display server 
 X11 and Wayland report the state before it, so the glfw backend takes a modifier key's own flag from the event
 (`detail::event_modifiers`, `key_modifiers.h`): a press or repeat sets it, and a release clears it unless the key on the
 other side is still down. Every other flag passes through as reported. The rule goes by the key's place on the keyboard,
-so with a layout that remaps modifier keys a flag can stay set there until the next key event (#375).
+so with a layout that remaps modifier keys a flag can stay set there until the next key or mouse button event.
+`imgui_layer` therefore hands ImGui the modifiers of each key and mouse button event before the event itself, and a
+click after the release carries no stale flag (#375). A wheel event carries no modifiers, so with the wheel, and in
+`input_state::modifiers`, the flag can still show until then.
 
 `end_frame()`: `mPublished = mPending; mPublished.frameIndex = ++mFrameCounter;` then in `mPending` clear
 `keysPressed`, `keysReleased`, `*Pressed`, `*Released` masks (keys, mouse, every gamepad), `mouseDelta`,

@@ -393,6 +393,11 @@ they are asynchronous: each answers once the prefab is loaded, at once when it i
 `editor.batch` or an undo or redo step (`sync_in_batch`). Each acts on the scene as it is when it completes, and
 answers `STALE_STATE`, having changed nothing, when the scene, the play state or its target changed meanwhile.
 
+A code module that is unloaded or reloaded can take component values out of the loaded prefabs, which are then read
+again. The commands wait for that read. When it fails, they answer `ASSET_NOT_FOUND` with a message that names the
+prefab and says to repair or rebuild the module, and the scene, the history and the files stay as they were. Send the
+command again once the prefab has loaded.
+
 `prefab.instantiate {prefab, parent?, name?, transform?, count?, guids?}` makes `count` instances (1 to 100,000; 1 by
 default) of the prefab (its uuid or asset path) under `parent`, each root with the optional `name` and `transform`.
 It answers `{guids, prefab, revision}`: the root guid of each instance and the prefab's uuid. `guids` pins those
@@ -738,10 +743,12 @@ a skipped step does not use one up and the undo goes on to the next. With `count
 one of `count` as well; the History panel sends it, so a click on a row stops at that row even when a step on the way
 was skipped.
 
-Only a step whose first command is that restore is kept to try again. A step that fails after some of its commands ran
-leaves the history and answers `INTERNAL`, and the scene is marked changed, since those commands changed it. Either
-way, when the same `history.undo` or `history.redo` had already undone, redone or skipped earlier steps, the error's
-`details` carry `applied` and `labels` for the steps it applied and `skipped` for the ones it skipped.
+A redo whose first command is a `prefab.apply` is kept in the same way when it is refused because a module change left
+the prefab incomplete ([Prefabs](#prefabs)). No other failed step is kept to try again. A step that fails after some of
+its commands ran leaves the history and answers `INTERNAL`, and the scene is marked changed, since those commands
+changed it. Either way, when the same `history.undo` or `history.redo` had already undone, redone or skipped earlier
+steps, the error's `details` carry `applied` and `labels` for the steps it applied and `skipped` for the ones it
+skipped.
 
 `asset.set {asset, path, value}` sets one member of a JSON asset (`.cmat`, `.scene.json`, `.prefab.json`), imports
 the asset again and answers `{uuid, path, previous}`. The path is written as component paths are: dotted names, and
