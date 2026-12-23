@@ -371,6 +371,13 @@ void probe_file_system::reset_counts() {
     mReads.clear();
 }
 
+void probe_file_system::before_call(operation kind, usize nth, std::function<void()> callback) {
+    REQUIRE_MESSAGE(nth > 0, "before_call counts the matching calls from 1");
+    REQUIRE_MESSAGE(callback != nullptr, "before_call needs a callback");
+    const std::lock_guard lock(mMutex);
+    mBefore = before_rule{kind, nth, std::move(callback)};
+}
+
 void probe_file_system::fail_call(operation kind, std::string_view pathPart, usize nth) {
     REQUIRE_MESSAGE(nth > 0, "fail_call counts the matching calls from 1");
     const std::lock_guard lock(mMutex);
@@ -492,8 +499,17 @@ bool probe_file_system::is_read_only() const noexcept {
 }
 
 core::result<void> probe_file_system::admit(operation kind, std::string_view path, bool *leavesHalf) {
-    const std::lock_guard lock(mMutex);
+    std::unique_lock lock(mMutex);
     mCalls.push_back(call{.kind = kind, .path = std::string(path)});
+    if (mBefore.kind == kind && mBefore.remaining > 0) {
+        --mBefore.remaining;
+        if (mBefore.remaining == 0) {
+            const auto callback = std::move(mBefore.callback);
+            lock.unlock();
+            callback();
+            lock.lock();
+        }
+    }
 
     failure_rule &rule = mFailures.at(static_cast<usize>(kind));
     if (rule.remaining == 0 || path.find(rule.pathPart) == std::string_view::npos) {

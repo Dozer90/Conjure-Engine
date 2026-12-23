@@ -305,7 +305,14 @@ the old path is a new asset under its own uuid, which inherits nothing. Removed 
 through the hot reload controller); loaded payloads stay loaded and fresh loads fail `NOT_FOUND`
 until the file is back. Hot reload then retries the loads that failed for it. A load that was still in flight
 at that moment may have read the record just before: the controller looks at it again when it has ended and
-retries it once if it failed `NOT_FOUND` and the record is OK. A source moved or renamed with its `.meta` outside the editor while it runs keeps its
+retries it once if it failed `NOT_FOUND` and the record is OK.
+
+If a missing record waits at the path of a restored source, `add_file()` accepts the source when
+its `.meta` supplies a different, unused uuid. The live family gets the path lookups, as at scan.
+Restoring only a missing record and its optional sidecar gives that family the same precedence.
+The older family keeps its uuids and is visible by path again if the restored family is removed.
+
+A source moved or renamed with its `.meta` outside the editor while it runs keeps its
 record: `add_file()` of a file whose meta carries the uuid of an asset whose own source is gone (marked missing,
 or no file at its path) re-points that record and its sub-assets to the new path. The uuid, the cached files and
 the place in the dependency graph stay, and nothing is imported while the bytes and the settings are the same
@@ -387,6 +394,14 @@ Deletion checks the source and sidecar before staging either under a unique sibl
 read handles for large files and copies small files. The database removes the records and cached blobs
 only after both removals succeed. A failed staging or removal restores the original names. If recovery
 itself fails, the error names the affected file and any saved sibling left for recovery.
+
+Each staged file keeps its name before the `.tmp-delete-<uuid>` suffix when the name fits. Long
+names use the suffix alone. After an interrupted delete, `scan()` warns once per leftover and
+leaves the files in place for recovery. The watcher and hot reload ignore them.
+
+A rollback must be able to recreate the original name. Deleting a source or sidecar and capturing
+a missing asset for undo therefore require portable file and folder names. Rename any offending
+file or folder in the file manager first, keeping the source and `.meta` names together.
 
 Whether a source needs an import is kept on its record (`is_stale()`, `stale_ids()`). `scan()`, a loaded
 snapshot and the first edit after the registered importers or asset types changed check the cached blob headers

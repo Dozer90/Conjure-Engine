@@ -483,7 +483,8 @@ namespace conjure::assets {
 
             /// <summary>
             /// Restores the captured family as MISSING_SOURCE and its original .meta if present. Never creates
-            /// a source. Refuses a new file, sidecar, record or uuid owner. Main thread only.
+            /// a source. An older missing record can wait at the same path. Refuses a file, sidecar,
+            /// live record or new uuid owner. Main thread only.
             /// </summary>
             [[nodiscard]] core::result<void> restore_missing_asset(
               const asset_id &id,
@@ -680,6 +681,7 @@ namespace conjure::assets {
               std::span<const std::byte> primaryBytes,
               std::span<const std::string> sideFiles
             ) const;
+            void prefer_restored_family_locked(std::optional<usize> waiting, usize firstNew);
             void rebuild_indexes_locked();
             void rebuild_graphs_locked();
             void detect_cycles_locked();

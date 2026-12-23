@@ -355,7 +355,7 @@ class CONJURE_API asset_database
     std::string_view assetPath,
     std::span&lt;<span class="k">const</span> std::byte&gt; backup);</code></pre></div>
 
-<p>Restores the captured family as <code>MISSING_SOURCE</code> and its original .meta if present. Never creates a source. Refuses a new file, sidecar, record or uuid owner. Main thread only.</p>
+<p>Restores the captured family as <code>MISSING_SOURCE</code> and its original .meta if present. Never creates a source. An older missing record can wait at the same path. Refuses a file, sidecar, live record or new uuid owner. Main thread only.</p>
 
 #### `revision` {#function-revision}
 
@@ -535,6 +535,12 @@ class CONJURE_API asset_database
 #### `persist_snapshot` {#function-persist-snapshot}
 
 <div class="function-declaration" id="function-persist-snapshot-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; persist_snapshot();</code></pre></div>
+
+#### `prefer_restored_family_locked` {#function-prefer-restored-family-locked}
+
+<div class="function-declaration" id="function-prefer-restored-family-locked-1"><pre><code><span class="k">void</span> prefer_restored_family_locked(
+    std::optional&lt;<a href="../../core/types.html#symbol-usize">usize</a>&gt; waiting,
+    <a href="../../core/types.html#symbol-usize">usize</a> firstNew);</code></pre></div>
 
 #### `rebind_source` {#function-rebind-source}
 

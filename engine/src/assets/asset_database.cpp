@@ -39,6 +39,7 @@ namespace path_utils = conjure::core::vfs::path_utils;
 
 namespace {
     constexpr std::string_view SNAPSHOT_FILE = "db.bin";
+    constexpr std::string_view DELETE_MARKER = ".tmp-delete-";
     constexpr usize MAX_TAKEN_PATHS = 8;   // of one uuid (asset_database::remember_taken_uuid)
     constexpr std::string_view IMPORT_LOG_FILE = "import_log.txt";
 
@@ -162,6 +163,14 @@ namespace {
         );
     }
 
+    core::error unportable_delete_name(std::string_view path, std::string_view name) {
+        return core::make_error(
+          core::error_code::INVALID_ARGUMENT,
+          "{}. Rename the file or folder in the file manager and keep its .meta name in sync",
+          not_portable(path, name).message()
+        );
+    }
+
     /// <summary>
     /// A VFS read handle survives a rename and a removal on every backend. Keep large sources open
     /// until the last removal succeeds. Save small files directly so the sidecars and small sources
@@ -207,15 +216,27 @@ namespace {
         return bytes;
     }
 
-    // The watcher and scan ignore .tmp- siblings. A short name also fits beside a long filename.
+    // Recognize both named siblings and the short form used for long names and by older editors.
+    [[nodiscard]] bool is_asset_delete_sibling(std::string_view path) noexcept {
+        const std::string_view name = path_utils::filename(path);
+        const usize marker = name.rfind(DELETE_MARKER);
+        return marker != std::string_view::npos &&
+          asset_id::parse(name.substr(marker + DELETE_MARKER.size())).has_value();
+    }
+
     [[nodiscard]] core::result<std::string> asset_delete_sibling(
       core::vfs::file_system &files,
-      std::string_view path
+      std::string_view path,
+      usize reservedBytes = 0
     ) {
-        const std::string temporary = path_utils::join(
-          path_utils::parent(path),
-          std::format(".tmp-delete-{}", asset_id::generate())
-        );
+        // Keep the original name for recovery when the whole component fits the portable byte limit.
+        constexpr usize MAX_NAME_BYTES = 255;
+        const std::string_view original = path_utils::filename(path);
+        std::string name = std::format("{}{}", DELETE_MARKER, asset_id::generate());
+        if (original.size() + name.size() + reservedBytes <= MAX_NAME_BYTES) {
+            name.insert(0, original);
+        }
+        const std::string temporary = path_utils::join(path_utils::parent(path), name);
         CONJURE_TRY_ASSIGN(const bool occupied, delete_file_present(files, temporary));
         if (occupied) {
             return core::make_error(assets_error::IO_ERROR, "a file already exists at '{}'", temporary);
@@ -241,7 +262,7 @@ namespace {
         // for the file now at its path, even if the watcher has yet to report its return.
         const std::string_view badName = first_unportable_name(record.relativePath);
         if (!badName.empty()) {
-            return not_portable(path, badName);
+            return unportable_delete_name(path, badName);
         }
         const bool changed = sourceInfo.size != record.sourceSize ||
           static_cast<i64>(sourceInfo.writeTimeNanoseconds) != record.sourceWriteTime;
@@ -313,7 +334,8 @@ namespace {
             // The old temporary can still be pending deletion while another reader has it open.
             // Keep a recoverable copy even if another program has taken the original name.
             const auto save = [&]() -> core::result<void> {
-                CONJURE_TRY_ASSIGN(file.temporary, asset_delete_sibling(*file.files, file.path));
+                constexpr usize ATOMIC_SUFFIX_BYTES = 41;   // write_file_atomic appends ".tmp-<uuid>"
+                CONJURE_TRY_ASSIGN(file.temporary, asset_delete_sibling(*file.files, file.path, ATOMIC_SUFFIX_BYTES));
                 return file.files->write_file_atomic(file.temporary, bytes);
             };
             const auto saved = save();
@@ -600,7 +622,7 @@ core::result<scan_report> asset_database::scan() {
           mount.rootPath,
           core::vfs::enumerate_flags::RECURSIVE | core::vfs::enumerate_flags::FILES,
           [&](std::string_view path, const core::vfs::file_stat &stat) {
-              if (!stat.isRegular || is_meta_path(path) || detail::is_temporary_path(path)) {
+              if (!stat.isRegular || is_meta_path(path)) {
                   return;
               }
               if (canHoldCache && is_at_or_below(path, mCacheRoot)) {
@@ -609,6 +631,16 @@ core::result<scan_report> asset_database::scan() {
               std::string_view relative = path;
               if (core::str::starts_with(relative, prefix)) {
                   relative.remove_prefix(prefix.size());
+              }
+              if (detail::is_temporary_path(path)) {
+                  if (is_asset_delete_sibling(path)) {
+                      CONJURE_LOG_WARN(
+                        LOG_ASSETS,
+                        "An interrupted asset deletion left '{}'. Check this file before removing it",
+                        make_asset_path(mount.name, relative)
+                      );
+                  }
+                  return;
               }
               sources.push_back(scanned_source{mountIndex, std::string(relative), stat});
           }
@@ -2111,13 +2143,22 @@ core::result<asset_id> asset_database::add_file(std::string_view assetPath) {
     }
     // A record a scan made for a copy it left out is not the file's own: the file is asked again here, and it
     // is the asset when the one it was a copy of has gone since (an export scans in the middle of a session).
-    if (const std::optional<asset_id> known = find_by_path(assetPath);
-        known.has_value() && status_of(*known) != asset_record_status::DUPLICATE_UUID) {
-        return core::error(core::error_code::ALREADY_EXISTS, std::format("'{}' is already known", assetPath));
+    // A missing record may share its path with a different source. Only its own .meta can prove
+    // that identity, so register_source checks it before creating or changing anything.
+    const auto known = find_by_path(assetPath);
+    if (known.has_value()) {
+        const auto status = status_of(*known);
+        const bool waiting = status == asset_record_status::MISSING_SOURCE && !mMounts[*mountIndex].readOnly;
+        if (!waiting && status != asset_record_status::DUPLICATE_UUID) {
+            return core::error(core::error_code::ALREADY_EXISTS, std::format("'{}' is already known", assetPath));
+        }
     }
     const std::string filePath = file_path_for(*mountIndex, relative);
     core::result<core::vfs::file_stat> stat = file_system_of(*mountIndex).stat(filePath);
     if (!stat.has_value() || !stat.value().isRegular) {
+        if (known.has_value() && status_of(*known) == asset_record_status::MISSING_SOURCE) {
+            return core::error(core::error_code::ALREADY_EXISTS, std::format("'{}' is already known", assetPath));
+        }
         return core::make_error(assets_error::NOT_FOUND, std::format("no source file at '{}'", assetPath));
     }
 
@@ -2336,6 +2377,20 @@ core::result<asset_id> asset_database::register_source(
     }
 
     core::result<asset_meta> metaRead = read_asset_meta(fileSystem, metaPath);
+    const std::string assetPath = make_asset_path(mMounts[mountIndex].name, relativePath);
+    std::optional<usize> firstMissing = {};
+    {
+        const std::shared_lock lock(mMutex);
+        const auto found = mIndexByPath.find(assetPath);
+        if (found != mIndexByPath.end() &&
+          mEntries[found->second].record.status == asset_record_status::MISSING_SOURCE) {
+            // Never invent a new identity here or take an existing uuid from another asset.
+            if (!metaRead.has_value() || find_entry_locked(metaRead.value().id) != nullptr) {
+                return core::error(core::error_code::ALREADY_EXISTS, std::format("'{}' is already known", assetPath));
+            }
+            firstMissing = found->second;
+        }
+    }
     asset_meta meta = {};
     if (metaRead.has_value()) {
         meta = std::move(metaRead).value();
@@ -2526,16 +2581,30 @@ core::result<asset_id> asset_database::register_source(
     const asset_id id = meta.id;
     {
         const std::unique_lock lock(mMutex);
-        static_cast<void>(erase_left_out_locked(make_asset_path(mMounts[mountIndex].name, relativePath)));
+        static_cast<void>(erase_left_out_locked(assetPath));
+        const usize firstNew = mEntries.size();
         mEntries.push_back(std::move(primary));
         for (entry &subEntry : subEntries) {
             mEntries.push_back(std::move(subEntry));
         }
+        prefer_restored_family_locked(firstMissing, firstNew);
         rebuild_indexes_locked();
         rebuild_graphs_locked();
     }
     refresh_stale(std::span<const asset_id>(&id, 1));
     return id;
+}
+
+void asset_database::prefer_restored_family_locked(std::optional<usize> waiting, usize firstNew) {
+    // Both the index and the next scan take the first record at each path. Removing the restored
+    // family again must expose the older record, even if all we restored was an orphaned .meta.
+    if (waiting.has_value()) {
+        std::rotate(
+          mEntries.begin() + static_cast<std::ptrdiff_t>(*waiting),
+          mEntries.begin() + static_cast<std::ptrdiff_t>(firstNew),
+          mEntries.end()
+        );
+    }
 }
 
 bool asset_database::erase_left_out_locked(const std::string &assetPath) {
@@ -3117,6 +3186,10 @@ core::result<std::vector<std::byte>> asset_database::capture_missing_asset(const
     const asset_record &owner = family.records.front().record;
     CONJURE_TRY(ensure_writable(owner.mountIndex, owner.relativePath));
     if (!restorable_asset_name(owner.relativePath) || is_cache_source(owner.mountIndex, owner.relativePath)) {
+        const std::string_view badName = first_unportable_name(owner.relativePath);
+        if (!badName.empty()) {
+            return unportable_delete_name(make_asset_path(mMounts[owner.mountIndex].name, owner.relativePath), badName);
+        }
         return core::error(core::error_code::INVALID_ARGUMENT, "the missing asset's name cannot be restored");
     }
     const std::string path = make_asset_path(mMounts[owner.mountIndex].name, owner.relativePath);
@@ -3197,7 +3270,17 @@ core::result<void> asset_database::restore_missing_asset(
     const std::string metaPath = meta_path_of(file);
     CONJURE_TRY_ASSIGN(const bool present, delete_file_present(files, file));
     CONJURE_TRY_ASSIGN(const bool hasMeta, delete_file_present(files, metaPath));
-    if (present || hasMeta || find_by_path(assetPath).has_value()) {
+    std::optional<usize> waiting = {};
+    bool occupied = present || hasMeta;
+    {
+        const std::shared_lock lock(mMutex);
+        const auto found = mIndexByPath.find(std::string(assetPath));
+        if (found != mIndexByPath.end()) {
+            waiting = found->second;
+            occupied = occupied || mEntries[*waiting].record.status != asset_record_status::MISSING_SOURCE;
+        }
+    }
+    if (occupied) {
         return core::error(core::error_code::ALREADY_EXISTS, std::format("'{}' or its .meta is in use", assetPath));
     }
     if (!meta.empty()) {
@@ -3208,6 +3291,7 @@ core::result<void> asset_database::restore_missing_asset(
     }
     {
         const std::unique_lock lock(mMutex);
+        const usize firstNew = mEntries.size();
         for (detail::snapshot_record &saved : family.records) {
             mEntries.push_back(entry{
               .record = std::move(saved.record),
@@ -3215,6 +3299,7 @@ core::result<void> asset_database::restore_missing_asset(
               .sideFiles = std::move(saved.sideFiles)
             });
         }
+        prefer_restored_family_locked(waiting, firstNew);
         rebuild_indexes_locked();
         rebuild_graphs_locked();
         detect_cycles_locked();

@@ -378,6 +378,12 @@ namespace conjure::assets::testing {
                 std::string path = {};
             };
 
+            struct before_rule {
+                operation kind = operation::OPEN_READ;
+                usize remaining = 0;
+                std::function<void()> callback = {};
+            };
+
             struct failure_rule {
                 std::string pathPart = {};
                 usize remaining = 0;       // matching calls until the one that fails; 0 when there is no rule
@@ -402,6 +408,7 @@ namespace conjure::assets::testing {
             std::vector<file_read> mReads = {};                         // guarded by mMutex
             std::array<failure_rule, OPERATION_COUNT> mFailures = {};   // guarded by mMutex
             std::vector<shown_file> mShown = {};                        // guarded by mMutex
+            before_rule mBefore = {};                                   // guarded by mMutex
 
         public:
             explicit probe_file_system(core::vfs::file_system &inner);
@@ -430,6 +437,12 @@ namespace conjure::assets::testing {
             /// Forgets the counted calls and the measured reads.
             /// </summary>
             void reset_counts();
+
+            /// <summary>
+            /// Runs one callback on the calling thread before the nth later call of this kind, even if it
+            /// will fail. The callback can change a file between two operations. Replaces any pending callback.
+            /// </summary>
+            void before_call(operation kind, usize nth, std::function<void()> callback);
 
             /// <summary>
             /// The nth (1-based) later call of 'kind' whose path contains 'pathPart' fails with

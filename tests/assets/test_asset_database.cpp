@@ -1437,6 +1437,72 @@ TEST_SUITE("assets/asset_database") {
         CHECK(fixture.fileSystem->exists("assets/prop.ta.meta"));
     }
 
+    TEST_CASE("regression - a source replaced between delete preflight and staging survives") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        fixture.write_source("prop.ta", "old");
+        fixture.scan_and_import();
+        const asset_id id = fixture.id_of("prop.ta");
+        const u64 revision = fixture.database->revision();
+        auto expected = file_contents(*fixture.fileSystem);
+        for (auto &[path, bytes] : expected) {
+            if (path == "assets/prop.ta") {
+                bytes = "replacement";
+            }
+        }
+        // The sidecar has moved. Another program replaces the source just before its rename.
+        fixture.probe.reset_counts();
+        fixture.probe.before_call(operation::RENAME, 2, [&] {
+            fixture.write_source("prop.ta", "replacement");
+        });
+        const auto refused = fixture.database->delete_asset(id);
+        REQUIRE_FALSE(refused.has_value());
+        CONJURE_CHECK_ERROR(refused, assets_error::IO_ERROR);
+        CHECK(refused.get_error().message().find("'assets/prop.ta' changed during deletion") != std::string::npos);
+        CHECK(fixture.probe.count(operation::REMOVE, "") == 0);
+        CHECK(fixture.database->revision() == revision);
+        CHECK(fixture.database->find_by_path("assets://prop.ta") == id);
+        CHECK(file_contents(*fixture.fileSystem) == expected);
+    }
+
+    TEST_CASE("regression - a failed delete keeps a new occupant and reports the saved original") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        fixture.write_source("prop.ta", "original");
+        fixture.scan_and_import();
+        const asset_id id = fixture.id_of("prop.ta");
+        const u64 revision = fixture.database->revision();
+        const auto meta = fixture.fileSystem->read_file("assets/prop.ta.meta");
+        CONJURE_REQUIRE_OK(meta);
+        // Both files have moved and the sidecar has been removed. The source removal then fails.
+        fixture.probe.before_call(operation::REMOVE, 2, [&] {
+            fixture.write_source("prop.ta", "new occupant");
+        });
+        fixture.probe.fail_call(operation::REMOVE, "", 2);
+        const auto refused = fixture.database->delete_asset(id);
+        REQUIRE_FALSE(refused.has_value());
+        CONJURE_CHECK_ERROR(refused, assets_error::IO_ERROR);
+        const std::string &message = refused.get_error().message();
+        CHECK(message.find("a new file occupies its path") != std::string::npos);
+        CHECK(fixture.database->revision() == revision);
+        CHECK(fixture.database->find_by_path("assets://prop.ta") == id);
+        const auto source = fixture.fileSystem->read_text_file("assets/prop.ta");
+        CONJURE_REQUIRE_OK(source);
+        CHECK(source.value() == "new occupant");
+        const auto restored = fixture.fileSystem->read_file("assets/prop.ta.meta");
+        CONJURE_REQUIRE_OK(restored);
+        CHECK(restored.value() == meta.value());
+        usize saved = 0;
+        for (const auto &[path, bytes] : file_contents(*fixture.fileSystem)) {
+            if (path.find(".tmp-delete-") != std::string::npos) {
+                CHECK(bytes == "original");
+                CHECK(message.find(path) != std::string::npos);
+                ++saved;
+            }
+        }
+        CHECK(saved == 1);
+    }
+
     TEST_CASE("regression - deleting a stale record never removes another asset at its path") {
         pipeline_fixture fixture = {};
         fixture.write_source("prop.ta", "old");
@@ -1472,6 +1538,74 @@ TEST_SUITE("assets/asset_database") {
         CONJURE_CHECK_ERROR(fixture.database->delete_asset(prop), assets_error::IO_ERROR);
         CHECK(fixture.database->find_by_path("assets://prop.ta") == prop);
         CHECK(file_contents(*fixture.fileSystem) == before);
+    }
+
+    TEST_CASE("regression - a delete leftover keeps its source or sidecar name when it fits") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        std::string source = "stone.ta";
+        std::string prefix = {};
+        usize failRename = 3;   // after staging both files, rollback restores the source first
+        SUBCASE("source") {
+            prefix = "assets/stone.ta.tmp-delete-";
+        }
+        SUBCASE("rewritten sidecar") {
+            failRename = 4;
+            prefix = "assets/stone.ta.meta.tmp-delete-";
+        }
+        SUBCASE("long source") {
+            source = std::string(210, 'a') + ".ta";
+            prefix = "assets/.tmp-delete-";
+        }
+        SUBCASE("a sidecar whose atomic recovery write needs room for a second suffix") {
+            source = std::string(170, 'a') + ".ta";
+            failRename = 4;
+            prefix = "assets/.tmp-delete-";
+        }
+        fixture.write_source(source, "original");
+        fixture.scan_and_import();
+        fixture.probe.fail_call(operation::REMOVE, "", 2);
+        fixture.probe.fail_call(operation::RENAME, "", failRename);
+        const auto refused = fixture.database->delete_asset(fixture.id_of(source));
+        REQUIRE_FALSE(refused.has_value());
+        usize saved = 0;
+        for (const auto &[path, bytes] : file_contents(*fixture.fileSystem)) {
+            if (path.find(".tmp-delete-") != std::string::npos) {
+                REQUIRE(path.starts_with(prefix));
+                CHECK(asset_id::parse(std::string_view(path).substr(prefix.size())).has_value());
+                CHECK_FALSE(bytes.empty());
+                CHECK(refused.get_error().message().find(path) != std::string::npos);
+                ++saved;
+            }
+        }
+        CHECK(saved == 1);
+    }
+
+    TEST_CASE("regression - scan warns once per delete leftover and leaves each one for recovery") {
+        pipeline_fixture fixture = {};
+        const std::array leftovers = {
+            std::format("art/stone.ta.tmp-delete-{}", test_id(1)),
+            std::format("art/stone.ta.meta.tmp-delete-{}", test_id(2)),
+            std::format("art/.tmp-delete-{}", test_id(3))
+        };
+        for (const std::string &name : leftovers) {
+            fixture.write_source(name, "recover");
+        }
+        fixture.write_source(std::format("art/other.ta.tmp-{}", test_id(4)), "ordinary temporary");
+        fixture.write_source("art/other.ta.tmp-delete-invalid", "unrelated");
+        conjure::testing::log_capture logs = {};
+        const auto scanned = fixture.database->scan();
+        CONJURE_REQUIRE_OK(scanned);
+        CHECK(scanned.value().filesScanned == 0);
+        CHECK(scanned.value().metasCreated == 0);
+        CHECK(fixture.database->record_count() == 0);
+        CHECK(logs.count(core::log_level::WARN) == leftovers.size());
+        for (const std::string &name : leftovers) {
+            CHECK(logs.contains(core::log_level::WARN, "assets://" + name));
+            const auto saved = fixture.fileSystem->read_text_file("assets/" + name);
+            CONJURE_REQUIRE_OK(saved);
+            CHECK(saved.value() == "recover");
+        }
     }
 
     TEST_CASE("regression - a failed rollback of an asset delete names the file kept for recovery") {
@@ -1807,6 +1941,39 @@ TEST_SUITE("assets/asset_database") {
         const std::string_view inside = "assets://sub/../inside.ta";
         CONJURE_REQUIRE_OK(fixture.database->create_asset(inside, test_importer::ID, bytes_of("x")));
         CHECK(fixture.fileSystem->exists("assets/inside.ta"));
+    }
+
+    TEST_CASE("regression - deleting an unportable name directs the user to the file manager") {
+        pipeline_fixture fixture(PROBED_DATABASE);
+        // A trailing dot is not portable, but the committed sidecar "prop.ta..meta" is.
+        fixture.write_source("prop.ta", "original");
+        fixture.probe.show_as("assets/prop.ta", "assets/prop.ta.");
+        write_committed_meta(*fixture.fileSystem, "assets/prop.ta.", 913);
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        const asset_id id = fixture.id_of("prop.ta.");
+        REQUIRE(id == test_id(913));
+        const u64 revision = fixture.database->revision();
+        const auto check = [&](const auto &refused) {
+            REQUIRE_FALSE(refused.has_value());
+            CONJURE_CHECK_ERROR(refused, core::error_code::INVALID_ARGUMENT);
+            const std::string &message = refused.get_error().message();
+            CHECK(message.find("prop.ta.") != std::string::npos);
+            CHECK(message.find("Rename") != std::string::npos);
+            CHECK(message.find("file manager") != std::string::npos);
+        };
+        SUBCASE("the source and sidecar are both present") {
+            const auto before = file_contents(*fixture.fileSystem);
+            check(fixture.database->delete_asset(id));
+            CHECK(file_contents(*fixture.fileSystem) == before);
+        }
+        SUBCASE("a missing source must also be restorable for undo") {
+            CONJURE_REQUIRE_OK(fixture.fileSystem->remove("assets/prop.ta"));
+            const auto before = file_contents(*fixture.fileSystem);
+            check(fixture.database->capture_missing_asset(id));
+            CHECK(file_contents(*fixture.fileSystem) == before);
+        }
+        CHECK(fixture.database->revision() == revision);
+        CHECK(fixture.database->find_by_path("assets://prop.ta.") == id);
     }
 
     TEST_CASE("regression - a source whose name is not portable gets no meta, and a line that says to rename it") {
@@ -3386,6 +3553,36 @@ TEST_SUITE("assets/asset_database") {
         CHECK(fixture.database->status_of(b) == asset_record_status::CYCLIC_DEPENDENCY);
         CHECK(fixture.database->find_by_path("assets://moved/a.ta") == std::optional<asset_id>(a));
         CHECK(fixture.database->find_by_path("assets://moved/b.ta") == std::optional<asset_id>(b));
+    }
+
+    TEST_CASE("regression - add_file restores a different uuid beside a missing record") {
+        pipeline_fixture fixture = {};
+        auto &database = *fixture.database;
+        auto &files = *fixture.fileSystem;
+        fixture.write_source("prop.ta", "first");
+        fixture.scan_and_import();
+        const auto old = fixture.id_of("prop.ta");
+        CONJURE_REQUIRE_OK(files.remove("assets/prop.ta.meta"));
+        fixture.scan_and_import();
+        const auto current = fixture.id_of("prop.ta");
+        REQUIRE(current != old);
+        const auto meta = files.read_file("assets/prop.ta.meta");
+        CONJURE_REQUIRE_OK(meta);
+        CONJURE_REQUIRE_OK(database.delete_asset(current));
+        REQUIRE(fixture.id_of("prop.ta") == old);
+        fixture.write_source("prop.ta", "restored");
+        CONJURE_CHECK_ERROR(database.add_file("assets://prop.ta"), core::error_code::ALREADY_EXISTS);
+        CHECK_FALSE(files.exists("assets/prop.ta.meta"));
+        CONJURE_REQUIRE_OK(files.write_file("assets/prop.ta.meta", meta.value()));
+        const auto restored = database.add_file("assets://prop.ta");
+        CONJURE_REQUIRE_OK(restored);
+        CHECK(restored.value() == current);
+        CHECK(fixture.id_of("prop.ta") == current);
+        CHECK(database.status_of(old) == asset_record_status::MISSING_SOURCE);
+        fixture.scan_and_import();
+        CHECK(fixture.id_of("prop.ta") == current);
+        CONJURE_REQUIRE_OK(database.delete_asset(current));
+        CHECK(fixture.id_of("prop.ta") == old);
     }
 
     TEST_CASE("asset_database - a record that shares its path is still found after the other record moved away") {
