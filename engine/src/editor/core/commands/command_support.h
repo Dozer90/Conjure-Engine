@@ -362,7 +362,7 @@ namespace conjure::editor::support {
     [[nodiscard]] core::vfs::file_system &source_files(assets::asset_database &database, const assets::asset_id &id);
 
     /// <summary>
-    /// The code of a command refused because its write set names a path in a read-only mount.
+    /// The code of a command refused because its write set names a path in a mount no command writes to.
     /// </summary>
     inline constexpr protocol_error_code READ_ONLY_MOUNT_CODE = protocol_error_code::READ_ONLY_MOUNT;
 
@@ -372,9 +372,10 @@ namespace conjure::editor::support {
     inline constexpr protocol_error_code CONTRACT_NAME_TAKEN_CODE = protocol_error_code::UI_CONTRACT_NAME_TAKEN;
 
     /// <summary>
-    /// The engine's content is read-only (docs/design/19_ui_system.md 20.1): READ_ONLY_MOUNT_CODE naming 'assetPath'
-    /// when it lies in a read-only mount of the asset database, success otherwise (a path of no known mount included:
-    /// the command's own checks answer for it). The ui.* and asset.* commands that write, prefab.create, prefab.apply,
+    /// The engine's content is read-only (docs/design/19_ui_system.md 20.1), and a module's content is edited in the
+    /// module's folder: READ_ONLY_MOUNT_CODE naming 'assetPath' when it lies in a read-only mount of the asset database
+    /// or in one over another file system than the project's, success otherwise (a path of no known mount included: the
+    /// command's own checks answer for it). The ui.* and asset.* commands that write, prefab.create, prefab.apply,
     /// scene.save and scene.save_as call it before their first write.
     /// </summary>
     [[nodiscard]] core::result<void> require_writable(editor_context &context, std::string_view assetPath);

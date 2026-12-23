@@ -122,6 +122,10 @@ core::result<void> module_content_file_system::enumerate(
         const bool wantDirectories = !has_flag(flags, core::vfs::enumerate_flags::FILES)
           || has_flag(flags, core::vfs::enumerate_flags::DIRECTORIES);
         for (const auto &entry : roots) {
+            // A folder deleted while its module is loaded must not end the listing of the other modules' content.
+            if (!entry.second->exists("")) {
+                continue;
+            }
             if (wantDirectories) {
                 core::vfs::file_stat stat = {};
                 stat.isDirectory = true;
@@ -197,7 +201,14 @@ core::result<module_content_file_system::route> module_content_file_system::reso
     const std::lock_guard<std::mutex> lock(mMutex);
     const auto found = mRoots.find(parts.first);
     if (found == mRoots.end()) {
-        return error(error_code::NOT_FOUND, std::format("no module content mounted as '{}'", parts.first));
+        return error(
+          error_code::NOT_FOUND,
+          std::format(
+            "no module content mounted as '{}' (an exported game holds module content in its pack: load it through "
+            "the asset manager)",
+            parts.first
+          )
+        );
     }
     route target = {};
     target.backend = found->second;

@@ -54,6 +54,7 @@ namespace conjure::engine {
 
     class ecs_module_consumer;
     class assets_module_consumer;
+    class module_content_file_system;
     class scripting_module_consumer;
 
     struct engine_services {
@@ -93,6 +94,10 @@ namespace conjure::engine {
 
         assets::importer_registry importers = {};
         std::unique_ptr<assets::asset_manager> assetManager = nullptr;
+        // The asset database's view of the modules' content folders, its "modules" mount. Not the modules:// backend
+        // of the mount table: the folder of a module inside the project is writable here, for its .meta files.
+        // Declared before the database, which holds a pointer to it.
+        std::shared_ptr<module_content_file_system> moduleSources = nullptr;
         std::unique_ptr<assets::asset_database> assetDatabase = nullptr;
         std::unique_ptr<assets::pack_reader> packReader = nullptr;
         std::unique_ptr<assets::polling_file_watcher> fileWatcher = nullptr;

@@ -4602,6 +4602,65 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(editor.context().undo().size() == entries);
     }
 
+    TEST_CASE("asset commands - a mount on another file system is refused, also when it is writable") {
+        // The content of a project's module is mounted this way. The commands write through the project's file system,
+        // where "materials/stone.cmat" of this mount is another file: a delete took the module's file and its undo
+        // wrote into the project folder.
+        core::vfs::memory_file_system vendor = {};
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path project = editor.project_directory();
+        const std::filesystem::path own = project / "assets" / "materials" / "own.cmat";
+        write_file(own, R"({"name": "own", "metallicFactor": 0.25})");
+        (void) editor.ok("asset.import", core::json::object({{"source", "materials/own.cmat"}}));
+        assets::asset_database *database = editor.context().asset_database();
+        REQUIRE(database != nullptr);
+        constexpr std::string_view STONE = R"({"name": "stone", "metallicFactor": 0.25})";
+        CONJURE_REQUIRE_OK(vendor.write_file("materials/stone.cmat", std::as_bytes(std::span(STONE))));
+        CONJURE_REQUIRE_OK(database->add_mount("vendor", "", vendor, false));
+        CONJURE_REQUIRE_OK(database->add_file("vendor://materials/stone.cmat"));
+        const std::string root = editor.create_entity("Cell");
+        const std::vector<std::string> rootBefore = project_root_entries(project);
+        const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+        const usize entries = editor.context().undo().size();
+
+        const auto refused = [&editor](std::string_view command, core::json::document args) {
+            CAPTURE(command);
+            const protocol_response response = editor.send(command, std::move(args));
+            CHECK_FALSE(response.ok);
+            CHECK(response.errorCode == support::READ_ONLY_MOUNT_CODE);
+            const bool named = response.errorMessage.find("lies in the vendor:// mount") != std::string::npos
+              && response.errorMessage.find("edit the file in the module's own folder") != std::string::npos;
+            CHECK_MESSAGE(named, response.errorMessage);
+        };
+        constexpr std::string_view PATH = "vendor://materials/stone.cmat";
+        refused("asset.set", core::json::object({{"asset", PATH}, {"path", "metallicFactor"}, {"value", 0.5}}));
+        refused("asset.delete", core::json::object({{"asset", PATH}}));
+        refused("asset.restore", core::json::object({{"path", PATH}, {"contentBase64", "e30="}}));
+        refused("asset.create_material", core::json::object({{"path", "vendor://materials/new"}}));
+        refused(
+          "asset.import",
+          core::json::object({{"source", own.generic_string()}, {"destination", "vendor://materials/copy.cmat"}})
+        );
+        refused("prefab.create", core::json::object({{"entity", root}, {"path", "vendor://prefabs/cell"}}));
+        refused("scene.save_as", core::json::object({{"path", "vendor://scenes/level"}}));
+
+        const core::result<std::string> text = vendor.read_text_file("materials/stone.cmat");
+        CONJURE_REQUIRE_OK(text);
+        CHECK(text.value() == STONE);
+        CHECK_FALSE(vendor.exists("materials/new.cmat"));
+        CHECK_FALSE(vendor.exists("materials/copy.cmat"));
+        CHECK_FALSE(vendor.exists("prefabs"));
+        CHECK_FALSE(vendor.exists("scenes"));
+        CHECK(project_root_entries(project) == rootBefore);
+        const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+        CHECK(editor.context().undo().size() == entries);
+
+        // Reading it and importing it again stay possible.
+        (void) editor.ok("asset.info", core::json::object({{"asset", PATH}}));
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", PATH}}));
+    }
+
     TEST_CASE("prefab.create - a path in a read-only mount is refused before anything is written") {
         // The engine's content is mounted read-only over a file system of its own; this mount stands in for it.
         core::vfs::memory_file_system vendor = {};

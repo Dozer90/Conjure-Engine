@@ -1175,7 +1175,8 @@ namespace conjure::editor::support {
           make_command(
             "ui.get",
             "Reads a UI document, the engine's included: its JSON tree (form TREE, the default) or its text (form "
-            "SOURCE), its revision for ui.edit's expectedRevision, and readOnly for the engine's content.",
+            "SOURCE), its revision for ui.edit's expectedRevision, and readOnly for the engine's content and a "
+            "module's.",
             R"({"type":"object","properties":{"path":{"type":"string"},)"
             R"("form":{"type":"string","enum":["TREE","SOURCE"]}},"required":["path"]})",
             R"({"type":"object","properties":{"path":{"type":"string"},"revision":{"type":"string"},)"

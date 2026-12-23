@@ -2637,6 +2637,7 @@ core::result<void> export_run::state::cook() {
         }
     }
     cook.includeAll = cook.roots.empty();
+    cook.skipPrefixes.emplace_back("modules://");   // an editor-only module's content is not the game's
 
     // The game's UI (docs/design/19_ui_system.md 18.5, 12.8): the registry is always included, never a root, so
     // a project with no startup scene still cooks every asset; the default family joins only when text uses it.

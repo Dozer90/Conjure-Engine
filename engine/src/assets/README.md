@@ -135,7 +135,11 @@ import reuses them (A9-5). The cooker alternates `dependency_closure` and `impor
 left to import (each source at most once per cook), because a source's dependencies are only known once it has been
 imported; only members of the final closure can fail the cook. With `includeAll`, `NO_IMPORTER` and `MISSING_SOURCE`
 records that `roots` and `alwaysInclude` do not name are not roots: each one outside the final closure becomes a
-`cook_report::warnings` entry, so a stray or deleted file does not block an export.
+`cook_report::warnings` entry, so a stray or deleted file does not block an export. `rootPrefixes` makes every record
+under an asset path prefix a root, with or without `includeAll`, and `skipPrefixes` keeps the records under one from
+being any, without a warning: the export takes the content of the modules it ships (`modules://<name>/`) and of no
+other. A stray under a root prefix is a warning too, and so is a `COOK_WHEN_REFERENCED` record there that nothing
+reaches.
 
 A damaged cached file (A9-6). `asset_cache::read()` checks every field and the payload's hash. `read_header()`, which is
 what a scan asks to decide whether a source is stale, checks the header and that the file has the size the header gives,
@@ -166,7 +170,10 @@ took up first (an export scans in the middle of a session).
 Mounts (`asset_mount`) address a root directory as `<name>://`. A mount added over another file system reads its
 sources, metas and side files there, while the cache and the snapshot stay in the database's: the engine's content is
 mounted that way as `engine://`, read-only, so its metas are committed, every edit of its assets is refused with
-`PERMISSION_DENIED`, and its uuids are claimed before a writable mount's. The hot reload controller and
+`PERMISSION_DENIED`, and its uuids are claimed before a writable mount's. The content of the project's modules is
+mounted that way too, as `modules://`, but writable, so that a scan can write its metas. It is the last mount:
+`open()` uses a snapshot whose mounts are the first ones configured, in their order, so a mount added after them costs
+no project a new import of everything. The hot reload controller and
 `find_by_file_path` see only the mounts on the database's own file system, the one the watcher watches.
 
 A mount's root can hold the cache: an assets folder outside the project is its own file system, mounted as `""`, and

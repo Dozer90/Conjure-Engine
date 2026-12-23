@@ -679,12 +679,27 @@ namespace conjure::editor::support {
             return core::result<void>::success();
         }
         for (const assets::asset_mount &mount : database->mounts()) {
-            if (mount.name == parts->mount && mount.readOnly) {
+            if (mount.name != parts->mount) {
+                continue;
+            }
+            if (mount.readOnly) {
                 return core::make_error(
                   READ_ONLY_MOUNT_CODE,
                   std::format(
                     "'{}' lies in the read-only {}:// mount (the engine's content), which no command changes; make a "
                     "copy under assets:// to change it",
+                    assetPath,
+                    mount.name
+                  )
+                );
+            }
+            // The commands write through the project's file system, where this mount's paths name other files.
+            if (mount.fileSystem != &database->vfs()) {
+                return core::make_error(
+                  READ_ONLY_MOUNT_CODE,
+                  std::format(
+                    "'{}' lies in the {}:// mount (a module's content), which no command changes; edit the file in the "
+                    "module's own folder",
                     assetPath,
                     mount.name
                   )

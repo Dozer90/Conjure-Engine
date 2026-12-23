@@ -13,21 +13,31 @@
 #include "conjure/modules/module_registry.h"
 #include "conjure/modules/module_types.h"
 
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
 
 // The assets module consumer (docs/design/07_modules.md 9 "Needs from assets", R24, R37): instantiates the
 // importer and asset-type factories a module registered (assets::importer_extension_desc /
-// asset_type_extension_desc), mounts the manifest's content directories as modules://<name>/ and undoes
-// both on detach. Asset residency is the manager's, and a type's loader and payload deleters are code of
-// the module (code sweep A14-2, L-conc-1): the consumer vetoes an unload or a reload while an asset of
-// one of the module's types is loaded or in flight. A type or importer that still cannot be unregistered
-// at detach (an unload without the pre-check, at shutdown) is reported by live_use_count(), so the module
-// manager faults the module and does not close its binary under that code; a FAULTED module's binary
-// stays mapped until the process exits, after the module manager itself is gone.
+// asset_type_extension_desc), mounts the manifest's content directory as modules://<name>/, shows it to the
+// asset database under the same name and undoes all of it on detach. Asset residency is the manager's, and a
+// type's loader and payload deleters are code of the module (code sweep A14-2, L-conc-1): the consumer vetoes an
+// unload or a reload while an asset of one of the module's types is loaded or in flight. A type or
+// importer that still cannot be unregistered at detach (an unload without the pre-check, at shutdown) is reported
+// by live_use_count(), so the module manager faults the module and does not close its binary under that code; a
+// FAULTED module's binary stays mapped until the process exits, after the module manager itself is gone.
 
 namespace conjure::engine {
+
+    /// <summary>
+    /// Where the asset database finds the content of the modules, and which folders are its own already.
+    /// </summary>
+    struct module_content_indexing {
+        std::shared_ptr<module_content_file_system> sources = nullptr;   // null: no content is indexed
+        std::filesystem::path projectRoot = {};   // content below it is the game maker's own, so its root is writable
+        std::filesystem::path assetsRoot = {};    // content that overlaps it is assets:// already and is not indexed
+    };
 
     class assets_module_consumer final : public modules::module_consumer {
         private:
@@ -37,12 +47,14 @@ namespace conjure::engine {
                 std::vector<std::string> importerIds = {};        // after detach: the ones it could not unregister
                 std::vector<assets::asset_type_id> types = {};   // after detach: the ones it could not unregister
                 bool contentMounted = false;
+                bool contentIndexed = false;                      // the asset database's view holds a root for it
                 bool detached = false;                            // detach ran; the record keeps only stuck types
             };
 
             assets::asset_type_registry *mTypes = nullptr;
             assets::importer_registry *mImporters = nullptr;
             std::shared_ptr<module_content_file_system> mContent = nullptr;
+            module_content_indexing mIndexing = {};
             core::string_id mName = {};
             std::vector<module_record> mRecords = {};
 
@@ -50,7 +62,8 @@ namespace conjure::engine {
             assets_module_consumer(
               assets::asset_type_registry &types,
               assets::importer_registry &importers,
-              std::shared_ptr<module_content_file_system> content
+              std::shared_ptr<module_content_file_system> content,
+              module_content_indexing indexing = {}
             );
             ~assets_module_consumer() override;
 
@@ -71,7 +84,9 @@ namespace conjure::engine {
             ) override;
 
             /// <summary>
-            /// Registers the importers and types and mounts the first content directory as modules://<name>/.
+            /// Registers the importers and types and mounts the first content directory as modules://<name>/. The
+            /// asset database gets the same folder under the same name, writable when it lies in the project, unless
+            /// the folder is missing, overlaps the project's assets folder or holds the project.
             /// </summary>
             void attach(
               modules::module_id id,
@@ -112,5 +127,6 @@ namespace conjure::engine {
         private:
             [[nodiscard]] module_record *find_record(modules::module_id id) noexcept;
             [[nodiscard]] const module_record *find_record(modules::module_id id) const noexcept;
+            [[nodiscard]] bool index_content(const std::string &moduleName, const std::filesystem::path &directory);
     };
 }

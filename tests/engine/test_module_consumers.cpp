@@ -1,7 +1,10 @@
 #include "conjure/testing/doctest.h"
 
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/temp_directory.h"
+#include "engine_test_support.h"
 
+#include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_extension_desc.h"
 #include "conjure/assets/asset_importer.h"
 #include "conjure/assets/asset_manager.h"
@@ -16,6 +19,7 @@
 #include "conjure/core/string_id.h"
 #include "conjure/core/types.h"
 #include "conjure/core/vfs/memory_file_system.h"
+#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/ecs/component.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/component_type_desc.h"
@@ -25,6 +29,9 @@
 #include "conjure/ecs/serialization.h"
 #include "conjure/ecs/system.h"
 #include "conjure/ecs/world.h"
+#include "conjure/engine/application.h"
+#include "conjure/engine/engine_config.h"
+#include "conjure/engine/project.h"
 #include "conjure/modules/module_consumer.h"
 #include "conjure/modules/module_context.h"
 #include "conjure/modules/module_entry.h"
@@ -49,15 +56,19 @@
     #include "conjure/scripting/script_runtime.h"
 #endif
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstring>
+#include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -207,6 +218,18 @@ namespace {
             registrar.register_extension(described);
         }
     };
+
+    /// <summary>
+    /// An application over a project, which runs until it is told to stop.
+    /// </summary>
+    [[nodiscard]] application_desc module_content_app(project loaded) {
+        engine_config config = engine_test::inline_config();
+        config.projectPath = loaded.root_directory();
+        loaded.apply_to(config);
+        application_desc desc = engine_test::make_desc(config);
+        desc.project = std::move(loaded);
+        return desc;
+    }
 
     /// <summary>
     /// The bytes of a label value, for world::add_raw (which copies them through the type's ops.copy).
@@ -1539,6 +1562,97 @@ TEST_SUITE("engine/module_consumers") {
         CONJURE_REQUIRE_OK(content.remove_root("alpha"));
         CONJURE_CHECK_ERROR(content.remove_root("alpha"), core::error_code::NOT_FOUND);
         CHECK(content.roots().empty());
+    }
+
+    TEST_CASE("module_content_file_system - listing the root skips a module whose folder is gone") {
+        const temp_directory directory("module_content_gone");
+        CONJURE_REQUIRE_OK(directory.write_text("kept/a.bytes", "a"));
+        CONJURE_REQUIRE_OK(directory.write_text("removed/b.bytes", "b"));
+        module_content_file_system content = {};
+        for (const std::string_view name : {"kept", "removed"}) {
+            CONJURE_REQUIRE_OK(
+              content.add_root(name, std::make_shared<core::vfs::native_file_system>(directory.path() / name, true))
+            );
+        }
+        std::error_code error = {};
+        std::filesystem::remove_all(directory.path() / "removed", error);
+        REQUIRE_FALSE(error);
+
+        std::vector<std::string> listed = {};
+        const core::vfs::enumerate_callback collect = [&listed](std::string_view path, const core::vfs::file_stat &) {
+            listed.emplace_back(path);
+        };
+        CONJURE_REQUIRE_OK(content.enumerate("", core::vfs::enumerate_flags::RECURSIVE, collect));
+        std::sort(listed.begin(), listed.end());
+        CHECK(listed == std::vector<std::string>{"kept", "kept/a.bytes"});
+
+        const core::result<std::vector<std::byte>> unknown = content.read_file("beta/x.bytes");
+        CONJURE_CHECK_ERROR(unknown, core::error_code::NOT_FOUND);
+        CHECK(unknown.get_error().message().find("load it through the asset manager") != std::string::npos);
+    }
+
+    TEST_CASE("modules - the content of a module loaded at startup is an asset of the project") {
+        log_capture logs = {};
+        const temp_directory directory("module_content_assets");
+        const project loaded = engine_test::write_project(directory.path() / "project", "content");
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/modules/pack_a/module.json",
+          R"({"schema": 1, "name": "pack_a", "version": "1.0.0", "kind": "plugin", "engine": "*",
+          "content": ["content"]})"
+        ));
+        CONJURE_REQUIRE_OK(directory.write_text("project/modules/pack_a/content/maps/level.bytes", "level one"));
+        assets::asset_id first = {};
+        // The second start reads the .meta file the first one wrote, so a reference to the asset holds.
+        for (u32 start = 0; start < 2; ++start) {
+            CAPTURE(start);
+            application app(module_content_app(loaded));
+            CONJURE_REQUIRE_OK(app.initialise());
+            const assets::asset_database *database = app.context().assetDatabase;
+            REQUIRE(database != nullptr);
+            const std::optional<assets::asset_id> id = database->find_by_path("modules://pack_a/maps/level.bytes");
+            REQUIRE(id.has_value());
+            CHECK(database->find(*id)->status == assets::asset_record_status::OK);
+            CHECK(std::filesystem::is_regular_file(
+              directory.path() / "project/modules/pack_a/content/maps/level.bytes.meta"
+            ));
+            if (start == 0) {
+                first = *id;
+            }
+            CHECK(*id == first);
+            REQUIRE(app.context().assets != nullptr);
+            {
+                const assets::asset_handle handle = app.context().assets->load(*id);
+                app.context().assets->flush();
+                CHECK(handle.state() == assets::asset_state::LOADED);
+            }
+            app.shutdown();
+        }
+    }
+
+    TEST_CASE("regression - F034 a game module whose content is the assets folder adds no asset twice") {
+        log_capture logs = {};
+        const temp_directory directory("module_content_is_assets");
+        const project loaded = engine_test::write_project(directory.path() / "project", "content");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/level.bytes", "level one"));
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/module.json",
+          R"({"schema": 1, "name": "game_module", "version": "1.0.0", "kind": "game", "engine": "*",
+          "content": ["assets"]})"
+        ));
+        application app(module_content_app(loaded));
+        CONJURE_REQUIRE_OK(app.initialise());
+        const assets::asset_database *database = app.context().assetDatabase;
+        REQUIRE(database != nullptr);
+        CHECK(app.context().modules->registry().find(core::string_id("game_module")).is_valid());
+        CHECK(database->find_by_path("assets://level.bytes").has_value());
+        for (const assets::asset_record &record : database->records()) {
+            const std::optional<std::string> path = database->asset_path_of(record.id);
+            REQUIRE(path.has_value());
+            CAPTURE(*path);
+            CHECK(record.status != assets::asset_record_status::DUPLICATE_UUID);
+            CHECK_FALSE(path->starts_with("modules://"));
+        }
+        app.shutdown();
     }
 
     TEST_CASE("assets_module_consumer - validate rejects records without factories or with known names") {

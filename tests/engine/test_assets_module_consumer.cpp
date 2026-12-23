@@ -2,6 +2,7 @@
 
 #include "conjure/testing/assert_capture.h"
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/temp_directory.h"
 
 #include "conjure/assets/asset_extension_desc.h"
 #include "conjure/assets/asset_importer.h"
@@ -39,6 +40,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -244,6 +246,51 @@ namespace {
     };
 
     /*-----------------------------------------------------------------------*/
+    // A module with a content folder, and the asset database's view of it.
+
+    struct content_fixture {
+        testing::temp_directory directory = testing::temp_directory("assets_module_content");
+        assets::asset_type_registry types = {};
+        assets::importer_registry importers = {};
+        std::shared_ptr<module_content_file_system> sources = std::make_shared<module_content_file_system>();
+        modules::service_table services = {};
+        modules::module_registration_set set = {};
+        modules::module_manifest manifest = {};
+        modules::module_id id = {};
+        std::unique_ptr<assets_module_consumer> consumer = nullptr;
+        std::unique_ptr<modules::module_context> context = nullptr;
+
+        content_fixture() {
+            CONJURE_REQUIRE_OK(directory.write_text("project/assets/own.bytes", "own"));
+            manifest.name = "pack";
+            manifest.kind = modules::module_kind::PLUGIN;
+            id.index = 6;
+            id.generation = 1;
+            module_content_indexing indexing = {};
+            indexing.sources = sources;
+            indexing.projectRoot = directory.path() / "project";
+            indexing.assetsRoot = directory.path() / "project" / "assets";
+            consumer = std::make_unique<assets_module_consumer>(types, importers, nullptr, std::move(indexing));
+        }
+
+        /// <summary>
+        /// Attaches a module whose manifest lies in 'root' (below the fixture's folder) and names 'content'.
+        /// </summary>
+        void attach(std::string_view root, std::string content) {
+            manifest.contentDirectories = {std::move(content)};
+            context = std::make_unique<modules::module_context>(
+              id,
+              modules::module_host_kind::TEST,
+              modules::host_engine_version(),
+              manifest,
+              directory.path() / root,
+              services
+            );
+            consumer->attach(id, *context, set);
+        }
+    };
+
+    /*-----------------------------------------------------------------------*/
     // A static module that registers the plugin type, for the module manager cases.
 
     [[nodiscard]] modules::module_entry_status plugin_entry(modules::module_context &context) {
@@ -416,6 +463,110 @@ TEST_SUITE("engine/module_consumers") {
         CHECK(manager.registry().last_error(id).is(modules::module_error::FAULTED));
         CHECK(fixture.manager->types().find(plugin_type()) != nullptr);
         handle.reset();
+    }
+
+    TEST_CASE("assets_module_consumer - the asset database sees a module's content, writable only in the project") {
+        testing::log_capture logs = {};
+        content_fixture fixture = {};
+        std::string root = "project/modules/pack";
+        std::string content = "content";
+        bool writable = true;
+        SUBCASE("a module of the project") {}
+        SUBCASE("a content folder with a letter outside ASCII") {
+            content = "inh\xC3\xA4lt";
+        }
+        SUBCASE("a plugin outside it") {
+            root = "plugins/pack";
+            writable = false;
+        }
+        SUBCASE("a folder beside the project whose name starts with the project's") {
+            root = "project_tools/pack";
+            writable = false;
+        }
+        CONJURE_REQUIRE_OK(fixture.directory.write_text(root + "/content/maps/level.bytes", "level"));
+        std::error_code renamed = {};
+        const std::filesystem::path module = fixture.directory.path() / root;
+        std::filesystem::rename(module / "content", module / std::u8string(content.begin(), content.end()), renamed);
+        REQUIRE_FALSE(renamed);
+        fixture.attach(root, content);
+        CHECK(fixture.sources->roots() == std::vector<std::string>{"pack"});
+        const core::result<std::string> text = fixture.sources->read_text_file("pack/maps/level.bytes");
+        CONJURE_REQUIRE_OK(text);
+        CHECK(text.value() == "level");
+        CHECK(fixture.sources->write_text_file("pack/maps/level.bytes.meta", "{}").has_value() == writable);
+        // What a module opens as a file is never writable.
+        CONJURE_CHECK_OK(fixture.consumer->content().read_file("pack/maps/level.bytes"));
+        CHECK_FALSE(fixture.consumer->content().write_text_file("pack/maps/other.bytes", "x").has_value());
+        CHECK(logs.count(core::log_level::WARN) == 0);
+
+        fixture.consumer->detach(fixture.id, nullptr);
+        CHECK(fixture.sources->roots().empty());
+        CHECK(fixture.consumer->content().roots().empty());
+    }
+
+    TEST_CASE("assets_module_consumer - content that overlaps the assets folder or holds the project is not indexed") {
+        testing::log_capture logs = {};
+        content_fixture fixture = {};
+        std::string content = {};
+        std::string root = "project";
+        std::string_view warning = {};
+        SUBCASE("it is the assets folder") {
+            content = "assets";
+        }
+        SUBCASE("it is the assets folder, spelled another way") {
+            root = "project/assets/..";
+            content = "assets/.";
+        }
+        SUBCASE("it lies in the assets folder") {
+            CONJURE_REQUIRE_OK(fixture.directory.write_text("project/assets/maps/level.bytes", "level"));
+            content = "assets/maps";
+        }
+        SUBCASE("it is the project folder") {
+            content = ".";
+            warning = "holds the whole project";
+        }
+        SUBCASE("it holds the project folder") {
+            root = ".";
+            content = ".";
+            warning = "holds the whole project";
+        }
+        fixture.attach(root, content);
+        CHECK(fixture.sources->roots().empty());
+        CHECK(fixture.consumer->content().roots() == std::vector<std::string>{"pack"});
+        CHECK(logs.count(core::log_level::WARN) == (warning.empty() ? 0 : 1));
+        if (!warning.empty()) {
+            CHECK(logs.contains(core::log_level::WARN, warning));
+        }
+        fixture.consumer->detach(fixture.id, nullptr);
+        CHECK(fixture.consumer->content().roots().empty());
+    }
+
+    TEST_CASE("assets_module_consumer - content that holds an assets folder elsewhere is not indexed") {
+        // "assets_root" may name a folder outside the project, and that one may lie in a plugin's content.
+        testing::log_capture logs = {};
+        content_fixture fixture = {};
+        CONJURE_REQUIRE_OK(fixture.directory.write_text("shared/content/game/own.bytes", "own"));
+        module_content_indexing indexing = {};
+        indexing.sources = fixture.sources;
+        indexing.projectRoot = fixture.directory.path() / "project";
+        indexing.assetsRoot = fixture.directory.path() / "shared" / "content" / "game";
+        fixture.consumer =
+          std::make_unique<assets_module_consumer>(fixture.types, fixture.importers, nullptr, std::move(indexing));
+        fixture.attach("shared", "content");
+        CHECK(fixture.sources->roots().empty());
+        CHECK(logs.contains(core::log_level::WARN, "holds the project's assets folder"));
+    }
+
+    TEST_CASE("assets_module_consumer - a content folder that does not exist is a warning and is not indexed") {
+        testing::log_capture logs = {};
+        content_fixture fixture = {};
+        CONJURE_REQUIRE_OK(fixture.directory.write_text("project/modules/pack/module.json", "{}"));
+        fixture.attach("project/modules/pack", "content");
+        CHECK(fixture.sources->roots().empty());
+        CHECK(logs.contains(core::log_level::WARN, "module 'pack': content folder"));
+        CHECK(logs.contains(core::log_level::WARN, "does not exist"));
+        fixture.consumer->detach(fixture.id, nullptr);
+        CHECK(fixture.consumer->content().roots().empty());
     }
 
     TEST_CASE("assets_module_consumer - the module manager unloads a module once its assets are collected") {

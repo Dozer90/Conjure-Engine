@@ -20,7 +20,9 @@ go through `application::step_frame()`.
 ## Startup and frame
 
 `application::initialise()` runs the twenty steps of 06 3.4: log sinks, `validate()`, the job system, frame
-memory, the vfs mounts (`project://`, `assets://`, `engine://`, `cooked://`; `modules://` joins at step 15),
+memory, the vfs mounts (`project://`, `assets://`, `engine://`, `cooked://`; `modules://` joins at step 15, and the
+content folder of each loaded module is also in the asset database's `modules` mount, `engine_services::moduleSources`,
+which writes `.meta` files only for a module inside the project),
 then the adapters in the order platform, rhi, assets, ecs, scene, audio, physics, renderer, ui, scripting,
 modules (step 15; a module that hands the engine a subsystem through the `application` service fails to load, since
 the engine cannot yet destroy it before the module's library unloads, issue #351), the user-added subsystems (step

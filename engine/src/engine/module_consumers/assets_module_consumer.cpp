@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <format>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 using namespace conjure;
@@ -35,6 +36,27 @@ namespace {
           detail
         );
     }
+
+    /// <summary>
+    /// The path the file system knows a folder by, so that two spellings of one folder compare equal. A folder that
+    /// cannot be resolved keeps its own spelling.
+    /// </summary>
+    [[nodiscard]] std::filesystem::path assets_module_consumer_canonical(const std::filesystem::path &path) {
+        std::error_code failed = {};
+        const std::filesystem::path resolved = std::filesystem::weakly_canonical(path, failed);
+        return failed ? path.lexically_normal() : resolved;
+    }
+
+    /// <summary>
+    /// True when 'path' is 'folder' or lies below it; both canonical.
+    /// </summary>
+    [[nodiscard]] bool assets_module_consumer_is_within(
+      const std::filesystem::path &path,
+      const std::filesystem::path &folder
+    ) {
+        const std::filesystem::path relative = path.lexically_relative(folder);
+        return !relative.empty() && *relative.begin() != "..";
+    }
 }
 
 /*===========================================================================*/
@@ -44,11 +66,13 @@ namespace {
 assets_module_consumer::assets_module_consumer(
   assets::asset_type_registry &types,
   assets::importer_registry &importers,
-  std::shared_ptr<module_content_file_system> content
+  std::shared_ptr<module_content_file_system> content,
+  module_content_indexing indexing
 ) :
     mTypes(&types),
     mImporters(&importers),
     mContent(std::move(content)),
+    mIndexing(std::move(indexing)),
     mName(core::string_id::intern("assets")) {
     if (mContent == nullptr) {
         mContent = std::make_shared<module_content_file_system>();
@@ -147,7 +171,8 @@ void assets_module_consumer::attach(
               record.name
             );
         }
-        const std::filesystem::path root = context.root_directory() / manifest.contentDirectories.front();
+        const std::string &folder = manifest.contentDirectories.front();   // UTF-8, as the manifest is
+        const std::filesystem::path root = context.root_directory() / std::u8string(folder.begin(), folder.end());
         const core::result<void> mounted =
           mContent->add_root(record.name, std::make_shared<core::vfs::native_file_system>(root, true));
         if (mounted.has_value()) {
@@ -160,6 +185,7 @@ void assets_module_consumer::attach(
               mounted.get_error().to_string()
             );
         }
+        record.contentIndexed = index_content(record.name, root);
     }
     mRecords.push_back(std::move(record));
 }
@@ -224,12 +250,17 @@ void assets_module_consumer::detach(modules::module_id id, modules::reload_conte
         const core::result<void> unmounted = mContent->remove_root(record->name);
         CONJURE_UNUSED(unmounted);
     }
+    if (record->contentIndexed) {
+        const core::result<void> removed = mIndexing.sources->remove_root(record->name);
+        CONJURE_UNUSED(removed);
+    }
     if (!stuck.empty() || !stuckImporters.empty()) {
         // The registries still hold a loader or an importer the module built, so the record stays and
         // live_use_count() reports it: the module manager then keeps the binary resident.
         record->importerIds = std::move(stuckImporters);
         record->types = std::move(stuck);
         record->contentMounted = false;
+        record->contentIndexed = false;
         record->detached = true;
         return;
     }
@@ -285,4 +316,68 @@ const assets_module_consumer::module_record *assets_module_consumer::find_record
         }
     }
     return nullptr;
+}
+
+bool assets_module_consumer::index_content(const std::string &moduleName, const std::filesystem::path &directory) {
+    if (mIndexing.sources == nullptr) {
+        return false;
+    }
+    const std::filesystem::path root = assets_module_consumer_canonical(directory);
+    std::error_code ignored = {};
+    if (!std::filesystem::is_directory(root, ignored)) {
+        CONJURE_LOG_WARN(
+          LOG_ENGINE,
+          "module '{}': content folder '{}' does not exist",
+          moduleName,
+          directory.generic_string()
+        );
+        return false;
+    }
+    // One file under two mounts would be two records with one uuid.
+    const std::filesystem::path assetsRoot = assets_module_consumer_canonical(mIndexing.assetsRoot);
+    if (assets_module_consumer_is_within(root, assetsRoot)) {
+        CONJURE_LOG_INFO(
+          LOG_ENGINE,
+          "module '{}': content '{}' is in the project's assets folder; its files are assets:// assets and are not "
+          "indexed as modules://{}/",
+          moduleName,
+          directory.generic_string(),
+          moduleName
+        );
+        return false;
+    }
+    const std::filesystem::path projectRoot = assets_module_consumer_canonical(mIndexing.projectRoot);
+    if (assets_module_consumer_is_within(projectRoot, root)) {
+        CONJURE_LOG_WARN(
+          LOG_ENGINE,
+          "module '{}': content '{}' holds the whole project; name a folder of its own",
+          moduleName,
+          directory.generic_string()
+        );
+        return false;
+    }
+    if (assets_module_consumer_is_within(assetsRoot, root)) {
+        CONJURE_LOG_WARN(
+          LOG_ENGINE,
+          "module '{}': content '{}' holds the project's assets folder; its files are not indexed as modules://{}/; "
+          "name a folder of its own",
+          moduleName,
+          directory.generic_string(),
+          moduleName
+        );
+        return false;
+    }
+    // A plugin outside the project is somebody else's: the scan reads its .meta files and writes none.
+    const bool writable = assets_module_consumer_is_within(root, projectRoot);
+    const core::result<void> added =
+      mIndexing.sources->add_root(moduleName, std::make_shared<core::vfs::native_file_system>(root, !writable));
+    if (!added.has_value()) {
+        CONJURE_LOG_ERROR(
+          LOG_ENGINE,
+          "assets module consumer: content of module '{}' could not be indexed: {}",
+          moduleName,
+          added.get_error().to_string()
+        );
+    }
+    return added.has_value();
 }

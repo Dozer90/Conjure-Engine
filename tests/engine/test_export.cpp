@@ -6400,22 +6400,32 @@ namespace {
     }
 
     /// <summary>
-    /// The project's own files in the exported pack, sorted, without "assets://", one after the other ("a, b").
+    /// The files of the exported pack whose path starts with 'prefix', sorted, without it, one after the other
+    /// ("a, b").
     /// </summary>
-    [[nodiscard]] std::string exported_project_assets(const temp_directory &directory) {
-        constexpr std::string_view PREFIX = "assets://";
+    [[nodiscard]] std::string exported_assets(const temp_directory &directory, std::string_view prefix) {
         const core::result<core::json::document> manifest =
           core::json::document::parse_file(directory.path() / "out" / "cooked" / "manifest.json");
         CONJURE_REQUIRE_OK(manifest);
         std::vector<std::string> paths = {};
         for (const core::json::value entry : manifest.value().root()) {
             const std::string_view name = entry["name"].as_string();
-            if (name.starts_with(PREFIX)) {
-                paths.emplace_back(name.substr(PREFIX.size()));
+            if (name.starts_with(prefix)) {
+                paths.emplace_back(name.substr(prefix.size()));
             }
         }
         std::sort(paths.begin(), paths.end());
         return joined_paths(paths);
+    }
+
+    // The project's own files.
+    [[nodiscard]] std::string exported_project_assets(const temp_directory &directory) {
+        return exported_assets(directory, "assets://");
+    }
+
+    // The files of modules, as "<module>/<file>".
+    [[nodiscard]] std::string exported_module_assets(const temp_directory &directory) {
+        return exported_assets(directory, "modules://");
     }
 }
 
@@ -6579,6 +6589,31 @@ TEST_SUITE("engine/export_script_assets") {
           "The plugin 'extras' has a content folder. Exported games don't include it yet.";
         CHECK(count_warnings(ran.value(), WARNING) == expected);
         CHECK(count_warnings(ran.value(), "content folder") == expected);
+    }
+
+    TEST_CASE("regression - F034 the content of an editor-only module stays out of an export of everything") {
+        // A project without a startup scene exports every asset, and an editor's tool is none of the game's.
+        log_capture logs = {};
+        const temp_directory directory("engine_export_editor_content");
+        const project loaded = engine_test::write_project(directory.path() / "project", "content");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/modules/tools/module.json",
+          R"({"schema": 1, "name": "tools", "version": "1.0.0", "kind": "plugin", "engine": "*", "editorOnly": true,
+          "content": ["content"]})"
+        ));
+        CONJURE_REQUIRE_OK(directory.write_text("project/modules/tools/content/brush.bytes", "brush"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/modules/tools/content/readme.txt", "no importer reads this"));
+        const core::result<export_report> ran = export_content(loaded, directory.path() / "out");
+        CONJURE_REQUIRE_OK(ran);
+        // The editor did index it, so nothing but the rule keeps it out.
+        CHECK(std::filesystem::is_regular_file(
+          directory.path() / "project/modules/tools/content/brush.bytes.meta"
+        ));
+        CHECK(ran.value().modulesExported == 0);
+        CHECK(exported_project_assets(directory) == "data/notes.bytes");
+        CHECK(exported_module_assets(directory) == "");
+        CHECK(count_warnings(ran.value(), "modules://") == 0);
     }
 
     TEST_CASE("export_pipeline - an export sees which assets came and went while the project was open") {

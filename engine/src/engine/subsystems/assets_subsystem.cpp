@@ -1,5 +1,7 @@
 #include "engine/subsystems/assets_subsystem.h"
 
+#include "engine/module_consumers/module_content_file_system.h"
+
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/engine_time.h"
@@ -125,6 +127,16 @@ core::result<void> assets_subsystem::startup(engine_context &context) {
                 return database_error("mounting the engine content", engineMounted.get_error());
             }
         }
+        // The content folders of the modules, which modules_subsystem adds as it loads them, before the first scan.
+        // Always the last mount: a snapshot written before this mount existed still fits the ones ahead of it.
+        if (context.project != nullptr) {
+            mServices->moduleSources = std::make_shared<module_content_file_system>();
+            const core::result<void> modulesMounted =
+              mServices->assetDatabase->add_mount("modules", "", *mServices->moduleSources, false);
+            if (!modulesMounted.has_value()) {
+                return database_error("mounting the module content", modulesMounted.get_error());
+            }
+        }
         if (!mAssetsMountRoot.empty()) {
             const core::result<void> created = databaseFileSystem->create_directories(mAssetsMountRoot);
             if (!created.has_value()) {
@@ -236,6 +248,7 @@ void assets_subsystem::shutdown(engine_context &context) {
     }
     mServices->assetManager.reset();
     mServices->assetDatabase.reset();
+    mServices->moduleSources.reset();   // after the database, whose mount reads through it
     mServices->packReader.reset();
 }
 

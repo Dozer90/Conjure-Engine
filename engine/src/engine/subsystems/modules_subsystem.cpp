@@ -131,10 +131,17 @@ core::result<void> modules_subsystem::startup(engine_context &context) {
     mServices->ecsConsumer->set_archive_release_hook(
       modules_subsystem_release_hook(mServices, assets::component_release_reason::MODULE_CHANGE)
     );
+    module_content_indexing indexing = {};
+    if (context.project != nullptr) {
+        indexing.sources = mServices->moduleSources;   // null in an exported game, whose pack holds the content
+        indexing.projectRoot = context.project->root_directory();
+        indexing.assetsRoot = context.project->assets_directory();
+    }
     mServices->assetsConsumer = std::make_unique<assets_module_consumer>(
       mServices->assetManager->types(),
       mServices->importers,
-      std::make_shared<module_content_file_system>()
+      std::make_shared<module_content_file_system>(),
+      std::move(indexing)
     );
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     mServices->scriptingConsumer = std::make_unique<scripting_module_consumer>(mServices->scripting.get());
