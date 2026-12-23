@@ -3,8 +3,10 @@
 #include "assets_test_support.h"
 
 #include "conjure/assets/asset_cache.h"
+#include "conjure/assets/asset_cooker.h"
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_meta.h"
+#include "conjure/assets/asset_pack.h"
 
 #include <algorithm>
 #include <array>
@@ -1066,6 +1068,62 @@ TEST_SUITE("assets/import_cache") {
         CHECK(fixture.database->status_of(copy) == std::optional(asset_record_status::OK));
     }
 
+    TEST_CASE("regression - A9-4 an export right after the copy is deleted in the editor reaches the refused source") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        const imported_robot original = import_robot(fixture);
+        const std::string source = fixture.fileSystem->read_text_file("assets/robot.ta").value();
+        const std::string meta = fixture.fileSystem->read_text_file("assets/robot.ta.meta").value();
+        // A scene that names the mesh and not the model, as a converted model prefab does.
+        fixture.write_source("scene.ta", "dep " + original.body.to_string() + "\nscene");
+        fixture.scan_and_import();
+        const asset_id scene = fixture.id_of("scene.ta");
+        const asset_id copy = copy_takes_body_while_robot_is_away(fixture, original);
+        fixture.write_source("robot.ta", source);
+        CONJURE_REQUIRE_OK(fixture.fileSystem->write_file("assets/robot.ta.meta", bytes_of(meta)));
+        fixture.scan_and_import();
+        REQUIRE(fixture.database->status_of(original.robot) == std::optional(asset_record_status::IMPORT_FAILED));
+
+        // The user deletes the copy in the editor and exports at once, with no start and no import in between.
+        // The record and the cached file under the uuid were the copy's, so only the cook's own scan can lead
+        // the export from the scene to the original.
+        CONJURE_REQUIRE_OK(fixture.database->delete_asset(copy));
+        REQUIRE_FALSE(fixture.database->find(original.body).has_value());
+        REQUIRE_FALSE(fixture.cache().contains(original.body));
+        asset_cooker cooker(*fixture.database, fixture.cache(), *fixture.fileSystem, fixture.jobs);
+        cook_settings settings = {};
+        settings.outputDirectory = "export";
+        settings.roots = {scene};
+
+        SUBCASE("the original is imported by the cook, and its sub-asset is in the pack") {
+            core::result<cook_report> report = cooker.cook(settings);
+            CONJURE_REQUIRE_OK(report);
+            CHECK(report.value().failures.empty());
+            CHECK(report.value().assetCount == 2);
+            pack_reader reader = {};
+            CONJURE_REQUIRE_OK(reader.open(*fixture.fileSystem, "export/content.cpak"));
+            CHECK(reader.find(scene) != nullptr);
+            REQUIRE(reader.find(original.body) != nullptr);
+            CHECK(reader.name_of(*reader.find(original.body)) == "assets://robot.ta#Body");
+            check_robot_keeps_its_body(fixture, *fixture.database, original);
+        }
+        SUBCASE("the original cannot be imported: the export fails and names it, instead of leaving it out") {
+            fixture.write_source("robot.ta", "sub Body\nfail\nrobot");
+            CONJURE_CHECK_ERROR(cooker.cook(settings), assets_error::IMPORT_FAILED);
+            const cook_report &last = cooker.last_report();
+            const auto names = [&last](std::string_view assetPath, std::string_view reason) {
+                return std::any_of(last.failures.begin(), last.failures.end(), [&](const cook_failure &failure) {
+                    return failure.assetPath == assetPath && failure.message.find(reason) != std::string::npos;
+                });
+            };
+            CHECK(last.failures.size() == 2);   // the source, and the sub-asset that has no cached file
+            CHECK(names("assets://robot.ta", "source asked to fail"));
+            CHECK(names("assets://robot.ta#Body", "no blob"));
+            CHECK_FALSE(fixture.fileSystem->exists("export/content.cpak"));
+        }
+    }
+
     TEST_CASE("regression - A9-4 a start that ends before its import still tells the source at the next start") {
         pipeline_fixture fixture = {};
         conjure::testing::log_capture logs = {};
@@ -1098,6 +1156,32 @@ TEST_SUITE("assets/import_cache") {
         open_as_next_start(third);
         CONJURE_REQUIRE_OK(third.scan());
         CHECK(third.stale_ids().empty());
+    }
+
+    TEST_CASE("regression - A9-4 a source waiting for an import no importer can do does not hold the snapshot back") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        // Imported once, and its last import failed: the snapshot says IMPORT_FAILED, which every later start
+        // takes as a reason to try the source again.
+        fixture.write_source("prop.ta", "prop");
+        fixture.scan_and_import();
+        const asset_id prop = fixture.id_of("prop.ta");
+        fixture.write_source("prop.ta", "fail\nprop");
+        fixture.scan_and_import();
+        REQUIRE(fixture.database->status_of(prop) == std::optional(asset_record_status::IMPORT_FAILED));
+
+        // The plugin that brought its importer is not loaded at the next start. Nothing can import the source
+        // now, so no import will write the snapshot later: the scan has to.
+        importer_registry withoutThePlugin = {};
+        asset_database restarted(fixture.probe, withoutThePlugin, fixture.manager->types(), &fixture.jobs);
+        open_as_next_start(restarted);
+        fixture.probe.reset_counts();
+        CONJURE_REQUIRE_OK(restarted.scan());
+        CHECK(restarted.status_of(prop) == std::optional(asset_record_status::NO_IMPORTER));
+        CHECK(restarted.stale_ids().empty());
+        CHECK(fixture.probe.count(operation::WRITE_FILE_ATOMIC, "db.bin") == 1);
     }
 
     TEST_CASE("regression - A9-4 an original whose meta cannot be read for one start keeps its sub-asset") {

@@ -492,9 +492,10 @@ core::result<scan_report> asset_database::scan() {
     };
 
     // A uuid in a sub-asset entry stays with the asset that had it before this scan, while that asset's source
-    // is still there and its meta still holds the uuid. The path order alone would give it to whichever meta
-    // is read first, and a copy named "robot - Copy.ta" sorts before "robot.ta": its import would then write
-    // the original's cached file (A9-4). The owner's meta is read here only when another source names the uuid.
+    // is still there and its meta still holds the uuid. The walk's order alone would give it to whichever meta
+    // is read first, and a copy with a shorter name ("bot.ta" beside "robot.ta") is read before the original:
+    // its import would then write the original's cached file (A9-4). The owner's meta is read here only when
+    // another source names the uuid.
     struct declared_meta {
         u32 mountIndex = 0;
         std::string relativePath = {};
@@ -811,7 +812,34 @@ core::result<scan_report> asset_database::scan() {
             toHash.push_back(primaryIndex);
         }
 
+        const auto add_sub_record = [&](const sub_asset_entry &sub, const entry *oldSub) {
+            entry subEntry = {};
+            subEntry.record.id = sub.id;
+            subEntry.record.parentId = meta->id;
+            subEntry.record.mountIndex = source.mountIndex;
+            subEntry.record.relativePath = source.relativePath;
+            subEntry.record.subPath = sub.subPath;
+            subEntry.record.importerId = next[primaryIndex].record.importerId;
+            subEntry.record.importerVersion = next[primaryIndex].record.importerVersion;
+            subEntry.record.settingsHash = next[primaryIndex].record.settingsHash;
+            subEntry.record.sourceSize = source.stat.size;
+            subEntry.record.sourceWriteTime = next[primaryIndex].record.sourceWriteTime;
+            subEntry.record.status = next[primaryIndex].record.status;
+            subEntry.record.displayName = std::string(path_utils::filename(sub.subPath));
+            if (oldSub != nullptr) {
+                subEntry.record.type = oldSub->record.type;
+                subEntry.record.payloadHash = oldSub->record.payloadHash;
+                if (!oldSub->record.displayName.empty()) {
+                    subEntry.record.displayName = oldSub->record.displayName;
+                }
+                subEntry.dependencies = oldSub->dependencies;
+            }
+            subEntry.record.sourceHash = next[primaryIndex].record.sourceHash;
+            next.push_back(std::move(subEntry));
+        };
+
         bool contested = false;   // another holder of a uuid kept an entry of this meta out
+        std::vector<const sub_asset_entry *> claimedOnly = {};   // entries that got a claim and no record
         core::flat_hash_map<asset_id, std::string_view> ownEntries = {};   // uuid -> its first sub path in this meta
         for (const sub_asset_entry &sub : meta->subAssets) {
             const auto [own, firstOfItsUuid] = ownEntries.try_emplace(sub.id, sub.subPath);
@@ -854,33 +882,12 @@ core::result<scan_report> asset_database::scan() {
             // Its uuid is still this asset's: without a record to say so, the claim is kept for import().
             const entry *oldSub = previous_for(sub.id, subAssetPath);
             if (oldSub == nullptr && primaryImported && !mCache->contains(sub.id)) {
-                subAssetClaims.try_emplace(sub.id, sub_asset_claim{meta->id});
+                if (subAssetClaims.try_emplace(sub.id, sub_asset_claim{meta->id}).second) {
+                    claimedOnly.push_back(&sub);
+                }
                 continue;
             }
-
-            entry subEntry = {};
-            subEntry.record.id = sub.id;
-            subEntry.record.parentId = meta->id;
-            subEntry.record.mountIndex = source.mountIndex;
-            subEntry.record.relativePath = source.relativePath;
-            subEntry.record.subPath = sub.subPath;
-            subEntry.record.importerId = next[primaryIndex].record.importerId;
-            subEntry.record.importerVersion = next[primaryIndex].record.importerVersion;
-            subEntry.record.settingsHash = next[primaryIndex].record.settingsHash;
-            subEntry.record.sourceSize = source.stat.size;
-            subEntry.record.sourceWriteTime = next[primaryIndex].record.sourceWriteTime;
-            subEntry.record.status = next[primaryIndex].record.status;
-            subEntry.record.displayName = std::string(path_utils::filename(sub.subPath));
-            if (oldSub != nullptr) {
-                subEntry.record.type = oldSub->record.type;
-                subEntry.record.payloadHash = oldSub->record.payloadHash;
-                if (!oldSub->record.displayName.empty()) {
-                    subEntry.record.displayName = oldSub->record.displayName;
-                }
-                subEntry.dependencies = oldSub->dependencies;
-            }
-            subEntry.record.sourceHash = next[primaryIndex].record.sourceHash;
-            next.push_back(std::move(subEntry));
+            add_sub_record(sub, oldSub);
         }
         // An import that was refused or failed, at a source imported before, with no uuid contested now. The
         // refusal cleared the mark above when it said who had the uuid. If the cause has gone since (the copy
@@ -888,6 +895,15 @@ core::result<scan_report> asset_database::scan() {
         // back: the source's own cached files are still good.
         if (!contested && primaryImported && old->record.status == asset_record_status::IMPORT_FAILED) {
             next[primaryIndex].lostSubAsset = true;
+            // A sub-asset with a claim and no record is unknown to the dependency graph. An export whose scene
+            // names it would never come from there to this source, and would leave it out of the pack without
+            // a word. A record with no type yet leads it here: the import that follows gives the record its
+            // type, or drops it when the importer no longer makes the sub-asset, and a failed one fails the
+            // export.
+            for (const sub_asset_entry *sub : claimedOnly) {
+                subAssetClaims.erase(sub->id);
+                add_sub_record(*sub, nullptr);
+            }
         }
     }
     const usize walked = next.size();
@@ -994,7 +1010,7 @@ core::result<scan_report> asset_database::scan() {
     // saved. The snapshot from before this scan is what lets the next start find it again, should this one end
     // before its import; the import that tells the source writes the new snapshot.
     const bool owesRefusal = std::any_of(mEntries.begin(), mEntries.end(), [](const entry &item) {
-        return item.lostSubAsset;
+        return item.lostSubAsset && item.stale;   // no importer now: nothing will import it, so nothing waits
     });
     core::result<void> saved = owesRefusal ? core::status::success() : persist_snapshot();
     if (!saved.has_value()) {
@@ -1116,7 +1132,8 @@ core::result<import_report> asset_database::import(std::span<const asset_id> ids
     // refused when its importer produces one. An entry the importer does not produce harms nothing: a meta is
     // append-only and keeps the uuids of sub-assets its importer dropped. The uuids are never rewritten for
     // the user. Whose a uuid is: a record's asset, else the asset whose meta the last scan read first, else,
-    // between two sources of this import, the first in scan order (read-only mounts, then mount and path).
+    // between two sources of this import, the first in the order of the scan's walk, read-only mounts before
+    // the others (then by mount, then the shorter path, then the path that sorts first).
     // A meta that repeats a uuid inside itself is refused before its importer runs.
     {
         std::vector<usize> scanOrder(sourceJobs.size());

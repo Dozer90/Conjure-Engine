@@ -218,9 +218,15 @@ A scan asks for an import that the cached files alone would not in three cases. 
 and loses it at the scan, and a source that comes back from `MISSING_SOURCE` and finds its uuid taken, are
 imported once, so the refusal says who has the uuid instead of the sub-asset vanishing without a word. A source
 imported before, whose last import failed, is tried again once no uuid of its meta is contested: that is how
-the original gets its sub-asset back after the copy was deleted or its meta repaired. The mark is not saved, so
-a scan that leaves one does not write the snapshot (the import that follows does), and a start that ends before
-its import still tells the source at the next one. Nothing else is noticed: an entry removed from the
+the original gets its sub-asset back after the copy was deleted or its meta repaired. It is tried at every
+start, and by a cook that reaches it, until an import succeeds, so a source whose import keeps failing for a
+reason outside its own bytes runs its importer at each start, and fails an export that needs it. A sub-asset
+of such a source that has neither a record nor a cached file gets a record without a type at that scan. An
+export whose scene names only the sub-asset (a mesh, not its model) then still reaches the source: the cook
+imports it, and a failed import fails the export instead of leaving the sub-asset out of the pack. The mark is
+not saved, so a scan that leaves one on a source that can be imported does not write the snapshot (the import
+that follows does), and a start that ends before its import still tells the source at the next one. A marked
+source whose importer is not registered waits for nothing and holds no snapshot back. Nothing else is noticed: an entry removed from the
 original's meta by mistake and put back after a start leaves the original without that sub-asset, with no
 message, until it is imported again. A uuid that one meta gives to two different sub-assets, or to a sub-asset
 and the asset itself, is refused before the importer runs when an import is asked for. The scan only warns, so
