@@ -3,6 +3,7 @@
 #   conjure_add_shaders(
 #       TARGET       <name>                 custom target that builds every blob and the index
 #       OUTPUT_DIR   <dir>                  where <permutation>.dxil / .spv and index.json land
+#                                           ($<CONFIG> allowed, no other generator expression)
 #       [SOURCE_DIR  <dir>]                 where the sources live (default: the calling directory)
 #       [INCLUDE_DIRS <dirs...>]            -I directories (engine/shaders/shared)
 #       [DEPENDENCIES <files...>]           headers every shader depends on: rebuild triggers for generators
@@ -255,11 +256,28 @@ function(conjure_add_shaders)
         set(glslangConfigFlags "$<0:-g>")
     endif()
 
-    file(MAKE_DIRECTORY "${ARG_OUTPUT_DIR}")
-    file(RELATIVE_PATH outputRelative "${PROJECT_BINARY_DIR}" "${ARG_OUTPUT_DIR}")
+    # OUTPUT_DIR may hold $<CONFIG>, and no other generator expression: a multi-configuration generator then builds
+    # each configuration's blobs, with that configuration's flags, beside its executables (code sweep F329). The folder
+    # of every configuration is made here, and the relative path is worked out with the expression kept as text; the
+    # commands, OUTPUT, DEPFILE and COMMENT evaluate it per configuration.
+    set(outputPlaceholder "conjure-shader-config")
+    string(REPLACE "$<CONFIG>" "${outputPlaceholder}" outputPattern "${ARG_OUTPUT_DIR}")
+    if(outputPattern MATCHES "\\$<")
+        message(FATAL_ERROR "conjure_add_shaders(${ARG_TARGET}): OUTPUT_DIR may hold no expression but $<CONFIG>")
+    endif()
+    if(outputPattern STREQUAL ARG_OUTPUT_DIR)
+        file(MAKE_DIRECTORY "${ARG_OUTPUT_DIR}")
+    else()
+        foreach(configuration IN LISTS CMAKE_CONFIGURATION_TYPES CMAKE_BUILD_TYPE)
+            string(REPLACE "${outputPlaceholder}" "${configuration}" configurationOutput "${outputPattern}")
+            file(MAKE_DIRECTORY "${configurationOutput}")
+        endforeach()
+    endif()
+    file(RELATIVE_PATH outputRelative "${PROJECT_BINARY_DIR}" "${outputPattern}")
     if(outputRelative MATCHES "^\\.\\." OR IS_ABSOLUTE "${outputRelative}")
         message(FATAL_ERROR "conjure_add_shaders(${ARG_TARGET}): OUTPUT_DIR must lie inside the build directory")
     endif()
+    string(REPLACE "${outputPlaceholder}" "$<CONFIG>" outputRelative "${outputRelative}")
 
     # The index script receives every DEPENDENCIES path tab-separated after the source path; a path
     # with a tab in it cannot be carried that way.
@@ -465,6 +483,9 @@ function(conjure_add_shaders)
         VERBATIM
     )
 
+    # The sources are listed for the IDE only. Without this the Visual Studio generators also compile each .hlsl with
+    # their own rule (fxc, no include directories, one entry point), which fails the target.
+    set_source_files_properties(${sourceFiles} PROPERTIES VS_TOOL_OVERRIDE None)
     add_custom_target(${ARG_TARGET} ALL
         DEPENDS ${blobOutputs} "${indexOutput}"
         SOURCES ${sourceFiles} ${ARG_DEPENDENCIES}

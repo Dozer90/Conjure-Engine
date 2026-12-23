@@ -1,6 +1,7 @@
 # The engine's shaders (docs/design/02_renderer.md 3.12). Every permutation is listed here as
 # "source;entry;stage;defines" and compiled by conjure_add_shaders() into
-# ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders with an index.json that rhi::shader_library reads: the
+# ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders (/<Config>/shaders on a multi-configuration generator, which puts the
+# executables in bin/<Config>, code sweep F329) with an index.json that rhi::shader_library reads: the
 # engine opens <executable directory>/shaders by default (renderer_subsystem::shader_directory), so the
 # blobs are built next to conjure_editor and conjure_runtime, where an export's distribution directory
 # also takes them from. The fullscreen triangle is the pair that proves the pipeline on every CI
@@ -9,11 +10,17 @@
 # its pipelines and the ImGui backend from (docs/design/02_renderer.md R18;
 # tests/renderer/test_shader_asset.cpp fails when the two lists disagree).
 
+if(CMAKE_CONFIGURATION_TYPES)
+    set(engineShaderOutputDir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/shaders")
+else()
+    set(engineShaderOutputDir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders")
+endif()
+
 # Every shared .hlsli is listed as a DEPENDENCIES entry: generators without depfile support (the
 # windows-vs preset) rebuild the blobs from this list, and sourceHash in index.json covers them.
 conjure_add_shaders(
     TARGET conjure_shaders
-    OUTPUT_DIR "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders"
+    OUTPUT_DIR "${engineShaderOutputDir}"
     INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/shared"
     DEPENDENCIES
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/brdf.hlsli"

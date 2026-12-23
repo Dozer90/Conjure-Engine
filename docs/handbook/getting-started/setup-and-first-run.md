@@ -164,9 +164,9 @@ opens no console window, PowerShell does not wait for it, and nothing it prints 
 `--export`, `--ai-stdio` or `--help`. Building `conjure_editor` builds both. Linux has one executable.
 
 A windowed start opens `shaders/index.json` next to the executable, which is where `conjure_shaders` builds it
-(`build/<preset>/bin/shaders/`), so both executables run from a fresh single-configuration build tree as they are.
-The multi-configuration `windows-vs` tree is the exception: its executables land in `bin/<Config>/` and do not find
-the shaders. The editor's fonts are copied next to them, into `bin/<Config>/fonts/`, and the managed SDK into
+(`build/<preset>/bin/shaders/`), so both executables run from a fresh build tree as they are. In the
+multi-configuration `windows-vs` tree the executables land in `bin/<Config>/`, and each configuration's shaders,
+the editor's fonts and the managed SDK go next to them, into `bin/<Config>/shaders/`, `bin/<Config>/fonts/` and
 `bin/<Config>/managed/`.
 
 The first editor line opens a window over the project; the second runs the requests of a

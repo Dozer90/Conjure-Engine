@@ -108,11 +108,6 @@ if(TARGET conjure_shaders)
         CONJURE_TEST_SHADER_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${engineShaderDir}>"
     )
 endif()
-# The cases that open the shader library next to the executable cannot pass in a multi-configuration tree
-# (bin/<Config>/ against bin/shaders, code sweep F329) and are compiled out there.
-if(CONJURE_IS_MULTI_CONFIG)
-    target_compile_definitions(conjure_engine_tests PRIVATE CONJURE_TEST_MULTI_CONFIG=1)
-endif()
 
 # test_dotnet_sdk.cpp (owner decision OWN-INSTALL) compares the baked-in SDK version with global.json, and it and
 # test_export.cpp stand in for a dotnet without an SDK with conjure_process_child (tests/core/system), which answers

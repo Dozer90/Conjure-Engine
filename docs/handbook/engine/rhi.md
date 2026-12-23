@@ -328,7 +328,9 @@ Compilers: `dxc` through `CONJURE_DXC_EXECUTABLE`, then the newest Windows SDK (
 from the registry root, Program Files and `CMAKE_WINDOWS_KITS_10_DIR`), the Vulkan SDK and `PATH`; `glslang`
 through the fetched `glslang-standalone` target, `CONJURE_GLSLANG_EXECUTABLE` or `PATH`. A compiler an
 enabled backend needs but nobody can find is a configure error. `OUTPUT_DIR` must lie inside the build
-directory, and `-Fo` / `-o` paths are relative to `PROJECT_BINARY_DIR` (the custom commands' working
+directory and may hold `$<CONFIG>` (no other generator expression), which `engine/shaders/CMakeLists.txt` adds on a
+multi-configuration generator; `CONJURE_SHADER_OUTPUT_DIR` then holds it too and is read only where generator
+expressions are evaluated. `-Fo` / `-o` paths are relative to `PROJECT_BINARY_DIR` (the custom commands' working
 directory) so depfiles contain the paths Ninja expects.
 
 ### 5.2 Depfiles and rebuild triggers

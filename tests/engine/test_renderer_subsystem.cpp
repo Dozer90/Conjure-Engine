@@ -446,9 +446,6 @@ TEST_SUITE("engine/renderer_subsystem") {
         CHECK(renderer_subsystem::shader_directory(config, "C:/engine") == std::filesystem::path("D:/custom"));
     }
 
-// A multi-configuration tree puts the executables in bin/<Config>/ and the shaders in bin/shaders, so the
-// default lookup cannot work there until code sweep F329 gives each configuration its own shader directory.
-#if !defined(CONJURE_TEST_MULTI_CONFIG) || !CONJURE_TEST_MULTI_CONFIG
     TEST_CASE("regression - code sweep F027 the shader index is built beside the executable") {
         REQUIRE_FALSE(engine_test::shader_directory().empty());
         const engine_config config = engine_config::defaults();
@@ -471,7 +468,6 @@ TEST_SUITE("engine/renderer_subsystem") {
         CHECK(app.context().renderer != nullptr);
         app.shutdown();
     }
-#endif
 
     TEST_CASE("renderer_subsystem - a loaded mesh is uploaded and extracted with the camera view") {
         REQUIRE_FALSE(engine_test::shader_directory().empty());

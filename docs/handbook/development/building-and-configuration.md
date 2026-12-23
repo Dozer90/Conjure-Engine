@@ -260,7 +260,8 @@ to DXIL with `dxc` (`CONJURE_RHI_D3D12`) and to SPIR-V with glslang or `dxc -spi
 `CONJURE_SPIRV_COMPILER`), and `cmake/ConjureShaderIndex.cmake` writes `<OUTPUT_DIR>/index.json` at build time for
 `rhi::shader_library`. `engine/shaders/CMakeLists.txt` declares the engine's own list as the target `conjure_shaders`
 into `${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders` (`build/<preset>/bin/shaders`, next to the executables, where the
-engine looks by default); the list holds the RHI fullscreen-triangle pair and every renderer pass shader (the table in
+engine looks by default; `bin/<Config>/shaders` on a multi-configuration generator, each configuration with its own
+flags); the list holds the RHI fullscreen-triangle pair and every renderer pass shader (the table in
 `engine/src/renderer/assets/shader_asset.cpp` is the list the renderer loads: a new permutation goes into both, and
 `test_shader_asset` fails when they disagree, see [Renderer module](../engine/renderer.md#1-shape-of-the-module)), and
 `conjure_renderer` and the test executables that render (rhi, renderer, engine, editor, integration, benchmarks) depend
