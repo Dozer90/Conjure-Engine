@@ -1,5 +1,7 @@
 #include "conjure/scripting/script_fields.h"
 
+#include "scripting/scripting_internal.h"
+
 #include "conjure/scripting/log_category.h"
 #include "conjure/scripting/scripting_error.h"
 
@@ -11,6 +13,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -83,12 +86,14 @@ namespace {
     /// <summary>
     /// The JSON of a FLOAT or DOUBLE value or of one vector component: a number, "inf", "-inf" or null.
     /// </summary>
-    [[nodiscard]] core::json::document float_json(f64 number) {
+    template <typename Float>
+    [[nodiscard]] core::json::document float_json(Float number) {
         if (std::isnan(number)) {
             return core::json::init_value(nullptr).to_document();
         }
         if (std::isinf(number)) {
-            return core::json::init_value(number > 0.0 ? POSITIVE_INFINITY_TEXT : NEGATIVE_INFINITY_TEXT).to_document();
+            const auto text = number > Float{0} ? POSITIVE_INFINITY_TEXT : NEGATIVE_INFINITY_TEXT;
+            return core::json::init_value(text).to_document();
         }
         return core::json::init_value(number).to_document();
     }
@@ -125,6 +130,29 @@ namespace {
         } else {
             return value.as_f64();
         }
+    }
+
+    // The input has already been checked against a schema of singles. Lists of vectors are
+    // the deepest possible arrays. Preserve non-finite markers and out-of-range input verbatim.
+    core::json::document single_numbers(const core::json::value &value) {
+        constexpr f64 LIMIT = static_cast<f64>(std::numeric_limits<f32>::max());
+        if (!value.is_array()) {
+            if (value.is_number() && std::abs(value.as_f64()) <= LIMIT) {
+                return float_json(value.as_f32());
+            }
+            return core::json::document::from_value(value);
+        }
+        auto numbers = core::json::document::array();
+        for (const auto item : value) {
+            if (item.is_array()) {
+                numbers.push_back(single_numbers(item));
+            } else if (item.is_number() && std::abs(item.as_f64()) <= LIMIT) {
+                numbers.push_back(item.as_f32());
+            } else {
+                numbers.push_back(item);
+            }
+        }
+        return numbers;
     }
 
     [[nodiscard]] bool is_scalar_compatible(script_field_kind kind, const core::json::value &value) noexcept {
@@ -281,7 +309,7 @@ namespace {
             case script_field_kind::FLOAT: {
                 f32 single = 0.0f;
                 std::memcpy(&single, payload.data(), sizeof(single));
-                return float_json(static_cast<f64>(single));
+                return float_json(single);
             }
             case script_field_kind::DOUBLE: {
                 f64 wide = 0.0;
@@ -310,7 +338,7 @@ namespace {
                 for (u32 index = 0; index < float_count(kind); ++index) {
                     f32 single = 0.0f;
                     std::memcpy(&single, payload.data() + index * sizeof(f32), sizeof(single));
-                    values.push_back(float_json(static_cast<f64>(single)));
+                    values.push_back(float_json(single));
                 }
                 return values;
             }
@@ -628,6 +656,24 @@ bool conjure::scripting::is_value_compatible(
         }
     }
     return true;
+}
+
+std::optional<core::json::document> conjure::scripting::detail::single_field_json(
+  const script_field_info &field,
+  const core::json::value &value
+) {
+    const auto kind = field.kind == script_field_kind::LIST ? field.elementKind : field.kind;
+    if (kind != script_field_kind::FLOAT && float_count(kind) == 0) {
+        return std::nullopt;
+    }
+    if (!is_value_compatible(field.kind, field.elementKind, value)) {
+        return std::nullopt;
+    }
+    auto converted = single_numbers(value);
+    if (converted.root() == value) {
+        return std::nullopt;
+    }
+    return converted;
 }
 
 void conjure::scripting::write_field_value(

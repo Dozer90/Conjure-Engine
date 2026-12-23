@@ -8,7 +8,9 @@
 #include "conjure/core/platform_detect.h"
 
 #include <array>
+#include <bit>
 #include <cmath>
+#include <initializer_list>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -47,6 +49,77 @@ namespace {
 }
 
 TEST_SUITE("core/writer") {
+
+    TEST_CASE("regression - F759 single precision JSON is short and preserves doubles and signed zero") {
+        writer out = {};
+        out.begin_array();
+        out.value(0.1f);
+        out.value(-9.81f);
+        out.value(-0.0f);
+        out.value(static_cast<f64>(0.1f));
+        out.end_array();
+        const std::string text = out.finish();
+        CHECK(text == "[0.1,-9.81,-0.0,0.10000000149011612]");
+
+        document doc = document::array();
+        doc.push_back(0.1f);
+        doc.push_back(0.0f);
+        REQUIRE(doc.set_pointer("/1", -9.81f));
+        doc.push_back(-0.0f);
+        doc.push_back(static_cast<f64>(0.1f));
+        CHECK(doc.to_string() == text);
+        CHECK(doc.to_canonical_string() == text);
+        const auto objectValue = object({{"a", 0.1f}, {"b", 0.0f}});
+        document updated = objectValue;
+        updated.set("b", -9.81f);
+        CHECK(updated.to_string() == R"({"a":0.1,"b":-9.81})");
+        CHECK(updated.to_canonical_string() == updated.to_string());
+        const auto old = document::parse("[0.10000000149011612,-9.8100004196167,-0.0]");
+        CONJURE_REQUIRE_OK(old);
+        for (usize index = 0; index < 3; ++index) {
+            CHECK(std::bit_cast<u32>(old->root()[index].as_f32()) == std::bit_cast<u32>(doc.root()[index].as_f32()));
+        }
+    }
+
+    TEST_CASE("regression - F759 large whole singles retain the exact integer text") {
+        constexpr std::string_view EXPECTED = "[123456792.0,1073741824.0,-123456792.0]";
+        writer out = {};
+        out.begin_array();
+        out.value(123456792.0f);
+        out.value(1073741824.0f);
+        out.value(-123456792.0f);
+        out.end_array();
+        CHECK(out.finish() == EXPECTED);
+
+        const document whole = array({123456792.0f, 1073741824.0f, -123456792.0f});
+        CHECK(whole.to_string() == EXPECTED);
+        CHECK(whole.to_canonical_string() == EXPECTED);
+        CHECK(whole.root()[0].as_i64() == 123456792);
+        CHECK(whole.root()[1].as_i64() == 1073741824);
+    }
+
+    TEST_CASE("regression - F759 single precision JSON preserves bits across every finite exponent") {
+        // Include subnormals and both ends of each binade. The shortest spelling of max rounds
+        // above the f32 range as a double, which the checked reader must continue to reject.
+        constexpr std::array<u32, 7> MANTISSAS = {0, 1, 2, 0x123456, 0x400000, 0x7FFFFE, 0x7FFFFF};
+        writer out = {};
+        for (u32 exponent = 0; exponent < 255; ++exponent) {
+            for (const u32 mantissa : MANTISSAS) {
+                for (const u32 sign : {0u, 0x80000000u}) {
+                    const u32 bits = sign | (exponent << 23) | mantissa;
+                    const f32 number = std::bit_cast<f32>(bits);
+                    out.value(number);
+                    const std::string text = out.finish();
+                    const auto parsed = document::parse(text);
+                    CONJURE_REQUIRE_OK(parsed);
+                    REQUIRE(std::bit_cast<u32>(parsed->root().as_f32(42.0f)) == bits);
+                    const document values = array({number});
+                    REQUIRE(values.to_string() == "[" + text + "]");
+                    REQUIRE(std::bit_cast<u32>(values.root()[0].as_f32(42.0f)) == bits);
+                }
+            }
+        }
+    }
 
     TEST_CASE("writer - writes every scalar kind as the root and is reusable after finish") {
         writer out = {};

@@ -191,6 +191,19 @@ namespace conjure::editor::ui {
             return source.as_f64(fallback);
         }
 
+        // Match the number field's rounding at the top of the single range. Both a JSON number and a
+        // conversion to degrees can exceed it. Never cast a finite value outside that range.
+        [[nodiscard]] f32 single_for_field(f64 value) noexcept {
+            constexpr f64 SINGLE_OVERFLOW = 0x1.ffffffp127;     // Half a step above the largest finite single.
+            const f64 magnitude = std::abs(value);
+            if (magnitude > static_cast<f64>(std::numeric_limits<f32>::max())) {
+                const f32 rounded = magnitude < SINGLE_OVERFLOW ?
+                  std::numeric_limits<f32>::max() : std::numeric_limits<f32>::infinity();
+                return value > 0.0 ? rounded : -rounded;
+            }
+            return static_cast<f32>(value);
+        }
+
         /// <summary>
         /// True when an edit moved a float: NaN-aware, so a NaN left as it was is no edit and a number typed over one
         /// is.
@@ -317,10 +330,13 @@ namespace conjure::editor::ui {
             props.maximum = upper * display.scale;
             props.marks = context.marks;
             props.unit = display.unit;
-            const f64 shown = read_float(value.root(), 0.0) * display.scale;
+            // The short decimal and the old widened spelling must give the same angle before scaling.
+            const f64 number = read_float(value.root(), 0.0);
+            const f64 stored = singlePrecision ? static_cast<f64>(single_for_field(number)) : number;
+            const f64 shown = stored * display.scale;
             f64 edited = shown;
             if (singlePrecision) {
-                f32 single = static_cast<f32>(shown);
+                f32 single = single_for_field(shown);
                 const f32 before = single;
                 (void) kit::number_field(VALUE_KEY, single, props, line_of(context, 0));
                 if (!float_moved(static_cast<f64>(before), static_cast<f64>(single))) {
@@ -458,7 +474,7 @@ namespace conjure::editor::ui {
                 return false;
             }
             for (usize index = 0; index < out.size(); ++index) {
-                out[index] = static_cast<f32>(read_float(source[index], 0.0));
+                out[index] = single_for_field(read_float(source[index], 0.0));
             }
             return true;
         }

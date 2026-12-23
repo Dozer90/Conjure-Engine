@@ -107,6 +107,37 @@ namespace {
 
 TEST_SUITE("scripting/script_fields") {
 
+    TEST_CASE("regression - F759 blob fields and staged defaults use the same single precision as saves") {
+        const script_class_info info = float_kinds_class();
+        const auto input = json(R"({
+            "ratio": 0.10000000149011612, "precise": 0.10000000149011612,
+            "spatial": [0.1,0.2,0.7], "floats": [0.1,0.2,0.7]
+        })");
+        const auto blob = encode(info, input.root());
+        const auto decoded = blob_to_json(info, blob);
+        CONJURE_REQUIRE_OK(decoded);
+        const auto fields = decoded->root();
+        CHECK(fields["ratio"].as_f64() == 0.1);
+        CHECK(fields["precise"].as_f64() == static_cast<f64>(0.1f));
+        CHECK(fields["spatial"] == input.root()["spatial"]);
+        CHECK(fields["floats"] == input.root()["floats"]);
+        CHECK(encode(info, fields) == blob);
+
+        script_class_registry registry = {};
+        registry.begin_staging();
+        const auto type = make_class("Game.Defaults", {}, {
+          make_field("ratio", script_field_kind::FLOAT, "0.10000000149011612"),
+          make_field("precise", script_field_kind::DOUBLE, "0.10000000149011612"),
+        });
+        CONJURE_REQUIRE_OK(registry.stage_class(type));
+        registry.commit_staging();
+        const auto &active = CONJURE_REQUIRE_NOT_NULL(registry.find(type.hash));
+        const auto &ratio = CONJURE_REQUIRE_NOT_NULL(active.find_field("ratio"));
+        const auto &precise = CONJURE_REQUIRE_NOT_NULL(active.find_field("precise"));
+        CHECK(ratio.defaultValue.root().as_f64() == 0.1);
+        CHECK(precise.defaultValue.root().as_f64() == static_cast<f64>(0.1f));
+    }
+
     TEST_CASE("field_blob - round trips every kind through json_to_blob and blob_to_json") {
         const script_class_info info = every_kind_class();
         const core::json::document input = json(EVERY_KIND_JSON);

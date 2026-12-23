@@ -38,6 +38,11 @@ Design: `docs/design/10_core.md` section 2.8.
   escaping mirrors yyjson's default table. Structural misuse asserts and is ignored so the buffer
   stays well formed. Strings and keys are copied as-is and must be UTF-8; Debug builds validate
   them and assert (where `document::to_string()` would refuse to serialise the same bytes).
+- Both writers preserve the exact integer for a whole `f32` of magnitude below 2^53. For other
+  finite singles, `str::parse_double` from the private `core_strings` dependency reads the short
+  decimal. If it exceeds the single range or changes the value on conversion back to `f32`, the
+  writer uses the exact widening. Signed zero and values passed as `f64` retain their precision.
+  Existing JSON keeps its original number until a typed field is saved again.
 - **Builders** (`json::object`, `json::array`) create each scalar node directly in the target
   document; only `document` and `value` arguments are deep-copied, once.
 - **`json_converter<T>`** is the extension point for `value::to<T>()`. This area specialises it for

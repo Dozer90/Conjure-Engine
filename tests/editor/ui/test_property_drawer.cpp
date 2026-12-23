@@ -1930,6 +1930,28 @@ TEST_SUITE("editor/ui/property_drawer") {
         CHECK(object.root()["verticalFovRadians"].as_f64() == doctest::Approx(0.01));
     }
 
+    TEST_CASE("regression - F759 an f32 angle shows the same degrees for both JSON spellings") {
+        core::reflect::type_info type = {};
+        type.name = "test.angles";
+        type.fields = {
+            angle_field("current", field_kind::F32, field_unit::RADIANS),
+            angle_field("legacy", field_kind::F32, field_unit::RADIANS),
+        };
+        // Multiplying the short decimal by the unit scale before narrowing loses one ulp in degrees.
+        core::json::document object = core::json::object({{"current", 1.1}, {"legacy", static_cast<f64>(1.1f)}});
+        const std::string before = object.to_string();
+        property_drawer_registry registry = {};
+        kit_test::kit_test_frame frame;
+        const section_body body = [&](kit::property_section &section) {
+            CHECK_FALSE(registry.draw_object(type, object, false, section));
+        };
+        (void) frame_of(frame, body);
+        (void) frame_of(frame, body);
+        const std::string expected = angle_text("63.02536");
+        CHECK(number_texts(frame) == std::vector<std::string>{expected, expected});
+        CHECK(object.to_string() == before);
+    }
+
     TEST_CASE("property_drawer_registry - a radian field that is only shown keeps its exact value and its infinity") {
         const core::reflect::field_info loose = angle_field("loose", field_kind::F32, field_unit::RADIANS);
         const core::reflect::field_info wide = angle_field("wide", field_kind::F64, field_unit::RADIANS);

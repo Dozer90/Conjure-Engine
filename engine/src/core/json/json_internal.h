@@ -96,6 +96,11 @@ namespace conjure::core::json::detail {
     [[nodiscard]] std::string write_canonical(yyjson_mut_val *node);
 
     /// <summary>
+    /// The JSON real for a single. Shares the same short spelling across the document and stream writers.
+    /// </summary>
+    [[nodiscard]] f64 single_as_real(f32 number) noexcept;
+
+    /// <summary>
     /// Formats a finite double exactly as yyjson's writer does (shortest round-trip, "-0.0",
     /// "1.0", "1e21"). Returns the number of characters written to 'buffer' (at least 32 bytes).
     /// </summary>

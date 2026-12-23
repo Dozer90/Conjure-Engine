@@ -12,6 +12,9 @@
 #include "conjure/assets/asset_types.h"
 #include "conjure/assets/assets_error.h"
 #include "conjure/assets/cooked_blob.h"
+#include "conjure/assets/file_watcher.h"
+#include "conjure/assets/hot_reload.h"
+#include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
@@ -26,6 +29,7 @@
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/undo_stack.h"
+#include "conjure/engine/application.h"
 #include "conjure/physics/collision_mesh_asset.h"
 #include "conjure/renderer/mesh_asset.h"
 #include "conjure/renderer/model_asset.h"
@@ -2567,6 +2571,93 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(play.touched_in_play(core::uuid::parse(inner).value()));
         CHECK(play.touched_in_play(core::uuid::parse(nested).value()));
         (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("regression - code sweep F759 a shorter f32 spelling neither overrides nor reloads a prefab") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path file = prefab_file(editor, "prefabs/cell");
+        // Spell the old file independently of today's writer. Both decimals round to the same sprite width.
+        const auto source = [](std::string_view width) {
+            return std::string(R"({
+  "format":"conjure.prefab","version":1,"name":"Cell","archive":{"entities":[{"components":{
+    "conjure.scene.guid":{"value":"920867b5-9edd-4921-92f3-4453e184bd86"},
+    "conjure.scene.name":{"value":"Cell"},
+    "conjure.scene.local_transform":{},
+    "conjure.renderer.sprite":{"size":[)") + std::string(width) + R"(,1.0]}
+  }}]}
+})";
+        };
+        const std::string original = source("0.10000000149011612");
+        write_file(file, original);
+        const core::json::document imported =
+          editor.ok("asset.import", core::json::object({{"source", "prefabs/cell.prefab.json"}}));
+        const std::string_view uuid = imported.root()["uuid"].as_string();
+
+        SUBCASE("saving and reopening the scene leaves the long prefab alone") {
+            const core::json::document instance =
+              editor.ok("prefab.instantiate", core::json::object({{"prefab", uuid}}));
+            const std::string_view guid = instance.root()["guids"][0].as_string();
+            (void) editor.ok("scene.save");
+            const auto saved = core::json::document::parse(editor_test::read_text_file(test_scene_file(editor)));
+            CONJURE_REQUIRE_OK(saved);
+            const auto components = saved->root()["archive"]["entities"][0]["components"];
+            // Read at double precision so the old widened spelling would fail this check.
+            CHECK(components["conjure.renderer.sprite"]["size"][0].as_f64() == 0.1);
+            (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}, {"discard", true}}));
+            CHECK(editor_test::read_text_file(file) == original);
+            const auto target = core::json::object({{"entity", guid}});
+            CHECK(editor.ok("prefab.revert", target).root()["overrides"].as_i64(-1) == 0);
+            (void) editor.ok(
+              "component.set",
+              core::json::object({
+                {"entity", guid},
+                {"path", "sprite.size"},
+                {"value", core::json::array({0.10000001f, 1.0f})},
+              })
+            );
+            CHECK(editor.ok("prefab.revert", target).root()["overrides"].as_i64(-1) == 1);
+        }
+
+        SUBCASE("a source edit reimports both spellings but reloads only a different width") {
+            const auto id = core::uuid::parse(uuid);
+            REQUIRE(id.has_value());
+            assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+            assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+            const assets::asset_cache &cache = CONJURE_REQUIRE_NOT_NULL(database.cache());
+            core::jobs::job_system &jobs = CONJURE_REQUIRE_NOT_NULL(editor.context().engine().context().jobs);
+            const auto held = manager.load(*id);
+            manager.flush();
+            REQUIRE(held.state() == assets::asset_state::LOADED);
+            const u32 version = held.version();
+            const auto before = cache.read(*id);
+            CONJURE_REQUIRE_OK(before);
+            assets::polling_file_watcher watcher(database.vfs(), jobs);
+            assets::hot_reload_controller controller(database, manager, watcher, jobs);
+            watcher.add_root("assets/prefabs");
+            CONJURE_REQUIRE_OK(watcher.snapshot());
+            const auto edit = [&](std::string_view width) {
+                // Each edit changes the file size. Two synchronous scans settle the watcher's debounce.
+                write_file(file, source(width));
+                CONJURE_REQUIRE_OK(watcher.scan_now());
+                CONJURE_REQUIRE_OK(watcher.scan_now());
+                controller.update();
+                manager.flush();
+                CHECK(controller.last_report().sourcesReimported == 1);
+            };
+            edit("0.1");
+            const auto shorter = cache.read(*id);
+            CONJURE_REQUIRE_OK(shorter);
+            CHECK(shorter->payload == before->payload);
+            CHECK(controller.reloads_this_frame() == 0);
+            CHECK(held.version() == version);
+
+            edit("0.10000001");
+            const auto changed = cache.read(*id);
+            CONJURE_REQUIRE_OK(changed);
+            CHECK(changed->payload != before->payload);
+            CHECK(controller.last_report().reloaded == std::vector<assets::asset_id>{*id});
+            CHECK(held.version() == version + 1);
+        }
     }
 
     TEST_CASE("prefab.revert - drops the overrides, keeps the root's guid, name and place, and undo puts them back") {

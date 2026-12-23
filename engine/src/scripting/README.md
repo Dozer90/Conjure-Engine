@@ -99,6 +99,9 @@ if (!id.is_valid()) {
 `script_fields.h` both ways: `set_field` applies one, `collect_entry_fields` refreshes the JSON the entry
 keeps, which is also what `serialize_entity_scripts` writes. `blob_to_json` and `json_to_blob` spell non-finite
 FLOAT, DOUBLE and vector components as reflection does (F250): "inf", "-inf" and null for NaN.
+The blob reader, staged defaults and saved script sets use the same short decimals for single-precision
+fields, including lists of vectors. Saving an old archive uses the registered schema and leaves unknown
+fields and doubles at their original precision.
 
 `initialise` fills the core entries of the table and then runs `on_core_entries_filled` over the complete table,
 before it validates the table, before the host's handshake and before any game assembly loads; the bindings bind it

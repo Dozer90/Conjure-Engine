@@ -1,6 +1,9 @@
 #pragma once
 
+#include "conjure/core/json/document.h"
+
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -9,7 +12,19 @@
 // Paths cross the managed ABI, the logs and the dotnet command line as UTF-8. path::string() is the active
 // ANSI code page on Windows (and fails for characters outside it), so every conversion goes through these.
 
+namespace conjure::scripting {
+    struct script_field_info;
+}
+
 namespace conjure::scripting::detail {
+
+    /// <summary>
+    /// A replacement only when the schema identifies singles and the old value needs shortening.
+    /// </summary>
+    [[nodiscard]] std::optional<core::json::document> single_field_json(
+      const script_field_info &field,
+      const core::json::value &value
+    );
 
     /// <summary>
     /// The UTF-8 text of a path.

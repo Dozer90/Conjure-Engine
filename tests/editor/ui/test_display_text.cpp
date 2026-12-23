@@ -280,6 +280,16 @@ TEST_SUITE("editor/ui/display_text") {
         }
     }
 
+    TEST_CASE("regression - F759 a 0.7 colour channel rounds as the stored single for both JSON spellings") {
+        // 0.7 as a double scales to exactly 178.5. The single lies just below the half and rounds to 178.
+        constexpr f64 WIDENED = static_cast<f64>(0.7f);
+        const core::json::document current = core::json::array({0.7, 0.7, 0.7, 0.7});
+        const core::json::document legacy = core::json::array({WIDENED, WIDENED, WIDENED, WIDENED});
+        REQUIRE(current.root()[0].as_f64() != legacy.root()[0].as_f64());
+        CHECK(display::value_text(current.root(), display::value_form::COLOUR) == "#b2b2b2b2");
+        CHECK(display::value_text(legacy.root(), display::value_form::COLOUR) == "#b2b2b2b2");
+    }
+
     TEST_CASE("display_text - value_text writes a colour as #rrggbb, its alpha when not opaque, and cuts long text") {
         const core::json::document values = core::json::object({
           {"cream", core::json::array({1.0, 0.886, 0.722, 1.0})},

@@ -128,7 +128,7 @@ void writer::value(u64 item) {
 }
 
 void writer::value(f32 item) {
-    value(static_cast<f64>(item));
+    value(detail::single_as_real(item));
 }
 
 void writer::value(f64 item) {

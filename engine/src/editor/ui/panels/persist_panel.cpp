@@ -83,9 +83,9 @@ namespace conjure::editor::ui {
         // What a value holds
 
         /// <summary>
-        /// What a place in a component's JSON holds as far as its short text goes (display::value_form). JSON carries
-        /// an f32 as the f64 it widens to (0.2f reads 0.20000000298023224); the summary writes such a number back in
-        /// its shortest f32 form. The places that hold f32 are those the inspector draws as single-precision fields.
+        /// How to summarise a component's JSON value (display::value_form). For a field the inspector draws
+        /// as a single, show the shortest f32 text. Both 0.2 and the widened 0.20000000298023224 from an
+        /// older file or client display as 0.2.
         /// </summary>
         enum class place_kind : u8 {
             PLAIN,              // numbers in their JSON form, here and below

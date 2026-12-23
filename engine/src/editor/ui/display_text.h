@@ -209,7 +209,9 @@ namespace conjure::editor::ui::display {
                 if (!std::isfinite(level) || level < 0.0 || level > 1.0) {
                     return {};
                 }
-                channels[index] = level;
+                // Restore the stored single before scaling in double precision. Multiplying 0.7f by
+                // 255 in single precision would round it back up to the halfway point.
+                channels[index] = static_cast<f64>(channel.as_f32());
             }
             std::string text = "#";
             for (usize index = 0; index < 3; ++index) {

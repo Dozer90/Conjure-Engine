@@ -485,6 +485,41 @@ TEST_SUITE("scripting/script_component") {
         script_component_ops().destruct(&component, 1);
     }
 
+    TEST_CASE("regression - F759 saving typed fields keeps repeated names and unknown values intact") {
+        scripting_fixture fixture = {};
+        fixture.load_fake_classes({make_class("Game.Saved", {}, {
+          make_field("ratio", script_field_kind::FLOAT, "0.0"),
+          make_field("speed", script_field_kind::FLOAT, "0.0"),
+        })});
+        const auto original = json(R"({
+            "scripts":[{"class":"Game.Saved","fields":{
+              "ratio":0.5,"ratio":0.10000000149011612,"speed":0.20000000298023224,"old":0.10000000149011612
+            }}]
+        })");
+        const auto owner = fixture.create_entity();
+        CONJURE_REQUIRE_OK(fixture.runtime.deserialize_entity_scripts(owner, original.root()));
+        const auto saved = fixture.runtime.serialize_entity_scripts(owner);
+        CONJURE_REQUIRE_OK(saved);
+        const auto fields = saved->root()["scripts"][0]["fields"];
+        CHECK(fields["speed"].as_f64() == 0.2);
+        CHECK(fields["old"].as_f64() == static_cast<f64>(0.1f));
+        CHECK(fields["ratio"].as_f64() == 0.5);
+        const auto restored = fixture.create_entity();
+        CONJURE_REQUIRE_OK(fixture.runtime.deserialize_entity_scripts(restored, saved->root()));
+        const auto scripts = fixture.runtime.scripts_of(restored);
+        REQUIRE(scripts.size() == 1);
+        const auto &entry = CONJURE_REQUIRE_NOT_NULL(fixture.runtime.entry(scripts.front()));
+        std::vector<f32> ratios = {};
+        for (const auto member : entry.fields.root().members()) {
+            if (member.key == "ratio") {
+                ratios.push_back(member.item.as_f32());
+            }
+        }
+        REQUIRE(ratios.size() == 2);
+        CHECK(ratios[0] == 0.5f);
+        CHECK(ratios[1] == 0.1f);
+    }
+
     TEST_CASE("script_component - component_to_json and component_from_json go through the registered serializer") {
         // register_script_component hands script_component_serializer() to the registry through
         // component_type_desc::serializer (R29), so the live-component JSON path (inspector, AI

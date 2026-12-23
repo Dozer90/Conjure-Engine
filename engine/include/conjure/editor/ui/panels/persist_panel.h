@@ -131,9 +131,9 @@ namespace conjure::editor::ui {
             /// <summary>
             /// The value a COMPONENT or FIELD pin keeps, as the entity holds it now (a running script's without its
             /// started and created flags), in short as the editor shows a value on one line
-            /// (display_text.h's value_text, never JSON), cut to 'maxLength' bytes: a number held in an f32 in the
-            /// shortest text that reads back as the same f32 ("0.2", where its JSON form is "0.20000000298023224"), a
-            /// vector "(-1.25, -0.5, 0)", a colour "#ffe2b8", an enumerator in sentence words ("World"), an entity
+            /// (display_text.h's value_text, never JSON), cut to 'maxLength' bytes. A single uses its shortest
+            /// round-trip text. Both 0.2 and an older file or client's 0.20000000298023224 show as "0.2".
+            /// Other forms include a vector "(-1.25, -0.5, 0)", a colour "#ffe2b8", an enumerator "World" and an entity
             /// reference shortened. The f32 numbers are those the inspector draws as single-precision fields: below an
             /// F32, vector, quaternion, matrix or transform field of a reflected component, below a script's FLOAT,
             /// vector, quaternion or colour field (or a list of them), and in a list of two to four numbers of JSON

@@ -9,6 +9,8 @@
 #include "ui/draw_test_support.h"
 #include "ui/panel_test_support.h"
 
+#include "editor/ui/display_text.h"
+
 #include "conjure/core/json/document.h"
 #include "conjure/core/reflect/reflect.h"
 #include "conjure/core/uuid.h"
@@ -35,6 +37,7 @@
 #include <imgui_internal.h>
 
 #include <array>
+#include <bit>
 #include <functional>
 #include <initializer_list>
 #include <optional>
@@ -259,7 +262,7 @@ namespace {
     }
 
     /// <summary>
-    /// The f64 that 0.2f widens to: what JSON holds for an f32 of 0.2.
+    /// The f64 that 0.2f widens to, as older JSON files stored the single.
     /// </summary>
     constexpr f64 WIDENED = static_cast<f64>(0.2f);
 
@@ -344,12 +347,26 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         pin(editor, args({{"entity", gauged}, {"path", "test.persist_gauge.pair[1]"}}));
         REQUIRE(pins(editor).size() == 3);
 
-        // The JSON of the colour carries each channel as the f64 it widens to; the summary shows the colour (its name
-        // says so) as the swatch's value: 0.7f is 178.49999 of 255, so b2.
+        // A short decimal on the wire still identifies each of the four authored singles exactly.
         const core::json::document colour =
           editor.ok("component.get", args({{"entity", painted}, {"path", "sprite.colour"}}));
-        REQUIRE(colour.root()["value"][0].as_f64() == WIDENED);
+        const core::json::value channels = colour.root()["value"];
+        constexpr std::array<f32, 4> AUTHORED = {0.2f, 0.7f, 0.4f, 1.0f};
+        REQUIRE(channels.size() == AUTHORED.size());
+        for (usize index = 0; index < AUTHORED.size(); ++index) {
+            CAPTURE(index);
+            CHECK(std::bit_cast<u32>(channels[index].as_f32()) == std::bit_cast<u32>(AUTHORED[index]));
+        }
+        REQUIRE(channels[0].as_f64() == 0.2);
+        CHECK(core::json::document::from_value(channels[0]).to_string() == "0.2");
         CHECK(summary_of(editor, 0) == "#33b266");
+        // A client can still send the old widened channels. Check their summary before any component read
+        // can convert them to the current spelling.
+        const core::json::document legacy = core::json::array({
+          WIDENED, static_cast<f64>(0.7f), static_cast<f64>(0.4f), 1.0,
+        });
+        REQUIRE(legacy.root()[0].as_f64() == WIDENED);
+        CHECK(display::value_text(legacy.root(), display::value_form::COLOUR) == "#33b266");
         // A whole component has no short form: no JSON.
         CHECK(summary_of(editor, 1).empty());
         // One element of a list of f32 is an f32.
@@ -410,7 +427,11 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         (void) editor.ok("script.attach", args({
           {"entity", unknown},
           {"className", "Game.Unknown"},
-          {"fields", args({{"aim", core::json::array({0.2f, 0.7f})}, {"scale", 0.2f}})},
+          {"fields", args({
+            {"aim", core::json::array({0.2f, 0.7f})},
+            {"scale", WIDENED},
+            {"gain", 0.2f},
+          })},
         }));
         (void) editor.ok("play.start");
         editor.pump(2);
@@ -431,7 +452,8 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         pin(editor, args({{"entity", tinted}, {"path", "script.scripts[0].fields.count"}}));
         pin(editor, args({{"entity", unknown}, {"path", "script.scripts[0].fields.aim"}}));
         pin(editor, args({{"entity", unknown}, {"path", "script.scripts[0].fields.scale"}}));
-        REQUIRE(pins(editor).size() == 6);
+        pin(editor, args({{"entity", unknown}, {"path", "script.scripts[0].fields.gain"}}));
+        REQUIRE(pins(editor).size() == 7);
         CHECK(summary_of(editor, 0) == "0.2");
         CHECK(summary_of(editor, 1) == "0.20000000298023224");
         // A COLOR field shows as a colour.
@@ -441,6 +463,7 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         // inspector draws them.
         CHECK(summary_of(editor, 4) == "(0.2, 0.7)");
         CHECK(summary_of(editor, 5) == "0.20000000298023224");
+        CHECK(summary_of(editor, 6) == "0.2");
         // Named as people see them: a script's field under its class's own name, "Script" for a class the runtime
         // does not know (its JSON names no class).
         CHECK(persist_panel::target_title(editor.context(), pins(editor)[0]) == "Tint > Alpha");

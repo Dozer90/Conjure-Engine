@@ -1978,6 +1978,42 @@ TEST_SUITE("editor/persist_list") {
     }
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("regression - F759 old and short script singles do not create a Persist change") {
+        using enum scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        register_script_class(editor, "Game.Precision", {{"speed", FLOAT}, {"weight", DOUBLE}});
+        const std::string guid = editor.create_entity("Scripted");
+        constexpr f64 WIDENED = static_cast<f64>(0.1f);
+        f64 stored = WIDENED;
+        SUBCASE("an older prefab") {
+            stored = WIDENED;
+        }
+        SUBCASE("a freshly saved scene") {
+            stored = 0.1;
+        }
+        (void) editor.ok("script.attach", args({
+          {"entity", guid},
+          {"className", "Game.Precision"},
+          {"fields", args({{"speed", stored}, {"weight", WIDENED}})},
+        }));
+        const usize entries = editor.context().undo().size();
+        (void) editor.ok("play.start");
+        editor.pump(3);
+        (void) pin(editor, args({{"entity", guid}, {"component", "script"}}));
+        const auto pins = editor.ok("play.persisted");
+        REQUIRE(pins.root()["entries"].size() == 1);
+        const auto entry = pins.root()["entries"][0];
+        CHECK(entry["current"] == entry["before"]);
+        CHECK(entry["changedBy"].as_string() == "none");
+        const auto fields = entry["current"]["scripts"][0]["fields"];
+        CHECK(fields["speed"].as_f64() == 0.1);
+        CHECK(fields["weight"].as_f64() == WIDENED);
+        const auto stopped = editor.ok("play.stop");
+        CHECK(stopped.root()["skipped"].size() == 0);
+        CHECK(stopped.root()["undoLabel"].as_string().empty());
+        CHECK(editor.context().undo().size() == entries);
+    }
+
     TEST_CASE("persist_list - play.persisted leaves the started and created flags of a running script out") {
         editor_test::headless_editor editor = {};
         register_script_class(editor, "Game.Mover", "speed", scripting::script_field_kind::INT32);

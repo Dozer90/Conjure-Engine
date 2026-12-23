@@ -4,9 +4,12 @@
 
 #include "conjure/core/assert.h"
 #include "conjure/core/log.h"
+#include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
@@ -15,6 +18,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <span>
 #include <string>
 #include <string_view>
@@ -314,6 +318,34 @@ std::string conjure::core::json::detail::write_canonical(yyjson_mut_val *node) {
     return output;
 }
 
+f64 conjure::core::json::detail::single_as_real(f32 number) noexcept {
+    const f64 widened = static_cast<f64>(number);
+    // A shorter decimal for a whole single can name a different integer, even if rounding it
+    // to a single would give the same bits. Preserve integers in the exact range of a double.
+    if (!std::isfinite(number) || (std::abs(widened) < 0x1p53 && std::trunc(widened) == widened)) {
+        return widened;
+    }
+    // Store the decimal a single needs, then use the existing double writer for both forms of JSON.
+    // The largest finite single's short spelling is just outside the checked reader's range. Keep
+    // the exact widening in that case and whenever the conversion would change a single's value.
+    std::array<char, 32> digits = {};
+    const auto written = std::to_chars(
+      digits.data(),
+      digits.data() + digits.size(),
+      number,
+      std::chars_format::general
+    );
+    if (written.ec != std::errc()) {
+        return widened;
+    }
+    const auto decimal = str::parse_double(std::string_view(digits.data(), written.ptr));
+    constexpr f64 LIMIT = static_cast<f64>(std::numeric_limits<f32>::max());
+    if (!decimal.has_value() || std::abs(*decimal) > LIMIT) {
+        return widened;
+    }
+    return static_cast<f32>(*decimal) == number ? *decimal : widened;
+}
+
 usize conjure::core::json::detail::format_real(f64 number, char *buffer) noexcept {
     // A stack pool keeps yyjson's single-value writer off the heap: it asks for 34 bytes.
     alignas(16) char pool[256] = {};
@@ -538,7 +570,7 @@ void document::set(std::string_view key, u64 item) {
 }
 
 void document::set(std::string_view key, f32 item) {
-    set(key, static_cast<f64>(item));
+    set(key, detail::single_as_real(item));
 }
 
 void document::set(std::string_view key, f64 item) {
@@ -612,7 +644,7 @@ void document::push_back(u64 item) {
 }
 
 void document::push_back(f32 item) {
-    push_back(static_cast<f64>(item));
+    push_back(detail::single_as_real(item));
 }
 
 void document::push_back(f64 item) {
@@ -695,7 +727,7 @@ bool document::set_pointer(std::string_view pointer, u64 item) {
 }
 
 bool document::set_pointer(std::string_view pointer, f32 item) {
-    return set_pointer(pointer, static_cast<f64>(item));
+    return set_pointer(pointer, detail::single_as_real(item));
 }
 
 bool document::set_pointer(std::string_view pointer, f64 item) {
@@ -902,7 +934,7 @@ init_value::init_value(u64 item) noexcept :
     mStorage(std::in_place_type<u64>, item) {}
 
 init_value::init_value(f32 item) noexcept :
-    mStorage(std::in_place_type<f64>, static_cast<f64>(item)) {}
+    mStorage(std::in_place_type<f64>, detail::single_as_real(item)) {}
 
 init_value::init_value(f64 item) noexcept :
     mStorage(std::in_place_type<f64>, item) {}

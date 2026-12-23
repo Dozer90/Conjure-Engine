@@ -2269,7 +2269,28 @@ void script_runtime::write_set_entries_json(const script_set &set, core::json::w
             out.end_array();
         }
         out.key("fields");
-        const std::string fieldsText = entryValue.fields.to_canonical_string();
+        // An edit-time snapshot can still contain the previous writer's widened JSON numbers.
+        // Live fields already passed through the typed blob reader. Do not rewrite the source archive.
+        std::optional<core::json::document> adjusted = {};
+        if (info != nullptr && !entryValue.is_live()) {
+            // Match json_to_blob and document::set. Both use the first member with this name.
+            // A later duplicate must never replace the value the game reads.
+            for (const script_field_info &field : info->fields) {
+                const auto current = entryValue.fields.root()[field.name];
+                if (!current.is_valid()) {
+                    continue;
+                }
+                const auto number = detail::single_field_json(field, current);
+                if (number.has_value()) {
+                    if (!adjusted.has_value()) {
+                        adjusted.emplace(entryValue.fields);
+                    }
+                    adjusted->set(field.name, *number);
+                }
+            }
+        }
+        const auto &fields = adjusted.has_value() ? *adjusted : entryValue.fields;
+        const std::string fieldsText = fields.to_canonical_string();
         out.write_raw_json(fieldsText.empty() ? std::string_view("{}") : std::string_view(fieldsText));
         out.end_object();
     }
