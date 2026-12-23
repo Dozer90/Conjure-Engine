@@ -680,6 +680,7 @@ core::result<component_id> component_registry::register_info(component_info info
     CONJURE_TRY(collect_field_offsets(info));
 
     const component_info *registered = nullptr;
+    component_id created = {};
     component_id known = {};
     bool otherStartingValues = false;
     {
@@ -700,7 +701,8 @@ core::result<component_id> component_registry::register_info(component_info info
             if (count >= MAX_COMPONENTS) {
                 return core::make_error(ecs_error::COMPONENT_LIMIT_REACHED, "MAX_COMPONENTS types are registered");
             }
-            info.id = component_id{static_cast<u16>(count)};
+            created = component_id{static_cast<u16>(count)};
+            info.id = created;
             mTypes.push_back(std::move(info));
             registered = &mTypes.back();
             mByName.emplace(registered->name, registered->id);
@@ -724,7 +726,7 @@ core::result<component_id> component_registry::register_info(component_info info
 
     CONJURE_LOG_TRACE(LOG_ECS, "registered component '{}' as id {}", registered->name, registered->id.value);
     mOnRegistered.emit(*registered);
-    return registered->id;
+    return created;
 }
 
 core::result<void> component_registry::validate_layout(const component_info &info) const {
