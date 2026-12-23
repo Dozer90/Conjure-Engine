@@ -48,6 +48,13 @@ namespace {
     constexpr std::filesystem::perms ANY_WRITE =
       std::filesystem::perms::owner_write | std::filesystem::perms::group_write | std::filesystem::perms::others_write;
 
+    // The answer of is_file_in_use, which must give one.
+    [[nodiscard]] bool in_use(const std::filesystem::path &path) {
+        const result<bool> asked = is_file_in_use(path);
+        CONJURE_REQUIRE_OK(asked);
+        return asked.value();
+    }
+
     // Takes every write bit from a file for one scope and gives them back when the scope ends, a failed REQUIRE
     // included: Windows refuses to delete a read-only file, so the temporary folder could not remove it.
     class scoped_read_only_file {
@@ -1566,4 +1573,51 @@ TEST_SUITE("core/native_file_system") {
         CONJURE_REQUIRE_OK(remove_native_entry(tree));
         CHECK_FALSE(std::filesystem::exists(std::filesystem::symlink_status(tree, error)));
     }
+
+    TEST_CASE("is_file_in_use - a file somebody has open is in use on Windows, and free once it is closed") {
+        const testing::temp_directory directory("core_vfs_in_use");
+        CONJURE_REQUIRE_OK(directory.write_text("game/content.cpak", "content"));
+        const std::filesystem::path path = directory.file("game") / "content.cpak";
+        CHECK_FALSE(in_use(path));
+        bool isReadOnly = false;
+        SUBCASE("a file that can be written") {}
+        SUBCASE("a read-only file") {
+            isReadOnly = true;
+        }
+        std::unique_ptr<scoped_read_only_file> readOnly = nullptr;
+        if (isReadOnly) {
+            readOnly = std::make_unique<scoped_read_only_file>(path);
+        }
+        const std::filesystem::file_time_type written = std::filesystem::last_write_time(path);
+        {
+            // The file system's own handles share everything, deletion too: they are handles all the same.
+            native_file_system fileSystem(directory.path());
+            const result<std::unique_ptr<file>> reader = fileSystem.open_read("game/content.cpak");
+            CONJURE_REQUIRE_OK(reader);
+            CHECK(in_use(path) == (CONJURE_PLATFORM_WINDOWS != 0));
+            // The folder is not in use for what is open inside it.
+            CHECK_FALSE(in_use(path.parent_path()));
+        }
+        CHECK_FALSE(in_use(path));
+        CHECK(read_native(path) == "content");
+        CHECK(std::filesystem::last_write_time(path) == written);
+    }
+
+    TEST_CASE("is_file_in_use - a missing file is NOT_FOUND") {
+        const testing::temp_directory directory("core_vfs_in_use_missing");
+        CONJURE_CHECK_ERROR(is_file_in_use(directory.file("missing.bin")), error_code::NOT_FOUND);
+        CONJURE_CHECK_ERROR(is_file_in_use(directory.file("missing") / "missing.bin"), error_code::NOT_FOUND);
+    }
+
+#if CONJURE_PLATFORM_WINDOWS
+    TEST_CASE("is_file_in_use - a program that runs is in use although nobody has its file open") {
+        // This test program: the loader mapped it and closed its own handle.
+        std::wstring program(32'768, L'\0');
+        const DWORD length = GetModuleFileNameW(nullptr, program.data(), static_cast<DWORD>(program.size()));
+        REQUIRE(length > 0);
+        REQUIRE(length < program.size());
+        program.resize(length);
+        CHECK(in_use(std::filesystem::path(program)));
+    }
+#endif
 }

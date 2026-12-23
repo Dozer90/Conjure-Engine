@@ -553,6 +553,35 @@ result<bool> internal::is_private_file(const std::filesystem::path &path, std::s
     return isPrivate;
 }
 
+result<bool> internal::is_file_in_use(const std::filesystem::path &path, std::string_view displayPath) {
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        return false;
+    }
+    // Sharing nothing meets every open handle. The loader closes its own handle to a program or library it mapped, and
+    // only a request to write makes the file system look at the mapping. A read-only file refuses that request before
+    // anything is looked at, so it is asked for deletion, which meets the open handles alone.
+    for (const DWORD access : {static_cast<DWORD>(GENERIC_WRITE), static_cast<DWORD>(DELETE)}) {
+        const DWORD flags = FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT;
+        const HANDLE handle = CreateFileW(path.c_str(), access, 0, nullptr, OPEN_EXISTING, flags, nullptr);
+        if (handle != INVALID_HANDLE_VALUE) {
+            CloseHandle(handle);
+            return false;
+        }
+        const DWORD errorCode = GetLastError();
+        if (errorCode == ERROR_SHARING_VIOLATION || errorCode == ERROR_USER_MAPPED_FILE) {
+            return true;
+        }
+        if (errorCode == ERROR_FILE_NOT_FOUND || errorCode == ERROR_PATH_NOT_FOUND) {
+            return not_found(displayPath);
+        }
+        if (errorCode != ERROR_ACCESS_DENIED || access == DELETE) {
+            return io_failure("inspect", displayPath, errorCode);
+        }
+    }
+    return false;
+}
+
 
 /*===========================================================================*/
 /*===========================================================================*/

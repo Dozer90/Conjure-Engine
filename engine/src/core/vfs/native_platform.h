@@ -172,6 +172,11 @@ namespace conjure::core::vfs::internal {
     [[nodiscard]] result<bool> is_private_file(const std::filesystem::path &path, std::string_view displayPath);
 
     /// <summary>
+    /// The system's part of vfs::is_file_in_use, whose comment has the rule. 'displayPath' is used in messages.
+    /// </summary>
+    [[nodiscard]] result<bool> is_file_in_use(const std::filesystem::path &path, std::string_view displayPath);
+
+    /// <summary>
     /// True when a flush refused with 'platformError' means the volume or its driver has no flush, not
     /// that the device failed: ERROR_INVALID_FUNCTION and ERROR_NOT_SUPPORTED on Windows, EINVAL and
     /// ENOTSUP on POSIX. write_file_flushed keeps such a file; every other code fails the write.

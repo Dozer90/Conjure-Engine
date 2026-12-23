@@ -279,6 +279,19 @@ result<bool> internal::is_private_file(const std::filesystem::path &path, std::s
     return is_owner_only(info);
 }
 
+result<bool> internal::is_file_in_use(const std::filesystem::path &path, std::string_view displayPath) {
+    // rename(2) and unlink(2) work on names: a file that is open or running keeps its contents without one.
+    struct stat info = {};
+    if (::lstat(path.c_str(), &info) != 0) {
+        const int errorNumber = errno;
+        if (errorNumber == ENOENT || errorNumber == ENOTDIR) {
+            return not_found(displayPath);
+        }
+        return io_failure("inspect", displayPath, errorNumber);
+    }
+    return false;
+}
+
 
 /*===========================================================================*/
 /*===========================================================================*/

@@ -61,6 +61,7 @@ normally receives a `vfs::file_system &` (the mount table) and never touches `st
 | Save so that a crash or a power cut cannot ruin the file | `files.write_file_atomic(path, bytes)` |
 | Do the same for an on-disk path outside any file system root | `vfs::write_native_file_atomic(path, bytes)` |
 | List or remove there, links not followed | `vfs::list_native_directory(dir)`, `vfs::remove_native_entry(path)` |
+| Ask whether a program keeps a file there from being replaced | `vfs::is_file_in_use(path)` |
 | Keep a secret other accounts of the machine must not read | `vfs::write_private_file(path, bytes)` on an on-disk path: a new file created owner-only (mode 0600; on Windows an access control list naming the process user alone) replaces `path`; `UNSUPPORTED` on FAT and exFAT; not flushed. `vfs::is_private_file(path)` checks an existing file |
 | Check a name the user typed before creating it | `vfs::path_utils::is_portable_name(name)` |
 | Check or describe an entry | `files.exists(path)`, `files.stat(path)` |
@@ -231,6 +232,11 @@ symbolic link, broken or not, or a Windows junction) that they meet in a folder 
   (`remove '<entry>': ...`, or `list '<folder>': ...` for a folder it cannot read). What was removed before it stays
   removed, and nothing after it is touched. A path that names no entry (empty, ending in a separator, or ending in
   `.` or `..`) is `INVALID_ARGUMENT`, with nothing removed.
+
+`vfs::is_file_in_use(path)` says before a replacement whether it would fail. On Windows a file is in use while anybody
+has it open and while it runs as a program or a loaded library; of a read-only file only the open handles are seen. On
+Linux and macOS the answer is always `false`: a file in use can be replaced there, and the program that uses it keeps
+the old contents. The answer holds for the moment of the call, so a replacement can still fail after it.
 
 > [!WARNING]
 > `remove_native_entry()` judges each link when its walk reaches it. Another program that replaces a folder in the
@@ -416,6 +422,7 @@ file system. `file::read_at()` is safe from several threads on one handle.
 | `result<void> write_native_file_atomic(const std::filesystem::path &, span<const std::byte>)` | replace a file at an on-disk path in one flushed step (`conjure/core/vfs/native_file_system.h`) |
 | `result<vector<native_entry>> list_native_directory(const path &)` | an on-disk folder's entries, links not followed |
 | `result<void> remove_native_entry(const path &)` | remove an on-disk entry (a folder whole); links never followed |
+| `result<bool> is_file_in_use(const path &)` | whether an open handle or a running program keeps a file from being replaced (Windows) |
 | `memory_file_system()` / `void set_read_only(bool)` / `u64 write_counter() const` | in-memory tree |
 | `result<void> mount_table::mount(string_view scheme, shared_ptr<file_system>)` / `unmount(scheme)` | bind or unbind a scheme |
 | `file_system *mount_table::find_mount(string_view scheme) const` / `vector<string> schemes() const` | inspect mounts |

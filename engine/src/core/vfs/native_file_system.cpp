@@ -708,6 +708,10 @@ result<void> conjure::core::vfs::write_private_file(
     return replaced;
 }
 
+result<bool> conjure::core::vfs::is_file_in_use(const std::filesystem::path &path) {
+    return internal::is_file_in_use(internal::extend_native_path(path), internal::path_to_utf8(path));
+}
+
 result<bool> conjure::core::vfs::is_private_file(const std::filesystem::path &path) {
     return internal::is_private_file(internal::extend_native_path(path), internal::path_to_utf8(path));
 }

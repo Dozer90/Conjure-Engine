@@ -46,6 +46,12 @@ What an entry on disk is by itself, a link not followed: <code>list_native_direc
 
 ### Public
 
+#### `vfs::is_file_in_use` {#function-vfs-is-file-in-use}
+
+<div class="function-declaration" id="function-vfs-is-file-in-use-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../result/result.html">result</a>&lt;<span class="k">bool</span>&gt; is_file_in_use(<span class="k">const</span> std::filesystem::path &amp;path);</code></pre></div>
+
+<p>Whether another program, or this one, holds the file at the on-disk path <code>path</code> in a way that keeps it from being replaced or removed: ask before replacing a folder of files, rather than failing halfway. Windows: <code>true</code> while any handle to the file is open, whatever it shares, and while the file runs as a program or is loaded as a library; of a read-only file only the open handles are seen. POSIX: always <code>false</code>, since a file that is open or running there can be renamed and removed, and who uses it keeps the old contents. The file is opened for a moment and nothing in it changes, its times included. The answer holds for the moment of the call only. A link is judged itself, not what it names; a folder is never in use, whatever is open inside it. No VFS rule applies: the path is not normalised or confined to a root; the caller owns it. <code>NOT_FOUND</code> when nothing is at <code>path</code>; <code>IO_FAILURE</code> when the file cannot be opened to look (an access control list that refuses it).</p>
+
 #### `vfs::is_private_file` {#function-vfs-is-private-file}
 
 <div class="function-declaration" id="function-vfs-is-private-file-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../result/result.html">result</a>&lt;<span class="k">bool</span>&gt; is_private_file(<span class="k">const</span> std::filesystem::path &amp;path);</code></pre></div>
