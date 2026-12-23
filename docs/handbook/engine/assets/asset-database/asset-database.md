@@ -217,6 +217,12 @@ class CONJURE_API asset_database
 
 <p>Imports every stale primary.</p>
 
+#### `importers` {#function-importers}
+
+<div class="function-declaration" id="function-importers-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../asset-importer/importer-registry.html">importer_registry</a> &amp;importers() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The importers the database imports with, as they are registered now.</p>
+
 #### `is_cache_path` {#function-is-cache-path}
 
 <div class="function-declaration" id="function-is-cache-path-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_cache_path(

@@ -281,6 +281,13 @@ namespace conjure::assets {
             }
 
             /// <summary>
+            /// The importers the database imports with, as they are registered now.
+            /// </summary>
+            [[nodiscard]] const importer_registry &importers() const noexcept {
+                return *mImporters;
+            }
+
+            /// <summary>
             /// The database's own file system: the cache, the snapshot and the mounts added without one. A
             /// record's source lives in its mount's file system (mounts()[record.mountIndex].fileSystem).
             /// </summary>

@@ -1169,6 +1169,113 @@ TEST_SUITE("assets/hot_reload") {
         CHECK(handle.get<test_asset>()->content == "late");
     }
 
+    TEST_CASE("regression - code sweep F314 a watcher that looked before the start-up scan imports nothing twice") {
+        pipeline_fixture pipeline(0);
+        polling_file_watcher watcher(*pipeline.fileSystem, pipeline.jobs, 0.0);
+        hot_reload_controller controller(*pipeline.database, *pipeline.manager, watcher, pipeline.jobs);
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        pipeline.write_source("good.ta", "sub Part\ngood");   // its import adds a sub-asset's uuid to the meta
+        pipeline.write_source("broken.ta", "fail\nbroken");   // its import fails
+        pipeline.write_source("early.ta", "v1");
+        pipeline.write_source("ring_a.ta", "dep-path ring_b.ta\na");   // the two depend on each other
+        pipeline.write_source("ring_b.ta", "dep-path ring_a.ta\nb");
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->write_file("assets/notes.xyz", bytes_of("no importer takes this")));
+
+        // The engine's order at start-up: the watcher looks first, then the scan writes a meta beside each of
+        // the six files and the import runs.
+        watcher.add_root("assets");
+        CONJURE_REQUIRE_OK(watcher.snapshot());
+        CONJURE_REQUIRE_OK(pipeline.database->scan());
+        CONJURE_REQUIRE_OK(pipeline.database->import_stale(pipeline.jobs));
+        const asset_id broken = pipeline.id_of("broken.ta");
+        const asset_id notes = pipeline.id_of("notes.xyz");
+        REQUIRE(pipeline.database->status_of(broken) == std::optional(asset_record_status::IMPORT_FAILED));
+        REQUIRE(pipeline.database->status_of(notes) == std::optional(asset_record_status::NO_IMPORTER));
+        const asset_id ring = pipeline.id_of("ring_a.ta");
+        REQUIRE(pipeline.database->status_of(ring) == std::optional(asset_record_status::CYCLIC_DEPENDENCY));
+        const u32 errors = logs.count(core::log_level::ERR);
+        const u32 warnings = logs.count(core::log_level::WARN);
+
+        // So the watcher's first report is those six metas, and not one of them asks for an import: the good
+        // sources are up to date, the failed import has run for this source and this meta, the import of the
+        // two in the ring is how their cycle was found, and nothing imports the last file.
+        CONJURE_REQUIRE_OK(watcher.scan_now());
+        CONJURE_REQUIRE_OK(watcher.scan_now());
+        controller.update();
+        CHECK(controller.last_report().changesSeen == 6);
+        CHECK(controller.last_report().sourcesReimported == 0);
+        CHECK(logs.count(core::log_level::ERR) == errors);
+        CHECK(logs.count(core::log_level::WARN) == warnings);
+
+        // A meta that someone changed afterwards is another matter. The import may have been refused for what
+        // the meta said, so it runs again (and here fails again, with its line in the log).
+        core::result<asset_meta> edited = read_asset_meta(*pipeline.fileSystem, "assets/broken.ta.meta");
+        CONJURE_REQUIRE_OK(edited);
+        edited.value().subAssets.push_back(sub_asset_entry{.subPath = "Extra", .id = test_id(90)});
+        CONJURE_REQUIRE_OK(write_asset_meta(*pipeline.fileSystem, "assets/broken.ta.meta", edited.value()));
+        CONJURE_REQUIRE_OK(watcher.scan_now());
+        CONJURE_REQUIRE_OK(watcher.scan_now());
+        controller.update();
+        CHECK(controller.last_report().changesSeen == 1);
+        CHECK(logs.count(core::log_level::ERR) + logs.count(core::log_level::WARN) > errors + warnings);
+        CHECK(pipeline.database->status_of(broken) == std::optional(asset_record_status::IMPORT_FAILED));
+
+        // What this order is for: a file saved after the import read it, and one added after the scan listed
+        // the folder, are changes like any other.
+        pipeline.write_source("early.ta", "v2, saved during start-up");
+        pipeline.write_source("late.ta", "late");
+        CONJURE_REQUIRE_OK(watcher.scan_now());
+        CONJURE_REQUIRE_OK(watcher.scan_now());
+        controller.update();
+        CHECK(controller.last_report().sourcesReimported == 2);
+        const asset_id early = pipeline.id_of("early.ta");
+        CHECK(text_of(pipeline.cache().read(early).value().payload) == "v2, saved during start-up");
+        CHECK(pipeline.database->find_by_path("assets://late.ta").has_value());
+    }
+
+    TEST_CASE("regression - code sweep F314 a meta naming an importer registered after the scan is imported") {
+        pipeline_fixture pipeline(0);
+        polling_file_watcher watcher(*pipeline.fileSystem, pipeline.jobs, 0.0);
+        hot_reload_controller controller(*pipeline.database, *pipeline.manager, watcher, pipeline.jobs);
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+
+        // A module's importer is not registered yet when the scan runs, so the file its meta gives to that
+        // importer is recorded NO_IMPORTER. The watcher looked before the meta was written.
+        CONJURE_REQUIRE_OK(pipeline.importers.unregister_importer(std::string(test_importer::ID)));
+        pipeline.write_source("plugin.ta", "plugin");
+        watcher.add_root("assets");
+        CONJURE_REQUIRE_OK(watcher.snapshot());
+        asset_meta meta = {};
+        meta.id = test_id(77);
+        meta.importerId = std::string(test_importer::ID);
+        meta.importerVersion = 1;
+        CONJURE_REQUIRE_OK(write_asset_meta(*pipeline.fileSystem, "assets/plugin.ta.meta", meta));
+        CONJURE_REQUIRE_OK(pipeline.database->scan());
+        REQUIRE(pipeline.database->status_of(test_id(77)) == std::optional(asset_record_status::NO_IMPORTER));
+
+        SUBCASE("still not registered: the meta is no reason to try") {
+            const u32 said = logs.count(core::log_level::ERR) + logs.count(core::log_level::WARN);
+            CONJURE_REQUIRE_OK(watcher.scan_now());
+            CONJURE_REQUIRE_OK(watcher.scan_now());
+            controller.update();
+            CHECK(controller.last_report().changesSeen == 1);
+            CHECK(controller.last_report().sourcesReimported == 0);
+            CHECK(logs.count(core::log_level::ERR) + logs.count(core::log_level::WARN) == said);
+            CHECK(pipeline.database->status_of(test_id(77)) == std::optional(asset_record_status::NO_IMPORTER));
+        }
+        SUBCASE("registered by now: the meta's report imports the file") {
+            CONJURE_REQUIRE_OK(pipeline.importers.register_importer(std::make_unique<test_importer>()));
+            CONJURE_REQUIRE_OK(watcher.scan_now());
+            CONJURE_REQUIRE_OK(watcher.scan_now());
+            controller.update();
+            CHECK(controller.last_report().sourcesReimported == 1);
+            CHECK(pipeline.database->status_of(test_id(77)) == std::optional(asset_record_status::OK));
+            CHECK(text_of(pipeline.cache().read(test_id(77)).value().payload) == "plugin");
+        }
+    }
+
     TEST_CASE("hot_reload - the meta written by an import does not trigger a second import") {
         reload_fixture fixture = {};
         fixture.pipeline.write_source("fresh.ta", "fresh");

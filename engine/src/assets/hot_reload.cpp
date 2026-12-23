@@ -42,24 +42,43 @@ namespace {
 
     /// <summary>
     /// Design 3.7: a .meta change marks its owner dirty only when the import it describes differs
-    /// from the last one (importer or settings), the record is not OK or its blobs are stale. The
-    /// metas written by add_file and by an import (sub-asset uuids appended) therefore cause no
-    /// second import; an inspector write_meta() that changes the importer or the settings leaves
-    /// the owner stale (asset_database tracks an importer switch itself) and re-imports it.
+    /// from the last one (importer or settings) or the import it describes has not run: the record's
+    /// blobs are stale, or the record is in a state an import could change. The metas written by a
+    /// scan, by add_file and by an import (sub-asset uuids appended) therefore cause no second
+    /// import, whether that import succeeded or failed; an inspector write_meta() that changes the
+    /// importer or the settings leaves the owner stale (asset_database tracks an importer switch
+    /// itself) and re-imports it. 'kind' is what the watcher reported for the meta.
     /// </summary>
-    bool meta_needs_import(const asset_database &database, const asset_id &owner) {
+    bool meta_needs_import(const asset_database &database, const asset_id &owner, file_change_kind kind) {
         const core::result<asset_meta> meta = database.read_meta(owner);
         if (!meta.has_value()) {
             return true;
         }
         const std::optional<asset_record> record = database.find(owner);
-        if (!record.has_value() || record->status != asset_record_status::OK) {
+        if (!record.has_value()) {
             return true;
         }
         if (meta.value().importerId != record->importerId) {
             return true;
         }
         if (canonical_settings_hash(meta.value().settings.root()) != record->settingsHash) {
+            return true;
+        }
+        if (record->status == asset_record_status::IMPORT_FAILED && kind == file_change_kind::ADDED) {
+            // The meta appeared: the scan or add_file() wrote it when it registered the source, just before the
+            // import that failed. Run again, that import fails the same way and says so a second time. A meta
+            // that was changed is another matter (below): the import may have been refused for what it said.
+            return false;
+        }
+        if (record->status == asset_record_status::NO_IMPORTER) {
+            // Nothing can import it, unless the importer the meta names has been registered since the scan.
+            return database.importers().find(meta.value().importerId) != nullptr;
+        }
+        // A source in a dependency cycle was imported, and that import is how the cycle was found. A meta that
+        // appears beside it asks as it would beside any imported source. A meta that was changed asks, as ever.
+        const bool imported = record->status == asset_record_status::OK ||
+          (record->status == asset_record_status::CYCLIC_DEPENDENCY && kind == file_change_kind::ADDED);
+        if (!imported) {
             return true;
         }
         return database.is_stale(owner);
@@ -404,7 +423,8 @@ void hot_reload_controller::collect_change(
 
     const std::optional<asset_id> owner = mDatabase->find_by_file_path(path);
     if (owner.has_value()) {
-        if (isMeta && change.kind != file_change_kind::REMOVED && !meta_needs_import(*mDatabase, *owner)) {
+        const bool metaChanged = isMeta && change.kind != file_change_kind::REMOVED;
+        if (metaChanged && !meta_needs_import(*mDatabase, *owner, change.kind)) {
             return;
         }
         if (change.kind == file_change_kind::REMOVED && !isMeta) {

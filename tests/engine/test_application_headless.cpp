@@ -2,6 +2,7 @@
 
 #include "conjure/testing/child_process.h"
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/spin.h"
 #include "conjure/testing/temp_directory.h"
 #include "engine_test_support.h"
 
@@ -9,8 +10,10 @@
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_meta.h"
 #include "conjure/assets/asset_types.h"
+#include "conjure/assets/binary_asset.h"
 #include "conjure/core/event_bus.h"
 #include "conjure/core/file_lock.h"
+#include "conjure/core/log.h"
 #include "conjure/core/process.h"
 #include "conjure/core/result.h"
 #include "conjure/core/string_id.h"
@@ -478,6 +481,74 @@ TEST_SUITE("engine/application_headless") {
         CHECK(app.context().filesystem->exists("assets://scenes/start.scene.json"));
         CHECK(app.run() == 0);
         CHECK(app.time().frameIndex == 5);
+    }
+
+    TEST_CASE("regression - code sweep F314 a source saved while the engine starts up is imported by hot reload") {
+        log_capture logs = {};
+        temp_directory directory("engine_startup_edit");
+        project loaded = engine_test::write_project(directory.path(), "startup_edit");
+        core::vfs::native_file_system files(loaded.assets_directory(), false);
+        const auto bytes_of = [](std::string_view text) {
+            return std::as_bytes(std::span<const char>(text.data(), text.size()));
+        };
+        CONJURE_REQUIRE_OK(files.create_directories("data"));
+        CONJURE_REQUIRE_OK(files.write_file("data/level.bytes", bytes_of("first")));
+
+        // The engine says how many sources it imported as soon as the start-up import is over. A file saved at
+        // that moment is one the import has read already. Before the fix the watcher took its first look at
+        // the folder only after that line, so the new version was the state it started from.
+        bool savedAgain = false;
+        bool saveFailed = false;
+        const auto saver = std::make_shared<core::callback_log_sink>([&](const core::log_message &message) {
+            if (!savedAgain && message.text.find("imported at startup") != std::string_view::npos) {
+                savedAgain = true;
+                saveFailed = !files.write_file("data/level.bytes", bytes_of("second, and longer")).has_value();
+            }
+        });
+        application_desc desc = project_desc(std::move(loaded), 0);
+        desc.config.assets.hotReload = true;
+        desc.config.logLevel = core::log_level::INFO;   // the line the save waits for is an INFO line
+        application app(std::move(desc));
+        core::log::add_sink(saver);
+        const core::result<void> started = app.initialise();
+        core::log::remove_sink(saver);
+        CONJURE_REQUIRE_OK(started);
+        REQUIRE(savedAgain);
+        REQUIRE_FALSE(saveFailed);
+
+        const assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(app.context().assetDatabase);
+        const std::optional<assets::asset_id> level = database.find_by_path("assets://data/level.bytes");
+        REQUIRE(level.has_value());
+        const std::optional<assets::asset_record> imported = database.find(*level);
+        REQUIRE(imported.has_value());
+        REQUIRE(imported->status == assets::asset_record_status::OK);
+
+        // The watcher looks at the folder twice a second and reports a change once another look finds it as it
+        // was, so frames run until the record shows the import of the new bytes. Nothing here measures time.
+        const bool noticed = spin_until_polls([&]() {
+            const core::result<void> stepped = app.step_frame();
+            const std::optional<assets::asset_record> now = database.find(*level);
+            return !stepped.has_value() || (now.has_value() && now->sourceHash != imported->sourceHash);
+        });
+        CHECK(noticed);
+        const std::optional<assets::asset_record> reimported = database.find(*level);
+        REQUIRE(reimported.has_value());
+        CHECK(reimported->status == assets::asset_record_status::OK);
+
+        // What a game gets is the version that was saved last.
+        {
+            assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(app.context().assets);
+            const assets::asset_handle handle = manager.load(*level);
+            const bool arrived = spin_until_polls([&]() {
+                return !app.step_frame().has_value() || handle.state() == assets::asset_state::LOADED;
+            });
+            REQUIRE(arrived);
+            const assets::binary_asset *content = handle.get<assets::binary_asset>();
+            REQUIRE(content != nullptr);
+            const std::string_view saved = "second, and longer";
+            CHECK(std::ranges::equal(content->bytes, std::as_bytes(std::span<const char>(saved.data(), saved.size()))));
+        }
+        app.shutdown();
     }
 
     TEST_CASE("application_headless - the asset database mounts the engine's content only for a project") {

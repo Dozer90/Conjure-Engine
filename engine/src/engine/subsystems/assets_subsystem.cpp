@@ -170,6 +170,18 @@ core::result<void> assets_subsystem::post_startup(engine_context &context) {
         return core::result<void>::success();
     }
 
+    // The watcher looks at the folder before the scan does. What is saved or added while the scan and the import
+    // run is then a change like any other, found by the first poll (code sweep F314); looking afterwards made
+    // such a file part of the starting state, with the version the import never read. The metas the scan and
+    // the import write are reported too, and hot reload imports nothing for a meta that describes the import
+    // that has just run.
+    if (mServices->fileWatcher != nullptr) {
+        const core::result<void> baseline = mServices->fileWatcher->snapshot();
+        if (!baseline.has_value()) {
+            CONJURE_LOG_WARN(LOG_ENGINE, "assets: file watcher baseline failed: {}", baseline.get_error().to_string());
+        }
+    }
+
     // Every importer is registered by now (steps 10-15), so the scan sees the full extension table (R33).
     core::result<assets::scan_report> scanned = mServices->assetDatabase->scan();
     if (!scanned.has_value()) {
@@ -192,13 +204,6 @@ core::result<void> assets_subsystem::post_startup(engine_context &context) {
       mServices->assetDatabase->record_count(),
       mImportedThisStartup
     );
-
-    if (mServices->fileWatcher != nullptr) {
-        const core::result<void> baseline = mServices->fileWatcher->snapshot();
-        if (!baseline.has_value()) {
-            CONJURE_LOG_WARN(LOG_ENGINE, "assets: file watcher baseline failed: {}", baseline.get_error().to_string());
-        }
-    }
     return core::result<void>::success();
 }
 
