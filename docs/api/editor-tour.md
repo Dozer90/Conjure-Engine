@@ -191,9 +191,10 @@ entity cannot take changes nothing: the [Console](#console) says why, and the fi
 
 Two components follow rules worth knowing before you set them:
 
-- **Sprite**: of two sprites that overlap, the one with the higher **Layer** draws in front, and within one layer the
-  one with the higher **Order**. Sprites with the same layer and order stack the same way every time the game starts,
-  whatever order their pictures load in. To choose which is in front, give them different orders.
+- **Sprite**: a sprite whose **Space** is Screen always draws in front of one whose space is World. Of two overlapping
+  sprites in the same space, the one with the higher **Layer** draws in front, and within one layer the one with the
+  higher **Order**. Sprites with the same layer and order stack the same way every time the game starts, whatever order
+  their pictures load in. To choose which is in front, give them different orders.
 - **Mesh renderer**: the **Materials** list has eight slots, one for each of the mesh's first eight parts. A mesh from a
   model with more parts than that draws each later part with the slot whose part has the same material. A part whose
   material none of the first eight has draws with the last slot's, **Materials** [7], and the import warns, naming the

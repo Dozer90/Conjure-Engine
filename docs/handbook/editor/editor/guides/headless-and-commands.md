@@ -120,12 +120,13 @@ arrived before it is answered (a request that never completes holds it until `--
 be piped in and a last request that takes several frames is answered before the exit; the requests do not wait for each
 other ([Piping a command list](ai-protocol.md#piping-a-command-list)). `make_engine_desc` sets `pacing.paceForcedDelta`
 for a headless session that serves the protocol (`--ai-stdio`, or a TCP server, which plain `--headless` starts on the
-default port), so its frames come at 60 a second, or at `--target-hz`, and game time is at most real time; `--exec`,
-`--export` and a headless session without a transport, such as an in-process test's (`aiPort = 0`), run their frames
-back to back. What a client sees of that is in [The AI control protocol](ai-protocol.md#the-wire). A session that loops
-frames returns the engine's own exit code when the engine quits by itself: `engine::exit_code::DEVICE_LOST` (4) after
-the graphics device was lost, which needs a real device (a window, or `--offscreen` with `--software-adapter`). `--exec`
-and `--export` never return it: they return what their requests reported.
+default port), so its frames come at 60 a second, or at `--target-hz`, and at the default rate game time is at most real
+time; `--exec`, `--export` and a headless session without a transport, such as an in-process test's (`aiPort = 0`), run
+their frames back to back. What a client sees of that is in [The AI control protocol](ai-protocol.md#the-wire). A
+session that loops frames returns the engine's own exit code when the engine quits by itself:
+`engine::exit_code::DEVICE_LOST` (4) after the graphics device was lost, which needs a real device (a window, or
+`--offscreen` with `--software-adapter`). `--exec` and `--export` never return it: they return what their requests
+reported.
 
 ```cpp
 editor::editor_options options = {};

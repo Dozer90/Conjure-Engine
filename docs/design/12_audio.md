@@ -50,7 +50,7 @@ namespace conjure::audio {
     inline constexpr u32 MIX_CHANNELS = 2;
     inline constexpr u32 MIX_BLOCK_FRAMES = 256;          // Ramp granularity inside the callback.
     inline constexpr u32 STREAM_RING_FRAMES = 16384;      // Per streaming voice, stereo f32 (128 KiB).
-    inline constexpr u32 STREAM_CHUNK_FRAMES = 4096;      // One decode job fills this many frames.
+    inline constexpr u32 STREAM_CHUNK_FRAMES = 4096;      // One decode step; a decode job fills the ring with them.
     inline constexpr u32 COMMAND_RING_CAPACITY = 8192;    // Commands per ring (events: 4096); spill beyond.
     inline constexpr f32 DEFAULT_RAMP_SECONDS = 0.005f;   // Gain / stop ramps (click suppression).
     inline constexpr f32 DEFAULT_SPEED_OF_SOUND = 343.0f;
@@ -598,7 +598,7 @@ namespace conjure::audio {
         u32 maxRecoveryAttempts = 5;
         f32 recoveryBackoffSeconds = 1.0f;
         std::vector<group_desc> groups = {};          // Created at construction; parents resolved by name
-        core::jobs::job_system *jobs = nullptr;       // nullptr: streaming decodes run inline in update()
+        core::jobs::job_system *jobs = nullptr;       // nullptr: decodes and device restarts run inside update()
         [[nodiscard]] core::result<void> validate() const;
     };
 
@@ -678,10 +678,10 @@ thread (mirrors are refreshed by `update()`).
 
 | Thread | May do |
 |---|---|
-| Main | every `audio_engine` mutation (`play`, `stop`, setters, groups, listener, `update`, `end_frame`, `select_device`), slot allocation and release, `shared_ptr` acquire / release of PCM and encoded bytes, command ring **producer**, event ring **consumer**, all logging, backend start / stop / recovery, the `null_backend_stats` snapshot |
+| Main | every `audio_engine` mutation (`play`, `stop`, setters, groups, listener, `update`, `end_frame`, `select_device`), slot allocation and release, `shared_ptr` acquire / release of PCM and encoded bytes, command ring **producer**, event ring **consumer**, all logging, backend start / stop (a lost device is reopened by a job when there is a job system, 3.8), the `null_backend_stats` snapshot |
 | Device thread (miniaudio data callback) | `mixer::render` only: command ring consumer, event ring producer, stream ring consumer, relaxed atomic stores of `mixer_voice.state` and cursor; **no allocation, locks, logging, asset access, group tree walk or decoding** |
 | miniaudio notification callback | one `std::atomic<device_state>` store |
-| Job workers | `decode_chunk` (stream ring producer, one job per slot at a time), importer `import()`, loader `load_cpu` (`decode_to_pcm`) |
+| Job workers | `run_decode_job` (a pending seek, then chunks until the ring is full; stream ring producer, one job per slot at a time), the restart of a lost device (backend stop and start, one at a time), importer `import()`, loader `load_cpu` (`decode_to_pcm`) |
 | Any | `is_valid`, `is_playing`, `voice()`, `stats()`, `output_format()`, `pcm_buffer` reads, `compute_*` functions |
 
 Memory ordering: ring `try_push` publishes with a `release` store of the tail, `try_pop` acquires it; the generation in

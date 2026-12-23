@@ -1371,7 +1371,7 @@ device (R8). The renderer does not depend on `ecs`: `renderer_subsystem` registe
 `engine.render_bounds` (SYNC, `MAIN_THREAD | RUNS_WHILE_PAUSED`; added with or without a renderer: it keeps
 `local_bounds` equal to the loaded mesh asset's bounds, `13_scene.md` 8; it remembers the entities whose bounds it
 wrote, and sweeps that set of dead or bare entries before it queues the frame's adds, since an add lands only at the end
-of SYNC and a sweep after the queue would forget an entity whose bounds it had just queued, which then kept them after
+of the system's stage and a sweep after the queue would forget an entity whose bounds it had just queued, which then kept them after
 its mesh renderer went: amended 2026-12-23, foundation sweep A14-4) and, only when a renderer exists,
 `engine.render_sync` (SYNC, `MAIN_THREAD | RUNS_WHILE_PAUSED`) and `engine.render_extract` (EXTRACT,
 `MAIN_THREAD | RUNS_WHILE_PAUSED`), and drives GPU uploads from asset events (R7/R10).

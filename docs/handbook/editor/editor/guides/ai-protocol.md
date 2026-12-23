@@ -95,13 +95,13 @@ path in one) reaches the client with U+FFFD in place of each bad byte, so every 
   default port, a bounded `--frames` run included) is paced: its frames come at 60 a second, or at `--target-hz`, and it
   sleeps between them. A request is answered within one frame, as in the window. Requests are taken once a frame, 256 at
   most, so a client that waits for each answer before it sends the next gets one request per frame: send without
-  waiting, or use `editor.batch`. Every frame simulates 1/60 s and a frame that comes late is not made up, so game time
-  is at most real time, and `--target-hz` changes the speed of the game with the frame rate (120 plays at twice real
-  time). The frames a command waits for (`editor.wait_frames`, a play test) pass in real time, and `--timeout-seconds`
-  counts the same seconds: fewer than 7,200 frames fit into the default 120 s. `editor.exec_file` is paced too, and its
-  reply times out as a whole: what ran before the timeout stays and the rest never runs, so a long command file belongs
-  to `--exec`. `--exec`, `--export` and a headless session without a transport (`--ai-port 0` without `--ai-stdio`) run
-  their frames back to back.
+  waiting, or use `editor.batch`. Every frame simulates 1/60 s and a frame that comes late is not made up, so at the
+  default rate game time is at most real time, and `--target-hz` changes the speed of the game with the frame rate (120
+  plays at twice real time). The frames a command waits for (`editor.wait_frames`, a play test) pass in real time, and
+  `--timeout-seconds` counts the same seconds: fewer than 7,200 frames fit into the default 120 s. `editor.exec_file`
+  is paced too, and its reply times out as a whole: what ran before the timeout stays and the rest never runs, so a
+  long command file belongs to `--exec`. `--exec`, `--export` and a headless session without a transport
+  (`--ai-port 0` without `--ai-stdio`) run their frames back to back.
 - Requests pipelined behind a `project.open` run on the new project. `project.open` answers at once (`pending:
   true`) and the engine restarts at the end of the frame, so once a request leaves an open pending, the requests
   polled after it in that frame are held, in order, and dispatched first in the next frame, after the restart,

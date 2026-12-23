@@ -576,9 +576,9 @@ What each fix did:
 
 - F726, F143, F186, F479: a headless editor that serves the protocol (`--ai-stdio`, or a TCP server, which plain
   `--headless` starts on the default port) is paced. `make_engine_desc` sets `pacing.paceForcedDelta`, and the frame
-  pacer then paces a run with a forced frame delta to `--target-hz`, or else to the delta's own rate, 60 a second. Game
-  time is at most real time, not equal to it: a frame that comes late is not made up, and `--target-hz` changes the
-  speed of the game with the frame rate. `--exec`, `--export` and a session without a transport stay unpaced.
+  pacer then paces a run with a forced frame delta to `--target-hz`, or else to the delta's own rate, 60 a second. At
+  that rate game time is at most real time, not equal to it: a frame that comes late is not made up, and `--target-hz`
+  changes the speed of the game with the frame rate. `--exec`, `--export` and a session without a transport stay unpaced.
   `profiler.frame_stats` leaves the pacer's sleep out of `cpuMs`, `averageCpuMs` and `history`, which a paced session
   would otherwise show as the whole frame.
 - F651, its startup scene half: `project.set_settings` saves a startup scene the editor's assets do not hold, or an
