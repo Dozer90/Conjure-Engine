@@ -52,16 +52,27 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <tr><td>public</td><td><code class="signature">DELETE_<wbr>DIALOG_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"delete_<wbr>open_<wbr>scene"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">DELETE_ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"delete"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">FILTER_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"filter"</span></code></td><td>The keys of the panel&#x27;s kit widgets (tests and automation find them in the frame record): the filter and import fields (their edits&#x27; ids are <code>kit::field_id</code> of the key), Import, the table, a row&#x27;s context menu (keyed under the row&#x27;s index in the table&#x27;s rows), its items, the delete dialog and the empty states.</td></tr>
+<tr><td>public</td><td><code class="signature">IMPORT_<wbr>COUNT_<wbr>CAP</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">10000</span></code></td><td>A drop stops listing past this many files, so a dropped drive root cannot hold the editor up: the question then has no Import and asks for smaller folders.</td></tr>
+<tr><td>public</td><td><code class="signature">IMPORT_<wbr>DIALOG_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"import_many"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">IMPORT_<wbr>FIELD_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"import_path"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">IMPORT_<wbr>FRAME_<wbr>BUDGET_<wbr>SECONDS</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../../engine/core/types.html#symbol-f64">f64</a></code></td><td><code class="signature"><span class="mi">0.008</span></code></td><td>How long a frame&#x27;s share of a drop&#x27;s import may run: files are imported until it is used up, at least one a frame.</td></tr>
 <tr><td>public</td><td><code class="signature">IMPORT_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"import"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">IMPORT_<wbr>QUESTION_<wbr>BYTES</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">100</span> * MIB</code></td><td>The most bytes a drop imports without asking, 100 MiB: more ask once, as more files do.</td></tr>
+<tr><td>public</td><td><code class="signature">IMPORT_<wbr>QUESTION_<wbr>THRESHOLD</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">200</span></code></td><td>The most files a drop imports without asking: more ask once, with the count and the size (a folder dropped by mistake can hold thousands).</td></tr>
 <tr><td>public</td><td><code class="signature">INSTANTIATE_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"instantiate"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Confirm<wbr>Open<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mDropOffer</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mDropTaken</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">MENU_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"asset_menu"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFilter</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mImport</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="../asset-browser-panel.html">drop_<wbr>progress</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mImportPath</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Import<wbr>Question<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Open<wbr>Scene<wbr>Request</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr>std::<wbr>string&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Delete<wbr>Path</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Delete<wbr>Uuid</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mPendingPlan</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../asset-browser-panel.html">drop_<wbr>plan</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Progress<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRows</code></td><td><code class="signature">std::vector&lt;<a href="ui-asset-browser-panel-asset-row.html">asset_row</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRowsDrawn</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Selected<wbr>Path</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
@@ -71,6 +82,7 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <tr><td>public</td><td><code class="signature">NO_<wbr>DATABASE_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"no_database"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">NO_MATCH_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"no_match"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">OPEN_<wbr>SCENE_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"open_scene"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">PROGRESS_<wbr>DIALOG_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"import_<wbr>progress"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">REGISTRY_<wbr>NAME</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <span class="k">const</span> <span class="k">char</span> *</code></td><td><code class="signature"><span class="s">"assets"</span></code></td><td>The panel&#x27;s registry name (the workspace&#x27;s Window menu and layout key).</td></tr>
 <tr><td>public</td><td><code class="signature">REIMPORT_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"reimport"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">TABLE_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"assets"</span></code></td><td></td></tr>
@@ -80,6 +92,12 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 ## Functions
 
 ### Public
+
+#### `cancel_import` {#function-cancel-import}
+
+<div class="function-declaration" id="function-cancel-import-1"><pre><code><span class="k">void</span> cancel_import() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The progress dialog&#x27;s Cancel: the import stops at its next frame and takes back everything it did. Nothing when no import runs.</p>
 
 #### `cancel_pending_delete` {#function-cancel-pending-delete}
 
@@ -119,6 +137,39 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <div class="function-declaration" id="function-has-pending-delete-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> has_pending_delete() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True while the confirmation for deleting the open scene waits for an answer.</p>
+
+#### `has_pending_import` {#function-has-pending-import}
+
+<div class="function-declaration" id="function-has-pending-import-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> has_pending_import() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True while the question about a drop waits for an answer.</p>
+
+#### `import_files` {#function-import-files}
+
+<div class="function-declaration" id="function-import-files-1"><pre><code><span class="k">void</span> import_files(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    std::span&lt;<span class="k">const</span> std::string&gt; paths);</code></pre></div>
+
+<p>Imports dropped paths (see the header comment). The drop is planned first (<code>plan_drop</code>: every file listed, counted and sized before anything is copied). A single file is one <code>asset.import</code>; anything else starts the import over several frames, whose progress dialog the next draw opens. A drop past <code>IMPORT_QUESTION_THRESHOLD</code> files or <code>IMPORT_QUESTION_BYTES</code>, past <code>IMPORT_COUNT_CAP</code>, or larger than the free disk space waits instead for the question the next draw opens, with its plan kept for the answer; a drop while one waits replaces it. Refused (a <code>WARN</code>) while an import runs.</p>
+
+#### `import_progress` {#function-import-progress}
+
+<div class="function-declaration" id="function-import-progress-1"><pre><code>[[<span class="na">nodiscard</span>]] std::pair&lt;usize, <a href="../../../../../engine/core/types.html#symbol-usize">usize</a>&gt; import_progress() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The running import&#x27;s files handled so far and its files in all, (0, 0) when none runs.</p>
+
+#### `importing` {#function-importing}
+
+<div class="function-declaration" id="function-importing-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> importing() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True while a drop&#x27;s files are being imported (the progress dialog is up).</p>
+
+#### `offer_drop` {#function-offer-drop}
+
+<div class="function-declaration" id="function-offer-drop-1"><pre><code><span class="k">void</span> offer_drop(
+    std::span&lt;<span class="k">const</span> std::string&gt; paths);</code></pre></div>
+
+<p>Paths dropped on the editor window (UTF-8, files or folders), copied in place of any offered before. The panel&#x27;s next draw imports them (<code>import_files</code>) when they land on its window (<code>kit::window_takes_drop</code>), and leaves them for <code><a href="#function-withdraw-drop-1">withdraw_drop</a>()</code> otherwise.</p>
 
 #### `open_asset` {#function-open-asset}
 
@@ -162,7 +213,17 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 
 <p>Takes the scene the panel last asked to open (its asset path), once: the workspace opens it through <code>request_open_scene</code>, which asks first while the open scene has unsaved changes (<code>scene.open</code> drops them and clears the undo stack). nullopt when none is waiting.</p>
 
+#### `withdraw_drop` {#function-withdraw-drop}
+
+<div class="function-declaration" id="function-withdraw-drop-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> withdraw_drop() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Takes the offer back once the panels drew (the workspace&#x27;s step): <code>true</code> when this panel&#x27;s draw took it to import, <code>false</code> when it was not taken (dropped elsewhere, the panel closed or behind another tab, a menu or dialog open). Either way nothing is kept for a later draw.</p>
+
 ### Private
+
+#### `cancel_pending_import` {#function-cancel-pending-import}
+
+<div class="function-declaration" id="function-cancel-pending-import-1"><pre><code><span class="k">void</span> cancel_pending_import() <span class="k">noexcept</span>;</code></pre></div>
 
 #### `collect_rows` {#function-collect-rows}
 
@@ -172,6 +233,15 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 #### `draw_delete_confirmation` {#function-draw-delete-confirmation}
 
 <div class="function-declaration" id="function-draw-delete-confirmation-1"><pre><code><span class="k">void</span> draw_delete_confirmation(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `draw_import_progress` {#function-draw-import-progress}
+
+<div class="function-declaration" id="function-draw-import-progress-1"><pre><code><span class="k">void</span> draw_import_progress();</code></pre></div>
+
+#### `draw_import_question` {#function-draw-import-question}
+
+<div class="function-declaration" id="function-draw-import-question-1"><pre><code><span class="k">void</span> draw_import_question(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 #### `draw_row_menu` {#function-draw-row-menu}
@@ -190,6 +260,14 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <div class="function-declaration" id="function-draw-table-1"><pre><code><span class="k">void</span> draw_table(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
+#### `start_import` {#function-start-import}
+
+<div class="function-declaration" id="function-start-import-1"><pre><code><span class="k">void</span> start_import(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../asset-browser-panel.html">drop_plan</a> plan);</code></pre></div>
+
+<p>Runs a planned drop: one <code>asset.import</code> for a single file, else the import task and its progress dialog.</p>
+
 #### `title_of_status` {#function-title-of-status}
 
 <div class="function-declaration" id="function-title-of-status-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string_view title_of_status(
@@ -207,3 +285,10 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
+
+<!-- doc-legacy-anchors:start -->
+<a id="function-pending-import-bytes"></a>
+<a id="function-pending-import-bytes-1"></a>
+<a id="function-pending-import-count"></a>
+<a id="function-pending-import-count-1"></a>
+<!-- doc-legacy-anchors:end -->

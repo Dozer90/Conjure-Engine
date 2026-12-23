@@ -181,6 +181,19 @@ namespace conjure::editor {
         return true;
     }
 
+    usize undo_stack::drop_redo_tail() {
+        usize dropped = 0;
+        while (mEntries.size() > mCursor) {
+            mBytes -= mEntries.back().byteSize;
+            mEntries.pop_back();
+            ++dropped;
+        }
+        if (dropped != 0) {
+            ++mRevision;
+        }
+        return dropped;
+    }
+
     bool undo_stack::keep_failed_step(bool afterUndo) {
         if (afterUndo ? mCursor >= mEntries.size() : mCursor == 0) {
             return false;

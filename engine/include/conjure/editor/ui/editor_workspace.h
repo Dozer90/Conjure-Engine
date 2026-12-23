@@ -137,6 +137,19 @@ namespace conjure::editor::ui {
             static constexpr std::string_view TITLE_UNSAVED_KEY = "title.unsaved";
             static constexpr std::string_view TITLE_UNSAVED_TIP = "Unsaved changes";
 
+            /// <summary>
+            /// How many draws a drop waits for the pointer's position while the platform has not told it (Wayland
+            /// gives none with a drop, only with the next motion): past them the drop is let go.
+            /// </summary>
+            static constexpr u32 DROP_POSITION_WAIT_FRAMES = 6;
+
+            /// <summary>
+            /// The Console line (INFO) of a drop the editor did not import: dropped elsewhere than on the Assets
+            /// panel, with the panel closed or behind another tab, with a menu or dialog open, or held past
+            /// DROP_POSITION_WAIT_FRAMES without a pointer position.
+            /// </summary>
+            static constexpr std::string_view DROP_NOT_TAKEN_LINE = "Drop files on the Assets panel to import them.";
+
         private:
             struct panel_instance {
                 std::string name = "";
@@ -225,6 +238,8 @@ namespace conjure::editor::ui {
             std::optional<pending_action> mPending = std::nullopt;  // what the unsaved-changes prompt holds
             std::vector<std::string> mSceneList = {};   // project.list_scenes, read when Open scene opens
             std::vector<std::string> mPanelsToHide = {};    // the Window menu's hides, done once the panels drew
+            std::vector<std::string> mDroppedFiles = {};    // drop_files(), for the Assets panel at the next draw
+            u32 mDropWaitFrames = 0;                        // draws a drop has waited for the pointer's position
             // Compile scripts' script.compile, whose answer arrives frames later; made by the first Compile scripts.
             // Braces, not '= nullptr': GCC needs tracked_command complete for the copy-initialised form.
             std::unique_ptr<support::tracked_command> mCompileRequest{};
@@ -340,6 +355,17 @@ namespace conjure::editor::ui {
             bool close_panel(std::string_view name);
 
             [[nodiscard]] editor_panel *find_panel(std::string_view name) noexcept;
+
+            /// <summary>
+            /// Files dropped on the editor window (platform::drop_files_event; UTF-8 paths, copied). The next draw
+            /// with a project offers them to the Assets panel (asset_browser_panel::offer_drop), which imports them
+            /// when they were dropped on it, and withdraws them once the panels drew: a drop anywhere else, with the
+            /// panel closed or behind another tab, or with a menu or dialog open is not imported, and logs
+            /// DROP_NOT_TAKEN_LINE once. While the pointer's position is unknown (kit::mouse_position, as on Wayland
+            /// until the next motion) the drop waits up to DROP_POSITION_WAIT_FRAMES draws and is then let go with the
+            /// same line. Without a project nothing is kept, and nothing is logged.
+            /// </summary>
+            void drop_files(std::span<const std::string> paths);
 
             /// <summary>
             /// Makes the module panels of the registry those of the loaded modules. On the first call, and after the
@@ -563,6 +589,29 @@ namespace conjure::editor::ui {
             /// panels draw; nothing when no request waits or the panel is not there.
             /// </summary>
             void take_asset_scene_request(editor_context &context);
+
+            /// <summary>
+            /// Offers the paths to the Assets panel (asset_browser_panel::offer_drop): draw() offers the files dropped
+            /// since the last draw before the panels draw (once the pointer's position is known or the wait is over),
+            /// then withdraws them (withdraw_dropped_files). False when there is no Assets panel to offer them to.
+            /// </summary>
+            bool offer_dropped_files(std::span<const std::string> paths);
+
+            /// <summary>
+            /// Withdraws the offer from the Assets panel once the panels drew: true when the panel took it.
+            /// </summary>
+            [[nodiscard]] bool withdraw_dropped_files();
+
+            /// <summary>
+            /// The drop step of draw(), before the panels draw: offers the dropped files, holds them while the
+            /// pointer's position is unknown, or lets them go once the hold ran out. True when they were offered.
+            /// </summary>
+            [[nodiscard]] bool offer_drop_if_placed();
+
+            /// <summary>
+            /// True while the Assets panel imports a drop (its progress dialog is up): the global shortcuts wait.
+            /// </summary>
+            [[nodiscard]] bool assets_importing() noexcept;
 
             /// <summary>
             /// File > Quit: editor.quit, or first the unsaved-changes prompt (also while playing or paused).

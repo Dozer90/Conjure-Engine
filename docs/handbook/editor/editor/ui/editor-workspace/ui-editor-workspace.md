@@ -47,6 +47,8 @@ class CONJURE_API editor_workspace
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">DROP_<wbr>NOT_<wbr>TAKEN_<wbr>LINE</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"Drop files on the Assets panel to import them."</span></code></td><td>The Console line (<code>INFO</code>) of a drop the editor did not import: dropped elsewhere than on the Assets panel, with the panel closed or behind another tab, with a menu or dialog open, or held past <code>DROP_POSITION_WAIT_FRAMES</code> without a pointer position.</td></tr>
+<tr><td>public</td><td><code class="signature">DROP_<wbr>POSITION_<wbr>WAIT_<wbr>FRAMES</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">6</span></code></td><td>How many draws a drop waits for the pointer&#x27;s position while the platform has not told it (Wayland gives none with a drop, only with the next motion): past them the drop is let go.</td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Compile<wbr>Request</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-workspace.html">support::<wbr>tracked_<wbr>command</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Default<wbr>Layout<wbr>Pending</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Default<wbr>Layouts<wbr>Built</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -61,6 +63,8 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">mDockChrome</code></td><td><code class="signature"><a href="../../kit/containers/kit-dock-chrome.html">kit::dock_chrome</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDrawers</code></td><td><code class="signature"><a href="../property-drawer/ui-property-drawer-registry.html">property_drawer_registry</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Drawn<wbr>Chromes</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><span class="k">const</span> <a href="../../kit/containers/kit-panel-chrome.html">kit::<wbr>panel_<wbr>chrome</a> *&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Dropped<wbr>Files</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Drop<wbr>Wait<wbr>Frames</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFramesDrawn</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrontFocus</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrontFrames</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -127,6 +131,12 @@ class CONJURE_API editor_workspace
 
 <p>Answers the question the context&#x27;s <code>trust_prompt()</code> asks; <code>false</code>, and nothing happens, when it asks none. With <code>trust</code> (the &quot;Trust and open&quot; button) the project is trusted through <code>project.trust</code> and then opened through <code>project.open</code>, the same two requests a protocol client sends: <code>true</code> when both were accepted. A <code>project.trust</code> that fails leaves the question open and its error in <code><a href="#function-trust-prompt-error-1">trust_prompt_error</a>()</code>; a <code>project.open</code> that fails afterwards (playing, say) is logged like any menu command, and the project stays trusted. While editing, the open goes through the unsaved-changes prompt as File &gt; Open project does. With <code>trust</code> while the unsaved-changes prompt or Save scene as holds an action (a Quit, say), nothing is recorded, the question stays up and <code><a href="#function-trust-prompt-error-1">trust_prompt_error</a>()</code> asks for that answer first: <code>false</code>. Without <code>trust</code> (&quot;Don&#x27;t open&quot;) the question is closed, nothing is recorded and the editor stays as it is: <code>true</code>.</p>
 
+#### `assets_importing` {#function-assets-importing}
+
+<div class="function-declaration" id="function-assets-importing-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> assets_importing() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True while the Assets panel imports a drop (its progress dialog is up): the global shortcuts wait.</p>
+
 #### `bring_forward` {#function-bring-forward}
 
 <div class="function-declaration" id="function-bring-forward-1"><pre><code><span class="k">bool</span> bring_forward(
@@ -183,6 +193,13 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-drawers-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../property-drawer/ui-property-drawer-registry.html">property_drawer_registry</a> &amp;drawers() <span class="k">noexcept</span>;</code></pre></div>
 
+#### `drop_files` {#function-drop-files}
+
+<div class="function-declaration" id="function-drop-files-1"><pre><code><span class="k">void</span> drop_files(
+    std::span&lt;<span class="k">const</span> std::string&gt; paths);</code></pre></div>
+
+<p>Files dropped on the editor window (<code><a href="../../../../engine/platform/event/drop-files-event.html">platform::drop_files_event</a></code>; UTF-8 paths, copied). The next draw with a project offers them to the Assets panel (<code>asset_browser_panel::offer_drop</code>), which imports them when they were dropped on it, and withdraws them once the panels drew: a drop anywhere else, with the panel closed or behind another tab, or with a menu or dialog open is not imported, and logs <code>DROP_NOT_TAKEN_LINE</code> once. While the pointer&#x27;s position is unknown (<code>kit::mouse_position</code>, as on Wayland until the next motion) the drop waits up to <code>DROP_POSITION_WAIT_FRAMES</code> draws and is then let go with the same line. Without a project nothing is kept, and nothing is logged.</p>
+
 #### `find_panel` {#function-find-panel}
 
 <div class="function-declaration" id="function-find-panel-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../editor-panel/ui-editor-panel.html">editor_panel</a> *find_panel(
@@ -218,6 +235,19 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-menu-requests-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> std::vector&lt;<a href="ui-menu-request.html">menu_request</a>&gt; menu_requests();</code></pre></div>
 
 <p>Every request the menus fire with fixed arguments, as the menus send them (the items that build their arguments at click time, such as Delete, Open scene, Attach script or Create prefab, are not listed, nor is Compile scripts, whose <code>script.compile</code> goes through a tracked request and is followed by <code>script.reload</code> once the build succeeded). Tests validate them against the command registry&#x27;s schemas.</p>
+
+#### `offer_drop_if_placed` {#function-offer-drop-if-placed}
+
+<div class="function-declaration" id="function-offer-drop-if-placed-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> offer_drop_if_placed();</code></pre></div>
+
+<p>The drop step of <code><a href="#function-draw-1">draw</a>()</code>, before the panels draw: offers the dropped files, holds them while the pointer&#x27;s position is unknown, or lets them go once the hold ran out. True when they were offered.</p>
+
+#### `offer_dropped_files` {#function-offer-dropped-files}
+
+<div class="function-declaration" id="function-offer-dropped-files-1"><pre><code><span class="k">bool</span> offer_dropped_files(
+    std::span&lt;<span class="k">const</span> std::string&gt; paths);</code></pre></div>
+
+<p>Offers the paths to the Assets panel (<code>asset_browser_panel::offer_drop</code>): <code><a href="#function-draw-1">draw</a>()</code> offers the files dropped since the last draw before the panels draw (once the pointer&#x27;s position is known or the wait is over), then withdraws them (<code>withdraw_dropped_files</code>). False when there is no Assets panel to offer them to.</p>
 
 #### `open_panel` {#function-open-panel}
 
@@ -419,6 +449,12 @@ class CONJURE_API editor_workspace
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 <p><code>sync_module_panels</code>, then the per-frame updates of every panel instance (open or closed).</p>
+
+#### `withdraw_dropped_files` {#function-withdraw-dropped-files}
+
+<div class="function-declaration" id="function-withdraw-dropped-files-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> withdraw_dropped_files();</code></pre></div>
+
+<p>Withdraws the offer from the Assets panel once the panels drew: <code>true</code> when the panel took it.</p>
 
 ### Private
 

@@ -1,4 +1,5 @@
 #include "conjure/editor/kit/input.h"
+#include "conjure/editor/kit/popups.h"
 
 #include "conjure/engine/imgui_layer.h"
 
@@ -166,6 +167,18 @@ namespace conjure::editor::kit {
             return false;
         }
         return ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
+    }
+
+    bool window_takes_drop() noexcept {
+        if (ImGui::GetCurrentContext() == nullptr || ImGui::GetCurrentWindowRead() == nullptr) {
+            return false;
+        }
+        // The flag lifts only the block of an active item (a text field still being edited); a modal still clears
+        // the hover, and any popup open at any level (a menu, a context menu) refuses the drop.
+        const bool hovered = ImGui::IsWindowHovered(
+          ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem
+        );
+        return hovered && !any_popup_open();
     }
 
     math::vec2 framebuffer_scale() noexcept {

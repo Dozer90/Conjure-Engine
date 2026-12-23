@@ -960,8 +960,9 @@ namespace {
     /// stack, colour conversions, and the frame machinery a panel and the dock space run on (panel_chrome, dock_chrome,
     /// dockspace_scope, property_reveal).
     /// </summary>
-    constexpr std::array<std::string_view, 69> HELPER_ENTRY_POINTS = {
-        "arrange", "arrange_colour_picker", "arrange_columns", "arrange_empty_state", "arrange_gradient_stops",
+    constexpr std::array<std::string_view, 70> HELPER_ENTRY_POINTS = {
+        "any_popup_open", "arrange", "arrange_colour_picker", "arrange_columns", "arrange_empty_state",
+        "arrange_gradient_stops",
         "arrange_grid_tile", "arrange_list_row", "arrange_log_line", "arrange_menu_row", "arrange_overlay",
         "arrange_progress", "arrange_property_row", "arrange_status", "arrange_tree_row", "arrange_vector",
         "banner_height", "banner_padding", "close_current_popup", "close_popup", "colours_of", "dialog_body_span_of",

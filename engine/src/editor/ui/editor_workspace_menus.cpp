@@ -6,6 +6,7 @@
 #include "editor/ui/ui_forms.h"
 
 #include "conjure/editor/kit/kit.h"
+#include "conjure/editor/log_category.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/project_trust.h"
 #include "conjure/editor/protocol/protocol_server.h"
@@ -28,6 +29,8 @@
 #include <format>
 #include <initializer_list>
 #include <optional>
+#include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -462,6 +465,58 @@ namespace conjure::editor::ui {
         }
     }
 
+    void editor_workspace::drop_files(std::span<const std::string> paths) {
+        mDroppedFiles.insert(mDroppedFiles.end(), paths.begin(), paths.end());
+    }
+
+    bool editor_workspace::offer_dropped_files(std::span<const std::string> paths) {
+        editor_panel *found = find_panel(asset_browser_panel::REGISTRY_NAME);
+        asset_browser_panel *assets = dynamic_cast<asset_browser_panel *>(found);
+        if (assets == nullptr) {
+            return false;
+        }
+        assets->offer_drop(paths);
+        return true;
+    }
+
+    bool editor_workspace::withdraw_dropped_files() {
+        editor_panel *found = find_panel(asset_browser_panel::REGISTRY_NAME);
+        asset_browser_panel *assets = dynamic_cast<asset_browser_panel *>(found);
+        return assets != nullptr && assets->withdraw_drop();
+    }
+
+    bool editor_workspace::offer_drop_if_placed() {
+        if (mDroppedFiles.empty()) {
+            mDropWaitFrames = 0;
+            return false;
+        }
+        // Wayland reports no pointer position with a drop, only with the next motion: the drop waits a few draws
+        // for it, so the panel under the pointer decides, and is let go after them.
+        if (!kit::mouse_position().has_value()) {
+            if (mDropWaitFrames < DROP_POSITION_WAIT_FRAMES) {
+                ++mDropWaitFrames;
+                return false;
+            }
+            mDroppedFiles.clear();
+            mDropWaitFrames = 0;
+            CONJURE_LOG_INFO(LOG_EDITOR, "{}", DROP_NOT_TAKEN_LINE);
+            return false;
+        }
+        const bool offered = offer_dropped_files(mDroppedFiles);
+        mDroppedFiles.clear();
+        mDropWaitFrames = 0;
+        if (!offered) {
+            CONJURE_LOG_INFO(LOG_EDITOR, "{}", DROP_NOT_TAKEN_LINE);
+        }
+        return offered;
+    }
+
+    bool editor_workspace::assets_importing() noexcept {
+        editor_panel *found = find_panel(asset_browser_panel::REGISTRY_NAME);
+        const asset_browser_panel *assets = dynamic_cast<const asset_browser_panel *>(found);
+        return assets != nullptr && assets->importing();
+    }
+
     void editor_workspace::request_new_scene(editor_context &context) {
         if (!context.has_project() || !context.play().is_editing()) {
             return;
@@ -615,6 +670,10 @@ namespace conjure::editor::ui {
         // up, the trust question (D27) included: nothing changes the scene, saves it or starts play behind a question
         // the user has not answered.
         if (mDialog != dialog_kind::NONE || mSaveAsPending || context.trust_prompt().has_value()) {
+            return;
+        }
+        // Nor while the Assets panel imports a drop: an undo, a save or Play would act on half-imported files.
+        if (assets_importing()) {
             return;
         }
         if (undoPressed && context.undo().can_undo() && !undoFrozen) {

@@ -8,9 +8,12 @@
 #include "conjure/core/api.h"
 #include "conjure/core/types.h"
 
+#include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The asset browser (docs/design/04_editor.md 3.14; docs/design/04b_editor_widget_kit.md 3.16.11: a table now, tiles
@@ -40,8 +43,31 @@
 //   undo.
 // - Without an asset database (no project, or a cooked one), or without an asset in it, the panel says so; a filter
 //   that matches nothing shows an empty state whose Clear filter brings the rows back.
+// - Files dropped on the editor window from the system (the workspace hands them over, offer_drop) are imported when
+//   they were dropped on this panel: the pointer over its window as the panel next draws (kit::window_takes_drop: a
+//   text field still being edited does not stop a drop, an open menu or dialog does). A drop anywhere else is left
+//   for the workspace, which says so in the Console.
+// - One dropped file is one asset.import, as a typed path is: a file no importer reads is refused with its reason. A
+//   dropped folder brings its files at every level (not its sidecar .meta files, hidden names such as .git, Thumbs.db
+//   or desktop.ini) under a folder of its name, as the system's file manager would copy it: Sprites/hero/idle.png
+//   becomes assets://Sprites/hero/idle.png, and a file no importer reads (a glTF's .bin) is kept as a record with no
+//   importer; several loose files dropped together do the same at the root. A folder inside the project's assets
+//   imports its files where they are (recording nothing to undo). A destination name already taken is left out (a
+//   drop never overwrites); destination folders keep the spelling the disk has for them; subfolders that cannot be
+//   read and links to folders are left out and named in a WARN. Files that read others by asset path import after
+//   them: .gltf, .glb and .font.json after the rest, .ui.json after those, .uiregistry.json last.
+// - The files are copied and imported over several frames (IMPORT_FRAME_BUDGET_SECONDS a frame), under a progress
+//   dialog ("n of N") whose Cancel takes back everything the drop did; meanwhile the workspace's global shortcuts
+//   wait. The drop is one undo step, "Import N files", that removes the files it copied and the folders it made. A
+//   quit or a project open during the import cancels it.
+// - More than IMPORT_QUESTION_THRESHOLD files or IMPORT_QUESTION_BYTES ask once, with the count and the size, before
+//   anything is copied; so does a drop the disk has no room for (no Import then). Past IMPORT_COUNT_CAP files the
+//   listing stops and the question asks for smaller folders instead.
 
 namespace conjure::editor::ui {
+
+    struct drop_plan;
+    struct drop_progress;
 
     class CONJURE_API asset_browser_panel final : public editor_panel {
         public:
@@ -70,6 +96,31 @@ namespace conjure::editor::ui {
             static constexpr std::string_view NO_DATABASE_KEY = "no_database";
             static constexpr std::string_view NO_ASSETS_KEY = "no_assets";
             static constexpr std::string_view NO_MATCH_KEY = "no_match";
+            static constexpr std::string_view IMPORT_DIALOG_KEY = "import_many";
+            static constexpr std::string_view PROGRESS_DIALOG_KEY = "import_progress";
+
+            /// <summary>
+            /// The most files a drop imports without asking: more ask once, with the count and the size (a folder
+            /// dropped by mistake can hold thousands).
+            /// </summary>
+            static constexpr usize IMPORT_QUESTION_THRESHOLD = 200;
+
+            /// <summary>
+            /// The most bytes a drop imports without asking, 100 MiB: more ask once, as more files do.
+            /// </summary>
+            static constexpr u64 IMPORT_QUESTION_BYTES = 100 * MIB;
+
+            /// <summary>
+            /// A drop stops listing past this many files, so a dropped drive root cannot hold the editor up: the
+            /// question then has no Import and asks for smaller folders.
+            /// </summary>
+            static constexpr usize IMPORT_COUNT_CAP = 10000;
+
+            /// <summary>
+            /// How long a frame's share of a drop's import may run: files are imported until it is used up, at least
+            /// one a frame.
+            /// </summary>
+            static constexpr f64 IMPORT_FRAME_BUDGET_SECONDS = 0.008;
 
         private:
             /// <summary>
@@ -100,8 +151,14 @@ namespace conjure::editor::ui {
             std::string mPendingDeleteUuid = "";        // the open scene's asset, waiting for the confirmation
             std::string mPendingDeletePath = "";
             std::optional<std::string> mOpenSceneRequest = std::nullopt;   // a scene to open, for the workspace
+            std::vector<std::string> mDropOffer = {};   // the paths dropped on the window, for the next draw
+            std::unique_ptr<drop_plan> mPendingPlan{};      // a drop that asks first, kept for its answer
+            std::shared_ptr<drop_progress> mImport = {};    // the running (or just ended) drop import's progress
             u32 mRowsDrawn = 0;
             bool mConfirmOpenRequested = false;         // the confirmation dialog opens on the next draw
+            bool mImportQuestionRequested = false;      // the import question opens on the next draw
+            bool mProgressRequested = false;            // the progress dialog opens on the next draw
+            bool mDropTaken = false;                    // this draw took the offered drop
 
         public:
             asset_browser_panel();
@@ -166,6 +223,53 @@ namespace conjure::editor::ui {
             [[nodiscard]] std::optional<std::string> take_open_scene_request() noexcept;
 
             /// <summary>
+            /// Paths dropped on the editor window (UTF-8, files or folders), copied in place of any offered before. The
+            /// panel's next draw imports them (import_files) when they land on its window (kit::window_takes_drop),
+            /// and leaves them for withdraw_drop() otherwise.
+            /// </summary>
+            void offer_drop(std::span<const std::string> paths);
+
+            /// <summary>
+            /// Takes the offer back once the panels drew (the workspace's step): true when this panel's draw took it
+            /// to import, false when it was not taken (dropped elsewhere, the panel closed or behind another tab, a
+            /// menu or dialog open). Either way nothing is kept for a later draw.
+            /// </summary>
+            [[nodiscard]] bool withdraw_drop() noexcept;
+
+            /// <summary>
+            /// Imports dropped paths (see the header comment). The drop is planned first (plan_drop: every file
+            /// listed, counted and sized before anything is copied). A single file is one asset.import; anything else
+            /// starts the import over several frames, whose progress dialog the next draw opens. A drop past
+            /// IMPORT_QUESTION_THRESHOLD files or IMPORT_QUESTION_BYTES, past IMPORT_COUNT_CAP, or larger than the free
+            /// disk space waits instead for the question the next draw opens, with its plan kept for the answer; a
+            /// drop while one waits replaces it. Refused (a WARN) while an import runs.
+            /// </summary>
+            void import_files(editor_context &context, std::span<const std::string> paths);
+
+            /// <summary>
+            /// True while the question about a drop waits for an answer.
+            /// </summary>
+            [[nodiscard]] bool has_pending_import() const noexcept {
+                return mPendingPlan != nullptr;
+            }
+
+            /// <summary>
+            /// True while a drop's files are being imported (the progress dialog is up).
+            /// </summary>
+            [[nodiscard]] bool importing() const noexcept;
+
+            /// <summary>
+            /// The running import's files handled so far and its files in all, (0, 0) when none runs.
+            /// </summary>
+            [[nodiscard]] std::pair<usize, usize> import_progress() const noexcept;
+
+            /// <summary>
+            /// The progress dialog's Cancel: the import stops at its next frame and takes back everything it did.
+            /// Nothing when no import runs.
+            /// </summary>
+            void cancel_import() noexcept;
+
+            /// <summary>
             /// The rows the last draw drew (the table's visible rows).
             /// </summary>
             [[nodiscard]] u32 rows_drawn() const noexcept {
@@ -204,5 +308,13 @@ namespace conjure::editor::ui {
             void draw_table(editor_context &context);
             void draw_row_menu(editor_context &context, const asset_row &row);
             void draw_delete_confirmation(editor_context &context);
+            void draw_import_question(editor_context &context);
+            void draw_import_progress();
+            void cancel_pending_import() noexcept;
+
+            /// <summary>
+            /// Runs a planned drop: one asset.import for a single file, else the import task and its progress dialog.
+            /// </summary>
+            void start_import(editor_context &context, drop_plan plan);
     };
 }

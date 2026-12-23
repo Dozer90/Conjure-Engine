@@ -116,6 +116,14 @@ class CONJURE_API command_dispatcher
 
 <p>Validates and executes one request. Returns the response, or nullopt when the command is asynchronous and will answer through <code><a href="#function-resolve-completed-1">resolve_completed</a>()</code> later. A known command the client&#x27;s token does not open (<code>required_access(flags)</code> above what <code>protocol_server::access_of_client</code> reports) answers <code>UNAUTHORISED</code> with details {required, granted} before its arguments are validated; the client stays connected. Every request of a transport client, refused ones and unknown commands included, is handed to <code>protocol_server::record_command</code> once it was dispatched; so is every child of an <code>editor.batch</code>.</p>
 
+#### `dispatch_independent_inverses` {#function-dispatch-independent-inverses}
+
+<div class="function-declaration" id="function-dispatch-independent-inverses-1"><pre><code>[[<span class="na">nodiscard</span>]] std::vector&lt;std::string&gt; dispatch_independent_inverses(
+    std::span&lt;<span class="k">const</span> <a href="../editor-command/command-inverse.html">command_inverse</a>&gt; inverses,
+    <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId);</code></pre></div>
+
+<p>Dispatches, newest first, the inverses of an entry whose steps do not depend on each other (<code>undo_entry::independent</code>): one that fails does not stop the rest. Returns the message of each that left something behind; an asset that is gone already (<code>ASSET_NOT_FOUND</code>) leaves nothing. Recording and revision follow <code>dispatch_inverses</code>.</p>
+
 #### `dispatch_inverses` {#function-dispatch-inverses}
 
 <div class="function-declaration" id="function-dispatch-inverses-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; dispatch_inverses(

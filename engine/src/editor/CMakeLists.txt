@@ -591,6 +591,8 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/ui_forms.h
     ui/panels/ai_session_panel.cpp
     ui/panels/asset_browser_panel.cpp
+    ui/panels/asset_drop.cpp
+    ui/panels/asset_drop.h
     ui/panels/console_panel.cpp
     ui/panels/export_dialog.cpp
     ui/panels/game_panel.cpp

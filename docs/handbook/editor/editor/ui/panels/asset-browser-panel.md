@@ -26,6 +26,20 @@ kind: header
 |---|---|
 | [`ui::asset_browser_panel`](asset-browser-panel/ui-asset-browser-panel.md) |  |
 
+## Forward Declarations
+
+### `ui::drop_plan` {#symbol-ui-drop-plan}
+
+```cpp
+struct drop_plan;
+```
+
+### `ui::drop_progress` {#symbol-ui-drop-progress}
+
+```cpp
+struct drop_progress;
+```
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->

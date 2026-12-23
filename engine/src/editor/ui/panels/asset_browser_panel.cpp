@@ -1,22 +1,31 @@
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
 
 #include "editor/ui/display_text.h"
+#include "editor/ui/panels/asset_drop.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
 
 #include "conjure/editor/kit/kit.h"
+#include "conjure/editor/log_category.h"
 #include "conjure/editor/play_controller.h"
 
 #include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_meta.h"
 #include "conjure/assets/asset_type_registry.h"
+#include "conjure/core/clock.h"
+#include "conjure/core/log.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/engine/project.h"
 
 #include <algorithm>
 #include <array>
+#include <format>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace conjure::editor::ui {
 
@@ -114,6 +123,77 @@ namespace conjure::editor::ui {
         return std::exchange(mOpenSceneRequest, std::nullopt);
     }
 
+    void asset_browser_panel::offer_drop(std::span<const std::string> paths) {
+        mDropOffer.assign(paths.begin(), paths.end());
+        mDropTaken = false;
+    }
+
+    bool asset_browser_panel::withdraw_drop() noexcept {
+        mDropOffer.clear();
+        return std::exchange(mDropTaken, false);
+    }
+
+    void asset_browser_panel::import_files(editor_context &context, std::span<const std::string> paths) {
+        if (importing()) {
+            // One drop at a time: the progress dialog keeps a drop from reaching the panel, so only a caller that
+            // goes around it gets here.
+            CONJURE_LOG_WARN(LOG_EDITOR, "ui: the dropped files are not imported: another drop is being imported");
+            return;
+        }
+        drop_plan plan = plan_drop(context, paths, IMPORT_COUNT_CAP);
+        if (question_for(plan, IMPORT_COUNT_CAP).needed) {
+            // Asked once for the whole drop; nothing is copied before the answer, which imports this plan.
+            mPendingPlan = std::make_unique<drop_plan>(std::move(plan));
+            mImportQuestionRequested = true;
+            return;
+        }
+        start_import(context, std::move(plan));
+    }
+
+    void asset_browser_panel::start_import(editor_context &context, drop_plan plan) {
+        if (plan.single) {
+            import_single(context, plan.files.front());
+            return;
+        }
+        if (plan.files.empty()) {
+            if (!plan.reported) {
+                CONJURE_LOG_INFO(LOG_EDITOR, "The drop holds no files to import.");
+            }
+            return;
+        }
+        mImport = std::make_shared<drop_progress>();
+        context.add_frame_task(std::make_unique<drop_import_task>(
+          mImport,
+          std::move(plan),
+          IMPORT_FRAME_BUDGET_SECONDS,
+          core::default_clock()
+        ));
+        // Opened at the panel's own level on the next draw: Import is pressed inside the question's modal scope.
+        mProgressRequested = true;
+    }
+
+    bool asset_browser_panel::importing() const noexcept {
+        return mImport != nullptr && mImport->running();
+    }
+
+    std::pair<usize, usize> asset_browser_panel::import_progress() const noexcept {
+        if (!importing()) {
+            return {0, 0};
+        }
+        return {mImport->done, mImport->total};
+    }
+
+    void asset_browser_panel::cancel_import() noexcept {
+        if (importing()) {
+            mImport->cancelRequested = true;
+        }
+    }
+
+    void asset_browser_panel::cancel_pending_import() noexcept {
+        mPendingPlan.reset();
+        mImportQuestionRequested = false;
+    }
+
     void asset_browser_panel::decorate(editor_context &context, kit::panel_shell &shell) {
         (void) context;
         shell.set_flush(true);
@@ -125,8 +205,12 @@ namespace conjure::editor::ui {
         const kit::stock_canary_scope canary;
         const assets::asset_database *database = context.asset_database();
         if (database == nullptr) {
-            // The project went away with a confirmation up: there is nothing left to ask about.
+            // The project went away with a confirmation up: there is nothing left to ask about, nor anywhere to
+            // import a drop.
             cancel_pending_delete();
+            cancel_pending_import();
+            cancel_import();
+            mDropOffer.clear();
             if (shell.begin_content()) {
                 const kit::empty_state_props props = {
                   .text = "No asset database (no project open, or a cooked project)",
@@ -135,10 +219,22 @@ namespace conjure::editor::ui {
             }
             return;
         }
+        if (!mDropOffer.empty()) {
+            // Files dropped on the window are taken here when the pointer is over this one (the workspace waited for
+            // its position where the platform reports none with the drop) and no menu or dialog is open. Either way
+            // the offer lasts one draw.
+            const std::vector<std::string> dropped = std::exchange(mDropOffer, {});
+            if (kit::window_takes_drop()) {
+                mDropTaken = true;
+                import_files(context, dropped);
+            }
+        }
         draw_strip(context);
-        // The Delete item runs inside a row's context menu: its dialog opens here, at the panel's own level, on the
-        // next draw.
+        // The Delete item runs inside a row's context menu, Import inside the question: their dialogs open here, at the
+        // panel's own level, on the next draw.
         draw_delete_confirmation(context);
+        draw_import_question(context);
+        draw_import_progress();
         collect_rows(*database);
         if (!shell.begin_content()) {
             return;
@@ -397,6 +493,100 @@ namespace conjure::editor::ui {
             case kit::dialog_choice::NONE:
             default:
                 break;
+        }
+    }
+
+    void asset_browser_panel::draw_import_question(editor_context &context) {
+        if (mImportQuestionRequested) {
+            kit::open_popup(IMPORT_DIALOG_KEY);
+            mImportQuestionRequested = false;
+        }
+        kit::modal_dialog dialog(IMPORT_DIALOG_KEY, {.title = "Import files"});
+        if (!dialog.open()) {
+            if (has_pending_import() && !kit::is_popup_open(IMPORT_DIALOG_KEY)) {
+                // Closed from elsewhere: nothing waits for an answer.
+                cancel_pending_import();
+            }
+            return;
+        }
+        if (!has_pending_import()) {
+            dialog.close();
+            return;
+        }
+        const drop_question question = question_for(*mPendingPlan, IMPORT_COUNT_CAP);
+        for (const std::string &line : question.lines) {
+            support::paragraph(line, kit::type_role::BODY, kit::colour_token::BODY_TEXT);
+        }
+        if (!question.hint.empty()) {
+            support::hint_line(question.hint);
+        }
+        // Past the cap, or without the room on disk, there is nothing to answer but Close.
+        kit::dialog_buttons buttons = {.cancel = "Close"};
+        if (question.canImport) {
+            buttons = {.confirm = "Import", .cancel = "Cancel"};
+        }
+        switch (dialog.buttons(buttons)) {
+            case kit::dialog_choice::CONFIRM: {
+                // The plan the question showed: the drop is not listed again.
+                std::unique_ptr<drop_plan> plan = std::move(mPendingPlan);
+                cancel_pending_import();
+                dialog.close();
+                if (question.canImport) {
+                    start_import(context, std::move(*plan));
+                }
+                break;
+            }
+            case kit::dialog_choice::CANCEL:
+                cancel_pending_import();
+                dialog.close();
+                break;
+            case kit::dialog_choice::ALTERNATIVE:
+            case kit::dialog_choice::NONE:
+            default:
+                break;
+        }
+    }
+
+    void asset_browser_panel::draw_import_progress() {
+        if (mProgressRequested && !kit::any_popup_open()) {
+            // Opening it over another dialog would close that one (the unsaved-changes question of a quit): it waits
+            // until that is answered, while the import goes on.
+            kit::open_popup(PROGRESS_DIALOG_KEY);
+            mProgressRequested = false;
+        }
+        kit::modal_dialog dialog(PROGRESS_DIALOG_KEY, {.title = "Importing files"});
+        if (!dialog.open()) {
+            if (importing() && !kit::is_popup_open(PROGRESS_DIALOG_KEY)) {
+                // Closed by another dialog while the files still go in: it comes back after that one.
+                mProgressRequested = true;
+            }
+            if (!importing()) {
+                mImport.reset();
+                mProgressRequested = false;
+            }
+            return;
+        }
+        if (!importing()) {
+            // Done or cancelled: the dialog goes with the import.
+            mImport.reset();
+            dialog.close();
+            return;
+        }
+        const auto [done, total] = import_progress();
+        std::string_view what = "Copying the dropped files into the project's assets.";
+        if (mImport->cancelRequested) {
+            what = "Cancelling: the files are being taken back.";
+        } else if (!mImport->copies) {
+            what = "Importing the files, which are in the project's assets already.";
+        }
+        support::paragraph(what, kit::type_role::BODY, kit::colour_token::BODY_TEXT);
+        const std::string label = std::format("{} of {}", done, total);
+        kit::progress({
+          .fraction = static_cast<f32>(static_cast<f64>(done) / static_cast<f64>(std::max<usize>(total, 1))),
+          .label = label,
+        });
+        if (dialog.buttons({.cancel = "Cancel"}) == kit::dialog_choice::CANCEL) {
+            cancel_import();
         }
     }
 }

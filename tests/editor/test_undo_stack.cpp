@@ -1,13 +1,17 @@
 #include "conjure/testing/doctest.h"
 
+#include "editor_test_support.h"
+
 #include "conjure/core/json/document.h"
+#include "conjure/core/log.h"
+#include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/undo_stack.h"
 
 #include <string>
 #include <string_view>
 
-// undo_stack.h: recording, cursor movement, transactions, coalescing and the budget.
+// undo_stack.h: recording, cursor movement, transactions, coalescing, the budget and entries that cannot be redone.
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -338,5 +342,67 @@ TEST_SUITE("editor/undo_stack") {
         CHECK(changed());
         stack.clear();
         CHECK(changed());
+    }
+
+    TEST_CASE("undo_stack - drop_redo_tail removes the entries from the cursor up and what they held") {
+        undo_stack stack = {};
+        record_simple(stack, "a");
+        record_simple(stack, "b");
+        record_simple(stack, "c");
+        (void) stack.pop_for_undo();
+        (void) stack.pop_for_undo();
+        const u64 before = stack.revision();
+        CHECK(stack.drop_redo_tail() == 2);
+        CHECK(stack.size() == 1);
+        CHECK(stack.cursor() == 1);
+        CHECK_FALSE(stack.can_redo());
+        CHECK(stack.byte_size() == stack.entries().front()->byteSize);
+        CHECK(stack.revision() != before);
+        // Nothing above the cursor: nothing changes.
+        const u64 after = stack.revision();
+        CHECK(stack.drop_redo_tail() == 0);
+        CHECK(stack.revision() == after);
+        CHECK(stack.size() == 1);
+    }
+
+    TEST_CASE("regression - history.undo of an entry that cannot be redone drops the redo tail and says so") {
+        editor_test::headless_editor editor = {};
+        REQUIRE(editor.is_initialised());
+        const editor_test::info_log_scope infoLines = {};
+        editor_context &context = editor.context();
+        (void) editor.create_entity("Before");
+        // A step kept without its replays, as a drop too large for undo memory is pushed.
+        undo_entry big = {};
+        big.label = "Import 3 files";
+        command_request create = {};
+        create.name = "entity.create";
+        create.args = core::json::object({{"name", "Dropped"}});
+        CONJURE_REQUIRE_OK(context.dispatcher().run_step(create, big));
+        REQUIRE(big.undo.size() == 1);
+        big.redo.clear();
+        big.redoable = false;
+        context.undo().push(std::move(big));
+        (void) editor.create_entity("After");
+        REQUIRE(context.undo().size() == 3);
+
+        // An ordinary entry keeps its redo.
+        const core::json::document first = editor.ok("history.undo");
+        CHECK(first.root()["redoDropped"].as_u64(99) == 0);
+        CHECK_FALSE(first.root().contains("message"));
+        CHECK(context.undo().can_redo());
+
+        // The drop's undo takes back its entity and drops itself and the step undone before it.
+        editor.log().clear();
+        const core::json::document second = editor.ok("history.undo");
+        CHECK(second.root()["applied"].as_u64() == 1);
+        CHECK(second.root()["redoDropped"].as_u64() == 2);
+        CHECK(second.root()["canRedo"].as_bool(true) == false);
+        CHECK(std::string(second.root()["message"].as_string()).find("'Import 3 files' cannot be redone") !=
+              std::string::npos);
+        CHECK(editor.log().contains(core::log_level::INFO, "'Import 3 files' cannot be redone"));
+        CHECK(context.undo().size() == 1);
+        CHECK(context.undo().cursor() == 1);
+        CHECK_FALSE(context.undo().can_redo());
+        CHECK(editor.ok("history.redo").root()["applied"].as_u64(99) == 0);
     }
 }

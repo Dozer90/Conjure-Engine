@@ -226,6 +226,9 @@ namespace conjure::editor::ui {
 
     void editor_workspace::draw(editor_context &context) {
         if (!support::frame_is_open()) {
+            // A drop is for the frame it came in, not a later one.
+            mDroppedFiles.clear();
+            mDropWaitFrames = 0;
             return;
         }
         // The dock chrome on this frame's context: the floating nodes of the next NewFrame take its font and metrics.
@@ -239,6 +242,9 @@ namespace conjure::editor::ui {
             sync_module_panels(context);
         }
         if (!context.has_project()) {
+            // Nowhere to import a drop to.
+            mDroppedFiles.clear();
+            mDropWaitFrames = 0;
             // The start screen replaces the dockspace and the panels until a project is open (3.14, F105).
             draw_menu_bar(context);
             mStatusBar.draw(context);
@@ -282,9 +288,14 @@ namespace conjure::editor::ui {
         mToolbar.draw(context, scene_gizmo());
         mStatusBar.draw(context);
         handle_global_shortcuts(context);
+        // Files dropped on the window go to the Assets panel, which imports them if they were dropped on it.
+        const bool dropOffered = offer_drop_if_placed();
         // By index, never by iterator: a panel may open another one while it draws (open_panel appends).
         for (usize index = 0; index < mInstances.size(); ++index) {
             draw_panel(context, mInstances[index]);
+        }
+        if (dropOffered && !withdraw_dropped_files()) {
+            CONJURE_LOG_INFO(LOG_EDITOR, "{}", DROP_NOT_TAKEN_LINE);
         }
         // A scene the Assets panel opened goes through the unsaved-changes question, as File > Open scene does.
         take_asset_scene_request(context);

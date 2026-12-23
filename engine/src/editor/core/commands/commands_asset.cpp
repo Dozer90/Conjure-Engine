@@ -288,7 +288,22 @@ namespace conjure::editor::support {
                   std::format("'{}' could not be put back: {}", backup.filePath, putBack.get_error().message())
                 );
             }
-            if (!backup.registered || !backup.content.has_value() || !now.has_value()) {
+            if (!backup.registered || !now.has_value()) {
+                return failure;
+            }
+            if (!backup.content.has_value()) {
+                // The record waited for its file, and waits again.
+                const core::result<void> marked = database.mark_source_missing(*now);
+                if (!marked.has_value()) {
+                    return with_note(
+                      failure,
+                      std::format(
+                        "'{}' could not be marked missing again: {}",
+                        backup.filePath,
+                        marked.get_error().message()
+                      )
+                    );
+                }
                 return failure;
             }
             const core::result<void> recooked = import_now(context, database, *now);
@@ -343,6 +358,66 @@ namespace conjure::editor::support {
         }
 
         /// <summary>
+        /// The undo of a command that put a file where none was: asset.delete. A .meta or a record that was there
+        /// without its source goes along as 'previous', so the undo leaves them as they were: they hold the uuid the
+        /// scenes name and the import settings.
+        /// </summary>
+        [[nodiscard]] command_inverse removal_of(const source_backup &backup, const assets::asset_id &id) {
+            command_inverse inverse = {"asset.delete", core::json::object({{"asset", id.to_string()}})};
+            if (backup.meta.has_value() || backup.registered) {
+                core::json::document previous = core::json::object({{"registered", backup.registered}});
+                if (backup.meta.has_value()) {
+                    previous.set("metaBase64", base64_encode(*backup.meta));
+                }
+                inverse.args.set("previous", previous);
+            }
+            return inverse;
+        }
+
+        /// <summary>
+        /// asset.delete's work: the asset 'id' goes with its files and its record. With args.previous (removal_of) the
+        /// .meta that was there before the asset's file came is written back byte for byte, and a record that was there
+        /// stays, its source missing again.
+        /// </summary>
+        [[nodiscard]] core::result<void> remove_asset(
+          command_invocation &invocation,
+          assets::asset_database &database,
+          const assets::asset_id &id
+        ) {
+            const core::json::value previous = invocation.args["previous"];
+            std::optional<std::vector<std::byte>> meta = std::nullopt;
+            if (previous.contains("metaBase64")) {
+                // Decoded before anything is removed.
+                CONJURE_TRY_ASSIGN(meta, base64_decode(string_or(previous, "metaBase64", "")));
+            }
+            const std::string filePath = database.file_path_of(id).value_or("");
+            const bool keepRecord = bool_or(previous, "registered", false) && !filePath.empty();
+            if (!keepRecord) {
+                const core::result<void> deleted = database.delete_asset(id);
+                if (!deleted.has_value()) {
+                    return wrap(deleted.get_error());
+                }
+            }
+            if (!keepRecord && !meta.has_value()) {
+                return core::result<void>::success();
+            }
+            source_backup before = {};
+            before.filePath = filePath;
+            before.meta = std::move(meta);
+            const core::result<void> putBack = put_back_source(database.vfs(), before);
+            if (!putBack.has_value()) {
+                return io_error(std::format("cannot put '{}' back: {}", filePath, putBack.get_error().message()));
+            }
+            if (keepRecord) {
+                const core::result<void> marked = database.mark_source_missing(id);
+                if (!marked.has_value()) {
+                    return wrap(marked.get_error());
+                }
+            }
+            return core::result<void>::success();
+        }
+
+        /// <summary>
         /// The answer of an asset.restore whose .meta could not be replaced after its asset was ('metaFailure': a
         /// directory at the .meta path, or on Windows a program that holds the .meta open without sharing deletion,
         /// which refuses the replace while the asset beside it is replaced). The asset gets 'previous' back, or is
@@ -368,6 +443,49 @@ namespace conjure::editor::support {
             return io_error(std::format("cannot write the .meta of '{}': {}", filePath, metaFailure.message()));
         }
 
+        /// <summary>
+        /// For an asset whose file is there again after its record was marked MISSING_SOURCE (deleted outside the
+        /// editor, or by an undo): marks the source present, so an import takes it up instead of passing it over. A
+        /// .meta that went with the file is written again with the record's uuid, its importer (default settings) and
+        /// its sub-assets' uuids, which the scenes name. Nothing for any other record.
+        /// </summary>
+        [[nodiscard]] core::result<void> take_up_returned_source(
+          assets::asset_database &database,
+          const assets::asset_id &id
+        ) {
+            const std::optional<assets::asset_record> record = database.find(id);
+            const std::optional<std::string> filePath = database.file_path_of(id);
+            if (!record.has_value() || !filePath.has_value() || record->is_sub_asset() ||
+                record->status != assets::asset_record_status::MISSING_SOURCE) {
+                return core::result<void>::success();
+            }
+            const core::result<void> present = database.mark_source_present(id);
+            if (!present.has_value()) {
+                return wrap(present.get_error());
+            }
+            const std::string metaPath = assets::meta_path_of(*filePath);
+            if (database.vfs().exists(metaPath)) {
+                return core::result<void>::success();
+            }
+            assets::asset_meta meta = {};
+            meta.id = id;
+            for (const assets::asset_record &other : database.records()) {
+                if (other.parentId == id) {
+                    meta.subAssets.push_back({.subPath = other.subPath, .id = other.id});
+                }
+            }
+            const core::result<void> written = assets::write_asset_meta(database.vfs(), metaPath, meta);
+            if (!written.has_value()) {
+                return wrap(written.get_error());
+            }
+            if (record->importerId.empty()) {
+                return core::result<void>::success();
+            }
+            // Named after the table is there: set_importer keeps it and fills in the importer's default settings.
+            const core::result<void> named = database.set_importer(id, record->importerId);
+            return named.has_value() ? core::result<void>::success() : core::result<void>(wrap(named.get_error()));
+        }
+
         core::result<assets::asset_id> register_and_import(
           editor_context &context,
           assets::asset_database &database,
@@ -381,6 +499,7 @@ namespace conjure::editor::support {
                 }
                 id = added.value();
             }
+            CONJURE_TRY(take_up_returned_source(database, *id));
             // A file no importer reads (its .meta names none) has nothing to cook: it is back, and that is all.
             const std::optional<assets::asset_record> record = database.find(*id);
             if (record.has_value() && record->importerId.empty()) {
@@ -731,13 +850,16 @@ namespace conjure::editor::support {
         /// <summary>
         /// Registers a new file if necessary. Copies have their own whole-file backup and first registrations
         /// have no previous importer to restore. Only an in-place edit of an existing file needs metadata history.
+        /// With 'keepUnclaimed', a file whose record names no importer (and no args.importer names one) is left
+        /// as that NO_IMPORTER record, as register_and_import leaves one, instead of failing the import.
         /// </summary>
         core::result<assets::asset_record> import_in_place(
           editor_context &context,
           assets::asset_database &database,
           const std::string &assetPath,
           const core::json::value &args,
-          command_outcome *history = nullptr
+          command_outcome *history = nullptr,
+          bool keepUnclaimed = false
         ) {
             std::optional<assets::asset_id> existing = database.find_by_path(assetPath);
             if (!existing.has_value()) {
@@ -749,6 +871,13 @@ namespace conjure::editor::support {
                 history = nullptr;
             }
             const assets::asset_id id = *existing;
+            CONJURE_TRY(take_up_returned_source(database, id));
+            if (keepUnclaimed && !args.contains("importer")) {
+                std::optional<assets::asset_record> unclaimed = database.find(id);
+                if (unclaimed.has_value() && unclaimed->importerId.empty()) {
+                    return std::move(unclaimed).value();
+                }
+            }
             if (history != nullptr) {
                 CONJURE_TRY(import_existing(context, database, id, args, *history));
             } else {
@@ -764,8 +893,9 @@ namespace conjure::editor::support {
         /// <summary>
         /// Copies a source from outside the assets root to 'assetPath' and imports it (code sweep F090, D10). A file
         /// already there is refused unless args.overwrite is true; one that is replaced is kept, so the import's undo
-        /// writes it back, and a copy whose import fails puts it back (or removes the copy) before answering. The
-        /// asset's record; 'outBackup' gets what was at 'assetPath' before.
+        /// writes it back, and a copy whose import fails puts it back (or removes the copy) before answering. With
+        /// args.keepUnclaimed a copy no importer reads stays as a NO_IMPORTER record (import_in_place). The asset's
+        /// record; 'outBackup' gets what was at 'assetPath' before.
         /// </summary>
         core::result<assets::asset_record> copy_in_and_import(
           command_invocation &invocation,
@@ -797,7 +927,9 @@ namespace conjure::editor::support {
               context,
               database,
               assetPath,
-              invocation.args
+              invocation.args,
+              nullptr,
+              bool_or(invocation.args, "keepUnclaimed", false)
             );
             if (!imported.has_value()) {
                 return roll_back_source(context, database, outBackup, imported.get_error());
@@ -843,10 +975,24 @@ namespace conjure::editor::support {
                 const std::filesystem::path source = project_relative_path(context, sourceText);
                 const std::string fileName = source.filename().generic_string();
                 CONJURE_TRY_ASSIGN(assetPath, checked_asset_path(destination.empty() ? fileName : destination));
+                if (assetPath.find('#') != std::string::npos) {
+                    // Copied, it could never be registered: '#' starts a sub-asset's name in an asset path.
+                    return invalid_args(std::format(
+                      "'{}' cannot be an asset: '#' in a file or folder name separates a sub-asset's name; rename it",
+                      assetPath
+                    ));
+                }
                 CONJURE_TRY(require_writable(context, assetPath));
                 CONJURE_TRY_ASSIGN(record, copy_in_and_import(invocation, *database, source, assetPath, backup));
             } else {
-                CONJURE_TRY_ASSIGN(record, import_in_place(context, *database, assetPath, invocation.args, &outcome));
+                CONJURE_TRY_ASSIGN(record, import_in_place(
+                  context,
+                  *database,
+                  assetPath,
+                  invocation.args,
+                  &outcome,
+                  bool_or(invocation.args, "keepUnclaimed", false)
+                ));
             }
             const assets::asset_id id = record.id;
             if (copiedIn) {
@@ -855,7 +1001,7 @@ namespace conjure::editor::support {
                     return roll_back_source(context, *database, backup, restore.get_error());
                 }
                 outcome.inverse = backup.content.has_value() ? restore_request_of(backup, assetPath) :
-                  command_inverse{"asset.delete", core::json::object({{"asset", id.to_string()}})};
+                  removal_of(backup, id);
                 outcome.replay = command_request{restore.value().name, std::move(restore.value().args)};
             } else if (!outcome.inverse.has_value()) {
                 outcome.skipRecording = true;
@@ -986,7 +1132,20 @@ namespace conjure::editor::support {
                 CONJURE_TRY(check_open_scene_delete(invocation, shownPath));
             }
             const bool startupScene = context.names_asset(startup_scene_asset_path(context), id);
-            CONJURE_TRY_ASSIGN(command_inverse restore, restore_inverse_for(*database, id));
+            core::result<command_inverse> backup = restore_inverse_for(*database, id);
+            if (!backup.has_value()) {
+                // Undo and rollbacks go on when the source is gone already (deleted outside the editor): the record
+                // and the .meta go too. Anywhere else the delete is refused, as nothing could bring the file back.
+                const core::result<core::vfs::file_stat> source = source_files(*database, id).stat(
+                  database->file_path_of(id).value_or("")
+                );
+                const bool sourceGone = !source.has_value() &&
+                  source.get_error().generic_code() == core::error_code::NOT_FOUND;
+                if (!invocation.takingBack || !sourceGone) {
+                    return core::error(backup.get_error());
+                }
+            }
+            command_inverse restore = backup.has_value() ? std::move(backup).value() : command_inverse{};
             // The blobs the delete removes, the asset's and its sub-assets', read while the records exist.
             std::vector<assets::asset_id> removedIds = {id};
             for (const assets::asset_record &candidate : database->records()) {
@@ -997,10 +1156,7 @@ namespace conjure::editor::support {
             // The delete comes before the close: removing a file can fail (a locked or read-only file, a denied
             // access), and a scene closed for a delete that then failed would have lost its unsaved changes and
             // its history for nothing (D4).
-            const core::result<void> deleted = database->delete_asset(id);
-            if (!deleted.has_value()) {
-                return wrap(deleted.get_error());
-            }
+            CONJURE_TRY(remove_asset(invocation, *database, id));
             // A load of a removed blob that nothing waits for (an abandoned prefab command's) is given up: its job
             // would otherwise log an ERROR for an asset the user deleted on purpose (code sweep FT10). A load a
             // handle still waits for goes on and fails, as its holder must learn.
@@ -1039,7 +1195,11 @@ namespace conjure::editor::support {
               {"closedScene", openScene},
               {"startupScene", startupScene},
             });
-            outcome.inverse = std::move(restore);
+            if (restore.name.empty()) {
+                outcome.skipRecording = true;
+            } else {
+                outcome.inverse = std::move(restore);
+            }
             return outcome;
         }
 
@@ -1406,7 +1566,7 @@ namespace conjure::editor::support {
             outcome.result = core::json::object({{"uuid", id.to_string()}, {"path", assetPath}});
             // Undone, a restore over a file that was there writes that file back; one over nothing deletes the asset.
             outcome.inverse = backup.content.has_value() ? restore_request_of(backup, assetPath) :
-              command_inverse{"asset.delete", core::json::object({{"asset", id.to_string()}})};
+              removal_of(backup, id);
             command_request replay = {};
             replay.name = replayInverse.value().name;
             replay.args = std::move(replayInverse.value().args);
@@ -1433,17 +1593,22 @@ namespace conjure::editor::support {
             "asset.import",
             "Imports a source file (copied under assets:// when outside) and cooks it; options merge into the .meta "
             "settings. source is an asset path or a file on disk; a relative one that is no asset is looked up "
-            "under the project root. importer names the importer to use instead of the one chosen by extension "
+            "under the project root. A file that comes back for an asset whose source is missing is that asset again, "
+            "with its uuid. importer names the importer to use instead of the one chosen by extension "
             "(a .glb as \"conjure.physics.collision_mesh_importer\"); switching resets the settings to that "
             "importer's defaults. A copy onto a file that is already there is refused unless overwrite is true "
-            "(result.replaced); a copy whose import fails leaves the destination as it was. Undo removes a copied "
-            "file, or writes back the file it replaced. Assigning or changing an importer or its settings in place "
-            "records undo only if the .meta changes. Undo and redo use the current source and sub-asset ids. "
+            "(result.replaced); a copy whose import fails leaves the destination as it was. With keepUnclaimed, a "
+            "copied file no importer reads is kept as a record with no importer (status NO_IMPORTER) instead of "
+            "being refused: the caller gets a file no importer reads (a glTF's .bin, a text file); in place, such a "
+            "file is registered with no importer, and left so when its record already names none. A name with '#' is "
+            "refused: it separates a sub-asset's name. Undo removes a copied file (a .meta that was there without its "
+            "file is put back), or writes back the file it replaced. Assigning or changing an importer or its settings "
+            "in place records undo only if the .meta changes. Undo and redo use the current source and sub-asset ids. "
             "The saved importer and settings overwrite changes made outside the editor. "
             "Refreshes the asset and changed sub-assets, retrying failed loads. Switching importers can change "
             "the slot's type.",
             R"({"type":"object","properties":{"source":{"type":"string"},"destination":{"type":"string"},)"
-            R"("importer":{"type":"string"},"overwrite":{"type":"boolean"},)"
+            R"("importer":{"type":"string"},"overwrite":{"type":"boolean"},"keepUnclaimed":{"type":"boolean"},)"
             R"("options":{"type":"object","additionalProperties":true}},"required":["source"]})",
             ANY_OBJECT_SCHEMA.data(),
             command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::ON_DISK,
@@ -1492,9 +1657,11 @@ namespace conjure::editor::support {
             "uuid. The file behind the open scene is refused unless closeOpenScene is true, which also closes the "
             "scene (unsaved changes are dropped and the undo history cleared; undoing the delete restores the file "
             "without reopening it). Deleting the project's startup scene succeeds and emits warning "
-            "{code: \"STARTUP_SCENE_DELETED\"}.",
-            R"({"type":"object","properties":{"asset":{"type":"string"},"closeOpenScene":{"type":"boolean"}},)"
-            R"("required":["asset"]})",
+            "{code: \"STARTUP_SCENE_DELETED\"}. previous is what an import's undo passes: the .meta (metaBase64) and "
+            "the record (registered) that were there before the file came, which are left as they were.",
+            R"({"type":"object","properties":{"asset":{"type":"string"},"closeOpenScene":{"type":"boolean"},)"
+            R"("previous":{"type":"object","properties":{"metaBase64":{"type":"string"},)"
+            R"("registered":{"type":"boolean"}}}},"required":["asset"]})",
             ANY_OBJECT_SCHEMA.data(),
             command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::ON_DISK,
             &asset_delete

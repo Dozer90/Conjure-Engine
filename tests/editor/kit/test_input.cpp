@@ -101,6 +101,7 @@ TEST_SUITE("editor/kit/input") {
         CHECK_FALSE(text_input_active());
         CHECK_FALSE(window_focused());
         CHECK_FALSE(window_hovered());
+        CHECK_FALSE(window_takes_drop());
         CHECK(framebuffer_scale() == math::vec2(1.0f, 1.0f));
         ImGui::SetCurrentContext(previous);
     }
@@ -288,6 +289,37 @@ TEST_SUITE("editor/kit/input") {
         // Between frames there is no current window.
         CHECK_FALSE(window_hovered());
         CHECK_FALSE(window_focused());
+    }
+
+    TEST_CASE("input - window_takes_drop: an active field elsewhere does not block a drop, an open popup does") {
+        kit_test::kit_test_frame frame;
+        frame.set_mouse(math::vec2(200.0f, 200.0f), false);
+        (void) probe_frame(frame, [] { return 0; });
+        CHECK(probe_frame(frame, [] { return window_takes_drop(); }));
+        // An item still active (a text field being edited) keeps window_hovered away, not the drop.
+        const std::array<bool, 2> active = probe_frame(frame, [] {
+            ImGui::SetActiveID(ImGui::GetID("field"), ImGui::GetCurrentWindow());
+            const std::array<bool, 2> answer = {window_hovered(), window_takes_drop()};
+            ImGui::ClearActiveID();
+            return answer;
+        });
+        CHECK(active == std::array<bool, 2>{false, true});
+        // Any open popup (a menu, a context menu, a dialog) takes the drop away.
+        const bool withPopup = probe_frame(frame, [] {
+            ImGui::OpenPopup("menu");
+            const bool answer = window_takes_drop();
+            if (ImGui::BeginPopup("menu")) {
+                ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+            }
+            return answer;
+        });
+        CHECK_FALSE(withPopup);
+        CHECK(probe_frame(frame, [] { return window_takes_drop(); }));
+        // Off the window, and between frames.
+        frame.set_mouse(math::vec2(-50.0f, -50.0f), false);
+        CHECK_FALSE(probe_frame(frame, [] { return window_takes_drop(); }));
+        CHECK_FALSE(window_takes_drop());
     }
 
     TEST_CASE("framebuffer_scale - ImGui's framebuffer scale, one that is not a positive number counting as 1") {

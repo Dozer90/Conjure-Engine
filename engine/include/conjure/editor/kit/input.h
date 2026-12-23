@@ -117,6 +117,14 @@ namespace conjure::editor::kit {
     [[nodiscard]] CONJURE_API bool window_hovered() noexcept;
 
     /// <summary>
+    /// True when files dropped on the editor window now land on the current window: the pointer is over it, or a
+    /// window inside it, and no popup is open anywhere (a menu, a context menu or a dialog takes the drop away). Unlike
+    /// window_hovered, an active item elsewhere (a text field still being edited, the Assets filter) does not keep the
+    /// hover away: a drop from another application ends no edit. False outside a window.
+    /// </summary>
+    [[nodiscard]] CONJURE_API bool window_takes_drop() noexcept;
+
+    /// <summary>
     /// How many framebuffer pixels one screen pixel spans on each axis (ImGui's DisplayFramebufferScale: 1 on Windows,
     /// 2 on a Retina display); (1, 1) without a context, and any axis that is not a positive finite number counts as 1.
     /// </summary>

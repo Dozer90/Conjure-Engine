@@ -183,7 +183,12 @@ namespace conjure::editor::ui {
 
     bool editor_layer::on_event(engine::engine_context &engineContext, const platform::event &event) {
         (void) engineContext;
-        (void) event;
+        // Files dropped on the window: their paths live until the next pump, so the workspace copies them for its
+        // next draw (the Assets panel imports a drop on it).
+        const platform::drop_files_event *drop = platform::event_as<platform::drop_files_event>(event);
+        if (drop != nullptr && mWorkspace != nullptr) {
+            mWorkspace->drop_files(drop->paths);
+        }
         // The engine's imgui_layer consumes what ImGui wants; the panels read ImGui's own input state.
         return false;
     }

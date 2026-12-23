@@ -110,6 +110,12 @@ class CONJURE_API undo_stack
 
 <p>Removes the entry a failed undo or redo just popped (the one at the cursor for a failed undo, the one below it for a failed redo). False when there is no such entry.</p>
 
+#### `drop_redo_tail` {#function-drop-redo-tail}
+
+<div class="function-declaration" id="function-drop-redo-tail-1"><pre><code><a href="../../../engine/core/types.html#symbol-usize">usize</a> drop_redo_tail();</code></pre></div>
+
+<p>Removes every entry from the cursor up (the redo tail), with the same bookkeeping as <code>discard_at_cursor</code> (the bytes they held, one revision step when anything went). <code>history.undo</code> calls it after applying an entry that cannot be redone (<code>undo_entry::redoable</code>). Returns how many entries were removed.</p>
+
 #### `end_transaction` {#function-end-transaction}
 
 <div class="function-declaration" id="function-end-transaction-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; end_transaction(

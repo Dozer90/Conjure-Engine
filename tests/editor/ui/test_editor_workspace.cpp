@@ -3358,6 +3358,303 @@ TEST_SUITE("editor/ui/editor_workspace") {
         (void) editor.ok("play.stop");
     }
 
+    TEST_CASE("editor_workspace - a drop on another panel, or on the Assets tab behind another, imports nothing") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const testing::temp_directory outside("drop");
+        const std::filesystem::path file = editor_test::write_tiny_png(outside.path() / "dropped.png");
+        const std::u8string text = file.u8string();
+        const std::array<std::string, 1> drop = {std::string(text.begin(), text.end())};
+        const std::filesystem::path copy = editor.project_directory() / "assets" / "dropped.png";
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        const auto frames = [&](int count) {
+            for (int frame = 0; frame < count; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+        };
+        const auto point_at = [&](std::string_view panel) {
+            const ImGuiWindow *window = panel_window(panel);
+            REQUIRE(window != nullptr);
+            const ImVec2 centre = window->Rect().GetCenter();
+            scope.set_mouse(math::vec2(centre.x, centre.y), false);
+            frames(2);
+        };
+        frames(4);
+        REQUIRE(shown_in_node("assets"));
+
+        // Dropped on another panel: nothing.
+        point_at("hierarchy");
+        workspace.drop_files(drop);
+        frames(2);
+        CHECK_FALSE(std::filesystem::exists(copy));
+
+        // Dropped on the Assets panel's node while another tab is in front: nothing, and the drop is not kept for
+        // when the panel shows again.
+        REQUIRE(workspace.show_panel("persist"));
+        frames(2);
+        REQUIRE_FALSE(shown_in_node("assets"));
+        point_at("persist");
+        workspace.drop_files(drop);
+        frames(2);
+        REQUIRE(workspace.show_panel("assets"));
+        frames(2);
+        REQUIRE(shown_in_node("assets"));
+        point_at("assets");
+        CHECK_FALSE(std::filesystem::exists(copy));
+        // Dropped on the Assets panel it is imported (test_editor_layer.cpp, from the window's drop event on).
+    }
+
+    TEST_CASE("editor_workspace - a drop no panel takes says once, at INFO, where files are dropped") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const testing::temp_directory outside("drop");
+        const std::filesystem::path file = editor_test::write_tiny_png(outside.path() / "dropped.png");
+        const std::u8string text = file.u8string();
+        const std::array<std::string, 1> drop = {std::string(text.begin(), text.end())};
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        for (int frame = 0; frame < 4; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        const ImGuiWindow *hierarchy = panel_window("hierarchy");
+        REQUIRE(hierarchy != nullptr);
+        const ImVec2 centre = hierarchy->Rect().GetCenter();
+        scope.set_mouse(math::vec2(centre.x, centre.y), false);
+        draw_frame(editor, workspace, scope);
+        const editor_test::info_log_scope infoLines = {};
+        const testing::log_capture logs;
+        workspace.drop_files(drop);
+        for (int frame = 0; frame < 4; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        const std::vector<std::string> lines = logs.messages(core::log_level::INFO);
+        CHECK(std::count(lines.begin(), lines.end(), std::string(editor_workspace::DROP_NOT_TAKEN_LINE)) == 1);
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "dropped.png"));
+    }
+
+    TEST_CASE("editor_workspace - a drop without a pointer position waits up to six frames for one") {
+        // Wayland gives a drop no position, only the next motion: the drop is held for it, then let go.
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const testing::temp_directory outside("drop");
+        const std::filesystem::path file = editor_test::write_tiny_png(outside.path() / "dropped.png");
+        const std::u8string text = file.u8string();
+        const std::array<std::string, 1> drop = {std::string(text.begin(), text.end())};
+        const std::filesystem::path copy = editor.project_directory() / "assets" / "dropped.png";
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        for (int frame = 0; frame < 4; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        REQUIRE(shown_in_node("assets"));
+        const ImGuiWindow *assets = panel_window("assets");
+        REQUIRE(assets != nullptr);
+        const ImVec2 centre = assets->Rect().GetCenter();
+        const math::vec2 unknown(-FLT_MAX, -FLT_MAX);
+        scope.set_mouse(unknown, false);
+        draw_frame(editor, workspace, scope);
+        const editor_test::info_log_scope infoLines = {};
+        const testing::log_capture logs;
+        workspace.drop_files(drop);
+        SUBCASE("the position arrives within the frames: the panel under it takes the drop") {
+            for (u32 frame = 0; frame < editor_workspace::DROP_POSITION_WAIT_FRAMES; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+            CHECK_FALSE(std::filesystem::exists(copy));
+            scope.set_mouse(math::vec2(centre.x, centre.y), false);
+            draw_frame(editor, workspace, scope);
+            CHECK(std::filesystem::is_regular_file(copy));
+            CHECK_FALSE(logs.contains(core::log_level::INFO, editor_workspace::DROP_NOT_TAKEN_LINE));
+        }
+        SUBCASE("no position after them: let go, with the INFO line, and a later position takes nothing") {
+            for (u32 frame = 0; frame <= editor_workspace::DROP_POSITION_WAIT_FRAMES; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+            const std::vector<std::string> lines = logs.messages(core::log_level::INFO);
+            CHECK(std::count(lines.begin(), lines.end(), std::string(editor_workspace::DROP_NOT_TAKEN_LINE)) == 1);
+            scope.set_mouse(math::vec2(centre.x, centre.y), false);
+            draw_frame(editor, workspace, scope);
+            draw_frame(editor, workspace, scope);
+            CHECK_FALSE(std::filesystem::exists(copy));
+        }
+    }
+
+    TEST_CASE("regression - Ctrl+Z, Ctrl+S and F5 do nothing while a dropped folder is being imported") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const std::string guid = editor.create_entity("Unsaved");
+        REQUIRE(editor.context().scene_dirty());
+        const testing::temp_directory outside("drop");
+        (void) editor_test::write_tiny_png(outside.path() / "Pack" / "a.png");
+        (void) editor_test::write_tiny_png(outside.path() / "Pack" / "b.png");
+        const std::u8string text = (outside.path() / "Pack").u8string();
+        const std::array<std::string, 1> drop = {std::string(text.begin(), text.end())};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        for (int frame = 0; frame < 4; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        REQUIRE(shown_in_node("assets"));
+        const ImGuiWindow *assets = panel_window("assets");
+        REQUIRE(assets != nullptr);
+        const ImVec2 centre = assets->Rect().GetCenter();
+        scope.set_mouse(math::vec2(centre.x, centre.y), false);
+        draw_frame(editor, workspace, scope);
+        workspace.drop_files(drop);
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        // The import's frames have not run (this case draws without them): it is still going.
+        const auto *panel =
+          dynamic_cast<const asset_browser_panel *>(workspace.find_panel(asset_browser_panel::REGISTRY_NAME));
+        REQUIRE(panel != nullptr);
+        REQUIRE(panel->importing());
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddKeyEvent(ImGuiKey_F5, true);
+        draw_frame(editor, workspace, scope);
+        io.AddKeyEvent(ImGuiKey_F5, false);
+        draw_frame(editor, workspace, scope);
+        CHECK(editor.context().play().state() == play_state::EDITING);
+        for (const ImGuiKey key : {ImGuiKey_Z, ImGuiKey_S}) {
+            io.AddKeyEvent(shortcut_modifier(), true);
+            io.AddKeyEvent(key, true);
+            draw_frame(editor, workspace, scope);
+            io.AddKeyEvent(key, false);
+            io.AddKeyEvent(shortcut_modifier(), false);
+            draw_frame(editor, workspace, scope);
+        }
+        CHECK_FALSE(editor.scene().find_guid(*core::uuid::parse(guid)).is_null());
+        CHECK(editor.context().scene_dirty());
+        // Once the import ends, F5 plays again.
+        REQUIRE(editor_test::pump_until(editor, [&] {
+            draw_frame(editor, workspace, scope);
+            return !panel->importing();
+        }));
+        draw_frame(editor, workspace, scope);
+        CHECK(std::filesystem::is_regular_file(editor.project_directory() / "assets" / "Pack" / "a.png"));
+        io.AddKeyEvent(ImGuiKey_F5, true);
+        draw_frame(editor, workspace, scope);
+        io.AddKeyEvent(ImGuiKey_F5, false);
+        draw_frame(editor, workspace, scope);
+        CHECK(editor.context().play().state() == play_state::PLAYING);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("regression - closing the window during a drop's import asks about unsaved changes, and Discard quits") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        (void) editor.create_entity("Unsaved");
+        REQUIRE(editor.context().scene_dirty());
+        const testing::temp_directory outside("drop");
+        (void) editor_test::write_tiny_png(outside.path() / "Pack" / "a.png");
+        (void) editor_test::write_tiny_png(outside.path() / "Pack" / "b.png");
+        const std::u8string text = (outside.path() / "Pack").u8string();
+        const std::array<std::string, 1> drop = {std::string(text.begin(), text.end())};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        for (int frame = 0; frame < 4; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        auto *panel = dynamic_cast<asset_browser_panel *>(workspace.find_panel(asset_browser_panel::REGISTRY_NAME));
+        REQUIRE(panel != nullptr);
+        panel->import_files(editor.context(), drop);
+        for (int frame = 0; frame < 2; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        // The import's frames do not run here: it is still going, under its dialog.
+        REQUIRE(panel->importing());
+        REQUIRE(kit::current()->record().find(asset_browser_panel::PROGRESS_DIALOG_KEY) != nullptr);
+        CHECK(workspace.request_close(editor.context()));
+        for (int frame = 0; frame < 4; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        REQUIRE(panel->importing());
+        CHECK(popup_open(editor, workspace, scope, "unsaved_changes"));
+        CHECK(kit::current()->record().find(asset_browser_panel::PROGRESS_DIALOG_KEY) == nullptr);
+        SUBCASE("Discard quits") {
+            click_dialog_button(editor, workspace, scope, "unsaved_changes", "alternative");
+            CHECK(editor.application().is_quit_requested());
+        }
+        SUBCASE("Cancel brings the progress dialog back") {
+            click_dialog_button(editor, workspace, scope, "unsaved_changes", "cancel");
+            for (int frame = 0; frame < 4; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+            CHECK_FALSE(editor.application().is_quit_requested());
+            CHECK(kit::current()->record().find(asset_browser_panel::PROGRESS_DIALOG_KEY) != nullptr);
+        }
+        panel->cancel_import();
+        REQUIRE(editor_test::pump_until(editor, [&] {
+            return !panel->importing();
+        }));
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("regression - Script errors waits for a large drop's question instead of taking its place") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        const testing::temp_directory outside("drop");
+        for (usize index = 0; index <= asset_browser_panel::IMPORT_QUESTION_THRESHOLD; ++index) {
+            REQUIRE(outside.write_text(std::format("Pack/f{}.txt", index), "x").has_value());
+        }
+        const std::u8string text = (outside.path() / "Pack").u8string();
+        const std::array<std::string, 1> drop = {std::string(text.begin(), text.end())};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        for (int frame = 0; frame < 4; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        async_reply parked = {};
+        park_script_compile(editor, parked);
+        click_menu(editor, workspace, scope, "Assets", "Compile scripts");
+        REQUIRE(parked.is_valid());
+        // The drop's question comes up while the build runs, then the build fails.
+        auto *panel = dynamic_cast<asset_browser_panel *>(workspace.find_panel(asset_browser_panel::REGISTRY_NAME));
+        REQUIRE(panel != nullptr);
+        panel->import_files(editor.context(), drop);
+        REQUIRE(panel->has_pending_import());
+        for (int frame = 0; frame < 2; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        core::json::document diagnostics = core::json::document::array();
+        diagnostics.push_back(compile_diagnostic("Mover.cs", 3, 1, true, "CS1002", "; expected"));
+        parked.fail(
+          protocol_error_code::COMPILE_FAILED,
+          "dotnet build exited with 1 (1 error(s))",
+          core::json::object({{"diagnostics", diagnostics}})
+        );
+        pump_answer(editor, workspace, scope);
+        for (int frame = 0; frame < 4; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        REQUIRE(panel->has_pending_import());
+        const kit::record_item *cancel = kit::current()->record().find("cancel");
+        REQUIRE(cancel != nullptr);
+        CHECK(kit::current()->record().find(asset_browser_panel::IMPORT_DIALOG_KEY) != nullptr);
+        CHECK_FALSE(popup_open(editor, workspace, scope, "script_errors"));
+        // Answered, the errors come up.
+        ImGui::ActivateItemByID(cancel->id);
+        for (int frame = 0; frame < 6; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        CHECK_FALSE(panel->has_pending_import());
+        CHECK(popup_open(editor, workspace, scope, "script_errors"));
+    }
+#endif
+
     TEST_CASE("editor_workspace - Save in the prompt goes through Save scene as for a scene without a file") {
         editor_test::headless_editor editor = {};
         (void) editor.create_entity("Saved");
@@ -6603,6 +6900,81 @@ TEST_SUITE("editor/ui/editor_workspace") {
             const kit_test::golden_check check = kit_test::check_golden("dialogs/unsaved_changes", variant, image);
             CHECK_MESSAGE(check.passed, check.message);
         }
+    }
+#endif
+
+    // The progress dialog of a dropped folder's import (drops v2, spec ruling 3): a kit modal with a sentence, the
+    // kit's progress bar ("n of N") and Cancel alone, opened by the Assets panel at its own level. Drawn by the
+    // workspace in Midnight at 100 % with the bundled fonts at the import's start (0 of 3: this case runs no frame
+    // task, so the count stays put), cropped to its window and compared with
+    // tests/editor/data/kit_golden/dialogs/import_progress/<variant>.jxl under the kit's limits (kit_golden.h).
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("editor_workspace - the drop import's progress dialog in Midnight at 100 % matches [kit_visual]") {
+        const std::filesystem::path fonts = editor_test::bundled_font_folder();
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const testing::temp_directory outside("drop");
+        (void) editor_test::write_tiny_png(outside.path() / "Pack" / "a.png");
+        (void) editor_test::write_tiny_png(outside.path() / "Pack" / "b.png");
+        (void) editor_test::write_tiny_png(outside.path() / "Pack" / "c.png");
+        const std::u8string text = (outside.path() / "Pack").u8string();
+        const std::array<std::string, 1> drop = {std::string(text.begin(), text.end())};
+        imgui_frame_scope scope{};
+        kit::kit_context kit;
+        const kit::current_kit_scope current(kit);
+        kit.set_canary_enabled(true);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        constexpr f32 SCALE = 1.0f;
+        scope.set_display_size(math::vec2(1280.0f, 800.0f));
+        kit_test::show_builtin_theme(editor, kit, "Midnight", SCALE, fonts);
+        for (int frame = 0; frame < 3; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        REQUIRE(shown_in_node("assets"));
+        const ImGuiWindow *assets = panel_window("assets");
+        REQUIRE(assets != nullptr);
+        const ImVec2 centre = assets->Rect().GetCenter();
+        scope.set_mouse(math::vec2(centre.x, centre.y), false);
+        draw_frame(editor, workspace, scope);
+        workspace.drop_files(drop);
+        draw_frame(editor, workspace, scope);
+        // The pointer away from the dialog: no hover on Cancel.
+        scope.set_mouse(math::vec2(-100000.0f, -100000.0f), false);
+        for (int frame = 0; frame < 8; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        const ImGuiContext &imgui = *ImGui::GetCurrentContext();
+        REQUIRE(imgui.OpenPopupStack.Size == 1);
+        const ImGuiWindow *window = imgui.OpenPopupStack.back().Window;
+        REQUIRE(window != nullptr);
+        const kit_test::frame_capture capture = kit_test::capture_frame(kit.tokens().colour(kit::colour_token::PANEL));
+        CHECK(capture.stats.unknownTextures == 0);
+        CHECK(capture.stats.outOfRangeTriangles == 0);
+        CHECK(capture.stats.callbacksSkipped == 0);
+        const ImRect bounds = window->Rect();
+        const core::image dialog = kit_test::crop(
+          capture.image,
+          kit::rect{math::vec2(bounds.Min.x, bounds.Min.y), math::vec2(bounds.Max.x, bounds.Max.y)}
+        );
+        REQUIRE_FALSE(dialog.is_empty());
+        const std::string variant = kit_test::golden_variant("midnight", SCALE);
+        const std::filesystem::path folder = kit_test::golden_output_root() / "dialogs" / "import_progress" / variant;
+        std::error_code failure = {};
+        std::filesystem::create_directories(folder, failure);
+        REQUIRE_MESSAGE(!failure, failure.message());
+        CONJURE_CHECK_OK(dialog.save_png(folder / "review.png"));
+        const kit_test::golden_check check = kit_test::check_golden("dialogs/import_progress", variant, dialog);
+        CHECK_MESSAGE(check.passed, check.message);
+        // Put away: the import is cancelled and its folder taken back.
+        auto *panel = dynamic_cast<asset_browser_panel *>(workspace.find_panel(asset_browser_panel::REGISTRY_NAME));
+        REQUIRE(panel != nullptr);
+        REQUIRE(panel->importing());
+        panel->cancel_import();
+        REQUIRE(editor_test::pump_until(editor, [&] {
+            return !panel->importing();
+        }));
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "Pack"));
     }
 #endif
 }

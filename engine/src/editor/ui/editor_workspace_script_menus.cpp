@@ -337,8 +337,10 @@ namespace conjure::editor::ui {
         }
         // What an answer opens waits until no other dialog is up: replacing one would drop what the user typed in
         // it, or an action the unsaved-changes prompt holds. The trust question (D27) is one of them, as it is for
-        // the global shortcuts. One at a time: the next waits until the dialog opened here closes.
-        if (mDialog != dialog_kind::NONE || mSaveAsPending || context.trust_prompt().has_value()) {
+        // the global shortcuts, and so are a drop's import, whose dialog holds its Cancel, and any question a panel
+        // asks (a large drop's, a delete's). One at a time: the next waits until the dialog opened here closes.
+        if (mDialog != dialog_kind::NONE || mSaveAsPending || context.trust_prompt().has_value() ||
+            assets_importing() || kit::any_popup_open()) {
             return;
         }
         if (!mScriptMessageWaiting.empty()) {

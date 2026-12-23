@@ -104,6 +104,12 @@ class layout_host;
 
 ### Public
 
+#### `kit::any_popup_open` {#function-kit-any-popup-open}
+
+<div class="function-declaration" id="function-kit-any-popup-open-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> any_popup_open() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True while any popup, menu or modal dialog is open, at any level. Opening another at the lowest level would close it. False without a current ImGui context.</p>
+
 #### `kit::arrange_list_row` {#function-kit-arrange-list-row}
 
 <div class="function-declaration" id="function-kit-arrange-list-row-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="popups/kit-list-row-parts.html">list_row_parts</a> arrange_list_row( <span class="k">const</span> <a href="popups/kit-list-row.html">list_row</a> &amp;row, <span class="k">const</span> <a href="layout/kit-rect.html">rect</a> &amp;area, <span class="k">const</span> <a href="paint/kit-text-metrics.html">text_metrics</a> &amp;metrics, <span class="k">const</span> <a href="tokens/kit-token-set.html">token_set</a> &amp;tokens );</code></pre></div>

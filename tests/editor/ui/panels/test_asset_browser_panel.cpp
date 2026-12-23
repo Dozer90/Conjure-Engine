@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/folder_link.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
 
@@ -12,6 +13,8 @@
 #include "conjure/assets/asset_database.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
+#include "conjure/core/platform_detect.h"
+#include "conjure/core/string_utils.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/record.h"
@@ -21,13 +24,17 @@
 #include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
+#include "conjure/editor/undo_stack.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <filesystem>
+#include <format>
+#include <fstream>
 #include <functional>
 #include <optional>
 #include <string>
@@ -37,7 +44,7 @@
 
 // asset_browser_panel.h: the asset database as a kit table (04b 3.16.11 phase 4: a table now), its filter and import
 // strip, opening by a double click or Enter, the rows' context menu, the drag out of the table, the confirmation before
-// the open scene is deleted, and the enforcement sweep.
+// the open scene is deleted, files and folders dropped from the system, and the enforcement sweep.
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -48,6 +55,14 @@ using editor_test::test_scene_file;
 namespace {
     std::string uuid_of(editor_test::headless_editor &editor, std::string_view asset) {
         return std::string(editor.ok("asset.info", core::json::object({{"asset", asset}})).root()["uuid"].as_string());
+    }
+
+    /// <summary>
+    /// A path as the platform hands a dropped one over: UTF-8 text.
+    /// </summary>
+    std::string dropped_path(const std::filesystem::path &path) {
+        const std::u8string text = path.u8string();
+        return std::string(text.begin(), text.end());
     }
 
     /// <summary>
@@ -111,6 +126,84 @@ namespace {
             }
         }
         return false;
+    }
+
+    /// <summary>
+    /// Runs frames until the panel's drop import ended (the frame task ticks in each).
+    /// </summary>
+    void finish_import(editor_test::headless_editor &editor, const asset_browser_panel &panel) {
+        REQUIRE(editor_test::pump_until(editor, [&] {
+            return !panel.importing();
+        }));
+    }
+
+    /// <summary>
+    /// 'count' one-byte text files, the first half in first/, the rest in second/ (file000.txt, file001.txt, ...).
+    /// </summary>
+    void write_text_files(const testing::temp_directory &outside, usize count) {
+        for (usize index = 0; index < count; ++index) {
+            const std::string_view folder = index < count / 2 ? "first" : "second";
+            REQUIRE(outside.write_text(std::format("{}/file{:03}.txt", folder, index), "x").has_value());
+        }
+    }
+
+    /// <summary>
+    /// A glTF whose buffer is the file scene.bin beside it: three u16 indices, then three POSITION vectors.
+    /// </summary>
+    constexpr std::string_view EXTERNAL_TRIANGLE_GLTF = R"({
+  "asset": {"version": "2.0"},
+  "scene": 0,
+  "scenes": [{"nodes": [0]}],
+  "nodes": [{"mesh": 0, "name": "triangle"}],
+  "meshes": [{"primitives": [{"attributes": {"POSITION": 1}, "indices": 0}]}],
+  "buffers": [{"uri": "scene.bin", "byteLength": 44}],
+  "bufferViews": [
+    {"buffer": 0, "byteOffset": 0, "byteLength": 6, "target": 34963},
+    {"buffer": 0, "byteOffset": 8, "byteLength": 36, "target": 34962}
+  ],
+  "accessors": [
+    {"bufferView": 0, "componentType": 5123, "count": 3, "type": "SCALAR", "max": [2], "min": [0]},
+    {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3", "max": [1, 1, 0], "min": [0, 0, 0]}
+  ]
+})";
+
+    /// <summary>
+    /// The 44 bytes of EXTERNAL_TRIANGLE_GLTF's scene.bin: indices 0, 1, 2 and two bytes of padding, then the
+    /// positions (0, 0, 0), (1, 0, 0) and (0, 1, 0).
+    /// </summary>
+    [[nodiscard]] std::vector<std::byte> triangle_buffer() {
+        std::vector<std::byte> bytes(44, std::byte{0});
+        bytes[2] = std::byte{1};
+        bytes[4] = std::byte{2};
+        // 1.0f, little-endian: 00 00 80 3F, as the second vector's x and the third's y.
+        for (const usize offset : {usize{8 + 12}, usize{8 + 24 + 4}}) {
+            bytes[offset + 2] = std::byte{0x80};
+            bytes[offset + 3] = std::byte{0x3F};
+        }
+        return bytes;
+    }
+
+    /// <summary>
+    /// Writes 'bytes' to 'path', making its folders; whether it was written.
+    /// </summary>
+    [[nodiscard]] bool write_bytes(const std::filesystem::path &path, const std::vector<std::byte> &bytes) {
+        std::error_code error = {};
+        std::filesystem::create_directories(path.parent_path(), error);
+        std::ofstream output(path, std::ios::binary);
+        output.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        return output.good();
+    }
+
+    /// <summary>
+    /// The label of the progress bar the last frame drew, "" without one.
+    /// </summary>
+    [[nodiscard]] std::string progress_label() {
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::PROGRESS) {
+                return std::string(record().text_of(item));
+            }
+        }
+        return "";
     }
 
     /// <summary>
@@ -615,6 +708,633 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(editor.ok("asset.info", core::json::object({{"asset", "picked one.png"}})).root()["uuid"].is_string());
         CHECK(has_flag(record().find(asset_browser_panel::IMPORT_KEY)->state, kit::item_state_flags::DISABLED));
         CHECK(asks == 1);
+    }
+
+    TEST_CASE("asset_browser_panel - files dropped on the panel are imported, a drop anywhere else does nothing") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const testing::temp_directory outside("drop");
+        const std::filesystem::path away = editor_test::write_tiny_png(outside.path() / "away.png");
+        const std::filesystem::path here = editor_test::write_tiny_png(outside.path() / "dropped here.png");
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const std::array<std::string, 1> awayDrop = {dropped_path(away)};
+        // Dropped outside the panel's window (900 x 500 at the origin): nothing is imported.
+        scope.set_mouse(math::vec2(1100.0f, 700.0f), false);
+        frames(scope, panel, editor, 2);
+        panel.offer_drop(awayDrop);
+        draw_frame(scope, panel, editor);
+        CHECK_FALSE(std::filesystem::exists(assets / "away.png"));
+        // The drop was forgotten: the pointer coming over the panel afterwards imports nothing.
+        scope.set_mouse(math::vec2(450.0f, 300.0f), false);
+        frames(scope, panel, editor, 2);
+        CHECK_FALSE(std::filesystem::exists(assets / "away.png"));
+        // Dropped on the panel: imported as a typed path is, the space in its name and all.
+        const std::array<std::string, 1> hereDrop = {dropped_path(here)};
+        panel.offer_drop(hereDrop);
+        draw_frame(scope, panel, editor);
+        CHECK(std::filesystem::is_regular_file(assets / "dropped here.png"));
+        CHECK(editor.ok("asset.info", core::json::object({{"asset", "dropped here.png"}})).root()["uuid"].is_string());
+        frames(scope, panel, editor, 2);
+        CHECK(panel.rows_drawn() == 2);
+    }
+
+    TEST_CASE("asset_browser_panel - a dropped folder imports its files under its name as one undo step") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const testing::temp_directory outside("drop");
+        (void) editor_test::write_tiny_png(outside.path() / "Sprites" / "hero.png");
+        (void) editor_test::write_tiny_png(outside.path() / "Sprites" / "enemies" / "slime one.png");
+        // A sidecar from another project stays behind: the import writes the copy's own. So do hidden names and the
+        // system's litter.
+        REQUIRE(outside.write_text("Sprites/hero.png.meta", "{}").has_value());
+        REQUIRE(outside.write_text("Sprites/.git/HEAD", "ref").has_value());
+        REQUIRE(outside.write_text("Sprites/Thumbs.db", "x").has_value());
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        asset_browser_panel panel = {};
+        const testing::log_capture logs;
+        // A folder inside the project's assets imports its files where they are, not as copies under its name.
+        (void) editor_test::write_tiny_png(assets / "Kept" / "kept.png");
+        const std::array<std::string, 1> inside = {dropped_path(assets / "Kept")};
+        panel.import_files(editor.context(), inside);
+        finish_import(editor, panel);
+        CHECK_FALSE(uuid_of(editor, "Kept/kept.png").empty());
+        CHECK_FALSE(std::filesystem::exists(assets / "Kept" / "Kept"));
+        const usize steps = editor.context().undo().size();
+        const std::array<std::string, 1> drop = {dropped_path(outside.path() / "Sprites")};
+        panel.import_files(editor.context(), drop);
+        CHECK_FALSE(panel.has_pending_import());
+        // Over frames: nothing is copied before the import's frames ran.
+        CHECK(panel.importing());
+        CHECK_FALSE(std::filesystem::exists(assets / "Sprites" / "hero.png"));
+        finish_import(editor, panel);
+        // Had the sidecar gone with them, its import would have been refused: the copy's own .meta holds its name.
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "hero.png.meta"));
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "Thumbs.db"));
+        CHECK_FALSE(std::filesystem::exists(assets / "Sprites" / "Thumbs.db"));
+        CHECK_FALSE(std::filesystem::exists(assets / "Sprites" / ".git"));
+        CHECK(std::filesystem::is_regular_file(assets / "Sprites" / "hero.png"));
+        CHECK(std::filesystem::is_regular_file(assets / "Sprites" / "enemies" / "slime one.png"));
+        CHECK_FALSE(uuid_of(editor, "Sprites/enemies/slime one.png").empty());
+        CHECK_FALSE(uuid_of(editor, "Sprites/hero.png").empty());
+        // One step: one undo takes the whole folder back, the folders it made included.
+        REQUIRE(editor.context().undo().size() == steps + 1);
+        CHECK(editor.context().undo().entries().back()->label == "Import 2 files");
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(assets / "Sprites"));
+    }
+
+    TEST_CASE("asset_browser_panel - a dropped file whose name is taken is refused, and the rest of the drop imports") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        (void) editor_test::write_tiny_png(assets / "one.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "one.png"}}));
+        const std::string uuid = uuid_of(editor, "one.png");
+        const testing::temp_directory outside("drop");
+        const std::filesystem::path taken = outside.write_file("one.png", "not the project's one.png");
+        const std::filesystem::path fresh = editor_test::write_tiny_png(outside.path() / "two.png");
+        asset_browser_panel panel = {};
+        const testing::log_capture logs;
+        // Two files: two.png imports and one.png is left out, never overwritten.
+        const std::array<std::string, 2> drop = {dropped_path(taken), dropped_path(fresh)};
+        panel.import_files(editor.context(), drop);
+        finish_import(editor, panel);
+        CHECK(logs.contains(core::log_level::WARN, "already exist"));
+        CHECK(std::filesystem::file_size(assets / "one.png") == editor_test::tiny_png_bytes().size());
+        CHECK(uuid_of(editor, "one.png") == uuid);
+        CHECK(std::filesystem::is_regular_file(assets / "two.png"));
+        // One file alone: the same refusal.
+        const u32 warnings = logs.count(core::log_level::WARN);
+        const std::array<std::string, 1> alone = {dropped_path(taken)};
+        panel.import_files(editor.context(), alone);
+        CHECK(logs.count(core::log_level::WARN) > warnings);
+        CHECK(std::filesystem::file_size(assets / "one.png") == editor_test::tiny_png_bytes().size());
+    }
+
+    TEST_CASE("asset_browser_panel - a drop of more than 200 files asks once, with count and size, before importing") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const testing::temp_directory outside("drop");
+        constexpr usize FILES = asset_browser_panel::IMPORT_QUESTION_THRESHOLD + 1;
+        write_text_files(outside, FILES);
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        // Two folders in one drop: one question for all their files, and nothing imported before the answer.
+        const std::array<std::string, 2> drop = {
+          dropped_path(outside.path() / "first"),
+          dropped_path(outside.path() / "second"),
+        };
+        panel.import_files(editor.context(), drop);
+        REQUIRE(panel.has_pending_import());
+        CHECK_FALSE(std::filesystem::exists(assets / "first"));
+        frames(scope, panel, editor, 2);
+        const kit::record_item *dialog = record().find(asset_browser_panel::IMPORT_DIALOG_KEY);
+        REQUIRE(dialog != nullptr);
+        CHECK(dialog->kind == kit::widget_kind::DIALOG);
+        CHECK(record().text_of(*dialog) == "Import files");
+        CHECK(label_holds(
+          std::format("Import {} files ({}) into the project's assets?", FILES, core::str::format_bytes(FILES))
+        ));
+        CHECK(label_holds("One undo removes the files it copies."));
+        const kit::record_item *confirm = record().find("confirm");
+        REQUIRE(confirm != nullptr);
+        CHECK(record().text_of(*confirm) == "Import");
+        const kit::record_item *cancel = record().find("cancel");
+        REQUIRE(cancel != nullptr);
+        // Cancel imports nothing, and the question does not come back.
+        ImGui::ActivateItemByID(cancel->id);
+        frames(scope, panel, editor, 3);
+        editor.pump(2);
+        CHECK_FALSE(panel.has_pending_import());
+        CHECK_FALSE(panel.importing());
+        CHECK(record().find(asset_browser_panel::IMPORT_DIALOG_KEY) == nullptr);
+        CHECK_FALSE(std::filesystem::exists(assets / "first"));
+        CHECK_FALSE(std::filesystem::exists(assets / "second"));
+    }
+
+    TEST_CASE("asset_browser_panel - Import in the question imports the drop it showed, under a progress dialog") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const testing::temp_directory outside("drop");
+        constexpr usize FILES = asset_browser_panel::IMPORT_QUESTION_THRESHOLD + 1;
+        write_text_files(outside, FILES);
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const usize steps = editor.context().undo().size();
+        const std::array<std::string, 2> drop = {
+          dropped_path(outside.path() / "first"),
+          dropped_path(outside.path() / "second"),
+        };
+        panel.import_files(editor.context(), drop);
+        REQUIRE(panel.has_pending_import());
+        frames(scope, panel, editor, 2);
+        // A file added after the question came up is not imported: Import takes the plan it showed.
+        REQUIRE(outside.write_text("first/late.txt", "late").has_value());
+        const kit::record_item *confirm = record().find("confirm");
+        REQUIRE(confirm != nullptr);
+        ImGui::ActivateItemByID(confirm->id);
+        frames(scope, panel, editor, 2);
+        CHECK_FALSE(panel.has_pending_import());
+        CHECK(record().find(asset_browser_panel::IMPORT_DIALOG_KEY) == nullptr);
+        // The progress dialog, opened at the panel's own level, with its count and Cancel only.
+        REQUIRE(panel.importing());
+        const kit::record_item *progress = record().find(asset_browser_panel::PROGRESS_DIALOG_KEY);
+        REQUIRE(progress != nullptr);
+        CHECK(record().text_of(*progress) == "Importing files");
+        CHECK(progress_label() == std::format("0 of {}", FILES));
+        CHECK(label_holds("Copying the dropped files into the project's assets."));
+        REQUIRE(record().find("cancel") != nullptr);
+        CHECK(record().find("confirm") == nullptr);
+        // Frames go on while the files go in, and the count goes up with them.
+        usize seen = 0;
+        std::string seenLabel = {};
+        REQUIRE(editor_test::pump_until(editor, [&] {
+            draw_frame(scope, panel, editor);
+            const usize done = panel.import_progress().first;
+            if (done > seen) {
+                seen = done;
+                seenLabel = progress_label();
+            }
+            return !panel.importing();
+        }));
+        CHECK(seen > 0);
+        CHECK(seenLabel == std::format("{} of {}", seen, FILES));
+        frames(scope, panel, editor, 2);
+        CHECK(record().find(asset_browser_panel::PROGRESS_DIALOG_KEY) == nullptr);
+        CHECK(std::filesystem::is_regular_file(assets / "first" / "file000.txt"));
+        CHECK(std::filesystem::is_regular_file(assets / "second" / std::format("file{:03}.txt", FILES - 1)));
+        CHECK_FALSE(std::filesystem::exists(assets / "first" / "late.txt"));
+        REQUIRE(editor.context().undo().size() == steps + 1);
+        CHECK(editor.context().undo().entries().back()->label == std::format("Import {} files", FILES));
+    }
+
+    TEST_CASE("asset_browser_panel - Cancel in the progress dialog takes back everything the drop did") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const testing::temp_directory outside("drop");
+        write_text_files(outside, 6);
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const usize steps = editor.context().undo().size();
+        const std::array<std::string, 1> drop = {dropped_path(outside.path() / "first")};
+        panel.import_files(editor.context(), drop);
+        frames(scope, panel, editor, 2);
+        // The import's first frame makes the folder and copies nothing yet.
+        editor.pump();
+        REQUIRE(panel.importing());
+        CHECK(std::filesystem::is_directory(assets / "first"));
+        const kit::record_item *cancel = record().find("cancel");
+        REQUIRE(cancel != nullptr);
+        CHECK(record().text_of(*cancel) == "Cancel");
+        ImGui::ActivateItemByID(cancel->id);
+        // As in the editor: the frame tasks run between any two draws, and a person still sees the sentence.
+        bool said = false;
+        for (int frame = 0; frame < 4; ++frame) {
+            draw_frame(scope, panel, editor);
+            said = said || label_holds("Cancelling: the files are being taken back.");
+            editor.pump();
+        }
+        CHECK(said);
+        finish_import(editor, panel);
+        frames(scope, panel, editor, 2);
+        CHECK(record().find(asset_browser_panel::PROGRESS_DIALOG_KEY) == nullptr);
+        CHECK_FALSE(std::filesystem::exists(assets / "first"));
+        CHECK(editor.context().undo().size() == steps);
+    }
+
+    TEST_CASE("asset_browser_panel - a drop with nothing to import says so once, at INFO") {
+        editor_test::headless_editor editor = {};
+        const testing::temp_directory outside("drop");
+        REQUIRE(outside.write_text("Empty/.hidden", "x").has_value());
+        asset_browser_panel panel = {};
+        const editor_test::info_log_scope infoLines = {};
+        const testing::log_capture logs;
+        const std::array<std::string, 1> drop = {dropped_path(outside.path() / "Empty")};
+        panel.import_files(editor.context(), drop);
+        CHECK_FALSE(panel.importing());
+        CHECK(logs.contains(core::log_level::INFO, "The drop holds no files to import."));
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("asset_browser_panel - a folder already in the project's assets is imported, not copied, and says so") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        (void) editor_test::write_tiny_png(assets / "Here" / "one.png");
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const std::array<std::string, 1> drop = {dropped_path(assets / "Here")};
+        panel.import_files(editor.context(), drop);
+        frames(scope, panel, editor, 2);
+        CHECK(label_holds("Importing the files, which are in the project's assets already."));
+        CHECK_FALSE(label_holds("Copying"));
+        finish_import(editor, panel);
+    }
+
+    TEST_CASE("asset_browser_panel - a folder with a glTF, its .bin and a texture imports them all, the .bin kept") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const testing::temp_directory outside("drop");
+        REQUIRE(outside.write_text("Robot/scene.gltf", EXTERNAL_TRIANGLE_GLTF).has_value());
+        REQUIRE(write_bytes(outside.path() / "Robot" / "scene.bin", triangle_buffer()));
+        (void) editor_test::write_tiny_png(outside.path() / "Robot" / "textures" / "albedo.png");
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        asset_browser_panel panel = {};
+        const testing::log_capture logs;
+        const usize steps = editor.context().undo().size();
+        const std::array<std::string, 1> drop = {dropped_path(outside.path() / "Robot")};
+        panel.import_files(editor.context(), drop);
+        finish_import(editor, panel);
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "asset.import"));
+        const core::json::document model = editor.ok("asset.info", core::json::object({{"asset", "Robot/scene.gltf"}}));
+        CHECK(model.root()["importer"].as_string() == "conjure.renderer.gltf");
+        CHECK(model.root()["status"].as_string() == "OK");
+        const core::json::document bin = editor.ok("asset.info", core::json::object({{"asset", "Robot/scene.bin"}}));
+        CHECK(bin.root()["status"].as_string() == "NO_IMPORTER");
+        const core::json::document texture =
+          editor.ok("asset.info", core::json::object({{"asset", "Robot/textures/albedo.png"}}));
+        CHECK(texture.root()["status"].as_string() == "OK");
+        REQUIRE(editor.context().undo().size() == steps + 1);
+        CHECK(editor.context().undo().entries().back()->label == "Import 3 files");
+        const std::string uuid = std::string(model.root()["uuid"].as_string());
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(assets / "Robot"));
+        (void) editor.ok("history.redo");
+        CHECK(uuid_of(editor, "Robot/scene.gltf") == uuid);
+        CHECK(std::filesystem::is_regular_file(assets / "Robot" / "scene.bin"));
+    }
+
+    TEST_CASE("asset_browser_panel - a file no importer reads is kept from a folder, and refused dropped alone") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const testing::temp_directory outside("drop");
+        REQUIRE(outside.write_text("Docs/readme.txt", "read me").has_value());
+        REQUIRE(outside.write_text("alone.txt", "alone").has_value());
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        asset_browser_panel panel = {};
+        const testing::log_capture logs;
+        const std::array<std::string, 1> folder = {dropped_path(outside.path() / "Docs")};
+        panel.import_files(editor.context(), folder);
+        finish_import(editor, panel);
+        CHECK(std::filesystem::is_regular_file(assets / "Docs" / "readme.txt"));
+        const core::json::document readme =
+          editor.ok("asset.info", core::json::object({{"asset", "Docs/readme.txt"}}));
+        CHECK(readme.root()["status"].as_string() == "NO_IMPORTER");
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        // Alone, it is refused as a typed path is, and nothing stays.
+        const std::array<std::string, 1> alone = {dropped_path(outside.path() / "alone.txt")};
+        panel.import_files(editor.context(), alone);
+        CHECK_FALSE(panel.importing());
+        CHECK(logs.count(core::log_level::WARN) > 0);
+        CHECK_FALSE(std::filesystem::exists(assets / "alone.txt"));
+    }
+
+    TEST_CASE("asset_browser_panel - several loose files dropped together behave like a folder, one step for all") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const testing::temp_directory outside("drop");
+        const std::filesystem::path png = editor_test::write_tiny_png(outside.path() / "loose.png");
+        const std::filesystem::path text = outside.write_file("loose.txt", "kept");
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        asset_browser_panel panel = {};
+        const usize steps = editor.context().undo().size();
+        const std::array<std::string, 2> drop = {dropped_path(png), dropped_path(text)};
+        panel.import_files(editor.context(), drop);
+        REQUIRE(panel.importing());
+        finish_import(editor, panel);
+        CHECK(std::filesystem::is_regular_file(assets / "loose.png"));
+        CHECK(std::filesystem::is_regular_file(assets / "loose.txt"));
+        REQUIRE(editor.context().undo().size() == steps + 1);
+        CHECK(editor.context().undo().entries().back()->label == "Import 2 files");
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(assets / "loose.png"));
+        CHECK_FALSE(std::filesystem::exists(assets / "loose.txt"));
+    }
+
+    TEST_CASE("asset_browser_panel - a drop of more than 10,000 files has no Import, only a sentence and Close") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const testing::temp_directory outside("drop");
+        const std::filesystem::path huge = outside.path() / "Huge";
+        std::filesystem::create_directories(huge);
+        for (usize index = 0; index <= asset_browser_panel::IMPORT_COUNT_CAP; ++index) {
+            std::ofstream(huge / std::format("f{:05}.txt", index), std::ios::binary) << 'x';
+        }
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const std::array<std::string, 1> drop = {dropped_path(huge)};
+        panel.import_files(editor.context(), drop);
+        REQUIRE(panel.has_pending_import());
+        frames(scope, panel, editor, 2);
+        CHECK(label_holds("This drop holds more than 10,000 files. Drop smaller folders, a few at a time."));
+        CHECK_FALSE(label_holds("One undo removes"));
+        CHECK(record().find("confirm") == nullptr);
+        const kit::record_item *close = record().find("cancel");
+        REQUIRE(close != nullptr);
+        CHECK(record().text_of(*close) == "Close");
+        ImGui::ActivateItemByID(close->id);
+        frames(scope, panel, editor, 3);
+        editor.pump(2);
+        CHECK_FALSE(panel.has_pending_import());
+        CHECK_FALSE(panel.importing());
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "Huge"));
+    }
+
+    TEST_CASE("asset_browser_panel - the undo hint only when files are copied, and a folder in place imports quietly") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        constexpr usize FILES = asset_browser_panel::IMPORT_QUESTION_THRESHOLD + 1;
+        std::filesystem::create_directories(assets / "Here");
+        for (usize index = 0; index < FILES; ++index) {
+            std::ofstream(assets / "Here" / std::format("note{:03}.txt", index), std::ios::binary) << 'x';
+        }
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        const testing::log_capture logs;
+        frames(scope, panel, editor, 2);
+        const usize steps = editor.context().undo().size();
+        const std::array<std::string, 1> drop = {dropped_path(assets / "Here")};
+        for (int round = 0; round < 2; ++round) {
+            // The second round: each file's record already names no importer, so it is skipped quietly.
+            CAPTURE(round);
+            panel.import_files(editor.context(), drop);
+            REQUIRE(panel.has_pending_import());
+            frames(scope, panel, editor, 2);
+            CHECK(label_holds(std::format("Import {} files", FILES)));
+            CHECK_FALSE(label_holds("One undo removes"));
+            const kit::record_item *confirm = record().find("confirm");
+            REQUIRE(confirm != nullptr);
+            ImGui::ActivateItemByID(confirm->id);
+            frames(scope, panel, editor, 2);
+            finish_import(editor, panel);
+            // In place: registered with no importer, nothing to undo, and no WARN for files no importer reads.
+            const core::json::document note =
+              editor.ok("asset.info", core::json::object({{"asset", "Here/note000.txt"}}));
+            CHECK(note.root()["status"].as_string() == "NO_IMPORTER");
+            CHECK(editor.context().undo().size() == steps);
+            CHECK(logs.count(core::log_level::WARN) == 0);
+        }
+    }
+
+    TEST_CASE("asset_browser_panel - dropping an imported folder again copies nothing, adds no step and asks nothing") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const testing::temp_directory outside("drop");
+        write_text_files(outside, 4);
+        asset_browser_panel panel = {};
+        const std::array<std::string, 1> drop = {dropped_path(outside.path() / "first")};
+        panel.import_files(editor.context(), drop);
+        finish_import(editor, panel);
+        const usize steps = editor.context().undo().size();
+        const testing::log_capture logs;
+        panel.import_files(editor.context(), drop);
+        CHECK_FALSE(panel.has_pending_import());
+        CHECK_FALSE(panel.importing());
+        editor.pump(3);
+        CHECK(editor.context().undo().size() == steps);
+        CHECK(logs.contains(core::log_level::WARN, "already exist"));
+    }
+
+    TEST_CASE("regression - a large file dropped alone again copies nothing, adds no step and asks nothing") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const testing::temp_directory outside("drop");
+        // Past IMPORT_QUESTION_BYTES, so a drop of it would ask; its name is already in the project's assets.
+        const std::filesystem::path large = outside.write_file("large.bin", "x");
+        std::filesystem::resize_file(large, asset_browser_panel::IMPORT_QUESTION_BYTES + 1);
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        (void) editor_test::write_tiny_png(assets / "large.bin");
+        const usize steps = editor.context().undo().size();
+        asset_browser_panel panel = {};
+        const testing::log_capture logs;
+        const std::array<std::string, 1> drop = {dropped_path(large)};
+        panel.import_files(editor.context(), drop);
+        // Left out by the planner as in a folder: no question offering an Import that would be refused.
+        CHECK_FALSE(panel.has_pending_import());
+        CHECK_FALSE(panel.importing());
+        editor.pump(3);
+        CHECK(editor.context().undo().size() == steps);
+        CHECK(logs.contains(core::log_level::WARN, "'assets://large.bin' already exists"));
+        CHECK(std::filesystem::file_size(assets / "large.bin") == editor_test::tiny_png_bytes().size());
+    }
+
+    TEST_CASE("asset_browser_panel - a dropped folder lands in a folder of another letter case as the disk spells it") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        (void) editor_test::write_tiny_png(assets / "sprites" / "old.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "sprites/old.png"}}));
+        const testing::temp_directory outside("drop");
+        (void) editor_test::write_tiny_png(outside.path() / "Sprites" / "new.png");
+        // On a disk that ignores letter case "Sprites" is the project's "sprites"; elsewhere it is a new folder.
+        const bool folded = std::filesystem::exists(assets / "Sprites");
+        const std::string expected = folded ? "assets://sprites/new.png" : "assets://Sprites/new.png";
+        asset_browser_panel panel = {};
+        const testing::log_capture logs;
+        const std::array<std::string, 1> drop = {dropped_path(outside.path() / "Sprites")};
+        panel.import_files(editor.context(), drop);
+        finish_import(editor, panel);
+        const core::json::document info = editor.ok("asset.info", core::json::object({{"asset", expected}}));
+        CHECK(info.root()["path"].as_string() == expected);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        if (folded) {
+            CHECK(editor.fail("asset.info", core::json::object({{"asset", "Sprites/new.png"}})) ==
+                  protocol_error_code::ASSET_NOT_FOUND);
+        }
+    }
+
+    TEST_CASE("asset_browser_panel - a subfolder past the path limit is read, and a link to a folder is left out") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const testing::temp_directory outside("drop");
+        // Pack/<segments>/deep.txt: the source passes 260 characters (Windows' classic limit), its copy stays short.
+        const std::string segment(60, 'l');
+        std::string relative = "Pack";
+        usize length = outside.path().string().size() + relative.size();
+        while (length < testing::PAST_MAX_PATH) {
+            relative += "/" + segment;
+            length += segment.size() + 1;
+        }
+        REQUIRE(outside.write_text(relative + "/deep.txt", "deep").has_value());
+        REQUIRE(outside.write_text("Pack/top.txt", "top").has_value());
+        (void) editor_test::write_tiny_png(outside.path() / "Elsewhere" / "linked.png");
+        const std::string linkFailure =
+          testing::link_folder(outside.path() / "Elsewhere", outside.path() / "Pack" / "link");
+        asset_browser_panel panel = {};
+        const testing::log_capture logs;
+        const std::array<std::string, 1> drop = {dropped_path(outside.path() / "Pack")};
+        panel.import_files(editor.context(), drop);
+        finish_import(editor, panel);
+        const std::string deep = "assets://" + relative + "/deep.txt";
+        CHECK(editor.ok("asset.info", core::json::object({{"asset", deep}})).root()["path"].as_string() == deep);
+        CHECK(editor.ok("asset.info", core::json::object({{"asset", "Pack/top.txt"}})).root()["path"].as_string() ==
+              "assets://Pack/top.txt");
+        if (linkFailure.empty()) {
+            CHECK(logs.contains(core::log_level::WARN, "link"));
+            CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "Pack" / "link"));
+        } else {
+            MESSAGE("no folder link on this system: " << linkFailure);
+        }
+    }
+
+#if !CONJURE_PLATFORM_WINDOWS
+    TEST_CASE("asset_browser_panel - a subfolder that cannot be read is left out and named, the rest imports") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const testing::temp_directory outside("drop");
+        REQUIRE(outside.write_text("Pack/locked/secret.txt", "x").has_value());
+        REQUIRE(outside.write_text("Pack/open.txt", "open").has_value());
+        const std::filesystem::path locked = outside.path() / "Pack" / "locked";
+        std::filesystem::permissions(locked, std::filesystem::perms::none);
+        std::error_code probe = {};
+        const std::filesystem::directory_iterator listing(locked, probe);
+        if (!probe) {
+            // Running as root: every folder can be read.
+            std::filesystem::permissions(locked, std::filesystem::perms::owner_all);
+            MESSAGE("the folder stays readable for this user: nothing to check");
+            return;
+        }
+        asset_browser_panel panel = {};
+        const testing::log_capture logs;
+        const std::array<std::string, 1> drop = {dropped_path(outside.path() / "Pack")};
+        panel.import_files(editor.context(), drop);
+        finish_import(editor, panel);
+        std::filesystem::permissions(locked, std::filesystem::perms::owner_all);
+        CHECK(logs.contains(core::log_level::WARN, "cannot be read"));
+        CHECK(std::filesystem::is_regular_file(editor.project_directory() / "assets" / "Pack" / "open.txt"));
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "Pack" / "locked"));
+    }
+#endif
+
+    TEST_CASE("asset_browser_panel - a drop lands while the filter field is still being edited") {
+        editor_test::headless_editor editor = {};
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "one.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "one.png"}}));
+        (void) editor.ok("scene.save");
+        const testing::temp_directory outside("drop");
+        const std::filesystem::path hero = editor_test::write_tiny_png(outside.path() / "hero.png");
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        scope.set_mouse(math::vec2(450.0f, 300.0f), false);
+        frames(scope, panel, editor, 2);
+        const kit::record_item *filter = record().find("##" + std::string(asset_browser_panel::FILTER_KEY));
+        REQUIRE(filter != nullptr);
+        const u32 filterId = filter->id;
+        ImGui::ActivateItemByID(filterId);
+        frames(scope, panel, editor, 2);
+        ImGui::GetIO().AddInputCharactersUTF8("hero");
+        frames(scope, panel, editor, 2);
+        REQUIRE(ImGui::GetActiveID() == filterId);
+        CHECK(panel.filter() == "hero");
+        const std::array<std::string, 1> drop = {dropped_path(hero)};
+        panel.offer_drop(drop);
+        draw_frame(scope, panel, editor);
+        CHECK(panel.withdraw_drop());
+        CHECK(std::filesystem::is_regular_file(editor.project_directory() / "assets" / "hero.png"));
+    }
+
+    TEST_CASE("asset_browser_panel - a drop with a row's context menu open is not taken") {
+        editor_test::headless_editor editor = {};
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "one.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "one.png"}}));
+        (void) editor.ok("scene.save");
+        const testing::temp_directory outside("drop");
+        const std::filesystem::path hero = editor_test::write_tiny_png(outside.path() / "hero.png");
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        right_click(editor, panel, scope, row_of(editor, "one.png"));
+        REQUIRE_FALSE(menu_labels().empty());
+        // The pointer over the panel, away from the menu.
+        scope.set_mouse(math::vec2(800.0f, 450.0f), false);
+        draw_frame(scope, panel, editor);
+        REQUIRE_FALSE(menu_labels().empty());
+        const std::array<std::string, 1> drop = {dropped_path(hero)};
+        panel.offer_drop(drop);
+        draw_frame(scope, panel, editor);
+        CHECK_FALSE(panel.withdraw_drop());
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "hero.png"));
+        // The offer lasted one draw: the menu closing later does not bring the drop back.
+        frames(scope, panel, editor, 2);
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "hero.png"));
+    }
+
+    TEST_CASE("asset_browser_panel - a drop while another one is being imported is refused") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const testing::temp_directory outside("drop");
+        write_text_files(outside, 4);
+        asset_browser_panel panel = {};
+        const std::array<std::string, 1> first = {dropped_path(outside.path() / "first")};
+        const std::array<std::string, 1> second = {dropped_path(outside.path() / "second")};
+        panel.import_files(editor.context(), first);
+        REQUIRE(panel.importing());
+        const testing::log_capture logs;
+        panel.import_files(editor.context(), second);
+        CHECK(logs.contains(core::log_level::WARN, "another drop is being imported"));
+        finish_import(editor, panel);
+        CHECK(std::filesystem::is_directory(editor.project_directory() / "assets" / "first"));
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "second"));
     }
 
     TEST_CASE("asset_browser_panel - a click selects a row, a double click asks for a scene, instantiates a prefab") {

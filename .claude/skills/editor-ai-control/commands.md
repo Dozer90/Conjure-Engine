@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `e0b10cb7e62526a9`
+- schemaHash: `89117974dbc07abf`
 - commands: 127
 
 ## `asset.create_folder`
@@ -68,7 +68,9 @@ Flags: `mutates`, `requires_project`, `on_disk`
 Deletes an asset (source, .meta and cooked blobs) or an empty folder; undo restores it with the same uuid. The file
 behind the open scene is refused unless closeOpenScene is true, which also closes the scene (unsaved changes are
 dropped and the undo history cleared; undoing the delete restores the file without reopening it). Deleting the
-project's startup scene succeeds and emits warning {code: "STARTUP_SCENE_DELETED"}.
+project's startup scene succeeds and emits warning {code: "STARTUP_SCENE_DELETED"}. previous is what an import's
+undo passes: the .meta (metaBase64) and the record (registered) that were there before the file came, which are left
+as they were.
 
 Arguments:
 
@@ -76,6 +78,9 @@ Arguments:
 |---|---|---|---|
 | `asset` | `string` | yes | |
 | `closeOpenScene` | `boolean` | no | |
+| `previous` | `object` | no | |
+| `previous.metaBase64` | `string` | no | |
+| `previous.registered` | `boolean` | no | |
 
 Result:
 
@@ -86,14 +91,19 @@ Result:
 Flags: `mutates`, `requires_project`, `on_disk`
 
 Imports a source file (copied under assets:// when outside) and cooks it; options merge into the .meta settings.
-source is an asset path or a file on disk; a relative one that is no asset is looked up under the project root.
-importer names the importer to use instead of the one chosen by extension (a .glb as
-"conjure.physics.collision_mesh_importer"); switching resets the settings to that importer's defaults. A copy onto a
-file that is already there is refused unless overwrite is true (result.replaced); a copy whose import fails leaves
-the destination as it was. Undo removes a copied file, or writes back the file it replaced. Assigning or changing an
-importer or its settings in place records undo only if the .meta changes. Undo and redo use the current source and
-sub-asset ids. The saved importer and settings overwrite changes made outside the editor. Refreshes the asset and
-changed sub-assets, retrying failed loads. Switching importers can change the slot's type.
+source is an asset path or a file on disk; a relative one that is no asset is looked up under the project root. A
+file that comes back for an asset whose source is missing is that asset again, with its uuid. importer names the
+importer to use instead of the one chosen by extension (a .glb as "conjure.physics.collision_mesh_importer");
+switching resets the settings to that importer's defaults. A copy onto a file that is already there is refused
+unless overwrite is true (result.replaced); a copy whose import fails leaves the destination as it was. With
+keepUnclaimed, a copied file no importer reads is kept as a record with no importer (status NO_IMPORTER) instead of
+being refused: the caller gets a file no importer reads (a glTF's .bin, a text file); in place, such a file is
+registered with no importer, and left so when its record already names none. A name with '#' is refused: it
+separates a sub-asset's name. Undo removes a copied file (a .meta that was there without its file is put back), or
+writes back the file it replaced. Assigning or changing an importer or its settings in place records undo only if
+the .meta changes. Undo and redo use the current source and sub-asset ids. The saved importer and settings overwrite
+changes made outside the editor. Refreshes the asset and changed sub-assets, retrying failed loads. Switching
+importers can change the slot's type.
 
 Arguments:
 
@@ -103,6 +113,7 @@ Arguments:
 | `destination` | `string` | no | |
 | `importer` | `string` | no | |
 | `overwrite` | `boolean` | no | |
+| `keepUnclaimed` | `boolean` | no | |
 | `options` | `map<string,any>` | no | |
 
 Result:
@@ -994,6 +1005,8 @@ Result:
 - `applied`: `integer`
 - `labels`: `array<any>`
 - `skipped`: `array<string>`
+- `redoDropped`: `integer`
+- `message`: `string`
 
 ## `history.undo`
 
@@ -1001,7 +1014,10 @@ Flags: `not_in_batch`
 
 Undoes the most recent entries. A blocked metadata restore reports blockedLabel and willSkip. A second failure
 without a history change skips the whole entry. Results and partial errors report applied, labels and skipped. With
-countSkipped, a skipped step uses up one of count.
+countSkipped, a skipped step uses up one of count. The undo of dropped files goes on past one it cannot remove (a
+folder something else wrote into) and the message names what stayed. That, and an entry kept without its redo (a
+drop too large for undo memory), drops the redo steps: redoDropped counts them and the message says so, for each
+step of count.
 
 Arguments:
 
@@ -1015,6 +1031,8 @@ Result:
 - `applied`: `integer`
 - `labels`: `array<any>`
 - `skipped`: `array<string>`
+- `redoDropped`: `integer`
+- `message`: `string`
 
 ## `input.clear`
 

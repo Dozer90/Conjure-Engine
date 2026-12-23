@@ -116,6 +116,7 @@ namespace conjure::editor {
         u32 clientId = 0;
         async_reply reply = {};                                     // valid only for ASYNC handlers
         core::json::document errorDetails = core::json::document::object();
+        bool takingBack = false;                                    // unrecorded: a step of undo, redo or a rollback
     };
 
     using command_handler = std::function<core::result<command_outcome>(command_invocation &invocation)>;

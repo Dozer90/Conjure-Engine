@@ -347,6 +347,56 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(imported.root()["copied"].as_bool());
     }
 
+    TEST_CASE("asset.import - keepUnclaimed keeps a copied file no importer reads, and undo removes only the copy") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path incoming = editor.project_directory() / "incoming";
+        std::filesystem::create_directories(incoming);
+        {
+            std::ofstream notes(incoming / "notes.txt", std::ios::binary);
+            notes << "not an asset any importer reads";
+        }
+        const std::filesystem::path copy = editor.project_directory() / "assets" / "docs" / "notes.txt";
+        const std::string source = (incoming / "notes.txt").generic_string();
+        // Without the argument the copy is refused and taken back, as before.
+        CHECK(editor.fail(
+          "asset.import",
+          core::json::object({{"source", source}, {"destination", "docs/notes.txt"}})
+        ) != protocol_error_code::INTERNAL);
+        CHECK_FALSE(std::filesystem::exists(copy));
+        CHECK_FALSE(editor.context().undo().can_undo());
+
+        const core::json::document kept = editor.ok(
+          "asset.import",
+          core::json::object({{"source", source}, {"destination", "docs/notes.txt"}, {"keepUnclaimed", true}})
+        );
+        CHECK(kept.root()["copied"].as_bool());
+        CHECK(kept.root()["status"].as_string() == "NO_IMPORTER");
+        CHECK(kept.root()["path"].as_string() == "assets://docs/notes.txt");
+        const std::string uuid = std::string(kept.root()["uuid"].as_string());
+        CHECK(std::filesystem::is_regular_file(copy));
+        CHECK(std::filesystem::is_regular_file(copy.string() + ".meta"));
+        CHECK(std::filesystem::is_regular_file(incoming / "notes.txt"));
+        REQUIRE(editor.context().undo().size() == 1);
+
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(copy));
+        CHECK_FALSE(std::filesystem::exists(copy.string() + ".meta"));
+        CHECK(std::filesystem::is_regular_file(incoming / "notes.txt"));
+        (void) editor.ok("history.redo");
+        CHECK(std::filesystem::is_regular_file(copy));
+        CHECK(editor.ok("asset.info", core::json::object({{"asset", uuid}})).root()["path"].as_string() ==
+              "assets://docs/notes.txt");
+
+        // A file an importer reads imports as it would without the argument.
+        const std::filesystem::path png = editor_test::write_tiny_png(incoming / "cell.png");
+        const core::json::document texture = editor.ok(
+          "asset.import",
+          core::json::object({{"source", png.generic_string()}, {"keepUnclaimed", true}})
+        );
+        CHECK(texture.root()["type"].as_string() == "conjure.renderer.texture");
+        CHECK(texture.root()["status"].as_string() == "OK");
+    }
+
     TEST_CASE("regression - asset.import of a file already inside the project records nothing to undo") {
         editor_test::headless_editor editor = {};
         (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "textures" / "here.png");

@@ -18,6 +18,7 @@
 #include "conjure/editor/theme.h"
 #include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/editor_layer.h"
+#include "conjure/editor/ui/editor_panel.h"
 #include "conjure/editor/ui/editor_workspace.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/start_screen.h"
@@ -25,6 +26,7 @@
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/exit_code.h"
+#include "conjure/engine/imgui_layer.h"
 #include "conjure/engine/layer.h"
 #include "conjure/engine/layer_stack.h"
 #include "conjure/modules/module_manager.h"
@@ -37,12 +39,15 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <array>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 // editor_layer.h: the engine layer that owns the workspace and is the context's UI host while attached.
 
@@ -127,6 +132,62 @@ namespace {
             void request_layout_reset() override {}
             void request_theme_refresh() override {}
     };
+
+    /// <summary>
+    /// Runs whole editor frames: the engine's own frame, then a pending project restart (pump_frame).
+    /// </summary>
+    void pump_frames(editor_application &application, u32 frames) {
+        for (u32 frame = 0; frame < frames; ++frame) {
+            CONJURE_REQUIRE_OK(application.pump_frame());
+        }
+    }
+
+    /// <summary>
+    /// The first layer of type T in the layer stack of the engine that runs now. Never kept across a project open,
+    /// which frees that stack; nullptr until the boot's first frame attached a layer pushed after initialise().
+    /// </summary>
+    template<typename T>
+    [[nodiscard]] T *live_layer(editor_application &application) {
+        for (const std::unique_ptr<engine::layer> &layer : application.engine().layers().layers()) {
+            if (T *found = dynamic_cast<T *>(layer.get()); found != nullptr) {
+                return found;
+            }
+        }
+        return nullptr;
+    }
+
+    /// <summary>
+    /// File > New project through the workspace of the layer that runs now: creates <parent>/<name>, pumps the frame
+    /// whose end restarts the engine over it, then the frames in which the new UI layer attaches and lays out.
+    /// </summary>
+    void create_and_open(editor_application &application, const std::filesystem::path &parent, std::string_view name) {
+        editor_layer *ui = live_layer<editor_layer>(application);
+        REQUIRE(ui != nullptr);
+        REQUIRE(ui->workspace() != nullptr);
+        CONJURE_REQUIRE_OK(
+          ui->workspace()->request_create_project(application.context(), parent.generic_string(), name)
+        );
+        REQUIRE(application.has_pending_project_open());
+        pump_frames(application, 1);
+        REQUIRE_FALSE(application.has_pending_project_open());
+        REQUIRE(application.context().has_project());
+        CHECK(std::filesystem::equivalent(application.context().project()->root_directory(), parent / name));
+        pump_frames(application, 8);
+    }
+
+    /// <summary>
+    /// True when a file of that name is anywhere under the folder.
+    /// </summary>
+    [[nodiscard]] bool holds_file_named(const std::filesystem::path &folder, std::string_view name) {
+        std::error_code error = {};
+        std::filesystem::recursive_directory_iterator entry(folder, error);
+        for (; !error && entry != std::filesystem::recursive_directory_iterator(); entry.increment(error)) {
+            if (entry->path().filename() == std::filesystem::path(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
 }
 
 TEST_SUITE("editor/ui/editor_layer") {
@@ -225,6 +286,131 @@ TEST_SUITE("editor/ui/editor_layer") {
         key.action = platform::button_action::PRESS;
         CHECK_FALSE(layer.on_event(editor.context().engine_context(), platform::event(key)));
         layer.on_detach(editor.context().engine_context());
+    }
+
+    TEST_CASE("editor_layer - files dropped on the window reach the Assets panel through the workspace") {
+        editor_test::headless_editor_options options = {};
+        options.withProject = false;
+        editor_test::headless_editor editor(options);
+        // Opening a project restarts the engine (editor_context::rebind): its context and window are new, so each step
+        // reads them again instead of keeping the start screen's, which the restart frees.
+        const auto live_context = [&]() -> engine::engine_context & {
+            return editor.context().engine_context();
+        };
+        REQUIRE(live_context().window->as_null() != nullptr);
+        const testing::temp_directory outside("drop");
+        const std::u8string text = editor_test::write_tiny_png(outside.path() / "dropped here.png").u8string();
+        const std::array<std::string, 1> paths = {std::string(text.begin(), text.end())};
+        const testing::temp_directory parent = {};
+        const std::filesystem::path copy = parent.path() / "Dropped" / "assets" / "dropped here.png";
+        imgui_frame_scope scope{};
+        editor_layer layer(editor.context());
+        CONJURE_REQUIRE_OK(layer.on_attach(live_context()));
+        const auto drop = [&] {
+            engine::engine_context &engineContext = live_context();
+            platform::null_backend *window = engineContext.window->as_null();
+            REQUIRE(window != nullptr);
+            window->simulate_drop_files(paths);
+            for (const platform::event &event : window->pump_events()) {
+                CHECK_FALSE(layer.on_event(engineContext, event));
+            }
+            draw_frame(editor, layer, scope);
+            draw_frame(editor, layer, scope);
+        };
+        const auto open_project_and_point_at_assets = [&] {
+            const std::string folder = parent.path().generic_string();
+            CONJURE_REQUIRE_OK(layer.workspace()->request_create_project(editor.context(), folder, "Dropped"));
+            editor.pump();
+            for (int frame = 0; frame < 4; ++frame) {
+                draw_frame(editor, layer, scope);
+            }
+            const ImGuiWindow *assets = ImGui::FindWindowByName(editor_panel::window_name_for("", "assets").c_str());
+            REQUIRE(assets != nullptr);
+            scope.set_mouse(math::vec2(assets->Rect().GetCenter().x, assets->Rect().GetCenter().y), false);
+            draw_frame(editor, layer, scope);
+            draw_frame(editor, layer, scope);
+        };
+        SUBCASE("dropped on the Assets panel: imported") {
+            open_project_and_point_at_assets();
+            drop();
+            CHECK(std::filesystem::is_regular_file(copy));
+        }
+        SUBCASE("dropped on the start screen: let go, not imported into the project opened next") {
+            draw_frame(editor, layer, scope);
+            drop();
+            open_project_and_point_at_assets();
+            CHECK_FALSE(std::filesystem::exists(copy));
+        }
+        layer.on_detach(live_context());
+    }
+
+    TEST_CASE("editor_layer - after two project opens a file dropped on the window reaches the Assets panel of the "
+      "engine that runs now") {
+        // The windowed editor's own path on the null platform: windowed options, so boot_engine pushes the engine's
+        // imgui_layer and the UI layer of conjure_editor's factory for every boot, over an engine started with
+        // --headless (null window, rhi and audio). Every project open restarts the engine; the drop goes in through
+        // the window of the engine that runs after the second one, and that engine's frame routes it to its layers.
+        testing::log_capture logs = {};
+        const testing::temp_directory userConfig = {};
+        const testing::temp_directory parent = {};
+        const testing::temp_directory outside("drop");
+        const std::u8string text = editor_test::write_tiny_png(outside.path() / "dropped here.png").u8string();
+        const std::array<std::string, 1> paths = {std::string(text.begin(), text.end())};
+        editor_options options = editor_test::scratch_editor_options(userConfig.path());
+        options.headless = false;
+        options.engineArguments.emplace_back("--headless");
+        editor_application application = {};
+        CONJURE_REQUIRE_OK(application.initialise(options, [](editor_context &context) {
+            return create_editor_layer(context);
+        }));
+        CHECK_FALSE(application.context().is_headless());
+        pump_frames(application, 2);
+        REQUIRE(live_layer<editor_layer>(application) != nullptr);
+        REQUIRE_FALSE(application.context().has_project());
+
+        create_and_open(application, parent.path(), "ProjectA");
+        // Kept as a number only: boot_engine makes B's layer while A's engine still owns A's (the old application is
+        // freed after the new one starts), so a different address is a different layer.
+        const std::uintptr_t layerOfA = reinterpret_cast<std::uintptr_t>(live_layer<editor_layer>(application));
+        create_and_open(application, parent.path(), "ProjectB");
+
+        editor_layer *ui = live_layer<editor_layer>(application);
+        REQUIRE(ui != nullptr);
+        CHECK(reinterpret_cast<std::uintptr_t>(ui) != layerOfA);
+        CHECK(application.context().ui_host() == ui);
+        engine::imgui_layer *imgui = live_layer<engine::imgui_layer>(application);
+        REQUIRE(imgui != nullptr);
+        REQUIRE(ImGui::GetCurrentContext() == imgui->context());
+        const ImGuiWindow *assets = ImGui::FindWindowByName(editor_panel::window_name_for("", "assets").c_str());
+        REQUIRE(assets != nullptr);
+        const ImVec2 centre = assets->Rect().GetCenter();
+        const std::filesystem::path copy = parent.path() / "ProjectB" / "assets" / "dropped here.png";
+
+        // Read after the second open: the restarts freed the start screen's window and A's.
+        platform::null_backend *window = application.context().engine_context().window->as_null();
+        REQUIRE(window != nullptr);
+        const auto drop_at = [&](math::vec2 pointer) {
+            // GLFW's order: the pointer moves to the drop point, then the files arrive, in one pump.
+            window->push_event(platform::event(platform::mouse_move_event{.position = pointer}));
+            window->simulate_drop_files(paths);
+            REQUIRE(window->pending_event_count() == 2);
+            pump_frames(application, 1);
+            CHECK(window->pending_event_count() == 0);
+        };
+        const u64 forwarded = imgui->stats().eventsForwarded;
+        SUBCASE("dropped on the main menu bar: not imported") {
+            drop_at(math::vec2(4.0f, 4.0f));
+            pump_frames(application, 1);
+            CHECK_FALSE(std::filesystem::exists(copy));
+        }
+        SUBCASE("dropped on the Assets panel: imported into the project open now") {
+            drop_at(math::vec2(centre.x, centre.y));
+            CHECK(std::filesystem::is_regular_file(copy));
+        }
+        // The pointer reached this boot's ImGui through the engine's own dispatch, and nothing reached A.
+        CHECK(imgui->stats().eventsForwarded > forwarded);
+        CHECK_FALSE(holds_file_named(parent.path() / "ProjectA", "dropped here.png"));
+        application.shutdown();
     }
 
     TEST_CASE("regression - editor.layout.reset reaches the workspace of an attached layer") {

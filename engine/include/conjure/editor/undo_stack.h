@@ -41,6 +41,14 @@ namespace conjure::editor {
         u32 clientId = 0;
         usize byteSize = 0;                                 // serialised size of undo + redo arguments
         undo_source source = undo_source::EDITOR;           // set by the stack as the entry is pushed
+        // false for an entry pushed without its replays (too large to keep for redo): history.undo drops the redo
+        // tail once it has applied it, wholly or in part (drop_redo_tail), so a later redo never replays steps that
+        // need its files. A bridge until F756 (batch 23) keeps big files' undo data on disk: the drop's task
+        // (asset_drop.cpp, drop_import_task) is the one place that sets it
+        bool redoable = true;
+        // true for an entry whose inverses do not depend on each other (the files of a drop): history.undo goes on past
+        // one that fails, names what stayed, and then lets the redo steps go (dispatch_independent_inverses)
+        bool independent = false;
 
         /// <summary>
         /// The name of the only redo command, or "" when the entry holds several (coalescing needs one).
@@ -139,6 +147,13 @@ namespace conjure::editor {
             /// the one below it for a failed redo). False when there is no such entry.
             /// </summary>
             bool discard_at_cursor(bool afterUndo);
+
+            /// <summary>
+            /// Removes every entry from the cursor up (the redo tail), with the same bookkeeping as discard_at_cursor
+            /// (the bytes they held, one revision step when anything went). history.undo calls it after applying an
+            /// entry that cannot be redone (undo_entry::redoable). Returns how many entries were removed.
+            /// </summary>
+            usize drop_redo_tail();
 
             /// <summary>
             /// Immediately after a popped step failed without changing anything, put the cursor back and

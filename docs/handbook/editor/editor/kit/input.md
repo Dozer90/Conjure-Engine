@@ -127,6 +127,12 @@ A mouse button.
 
 <p>True while the pointer is over the current window, or a window inside it, and nothing (a popup, a drag of another item) keeps the hover from it; <code>false</code> outside a window.</p>
 
+#### `kit::window_takes_drop` {#function-kit-window-takes-drop}
+
+<div class="function-declaration" id="function-kit-window-takes-drop-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> window_takes_drop() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when files dropped on the editor window now land on the current window: the pointer is over it, or a window inside it, and no popup is open anywhere (a menu, a context menu or a dialog takes the drop away). Unlike <code>window_hovered</code>, an active item elsewhere (a text field still being edited, the Assets filter) does not keep the hover away: a drop from another application ends no edit. False outside a window.</p>
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->

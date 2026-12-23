@@ -115,6 +115,8 @@ class CONJURE_API editor_layer final : public engine::layer, public editor_ui_ho
     <a href="../../../../engine/engine/engine-context/engine-context.html">engine::engine_context</a> &amp;engineContext,
     <span class="k">const</span> <a href="../../../../engine/platform/event.html#symbol-event">platform::event</a> &amp;event) <span class="k">override</span>;</code></pre></div>
 
+<p>Hands files dropped on the window to the workspace (<code>editor_workspace::drop_files</code>), whose Assets panel imports a drop on it. Consumes nothing: the panels read ImGui&#x27;s own input state.</p>
+
 #### `on_frame_end` {#function-on-frame-end}
 
 <div class="function-declaration" id="function-on-frame-end-1"><pre><code><span class="k">void</span> on_frame_end(

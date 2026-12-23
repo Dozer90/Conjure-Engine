@@ -398,6 +398,12 @@ namespace conjure::editor::kit {
     [[nodiscard]] CONJURE_API bool is_popup_open(std::string_view key);
 
     /// <summary>
+    /// True while any popup, menu or modal dialog is open, at any level. Opening another at the lowest level would
+    /// close it. False without a current ImGui context.
+    /// </summary>
+    [[nodiscard]] CONJURE_API bool any_popup_open() noexcept;
+
+    /// <summary>
     /// Closes the popup of this key when it is open at the current level of the popup stack (where its scope is drawn,
     /// as open_popup), with the popups opened from it; the focus goes back to the window under it. Nothing for an empty
     /// key or a popup that is not open there. For a popup whose opener can no longer act (an opener disabled while its

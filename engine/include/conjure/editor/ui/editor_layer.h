@@ -104,6 +104,11 @@ namespace conjure::editor::ui {
             /// scale, framebuffer scale or texture limit (theme_applier::fonts_due; the ImGui frame is closed here).
             /// </summary>
             void on_frame_end(engine::engine_context &engineContext) override;
+
+            /// <summary>
+            /// Hands files dropped on the window to the workspace (editor_workspace::drop_files), whose Assets panel
+            /// imports a drop on it. Consumes nothing: the panels read ImGui's own input state.
+            /// </summary>
             [[nodiscard]] bool on_event(engine::engine_context &engineContext, const platform::event &event) override;
 
             /// <summary>

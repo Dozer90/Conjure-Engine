@@ -1348,6 +1348,11 @@ namespace conjure::editor::kit {
         return id != 0 && ImGui::IsPopupOpen(id, ImGuiPopupFlags_None);
     }
 
+    bool any_popup_open() noexcept {
+        return ImGui::GetCurrentContext() != nullptr &&
+          ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+    }
+
     void close_popup(std::string_view key) {
         if (ImGui::GetCurrentContext() == nullptr || !is_popup_open(key)) {
             return;

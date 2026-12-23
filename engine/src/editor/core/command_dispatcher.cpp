@@ -438,7 +438,10 @@ namespace conjure::editor {
             request.args = inverse.args;
             request.clientId = entry.clientId;
             const std::optional<protocol_response> rolledBack = dispatch_internal(request);
-            if (rolledBack.has_value() && !rolledBack->ok) {
+            // An asset that is gone already (a client deleted it meanwhile) leaves nothing to take back.
+            const bool gone = rolledBack.has_value() && !rolledBack->ok && inverse.name == "asset.delete" &&
+              rolledBack->errorCode == protocol_error_code::ASSET_NOT_FOUND;
+            if (rolledBack.has_value() && !rolledBack->ok && !gone) {
                 CONJURE_LOG_ERROR(LOG_EDITOR, "step rollback: '{}' failed: {}", inverse.name, rolledBack->errorMessage);
             }
         }
@@ -477,6 +480,31 @@ namespace conjure::editor {
         --mSuppressRevision;
         --mSuppressRecording;
         return outcome;
+    }
+
+    std::vector<std::string> command_dispatcher::dispatch_independent_inverses(
+      std::span<const command_inverse> inverses,
+      u32 clientId
+    ) {
+        std::vector<std::string> stayed = {};
+        ++mSuppressRecording;
+        ++mSuppressRevision;
+        for (usize index = inverses.size(); index > 0; --index) {
+            const command_inverse &inverse = inverses[index - 1];
+            protocol_request request = {};
+            request.id = null_id();
+            request.command = inverse.name;
+            request.args = inverse.args;
+            request.clientId = clientId;
+            const std::optional<protocol_response> response = dispatch_internal(request);
+            // An asset or a folder that is gone already leaves nothing behind.
+            if (response.has_value() && !response->ok && response->errorCode != protocol_error_code::ASSET_NOT_FOUND) {
+                stayed.push_back(response->errorMessage);
+            }
+        }
+        --mSuppressRevision;
+        --mSuppressRecording;
+        return stayed;
     }
 
     core::result<void> command_dispatcher::dispatch_replays(
@@ -587,6 +615,7 @@ namespace conjure::editor {
 
         const core::json::document emptyArgs = core::json::document::object();
         command_invocation invocation{*mContext, args.is_valid() ? args : emptyArgs.root(), request.clientId, {}, {}};
+        invocation.takingBack = mSuppressRecording > 0;
 
         if (has_flag(descriptor->flags, command_flags::ASYNC)) {
             const auto busy = [this, &id, &request]() {

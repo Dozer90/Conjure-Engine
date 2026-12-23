@@ -2,7 +2,11 @@
 
 #include "conjure/editor/log_category.h"
 
+#include <algorithm>
 #include <format>
+#include <span>
+#include <string>
+#include <vector>
 
 // history.* (docs/design/04_editor.md 3.3): undo and redo dispatch the recorded inverses and replays with
 // recording suppressed and bump the revision themselves.
@@ -10,6 +14,18 @@
 namespace conjure::editor::support {
 
     namespace {
+        /// <summary>
+        /// The first few of 'messages' in one sentence's list, and how many more there are.
+        /// </summary>
+        [[nodiscard]] std::string listed(std::span<const std::string> messages) {
+            constexpr usize SHOWN = 5;
+            std::string list = "";
+            for (usize index = 0; index < std::min(messages.size(), SHOWN); ++index) {
+                list += (index == 0 ? "" : "; ") + messages[index];
+            }
+            return messages.size() <= SHOWN ? list : std::format("{}; and {} more", list, messages.size() - SHOWN);
+        }
+
         core::result<command_outcome> apply_history(command_invocation &invocation, bool undo) {
             editor_context &context = invocation.context;
             undo_stack &stack = context.undo();
@@ -38,15 +54,26 @@ namespace conjure::editor::support {
             core::json::document skipped = core::json::document::array();
             u32 applied = 0;
             u32 remaining = count;
+            usize redoDropped = 0;
+            std::string dropNote = "";      // what each step left or let go, a sentence a step
+            const auto note = [&dropNote](const std::string &sentence) {
+                dropNote += (dropNote.empty() ? "" : ". ") + sentence;
+            };
             while (remaining != 0) {
                 std::optional<undo_entry> entry = undo ? stack.pop_for_undo() : stack.pop_for_redo();
                 if (!entry.has_value()) {
                     break;
                 }
                 bool unchanged = false;
-                const core::result<void> done = undo
-                  ? context.dispatcher().dispatch_inverses(entry->undo, invocation.clientId, &unchanged)
-                  : context.dispatcher().dispatch_replays(entry->redo, invocation.clientId, &unchanged);
+                std::vector<std::string> stayed = {};
+                core::result<void> done = core::result<void>::success();
+                if (!undo) {
+                    done = context.dispatcher().dispatch_replays(entry->redo, invocation.clientId, &unchanged);
+                } else if (entry->independent) {
+                    stayed = context.dispatcher().dispatch_independent_inverses(entry->undo, invocation.clientId);
+                } else {
+                    done = context.dispatcher().dispatch_inverses(entry->undo, invocation.clientId, &unchanged);
+                }
                 if (!done.has_value()) {
                     if (unchanged && !stack.keep_failed_step(undo)) {
                         skipped.push_back(std::string_view(entry->label));
@@ -64,6 +91,12 @@ namespace conjure::editor::support {
                         invocation.errorDetails.set("applied", applied);
                         invocation.errorDetails.set("labels", labels);
                         invocation.errorDetails.set("skipped", skipped);
+                    }
+                    if (redoDropped != 0) {
+                        invocation.errorDetails.set("redoDropped", redoDropped);
+                    }
+                    if (!dropNote.empty()) {
+                        invocation.errorDetails.set("message", std::string_view(dropNote));
                     }
                     if (unchanged) {
                         invocation.errorDetails.set("willSkip", true);
@@ -96,6 +129,30 @@ namespace conjure::editor::support {
                 labels.push_back(std::string_view(entry->label));
                 ++applied;
                 --remaining;
+                if (!stayed.empty()) {
+                    // The rest of the step was taken back. A redo would meet what stayed, so it goes, with the steps
+                    // undone before this one.
+                    redoDropped += stack.drop_redo_tail();
+                    const std::string left = std::format(
+                      "'{}' is undone except for what could not be removed: {}. It cannot be redone, so redo starts "
+                      "again here",
+                      entry->label,
+                      listed(stayed)
+                    );
+                    CONJURE_LOG_WARN(LOG_EDITOR, "Undo: {}.", left);
+                    note(left);
+                } else if (undo && !entry->redoable) {
+                    // Pushed without its replays (too large to keep for redo): the entry cannot come back, and the
+                    // steps undone before it may need its files, so the whole redo tail goes. A bridge until F756
+                    // (batch 23) keeps big files' undo data on disk; it goes with undo_entry::redoable.
+                    redoDropped += stack.drop_redo_tail();
+                    const std::string gone = std::format(
+                      "'{}' cannot be redone: its files were too large to keep for redo, so redo starts again here",
+                      entry->label
+                    );
+                    CONJURE_LOG_INFO(LOG_EDITOR, "Undo: {}.", gone);
+                    note(gone);
+                }
                 // The dirty flag follows what the step changed: each inverse or replay marks the scene through the
                 // dispatcher unless it changes only the project's files (ON_DISK, code sweep F473).
                 const u64 revision = context.bump_revision();
@@ -117,7 +174,11 @@ namespace conjure::editor::support {
               {"canUndo", stack.can_undo()},
               {"canRedo", stack.can_redo()},
               {"revision", context.revision()},
+              {"redoDropped", redoDropped},
             });
+            if (!dropNote.empty()) {
+                outcome.result.set("message", std::string_view(dropNote));
+            }
             return outcome;
         }
 
@@ -185,14 +246,18 @@ namespace conjure::editor::support {
           R"("description":"A skipped step uses up one of count. Defaults to false."}}})";
         constexpr const char *STEP_RESULT =
           R"({"type":"object","properties":{"applied":{"type":"integer"},"labels":{"type":"array"},)"
-          R"("skipped":{"type":"array","items":{"type":"string"}}}})";
+          R"("skipped":{"type":"array","items":{"type":"string"}},"redoDropped":{"type":"integer"},)"
+          R"("message":{"type":"string"}}})";
         add_command(
           registry,
           make_command(
             "history.undo",
             "Undoes the most recent entries. A blocked metadata restore reports blockedLabel and willSkip. "
             "A second failure without a history change skips the whole entry. Results and partial errors "
-            "report applied, labels and skipped. With countSkipped, a skipped step uses up one of count.",
+            "report applied, labels and skipped. With countSkipped, a skipped step uses up one of count. "
+            "The undo of dropped files goes on past one it cannot remove (a folder something else wrote into) and the "
+            "message names what stayed. That, and an entry kept without its redo (a drop too large for undo memory), "
+            "drops the redo steps: redoDropped counts them and the message says so, for each step of count.",
             STEP_ARGS,
             STEP_RESULT,
             command_flags::NOT_IN_BATCH,
