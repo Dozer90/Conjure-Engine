@@ -489,11 +489,12 @@ namespace conjure::assets::testing {
     /// <summary>
     /// A watcher that hands out the changes a case queued, in the order it queued them: for an event order the
     /// memory file system cannot produce, such as a rename that only changes letter case on a disk that
-    /// ignores case. add_root() and snapshot() do nothing.
+    /// ignores case. add_root() and snapshot() do nothing, and every poll() counts as one look at the files.
     /// </summary>
     class scripted_file_watcher final : public file_watcher {
         private:
             std::vector<file_change> mQueued = {};
+            u64 mPolls = 0;
 
         public:
             scripted_file_watcher();
@@ -508,6 +509,10 @@ namespace conjure::assets::testing {
             void add_root(std::string_view rootPath) override;
             [[nodiscard]] core::result<void> snapshot() override;
             void poll(std::vector<file_change> &outChanges) override;
+
+            [[nodiscard]] u64 pass_count() const noexcept override {
+                return mPolls;
+            }
     };
 
     /// <summary>

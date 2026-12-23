@@ -147,6 +147,9 @@ void polling_file_watcher::poll(std::vector<file_change> &outChanges) {
             haveResult = true;
         }
     }
+    if (haveResult) {
+        ++mPassCount;
+    }
     if (haveResult && !mHasBaseline) {
         mSnapshot = std::move(result);   // the first pass is the baseline and emits nothing
         mHasBaseline = true;
@@ -172,6 +175,7 @@ core::result<void> polling_file_watcher::scan_now() {
         return std::move(current).get_error();
     }
     mHasPassed = true;
+    ++mPassCount;
     if (!mHasBaseline) {
         mSnapshot = std::move(current).value();
         mHasBaseline = true;

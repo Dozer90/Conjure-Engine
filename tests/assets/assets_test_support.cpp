@@ -156,6 +156,7 @@ core::result<void> scripted_file_watcher::snapshot() {
 }
 
 void scripted_file_watcher::poll(std::vector<file_change> &outChanges) {
+    ++mPolls;
     for (file_change &change : mQueued) {
         outChanges.push_back(std::move(change));
     }

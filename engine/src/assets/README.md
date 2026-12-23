@@ -256,10 +256,19 @@ the place in the dependency graph stay, and nothing is imported while the bytes 
 meta that carries a sub-asset's uuid, and a read-only mount on either side. Hot reload handles the removed
 sources of a poll before everything else, so a move is recognised whichever of its two names the watcher
 reports first (a rename that only changes letter case reports the new name first), and it does not import a
-moved source whose cached files are current. It remembers each file it refused as a copy and asks again when a
-source is removed (after both passes, so a file that was really renamed comes before an older copy): copying
-first and deleting the original later ends as a move too, and of several copies the first refused takes the
-uuid. A successful re-import retries those
+moved source whose cached files are current. It remembers each file it refused as a copy, with the uuid, and
+asks again one watcher pass after a file was removed (`file_watcher::pass_count()`): a rename can report its
+old name one pass before its new one, and the file that was really renamed has to be seen before an older copy
+is offered the uuid. So copying first and deleting the original later ends as a move too, and of several
+copies the first refused takes the uuid. Two things make a copy wait. While the asset's `.meta` is still at
+its path with the uuid, the asset is not gone (a tool that writes a file anew deletes it first), and the file
+that comes back finds its uuid where it left it. And while the uuid has no record, the editor itself deleted
+the asset: undoing that registers the file again and needs the uuid free, so the copy is the asset only at the
+next start. An asset that comes back to the path it had after a copy took its uuid (a branch switched and
+switched back) takes the uuid back, and the copy is a refused copy again. `add_file()` also asks a file again
+that a scan had left out as a copy (an export scans in the middle of a session), and that record ends when the
+file is registered. The refusal names the asset that has the uuid and what to do: delete the file, or delete
+its `.meta` to make it an asset of its own. A successful re-import retries those
 failed loads once for the source and
 its surviving sub-assets, even when the payload hashes are unchanged. A dropped sub-asset stays
 unavailable. The importer named in the `.meta` is authoritative at import time: an importer change made

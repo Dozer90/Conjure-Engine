@@ -83,7 +83,7 @@ class CONJURE_API asset_database
 <div class="function-declaration" id="function-add-file-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; add_file(
     std::string_view assetPath);</code></pre></div>
 
-<p>Registers a source that exists on disk but was not scanned yet, creating its .meta. <code>NOT_FOUND</code> when the file is missing, <code>ALREADY_EXISTS</code> when it is known, <code>INVALID_ARGUMENT</code> when the path leaves its mount (&quot;assets://../x&quot;, an absolute path) or is inside the cache. A sub-asset whose uuid in an existing .meta is already taken gets no record (<code>WARN</code>). A file whose .meta carries the uuid of an asset whose own source is gone is that asset, moved or renamed with its meta outside the editor: its record and sub-assets are re-pointed to the new path and its uuid is returned. <code>DUPLICATE_UUID</code> when the uuid&#x27;s source is still there (a copy), when the uuid is a sub-asset&#x27;s, or when either mount is read-only.</p>
+<p>Registers a source that exists on disk but was not scanned yet, creating its .meta. <code>NOT_FOUND</code> when the file is missing, <code>ALREADY_EXISTS</code> when it is known, <code>INVALID_ARGUMENT</code> when the path leaves its mount (&quot;assets://../x&quot;, an absolute path) or is inside the cache. A sub-asset whose uuid in an existing .meta is already taken gets no record (<code>WARN</code>). A file whose .meta carries the uuid of an asset whose own source is gone is that asset, moved or renamed with its meta outside the editor: its record and sub-assets are re-pointed to the new path and its uuid is returned. <code>DUPLICATE_UUID</code> when the uuid&#x27;s source is still there (a copy), when the uuid is a sub-asset&#x27;s, or when either mount is read-only; the message names the asset that has the uuid and what to do. A file that a scan left out as a copy counts as not known here, and is asked again.</p>
 
 #### `add_mount` {#function-add-mount}
 
@@ -369,6 +369,13 @@ class CONJURE_API asset_database
 <div class="function-declaration" id="function-ensure-writable-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; ensure_writable(
     <a href="../../core/types.html#symbol-u32">u32</a> mountIndex,
     std::string_view relativePath) <span class="k">const</span>;</code></pre></div>
+
+#### `erase_left_out_locked` {#function-erase-left-out-locked}
+
+<div class="function-declaration" id="function-erase-left-out-locked-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> erase_left_out_locked(
+    <span class="k">const</span> std::string &amp;assetPath);</code></pre></div>
+
+<p>Erases the record a scan made at <code>assetPath</code> for a copy it left out (<code>DUPLICATE_UUID</code>), when there is one. The caller rebuilds the indexes and the graphs: an entry went, so every index moved.</p>
 
 #### `file_path_for` {#function-file-path-for}
 

@@ -2280,4 +2280,71 @@ TEST_SUITE("assets/asset_database") {
         CHECK(fixture.database->status_of(a) == asset_record_status::CYCLIC_DEPENDENCY);
         CHECK(fixture.database->status_of(b) == asset_record_status::CYCLIC_DEPENDENCY);
     }
+
+    TEST_CASE("asset_database - the refusal of a copy names the asset that has the uuid and what to do") {
+        pipeline_fixture fixture = {};
+        fixture.write_source("props/robot.ta", "robot");
+        fixture.scan_and_import();
+        const asset_id robot = fixture.id_of("props/robot.ta");
+
+        copy_outside_editor(*fixture.fileSystem, "assets/props/robot.ta", "assets/copy/robot.ta");
+        const core::result<asset_id> added = fixture.database->add_file("assets://copy/robot.ta");
+        REQUIRE_FALSE(added.has_value());
+        CONJURE_CHECK_ERROR(added, assets_error::DUPLICATE_UUID);
+        const std::string message = added.get_error().message();
+        CAPTURE(message);
+        CHECK(message.find("assets/copy/robot.ta") != std::string::npos);
+        CHECK(message.find(robot.to_string()) != std::string::npos);
+        CHECK(message.find("which assets://props/robot.ta has") != std::string::npos);
+        CHECK(message.find("delete its .meta") != std::string::npos);
+    }
+
+    TEST_CASE("regression - code sweep F299 add_file asks a file again that a scan left out as a copy") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        fixture.write_source("robot.ta", "sub Body\nrobot");
+        fixture.scan_and_import();
+        const asset_id robot = fixture.id_of("robot.ta");
+        const asset_id body = fixture.id_of("robot.ta#Body");
+        copy_outside_editor(*fixture.fileSystem, "assets/robot.ta", "assets/kept/robot.ta");
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        const std::optional<asset_id> leftOut = fixture.database->find_by_path("assets://kept/robot.ta");
+        REQUIRE(leftOut.has_value());
+        REQUIRE(fixture.database->status_of(*leftOut) == std::optional(asset_record_status::DUPLICATE_UUID));
+        const usize records = fixture.database->record_count();
+
+        // While the original is there the answer is the scan's, and the record that says so stays.
+        CONJURE_CHECK_ERROR(fixture.database->add_file("assets://kept/robot.ta"), assets_error::DUPLICATE_UUID);
+        CHECK(fixture.database->find_by_path("assets://kept/robot.ta") == leftOut);
+        CHECK(fixture.database->record_count() == records);
+
+        SUBCASE("the original goes: the file is the asset, and the record of the copy ends") {
+            CONJURE_REQUIRE_OK(fixture.fileSystem->remove("assets/robot.ta"));
+            CONJURE_REQUIRE_OK(fixture.fileSystem->remove("assets/robot.ta.meta"));
+            CONJURE_REQUIRE_OK(fixture.database->mark_source_missing(robot));
+            const core::result<asset_id> added = fixture.database->add_file("assets://kept/robot.ta");
+            CONJURE_REQUIRE_OK(added);
+            CHECK(added.value() == robot);
+            CHECK(fixture.database->find_by_path("assets://kept/robot.ta") == std::optional<asset_id>(robot));
+            CHECK(fixture.database->find_by_path("assets://kept/robot.ta#Body") == std::optional<asset_id>(body));
+            CHECK(fixture.database->status_of(robot) == std::optional(asset_record_status::OK));
+            CHECK_FALSE(fixture.database->find(*leftOut).has_value());
+            CHECK(fixture.database->record_count() == records - 1);
+            CHECK(fixture.database->stale_ids().empty());
+        }
+        SUBCASE("its meta is deleted, as the refusal says: the file is an asset of its own") {
+            CONJURE_REQUIRE_OK(fixture.fileSystem->remove("assets/kept/robot.ta.meta"));
+            const core::result<asset_id> added = fixture.database->add_file("assets://kept/robot.ta");
+            CONJURE_REQUIRE_OK(added);
+            CHECK(added.value() != robot);
+            CHECK(added.value() != *leftOut);
+            CHECK(fixture.database->find_by_path("assets://kept/robot.ta") == std::optional<asset_id>(added.value()));
+            CHECK(fixture.database->find_by_path("assets://robot.ta") == std::optional<asset_id>(robot));
+            CHECK_FALSE(fixture.database->find(*leftOut).has_value());
+            CHECK(fixture.database->record_count() == records);
+        }
+
+        // A file that is known and not left out is refused as before.
+        CONJURE_CHECK_ERROR(fixture.database->add_file("assets://kept/robot.ta"), core::error_code::ALREADY_EXISTS);
+    }
 }

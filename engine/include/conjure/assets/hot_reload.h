@@ -10,6 +10,7 @@
 #include "conjure/core/types.h"
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 // Hot reload (docs/design/05_assets.md 3.7): watcher changes -> dirty sources -> re-import ->
@@ -33,6 +34,24 @@ namespace conjure::assets {
     /// </summary>
     class CONJURE_API hot_reload_controller {
         private:
+            /// <summary>
+            /// A file add_file() refused as a copy: its meta carries the uuid of an asset that was there.
+            /// </summary>
+            struct refused_copy {
+                std::string assetPath = {};
+                std::string filePath = {};
+                asset_id uuid = {};   // what its meta declared when it was refused; null when it could not be read
+            };
+
+            /// <summary>
+            /// A refused copy that was given the uuid after the asset's own source and meta had gone. The asset
+            /// takes the uuid back when it returns to its path.
+            /// </summary>
+            struct taken_copy {
+                std::string originalPath = {};   // the asset path the asset had before
+                refused_copy copy = {};
+            };
+
             asset_database *mDatabase = nullptr;
             asset_manager *mManager = nullptr;
             file_watcher *mWatcher = nullptr;
@@ -41,7 +60,9 @@ namespace conjure::assets {
             std::vector<asset_id> mDeferred = {};   // first discoveries and same-type changes still in flight
             std::vector<asset_id> mReturned = {};   // owners whose source came back in the running update
             std::vector<asset_id> mRacing = {};     // loads that were in flight when their source came back
-            std::vector<std::string> mRefused = {};   // asset paths add_file refused as copies, each once
+            std::vector<refused_copy> mRefused = {};   // each once, in the order of refusal
+            std::vector<taken_copy> mTaken = {};
+            u64 mRetryAtPass = 0;                      // the watcher pass that asks mRefused again; 0 = none waits
             hot_reload_report mLastReport = {};
 
         public:
@@ -64,9 +85,12 @@ namespace conjure::assets {
             /// Removed sources are handled before everything else, so a source moved or renamed with
             /// its meta outside the editor keeps its identity whatever its two names are, and it is
             /// not imported again while its cached files are current. A file refused as a copy (its
-            /// meta carries the uuid of an asset that is still there) is tried again when a source is
-            /// removed, so copying first and deleting the original later is a move too. Then it
-            /// re-imports dirty sources (plus slots FAILED with CACHE_MISS whose record is OK: a
+            /// meta carries the uuid of an asset that is still there) is asked again one watcher pass
+            /// after a file was removed, so copying first and deleting the original later is a move
+            /// too. The copy waits while the asset's meta is still at its path, and while the uuid has
+            /// no record (the editor deleted the asset, and undoing that needs the uuid). An asset that
+            /// comes back to the path it had takes its uuid back from such a copy.
+            /// Then it re-imports dirty sources (plus slots FAILED with CACHE_MISS whose record is OK: a
             /// source whose import failed waits for a change) and reloads changed assets and flagged
             /// dependents. Restored sources retry NOT_FOUND loads, including sub-assets; a load that is
             /// still in flight when its source comes back is retried once if it then fails for the
@@ -107,7 +131,23 @@ namespace conjure::assets {
               std::vector<asset_id> &outDirty,
               std::vector<asset_id> &outCurrent
             );
+            void remember_refused(std::string assetPath, std::string_view filePath);
+
+            /// <summary>
+            /// Asks the refused copies again. One whose asset has gone, source and meta, becomes that asset.
+            /// </summary>
             void retry_refused(std::vector<asset_id> &outDirty, std::vector<asset_id> &outCurrent);
+
+            /// <summary>
+            /// The file at 'assetPath' was refused for a uuid that a copy took when this path lost it: the
+            /// record returns to the path and the copy is a refused copy again. False when that is not the case.
+            /// </summary>
+            [[nodiscard]] bool give_back(
+              std::string_view assetPath,
+              std::string_view filePath,
+              std::vector<asset_id> &outDirty,
+              std::vector<asset_id> &outCurrent
+            );
             void reload_or_defer(const asset_id &id);
             void reload_deferred();
             void retry_missed();

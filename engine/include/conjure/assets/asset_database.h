@@ -347,7 +347,9 @@ namespace conjure::assets {
             /// A file whose .meta carries the uuid of an asset whose own source is gone is that asset, moved
             /// or renamed with its meta outside the editor: its record and sub-assets are re-pointed to the
             /// new path and its uuid is returned. DUPLICATE_UUID when the uuid's source is still there (a
-            /// copy), when the uuid is a sub-asset's, or when either mount is read-only.
+            /// copy), when the uuid is a sub-asset's, or when either mount is read-only; the message names
+            /// the asset that has the uuid and what to do. A file that a scan left out as a copy counts as
+            /// not known here, and is asked again.
             /// </summary>
             [[nodiscard]] core::result<asset_id> add_file(std::string_view assetPath);
 
@@ -545,6 +547,12 @@ namespace conjure::assets {
               std::string_view relativePath,
               bool &outMetaCreated
             );
+
+            /// <summary>
+            /// Erases the record a scan made at 'assetPath' for a copy it left out (DUPLICATE_UUID), when there
+            /// is one. The caller rebuilds the indexes and the graphs: an entry went, so every index moved.
+            /// </summary>
+            [[nodiscard]] bool erase_left_out_locked(const std::string &assetPath);
 
             /// <summary>
             /// Re-points the primary 'id' and its sub-assets to the source that carries its meta at a new

@@ -58,8 +58,10 @@ class CONJURE_API hot_reload_controller
 <tr><td>private</td><td><code class="signature">mLastReport</code></td><td><code class="signature"><a href="hot-reload-report.html">hot_reload_report</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mManager</code></td><td><code class="signature"><a href="../asset-manager/asset-manager.html">asset_manager</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRacing</code></td><td><code class="signature">std::vector&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mRefused</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mRefused</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="hot-reload-controller-refused-copy.html">refused_<wbr>copy</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mRetryAtPass</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mReturned</code></td><td><code class="signature">std::vector&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mTaken</code></td><td><code class="signature">std::vector&lt;<a href="hot-reload-controller-taken-copy.html">taken_copy</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWatcher</code></td><td><code class="signature"><a href="../file-watcher/file-watcher.html">file_watcher</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 </tbody>
 </table>
@@ -88,7 +90,7 @@ class CONJURE_API hot_reload_controller
 
 <div class="function-declaration" id="function-update-1"><pre><code><span class="k">void</span> update();</code></pre></div>
 
-<p>Polls the watcher, classifies changes (a removed source marks its record <code>MISSING_SOURCE</code>, a re-added one restores it; a .meta change counts only when its importer or settings differ from the record&#x27;s, or the owner is not <code>OK</code> or stale). Removed sources are handled before everything else, so a source moved or renamed with its meta outside the editor keeps its identity whatever its two names are, and it is not imported again while its cached files are current. A file refused as a copy (its meta carries the uuid of an asset that is still there) is tried again when a source is removed, so copying first and deleting the original later is a move too. Then it re-imports dirty sources (plus slots <code>FAILED</code> with <code>CACHE_MISS</code> whose record is <code>OK</code>: a source whose import failed waits for a change) and reloads changed assets and flagged dependents. Restored sources retry <code>NOT_FOUND</code> loads, including sub-assets; a load that is still in flight when its source comes back is retried once if it then fails for the source it missed. A changed <code>UNLOADED</code> slot gets its new type without loading. A type switch supersedes an in-flight load. First discoveries and same-type changes wait for <code>LOADED</code>; when the load they wait for fails instead, the slot is loaded once more, from what is cached by then.</p>
+<p>Polls the watcher, classifies changes (a removed source marks its record <code>MISSING_SOURCE</code>, a re-added one restores it; a .meta change counts only when its importer or settings differ from the record&#x27;s, or the owner is not <code>OK</code> or stale). Removed sources are handled before everything else, so a source moved or renamed with its meta outside the editor keeps its identity whatever its two names are, and it is not imported again while its cached files are current. A file refused as a copy (its meta carries the uuid of an asset that is still there) is asked again one watcher pass after a file was removed, so copying first and deleting the original later is a move too. The copy waits while the asset&#x27;s meta is still at its path, and while the uuid has no record (the editor deleted the asset, and undoing that needs the uuid). An asset that comes back to the path it had takes its uuid back from such a copy. Then it re-imports dirty sources (plus slots <code>FAILED</code> with <code>CACHE_MISS</code> whose record is <code>OK</code>: a source whose import failed waits for a change) and reloads changed assets and flagged dependents. Restored sources retry <code>NOT_FOUND</code> loads, including sub-assets; a load that is still in flight when its source comes back is retried once if it then fails for the source it missed. A changed <code>UNLOADED</code> slot gets its new type without loading. A type switch supersedes an in-flight load. First discoveries and same-type changes wait for <code>LOADED</code>; when the load they wait for fails instead, the slot is loaded once more, from what is cached by then.</p>
 
 ### Private
 
@@ -107,6 +109,16 @@ class CONJURE_API hot_reload_controller
 
 <p>Classifies the polled changes, removed sources first. <code>outDirty</code> gets the sources to look at; <code>outCurrent</code> those of them that arrived already imported and up to date (moved with their meta), which need no import.</p>
 
+#### `give_back` {#function-give-back}
+
+<div class="function-declaration" id="function-give-back-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> give_back(
+    std::string_view assetPath,
+    std::string_view filePath,
+    std::vector&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; &amp;outDirty,
+    std::vector&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; &amp;outCurrent);</code></pre></div>
+
+<p>The file at <code>assetPath</code> was refused for a uuid that a copy took when this path lost it: the record returns to the path and the copy is a refused copy again. False when that is not the case.</p>
+
 #### `reload_deferred` {#function-reload-deferred}
 
 <div class="function-declaration" id="function-reload-deferred-1"><pre><code><span class="k">void</span> reload_deferred();</code></pre></div>
@@ -115,6 +127,12 @@ class CONJURE_API hot_reload_controller
 
 <div class="function-declaration" id="function-reload-or-defer-1"><pre><code><span class="k">void</span> reload_or_defer(
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id);</code></pre></div>
+
+#### `remember_refused` {#function-remember-refused}
+
+<div class="function-declaration" id="function-remember-refused-1"><pre><code><span class="k">void</span> remember_refused(
+    std::string assetPath,
+    std::string_view filePath);</code></pre></div>
 
 #### `retry_missed` {#function-retry-missed}
 
@@ -125,6 +143,8 @@ class CONJURE_API hot_reload_controller
 <div class="function-declaration" id="function-retry-refused-1"><pre><code><span class="k">void</span> retry_refused(
     std::vector&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; &amp;outDirty,
     std::vector&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; &amp;outCurrent);</code></pre></div>
+
+<p>Asks the refused copies again. One whose asset has gone, source and meta, becomes that asset.</p>
 
 <!-- doc-content:notes:start -->
 

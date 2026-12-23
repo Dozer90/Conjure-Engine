@@ -284,13 +284,16 @@ void hot_reload_controller::collect_dirty(std::vector<asset_id> &outDirty, std::
         return change.kind == file_change_kind::REMOVED && !core::str::ends_with(change.path, META_SUFFIX) &&
           !detail::is_temporary_path(change.path);
     };
-    bool sourceRemoved = false;
+    bool removed = false;   // a source or a meta went
     for (const file_change &change : mChanges) {
+        if (change.kind == file_change_kind::REMOVED && !detail::is_temporary_path(change.path) &&
+            !mDatabase->is_cache_path(change.path)) {
+            removed = true;
+        }
         if (removes_a_source(change)) {
-            if (!mDatabase->is_cache_path(change.path)) {
-                sourceRemoved = true;
-                std::erase(mRefused, asset_path_of(*mDatabase, change.path));   // a refused copy that went itself
-            }
+            std::erase_if(mRefused, [&change](const refused_copy &copy) {
+                return copy.filePath == change.path;   // a refused copy that went itself
+            });
             collect_change(change, outDirty, outCurrent);
         }
     }
@@ -299,9 +302,16 @@ void hot_reload_controller::collect_dirty(std::vector<asset_id> &outDirty, std::
             collect_change(change, outDirty, outCurrent);
         }
     }
-    // After both passes: a rename reports a removal too, and the file that was really renamed has to be seen
-    // before an older copy of the same asset is offered the uuid.
-    if (sourceRemoved) {
+
+    // A removal is the reason to ask the refused copies again, and they are asked one watcher pass later. A
+    // rename reports a removal too, and it can report its old name one pass before its new one: the file that
+    // was really renamed has to be seen before an older copy of the same asset is offered the uuid. Every
+    // further removal moves the question on, and it comes after both passes of the update that asks it.
+    const u64 pass = mWatcher->pass_count();
+    if (removed && !mRefused.empty()) {
+        mRetryAtPass = pass + 1;
+    } else if (mRetryAtPass != 0 && pass >= mRetryAtPass) {
+        mRetryAtPass = 0;
         retry_refused(outDirty, outCurrent);
     }
 }
@@ -364,20 +374,23 @@ void hot_reload_controller::collect_change(
         std::string assetPath = asset_path_of(*mDatabase, path);
         if (!assetPath.empty()) {
             core::result<asset_id> added = mDatabase->add_file(assetPath);
+            // A file refused for its uuid can be the asset itself, back at the path it had before a copy took
+            // the uuid. Then nothing was refused.
+            const bool cameBack = !added.has_value() && added.get_error().is(assets_error::DUPLICATE_UUID) &&
+              give_back(assetPath, path, outDirty, outCurrent);
             if (added.has_value()) {
                 note_added(*mDatabase, added.value(), outDirty, outCurrent);
                 mReturned.push_back(added.value());
-            } else if (!added.get_error().is_category<assets_error>() ||
-                       !added.get_error().is(assets_error::NOT_FOUND)) {
+            } else if (!cameBack && (!added.get_error().is_category<assets_error>() ||
+                                     !added.get_error().is(assets_error::NOT_FOUND))) {
                 CONJURE_LOG_WARN(
                   LOG_ASSETS,
                   "hot reload cannot add '{}': {}",
                   assetPath,
                   added.get_error().message()
                 );
-                if (added.get_error().is(assets_error::DUPLICATE_UUID) &&
-                    std::find(mRefused.begin(), mRefused.end(), assetPath) == mRefused.end()) {
-                    mRefused.push_back(std::move(assetPath));   // asked again when a source is removed
+                if (added.get_error().is(assets_error::DUPLICATE_UUID)) {
+                    remember_refused(std::move(assetPath), path);   // asked again after a removal
                 }
             }
         }
@@ -401,26 +414,128 @@ void hot_reload_controller::collect_change(
     }
 }
 
+void hot_reload_controller::remember_refused(std::string assetPath, std::string_view filePath) {
+    const auto known = [&assetPath](const refused_copy &copy) {
+        return copy.assetPath == assetPath;
+    };
+    if (std::any_of(mRefused.begin(), mRefused.end(), known)) {
+        return;
+    }
+    const core::result<asset_meta> meta = read_asset_meta(mDatabase->vfs(), meta_path_of(filePath));
+    mRefused.push_back(
+      refused_copy{std::move(assetPath), std::string(filePath), meta.has_value() ? meta.value().id : asset_id()}
+    );
+}
+
 void hot_reload_controller::retry_refused(std::vector<asset_id> &outDirty, std::vector<asset_id> &outCurrent) {
     // The copy was made first and the original deleted later: the copy was refused when it appeared, and it is
-    // the asset now that the original is gone. Any removal is a reason to ask again, also one with no record
-    // (the editor's own delete erased it before the watcher saw the file go). With two copies the first refused
-    // takes the uuid and the other stays refused, as a scan at the next start would decide.
-    std::vector<std::string> stillRefused = {};
-    for (std::string &assetPath : mRefused) {
-        core::result<asset_id> added = mDatabase->add_file(assetPath);
+    // the asset once the original has gone, source and meta. Two things make a copy wait instead.
+    // - The asset's meta is still at its path with the uuid. The asset is not gone then: a tool that writes a
+    //   file anew deletes it first, and the file that comes back must find its uuid where it left it.
+    // - The uuid has no record. The editor itself deleted the asset, and undoing that delete registers the file
+    //   again, which needs the uuid free. The copy waits for the next start, where a scan decides.
+    // A copy whose own meta no longer carries the uuid it was refused for is asked like a new file. Of two
+    // copies the one refused first is asked first.
+    std::vector<refused_copy> stillRefused = {};
+    for (refused_copy &copy : mRefused) {
+        const core::result<asset_meta> meta = read_asset_meta(mDatabase->vfs(), meta_path_of(copy.filePath));
+        const bool sameUuid = !copy.uuid.is_null() && meta.has_value() && meta.value().id == copy.uuid;
+        std::string originalPath = {};
+        if (sameUuid) {
+            std::optional<std::string> owner = mDatabase->asset_path_of(copy.uuid);
+            if (!owner.has_value()) {
+                stillRefused.push_back(std::move(copy));
+                continue;
+            }
+            if (*owner == copy.assetPath) {
+                continue;   // a scan made it the asset meanwhile
+            }
+            const core::result<asset_meta> original = mDatabase->read_meta(copy.uuid);
+            const bool metaGone = !original.has_value() && original.get_error().is(assets_error::NOT_FOUND);
+            if (!metaGone && (!original.has_value() || original.value().id == copy.uuid)) {
+                stillRefused.push_back(std::move(copy));   // (a meta that cannot be read gives nothing away)
+                continue;
+            }
+            originalPath = std::move(*owner);
+        }
+        core::result<asset_id> added = mDatabase->add_file(copy.assetPath);
         if (added.has_value()) {
             note_added(*mDatabase, added.value(), outDirty, outCurrent);
             mReturned.push_back(added.value());
+            if (sameUuid && added.value() == copy.uuid) {
+                mTaken.push_back(taken_copy{std::move(originalPath), std::move(copy)});
+            }
         } else if (added.get_error().is(assets_error::DUPLICATE_UUID)) {
-            stillRefused.push_back(std::move(assetPath));
+            stillRefused.push_back(std::move(copy));
         } else if (!added.get_error().is(assets_error::NOT_FOUND) &&
                    !added.get_error().is(core::error_code::ALREADY_EXISTS)) {
             // Gone too, or registered meanwhile, needs no word. Anything else leaves a file without a record.
-            CONJURE_LOG_WARN(LOG_ASSETS, "hot reload cannot add '{}': {}", assetPath, added.get_error().message());
+            CONJURE_LOG_WARN(
+              LOG_ASSETS,
+              "hot reload cannot add '{}': {}",
+              copy.assetPath,
+              added.get_error().message()
+            );
         }
     }
     mRefused.swap(stillRefused);
+}
+
+bool hot_reload_controller::give_back(
+  std::string_view assetPath,
+  std::string_view filePath,
+  std::vector<asset_id> &outDirty,
+  std::vector<asset_id> &outCurrent
+) {
+    const auto taken = std::find_if(mTaken.begin(), mTaken.end(), [assetPath](const taken_copy &item) {
+        return item.originalPath == assetPath;
+    });
+    if (taken == mTaken.end()) {
+        return false;
+    }
+    const asset_id uuid = taken->copy.uuid;
+    const std::optional<std::string> holder = mDatabase->asset_path_of(uuid);
+    if (!holder.has_value() || *holder != taken->copy.assetPath) {
+        mTaken.erase(taken);   // the copy lost the uuid some other way: there is nothing to give back
+        return false;
+    }
+    const core::result<asset_meta> meta = read_asset_meta(mDatabase->vfs(), meta_path_of(filePath));
+    if (!meta.has_value() || meta.value().id != uuid) {
+        return false;
+    }
+
+    // People switch branches with the editor open: the asset left with its meta, a copy that stayed took the
+    // uuid, and now the asset is back. A record follows a file only from a source that is missing, so the
+    // copy's is called missing for this one step.
+    const core::result<void> released = mDatabase->mark_source_missing(uuid);
+    if (!released.has_value()) {
+        return false;
+    }
+    const core::result<asset_id> returned = mDatabase->add_file(assetPath);
+    if (!returned.has_value()) {
+        const core::result<void> kept = mDatabase->mark_source_present(uuid);   // the copy keeps the uuid
+        if (!kept.has_value()) {
+            CONJURE_LOG_WARN(
+              LOG_ASSETS,
+              "hot reload cannot restore '{}': {}",
+              taken->copy.assetPath,
+              kept.get_error().message()
+            );
+        }
+        return false;
+    }
+    CONJURE_LOG_INFO(
+      LOG_ASSETS,
+      "{} is back and is asset {} again; its copy {} is left out again",
+      assetPath,
+      uuid,
+      taken->copy.assetPath
+    );
+    note_added(*mDatabase, returned.value(), outDirty, outCurrent);
+    mReturned.push_back(returned.value());
+    mRefused.push_back(std::move(taken->copy));
+    mTaken.erase(taken);
+    return true;
 }
 
 void hot_reload_controller::reload_or_defer(const asset_id &id) {

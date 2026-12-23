@@ -66,6 +66,12 @@ class CONJURE_API file_watcher
 
 <p>Main thread. Watches another directory tree; may be called while watching.</p>
 
+#### `pass_count` {#function-pass-count}
+
+<div class="function-declaration" id="function-pass-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <a href="../../core/types.html#symbol-u64">u64</a> pass_count() <span class="k">const</span> <span class="k">noexcept</span> = <span class="mi">0</span>;</code></pre></div>
+
+<p>Main thread. How many times the watcher has looked at everything it watches and given what it found to <code><a href="#function-poll-1">poll</a>()</code>. A change is handed out by the look after the one that found it, so the two halves of one step (the old and the new name of a rename) can arrive one look apart, never more. Hot reload waits for the next look before it takes a removed source for gone.</p>
+
 #### `poll` {#function-poll}
 
 <div class="function-declaration" id="function-poll-1"><pre><code><span class="k">virtual</span> <span class="k">void</span> poll(

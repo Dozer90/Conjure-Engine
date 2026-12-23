@@ -17,6 +17,8 @@ kind: header
 
 | File | Description |
 |---|---|
+| [`hot_reload_controller::refused_copy`](hot-reload/hot-reload-controller-refused-copy.md) | A file <code>add_file()</code> refused as a copy: its meta carries the uuid of an asset that was there. |
+| [`hot_reload_controller::taken_copy`](hot-reload/hot-reload-controller-taken-copy.md) | A refused copy that was given the uuid after the asset&#x27;s own source and meta had gone. The asset takes the uuid back when it returns to its path. |
 | [`hot_reload_report`](hot-reload/hot-reload-report.md) | What the last <code>update()</code> did. |
 
 ## Classes

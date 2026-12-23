@@ -1704,7 +1704,10 @@ core::result<asset_id> asset_database::add_file(std::string_view assetPath) {
     if (is_cache_source(*mountIndex, relative)) {
         return inside_cache(assetPath);
     }
-    if (find_by_path(assetPath).has_value()) {
+    // A record a scan made for a copy it left out is not the file's own: the file is asked again here, and it
+    // is the asset when the one it was a copy of has gone since (an export scans in the middle of a session).
+    if (const std::optional<asset_id> known = find_by_path(assetPath);
+        known.has_value() && status_of(*known) != asset_record_status::DUPLICATE_UUID) {
         return core::error(core::error_code::ALREADY_EXISTS, std::format("'{}' is already known", assetPath));
     }
     const std::string filePath = file_path_for(*mountIndex, relative);
@@ -1893,7 +1896,13 @@ core::result<asset_id> asset_database::register_source(
             if (!moved) {
                 return core::make_error(
                   assets_error::DUPLICATE_UUID,
-                  std::format("uuid {} of '{}' is already in use", meta.id, filePath)
+                  std::format(
+                    "'{}' is left out: its .meta carries uuid {}, which {} has. Delete the file, or delete its "
+                    ".meta to make it an asset of its own",
+                    filePath,
+                    meta.id,
+                    make_asset_path(mMounts[existing->mountIndex].name, existing->relativePath, existing->subPath)
+                  )
                 );
             }
             return rebind_source(meta.id, mountIndex, relativePath, stat.value(), meta);
@@ -1952,6 +1961,7 @@ core::result<asset_id> asset_database::register_source(
     const asset_id id = meta.id;
     {
         const std::unique_lock lock(mMutex);
+        static_cast<void>(erase_left_out_locked(make_asset_path(mMounts[mountIndex].name, relativePath)));
         mEntries.push_back(std::move(primary));
         for (entry &subEntry : subEntries) {
             mEntries.push_back(std::move(subEntry));
@@ -1961,6 +1971,16 @@ core::result<asset_id> asset_database::register_source(
     }
     refresh_stale(std::span<const asset_id>(&id, 1));
     return id;
+}
+
+bool asset_database::erase_left_out_locked(const std::string &assetPath) {
+    const auto found = mIndexByPath.find(assetPath);
+    if (found == mIndexByPath.end() ||
+        mEntries[found->second].record.status != asset_record_status::DUPLICATE_UUID) {
+        return false;
+    }
+    mEntries.erase(mEntries.begin() + static_cast<std::ptrdiff_t>(found->second));
+    return true;
 }
 
 core::result<asset_id> asset_database::rebind_source(
@@ -2023,10 +2043,15 @@ core::result<asset_id> asset_database::rebind_source(
             sub.importerVersion = moved.importerVersion;
             sub.settingsHash = moved.settingsHash;
         }
+        // The record of a copy a scan had left out at this path ends here: the file is the asset now. An entry
+        // went then, so every index moved, and the graph's edges are indices.
+        const bool leftOutEnded = erase_left_out_locked(make_asset_path(mMounts[mountIndex].name, relativePath));
         rebuild_indexes_locked();
+        if (leftOutEnded) {
+            rebuild_graphs_locked();
+        }
         // The status is OK again and no import need follow (the cached files of a moved source are still
-        // good), so a member of a dependency cycle is marked here. No entry was added or removed and the
-        // graph's edges are indices, so the graph itself stands.
+        // good), so a member of a dependency cycle is marked here.
         detect_cycles_locked();
     }
     refresh_stale(std::span<const asset_id>(&id, 1));

@@ -61,6 +61,7 @@ class CONJURE_API polling_file_watcher final : public file_watcher
 <tr><td>private</td><td><code class="signature">m<wbr>Last<wbr>Pass<wbr>Start</code></td><td><code class="signature">std::<wbr>chrono::<wbr>steady_<wbr>clock::<wbr>time_<wbr>point</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMutex</code></td><td><code class="signature">std::mutex</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPass</code></td><td><code class="signature"><a href="../../core/jobs/job-handle/jobs-job-handle.html">core::jobs::job_handle</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mPassCount</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPassResult</code></td><td><code class="signature"><a href="../../core/containers/flat-hash-map/flat-hash-map.html">core::<wbr>flat_<wbr>hash_<wbr>map</a>&lt;<wbr>std::<wbr>string,<wbr> <a href="polling-file-watcher-file-state.html">file_<wbr>state</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pass<wbr>Result<wbr>Ready</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPending</code></td><td><code class="signature"><a href="../../core/containers/flat-hash-map/flat-hash-map.html">core::<wbr>flat_<wbr>hash_<wbr>map</a>&lt;<wbr>std::<wbr>string,<wbr> <a href="polling-file-watcher-file-state.html">file_<wbr>state</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -85,6 +86,10 @@ class CONJURE_API polling_file_watcher final : public file_watcher
 <div class="function-declaration" id="function-interval-seconds-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-f64">f64</a> interval_seconds() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The interval between passes in seconds, as the constructor clamped it.</p>
+
+#### `pass_count` {#function-pass-count}
+
+<div class="function-declaration" id="function-pass-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u64">u64</a> pass_count() <span class="k">const</span> <span class="k">noexcept</span> <span class="k">override</span>;</code></pre></div>
 
 #### `poll` {#function-poll}
 

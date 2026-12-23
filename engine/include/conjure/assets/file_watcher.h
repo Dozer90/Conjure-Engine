@@ -63,6 +63,14 @@ namespace conjure::assets {
             /// Main thread. Moves the debounced changes since the last call into outChanges.
             /// </summary>
             virtual void poll(std::vector<file_change> &outChanges) = 0;
+
+            /// <summary>
+            /// Main thread. How many times the watcher has looked at everything it watches and given what it
+            /// found to poll(). A change is handed out by the look after the one that found it, so the two halves
+            /// of one step (the old and the new name of a rename) can arrive one look apart, never more. Hot
+            /// reload waits for the next look before it takes a removed source for gone.
+            /// </summary>
+            [[nodiscard]] virtual u64 pass_count() const noexcept = 0;
     };
 
     /// <summary>
@@ -98,6 +106,7 @@ namespace conjure::assets {
             std::chrono::steady_clock::time_point mLastPassStart = {};
             bool mHasPassed = false;                                        // a pass was started at least once
             bool mHasBaseline = false;                                      // mSnapshot holds a baseline
+            u64 mPassCount = 0;                                             // passes applied; main thread
 
         public:
             /// <summary>
@@ -116,6 +125,10 @@ namespace conjure::assets {
             void add_root(std::string_view rootPath) override;
             [[nodiscard]] core::result<void> snapshot() override;
             void poll(std::vector<file_change> &outChanges) override;
+
+            [[nodiscard]] u64 pass_count() const noexcept override {
+                return mPassCount;
+            }
 
             /// <summary>
             /// One synchronous stat pass on the caller; changes become visible to the next poll().

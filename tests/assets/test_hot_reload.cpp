@@ -1306,9 +1306,16 @@ TEST_SUITE("assets/hot_reload") {
         CHECK_FALSE(pipeline.database->find_by_path("assets://kept/robot.ta").has_value());
         CHECK(pipeline.database->find_by_path("assets://robot.ta") == std::optional<asset_id>(robot));
 
-        // Then the original goes, in a later frame: the copy is the asset now.
+        // Then the original goes, in a later frame. The copy is asked one watcher pass after the removal was
+        // reported, because a rename can report its old name one pass before its new one. Until then the
+        // asset is missing.
         CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/robot.ta"));
         CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/robot.ta.meta"));
+        CHECK(fixture.tick() == 0);
+        CHECK(pipeline.database->status_of(robot) == asset_record_status::MISSING_SOURCE);
+        CHECK_FALSE(pipeline.database->find_by_path("assets://kept/robot.ta").has_value());
+
+        // The copy is the asset now.
         CHECK(fixture.tick() == 0);
         CHECK(fixture.controller.last_report().sourcesReimported == 0);
         CHECK(pipeline.database->find_by_path("assets://kept/robot.ta") == std::optional<asset_id>(robot));
@@ -1362,23 +1369,29 @@ TEST_SUITE("assets/hot_reload") {
         CHECK(fixture.tick() == 0);
         CHECK_FALSE(pipeline.database->find_by_path("assets://c.ta").has_value());
 
-        // a.ta is renamed to b.ta in one step. The rename reports a removal, which is when a refused copy is
-        // asked again; the renamed file is the asset all the same, and the copy stays a copy.
+        // a.ta is renamed to b.ta in one step. The rename reports a removal, which is a reason to ask a
+        // refused copy again; the renamed file is the asset all the same, and the copy stays a copy, also in
+        // the pass after, when it is asked.
         move_outside_editor(*pipeline.fileSystem, "assets/a.ta", "assets/b.ta");
-        CHECK(fixture.tick() == 0);
-        CHECK(pipeline.database->find_by_path("assets://b.ta") == std::optional<asset_id>(id));
-        CHECK_FALSE(pipeline.database->find_by_path("assets://c.ta").has_value());
-        CHECK(pipeline.database->status_of(id) == asset_record_status::OK);
+        for (u32 pass = 0; pass < 2; ++pass) {
+            CAPTURE(pass);
+            CHECK(fixture.tick() == 0);
+            CHECK(pipeline.database->find_by_path("assets://b.ta") == std::optional<asset_id>(id));
+            CHECK_FALSE(pipeline.database->find_by_path("assets://c.ta").has_value());
+            CHECK(pipeline.database->status_of(id) == asset_record_status::OK);
+        }
 
-        // The copy is still remembered: when b.ta goes as well, it takes the uuid.
+        // The copy is still remembered: when b.ta goes as well, it takes the uuid one pass later.
         CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/b.ta"));
         CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/b.ta.meta"));
+        CHECK(fixture.tick() == 0);
+        CHECK_FALSE(pipeline.database->find_by_path("assets://c.ta").has_value());
         CHECK(fixture.tick() == 0);
         CHECK(pipeline.database->find_by_path("assets://c.ta") == std::optional<asset_id>(id));
         CHECK(pipeline.database->status_of(id) == asset_record_status::OK);
     }
 
-    TEST_CASE("hot_reload - a refused copy is taken up after the editor deletes the original") {
+    TEST_CASE("hot_reload - a refused copy waits for the next start after the editor deletes the original") {
         reload_fixture fixture = {};
         conjure::testing::log_capture logs = {};
         pipeline_fixture &pipeline = fixture.pipeline;
@@ -1391,18 +1404,59 @@ TEST_SUITE("assets/hot_reload") {
         CHECK(fixture.tick() == 0);
         CHECK(logs.count(core::log_level::WARN) == 1);
 
-        // The editor's delete erases the record at once, so the watcher's removal finds no owner. It is a removal
-        // all the same: the copy is asked again, and it is a new record with the uuid it carries.
+        // The editor's delete erases the record at once, so the watcher's removal finds no owner, and the uuid
+        // has no record. The copy is not given it: the editor can undo its delete, and the asset that comes back
+        // needs its uuid free (the case below). The copy stays without a record, however long the session lasts.
         CONJURE_REQUIRE_OK(pipeline.database->delete_asset(prop));
         CHECK_FALSE(pipeline.database->find(prop).has_value());
-        CHECK(fixture.tick() == 0);
+        for (u32 pass = 0; pass < 3; ++pass) {
+            CAPTURE(pass);
+            CHECK(fixture.tick() == 0);
+            CHECK_FALSE(pipeline.database->find(prop).has_value());
+            CHECK_FALSE(pipeline.database->find_by_path("assets://kept/prop.ta").has_value());
+            CHECK(fixture.controller.last_report().sourcesReimported == 0);
+        }
+        CHECK(logs.count(core::log_level::WARN) == 1);
+
+        // The next start finds one file that declares the uuid, and that file is the asset.
+        pipeline.scan_and_import();
         CHECK(pipeline.database->find_by_path("assets://kept/prop.ta") == std::optional<asset_id>(prop));
         CHECK(pipeline.database->status_of(prop) == asset_record_status::OK);
-        CHECK(fixture.controller.last_report().sourcesReimported == 1);
-        CHECK(logs.count(core::log_level::WARN) == 1);
         core::result<asset_handle> loaded = pipeline.manager->load_blocking(prop);
         CONJURE_REQUIRE_OK(loaded);
         CHECK(loaded.value().get<test_asset>()->content == "prop");
+    }
+
+    TEST_CASE("regression - code sweep F299 the editor's delete can be undone while a refused copy is there") {
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        pipeline_fixture &pipeline = fixture.pipeline;
+        pipeline.write_source("prop.ta", "prop");
+        pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const asset_id prop = pipeline.id_of("prop.ta");
+        core::result<std::vector<std::byte>> meta = pipeline.fileSystem->read_file("assets/prop.ta.meta");
+        CONJURE_REQUIRE_OK(meta);
+
+        // A backup copy made in a file manager, which is refused. Then the asset is deleted in the editor, and
+        // the watcher has reported the files gone and asked the copy again before the user presses undo.
+        copy_outside_editor(*pipeline.fileSystem, "assets/prop.ta", "assets/backup/prop.ta");
+        CHECK(fixture.tick() == 0);
+        CONJURE_REQUIRE_OK(pipeline.database->delete_asset(prop));
+        CHECK(fixture.tick() == 0);
+        CHECK(fixture.tick() == 0);
+
+        // Undo writes both files back and registers the source again, which has to give the asset its uuid.
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->write_file("assets/prop.ta.meta", meta.value()));
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->write_file("assets/prop.ta", bytes_of("prop")));
+        core::result<asset_id> restored = pipeline.database->add_file("assets://prop.ta");
+        CONJURE_REQUIRE_OK(restored);
+        CHECK(restored.value() == prop);
+        fixture.tick();
+        CHECK(pipeline.database->find_by_path("assets://prop.ta") == std::optional<asset_id>(prop));
+        CHECK(pipeline.database->status_of(prop) == asset_record_status::OK);
+        CHECK_FALSE(pipeline.database->find_by_path("assets://backup/prop.ta").has_value());
+        CHECK(logs.count(core::log_level::WARN) == 1);   // the copy's refusal, and nothing since
     }
 
     TEST_CASE("hot_reload - of two refused copies the first takes the uuid and the other waits") {
@@ -1419,8 +1473,10 @@ TEST_SUITE("assets/hot_reload") {
         CHECK(fixture.tick() == 0);
         CHECK(logs.count(core::log_level::WARN) == 2);
 
+        // (The copies are asked one watcher pass after the removal was reported.)
         CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/prop.ta"));
         CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/prop.ta.meta"));
+        CHECK(fixture.tick() == 0);
         CHECK(fixture.tick() == 0);
         CHECK(pipeline.database->find_by_path("assets://first/prop.ta") == std::optional<asset_id>(prop));
         CHECK_FALSE(pipeline.database->find_by_path("assets://second/prop.ta").has_value());
@@ -1430,6 +1486,7 @@ TEST_SUITE("assets/hot_reload") {
 
         CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/first/prop.ta"));
         CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/first/prop.ta.meta"));
+        CHECK(fixture.tick() == 0);
         CHECK(fixture.tick() == 0);
         CHECK(pipeline.database->find_by_path("assets://second/prop.ta") == std::optional<asset_id>(prop));
         CHECK(pipeline.database->status_of(prop) == asset_record_status::OK);
@@ -1459,9 +1516,12 @@ TEST_SUITE("assets/hot_reload") {
 
         // The original goes while another program still holds the copy: its meta reads (read_text_file, which
         // the rule does not cover), its bytes do not. The copy has no record then, and the log has to say so.
+        // (The copy is asked one watcher pass after the removal was reported.)
         CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/prop.ta"));
         CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/prop.ta.meta"));
         pipeline.probe.fail_call(operation::READ_FILE, "kept/prop.ta", 1);
+        tick();
+        CHECK(logs.count(core::log_level::WARN) == 1);
         tick();
         CHECK(logs.contains(core::log_level::WARN, "hot reload cannot add 'assets://kept/prop.ta'"));
         CHECK(logs.contains(core::log_level::WARN, "cannot read the moved source"));
@@ -1469,5 +1529,199 @@ TEST_SUITE("assets/hot_reload") {
         CHECK_FALSE(pipeline.database->find_by_path("assets://kept/prop.ta").has_value());
         CHECK(pipeline.database->find_by_path("assets://prop.ta") == std::optional<asset_id>(prop));
         CHECK(pipeline.database->status_of(prop) == asset_record_status::MISSING_SOURCE);
+    }
+
+    TEST_CASE("regression - code sweep F299 an asset that comes back to its path takes its uuid back from a copy") {
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        pipeline_fixture &pipeline = fixture.pipeline;
+        pipeline.write_source("prop.ta", "prop");
+        pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const asset_id prop = pipeline.id_of("prop.ta");
+        core::result<std::vector<std::byte>> meta = pipeline.fileSystem->read_file("assets/prop.ta.meta");
+        CONJURE_REQUIRE_OK(meta);
+        const asset_handle handle = pipeline.manager->load(prop);
+        pipeline.manager->flush();
+        REQUIRE(handle.state() == asset_state::LOADED);
+
+        // A copy is made in a file manager and refused. Then another branch is checked out, which has no
+        // prop.ta. The copy is not in version control, so it stays, and it is the asset on that branch.
+        copy_outside_editor(*pipeline.fileSystem, "assets/prop.ta", "assets/kept/prop.ta");
+        CHECK(fixture.tick() == 0);
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/prop.ta"));
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/prop.ta.meta"));
+        fixture.tick();
+        fixture.tick();
+        REQUIRE(pipeline.database->find_by_path("assets://kept/prop.ta") == std::optional<asset_id>(prop));
+        pipeline.write_source("kept/prop.ta", "the copy, edited");
+        fixture.tick();
+        REQUIRE(CONJURE_REQUIRE_NOT_NULL(handle.get<test_asset>()).content == "the copy, edited");
+
+        // Back on the first branch. The file at the path the asset had is the asset again, and what refers to
+        // it shows that file's content, not the copy's.
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->write_file("assets/prop.ta.meta", meta.value()));
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->write_file("assets/prop.ta", bytes_of("prop")));
+        fixture.tick();
+        CHECK(pipeline.database->find_by_path("assets://prop.ta") == std::optional<asset_id>(prop));
+        CHECK_FALSE(pipeline.database->find_by_path("assets://kept/prop.ta").has_value());
+        CHECK(pipeline.database->status_of(prop) == asset_record_status::OK);
+        CHECK(handle.state() == asset_state::LOADED);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(handle.get<test_asset>()).content == "prop");
+        CHECK(logs.count(core::log_level::WARN) == 1);   // the copy's first refusal, and nothing since
+
+        // The copy is a refused copy again: it is offered the uuid the next time the asset goes.
+        fixture.tick();
+        CHECK(pipeline.database->find_by_path("assets://prop.ta") == std::optional<asset_id>(prop));
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/prop.ta"));
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/prop.ta.meta"));
+        fixture.tick();
+        fixture.tick();
+        CHECK(pipeline.database->find_by_path("assets://kept/prop.ta") == std::optional<asset_id>(prop));
+        CHECK(pipeline.database->status_of(prop) == asset_record_status::OK);
+    }
+
+    TEST_CASE("regression - code sweep F299 a refused copy waits while the asset's meta is still at its path") {
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        pipeline_fixture &pipeline = fixture.pipeline;
+        pipeline.write_source("prop.ta", "prop");
+        pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const asset_id prop = pipeline.id_of("prop.ta");
+
+        copy_outside_editor(*pipeline.fileSystem, "assets/prop.ta", "assets/kept/prop.ta");
+        CHECK(fixture.tick() == 0);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+
+        // A tool writes prop.ta anew. It deletes the file first and takes its time, longer than the watcher
+        // needs to report the removal and to ask the copy. The meta beside the missing file says the asset is
+        // not gone, so the copy is left where it is.
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/prop.ta"));
+        for (u32 pass = 0; pass < 3; ++pass) {
+            CAPTURE(pass);
+            CHECK(fixture.tick() == 0);
+            CHECK(pipeline.database->find_by_path("assets://prop.ta") == std::optional<asset_id>(prop));
+            CHECK(pipeline.database->status_of(prop) == asset_record_status::MISSING_SOURCE);
+            CHECK_FALSE(pipeline.database->find_by_path("assets://kept/prop.ta").has_value());
+        }
+
+        // The file is written, and the asset is where it was, with what the tool wrote.
+        pipeline.write_source("prop.ta", "prop, written anew");
+        fixture.tick();
+        CHECK(pipeline.database->find_by_path("assets://prop.ta") == std::optional<asset_id>(prop));
+        CHECK(pipeline.database->status_of(prop) == asset_record_status::OK);
+        CHECK_FALSE(pipeline.database->find_by_path("assets://kept/prop.ta").has_value());
+        core::result<asset_handle> loaded = pipeline.manager->load_blocking(prop);
+        CONJURE_REQUIRE_OK(loaded);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(loaded.value().get<test_asset>()).content == "prop, written anew");
+        CHECK(logs.count(core::log_level::WARN) == 1);
+    }
+
+    TEST_CASE("regression - code sweep F299 a rename reported in two halves leaves an older copy refused") {
+        pipeline_fixture pipeline = {};
+        conjure::testing::log_capture logs = {};
+        scripted_file_watcher watcher = {};
+        hot_reload_controller controller(*pipeline.database, *pipeline.manager, watcher, pipeline.jobs);
+        pipeline.write_source("a.ta", "one");
+        pipeline.scan_and_import();
+        const asset_id id = pipeline.id_of("a.ta");
+
+        copy_outside_editor(*pipeline.fileSystem, "assets/a.ta", "assets/c.ta");
+        watcher.queue(file_change_kind::ADDED, "assets/c.ta");
+        watcher.queue(file_change_kind::ADDED, "assets/c.ta.meta");
+        controller.update();
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK_FALSE(pipeline.database->find_by_path("assets://c.ta").has_value());
+
+        // a.ta is renamed to b.ta while a watcher pass is half way through the folder: that pass misses the old
+        // name and was past the new one already. The old name is reported gone one pass before the new name is
+        // reported added, and for that one pass the asset looks deleted.
+        move_outside_editor(*pipeline.fileSystem, "assets/a.ta", "assets/b.ta");
+        watcher.queue(file_change_kind::REMOVED, "assets/a.ta");
+        watcher.queue(file_change_kind::REMOVED, "assets/a.ta.meta");
+        controller.update();
+        CHECK(pipeline.database->status_of(id) == asset_record_status::MISSING_SOURCE);
+        CHECK_FALSE(pipeline.database->find_by_path("assets://c.ta").has_value());
+
+        // The renamed file is the asset. The copy is asked in this pass, after the new name was seen.
+        watcher.queue(file_change_kind::ADDED, "assets/b.ta");
+        watcher.queue(file_change_kind::ADDED, "assets/b.ta.meta");
+        for (u32 pass = 0; pass < 3; ++pass) {
+            CAPTURE(pass);
+            controller.update();
+            CHECK(pipeline.database->find_by_path("assets://b.ta") == std::optional<asset_id>(id));
+            CHECK_FALSE(pipeline.database->find_by_path("assets://c.ta").has_value());
+            CHECK(pipeline.database->status_of(id) == asset_record_status::OK);
+        }
+        CHECK(logs.count(core::log_level::WARN) == 1);
+    }
+
+    TEST_CASE("regression - code sweep F299 a copy refused before a scan is still taken up after it") {
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        pipeline_fixture &pipeline = fixture.pipeline;
+        pipeline.write_source("prop.ta", "prop");
+        pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const asset_id prop = pipeline.id_of("prop.ta");
+        const usize records = pipeline.database->record_count();
+
+        copy_outside_editor(*pipeline.fileSystem, "assets/prop.ta", "assets/kept/prop.ta");
+        CHECK(fixture.tick() == 0);
+        CHECK_FALSE(pipeline.database->find_by_path("assets://kept/prop.ta").has_value());
+
+        // An export scans in the middle of the session, and the scan gives the copy a record that says it is
+        // left out. That record is not the file's own, and must not stand in the copy's way later.
+        CONJURE_REQUIRE_OK(pipeline.database->scan());
+        const std::optional<asset_id> leftOut = pipeline.database->find_by_path("assets://kept/prop.ta");
+        REQUIRE(leftOut.has_value());
+        REQUIRE(pipeline.database->status_of(*leftOut) == asset_record_status::DUPLICATE_UUID);
+        REQUIRE(pipeline.database->record_count() == records + 1);
+
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/prop.ta"));
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/prop.ta.meta"));
+        fixture.tick();
+        fixture.tick();
+        CHECK(pipeline.database->find_by_path("assets://kept/prop.ta") == std::optional<asset_id>(prop));
+        CHECK(pipeline.database->status_of(prop) == asset_record_status::OK);
+        CHECK_FALSE(pipeline.database->find(*leftOut).has_value());
+        CHECK(pipeline.database->record_count() == records);
+        core::result<asset_handle> loaded = pipeline.manager->load_blocking(prop);
+        CONJURE_REQUIRE_OK(loaded);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(loaded.value().get<test_asset>()).content == "prop");
+    }
+
+    TEST_CASE("hot_reload - the refusal of a copy says what to do, and doing it makes the copy an asset of its own") {
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        pipeline_fixture &pipeline = fixture.pipeline;
+        pipeline.write_source("prop.ta", "prop");
+        pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const asset_id prop = pipeline.id_of("prop.ta");
+
+        copy_outside_editor(*pipeline.fileSystem, "assets/prop.ta", "assets/kept/prop.ta");
+        CHECK(fixture.tick() == 0);
+        CHECK(logs.contains(core::log_level::WARN, "hot reload cannot add 'assets://kept/prop.ta'"));
+        CHECK(logs.contains(core::log_level::WARN, "which assets://prop.ta has"));
+        CHECK(logs.contains(core::log_level::WARN, "delete its .meta to make it an asset of its own"));
+        CHECK(logs.count(core::log_level::WARN) == 1);
+
+        // The user deletes the copy's meta. The copy is asked again a watcher pass later, gets a meta with a
+        // uuid of its own and is imported; the original is as it was.
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/kept/prop.ta.meta"));
+        fixture.tick();
+        fixture.tick();
+        const std::optional<asset_id> own = pipeline.database->find_by_path("assets://kept/prop.ta");
+        REQUIRE(own.has_value());
+        CHECK(*own != prop);
+        CHECK(pipeline.database->status_of(*own) == asset_record_status::OK);
+        CHECK(pipeline.database->find_by_path("assets://prop.ta") == std::optional<asset_id>(prop));
+        CHECK(pipeline.database->status_of(prop) == asset_record_status::OK);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        core::result<asset_handle> loaded = pipeline.manager->load_blocking(*own);
+        CONJURE_REQUIRE_OK(loaded);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(loaded.value().get<test_asset>()).content == "prop");
     }
 }
