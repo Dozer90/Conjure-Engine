@@ -57,6 +57,7 @@
 // static core libraries (tests/core/system/CMakeLists.txt), so the program still needs no engine DLL.
 
 #include "conjure/core/file_lock.h"
+#include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/process.h"
 
@@ -558,6 +559,11 @@ int main(int argc, char **argv) {
     const std::string_view mode = arguments.front();
     const std::vector<std::string_view> rest(arguments.begin() + 1, arguments.end());
 
+    if (mode == "log-lines") {
+        CONJURE_LOG_INFO(conjure::core::LOG_CORE, "info line");
+        CONJURE_LOG_WARN(conjure::core::LOG_CORE, "warning line");
+        return 0;
+    }
     if (mode == "echo") {
         print_joined(std::cout, rest);
         return 0;

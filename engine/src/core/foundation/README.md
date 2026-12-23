@@ -32,7 +32,8 @@ There is no copy-control base class. A type that must not be copied or moved del
 - Error categories are the FNV-1a 32 of the category name; `error::generic_code()` is `error_code::NONE` for
   module errors, so compare with `is(<enum>::VALUE)` rather than through the generic code.
 - Log messages are formatted only when the category and the global level allow them; `log::write` delivers to
-  the sinks outside the logger lock, so a sink may itself log or add/remove sinks.
+  the sinks outside the logger lock, so a sink may itself log or add/remove sinks. Each delivery
+  holds an immutable list. Only a registration change copies that list.
 - `parse_log_level` returns `std::optional<log_level>`: one of the seven names of `to_string` in any case, or
   `std::nullopt`. It used to answer `OFF` for an unknown name, the value a real "off" parses to, so every
   caller had to compare the text again (code sweep F209). The three callers are `--log-level` in
@@ -42,7 +43,10 @@ There is no copy-control base class. A type that must not be copied or moved del
   implemented once per OS in `local_time_windows.cpp` (`localtime_s`) and `local_time_posix.cpp` (`localtime_r`);
   `CMakeLists.txt` picks the file, so `log.cpp` holds no platform conditionals. `console_output.h` declares
   `detail::console_stream_for` (stdout below `WARN`, stderr from `WARN` up) and `detail::write_console_line`
-  (optional ANSI colour, flush from `ERR` up), which `console_log_sink::write` is built on.
+  (optional ANSI colour, flush every line). Automatic colour checks each stream independently
+  and respects a nonempty `NO_COLOR`. The Windows backend enables virtual terminal processing on a console
+  and restores the flags it changed when the last automatic sink goes away. An explicit boolean
+  still forces colour on or off.
 - `uuid::generate()` seeds a per-thread `std::mt19937_64` from `std::random_device` on first use.
 
 ## Threading model
@@ -63,7 +67,7 @@ behaviour (`test_assert.cpp`, `test_enum_flags.cpp`, `test_error.cpp`, `test_has
 all three listed in `tools/style_exceptions.json`;
 `build_info.h` is generated from `build_info.h.in` into the build tree, so the test-mirror check does not apply
 to it). `test_hash.cpp` carries the FNV-1a test vectors mirrored by `Conjure.Managed`. `test_log.cpp` checks the
-console sink's stream routing, colour codes and ERR flush through `console_output.h` against a temporary file,
+console sink's stream routing, colour codes and per-line flush through `console_output.h` against a temporary file,
 since redirecting the process's own console would need platform code in the test.
 
 ```

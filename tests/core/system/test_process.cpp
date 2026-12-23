@@ -221,6 +221,18 @@ namespace {
 
 TEST_SUITE("core/process") {
 
+    TEST_CASE("regression - F207 F602 F722 default console logging omits colour on both captured pipes") {
+        process_desc desc = child({"log-lines"});
+        desc.environment = {{"NO_COLOR", ""}};
+        const auto finished = process::run(desc);
+        CONJURE_REQUIRE_OK(finished);
+        CHECK(finished->exitCode == 0);
+        CHECK(finished->standardOutput.find("info line") != std::string::npos);
+        CHECK(finished->standardError.find("warning line") != std::string::npos);
+        CHECK(finished->standardOutput.find('\x1b') == std::string::npos);
+        CHECK(finished->standardError.find('\x1b') == std::string::npos);
+    }
+
     TEST_CASE("process - run captures standard output and reports exit code zero") {
         const result<process_result> finished = process::run(child({"echo", "hello", "world"}));
 

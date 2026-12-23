@@ -13,6 +13,7 @@
 #include <iterator>
 #include <mutex>
 #include <system_error>
+#include <utility>
 
 using namespace conjure::core;
 
@@ -76,9 +77,11 @@ namespace {
         bool opened = false;                                // a sink of the entry opened the file: append from now
     };
 
+    using sink_list = std::vector<std::shared_ptr<log_sink>>;
+
     struct logger_state {
         std::mutex mutex = {};
-        std::vector<std::shared_ptr<log_sink>> sinks = {};
+        std::shared_ptr<const sink_list> sinks = std::make_shared<const sink_list>();
         std::vector<log_category *> categories = {};
         std::shared_ptr<console_log_sink> console = nullptr;
         std::atomic<bool> consoleEnabled = true;
@@ -99,11 +102,11 @@ namespace {
 
     struct sink_snapshot {
         std::shared_ptr<console_log_sink> console = nullptr;
-        std::vector<std::shared_ptr<log_sink>> sinks = {};
+        std::shared_ptr<const sink_list> sinks = nullptr;
     };
 
-    // Copies the sink list under the lock so sinks run unlocked and may log or change the sink
-    // list themselves without deadlocking.
+    // A change publishes a new list. Each write and flush keeps the old list alive without copying it,
+    // so the sinks still run unlocked and may themselves log, add or remove sinks.
     sink_snapshot snapshot_sinks(logger_state &logger) {
         sink_snapshot snapshot = {};
         const std::scoped_lock lock(logger.mutex);
@@ -144,15 +147,18 @@ namespace {
         return !failure && sameFile;
     }
 
-    /// <summary>
-    /// Adds the sink to the log unless it is there already.
-    /// </summary>
-    void install_sink(logger_state &logger, const std::shared_ptr<log_sink> &sink) {
+    // A held file is installed just once. Explicit add_sink calls keep their registration order and duplicates.
+    void install_sink(logger_state &logger, std::shared_ptr<log_sink> sink, bool onlyIfAbsent) {
         const std::scoped_lock lock(logger.mutex);
-        if (std::find(logger.sinks.begin(), logger.sinks.end(), sink) != logger.sinks.end()) {
+        const sink_list &current = *logger.sinks;
+        if (onlyIfAbsent && std::find(current.begin(), current.end(), sink) != current.end()) {
             return;
         }
-        logger.sinks.push_back(sink);
+        auto updated = std::make_shared<sink_list>();
+        updated->reserve(current.size() + 1);
+        updated->insert(updated->end(), current.begin(), current.end());
+        updated->push_back(std::move(sink));
+        logger.sinks = std::move(updated);
     }
 }
 
@@ -289,8 +295,12 @@ void conjure::core::detail::write_console_line(std::FILE *stream, const log_mess
         std::fprintf(stream, "%s\n", line.c_str());
     }
 
-    if (message.level >= log_level::ERR) {
-        std::fflush(stream);
+    std::fflush(stream);
+}
+
+console_log_sink::console_log_sink() {
+    if (!detail::acquire_console_colour()) {
+        mUseColour = false;
     }
 }
 
@@ -298,10 +308,16 @@ console_log_sink::console_log_sink(bool useColour) :
     log_sink(),
     mUseColour(useColour) {}
 
-console_log_sink::~console_log_sink() {}
+console_log_sink::~console_log_sink() {
+    if (!mUseColour.has_value()) {
+        detail::release_console_colour();
+    }
+}
 
 void console_log_sink::write(const log_message &message) {
-    detail::write_console_line(detail::console_stream_for(message.level), message, mUseColour);
+    std::FILE *stream = detail::console_stream_for(message.level);
+    const bool useColour = mUseColour.has_value() ? *mUseColour : detail::supports_console_colour(stream);
+    detail::write_console_line(stream, message, useColour);
 }
 
 void console_log_sink::flush() {
@@ -395,21 +411,28 @@ void log::add_sink(std::shared_ptr<log_sink> sink) {
     if (!sink) {
         return;
     }
-    logger_state &logger = state();
-    const std::scoped_lock lock(logger.mutex);
-    logger.sinks.push_back(std::move(sink));
+    install_sink(state(), std::move(sink), false);
 }
 
 void log::remove_sink(const std::shared_ptr<log_sink> &sink) {
     logger_state &logger = state();
+    std::shared_ptr<const sink_list> previous = nullptr;
     const std::scoped_lock lock(logger.mutex);
-    std::erase(logger.sinks, sink);
+    const sink_list &current = *logger.sinks;
+    if (std::find(current.begin(), current.end(), sink) == current.end()) {
+        return;
+    }
+    auto updated = std::make_shared<sink_list>(current);
+    std::erase(*updated, sink);
+    previous = std::exchange(logger.sinks, std::move(updated));
 }
 
 void log::clear_sinks() {
     logger_state &logger = state();
+    // Release the old list after unlocking. This can run a sink's destructor.
+    std::shared_ptr<const sink_list> empty = std::make_shared<const sink_list>();
     const std::scoped_lock lock(logger.mutex);
-    logger.sinks.clear();
+    logger.sinks.swap(empty);
 }
 
 std::shared_ptr<file_log_sink> log::hold_log_file(const std::filesystem::path &path) {
@@ -449,7 +472,7 @@ std::shared_ptr<file_log_sink> log::hold_log_file(const std::filesystem::path &p
     }
     ++entry.holds;
     // Installed again on every hold: clear_sinks() may have taken it out of the log meanwhile.
-    install_sink(logger, entry.sink);
+    install_sink(logger, entry.sink, true);
     return entry.sink;
 }
 
@@ -478,8 +501,7 @@ void log::release_log_file(const std::shared_ptr<log_sink> &sink) {
         released = std::move(found->sink);
         found->sink = nullptr;
         found->lastSink = released;
-        const std::scoped_lock lock(logger.mutex);
-        std::erase(logger.sinks, released);
+        remove_sink(released);
     }
     released->flush();
 }
@@ -524,7 +546,7 @@ void log::write(const log_category &category, log_level level, const char *file,
     if (sinks.console) {
         sinks.console->write(message);
     }
-    for (const std::shared_ptr<log_sink> &sink : sinks.sinks) {
+    for (const std::shared_ptr<log_sink> &sink : *sinks.sinks) {
         sink->write(message);
     }
 }
@@ -534,7 +556,7 @@ void log::flush() {
     if (sinks.console) {
         sinks.console->flush();
     }
-    for (const std::shared_ptr<log_sink> &sink : sinks.sinks) {
+    for (const std::shared_ptr<log_sink> &sink : *sinks.sinks) {
         sink->flush();
     }
 }

@@ -30,8 +30,9 @@ class CONJURE_API console_log_sink final : public log_sink
 <table class="member-table">
 <thead><tr><th>Access</th><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">console_log_sink();</code></td><td>Chooses colour separately for each stream, respecting <code>NO_COLOR</code> and the terminal&#x27;s capabilities.</td></tr>
 <tr><td>public</td><td><code class="signature"><span class="k">explicit</span> console_log_sink(
-    <span class="k">bool</span> useColour = true);</code></td><td></td></tr>
+    <span class="k">bool</span> useColour);</code></td><td>Forces colour on or off, even when the stream is redirected.</td></tr>
 </tbody>
 </table>
 
@@ -49,7 +50,7 @@ class CONJURE_API console_log_sink final : public log_sink
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td>private</td><td><code class="signature">mUseColour</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mUseColour</code></td><td><code class="signature">std::optional&lt;<span class="k">bool</span>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 </tbody>
 </table>
 

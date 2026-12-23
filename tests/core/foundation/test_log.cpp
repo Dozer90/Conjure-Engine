@@ -613,6 +613,35 @@ TEST_SUITE("core/log") {
         CHECK(outer.count() == 0);
     }
 
+    TEST_CASE("regression - F208 F251 F581 delivering and flushing a log message allocates nothing for the sinks") {
+        class counting_sink final : public log_sink {
+            public:
+                int mWrites = 0;
+                int mFlushes = 0;
+
+            public:
+                void write(const log_message &) override {
+                    ++mWrites;
+                }
+
+                void flush() override {
+                    ++mFlushes;
+                }
+        };
+
+        // Measure delivery only. The usual log_capture grows a vector, and the console formats a line.
+        const bool wasEnabled = log::console_enabled();
+        log::set_console_enabled(false);
+        const auto sink = std::make_shared<counting_sink>();
+        log::add_sink(sink);
+        CONJURE_CHECK_NO_ALLOCATIONS(log::write(LOG_TEST, log_level::INFO, __FILE__, __LINE__, "fixed"));
+        CONJURE_CHECK_NO_ALLOCATIONS(log::flush());
+        log::remove_sink(sink);
+        log::set_console_enabled(wasEnabled);
+        CHECK(sink->mWrites == 1);
+        CHECK(sink->mFlushes == 1);
+    }
+
     TEST_CASE("log - a sink may log and change the sink list from inside write") {
         testing::log_capture capture = {};
         std::shared_ptr<callback_log_sink> reentrant = nullptr;
@@ -631,6 +660,23 @@ TEST_SUITE("core/log") {
 
         CHECK(inner == 1);
         CHECK(capture.contains("inner"));
+    }
+
+    TEST_CASE("regression - F721 each console line reaches a buffered stream before the next write") {
+        testing::temp_directory directory("core_log_flush");
+        const std::filesystem::path path = directory.file("console.txt");
+        std::array<char, 4096> buffer = {};
+        std::FILE &file = CONJURE_REQUIRE_NOT_NULL(std::fopen(path.string().c_str(), "wb"));
+        CHECK(std::setvbuf(&file, buffer.data(), _IOFBF, buffer.size()) == 0);
+
+        const log_message info = {.level = log_level::INFO, .category = "test", .text = "first"};
+        const log_message warn = {.level = log_level::WARN, .category = "test", .text = "second"};
+        core::detail::write_console_line(&file, info, false);
+        const std::string first = format_log_line(info) + "\n";
+        CHECK(read_file(path) == first);
+        core::detail::write_console_line(&file, warn, false);
+        CHECK(read_file(path) == first + format_log_line(warn) + "\n");
+        CHECK(std::fclose(&file) == 0);
     }
 
     TEST_CASE(
@@ -660,7 +706,7 @@ TEST_SUITE("core/log") {
         core::detail::write_console_line(file, info, false);
         core::detail::write_console_line(file, failure, true);
 
-        // Read before closing: the buffered INFO line is only on disk because the ERR line flushed.
+        // Read before closing so both complete lines must already be visible.
         const std::string plainLine = format_log_line(info) + "\n";
         const std::string colouredLine = "\x1b[31m" + format_log_line(failure) + "\x1b[0m\n";
         CHECK(read_file(path) == plainLine + colouredLine);

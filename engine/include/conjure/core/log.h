@@ -131,14 +131,24 @@ namespace conjure::core {
     };
 
     /// <summary>
-    /// Writes to stdout (below WARN) and stderr (WARN and above) with optional ANSI colours.
+    /// Writes to stdout (below WARN) and stderr (WARN and above), flushing each complete line.
+    /// By default only a terminal can get ANSI colours, and NO_COLOR disables them on both streams.
+    /// On Windows the last automatic sink restores the console modes changed to enable colours.
     /// </summary>
     class CONJURE_API console_log_sink final : public log_sink {
         private:
-            bool mUseColour = true;
+            std::optional<bool> mUseColour = std::nullopt;
 
         public:
-            explicit console_log_sink(bool useColour = true);
+            /// <summary>
+            /// Chooses colour separately for each stream, respecting NO_COLOR and the terminal's capabilities.
+            /// </summary>
+            console_log_sink();
+
+            /// <summary>
+            /// Forces colour on or off, even when the stream is redirected.
+            /// </summary>
+            explicit console_log_sink(bool useColour);
             ~console_log_sink() override;
 
         public:
