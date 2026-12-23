@@ -175,7 +175,8 @@ settings.replaceEarlierExport = true;       // the person said yes
 
 - **Which folder.** `<out>` holds an earlier export only when its `project.json` is a JSON object whose `"cooked"` is
   `true`: `write_project` writes it, and a development project never has it. A folder whose `project.json` is any other
-  JSON object holds a project, whose file the export would replace: it is refused with `BAD_ARGUMENTS`.
+  JSON object holds a project, whose file the export would replace: it is refused with `BAD_ARGUMENTS`. So is one whose
+  `project.json` is no JSON object, such as one with a comma too many: it may be either.
 - **What goes.** What an export writes directly in `<out>`: the folders `cooked/`, `managed/`, `modules/` and
   `shaders/`, with everything in them, `project.json`, `CONTENT_NOTICES.txt`, and the files `copy_runtime` copies (the
   runtime executable, `conjure_shared`, `nethost.dll`, `THIRD_PARTY_NOTICES.txt`, the redistributable Visual C++ runtime
@@ -188,8 +189,9 @@ settings.replaceEarlierExport = true;       // the person said yes
 Two guards keep `<out>` whole. With both, only files that the new export has as well are replaced, and a warning in
 `export_report::warnings` names the entries that stay; both stay silent when `<out>` holds none of the names above:
 
-1. **The folder is not an earlier export**: it has no `project.json`, or one that is no JSON object. What the new export
-   does not write again ships with it. A second warning names the files there that the export replaced.
+1. **The folder is not an earlier export**: it has no `project.json`. What the new export does not write again ships
+   with it, and goes with the next export, for which the folder holds an exported game: the warning says so. A second
+   warning names the files there that the export replaced.
 2. **The export reads from the folder**: `<out>` is, or holds, the distribution directory, the prebuilt SDK, the
    project or the running program's own folder (the editor's, for an export into it). Replacing the folders would
    remove the runtime, the SDK or the project the export copies. The warning names that folder.
@@ -212,6 +214,16 @@ begins with it. It also removes what an export left that died before the move. A
 export made is refused with `ALREADY_EXISTS` and kept. You can delete `.conjure_export/new` to free the drive; keep
 `.conjure_export/previous` and `state.json`, which hold the earlier game until the repair. When something keeps the
 earlier files from going back, the error names it and that folder, and the next repair goes on from there.
+
+The repair removes a file from `<out>` only when it has the size and the write time that `state.json` lists for the one
+the export put there. Another one, such as the earlier game's that somebody moved back by hand, stops the repair and
+stays. When `.conjure_export/previous` holds no files then, the error says that `.conjure_export` can be removed. A
+`state.json` that cannot be read, or that names a path outside `<out>`, stops it too, with nothing moved.
+
+**A power cut** costs neither game. The new files are flushed to the storage device before the first rename, and the
+earlier ones are deleted only after `state.json` says that the move is complete. The flush has the limits of
+`write_file_atomic` ([Files](../../core/guides/files.md)). A new file that cannot be flushed ends the export like one
+that cannot be renamed.
 
 A link named like a folder the export writes (`cooked/`, `managed/`, `modules/` or `shaders/`) is refused with
 `EXPORT_FAILED` before any work: it can lead to another drive, where the move could not rename.

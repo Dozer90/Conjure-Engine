@@ -7,11 +7,20 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/types.h"
+#include "conjure/core/vfs/file_system.h"
+#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
+#include "core/vfs/native_platform.h"
 #include "engine/export_folder.h"
 
+// A file that may not be written but be renamed needs a share mode that only the operating system's own call gives.
+#if CONJURE_PLATFORM_WINDOWS
+    #include <Windows.h>
+#endif
+
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -110,6 +119,38 @@ namespace {
     }
 
     /// <summary>
+    /// The file 'path' of a new export with the marks of the one at 'path' in 'folder'.
+    /// </summary>
+    [[nodiscard]] export_file marked_file(const std::filesystem::path &folder, std::string_view path) {
+        core::vfs::native_file_system files(folder, true);
+        const core::result<core::vfs::file_stat> info = files.stat(path);
+        CONJURE_REQUIRE_OK(info);
+        return {.path = path, .size = info.value().size, .writeTime = info.value().writeTimeNanoseconds};
+    }
+
+    [[nodiscard]] core::json::document list_of(const std::vector<export_file> &files) {
+        core::json::document list = core::json::document::array();
+        for (const export_file &file : files) {
+            core::json::document entry = core::json::document::object();
+            entry.set("path", file.path.generic_string());
+            entry.set("size", file.size);
+            entry.set("write_time", file.writeTime);
+            list.push_back(entry);
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// 'contents' without .conjure_export.
+    /// </summary>
+    [[nodiscard]] folder_contents without_work_folder(folder_contents contents) {
+        std::erase_if(contents, [](const auto &entry) {
+            return entry.first.starts_with(".conjure_export");
+        });
+        return contents;
+    }
+
+    /// <summary>
     /// Writes the state.json of a move under way, as the export does before its first rename.
     /// </summary>
     void write_moving_state(const std::filesystem::path &folder, const export_move &move) {
@@ -197,7 +238,7 @@ TEST_SUITE("engine/export_folder") {
             write_new(directory, "out/.conjure_export/new");
             core::result<export_move> move = created.value().plan_move(earlier_entries());
             CONJURE_REQUIRE_OK(move);
-            move.value().files.emplace_back("missing.bin");
+            move.value().files.push_back({.path = "missing.bin"});
             std::vector<std::string> warnings = {};
             const core::result<void> moved = created.value().move_into_place(move.value(), warnings);
             REQUIRE_FALSE(moved.has_value());
@@ -205,6 +246,78 @@ TEST_SUITE("engine/export_folder") {
             CHECK(warnings.empty());
         }
         CHECK(contents_of(out) == before);
+    }
+
+    TEST_CASE("export_folder - nothing moves before the state says what will") {
+        // A process that died during the renames would otherwise leave a state that knows of none, and the next export
+        // would delete the earlier files. A folder in the place of state.json keeps the state from being written.
+        const temp_directory directory("engine_export_folder_state_first");
+        const std::filesystem::path out = write_earlier(directory);
+        const folder_contents before = contents_of(out);
+        {
+            core::result<export_folder> created = export_folder::create(out);
+            CONJURE_REQUIRE_OK(created);
+            write_new(directory, "out/.conjure_export/new");
+            const core::result<export_move> move = created.value().plan_move(earlier_entries());
+            CONJURE_REQUIRE_OK(move);
+            const std::filesystem::path work = out / ".conjure_export";
+            REQUIRE(std::filesystem::remove(work / "state.json"));
+            CONJURE_REQUIRE_OK(directory.write_text("out/.conjure_export/state.json/file.txt", "in the way"));
+            std::vector<std::string> warnings = {};
+            CHECK_FALSE(created.value().move_into_place(move.value(), warnings).has_value());
+            CHECK_FALSE(std::filesystem::exists(work / "previous"));
+            CHECK(std::filesystem::exists(work / "new" / "project.json"));
+            CHECK(without_work_folder(contents_of(out)) == before);
+        }
+        CHECK(contents_of(out) == before);
+    }
+
+    TEST_CASE("export_folder - the new files are on the storage device before the earlier ones go") {
+        // Otherwise a power cut shortly after the export leaves the new names without their contents.
+        log_capture logs = {};
+        const temp_directory directory("engine_export_folder_flush");
+        const std::filesystem::path out = write_earlier(directory);
+        const folder_contents before = contents_of(out);
+        core::result<export_folder> created = export_folder::create(out);
+        CONJURE_REQUIRE_OK(created);
+        write_new(directory, "out/.conjure_export/new");
+        const core::result<export_move> move = created.value().plan_move(earlier_entries());
+        CONJURE_REQUIRE_OK(move);
+        std::vector<std::string> warnings = {};
+        SUBCASE("each file, besides the state's two") {
+            const u64 flushed = core::vfs::internal::flushed_file_count();
+            CONJURE_REQUIRE_OK(created.value().move_into_place(move.value(), warnings));
+            CHECK(core::vfs::internal::flushed_file_count() == flushed + move.value().files.size() + 2);
+            CHECK(contents_of(out) == finished_contents());
+        }
+        SUBCASE("one that cannot be flushed ends the export, and nothing has moved") {
+            // It could be renamed. Windows: a handle that shares all but writing. POSIX: a file nobody may open.
+            const std::filesystem::path pack = out / ".conjure_export" / "new" / "cooked" / "content.cpak";
+#if CONJURE_PLATFORM_WINDOWS
+            const DWORD share = FILE_SHARE_READ | FILE_SHARE_DELETE;
+            const HANDLE holder = CreateFileW(pack.c_str(), GENERIC_READ, share, nullptr, OPEN_EXISTING, 0, nullptr);
+            REQUIRE(holder != INVALID_HANDLE_VALUE);
+            const core::result<void> moved = created.value().move_into_place(move.value(), warnings);
+            CloseHandle(holder);
+#else
+            std::error_code error = {};
+            const std::filesystem::perms none = std::filesystem::perms::none;
+            std::filesystem::permissions(pack, none, std::filesystem::perm_options::replace, error);
+            REQUIRE_FALSE(error);
+            if (std::ifstream(pack).is_open()) {
+                MESSAGE("this process opens files without permission (root): the case did not run");
+                return;
+            }
+            const core::result<void> moved = created.value().move_into_place(move.value(), warnings);
+#endif
+            CONJURE_CHECK_ERROR(moved, core::error_code::IO_FAILURE);
+            REQUIRE_FALSE(moved.has_value());
+            CHECK(moved.get_error().message().find("flush '") != std::string::npos);
+            CHECK(moved.get_error().message().find("content.cpak") != std::string::npos);
+            CHECK_FALSE(std::filesystem::exists(out / ".conjure_export" / "previous"));
+            { const export_folder ended = std::move(created).value(); }
+            CHECK(contents_of(out) == before);
+        }
     }
 
     TEST_CASE("export_folder - a move that can neither end nor be undone keeps the earlier files and names every one") {
@@ -225,7 +338,7 @@ TEST_SUITE("engine/export_folder") {
             CONJURE_REQUIRE_OK(move);
             planned = std::move(move).value();
             planned.folders.emplace_back("saves");
-            planned.files.emplace_back("missing.bin");
+            planned.files.push_back({.path = "missing.bin"});
             std::vector<std::string> warnings = {};
             const core::result<void> moved = created.value().move_into_place(planned, warnings);
             REQUIRE_FALSE(moved.has_value());
@@ -250,7 +363,13 @@ TEST_SUITE("engine/export_folder") {
         names("aside", planned.aside);
         names("emptied", planned.emptied);
         names("folders", planned.folders);
-        names("files", planned.files);
+        const core::json::value files = state.value().root()["files"];
+        REQUIRE(files.size() == planned.files.size());
+        for (usize index = 0; index < planned.files.size(); ++index) {
+            CHECK(files[index]["path"].as_string() == planned.files[index].path.generic_string());
+            CHECK(files[index]["size"].as_u64() == planned.files[index].size);
+            CHECK(files[index]["write_time"].as_u64() == planned.files[index].writeTime);
+        }
         for (const std::filesystem::path &entry : planned.aside) {
             CAPTURE(entry);
             CHECK(std::filesystem::exists(work / "previous" / entry));
@@ -308,7 +427,7 @@ TEST_SUITE("engine/export_folder") {
             core::result<export_move> move = created.value().plan_move(earlier);
             CONJURE_REQUIRE_OK(move);
             if (!isFinished) {
-                move.value().files.emplace_back("missing.bin");
+                move.value().files.push_back({.path = "missing.bin"});
             }
             std::vector<std::string> warnings = {};
             CHECK(created.value().move_into_place(move.value(), warnings).has_value() == isFinished);
@@ -352,8 +471,11 @@ TEST_SUITE("engine/export_folder") {
         for (usize done = 0; done <= stepCount; ++done) {
             CAPTURE(done);
             write_new(directory, "out/.conjure_export/new");
-            write_moving_state(out, move);
             const std::filesystem::path work = out / ".conjure_export";
+            for (export_file &file : move.files) {
+                file = marked_file(work / "new", file.path.generic_string());
+            }
+            write_moving_state(out, move);
             usize left = done;
             for (usize index = 0; index < move.aside.size() && left > 0; ++index, --left) {
                 std::filesystem::create_directories((work / "previous" / move.aside[index]).parent_path());
@@ -366,7 +488,7 @@ TEST_SUITE("engine/export_folder") {
                 REQUIRE(std::filesystem::create_directory(out / move.folders[index]));
             }
             for (usize index = 0; index < move.files.size() && left > 0; ++index, --left) {
-                std::filesystem::rename(work / "new" / move.files[index], out / move.files[index]);
+                std::filesystem::rename(work / "new" / move.files[index].path, out / move.files[index].path);
             }
             if (isNewDeleted) {
                 std::filesystem::remove_all(work / "new");
@@ -390,12 +512,118 @@ TEST_SUITE("engine/export_folder") {
         const std::filesystem::path out = directory.path() / "out";
         CONJURE_REQUIRE_OK(directory.write_text("out/cooked/content.cpak", "new pack"));
         CONJURE_REQUIRE_OK(directory.write_text("out/.conjure_export/previous/cooked/content.cpak", "earlier pack"));
-        write_moving_state(out, {.aside = {"cooked"}, .folders = {"cooked"}, .files = {"cooked/content.cpak"}});
+        const export_file pack = marked_file(out, "cooked/content.cpak");
+        write_moving_state(out, {.aside = {"cooked"}, .folders = {"cooked"}, .files = {pack}});
         const core::result<bool> repaired = repair_interrupted_export(out);
         CONJURE_REQUIRE_OK(repaired);
         CHECK(repaired.value());
         const folder_contents earlier = {{"cooked/", ""}, {"cooked/content.cpak", "earlier pack"}};
         CHECK(contents_of(out) == earlier);
+    }
+
+    TEST_CASE("repair_interrupted_export - takes back only the files the export wrote") {
+        // The export was killed after its renames, and a person then put other files into the folder.
+        log_capture logs = {};
+        const temp_directory directory("engine_export_folder_by_hand");
+        const std::filesystem::path out = directory.path() / "out";
+        const std::filesystem::path work = out / ".conjure_export";
+        CONJURE_REQUIRE_OK(directory.write_text("out/cooked/content.cpak", "new pack"));
+        const export_file pack = marked_file(out, "cooked/content.cpak");
+        std::string_view theirs = "earlier pack";
+        SUBCASE("the earlier game, moved back by hand") {
+            // Only its empty folder is left in previous/.
+            std::filesystem::create_directories(work / "previous" / "cooked");
+            write_moving_state(out, {.aside = {"cooked"}, .folders = {"cooked"}, .files = {pack}});
+        }
+        SUBCASE("another game's file of the same name and size") {
+            theirs = "his pack";
+            std::filesystem::create_directories(work);
+            write_moving_state(out, {.folders = {"cooked"}, .files = {pack}});
+        }
+        CONJURE_REQUIRE_OK(directory.write_text("out/cooked/content.cpak", theirs));
+        // As old as the game it came from.
+        const std::filesystem::path placed = out / "cooked" / "content.cpak";
+        std::filesystem::last_write_time(placed, std::filesystem::last_write_time(placed) - std::chrono::hours(1));
+
+        for (int time = 0; time < 2; ++time) {
+            CAPTURE(time);
+            const core::result<bool> refused = repair_interrupted_export(out);
+            CONJURE_CHECK_ERROR(refused, core::error_code::IO_FAILURE);
+            REQUIRE_FALSE(refused.has_value());
+            const std::string message = refused.get_error().message();
+            CAPTURE(message);
+            CHECK(message.find("out/cooked/content.cpak' is in the way") != std::string::npos);
+            CHECK(message.find("out/.conjure_export', which can be removed") != std::string::npos);
+            CHECK(contents_of(out).at("cooked/content.cpak") == theirs);
+        }
+        // What the message says to do ends it.
+        std::filesystem::remove_all(work);
+        CONJURE_CHECK_OK(repair_interrupted_export(out));
+        const folder_contents after = {{"cooked/", ""}, {"cooked/content.cpak", std::string(theirs)}};
+        CHECK(contents_of(out) == after);
+    }
+
+    TEST_CASE("repair_interrupted_export - a state that names something outside the folder moves and removes nothing") {
+        // An export writes no such path: the folder came from somebody else, or the file was edited.
+        const temp_directory directory("engine_export_folder_outside");
+        const std::filesystem::path out = write_earlier(directory);
+        CONJURE_REQUIRE_OK(directory.write_text("victim.txt", "somebody's"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/.conjure_export/previous/cooked/content.cpak", "earlier"));
+        const export_file victim = marked_file(directory.path(), "victim.txt");
+        std::string path = "../victim.txt";
+        SUBCASE("beside it") {}
+        SUBCASE("through a folder of it") {
+            path = "mods/../../victim.txt";
+        }
+        SUBCASE("a whole path") {
+            path = (directory.path() / "victim.txt").generic_string();
+        }
+        SUBCASE("from the root of the drive") {
+            path = "/victim.txt";
+        }
+        SUBCASE("the export's own folder") {
+            path = ".conjure_export/previous/cooked/content.cpak";
+        }
+        SUBCASE("no path") {
+            path = "";
+        }
+#if CONJURE_PLATFORM_WINDOWS
+        SUBCASE("on a drive") {
+            path = "C:victim.txt";
+        }
+        SUBCASE("on a share") {
+            path = "//server/share/victim.txt";
+        }
+        SUBCASE("with a space Windows drops") {
+            path = ".. /victim.txt";
+        }
+#endif
+        for (const std::string_view list : {"files", "aside", "emptied", "folders"}) {
+            CAPTURE(list);
+            export_move move = {};
+            if (list == "files") {
+                move.files = {{.path = path, .size = victim.size, .writeTime = victim.writeTime}};
+            } else {
+                (list == "aside" ? move.aside : list == "emptied" ? move.emptied : move.folders) = {path};
+            }
+            write_moving_state(out, move);
+            folder_contents before = contents_of(directory.path());
+
+            const core::result<bool> refused = repair_interrupted_export(out);
+
+            CONJURE_CHECK_ERROR(refused, core::error_code::PERMISSION_DENIED);
+            REQUIRE_FALSE(refused.has_value());
+            const std::string message = refused.get_error().message();
+            CAPTURE(message);
+            CHECK(message.find("state.json") != std::string::npos);
+            CHECK(message.find("'" + path + "'") != std::string::npos);
+            CHECK(message.find("out/.conjure_export/previous', keep them") != std::string::npos);
+            // The look itself makes the lock.
+            folder_contents after = contents_of(directory.path());
+            before.erase("out/.conjure_export/lock");
+            after.erase("out/.conjure_export/lock");
+            CHECK(after == before);
+        }
     }
 
     TEST_CASE("repair_interrupted_export - removes what a killed export left, and nothing that is not an export's") {
@@ -450,7 +678,7 @@ TEST_SUITE("engine/export_folder") {
         SUBCASE("a first export killed while it moved: nothing was put aside, so nothing is said to be back") {
             const log_capture logs = {};
             CONJURE_REQUIRE_OK(directory.write_text("out/shaders/a.dxil", "new shader"));
-            write_moving_state(out, {.folders = {"shaders"}, .files = {"shaders/a.dxil"}});
+            write_moving_state(out, {.folders = {"shaders"}, .files = {marked_file(out, "shaders/a.dxil")}});
             const core::result<bool> repaired = repair_interrupted_export(out);
             CONJURE_REQUIRE_OK(repaired);
             CHECK_FALSE(repaired.value());
@@ -468,7 +696,21 @@ TEST_SUITE("engine/export_folder") {
         SUBCASE("a state that cannot be read is refused and kept") {
             CONJURE_REQUIRE_OK(directory.write_text("out/.conjure_export/state.json", R"({"schema":1,)"));
             CONJURE_REQUIRE_OK(directory.write_text("out/.conjure_export/previous/cooked/content.cpak", "earlier"));
-            CONJURE_CHECK_ERROR(repair_interrupted_export(out), core::error_code::PARSE_FAILURE);
+            const core::result<bool> refused = repair_interrupted_export(out);
+            CONJURE_CHECK_ERROR(refused, core::error_code::PARSE_FAILURE);
+            REQUIRE_FALSE(refused.has_value());
+            CHECK(refused.get_error().message().find("out/.conjure_export/previous', keep them") != std::string::npos);
+            CHECK(contents_of(out).at(".conjure_export/previous/cooked/content.cpak") == "earlier");
+        }
+        SUBCASE("without its state, a folder with files put aside is not said to be free to remove") {
+            CONJURE_REQUIRE_OK(directory.write_text("out/.conjure_export/previous/cooked/content.cpak", "earlier"));
+            const core::result<bool> refused = repair_interrupted_export(out);
+            CONJURE_CHECK_ERROR(refused, core::error_code::NOT_FOUND);
+            REQUIRE_FALSE(refused.has_value());
+            const std::string message = refused.get_error().message();
+            CAPTURE(message);
+            CHECK(message.find("out/.conjure_export/previous' holds files") != std::string::npos);
+            CHECK(message.find("remove") == std::string::npos);
             CHECK(contents_of(out).at(".conjure_export/previous/cooked/content.cpak") == "earlier");
         }
         SUBCASE("a state another version wrote is refused and kept") {
@@ -511,7 +753,7 @@ TEST_SUITE("engine/export_folder") {
             CHECK(after.at("modules/Extras/module.json") == "new module");
         }
         SUBCASE("the move fails") {
-            move.value().files.emplace_back("missing.bin");
+            move.value().files.push_back({.path = "missing.bin"});
             CHECK_FALSE(created.value().move_into_place(move.value(), warnings).has_value());
             { const export_folder ended = std::move(created).value(); }
             CHECK(contents_of(out) == before);

@@ -8,6 +8,8 @@
 #include "conjure/core/file_lock.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
+#include "conjure/core/vfs/file_system.h"
+#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/editor_application.h"
 #include "conjure/editor/editor_error.h"
@@ -713,9 +715,17 @@ TEST_SUITE("editor/editor_application") {
         const std::filesystem::path pack = directory.write_file("exported/cooked/content.cpak", "new");
         (void) directory.write_file("exported/project.json", R"({"cooked": true})");
         (void) directory.write_file("exported/.conjure_export/previous/cooked/content.cpak", "earlier");
+        core::vfs::native_file_system files(output, true);
+        const core::result<core::vfs::file_stat> info = files.stat("cooked/content.cpak");
+        CONJURE_REQUIRE_OK(info);
+        const std::string moved = std::format(
+          R"({{"path":"cooked/content.cpak","size":{},"write_time":{}}})",
+          info.value().size,
+          info.value().writeTimeNanoseconds
+        );
         (void) directory.write_file(
           "exported/.conjure_export/state.json",
-          R"({"schema":1,"phase":"moving","aside":["cooked"],"folders":["cooked"],"files":["cooked/content.cpak"]})"
+          R"({"schema":1,"phase":"moving","aside":["cooked"],"folders":["cooked"],"files":[)" + moved + "]}"
         );
         const std::filesystem::path note = directory.path() / "project" / ".conjure" / "export.json";
         const auto open = [&] {

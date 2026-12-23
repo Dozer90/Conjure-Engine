@@ -3576,18 +3576,37 @@ TEST_SUITE("engine/export") {
         temp_directory directory("engine_export_foreign_folder");
         project loaded = engine_test::write_project(directory.path() / "project", "foreign");
         CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
-        bool isProject = false;
         usize replacedCount = 0;
+        std::string theirs = {};
+        std::string_view refusal = {};
+        constexpr std::string_view UNREADABLE =
+          "out/project.json' can't be read as a project. Repair it, or choose another folder.";
         SUBCASE("without a project.json") {}
-        SUBCASE("with the project.json of a development project") {
-            // The export would replace that project's file, so the folder is refused like the open project's own.
-            isProject = true;
-            CONJURE_REQUIRE_OK(directory.write_text("out/project.json", R"({"schema_version": 1, "name": "other"})"));
-        }
-        SUBCASE("with a project.json that is not JSON") {
+        SUBCASE("with a file the export has too") {
             // It gives way to the exported one, and a warning says so.
             replacedCount = 1;
-            CONJURE_REQUIRE_OK(directory.write_text("out/project.json", "\"cooked\": true"));
+            CONJURE_REQUIRE_OK(directory.write_text("out/cooked/content.cpak", "theirs"));
+        }
+        SUBCASE("with the project.json of a development project") {
+            // The export would replace that project's file, so the folder is refused like the open project's own.
+            theirs = R"({"schema_version": 1, "name": "other"})";
+            refusal = "out/project.json' belongs to a project, and the export would replace it. Choose another folder.";
+        }
+        SUBCASE("with a project.json that is not JSON") {
+            // A project with a merge left open, or an exported game somebody edited: the export would delete the file.
+            theirs = "\"cooked\": true";
+            refusal = UNREADABLE;
+        }
+        SUBCASE("with an exported game's project.json that has a comma too many") {
+            theirs = R"({"cooked": true,})";
+            refusal = UNREADABLE;
+        }
+        SUBCASE("with a project.json that is no JSON object") {
+            theirs = "[]";
+            refusal = UNREADABLE;
+        }
+        if (!theirs.empty()) {
+            CONJURE_REQUIRE_OK(directory.write_text("out/project.json", theirs));
         }
         CONJURE_REQUIRE_OK(directory.write_text("out/managed/Keep.dll", "keep"));
         CONJURE_REQUIRE_OK(directory.write_text("out/modules/mine/notes.txt", "mine"));
@@ -3596,19 +3615,21 @@ TEST_SUITE("engine/export") {
 
         const core::result<export_report> ran = export_content(loaded, outputDir);
 
-        if (isProject) {
+        if (!refusal.empty()) {
             CONJURE_CHECK_ERROR(ran, engine_error::BAD_ARGUMENTS);
             REQUIRE_FALSE(ran.has_value());
-            CHECK(ran.get_error().message().find("out' is a Conjure project. Choose another folder.")
-              != std::string::npos);
-            CHECK(file_text(outputDir / "project.json") == R"({"schema_version": 1, "name": "other"})");
+            const std::string message = ran.get_error().message();
+            CAPTURE(message);
+            CHECK(message.find(refusal) != std::string::npos);
+            CHECK(file_text(outputDir / "project.json") == theirs);
             CHECK(file_text(outputDir / "managed" / "Keep.dll") == "keep");
             CHECK_FALSE(std::filesystem::exists(outputDir / "cooked"));
             CHECK_FALSE(std::filesystem::exists(outputDir / ".conjure_export"));
             return;
         }
         CONJURE_REQUIRE_OK(ran);
-        CHECK(count_warnings(ran.value(), "files of its own there were replaced: project.json") == replacedCount);
+        constexpr std::string_view REPLACED = "files of its own there were replaced: cooked/content.cpak";
+        CHECK(count_warnings(ran.value(), REPLACED) == replacedCount);
         REQUIRE(count_warnings(ran.value(), NOT_AN_EXPORT_WARNING) == 1);
         const std::vector<std::string> &warnings = ran.value().warnings;
         const auto namesFolder = [](const std::string &text) {
@@ -3620,6 +3641,10 @@ TEST_SUITE("engine/export") {
         CHECK(warning->find("managed") != std::string::npos);
         CHECK(warning->find("modules") != std::string::npos);
         CHECK(warning->find("readme") == std::string::npos);
+        // The next export finds an exported game there, and Keep.dll and notes.txt go with it.
+        constexpr std::string_view NEXT_EXPORT =
+          "The next export into this folder replaces cooked/, managed/, modules/ and shaders/ with everything in them";
+        CHECK(warning->find(NEXT_EXPORT) != std::string::npos);
         CHECK(logs.contains(core::log_level::WARN, NOT_AN_EXPORT_WARNING));
         CHECK(file_text(outputDir / "managed" / "Keep.dll") == "keep");
         CHECK(file_text(outputDir / "modules" / "mine" / "notes.txt") == "mine");
@@ -3631,11 +3656,11 @@ TEST_SUITE("engine/export") {
     }
 
     TEST_CASE("regression - code sweep F461 a file of an earlier export that is in use refuses the export, and one "
-      "that cannot be removed is left for the next") {
+      "in a folder without write permission goes") {
         // A running exported game holds its files (on Windows its executable cannot be deleted). Such an export stopped
         // in step 2 with part of the earlier one gone. Windows: a reader holds the file, and the export is refused
         // before any work. POSIX: the folder of the file is read and execute only, so the file can move aside with the
-        // folders around it but not be deleted; the export is complete, and says what it left.
+        // folders around it, and is deleted once the folder's owner has the right to.
         log_capture logs = {};
         temp_directory directory("engine_export_locked_earlier");
         project loaded = engine_test::write_project(directory.path() / "project", "locked_earlier");
@@ -3664,29 +3689,25 @@ TEST_SUITE("engine/export") {
         CHECK(holds_cooked_project(outputDir));
         CHECK_FALSE(std::filesystem::exists(work));
 #else
-        // POSIX removes a name from a folder only with write permission on the folder, which root does not need.
+        // POSIX removes a name from a folder only with write permission on the folder. An export that left it stopped
+        // every later one, although its warning said that the next would remove it.
         const std::filesystem::perm_options replace = std::filesystem::perm_options::replace;
         const std::filesystem::perms readOnly = std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec;
         std::filesystem::permissions(held.parent_path(), readOnly, replace, error);
         REQUIRE_FALSE(error);
         const core::result<export_report> ran = export_content(loaded, outputDir);
-        const std::filesystem::path aside = work / "previous" / "modules" / "old";
-        const bool left = std::filesystem::exists(aside);
-        if (left) {
-            // Restored before anything can stop the case, so the temp directory can be removed again.
-            std::filesystem::permissions(aside, std::filesystem::perms::owner_all, replace, error);
-            REQUIRE_FALSE(error);
-        }
-        CONJURE_REQUIRE_OK(ran);
-        CHECK(count_warnings(ran.value(), "could not be removed") == (left ? 1u : 0u));
+        CONJURE_CHECK_OK(ran);
         CHECK_FALSE(std::filesystem::exists(held));
         CHECK(holds_cooked_project(outputDir));
-        if (!left) {
-            MESSAGE("this process removes files from a folder without write permission (root): the failure of a "
-                    "removal is not exercised");
-            return;
+        // The next one is not stopped by what this one left.
+        CONJURE_CHECK_OK(export_content(loaded, outputDir));
+        const bool left = std::filesystem::exists(work);
+        if (left) {
+            // Given back before anything can stop the case, so the temp directory can be removed.
+            const std::filesystem::path aside = work / "previous" / "modules" / "old";
+            std::filesystem::permissions(aside, std::filesystem::perms::owner_all, replace, error);
         }
-        CHECK(file_text(aside / "held.bin") == "held");
+        CHECK_FALSE(left);
 #endif
 
         // Once nothing holds it, the next export replaces the earlier one and leaves nothing of it.
@@ -5339,6 +5360,11 @@ TEST_SUITE("engine/export") {
         const std::string theirs = isProject ? R"({"name": "theirs"})" : R"({"cooked": true, "name": "theirs"})";
         CONJURE_REQUIRE_OK(directory.write_text("out/project.json", theirs));
         CONJURE_REQUIRE_OK(directory.write_text("out/cooked/content.cpak", "theirs"));
+        if (lastFreeStep == "cook_assets") {
+            // Refused as step 2 begins, not after a cook nobody can use.
+            run.advance(export_wait::POLL);
+            REQUIRE(run.finished());
+        }
         for (usize call = 0; call < export_pipeline::STEP_NAMES.size() && !run.finished(); ++call) {
             run.advance(export_wait::POLL);
         }

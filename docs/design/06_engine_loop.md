@@ -1013,17 +1013,21 @@ before it. When the process dies during the move, `repair_interrupted_export(<di
 begins with, undoes them from the list, and until then `project::load` refuses `<dir>` (`PROJECT_INVALID`), so neither
 the runtime nor the editor starts from parts of two games. A `.conjure_export` without the export's marks is refused
 and kept. What cannot be deleted once the new export is in place is a warning, and the next export deletes it.
+Before the first rename the new files are flushed to the storage device, so that a power cut after the deletion of the
+earlier ones costs neither game. The list has the size and the write time of each new file: the undo takes only such a
+file out of `<dir>`, and stops at any other. A list that names a path outside `<dir>` is refused whole.
 
 **What an export replaces** (amended 2026-12-23, code sweep F461). A `<dir>` whose `project.json` says
 `"cooked": true` (step 6 writes it) holds an earlier export. Without `export_settings::replaceEarlierExport` it is
 refused with `ALREADY_EXISTS`, so that whoever calls asks the person first; step 2 and the move look again, for a game
 that appeared meanwhile. A `project.json` that is any other JSON object is a project's and is refused with
-`BAD_ARGUMENTS`, like the open project's own folder. With the setting, what an export writes there goes
-whole: `cooked/`, `managed/`, `modules/`, `shaders/`, `CONTENT_NOTICES.txt`, `project.json` and the files of step 5, a
-link removed as a link while what it points at stays. Every other entry stays. A `<dir>` without such a
-`project.json`, or one that is or holds a folder the export reads from (the distribution directory, the prebuilt SDK,
-the project, the running program's folder), loses only the files the new export has too. The report warns when it holds
-any of those names, and names the files replaced in a folder that was no earlier export; it also warns when the earlier runtime went and step 5 copied none.
+`BAD_ARGUMENTS`, like the open project's own folder, and so is one that is no JSON object, which may be either's. With
+the setting, what an export writes there goes whole: `cooked/`, `managed/`, `modules/`, `shaders/`,
+`CONTENT_NOTICES.txt`, `project.json` and the files of step 5, a link removed as a link while what it points at stays.
+Every other entry stays. A `<dir>` without such a `project.json`, or one that is or holds a folder the export reads from
+(the distribution directory, the prebuilt SDK, the project, the running program's folder), loses only the files the new
+export has too. The report warns when it holds any of those names, and names the files replaced in a folder that was no
+earlier export; it also warns when the earlier runtime went and step 5 copied none.
 
 **A game that still runs, and a full drive.** Windows refuses to replace a file that is open or running
 (`core::vfs::is_file_in_use`). `begin()` looks at every file of an earlier export and refuses, naming the one in use,

@@ -72,13 +72,74 @@ namespace {
         return list;
     }
 
-    [[nodiscard]] std::vector<std::filesystem::path> read_path_list(core::json::value list) {
+    [[nodiscard]] core::json::document file_list(const std::vector<export_file> &files) {
+        core::json::document list = core::json::document::array();
+        for (const export_file &file : files) {
+            core::json::document entry = core::json::document::object();
+            entry.set("path", to_utf8(file.path));
+            entry.set("size", file.size);
+            entry.set("write_time", file.writeTime);
+            list.push_back(entry);
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// True when 'path' names an entry below the folder it is relative to, and nothing of .conjure_export. The undo
+    /// moves and deletes by these paths, and a game folder with its state.json may come from somebody else.
+    /// </summary>
+    [[nodiscard]] bool stays_inside(const std::filesystem::path &path) {
+        if (path.empty() || path.has_root_path() || *path.begin() == from_utf8(EXPORT_WORK_DIRECTORY)) {
+            return false;
+        }
+        for (const std::filesystem::path &part : path) {
+            const std::string name = to_utf8(part);
+            if (name.empty() || name == "." || name == "..") {
+                return false;
+            }
+            // Windows drops the dots and spaces that end a name, so ".. " could mean the folder above, and it reads
+            // what follows a colon as a drive's or a stream's.
+            const bool isRewritten = name.ends_with('.') || name.ends_with(' ') || name.find(':') != std::string::npos;
+            if (CONJURE_PLATFORM_WINDOWS != 0 && isRewritten) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    [[nodiscard]] core::result<std::filesystem::path> read_path(core::json::value item) {
+        std::filesystem::path path = from_utf8(item.as_string());
+        if (!stays_inside(path)) {
+            return core::error(
+              core::error_code::PERMISSION_DENIED,
+              std::format("it names '{}', which is no file or folder an export moves", item.as_string())
+            );
+        }
+        return path;
+    }
+
+    [[nodiscard]] core::result<std::vector<std::filesystem::path>> read_path_list(core::json::value list) {
         std::vector<std::filesystem::path> paths = {};
         paths.reserve(list.size());
         for (const core::json::value item : list) {
-            paths.push_back(from_utf8(item.as_string()));
+            CONJURE_TRY_ASSIGN(std::filesystem::path path, read_path(item));
+            paths.push_back(std::move(path));
         }
         return paths;
+    }
+
+    [[nodiscard]] core::result<export_move> read_move(core::json::value root) {
+        export_move move = {};
+        CONJURE_TRY_ASSIGN(move.aside, read_path_list(root["aside"]));
+        CONJURE_TRY_ASSIGN(move.emptied, read_path_list(root["emptied"]));
+        CONJURE_TRY_ASSIGN(move.folders, read_path_list(root["folders"]));
+        for (const core::json::value item : root["files"]) {
+            CONJURE_TRY_ASSIGN(std::filesystem::path path, read_path(item["path"]));
+            move.files.push_back(
+              {.path = std::move(path), .size = item["size"].as_u64(), .writeTime = item["write_time"].as_u64()}
+            );
+        }
+        return move;
     }
 
     /// <summary>
@@ -116,7 +177,7 @@ namespace {
             state.set("aside", path_list(move.aside));
             state.set("emptied", path_list(move.emptied));
             state.set("folders", path_list(move.folders));
-            state.set("files", path_list(move.files));
+            state.set("files", file_list(move.files));
         }
         return state.write_file(folder / STATE_FILE, true);
     }
@@ -137,7 +198,7 @@ namespace {
 
     /// <summary>
     /// What the existing state.json of 'folder' says. A file this version cannot read is an error: whether a move has
-    /// to be undone is then unknown.
+    /// to be undone is then unknown. So is one that names anything outside 'folder'.
     /// </summary>
     [[nodiscard]] core::result<export_state> read_state(const std::filesystem::path &folder) {
         const std::filesystem::path file = folder / STATE_FILE;
@@ -154,10 +215,15 @@ namespace {
         export_state state = {};
         state.moving = phase == PHASE_MOVING;
         if (state.moving) {
-            state.move.aside = read_path_list(root["aside"]);
-            state.move.emptied = read_path_list(root["emptied"]);
-            state.move.folders = read_path_list(root["folders"]);
-            state.move.files = read_path_list(root["files"]);
+            core::result<export_move> move = read_move(root);
+            if (!move.has_value()) {
+                const core::error &refusal = move.get_error();
+                return core::error(
+                  refusal.generic_code(),
+                  std::format("'{}' cannot be used: {}", to_utf8(file), refusal.message())
+                );
+            }
+            state.move = std::move(move).value();
         }
         return state;
     }
@@ -242,6 +308,41 @@ namespace {
         return false;
     }
 
+    /// <summary>
+    /// True when the entry of 'kind' at the place of 'file' in the folder of 'files' is the one the export wrote. A
+    /// rename keeps both marks. Two seconds is the coarsest write time a drive keeps (FAT), and it may round later.
+    /// </summary>
+    [[nodiscard]] core::result<bool> is_own_file(
+      core::vfs::native_file_system &files,
+      const export_file &file,
+      core::vfs::native_entry_kind kind
+    ) {
+        constexpr u64 COARSEST_WRITE_TIME = 2'000'000'000;
+        if (kind == core::vfs::native_entry_kind::LINK) {
+            return file.size == 0 && file.writeTime == 0;
+        }
+        CONJURE_TRY_ASSIGN(const core::vfs::file_stat present, files.stat(to_utf8(file.path)));
+        const u64 later = std::max(present.writeTimeNanoseconds, file.writeTime);
+        const u64 earlier = std::min(present.writeTimeNanoseconds, file.writeTime);
+        return present.size == file.size && later - earlier <= COARSEST_WRITE_TIME;
+    }
+
+    /// <summary>
+    /// Has the storage device take the files of new/. Once the state says "moved" the earlier export is deleted, and a
+    /// power cut would otherwise leave names whose contents were only in the system's cache.
+    /// </summary>
+    [[nodiscard]] core::result<void> flush_new_files(const std::filesystem::path &folder, const export_move &move) {
+        for (const export_file &file : move.files) {
+            const std::filesystem::path written = folder / NEW_FOLDER / file.path;
+            CONJURE_TRY_ASSIGN(const std::optional<core::vfs::native_entry_kind> kind, kind_at(written));
+            // One that is missing is the rename's to report.
+            if (kind == core::vfs::native_entry_kind::REGULAR_FILE) {
+                CONJURE_TRY(core::vfs::flush_native_file(written));
+            }
+        }
+        return core::result<void>::success();
+    }
+
     [[nodiscard]] core::result<void> do_move(const std::filesystem::path &folder, const export_move &move) {
         core::vfs::native_file_system files(folder, false);
         CONJURE_TRY(files.create_directories(PREVIOUS_FOLDER));
@@ -259,8 +360,8 @@ namespace {
         for (const std::filesystem::path &entry : move.folders) {
             CONJURE_TRY(files.create_directories(to_utf8(entry)));
         }
-        for (const std::filesystem::path &entry : move.files) {
-            CONJURE_TRY(core::vfs::move_native_entry(folder / NEW_FOLDER / entry, folder / entry));
+        for (const export_file &file : move.files) {
+            CONJURE_TRY(core::vfs::move_native_entry(folder / NEW_FOLDER / file.path, folder / file.path));
         }
         return end_moving_state(folder, PHASE_MOVED);
     }
@@ -284,18 +385,28 @@ namespace {
             CONJURE_TRY_ASSIGN(const bool wentAside, is_there(previous / *around));
             return !wentAside;
         };
-        for (auto entry = move.files.rbegin(); entry != move.files.rend(); ++entry) {
-            const std::filesystem::path written = folder / NEW_FOLDER / *entry;
+        for (auto file = move.files.rbegin(); file != move.files.rend(); ++file) {
+            const std::filesystem::path written = folder / NEW_FOLDER / file->path;
+            const std::filesystem::path target = folder / file->path;
             CONJURE_TRY_ASSIGN(const bool notMoved, is_there(written));
-            CONJURE_TRY_ASSIGN(const std::optional<core::vfs::native_entry_kind> placed, kind_at(folder / *entry));
+            CONJURE_TRY_ASSIGN(const std::optional<core::vfs::native_entry_kind> placed, kind_at(target));
             // The export writes files alone: a folder here is the earlier export's.
             if (notMoved || !placed.has_value() || placed == core::vfs::native_entry_kind::DIRECTORY) {
                 continue;
             }
-            CONJURE_TRY_ASSIGN(const bool earlier, isEarlier(*entry));
-            if (!earlier) {
-                CONJURE_TRY(core::vfs::move_native_entry(folder / *entry, written));
+            CONJURE_TRY_ASSIGN(const bool earlier, isEarlier(file->path));
+            if (earlier) {
+                continue;
             }
+            // Somebody put another file there meanwhile, perhaps the earlier one by hand: new/ is deleted below.
+            CONJURE_TRY_ASSIGN(const bool isOwn, is_own_file(files, *file, *placed));
+            if (!isOwn) {
+                return core::error(
+                  core::error_code::IO_FAILURE,
+                  std::format("'{}' is in the way: it is not the file the export put there", to_utf8(target))
+                );
+            }
+            CONJURE_TRY(core::vfs::move_native_entry(target, written));
         }
         for (auto entry = move.folders.rbegin(); entry != move.folders.rend(); ++entry) {
             CONJURE_TRY_ASSIGN(const std::optional<core::vfs::native_entry_kind> created, kind_at(folder / *entry));
@@ -341,7 +452,8 @@ namespace {
     }
 
     /// <summary>
-    /// The error of an undo that stopped, with the place of the earlier files when some are still put aside.
+    /// The error of an undo that stopped, or of one that could not begin, with the place of the earlier files when some
+    /// are still put aside.
     /// </summary>
     [[nodiscard]] core::error undo_error(const std::filesystem::path &folder, const core::error &cause) {
         // Not known counts as yes: the person looks there then.
@@ -349,11 +461,14 @@ namespace {
         return core::error(
           cause.generic_code(),
           std::format(
-            "{}{}; the next export into '{}' tries again",
+            "{}; {}; the next export into '{}' tries again",
             cause.message(),
             isAside
-              ? std::format("; files of the earlier export are in '{}', keep them", to_utf8(folder / PREVIOUS_FOLDER))
-              : std::string(),
+              ? std::format("files of the earlier export are in '{}', keep them", to_utf8(folder / PREVIOUS_FOLDER))
+              : std::format(
+                  "no file of an earlier export is in '{}', which can be removed",
+                  to_utf8(folder / EXPORT_WORK_DIRECTORY)
+                ),
             to_utf8(folder)
           )
         );
@@ -456,6 +571,7 @@ core::result<export_move> export_folder::plan_move(std::span<const std::filesyst
         return std::find(earlier.begin(), earlier.end(), *relative.begin()) != earlier.end();
     };
     const std::filesystem::path written = output();
+    core::vfs::native_file_system newFiles(written, true);
     open.assign(1, std::filesystem::path());
     while (!open.empty()) {
         const std::filesystem::path parent = std::move(open.back());
@@ -468,12 +584,21 @@ core::result<export_move> export_folder::plan_move(std::span<const std::filesyst
             const std::filesystem::path relative = spelled(parent / entry.path.filename());
             const std::filesystem::path target = mFolder / relative;
             const bool isFolder = entry.kind == core::vfs::native_entry_kind::DIRECTORY;
+            export_file file = {.path = relative};
             if (isFolder) {
                 open.push_back(relative);
+            } else if (entry.kind != core::vfs::native_entry_kind::LINK) {
+                CONJURE_TRY_ASSIGN(const core::vfs::file_stat info, newFiles.stat(to_utf8(relative)));
+                file.size = info.size;
+                file.writeTime = info.writeTimeNanoseconds;
             }
             CONJURE_TRY_ASSIGN(const std::optional<core::vfs::native_entry_kind> present, kind_at(target));
             if (!present.has_value() || isReplaced(relative)) {
-                (isFolder ? move.folders : move.files).push_back(relative);
+                if (isFolder) {
+                    move.folders.push_back(relative);
+                } else {
+                    move.files.push_back(std::move(file));
+                }
                 continue;
             }
             std::error_code ignored = {};
@@ -492,7 +617,7 @@ core::result<export_move> export_folder::plan_move(std::span<const std::filesyst
             }
             if (!isFolder) {
                 move.aside.push_back(relative);
-                move.files.push_back(relative);
+                move.files.push_back(std::move(file));
             }
         }
     }
@@ -501,6 +626,8 @@ core::result<export_move> export_folder::plan_move(std::span<const std::filesyst
 
 core::result<void> export_folder::move_into_place(const export_move &move, std::vector<std::string> &warnings) {
     CONJURE_ASSERT(!mFolder.empty(), "export_folder::move_into_place needs a folder that was not moved yet");
+    // Before anything moves, so that the folder holds parts of two exports as shortly as can be.
+    CONJURE_TRY(flush_new_files(mFolder, move));
     CONJURE_TRY(write_state(mFolder, PHASE_MOVING, move));
     const core::result<void> moved = do_move(mFolder, move);
     if (!moved.has_value()) {
@@ -542,6 +669,19 @@ core::result<bool> conjure::engine::repair_interrupted_export(const std::filesys
     }
     CONJURE_TRY_ASSIGN(const work_folder_marks found, read_marks(work));
     if (!found.isExports) {
+        // Not known counts as yes here too.
+        const std::filesystem::path previous = folder / PREVIOUS_FOLDER;
+        if (holds_files(previous).value_or(true)) {
+            return core::error(
+              core::error_code::NOT_FOUND,
+              std::format(
+                "'{}' is missing, and '{}' holds files, which may be those of an earlier export: put them back or move "
+                "them somewhere else",
+                to_utf8(folder / STATE_FILE),
+                to_utf8(previous)
+              )
+            );
+        }
         return core::error(
           core::error_code::ALREADY_EXISTS,
           std::format(
@@ -564,7 +704,11 @@ core::result<bool> conjure::engine::repair_interrupted_export(const std::filesys
     CONJURE_TRY_ASSIGN(const work_folder_marks marks, read_marks(work));
     export_state state = {};
     if (marks.hasState) {
-        CONJURE_TRY_ASSIGN(state, read_state(folder));
+        core::result<export_state> read = read_state(folder);
+        if (!read.has_value()) {
+            return undo_error(folder, read.get_error());
+        }
+        state = std::move(read).value();
     }
     const bool hadEarlier = state.moving && !state.move.aside.empty();
     if (state.moving) {

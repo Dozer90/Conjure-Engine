@@ -17,19 +17,32 @@
 //   new/         the export being written
 //   previous/    what the move put aside: the files of the earlier export, and others the new one replaces
 //   state.json   marks the folder as an export's own and says how far it is: "writing", "moving" with what moves, or
-//                "moved" once only the removal is left (state.json.ended where the drive had no room to write that)
+//                "moved" once only the removal is left (state.json.ended where the drive had no room to write that).
+//                A path in it that leaves the chosen folder makes the file unreadable: nothing is moved or removed
 //   lock         held for as long as the export runs, so that no other export takes its folder for a leftover
 //
 // Whatever ends an export early, the chosen folder is as it was before: a failed move is undone at once, and that of a
 // killed process by repair_interrupted_export() (conjure/engine/export.h) from the names in state.json. While that says
-// "moving", nothing in previous/ is deleted. The files are renamed one by one, on Windows the earlier ones too: it
-// refuses to rename a folder while anything holds a file or a folder in it, and a virus scanner holds freshly written
-// files, an Explorer window or a terminal the folders it shows, neither of which stops the rename of a file. Elsewhere
-// the earlier folders go aside whole, which needs no right to change what is in them.
+// "moving", nothing in previous/ is deleted, and the new files are on the storage device before it stops saying so: a
+// power cut costs neither game. The undo takes a file back out of the chosen folder only when it is the one the export
+// wrote, by its size and write time. The files are renamed one by one, on Windows the earlier ones too: it refuses to
+// rename a folder while anything holds a file or a folder in it, and a virus scanner holds freshly written files, an
+// Explorer window or a terminal the folders it shows, neither of which stops the rename of a file. Elsewhere the
+// earlier folders go aside whole, which needs the right to change such a folder, not the ones in it.
 
 namespace conjure::engine {
 
     inline constexpr std::string_view EXPORT_WORK_DIRECTORY = ".conjure_export";
+
+    /// <summary>
+    /// A file of the new export: its path relative to the chosen folder, and by what the undo knows it again. Both are
+    /// 0 for a link.
+    /// </summary>
+    struct export_file {
+        std::filesystem::path path = {};
+        u64 size = 0;                       // bytes
+        u64 writeTime = 0;                  // core::vfs::file_stat::writeTimeNanoseconds
+    };
 
     /// <summary>
     /// What the final move does, in this order; every path is relative to the chosen folder.
@@ -39,7 +52,7 @@ namespace conjure::engine {
         std::vector<std::filesystem::path> emptied = {};    // Windows: the earlier export's folders, each after its
                                                             // parent; removed deepest first, and one that is held stays
         std::vector<std::filesystem::path> folders = {};    // created, each after its parent
-        std::vector<std::filesystem::path> files = {};      // renamed out of new/
+        std::vector<export_file> files = {};                // renamed out of new/
     };
 
     /// <summary>
@@ -83,9 +96,10 @@ namespace conjure::engine {
             [[nodiscard]] core::result<export_move> plan_move(std::span<const std::filesystem::path> earlier) const;
 
             /// <summary>
-            /// Does 'move' and removes .conjure_export. When any part fails, what was done is undone and the error
-            /// names the part. Once the export is in place nothing fails any more: when what was put aside cannot be
-            /// removed, 'warnings' names the folder, which the next export into the chosen folder removes.
+            /// Has the storage device take the new files, does 'move' and removes .conjure_export. When any part fails,
+            /// what was done is undone and the error names the part. Once the export is in place nothing fails any
+            /// more: when what was put aside cannot be removed, 'warnings' names the folder, which the next export into
+            /// the chosen folder removes.
             /// </summary>
             [[nodiscard]] core::result<void> move_into_place(
               const export_move &move,

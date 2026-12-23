@@ -291,23 +291,25 @@ folders go whole. The renames are written to `state.json` first.
 `do_move` that fails is undone at once by `undo_move`, which goes by what is where and so also finishes the undo of a
 killed process (`repair_interrupted_export`, called by `begin`); `project::load` refuses the folder until then. "Could
 not look" is never "not there" in it, and nothing in `previous/` is deleted while a file is left there after an undo.
+`state.json` lists each new file with its size and write time, by which the undo knows it again (`is_own_file`), and
+`read_state` refuses a path that leaves the folder (`stays_inside`). `flush_new_files` runs before the first rename.
 `state::fail` drops the `export_folder`, whose destructor removes it, and the folders `begin` created.
 
 What the move replaces is `find_earlier_export`'s answer (code sweep F461): only when the folder's `project.json` says
 `"cooked": true`, and only what an export writes there (`cooked/`, `managed/`, `modules/`, `shaders/` and step 5's
 files, links moved as links). `check_folder_use` refuses such a folder without `export_settings::replaceEarlierExport`,
-and a project's folder always, in `begin`, once step 2 holds the lock and before the move. In a folder
-that is no earlier export, or that is or holds one the export reads from (the distribution directory, the prebuilt SDK,
-the project, the running program's folder), only files of the same name are replaced and the report warns. `begin` asks
-`find_file_in_use` about the earlier export (a running game on Windows) and the move about every file that would go; it
-waits when the caller polls, and otherwise for two seconds. `check_space_for` compares what steps 3 to 5 copy with the free space, in `begin` and after
-the cook. `export_report::steps` lists the steps that did work and
-`skippedSteps` the rest (code sweep F080 (e)), and step 6 points `scripting.assembly` at `managed/` once step 3
-published the game's assembly (F080 (d)). Before it builds, step 3 adds the `Conjure.Ui` reference to a scripts project
-written before Conjure.Ui existed (`add_ui_reference_to_game_project` in `dotnet_sdk.cpp`, which the editor's
-`script.compile` and `ui.generate` share), with a report note; one it cannot update is built as it is, with a warning.
-`export_pipeline::runtime_component_files()` names what step 5 takes from a distribution directory for each runtime
-component, which the editor's check of its player folder uses.
+and a project's folder, or one whose `project.json` cannot be read, always, in `begin`, once step 2 holds the lock and
+before the move. In a folder that is no earlier export, or that is or holds one the export reads from (the distribution
+directory, the prebuilt SDK, the project, the running program's folder), only files of the same name are replaced and
+the report warns. `begin` asks `find_file_in_use` about the earlier export (a running game on Windows) and the move
+about every file that would go; it waits when the caller polls, and otherwise for two seconds. `check_space_for`
+compares what steps 3 to 5 copy with the free space, in `begin` and after the cook. `export_report::steps` lists the
+steps that did work and `skippedSteps` the rest (code sweep F080 (e)), and step 6 points `scripting.assembly` at
+`managed/` once step 3 published the game's assembly (F080 (d)). Before it builds, step 3 adds the `Conjure.Ui`
+reference to a scripts project written before Conjure.Ui existed (`add_ui_reference_to_game_project` in
+`dotnet_sdk.cpp`, which the editor's `script.compile` and `ui.generate` share), with a report note; one it cannot update
+is built as it is, with a warning. `export_pipeline::runtime_component_files()` names what step 5 takes from a
+distribution directory for each runtime component, which the editor's check of its player folder uses.
 
 The game's UI (`docs/design/19_ui_system.md` 12.8, 18.5): step 2 always includes the registry `ui.registry` names
 (`cook_settings::alwaysInclude`, never a root, so a project with no startup scene still cooks every asset) and runs the

@@ -75,7 +75,8 @@
 // What the move replaces (code sweep F461). A <dir> whose project.json says "cooked": true holds an earlier export,
 // which is replaced only with export_settings::replaceEarlierExport (ALREADY_EXISTS (core) otherwise, before any work,
 // and again when step 2 begins and before the move, for a game that appeared since). A project.json that is any other
-// JSON object is a project's, which no export replaces: BAD_ARGUMENTS, at the same three times.
+// JSON object is a project's, which no export replaces, and one that is no JSON object may be: BAD_ARGUMENTS for both,
+// at the same three times.
 // What an export writes goes then: cooked/, managed/, modules/, shaders/, CONTENT_NOTICES.txt, project.json and the
 // files step 5 copies. A link is removed as a link and what it points at stays; a link named like one of those folders
 // is refused before any work where the export writes that folder (EXPORT_FAILED). Any other file stays. A <dir> without
@@ -370,8 +371,10 @@ namespace conjure::engine {
     /// way what the killed export left in .conjure_export there is gone. Every export does this for its own output
     /// directory, so only a host that knows of an earlier one calls it. ALREADY_EXISTS (core) when .conjure_export was
     /// not made by an export, INVALID_STATE (core) while another export writes into the folder, UNSUPPORTED (core) when
-    /// another version of Conjure left it; any other error names the file that could not be moved or removed, and a
-    /// later call goes on from there.
+    /// another version of Conjure left it, NOT_FOUND (core) when it lost its state.json but holds files that were put
+    /// aside, PERMISSION_DENIED (core) when that file names a path outside 'folder'. Any other error names the file
+    /// that is in the way (a file is removed from 'folder' only when it is the one the killed export wrote) or could
+    /// not be moved or removed, and a later call goes on from there.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<bool> repair_interrupted_export(const std::filesystem::path &folder);
 

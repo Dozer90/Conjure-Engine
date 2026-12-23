@@ -504,7 +504,8 @@ namespace {
     /// What the project.json directly in a folder says the folder is.
     /// </summary>
     enum class folder_use : u8 {
-        OTHER,          // no project.json, or one that is no JSON object
+        OTHER,          // no project.json
+        UNREADABLE,     // one that is no JSON object: a project's or an exported game's with a mistake in it
         PROJECT,        // a project somebody works on
         EXPORTED_GAME   // "cooked" is true, which step 6 writes and no project has (code sweep F461)
     };
@@ -529,13 +530,13 @@ namespace {
         const core::result<core::json::document> parsed = core::json::document::parse_file(file);
         if (!parsed.has_value()) {
             if (parsed.get_error().generic_code() == core::error_code::PARSE_FAILURE) {
-                return folder_use::OTHER;
+                return folder_use::UNREADABLE;
             }
             return parsed.get_error();
         }
         const core::json::value root = parsed.value().root();
         if (!root.is_object()) {
-            return folder_use::OTHER;
+            return folder_use::UNREADABLE;
         }
         const core::json::value cooked = root["cooked"];
         return cooked.is_bool() && cooked.as_bool() ? folder_use::EXPORTED_GAME : folder_use::PROJECT;
@@ -543,9 +544,10 @@ namespace {
 
     /// <summary>
     /// What 'folder' is, or why an export must not write into it: BAD_ARGUMENTS for a project's folder, whose
-    /// project.json the export would replace, and ALREADY_EXISTS (core) for an exported game unless 'replaces' says
-    /// that the person agreed. EXPORT_FAILED naming 'step' when nobody can tell. Asked before step 1, again once step 2
-    /// has the folder for itself and again before the move: another export, or a person, may have put a game there.
+    /// project.json the export would replace, and for one whose project.json nobody can tell anything from, and
+    /// ALREADY_EXISTS (core) for an exported game unless 'replaces' says that the person agreed. EXPORT_FAILED naming
+    /// 'step' when nobody can tell. Asked before step 1, again once step 2 has the folder for itself and again before
+    /// the move: another export, or a person, may have put a game there.
     /// </summary>
     [[nodiscard]] core::result<folder_use> check_folder_use(
       std::string_view step,
@@ -556,10 +558,17 @@ namespace {
         if (!use.has_value()) {
             return export_error(step, use.get_error());
         }
+        const std::string file = display_utf8(folder / PROJECT_FILE_NAME);
+        if (use.value() == folder_use::UNREADABLE) {
+            return core::make_error(
+              engine_error::BAD_ARGUMENTS,
+              std::format("'{}' can't be read as a project. Repair it, or choose another folder.", file)
+            );
+        }
         if (use.value() == folder_use::PROJECT) {
             return core::make_error(
               engine_error::BAD_ARGUMENTS,
-              std::format("'{}' is a Conjure project. Choose another folder.", display_utf8(folder))
+              std::format("'{}' belongs to a project, and the export would replace it. Choose another folder.", file)
             );
         }
         if (use.value() == folder_use::EXPORTED_GAME && !replaces) {
@@ -699,7 +708,8 @@ namespace {
             // The warning names what stays; the move's names the files the export replaces.
             found.warning = std::format(
               "the output folder '{}' holds {} but no project.json of an earlier export (\"cooked\": true), so nothing "
-              "in it was removed; files this export does not write again stay there and ship with it",
+              "in it was removed; files this export does not write again stay there and ship with it. The next export "
+              "into this folder replaces cooked/, managed/, modules/ and shaders/ with everything in them",
               display_utf8(folder),
               joined_names(owned)
             );
