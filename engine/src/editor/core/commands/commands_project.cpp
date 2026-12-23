@@ -194,7 +194,7 @@ namespace conjure::editor::support {
             // the window asks it before the unsaved-changes prompt.
             const project_trust *trust = context.trust();
             if (trust == nullptr || trust->is_trusted(root)) {
-                CONJURE_TRY(require_clean_or_discard(context, invocation.args));
+                CONJURE_TRY(require_clean_or_discard(invocation));
             }
             const core::result<void> requested = context.host()->request_open_project(root);
             if (!requested.has_value()) {
@@ -784,25 +784,21 @@ namespace conjure::editor::support {
         /// </summary>
         class export_progress {
             private:
-                event_broadcaster *mEvents = nullptr;
-                std::string mStep = "";
-                std::string mWaitingFor = "";
-                f32 mFraction = 0.0f;
+                editor_context *mContext = nullptr;
+                export_status mStatus = {};
                 u32 mClientId = 0;
 
             public:
                 /// <summary>
-                /// 'events' outlives this: the editor's context owns both it and the frame task that exports.
+                /// 'context' outlives this: it owns the frame task that exports.
                 /// </summary>
-                export_progress(event_broadcaster &events, u32 clientId) :
-                    mEvents(&events),
+                export_progress(editor_context &context, u32 clientId) :
+                    mContext(&context),
                     mClientId(clientId) {}
 
             public:
                 void tell_step(std::string_view step, f32 fraction) {
-                    mStep = step;
-                    mFraction = fraction;
-                    mWaitingFor.clear();
+                    mStatus = {.step = std::string(step), .waitingFor = "", .fraction = fraction};
                     emit();
                 }
 
@@ -810,24 +806,26 @@ namespace conjure::editor::support {
                 /// 'text' is export_run::waiting_for(); told once, not in every frame that waits.
                 /// </summary>
                 void tell_waiting(std::string_view text) {
-                    if (text != mWaitingFor) {
-                        mWaitingFor = text;
+                    if (text != mStatus.waitingFor) {
+                        mStatus.waitingFor = text;
                         emit();
                     }
                 }
 
             private:
                 void emit() const {
+                    // Kept for a panel that begins to look in the middle.
+                    mContext->set_export_status(mStatus);
                     core::json::document data = core::json::object({
                       {"operation", "project.export"},
-                      {"fraction", mFraction},
-                      {"message", std::string_view(mStep)},
+                      {"fraction", mStatus.fraction},
+                      {"message", std::string_view(mStatus.step)},
                       {"clientId", mClientId},
                     });
-                    if (!mWaitingFor.empty()) {
-                        data.set("waitingFor", std::string_view(mWaitingFor));
+                    if (!mStatus.waitingFor.empty()) {
+                        data.set("waitingFor", std::string_view(mStatus.waitingFor));
                     }
-                    mEvents->emit(editor_event::PROGRESS, std::move(data));
+                    mContext->events().emit(editor_event::PROGRESS, std::move(data));
                 }
         };
 
@@ -937,16 +935,17 @@ namespace conjure::editor::support {
                 /// How the next piece of the export waits, for a tool or for a file in use. Nothing is drawn or
                 /// answered in a headless --exec or --export run while it exports: it sleeps until a tool has ended.
                 /// A file in use is waited for only while somebody could close the program that uses it, the person at
-                /// the window or a client that reads waitingFor and can still cancel; with neither, the export waits a
-                /// moment and then fails.
+                /// the window or a client that reads waitingFor and can still cancel (for a file that editor.exec_file
+                /// runs, the client that asked for the file); with neither, the export waits a moment and then fails.
                 /// </summary>
                 [[nodiscard]] engine::export_wait wait_for(editor_context &context) const {
                     if (context.is_unattended() && context.is_headless()) {
                         return engine::export_wait::BLOCK;
                     }
                     const protocol_server *server = context.server();
+                    const u32 asker = context.issuer_of(mRequest.clientId);
                     const bool hasClient = mRequest.reply.is_valid() &&
-                      (server == nullptr || !server->input_ended(mRequest.clientId));
+                      (server == nullptr || !server->input_ended(asker));
                     const bool isWatched = !context.is_unattended() && (hasClient || !context.is_headless());
                     return mRun->waiting_for().empty() || isWatched ? engine::export_wait::POLL
                                                                     : engine::export_wait::BLOCK;
@@ -1125,7 +1124,7 @@ namespace conjure::editor::support {
             request.note =
               std::make_unique<export_note>(context.project()->root_directory(), settings.outputDirectory);
             const std::shared_ptr<export_progress> progress =
-              std::make_shared<export_progress>(context.events(), invocation.clientId);
+              std::make_shared<export_progress>(context, invocation.clientId);
             engine::export_pipeline pipeline(exportContext);
             core::result<std::unique_ptr<engine::export_run>> started = pipeline.begin(
               settings,

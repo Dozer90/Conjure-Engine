@@ -54,6 +54,7 @@ namespace conjure::editor::ui {
             bool mFollows = false;
             bool mWaiting = false;                      // mStatus says what the person has to do for the export to end
             bool mFailed = false;                       // the last export ended in an error: mStatus says which
+            bool mRefused = false;                      // the person's own export did not start: another one runs
 
         public:
             export_dialog();
@@ -64,7 +65,8 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// The directory field (DIRECTORY_KEY) and Export (EXPORT_KEY), both disabled while an export runs, then
-            /// Cancel (CANCEL_KEY), the progress and what the export does or, in the warning colour, waits for; after
+            /// Cancel (CANCEL_KEY), the progress and what the export does or, in the warning colour, waits for, and
+            /// under that, in the error colour, that the person's own export did not start because of it; after
             /// it the status of the last one with each of its warnings under it (in the warning colour); without a
             /// project, a hint alone. While asks_to_replace(), the question over it all: Replace exports again and
             /// replaces the game, Cancel and Escape leave everything as it is.
@@ -115,8 +117,8 @@ namespace conjure::editor::ui {
             void take_progress();
 
             /// <summary>
-            /// Shows an export that something else started: its answer goes there, so the dialog reads the progress
-            /// events and sees the end in editor_context::export_cancel_flag().
+            /// Shows an export that something else started, from the step it has reached: its answer goes there, so
+            /// the dialog reads the progress events and sees the end in editor_context::export_cancel_flag().
             /// </summary>
             void follow_export(editor_context &context);
 

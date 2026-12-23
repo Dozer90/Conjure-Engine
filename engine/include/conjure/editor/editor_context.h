@@ -133,6 +133,15 @@ namespace conjure::editor {
     };
 
     /// <summary>
+    /// How far a project.export is, as its last progress event said.
+    /// </summary>
+    struct export_status {
+        std::string step = "";              // of export_pipeline::STEP_NAMES, "done" after the last; empty: none yet
+        std::string waitingFor = "";        // what the person has to do before the export can go on; empty: nothing
+        f32 fraction = 0.0f;
+    };
+
+    /// <summary>
     /// How the editor session presents itself, fixed for the context's lifetime (is_headless() and offscreen()
     /// read it back). One enum instead of two bools, so an off-screen session with a window cannot be expressed.
     /// </summary>
@@ -206,6 +215,21 @@ namespace conjure::editor {
             };
 
         private:
+            /// <summary>
+            /// A request that waits for a running export, and scene_edits() of when it began to.
+            /// </summary>
+            struct held_request {
+                protocol_request request = {};
+                u64 sceneEdits = 0;
+            };
+
+            struct sink_entry {
+                response_sink sink = {};
+                u32 clientId = 0;
+                u32 issuer = 0;                 // see issuer_of()
+            };
+
+        private:
             engine::application *mEngine = nullptr;
             editor_host *mHost = nullptr;
             protocol_server *mServer = nullptr;
@@ -236,12 +260,13 @@ namespace conjure::editor {
             // keeps them (code sweep F091).
             std::vector<protocol_request> mDeferredInbound = {};
             // An editor.quit or project.open sent while an export runs, and what its client sent after it.
-            std::vector<protocol_request> mHeldForExport = {};
+            std::vector<held_request> mHeldForExport = {};
             std::vector<protocol_response> mResponses = {};
-            std::vector<std::pair<u32, response_sink>> mResponseSinks = {};
+            std::vector<sink_entry> mResponseSinks = {};
             std::vector<std::unique_ptr<frame_task>> mFrameTasks = {};
             std::weak_ptr<void> mScriptCompileToken = {};   // held by the running script.compile task
             std::weak_ptr<bool> mExportCancel = {};         // held by the running project.export task
+            export_status mExportStatus = {};
             std::string mScenePath = "";
             std::string mDotnetExecutable = "dotnet";
             // Where project.export finds the managed SDK it ships (owner decision OWN-INSTALL); set by the constructor.
@@ -255,6 +280,7 @@ namespace conjure::editor {
             f32 mViewportAspect = DEFAULT_VIEWPORT_ASPECT;
             u64 mRevision = 0;
             u64 mSceneGeneration = 0;                       // see scene_generation()
+            u64 mSceneEdits = 0;                            // see scene_edits()
             u64 mAssetFolderRevision = 0;                   // see asset_folder_revision()
             u64 mLastLogSeq = 0;
             usize mRequestsPerFrame = protocol_server::DEFAULT_REQUESTS_PER_FRAME;
@@ -699,6 +725,17 @@ namespace conjure::editor {
 
             void set_scene_dirty(bool dirty) noexcept {
                 mSceneDirty = dirty;
+                if (dirty) {
+                    ++mSceneEdits;
+                }
+            }
+
+            /// <summary>
+            /// Advances whenever the scene is marked dirty, also when it was dirty before: a request that waits
+            /// compares it to tell whether the unsaved changes are still the ones its client knew of.
+            /// </summary>
+            [[nodiscard]] u64 scene_edits() const noexcept {
+                return mSceneEdits;
             }
 
             /// <summary>
@@ -852,6 +889,17 @@ namespace conjure::editor {
             [[nodiscard]] bool waits_for_export(std::string_view command) const noexcept;
 
             /// <summary>
+            /// How far the running project.export is, or how far the last one came.
+            /// </summary>
+            [[nodiscard]] const export_status &last_export_status() const noexcept {
+                return mExportStatus;
+            }
+
+            void set_export_status(export_status status) {
+                mExportStatus = std::move(status);
+            }
+
+            /// <summary>
             /// Registers the flag the running project.export task owns (see export_cancel_flag).
             /// </summary>
             void set_export_cancel_flag(const std::shared_ptr<bool> &flag) noexcept {
@@ -915,10 +963,17 @@ namespace conjure::editor {
 
             /// <summary>
             /// Routes the responses of a client to an in-process sink instead of the server (the headless
-            /// runner registers its exec client here). A later registration for the same id replaces it.
+            /// runner registers its exec client here). A later registration for the same id replaces it. 'issuer' is
+            /// the client whose request the in-process one carries out (editor.exec_file); 0: nobody's.
             /// </summary>
-            void register_response_sink(u32 clientId, response_sink sink);
+            void register_response_sink(u32 clientId, response_sink sink, u32 issuer = 0);
             void unregister_response_sink(u32 clientId);
+
+            /// <summary>
+            /// The client on whose behalf 'clientId' sends its requests, through any number of files; itself for a
+            /// client that sends its own.
+            /// </summary>
+            [[nodiscard]] u32 issuer_of(u32 clientId) const noexcept;
 
             /// <summary>
             /// Hands a response to its client's sink or to the server.
@@ -975,6 +1030,11 @@ namespace conjure::editor {
             /// and neither does what the client's token refuses.
             /// </summary>
             [[nodiscard]] bool hold_for_export(protocol_request &request);
+
+            /// <summary>
+            /// The export has ended: hands what waited for it to the frame's requests, ahead of the others.
+            /// </summary>
+            void release_held_requests();
     };
 
     /// <summary>

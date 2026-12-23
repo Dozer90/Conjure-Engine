@@ -14,6 +14,7 @@
 #include "conjure/editor/editor_command.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/kit/kit.h"
+#include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/export_dialog.h"
@@ -559,6 +560,54 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK(editor.context().events().client_count() == clientsBefore);
     }
 
+    TEST_CASE("export_dialog - an export that began before the dialog looked is shown at the step it has reached") {
+        // The dialog began to listen after the first events and said "Building the game's module" at 0 % until the
+        // next one, through the whole cook, and never named the file an export already waited for.
+        testing::log_capture logs = {};
+        editor_test::headless_editor editor(exporting_editor());
+        (void) editor.ok("scene.save");
+        export_dialog dialog = {};
+        dialog.set_open(true);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_dialog(editor, dialog, scope);
+        SUBCASE("a client's request runs, and does the first step, in one frame") {
+            const std::filesystem::path output = editor.project_directory() / "agent_export";
+            editor_test::loopback_session session(editor);
+            protocol_request request = {};
+            request.id = make_id(1);
+            request.command = "project.export";
+            request.args = core::json::object({{"directory", output.generic_string()}, {"copyRuntime", false}});
+            session.client().send_raw(serialise(request) + "\n");
+            editor.pump(1);
+            REQUIRE(editor.context().export_cancel_flag() != nullptr);
+            draw_dialog(editor, dialog, scope);
+            draw_dialog(editor, dialog, scope);
+            CHECK(dialog.status() == "Preparing the assets");
+            check_bar(1.0f / 6.0f);
+            finish_export(editor, dialog);
+            CHECK(dialog.status() == "The export is finished.");
+        }
+        SUBCASE("it waits for a person") {
+            // What a running export's task holds, and what it has said.
+            std::shared_ptr<bool> running = std::make_shared<bool>(false);
+            const std::string_view held = "'game.exe' is in use: close the program that uses it to finish the export";
+            editor.context().set_export_status(
+              {.step = "write_project", .waitingFor = std::string(held), .fraction = 5.0f / 6.0f}
+            );
+            editor.context().set_export_cancel_flag(running);
+            draw_dialog(editor, dialog, scope);
+            draw_dialog(editor, dialog, scope);
+            const kit::record_item *asked = find_text(kit::widget_kind::LABEL, held);
+            REQUIRE(asked != nullptr);
+            CHECK(asked->text == kit::colour_token::WARNING);
+            check_bar(5.0f / 6.0f);
+            running.reset();
+            draw_dialog(editor, dialog, scope);
+            CHECK_FALSE(dialog.is_running());
+        }
+    }
+
     TEST_CASE("export_dialog - \"...\" opens at a relative folder under the project root, where the export writes") {
         editor_test::headless_editor editor = {};
         export_dialog dialog = {};
@@ -726,6 +775,58 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK(dialog.status().starts_with("exported"));
         CHECK_FALSE(std::filesystem::exists(mark));
         CHECK(std::filesystem::is_regular_file(output / "project.json"));
+    }
+
+    TEST_CASE("export_dialog - Replace says that another export is running when one has begun under the question") {
+        // The question closed without a word, and nothing was exported.
+        testing::log_capture logs = {};
+        editor_test::headless_editor editor(exporting_editor());
+        (void) editor.ok("scene.save");
+        export_dialog dialog = {};
+        dialog.set_open(true);
+        const std::filesystem::path output = editor.project_directory() / "asked_export";
+        const std::filesystem::path mark = output / "cooked" / "mark.bin";
+        dialog.set_directory(output.generic_string());
+        dialog.start_export(editor.context());
+        finish_export(editor, dialog);
+        REQUIRE_FALSE(dialog.failed());
+        std::ofstream(mark) << "of the first export";
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        const auto frames = [&](u32 count) {
+            for (u32 frame = 0; frame < count; ++frame) {
+                draw_dialog(editor, dialog, scope);
+            }
+        };
+        dialog.start_export(editor.context());
+        finish_export(editor, dialog);
+        frames(3);
+        REQUIRE(dialog.asks_to_replace());
+
+        const std::filesystem::path other = editor.project_directory() / "agent_export";
+        editor_test::parked_client agent(editor);
+        REQUIRE_FALSE(agent.dispatch(
+          "project.export",
+          core::json::object({{"directory", other.generic_string()}, {"copyRuntime", false}})
+        ).has_value());
+        frames(1);
+        REQUIRE(dialog.asks_to_replace());
+        ImGui::ActivateItemByID(recorded("confirm").id);
+        frames(3);
+        CHECK_FALSE(dialog.asks_to_replace());
+        const std::string_view text = "Another export is running. Wait for it, or cancel it.";
+        const kit::record_item *said = find_text(kit::widget_kind::LABEL, text);
+        REQUIRE(said != nullptr);
+        CHECK(said->text == kit::colour_token::ERR);
+        // Beside what the running one does, until it ends.
+        CHECK(dialog.is_running());
+        CHECK(find_text(kit::widget_kind::LABEL, "Building the game's module") != nullptr);
+        finish_export(editor, dialog);
+        frames(2);
+        CHECK(find_text(kit::widget_kind::LABEL, text) == nullptr);
+        CHECK(dialog.status() == "The export is finished.");
+        CHECK(std::filesystem::is_regular_file(mark));
+        CHECK(std::filesystem::is_regular_file(other / "project.json"));
     }
 
     TEST_CASE("export_dialog - zero canary vertices and zero stock items in every built-in theme at 100 and 150 % "

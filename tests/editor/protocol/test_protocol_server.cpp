@@ -2200,6 +2200,19 @@ TEST_SUITE("editor/protocol/protocol_server") {
             }));
             CHECK(std::filesystem::is_regular_file(game));
         }
+        SUBCASE("editor.quit, and the client leaves as the export ends") {
+            commands.emplace_back("editor.quit", core::json::document::object());
+            client.send_raw(pipelined_packet(commands));
+            editor.pump(1);
+            REQUIRE(editor_test::pump_until(editor, [&editor]() {
+                return editor.context().export_cancel_flag() == nullptr;
+            }));
+            REQUIRE_FALSE(editor.application().is_quit_requested());
+            client.disconnect();
+            editor.pump(2);
+            CHECK(editor.application().is_quit_requested());
+            CHECK(std::filesystem::is_regular_file(game));
+        }
         SUBCASE("project.open, with a request behind it that runs on the new project") {
             commands.emplace_back("project.open", core::json::object({{"path", next.generic_string()}}));
             commands.emplace_back("project.info", core::json::document::object());
@@ -2223,6 +2236,138 @@ TEST_SUITE("editor/protocol/protocol_server") {
             CHECK(editor.application().is_quit_requested());
             CHECK_FALSE(std::filesystem::exists(output));
         }
+    }
+
+    TEST_CASE("project.export - discard in a request that waited for the export drops only what its client knew of") {
+        // An agent sent the export and editor.quit {discard: true} at once; what the person at the window did while
+        // the export ran was dropped without a question.
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        (void) editor.create_entity("known");
+        const std::filesystem::path output = editor.project_directory() / "exported";
+        const std::filesystem::path next = editor.project_directory() / "next";
+        editor_test::write_project(next, "Next");
+        editor.trust_project(next);
+        editor_test::loopback_session session(editor);
+        loopback_client &client = session.client();
+        std::vector<pipelined_command> commands = {
+          {"project.export", core::json::object({
+            {"directory", output.generic_string()},
+            {"copyRuntime", false},
+            {"publishManaged", false},
+          })},
+        };
+        const core::json::document discard = core::json::object({{"discard", true}});
+        const core::json::document open = core::json::object({{"path", next.generic_string()}, {"discard", true}});
+        const auto isKept = [&editor](std::string_view name) {
+            return editor.ok("entity.find", core::json::object({{"name", name}})).root()["total"].as_u64() == 1;
+        };
+        const auto auditLines = [&editor](std::string_view command) {
+            const std::string text =
+              editor_test::read_text_file(editor.project_directory() / ".conjure" / "ai_audit.log");
+            const std::string wanted = std::format(R"("cmd":"{}")", command);
+            usize count = 0;
+            for (usize at = text.find(wanted); at != std::string::npos; at = text.find(wanted, at + 1)) {
+                ++count;
+            }
+            return count;
+        };
+
+        SUBCASE("editor.quit is refused, and the log says why") {
+            commands.emplace_back("editor.quit", discard);
+            client.send_raw(pipelined_packet(commands));
+            editor.pump(1);
+            (void) editor.create_entity("made_meanwhile");
+            const std::vector<protocol_response> responses = pump_responses(editor, client, commands.size());
+            CHECK(responses[0].ok);
+            CHECK(responses[1].errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(responses[1].errorMessage.find("the scene was changed while the request waited") == 0);
+            CHECK_FALSE(editor.application().is_quit_requested());
+            CHECK(isKept("made_meanwhile"));
+            CHECK(editor.log().contains(core::log_level::WARN, "waited for an export and was then refused: the scene"));
+            CHECK(auditLines("editor.quit") == 1);
+            // Sent again, it counts: whoever sends it now was told.
+            CHECK(session.request("editor.quit", discard).ok);
+            CHECK(editor.application().is_quit_requested());
+        }
+        SUBCASE("editor.quit is refused although its client has left") {
+            commands.emplace_back("editor.quit", discard);
+            client.send_raw(pipelined_packet(commands));
+            editor.pump(1);
+            client.disconnect();
+            (void) editor.create_entity("made_meanwhile");
+            REQUIRE(editor_test::pump_until(editor, [&editor]() {
+                return editor.context().export_cancel_flag() == nullptr;
+            }));
+            editor.pump(2);
+            CHECK_FALSE(editor.application().is_quit_requested());
+            CHECK(editor.log().contains(core::log_level::WARN, "waited for an export and was then refused: the scene"));
+            CHECK(auditLines("editor.quit") == 1);
+        }
+        SUBCASE("project.open is refused, and a scene.new {discard} behind it as well") {
+            commands.emplace_back("project.open", open);
+            commands.emplace_back("scene.new", core::json::object({{"name", "other"}, {"discard", true}}));
+            client.send_raw(pipelined_packet(commands));
+            editor.pump(1);
+            (void) editor.create_entity("made_meanwhile");
+            const std::vector<protocol_response> responses = pump_responses(editor, client, commands.size());
+            CHECK(responses[1].errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(responses[2].errorCode == protocol_error_code::INVALID_ARGS);
+            editor.pump(2);
+            CHECK(editor.context().project()->description().name == "editor_test");
+            CHECK(isKept("made_meanwhile"));
+        }
+        SUBCASE("without a change meanwhile it drops what the client knew of") {
+            commands.emplace_back("project.open", open);
+            client.send_raw(pipelined_packet(commands));
+            check_answered_in_order(pump_responses(editor, client, commands.size()), commands);
+            editor.pump(2);
+            CHECK(editor.context().project()->description().name == "Next");
+        }
+        SUBCASE("a change that was saved is none") {
+            commands.emplace_back("editor.quit", discard);
+            client.send_raw(pipelined_packet(commands));
+            editor.pump(1);
+            (void) editor.create_entity("made_meanwhile");
+            (void) editor.ok("scene.save");
+            check_answered_in_order(pump_responses(editor, client, commands.size()), commands);
+            CHECK(editor.application().is_quit_requested());
+            CHECK(auditLines("editor.quit") == 1);
+        }
+    }
+
+    TEST_CASE("editor.exec_file - an editor.quit in a file that waited for an export drops no newer change") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const std::filesystem::path file = editor.project_directory() / "quit.json";
+        std::string commands = R"([{"cmd":"editor.quit","args":{"discard":true}}])";
+        std::shared_ptr<bool> running = nullptr;
+        SUBCASE("another client's export") {
+            // What a running export's task holds.
+            running = std::make_shared<bool>(false);
+            editor.context().set_export_cancel_flag(running);
+        }
+        SUBCASE("the file's own export") {
+            commands = R"([{"cmd":"project.export","args":{"directory":"exported","copyRuntime":false,)"
+                       R"("publishManaged":false}},{"cmd":"editor.quit","args":{"discard":true}}])";
+        }
+        {
+            std::ofstream output(file, std::ios::binary | std::ios::trunc);
+            REQUIRE(output.is_open());
+            output << commands;
+        }
+        editor_test::parked_client client(editor);
+        REQUIRE_FALSE(
+          client.dispatch("editor.exec_file", core::json::object({{"path", file.generic_string()}})).has_value()
+        );
+        editor.pump(2);
+        REQUIRE(editor.context().export_cancel_flag() != nullptr);
+        (void) editor.create_entity("made_meanwhile");
+        running.reset();
+        const protocol_response summary = client.wait();
+        CHECK(summary.result.root()["failed"].as_u64() == 1);
+        CHECK_FALSE(editor.application().is_quit_requested());
+        CHECK(editor.context().scene_dirty());
     }
 
     TEST_CASE("editor.exec_file - an editor.quit in a file waits for another client's export") {

@@ -68,15 +68,24 @@ namespace conjure::editor::support {
                 exec_summary mSummary = {};
                 editor_context *mContext = nullptr;         // set with the sink; the context outlives its tasks
                 usize mNext = 0;
+                std::optional<u64> mWaitingSince = std::nullopt;    // scene_edits() when the file met an export
+                std::optional<u64> mChangedScene = std::nullopt;    // for the rest of the file: see protocol_request
                 u32 mClientId = 0;                          // the private client, registered on the first tick
+                u32 mIssuer = 0;
                 bool mKeepGoing = false;
                 bool mWaiting = false;
                 bool mSinkInstalled = false;
 
             public:
-                exec_file_task(std::vector<protocol_request> requests, async_reply reply, bool keepGoing) :
+                exec_file_task(
+                  std::vector<protocol_request> requests,
+                  async_reply reply,
+                  u32 issuer,
+                  bool keepGoing
+                ) :
                     mRequests(std::move(requests)),
                     mReply(reply),
+                    mIssuer(issuer),
                     mKeepGoing(keepGoing) {}
 
                 ~exec_file_task() override {
@@ -98,9 +107,10 @@ namespace conjure::editor::support {
                         // observed here without touching the issuing client's stream.
                         mContext = &context;
                         mClientId = context.events().register_client({});
-                        context.register_response_sink(mClientId, [this](const protocol_response &response) {
+                        const auto capture = [this](const protocol_response &response) {
                             mCaptured = response;
-                        });
+                        };
+                        context.register_response_sink(mClientId, capture, mIssuer);
                         mSinkInstalled = true;
                     }
                     for (u32 budget = 0; budget < 64; ++budget) {
@@ -131,10 +141,17 @@ namespace conjure::editor::support {
                         if (context.waits_for_export(mRequests[mNext].command)) {
                             // Another client's export: the file goes on once it has ended.
                             mReply.exempt_from_timeout();
+                            mWaitingSince = mWaitingSince.value_or(context.scene_edits());
+                            mRequests[mNext].waited = true;
                             return false;
                         }
                         protocol_request request = mRequests[mNext];
                         ++mNext;
+                        if (mWaitingSince.has_value() && *mWaitingSince != context.scene_edits()) {
+                            mChangedScene = context.scene_generation();
+                        }
+                        mWaitingSince.reset();
+                        request.changedScene = mChangedScene;
                         request.clientId = mClientId;
                         if (context.project() != nullptr) {
                             headless_runner::expand_placeholders(request, context.project()->root_directory());
@@ -143,6 +160,10 @@ namespace conjure::editor::support {
                         const std::optional<protocol_response> response = context.dispatcher().dispatch(request);
                         if (!response.has_value()) {
                             mWaiting = true;
+                            if (context.dispatcher().has_request_without_timeout(mClientId)) {
+                                // The file's own export: whoever wrote the rest did not know what changes meanwhile.
+                                mWaitingSince = context.scene_edits();
+                            }
                             return false;
                         }
                         record(*response);
@@ -280,7 +301,7 @@ namespace conjure::editor::support {
               headless_runner::parse_command_file(buffer.str())
             );
             invocation.context.add_frame_task(
-              std::make_unique<exec_file_task>(std::move(requests), invocation.reply, keepGoing)
+              std::make_unique<exec_file_task>(std::move(requests), invocation.reply, invocation.clientId, keepGoing)
             );
             return command_outcome{};
         }
@@ -300,6 +321,9 @@ namespace conjure::editor::support {
                   "the scene has unsaved changes and no file to save them to: scene.save_as first, or pass discard: "
                   "true instead of saveChanges"
                 );
+            }
+            if (!save) {
+                CONJURE_TRY(require_current_discard(invocation));
             }
             if (unsaved && !save && !bool_or(invocation.args, "discard", false)) {
                 return invalid_args(

@@ -40,6 +40,8 @@ namespace conjure::editor::ui {
         // What the progress of an export that worked says after its last step.
         constexpr std::string_view DONE_STEP = "done";
 
+        constexpr std::string_view OTHER_EXPORT_TEXT = "Another export is running. Wait for it, or cancel it.";
+
         /// <summary>
         /// A step's text; for a name that is no step (DONE_STEP), the last step's.
         /// </summary>
@@ -59,9 +61,7 @@ namespace conjure::editor::ui {
     /// </summary>
     struct export_dialog::export_state {
         std::optional<protocol_response> response = std::nullopt;
-        std::string step = "";
-        std::string waitingFor = "";        // what the person has to do before the export can go on; empty: nothing
-        f32 fraction = 0.0f;
+        export_status status = {};
         u32 clientId = 0;
         bool registered = false;
     };
@@ -75,7 +75,9 @@ namespace conjure::editor::ui {
     }
 
     void export_dialog::update(editor_context &context) {
-        if (mState == nullptr && context.export_cancel_flag() != nullptr) {
+        if (context.export_cancel_flag() == nullptr) {
+            mRefused = false;
+        } else if (mState == nullptr) {
             follow_export(context);
         }
         if (!mRunning || mState == nullptr) {
@@ -85,8 +87,9 @@ namespace conjure::editor::ui {
         if (mFollows) {
             if (context.export_cancel_flag() == nullptr) {
                 // Its answer went to whoever started it; the steps tell how it ended.
-                mStatus = mState->step == DONE_STEP ? "The export is finished."
-                                                    : "The export did not finish. The folder is as it was before.";
+                const bool isDone = mState->status.step == DONE_STEP;
+                mStatus = isDone ? "The export is finished."
+                                 : "The export did not finish. The folder is as it was before.";
                 end_export();
             }
             return;
@@ -121,8 +124,9 @@ namespace conjure::editor::ui {
             mStatus = "Export cancelled. The folder is as it was before.";
         } else if (response.errorCode == protocol_error_code::BUSY) {
             // The command's own words name a command.
-            mStatus = "Another export is running. Wait for it, or cancel it.";
+            mStatus = OTHER_EXPORT_TEXT;
             mFailed = true;
+            mRefused = true;
         } else {
             mStatus = std::format("export failed: {} {}", to_string(response.errorCode), response.errorMessage);
             mFailed = true;
@@ -140,12 +144,13 @@ namespace conjure::editor::ui {
     }
 
     void export_dialog::take_progress() {
-        if (mState->step.empty()) {
+        const export_status &status = mState->status;
+        if (status.step.empty()) {
             return;
         }
-        mWaiting = !mState->waitingFor.empty();
-        mStatus = mWaiting ? mState->waitingFor : std::string(step_text(mState->step));
-        mProgress = mState->fraction;
+        mWaiting = !status.waitingFor.empty();
+        mStatus = mWaiting ? status.waitingFor : std::string(step_text(status.step));
+        mProgress = status.fraction;
     }
 
     void export_dialog::draw_contents(editor_context &context, kit::panel_shell &shell) {
@@ -193,6 +198,9 @@ namespace conjure::editor::ui {
             support::warning_line(mStatus);
         } else if (!mStatus.empty()) {
             support::hint_line(mStatus);
+        }
+        if (mRefused && mRunning) {
+            support::problem_line(OTHER_EXPORT_TEXT);
         }
         for (const std::string &warning : mWarnings) {
             support::warning_line(warning);
@@ -274,7 +282,12 @@ namespace conjure::editor::ui {
     }
 
     void export_dialog::send_export(editor_context &context, const std::string &directory, bool replaces) {
-        if (mRunning || directory.empty() || !context.has_project()) {
+        if (mRunning) {
+            // Replace, pressed after an agent's export has begun: this one is not started, and the panel says so.
+            mRefused = mFollows;
+            return;
+        }
+        if (directory.empty() || !context.has_project()) {
             return;
         }
         mReplaceFolder.clear();
@@ -300,6 +313,8 @@ namespace conjure::editor::ui {
 
     void export_dialog::follow_export(editor_context &context) {
         show_export(context);
+        // It may have told steps already, and what it waits for is told once.
+        mState->status = context.last_export_status();
         mFollows = true;
     }
 
@@ -311,9 +326,9 @@ namespace conjure::editor::ui {
                 editor_event::PROGRESS
               ) && event.data.root()["operation"].as_string("") == "project.export"
             ) {
-                state->step = std::string(event.data.root()["message"].as_string(""));
-                state->waitingFor = std::string(event.data.root()["waitingFor"].as_string(""));
-                state->fraction = event.data.root()["fraction"].as_f32(0.0f);
+                state->status.step = std::string(event.data.root()["message"].as_string(""));
+                state->status.waitingFor = std::string(event.data.root()["waitingFor"].as_string(""));
+                state->status.fraction = event.data.root()["fraction"].as_f32(0.0f);
             }
         });
         context.events().set_subscriptions(state->clientId, event_bit(editor_event::PROGRESS));

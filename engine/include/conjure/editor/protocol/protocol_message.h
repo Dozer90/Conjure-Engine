@@ -8,6 +8,7 @@
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -31,7 +32,9 @@ namespace conjure::editor {
         std::string command = "";
         core::json::document args = core::json::document::object();
         u64 coalesceKey = 0;
+        std::optional<u64> changedScene = std::nullopt;     // see command_invocation::mayDiscard; never on the wire
         u32 clientId = 0;
+        bool waited = false;                                // for an export: the audit log has the request already
     };
 
     struct protocol_response {

@@ -476,13 +476,7 @@ namespace conjure::editor {
         // it only after that (#356).
         mInbound.clear();
         if (!mHeldForExport.empty() && export_cancel_flag() == nullptr) {
-            // The export has ended: what waited for it runs now, after the export's own answer (step 2).
-            mDeferredInbound.insert(
-              mDeferredInbound.begin(),
-              std::make_move_iterator(mHeldForExport.begin()),
-              std::make_move_iterator(mHeldForExport.end())
-            );
-            mHeldForExport.clear();
+            release_held_requests();
         }
         if (mServer != nullptr) {
             const usize room = mDeferredInbound.size() < mRequestsPerFrame
@@ -497,12 +491,13 @@ namespace conjure::editor {
             for (const u32 clientId : closed) {
                 mDispatcher->cancel_client(clientId);
                 unregister_response_sink(clientId);
-                std::erase_if(mDeferredInbound, [clientId](const protocol_request &request) {
-                    return request.clientId == clientId;
-                });
                 // A script may send project.export and editor.quit and leave: the quit (or the open) still happens.
-                std::erase_if(mHeldForExport, [this, clientId](const protocol_request &request) {
-                    return request.clientId == clientId && !waits_for_export(request.command);
+                const auto isDropped = [clientId](const protocol_request &request) {
+                    return request.clientId == clientId && !request.waited;
+                };
+                std::erase_if(mDeferredInbound, isDropped);
+                std::erase_if(mHeldForExport, [&isDropped](const held_request &held) {
+                    return isDropped(held.request);
                 });
             }
         }
@@ -575,7 +570,9 @@ namespace conjure::editor {
             return request.clientId == clientId;
         };
         return std::any_of(mDeferredInbound.begin(), mDeferredInbound.end(), ofClient) ||
-               std::any_of(mHeldForExport.begin(), mHeldForExport.end(), ofClient);
+               std::any_of(mHeldForExport.begin(), mHeldForExport.end(), [&ofClient](const held_request &held) {
+                   return ofClient(held.request);
+               });
     }
 
     bool editor_context::waits_for_export(std::string_view command) const noexcept {
@@ -590,20 +587,21 @@ namespace conjure::editor {
         const bool isBehind = std::any_of(
           mHeldForExport.begin(),
           mHeldForExport.end(),
-          [clientId](const protocol_request &held) {
-              return held.clientId == clientId;
+          [clientId](const held_request &held) {
+              return held.request.clientId == clientId;
           }
         );
-        if (!isBehind) {
-            if (!waits_for_export(request.command)) {
-                return false;
-            }
+        const bool isEnding = waits_for_export(request.command);
+        // Checked now: a client that has left by the time the request runs has no token any more.
+        const bool isAllowed = mServer == nullptr || mServer->access_of_client(clientId) == access_level::FULL_CONTROL;
+        if (!isBehind && !(isEnding && isAllowed)) {
+            return false;
+        }
+        if (isEnding && isAllowed && !request.waited) {
+            request.waited = true;
             if (mServer != nullptr) {
-                // Checked now: a client that has left by the time the request runs has no token any more.
-                if (mServer->access_of_client(clientId) != access_level::FULL_CONTROL) {
-                    return false;
-                }
-                // And recorded now, as accepted, because the audit log knows only the clients that are there.
+                // Recorded now, as accepted, because the audit log knows only the clients that are there. The
+                // dispatcher records it no second time, and logs why when it is refused after all.
                 audit_entry entry = {};
                 entry.command = request.command;
                 entry.args = request.args.root();
@@ -618,18 +616,50 @@ namespace conjure::editor {
               clientId
             );
         }
-        mHeldForExport.push_back(std::move(request));
+        mHeldForExport.push_back({.request = std::move(request), .sceneEdits = mSceneEdits});
         return true;
     }
 
-    void editor_context::register_response_sink(u32 clientId, response_sink sink) {
+    void editor_context::release_held_requests() {
+        std::vector<protocol_request> released = {};
+        released.reserve(mHeldForExport.size());
+        for (held_request &held : mHeldForExport) {
+            if (held.sceneEdits != mSceneEdits) {
+                held.request.changedScene = mSceneGeneration;
+            }
+            released.push_back(std::move(held.request));
+        }
+        mHeldForExport.clear();
+        mDeferredInbound.insert(
+          mDeferredInbound.begin(),
+          std::make_move_iterator(released.begin()),
+          std::make_move_iterator(released.end())
+        );
+    }
+
+    void editor_context::register_response_sink(u32 clientId, response_sink sink, u32 issuer) {
         unregister_response_sink(clientId);
-        mResponseSinks.emplace_back(clientId, std::move(sink));
+        mResponseSinks.push_back({.sink = std::move(sink), .clientId = clientId, .issuer = issuer});
+    }
+
+    u32 editor_context::issuer_of(u32 clientId) const noexcept {
+        // Each step goes to a client that was there before the file it asked for, so the way ends.
+        for (bool moved = true; moved;) {
+            moved = false;
+            for (const sink_entry &entry : mResponseSinks) {
+                if (entry.clientId == clientId && entry.issuer != 0) {
+                    clientId = entry.issuer;
+                    moved = true;
+                    break;
+                }
+            }
+        }
+        return clientId;
     }
 
     void editor_context::unregister_response_sink(u32 clientId) {
-        std::erase_if(mResponseSinks, [clientId](const auto &entry) {
-            return entry.first == clientId;
+        std::erase_if(mResponseSinks, [clientId](const sink_entry &entry) {
+            return entry.clientId == clientId;
         });
     }
 
@@ -647,9 +677,9 @@ namespace conjure::editor {
     }
 
     void editor_context::deliver_response(const protocol_response &response) {
-        for (const auto &entry : mResponseSinks) {
-            if (entry.first == response.clientId) {
-                entry.second(response);
+        for (const sink_entry &entry : mResponseSinks) {
+            if (entry.clientId == response.clientId) {
+                entry.sink(response);
                 return;
             }
         }

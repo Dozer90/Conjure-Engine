@@ -12,12 +12,14 @@
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/editor_application.h"
+#include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/editor_options.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/project_trust.h"
 #include "conjure/editor/protocol/protocol_message.h"
+#include "conjure/editor/protocol/protocol_server.h"
 #include "conjure/editor/user_settings.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/application_desc.h"
@@ -94,6 +96,52 @@ namespace {
     [[nodiscard]] editor_options bare_options(const testing::temp_directory &scratch) {
         return editor_test::scratch_editor_options(user_config_in(scratch));
     }
+
+    /// <summary>
+    /// Stands in for the task of a running export: it holds the export's flag until three frames after the client of
+    /// standard input has gone, and counts those frames.
+    /// </summary>
+    class export_stand_in final : public frame_task {
+        private:
+            std::shared_ptr<bool> mFlag = nullptr;
+            u32 *mFrames = nullptr;
+
+        public:
+            export_stand_in(std::shared_ptr<bool> flag, u32 *frames) :
+                mFlag(std::move(flag)),
+                mFrames(frames) {}
+
+        public:
+            bool tick(editor_context &context) override {
+                if (context.server()->stdio_closed()) {
+                    ++*mFrames;
+                }
+                return *mFrames == 3;
+            }
+    };
+
+    /// <summary>
+    /// Gives std::cin an input that has already ended until destroyed.
+    /// </summary>
+    class ended_input {
+        private:
+            std::istringstream mEmpty = {};
+            std::streambuf *mPrevious = nullptr;
+            std::ostream *mTied = nullptr;
+
+        public:
+            ended_input() :
+                mPrevious(std::cin.rdbuf(mEmpty.rdbuf())),
+                mTied(std::cin.tie()) {}
+
+            ~ended_input() {
+                std::cin.rdbuf(mPrevious);
+                std::cin.tie(mTied);
+            }
+
+            ended_input(const ended_input &) = delete;
+            ended_input &operator=(const ended_input &) = delete;
+    };
 
     /// <summary>
     /// Sends what is written to a standard stream (std::cout, std::cerr) into a buffer of its own until destroyed,
@@ -819,6 +867,28 @@ TEST_SUITE("editor/editor_application") {
         editor_application application = {};
         CONJURE_REQUIRE_OK(application.initialise(options, {}));
         CHECK(application.context().is_unattended() == expected);
+        application.shutdown();
+    }
+
+    TEST_CASE("editor_application - a headless session on standard input finishes a running export before it ends") {
+        // The export goes on when nobody waits for it any more; the session used to end with its input.
+        testing::log_capture logs = {};
+        testing::temp_directory directory = {};
+        write_project(directory.path() / "project", "piped");
+        const ended_input input = {};
+        const stream_capture output(std::cout);
+        editor_options options = bare_options(directory);
+        options.projectPath = directory.path() / "project";
+        options.trustProject = true;
+        options.aiStdio = true;
+        editor_application application = {};
+        CONJURE_REQUIRE_OK(application.initialise(options, {}));
+        std::shared_ptr<bool> flag = std::make_shared<bool>(false);
+        u32 frames = 0;
+        application.context().set_export_cancel_flag(flag);
+        application.context().add_frame_task(std::make_unique<export_stand_in>(std::move(flag), &frames));
+        CHECK(application.run() == 0);
+        CHECK(frames == 3);
         application.shutdown();
     }
 

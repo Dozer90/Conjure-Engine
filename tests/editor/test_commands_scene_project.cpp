@@ -1289,6 +1289,19 @@ TEST_SUITE("editor/commands_scene_project") {
         request.id = make_id(1);
         request.command = "project.export";
         request.args = std::move(args);
+        bool isInFile = false;
+        SUBCASE("it sent the export") {}
+        SUBCASE("it sent an editor.exec_file whose file exports") {
+            isInFile = true;
+            const std::filesystem::path file = editor.project_directory() / "export.json";
+            {
+                std::ofstream commands(file, std::ios::binary | std::ios::trunc);
+                REQUIRE(commands.is_open());
+                commands << "[" << serialise(request) << "]";
+            }
+            request.command = "editor.exec_file";
+            request.args = core::json::object({{"path", file.generic_string()}});
+        }
         // The streams outlive the client: the server's transport reads and writes them until the case closes it.
         std::istringstream input(serialise(request) + "\n");
         std::ostringstream answers = {};
@@ -1302,8 +1315,12 @@ TEST_SUITE("editor/commands_scene_project") {
         REQUIRE(editor_test::pump_until(editor, [&server]() {
             return server.stdio_closed();
         }));
-        CHECK(answers.str().find("IO_ERROR") != std::string::npos);
-        CHECK(answers.str().find("content.cpak' is in use") != std::string::npos);
+        if (isInFile) {
+            CHECK(answers.str().find("\"failed\":1") != std::string::npos);
+        } else {
+            CHECK(answers.str().find("IO_ERROR") != std::string::npos);
+            CHECK(answers.str().find("content.cpak' is in use") != std::string::npos);
+        }
         game.close();
         CHECK(std::filesystem::is_regular_file(output / "project.json"));
     }

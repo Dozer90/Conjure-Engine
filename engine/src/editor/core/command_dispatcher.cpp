@@ -80,7 +80,18 @@ namespace conjure::editor {
         if (response.has_value()) {
             response->clientId = request.clientId;
         }
-        audit(request, response, false);
+        if (!request.waited) {
+            audit(request, response, false);
+        } else if (response.has_value() && !response->ok) {
+            // The audit log has it as accepted, and its client may have left.
+            CONJURE_LOG_WARN(
+              LOG_EDITOR,
+              "{} of client {} waited for an export and was then refused: {}",
+              request.command,
+              request.clientId,
+              response->errorMessage
+            );
+        }
         // Every subscribed client hears this event, an inspect-only one among them, and the name of an unknown
         // command is whatever its sender typed: a token must not travel in it.
         const protocol_server *server = mContext->server();
@@ -633,6 +644,7 @@ namespace conjure::editor {
         const core::json::document emptyArgs = core::json::document::object();
         command_invocation invocation{*mContext, args.is_valid() ? args : emptyArgs.root(), request.clientId, {}, {}};
         invocation.takingBack = mSuppressRecording > 0;
+        invocation.mayDiscard = request.changedScene != mContext->scene_generation();
 
         if (has_flag(descriptor->flags, command_flags::ASYNC)) {
             const auto busy = [this, &id, &request]() {

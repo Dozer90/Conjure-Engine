@@ -123,6 +123,9 @@ namespace conjure::editor {
         async_reply reply = {};                                     // valid only for ASYNC handlers
         core::json::document errorDetails = core::json::document::object();
         bool takingBack = false;                                    // unrecorded: a step of undo, redo or a rollback
+        // False when the open scene was changed while the request waited for an export: "discard" was not said about
+        // those changes. require_clean_or_discard asks it.
+        bool mayDiscard = true;
     };
 
     using command_handler = std::function<core::result<command_outcome>(command_invocation &invocation)>;

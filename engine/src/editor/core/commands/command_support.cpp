@@ -600,11 +600,27 @@ namespace conjure::editor::support {
     /*===========================================================================*/
     // The open scene
 
-    core::result<void> require_clean_or_discard(const editor_context &context, const core::json::value &args) {
-        if (!context.has_scene() || !context.scene_dirty() || bool_or(args, "discard", false)) {
+    core::result<void> require_clean_or_discard(const command_invocation &invocation) {
+        const editor_context &context = invocation.context;
+        if (!context.has_scene() || !context.scene_dirty()) {
             return core::result<void>::success();
         }
+        if (bool_or(invocation.args, "discard", false)) {
+            return require_current_discard(invocation);
+        }
         return invalid_args("the scene has unsaved changes: save it or pass discard: true");
+    }
+
+    core::result<void> require_current_discard(const command_invocation &invocation) {
+        const editor_context &context = invocation.context;
+        const bool isUnsaved = context.has_scene() && context.scene_dirty();
+        if (invocation.mayDiscard || !isUnsaved || !bool_or(invocation.args, "discard", false)) {
+            return core::result<void>::success();
+        }
+        return invalid_args(
+          "the scene was changed while the request waited for an export, and discard does not count for those "
+          "changes: save the scene, or ask the person and send the request again"
+        );
     }
 
     /*===========================================================================*/
