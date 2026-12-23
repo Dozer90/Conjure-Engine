@@ -1,5 +1,7 @@
 #include "conjure/engine/project.h"
 
+#include "engine/export_folder.h"
+
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/engine_version.h"
 #include "conjure/engine/log_category.h"
@@ -739,6 +741,17 @@ project::~project() {}
 // Public methods
 
 core::result<project> project::load(const std::filesystem::path &directory) {
+    // Such a folder holds files of two exports, and its project.json may be either's or missing.
+    if (holds_interrupted_move(directory)) {
+        return core::make_error(
+          engine_error::PROJECT_INVALID,
+          std::format(
+            "an export into '{}' was interrupted while it was moved into place; open the project it was exported from "
+            "in the editor, or export it again, and the earlier game is put back",
+            directory.generic_string()
+          )
+        );
+    }
     std::error_code ignored = {};
     const std::filesystem::path file = directory / std::filesystem::path(PROJECT_FILE_NAME);
     if (!std::filesystem::is_regular_file(file, ignored)) {

@@ -187,10 +187,13 @@ with the installer, or unpack the zip or the Linux download again, then export a
 
 ### Exporting again into the same folder
 
-You can export again into the folder of an earlier export. The export first removes the earlier export's game files
-(its cooked content, its scripts, its modules, its shaders and the program files that run the game), then writes the
-new ones, so nothing of the old version ships with the new one. Everything else in the folder stays, such as a readme
-you added or the saved games of someone who played it.
+You can export again into the folder of an earlier export. The new game replaces the earlier one's files (its cooked
+content, its scripts, its modules, its shaders and the program files that run the game), so nothing of the old version
+ships with the new one. Everything else in the folder stays, such as a readme you added or the saved games of someone
+who played it.
+
+The earlier game stays in place until the new one is complete. If the export fails, or the editor closes before the
+end, you still have it. Until then the drive needs room for both.
 
 A folder that does not hold an earlier export loses nothing. If it already holds folders or files with the names an
 export uses, such as a `managed` or a `shaders` folder, the **Export** panel shows a warning under its result that
@@ -200,8 +203,8 @@ folder or into the folder of an earlier export.
 
 > [!IMPORTANT]
 > On Windows, close your exported game before you export into its folder. While the game runs, Windows does not let
-> the export remove its files, so the export stops with a message that names the file it could not remove. Close the
-> game and export again: the new export finishes clearing the folder.
+> the export replace its files, so the export stops with a message that names the file in use, and the earlier game
+> stays as it is. Close the game and export again.
 
 ### Your scripts in the exported game
 

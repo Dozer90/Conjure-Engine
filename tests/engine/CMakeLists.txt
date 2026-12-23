@@ -34,6 +34,7 @@ set(CONJURE_ENGINE_TEST_SOURCES
     test_engine_version.cpp
     test_exit_code.cpp
     test_export.cpp
+    test_export_folder.cpp
     test_fixed_step_clock.cpp
     test_frame_memory.cpp
     test_frame_pacer.cpp

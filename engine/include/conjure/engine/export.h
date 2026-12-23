@@ -20,22 +20,18 @@
 // begin() and export_run::advance() let a host spread the same work over its frames: a step starts cmake or a dotnet
 // command, and the host looks at it between two frames instead of waiting for it (code sweep F490). All of it runs
 // on the main thread, at a point where no job reads the asset database. Steps, each logged; the first that fails
-// ends the export with EXPORT_FAILED, the steps before it keep their output, and step 5 (a copy file by file) keeps
-// the files it had copied. The steps are not all-or-nothing: a failed export can leave <dir> partly cleared and
-// partly written.
+// ends the export with EXPORT_FAILED.
+//
+// <dir>, the folder the user chose, stays as it was until everything else is done. The steps write into
+// <dir>/.conjure_export/new, on the same drive, and the end of step 6 moves that into <dir> by renaming. An export
+// that fails or is cancelled leaves <dir> as it found it, and so does a move that fails, which is undone. When the
+// process dies during the move, <dir> holds parts of two exports: project::load refuses it, and
+// repair_interrupted_export() below, which every export into <dir> begins with, puts the earlier files back.
 //
 //   1  build the native game module in Distribution (when <project>/module.json declares a binary)
-//   2  remove what an earlier export left in <dir>, then assets::asset_cooker::cook -> <dir>/cooked/content.cpak +
-//      manifest.json, and CONTENT_NOTICES.txt when a cooked asset's licence asks for a notice. Only a <dir> whose
-//      project.json says "cooked": true (step 6 writes it) is an earlier export, and only what an export writes there
-//      goes: cooked/, managed/, modules/, shaders/, CONTENT_NOTICES.txt and the files step 5 copies (a link is
-//      removed as a link and what it points at stays; a link named like one of those folders is not the
-//      export's); project.json stays until step 6 replaces it, and any other file stays. A <dir> without such a
-//      project.json, and one that is or holds a folder the export reads from (the distribution directory, the
-//      prebuilt SDK, the project, the running program's folder), loses nothing: the report warns when it holds any
-//      of those names, which then ship with the export where it does not write them again. The report also warns
-//      when the earlier export's runtime went and step 5 copies none
-//   3  dotnet publish Conjure.Bootstrap + dotnet build the game scripts -> <dir>/managed (scripting enabled), both
+//   2  assets::asset_cooker::cook -> cooked/content.cpak + manifest.json, and CONTENT_NOTICES.txt when a cooked
+//      asset's licence asks for a notice
+//   3  dotnet publish Conjure.Bootstrap + dotnet build the game scripts -> managed/ (scripting enabled), both
 //      compiling in export_settings::artifactsDirectory, by default a folder the step removes when it ends. An
 //      installed editor has no Conjure.Bootstrap project: it names the prebuilt SDK of its install layout instead
 //      (export_settings::prebuiltManagedDirectory, owner decision OWN-INSTALL), which the step copies, building only
@@ -43,20 +39,20 @@
 //      that references Conjure.Managed.dll but not Conjure.Ui.dll (one written before Conjure.Ui existed) gains that
 //      reference in place first (add_ui_reference_to_game_project() below, with a note in the report); one that
 //      cannot be updated is built as it is, with a warning. Either way the step
-//      leaves the XML documentation files of the assemblies (<stem>.xml beside <stem>.dll) out of <dir>/managed,
+//      leaves the XML documentation files of the assemblies (<stem>.xml beside <stem>.dll) out of managed/,
 //      since only IDEs read them (code sweep B3-DL1-EXPORT-XML). Before the first
 //      dotnet command the step asks dotnet for its SDK (find_dotnet_sdk() below) and fails
 //      naming the version global.json asks for and Microsoft's download page when there is no usable one. With
 //      scripting disabled in the configuration (--no-scripting) an export that asks for managed code of a project
 //      that enables scripting is refused before step 1 (EXPORT_FAILED naming this step), so nothing is written
-//   4  modules::module_manager::export_layout(<dir>, DISTRIBUTION): the modules that are loaded. Before step 1, with
+//   4  modules::module_manager::export_layout(DISTRIBUTION): the modules that are loaded. Before step 1, with
 //      nothing written yet, the project's modules are compared with them. EXPORT_FAILED names this step and each
 //      module that failed to load, whose manifest was rejected as the engine started, that did not come back from a
 //      reload, that is faulted, that came into a module folder of the project since, or that is not loaded and
 //      required (modules.required, the game module); so does a shipped one that requires an editor-only module. One
 //      that was unloaded and is not required is left out with a warning. A module for other platforms, an
 //      editor-only one and one that was only found outside the project are left out without a word
-//   5  copy the Distribution conjure_runtime, conjure_shared and shaders/ into <dir>, with THIRD_PARTY_NOTICES.txt
+//   5  copy the Distribution conjure_runtime, conjure_shared and shaders/, with THIRD_PARTY_NOTICES.txt
 //      (the licence notices the build wrote next to the runtime) and what an MSVC build placed there: nethost.dll
 //      and the Visual C++ runtime DLLs (every vcruntime140*.dll and msvcp140*.dll but those of the debug runtime);
 //      then the library of each runtime component the cook needs (conjure_freetype for a DYNAMIC font,
@@ -64,9 +60,9 @@
 //      then for each component in id order a blank line and the bytes of THIRD_PARTY_NOTICES.<id>.txt. An export
 //      that asks for the shaders from a distribution directory without shaders/index.json is refused before step 1
 //      (EXPORT_FAILED naming this step), so nothing is written: its game could not draw
-//   6  write <dir>/project.json with "cooked": true, cooked_root "cooked" and rendering.gpu_validation "off" (a
+//   6  write project.json with "cooked": true, cooked_root "cooked" and rendering.gpu_validation "off" (a
 //      Distribution build never enables GPU validation, code sweep F458; --gpu-validation still sets it for a run);
-//      when step 3 published managed code, scripting.assembly names the game assembly in <dir>/managed: the file
+//      when step 3 published managed code, scripting.assembly names the game assembly in managed/: the file
 //      name the project's scripting.assembly ends in (a report warning says when that file is not there), or, when
 //      it names none, <stem>.dll of scriptsProject once step 3 published that file (otherwise none, and a warning);
 //      modules.search_paths is ["modules"], where step 4 put them all, and modules.required loses the editor-only
@@ -74,7 +70,21 @@
 //      runtime_components lists what the game may load, the copied components with their file identity included;
 //      every other key of the project's "rendering" section, rendering.defaults included, ships as the project has
 //      it, and defaults the runtime would refuse (renderer::render_settings_from_json) refuse the export before
-//      step 1 (EXPORT_FAILED naming this step), so nothing is written
+//      step 1 (EXPORT_FAILED naming this step), so nothing is written. Then the finished export moves into <dir>
+//
+// What the move replaces (code sweep F461). A <dir> whose project.json says "cooked": true holds an earlier export,
+// which is replaced only with export_settings::replaceEarlierExport (ALREADY_EXISTS (core) otherwise, before any work).
+// What an export writes goes then: cooked/, managed/, modules/, shaders/, CONTENT_NOTICES.txt, project.json and the
+// files step 5 copies. A link is removed as a link and what it points at stays; a link named like one of those folders
+// is not the export's. Any other file stays. A <dir> without such a project.json, and one that is or holds a folder the
+// export reads from (the distribution directory, the prebuilt SDK, the project, the running program's folder), loses
+// only the files the new export has as well: the report warns when it holds any of those names, which then ship with
+// the export. The report also warns when the earlier export's runtime went and step 5 copied none.
+//
+// A file that is in use, as those of a running game are on Windows, cannot be replaced. That refuses the export before
+// step 1 (EXPORT_FAILED naming the file). When the game was started since, the move waits for it: see
+// export_run::waiting_for(). So is an export refused whose drive has less room than the files it copies need; the
+// pack's size is known only after the cook, and then the rest is asked about again.
 //
 // The exported folder runs standalone: conjure_runtime --project <dir>. On Windows that holds without the
 // Microsoft Visual C++ Redistributable when the distribution directory held the Visual C++ runtime DLLs, as the
@@ -193,9 +203,11 @@ namespace conjure::engine {
     using progress_fn = std::function<void(std::string_view step, f32 fraction)>;
 
     struct export_settings {
-        // Created when missing. Step 2 first removes what an earlier export wrote there, and only that; the files
-        // this export writes replace those of the same name.
+        // Created when missing; a failed or cancelled export removes it again then.
         std::filesystem::path outputDirectory = {};
+        // Whether an exported game in outputDirectory may be replaced. Ask the person first: without it such a folder
+        // is refused.
+        bool replaceEarlierExport = false;
         // Holds conjure_runtime, conjure_shared, THIRD_PARTY_NOTICES.txt and shaders/ (and, from an MSVC build,
         // nethost.dll and the release Visual C++ runtime DLLs), and each runtime component's library with its
         // THIRD_PARTY_NOTICES.<id>.txt.
@@ -212,12 +224,11 @@ namespace conjure::engine {
         // Conjure.Managed as the build target conjure_managed_sdk_export publishes them into
         // <build>/bin/managed_export, with export_pipeline::MANAGED_SDK_MANIFEST_NAME), which an installed editor finds
         // in the managed/ folder beside it. Set instead of bootstrapProject (both set is BAD_ARGUMENTS): step 3 copies
-        // every regular file directly in it into <dir>/managed but the manifest and the XML documentation files of
+        // every regular file directly in it into managed/ but the manifest and the XML documentation files of
         // its assemblies (Conjure.Managed.xml, which only IDEs read), the .pdb files only with
         // scripting.exportDebugSymbols, then builds scriptsProject against it (without game scripts it runs no
-        // dotnet). Whichever way step 3 fills <dir>/managed, it then removes every documentation file there (an xml
-        // beside a dll of its stem), one an earlier export into the same folder left included (a folder step 2 did not
-        // clear). It is
+        // dotnet). Whichever way step 3 fills managed/, it then removes every documentation file there (an xml beside a
+        // dll of its stem). The SDK is
         // framework-dependent and portable, so runtimeIdentifier does not apply to it and a self-contained export
         // (scripting.exportMode) is refused. A relative path is resolved against the working directory.
         std::filesystem::path prebuiltManagedDirectory = {};
@@ -317,8 +328,18 @@ namespace conjure::engine {
             /// Two waits for a tool remain inside a call, with POLL too: step 3 asks `dotnet --version` before its
             /// first command and waits for the answer, and a tool that has exited while a process it started still
             /// holds its output open is waited for until the output closes or the timeout passes.
+            ///
+            /// Step 6 ends by moving the export into its folder. While a program uses a file it would replace, a call
+            /// with POLL moves nothing and returns, waiting_for() says why, and a later call goes on once the file is
+            /// free; the finished export is kept meanwhile. With BLOCK that is EXPORT_FAILED naming write_project.
             /// </summary>
             void advance(export_wait wait);
+
+            /// <summary>
+            /// What the export waits for the person to do, as a sentence that names the file and the folder; empty
+            /// while it waits for nothing. Valid until the next call of advance() or cancel().
+            /// </summary>
+            [[nodiscard]] std::string_view waiting_for() const noexcept;
 
             /// <summary>
             /// Ends the export now: the result is CANCELLED (core) naming the step that was next or under way. A
@@ -326,11 +347,8 @@ namespace conjure::engine {
             /// are gone. The other processes it started are told to end and are not waited for, so step 3's
             /// staging directory can still be in use when the call removes it: it then stays, with a warning.
             ///
-            /// What the finished steps wrote stays, as after a failed export, and what step 2 removed of an
-            /// earlier export in the folder does not come back: cancelling does not restore the game that was
-            /// there. The next export into the folder removes what stayed only when the folder already held a
-            /// finished export (step 2 goes by its project.json); in a folder that never did, those files stay,
-            /// and the next export's report warns that they ship with it. Nothing when finished.
+            /// What the finished steps wrote is removed, and the output directory is as it was before the export, an
+            /// earlier export in it included. Nothing when finished.
             /// </summary>
             void cancel();
 
@@ -340,6 +358,17 @@ namespace conjure::engine {
             /// </summary>
             [[nodiscard]] core::result<export_report> take_result();
     };
+
+    /// <summary>
+    /// Makes 'folder' whole again when an export into it was killed. True when that export was being moved into place
+    /// and the files it had put aside, the earlier export's, are back; false when there was no such move. Either way
+    /// what the killed export left in .conjure_export there is gone. Every export does this for its own output
+    /// directory, so only a host that knows of an earlier one calls it. ALREADY_EXISTS (core) when .conjure_export was
+    /// not made by an export, INVALID_STATE (core) while another export writes into the folder, UNSUPPORTED (core) when
+    /// another version of Conjure left it; any other error names the file that could not be moved or removed, and a
+    /// later call goes on from there.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<bool> repair_interrupted_export(const std::filesystem::path &folder);
 
     class CONJURE_API export_pipeline {
         public:
@@ -410,12 +439,10 @@ namespace conjure::engine {
 
         public:
             /// <summary>
-            /// Runs the six steps. EXPORT_FAILED names the step and the cause; the steps before it keep their
-            /// output, and step 5, which copies file by file, keeps the files it copied before the one that
-            /// failed. EXPORT_FAILED naming cook_assets and the file when step 2 cannot remove a file of an earlier
-            /// export (a running exported game holds its executable on Windows); what it removed before that file
-            /// stays removed. The earlier export's project.json stays after any failure, so the next export into the
-            /// folder still finds it and clears the rest. INVALID_STATE (core) when the context has no project or no
+            /// Runs the six steps. EXPORT_FAILED names the step and the cause, and the output directory is as it was
+            /// before the call. ALREADY_EXISTS (core), before step 1, when it holds an exported game and
+            /// export_settings::replaceEarlierExport is not set, and EXPORT_FAILED when a program uses a file of that
+            /// game or the drive has too little room. INVALID_STATE (core) when the context has no project or no
             /// asset database (a cooked project cannot be exported again). BAD_ARGUMENTS for an empty output
             /// directory, the project directory itself or a folder inside the assets root, and for an artifacts
             /// directory inside the output directory or the assets root (checked once the output directory exists,
@@ -436,14 +463,13 @@ namespace conjure::engine {
             /// than this engine's, misses Conjure.Bootstrap.dll, its runtimeconfig.json or Conjure.Managed.dll, or
             /// when the export is self-contained. EXPORT_FAILED naming publish_managed and carrying
             /// missing_dotnet_sdk_message() when step 3 is about to run dotnet and
-            /// find_dotnet_sdk() finds no usable SDK; steps 1 and 2 keep their output, and so does the copy of a
-            /// prebuilt SDK in <dir>/managed. A
+            /// find_dotnet_sdk() finds no usable SDK. A
             /// distribution directory without Visual C++ runtime DLLs is not an error: a pipeline built with MSVC
             /// against the DLL runtime reports it as a warning. Debug runtime DLLs in it are not copied and are
             /// named in a warning. Neither is a directory without NOTICES_FILE_NAME an error: the report warns
             /// that the game carries no licence notices. EXPORT_FAILED naming copy_runtime, the component and the file
             /// when the distribution directory lacks the library of a runtime component the cook needs or its
-            /// THIRD_PARTY_NOTICES.<id>.txt; the files copied before it stay. With copyRuntime false or no distribution
+            /// THIRD_PARTY_NOTICES.<id>.txt. With copyRuntime false or no distribution
             /// directory such a component is not copied or listed, and the report warns that the game lacks it.
             /// </summary>
             [[nodiscard]] core::result<export_report> run(
@@ -458,14 +484,13 @@ namespace conjure::engine {
             /// step's work yet. 'settings' and 'progress' are copied. run() is begin() followed by
             /// export_run::advance() until the run has finished.
             ///
-            /// Only one run may be active for an output directory, and the caller sees to it: nothing here refuses
-            /// a second one, and two runs that write the same folder mix their files.
+            /// Only one export at a time can write into an output directory, in this process or another: a second one
+            /// is refused here, or by its step 2 when both had begun.
             ///
             /// The modules that ship are the ones loaded now. A step may therefore fail with one error run()
             /// cannot meet: EXPORT_FAILED naming cook_assets or export_modules, and the modules that came or
             /// went, when the modules that ship are no longer the same at the start of step 2 or of step 4 (a
-            /// module that was unloaded and loaded again in between changes nothing). Step 2 asks before it
-            /// clears an earlier export, step 4 before it copies the modules.
+            /// module that was unloaded and loaded again in between changes nothing).
             /// </summary>
             [[nodiscard]] core::result<std::unique_ptr<export_run>> begin(
               const export_settings &settings,

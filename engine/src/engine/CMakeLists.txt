@@ -58,6 +58,8 @@ set(CONJURE_ENGINE_SOURCES
     exit_code.cpp
     export_commands.cpp
     export_commands.h
+    export_folder.cpp
+    export_folder.h
     export_pipeline.cpp
     fixed_step_clock.cpp
     frame_loop.cpp

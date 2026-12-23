@@ -203,6 +203,7 @@ namespace {
         export_pipeline pipeline(app.context());
         export_settings settings = {};
         settings.outputDirectory = outputDir;
+        settings.replaceEarlierExport = true;
         settings.buildNativeModule = false;
         settings.publishManaged = false;
         settings.copyRuntime = false;
@@ -227,6 +228,7 @@ namespace {
         export_pipeline pipeline(app.context());
         export_settings settings = {};
         settings.outputDirectory = outputDir;
+        settings.replaceEarlierExport = true;
         settings.distributionDirectory = distribution;
         settings.buildNativeModule = false;
         settings.publishManaged = false;
@@ -241,7 +243,7 @@ namespace {
     constexpr std::string_view NOT_AN_EXPORT_WARNING = "no project.json of an earlier export";
     // What it says when the output folder holds an earlier export but also a folder the export reads from.
     constexpr std::string_view READS_FROM_OUTPUT_WARNING = "holds an earlier export, but this export reads from";
-    // What it says when step 2 removed the runtime of an earlier export and step 5 copies none.
+    // What it says when the runtime of an earlier export went and step 5 copied none.
     constexpr std::string_view RUNTIME_REMOVED_WARNING = "the runtime of the earlier export was removed";
 
     /// <summary>
@@ -447,6 +449,7 @@ namespace {
         export_pipeline pipeline(app.context());
         export_settings settings = {};
         settings.outputDirectory = outputDir;
+        settings.replaceEarlierExport = true;
         settings.buildNativeModule = false;
         settings.copyRuntime = false;
         settings.prebuiltManagedDirectory = prebuilt;
@@ -1739,7 +1742,7 @@ TEST_SUITE("engine/export") {
         }
     }
 
-    TEST_CASE("export_pipeline - copy_runtime fails on a file it cannot copy and keeps what it copied before") {
+    TEST_CASE("export_pipeline - copy_runtime fails on a file it cannot copy and leaves nothing of the export") {
         log_capture logs = {};
         temp_directory directory("engine_export_copy_failure");
         const std::filesystem::path projectDir = directory.path() / "project";
@@ -1753,9 +1756,10 @@ TEST_SUITE("engine/export") {
         const std::string sharedName = core::dynamic_library::decorate_name("conjure_shared");
         std::error_code error = {};
         std::string failing = {};
+        std::string_view step = "write_project";
 
-        // A folder where a file belongs is not replaced by the file, and a folder is not a file to copy, on
-        // every platform.
+        // A folder where a file belongs is not replaced by the file, which the move into the output finds, and a folder
+        // is not a file to copy, which step 5 finds, on every platform.
         SUBCASE("a folder in the output carries the name of a Visual C++ runtime DLL") {
             failing = "vcruntime140.dll";
             std::filesystem::create_directories(outputDir / failing, error);
@@ -1772,12 +1776,14 @@ TEST_SUITE("engine/export") {
             REQUIRE_FALSE(error);
         }
         SUBCASE("the shared library is a folder in the distribution directory") {
+            step = "copy_runtime";
             failing = sharedName;
             REQUIRE(std::filesystem::remove(directory.path() / "dist" / failing, error));
             std::filesystem::create_directories(directory.path() / "dist" / failing, error);
             REQUIRE_FALSE(error);
         }
         SUBCASE("the shared library is missing from the distribution directory") {
+            step = "copy_runtime";
             failing = sharedName;
             REQUIRE(std::filesystem::remove(directory.path() / "dist" / failing, error));
         }
@@ -1787,13 +1793,17 @@ TEST_SUITE("engine/export") {
         CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
         REQUIRE_FALSE(ran.has_value());
         const std::string message = ran.get_error().to_string();
-        CHECK(message.find("copy_runtime") != std::string::npos);
+        CAPTURE(message);
+        CHECK(message.find(step) != std::string::npos);
         CHECK(message.find(failing) != std::string::npos);
-        // Step 5 copies file by file: the runtime executable, copied first, stays. Nothing is put inside the
-        // folder that was in the way, and step 6 never ran.
-        CHECK(std::filesystem::is_regular_file(outputDir / runtime_name()));
-        CHECK_FALSE(std::filesystem::exists(outputDir / failing / failing));
-        CHECK_FALSE(std::filesystem::exists(outputDir / "project.json"));
+        // The output is as it was: the folder that was in the way with nothing in it, or no output at all.
+        if (step == "copy_runtime") {
+            CHECK_FALSE(std::filesystem::exists(outputDir));
+        } else {
+            CHECK(std::filesystem::is_empty(outputDir / failing, error));
+            REQUIRE(std::filesystem::remove(outputDir / failing, error));
+            CHECK(std::filesystem::is_empty(outputDir, error));
+        }
     }
 
     TEST_CASE("export_pipeline - managed commands strip symbols and the apphost unless asked to keep them") {
@@ -2702,20 +2712,13 @@ TEST_SUITE("engine/export") {
         // Step 6 shipped scripting.assembly as the project had it, so a project naming its scripts' build output
         // (scripts/bin/Release/Game.dll) exported a game that looked for its scripts outside the export, and one naming
         // none exported a game that never loaded the Game.dll step 3 built. The fake dotnet answers --version with the
-        // SDK global.json names and builds nothing, so the case puts the Game.dll the build would write into the
-        // output's managed folder itself, except where the build is to have written none. A project that names no
+        // SDK global.json names, and its build creates an empty Game.dll where the export publishes to (lock-abandon
+        // is the mode of the stand-in that leaves a file behind), or no file. A project that names no
         // assembly gets the default name only when that file is there: named and missing, it would fail the game's
         // start (scripting.required is true by default), where naming none starts the game without scripts.
         log_capture logs = {};
         temp_directory directory("engine_export_game_assembly");
         const std::filesystem::path prebuilt = write_prebuilt_sdk(directory, "editor/managed", prebuilt_manifest());
-        const core::result<std::filesystem::path> dotnet = replaying_copy(
-          directory,
-          std::filesystem::path(CONJURE_ENGINE_TEST_PROCESS_CHILD),
-          "fake_dotnet",
-          std::format("when --version echo {}\nexit 0\n", required_dotnet_sdk_version())
-        );
-        CONJURE_REQUIRE_OK(dotnet);
         std::string scripting = R"("scripting": {"enabled": true})";
         bool built = true;
         std::string expected = "managed/Game.dll";
@@ -2765,9 +2768,16 @@ TEST_SUITE("engine/export") {
         CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
         CONJURE_REQUIRE_OK(directory.write_text("project/scripts/Game.csproj", "<Project />\n"));
         const std::filesystem::path outputDir = directory.path() / "out";
-        if (built) {
-            CONJURE_REQUIRE_OK(directory.write_text("out/managed/Game.dll", "game"));
-        }
+        // The stand-in runs in the project's folder.
+        const std::string_view build =
+          built ? "lock-abandon ../out/.conjure_export/new/managed/Game.dll build_ran.txt" : "exit 0";
+        const core::result<std::filesystem::path> dotnet = replaying_copy(
+          directory,
+          std::filesystem::path(CONJURE_ENGINE_TEST_PROCESS_CHILD),
+          "fake_dotnet",
+          std::format("when --version echo {}\n{}\n", required_dotnet_sdk_version(), build)
+        );
+        CONJURE_REQUIRE_OK(dotnet);
 
         const core::result<export_report> ran = export_prebuilt(
           loaded,
@@ -2833,7 +2843,8 @@ TEST_SUITE("engine/export") {
         // An export does not empty an output directory that is no earlier export (step 2 clears only one whose
         // project.json says "cooked": true). Step 3 removes the documentation files in <dir>/managed on every route,
         // so those an earlier export into the same folder left (the publish's, a game assembly's) do not ship with this
-        // one either, though it runs no dotnet. A data xml and the earlier export's other files stay.
+        // one either, though it runs no dotnet: the earlier managed/ is replaced whole. A data xml of the SDK's folder
+        // ships.
         log_capture logs = {};
         temp_directory directory("engine_export_prebuilt_stale_documentation");
         const std::filesystem::path prebuilt = write_prebuilt_sdk(directory, "editor/managed", prebuilt_manifest());
@@ -2849,8 +2860,9 @@ TEST_SUITE("engine/export") {
             CONJURE_REQUIRE_OK(directory.write_text(std::format("out/managed/{}", name), name));
         }
         for (const std::string_view name : KEPT) {
-            CONJURE_REQUIRE_OK(directory.write_text(std::format("out/managed/{}", name), name));
+            CONJURE_REQUIRE_OK(directory.write_text(std::format("editor/managed/{}", name), name));
         }
+        CONJURE_REQUIRE_OK(directory.write_text("out/project.json", R"({"cooked": true})"));
         scripting_settings scripting = {};
         scripting.exportDebugSymbols = false;
         const std::filesystem::path outputDir = directory.path() / "out";
@@ -2875,10 +2887,9 @@ TEST_SUITE("engine/export") {
     }
 
     TEST_CASE("regression - code sweep B3-DL1-EXPORT-XML a prebuilt SDK export whose game build cannot start leaves "
-      "the SDK's documentation file out of the managed folder") {
-        // run() removes the documentation files of <out>/managed after step 3's dotnet commands, but a step that
-        // fails before then leaves the copy of the prebuilt SDK as it is: here no dotnet can build the game's
-        // scripts. The copy itself leaves Conjure.Managed.xml behind, so the folder holds none.
+      "nothing of the SDK in the output") {
+        // The step fails after it copied the prebuilt SDK: here no dotnet can build the game's scripts. The copy went
+        // into the export's own folder, so neither the SDK nor its documentation file reaches the output.
         log_capture logs = {};
         temp_directory directory("engine_export_prebuilt_failed_documentation");
         const std::filesystem::path prebuilt = write_prebuilt_sdk(directory, "editor/managed", prebuilt_manifest());
@@ -2895,70 +2906,49 @@ TEST_SUITE("engine/export") {
         );
 
         CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
-        const std::filesystem::path managed = outputDir / "managed";
-        CHECK(std::filesystem::is_regular_file(managed / "Conjure.Managed.dll"));
-        CHECK_FALSE(std::filesystem::exists(managed / "Conjure.Managed.xml"));
+        CHECK_FALSE(std::filesystem::exists(outputDir));
         // The step went as far as building: it made its staging directory before asking dotnet.
         CHECK(logged_paths(logs, STAGING_LINE).size() == 1);
     }
 
-    TEST_CASE("regression - code sweep B3-DL1-EXPORT-XML a documentation file step 3 cannot remove fails the export "
-      "naming publish_managed and the file") {
-        // run() removes the documentation files of <out>/managed after the copy of the prebuilt SDK; one it cannot
-        // remove (an earlier export's Game.xml) ends the export with EXPORT_FAILED naming step 3 and the file, which
-        // stays. Windows: a reader that does not share deletion holds Game.xml. POSIX: <out>/managed is read and
-        // execute only; it already holds every file the copy writes, which copy_file overwrites in place.
+    TEST_CASE("regression - code sweep B3-DL1-EXPORT-XML an earlier export's documentation file that is in use refuses "
+      "the export before any work") {
+        // Step 3 used to stop at a file of the earlier managed/ that it could not remove, after the cook and with part
+        // of the folder gone. The folder is replaced whole now, and what would stop that is asked for first. Linux and
+        // macOS replace a file that is open, and who reads it keeps the old contents.
         log_capture logs = {};
         temp_directory directory("engine_export_prebuilt_documentation_locked");
         const std::filesystem::path prebuilt = write_prebuilt_sdk(directory, "editor/managed", prebuilt_manifest());
         project loaded = engine_test::write_project(directory.path() / "project", "prebuilt_documentation_locked");
-        CONJURE_REQUIRE_OK(directory.write_text("out/managed/Game.dll", "dll"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/project.json", R"({"cooked": true})"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/managed/Conjure.Managed.dll", "earlier export"));
         CONJURE_REQUIRE_OK(directory.write_text("out/managed/Game.xml", "documentation"));
-        for (const std::string_view name : PREBUILT_FILES) {
-            const bool documentation = core::str::iends_with(name, ".xml");
-            const bool symbols = core::str::iends_with(name, ".pdb");
-            if (!documentation && !symbols) {
-                CONJURE_REQUIRE_OK(directory.write_text(std::format("out/managed/{}", name), "earlier export"));
-            }
-        }
-        scripting_settings scripting = {};
-        scripting.exportDebugSymbols = false;
         const std::filesystem::path outputDir = directory.path() / "out";
         const std::filesystem::path managed = outputDir / "managed";
-        std::error_code error = {};
-#if CONJURE_PLATFORM_WINDOWS
-        // A stream of Microsoft's standard library shares its file for reading and writing, never for deletion.
         std::ifstream held(managed / "Game.xml", std::ios::binary);
         REQUIRE(held.is_open());
+
         const core::result<export_report> ran =
-          export_prebuilt(loaded, scripting, prebuilt, outputDir, directory.file("no_dotnet_here"), {});
+          export_prebuilt(loaded, scripting_settings{}, prebuilt, outputDir, directory.file("no_dotnet_here"), {});
         held.close();
-#else
-        // POSIX removes a name from a folder only with write permission on the folder, which root does not need.
-        const std::filesystem::perm_options replace = std::filesystem::perm_options::replace;
-        const std::filesystem::perms readOnly = std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec;
-        std::filesystem::permissions(managed, readOnly, replace, error);
-        REQUIRE_FALSE(error);
-        const core::result<export_report> ran =
-          export_prebuilt(loaded, scripting, prebuilt, outputDir, directory.file("no_dotnet_here"), {});
-        // Restored before anything can stop the case, so the temp directory can be removed again.
-        std::filesystem::permissions(managed, std::filesystem::perms::owner_all, replace, error);
-        REQUIRE_FALSE(error);
-        if (ran.has_value()) {
-            MESSAGE("this process removes files from a folder without write permission (root): the failure of a "
-                    "removal is not exercised");
-            return;
+
+        if constexpr (CONJURE_PLATFORM_WINDOWS == 0) {
+            CONJURE_REQUIRE_OK(ran);
+            CHECK_FALSE(std::filesystem::exists(managed / "Game.xml"));
+            CHECK(file_text(managed / "Conjure.Managed.dll") == "Conjure.Managed.dll");
+        } else {
+            CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+            REQUIRE_FALSE(ran.has_value());
+            const std::string message = ran.get_error().message();
+            CAPTURE(message);
+            CHECK(message.find("prepare") != std::string::npos);
+            CHECK(message.find("Game.xml' is in use") != std::string::npos);
+            CHECK(file_text(managed / "Game.xml") == "documentation");
+            CHECK(file_text(managed / "Conjure.Managed.dll") == "earlier export");
+            CHECK(file_text(outputDir / "project.json") == R"({"cooked": true})");
         }
-#endif
-        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
-        REQUIRE_FALSE(ran.has_value());
-        const std::string message = ran.get_error().message();
-        CAPTURE(message);
-        CHECK(message.find("publish_managed") != std::string::npos);
-        CHECK(message.find("Game.xml") != std::string::npos);
-        CHECK(std::filesystem::is_regular_file(managed / "Game.xml", error));
-        CHECK(file_text(managed / "Conjure.Managed.dll") == "Conjure.Managed.dll");
-        CHECK_FALSE(std::filesystem::exists(outputDir / "project.json"));
+        CHECK_FALSE(std::filesystem::exists(outputDir / ".conjure_export"));
     }
 
     TEST_CASE("export_pipeline - a prebuilt SDK the engine cannot ship is refused before anything is written") {
@@ -3131,7 +3121,7 @@ TEST_SUITE("engine/export") {
         // Owner decision OWN-INSTALL: the .NET SDK is an optional download. A dotnet that cannot be started, or one
         // that answers --version with an error as a dotnet without an SDK does (conjure_process_child answers every
         // unknown mode with exit code 2), ends the step with the version global.json asks for and Microsoft's
-        // download page; the prebuilt SDK was copied before.
+        // download page. The prebuilt SDK was copied before, and nothing of it stays.
         log_capture logs = {};
         temp_directory directory("engine_export_prebuilt_no_sdk");
         const std::filesystem::path prebuilt = write_prebuilt_sdk(directory, "editor/managed", prebuilt_manifest());
@@ -3164,8 +3154,7 @@ TEST_SUITE("engine/export") {
         CHECK(message.find(found) != std::string::npos);
         CHECK(message.find(std::string(required_dotnet_sdk_version())) != std::string::npos);
         CHECK(message.find(dotnet_sdk_download_page()) != std::string::npos);
-        CHECK(std::filesystem::is_regular_file(outputDir / "managed" / "Conjure.Managed.dll"));
-        CHECK_FALSE(std::filesystem::exists(outputDir / "project.json"));
+        CHECK_FALSE(std::filesystem::exists(outputDir));
         // The game's scripts took the step as far as building: it made its staging directory before asking dotnet.
         CHECK(logged_paths(logs, STAGING_LINE).size() == 1);
     }
@@ -3622,12 +3611,12 @@ TEST_SUITE("engine/export") {
         CHECK(exported.value().description().cooked);
     }
 
-    TEST_CASE("regression - code sweep F461 a file of an earlier export that cannot be removed fails the export "
-      "naming it") {
-        // A running exported game holds its files (on Windows its executable cannot be deleted). Step 2 stops at the
-        // first file it cannot remove, names it and leaves the folder partly cleared, but never removes project.json
-        // (step 6 replaces it), so the next export still finds the earlier one and clears the rest. Windows: a reader
-        // that does not share deletion holds the file. POSIX: its folder is read and execute only.
+    TEST_CASE("regression - code sweep F461 a file of an earlier export that is in use refuses the export, and one "
+      "that cannot be removed is left for the next") {
+        // A running exported game holds its files (on Windows its executable cannot be deleted). Such an export stopped
+        // in step 2 with part of the earlier one gone. Windows: a reader holds the file, and the export is refused
+        // before any work. POSIX: the folder of the file is read and execute only, so the file can move aside with the
+        // folders around it but not be deleted; the export is complete, and says what it left.
         log_capture logs = {};
         temp_directory directory("engine_export_locked_earlier");
         project loaded = engine_test::write_project(directory.path() / "project", "locked_earlier");
@@ -3636,13 +3625,25 @@ TEST_SUITE("engine/export") {
         CONJURE_REQUIRE_OK(export_content(loaded, outputDir));
         CONJURE_REQUIRE_OK(directory.write_text("out/modules/old/held.bin", "held"));
         const std::filesystem::path held = outputDir / "modules" / "old" / "held.bin";
+        const std::filesystem::path work = outputDir / ".conjure_export";
         std::error_code error = {};
 #if CONJURE_PLATFORM_WINDOWS
-        // A stream of Microsoft's standard library shares its file for reading and writing, never for deletion.
+        const std::string earlierPack = file_text(outputDir / "cooked" / "content.cpak");
         std::ifstream holder(held, std::ios::binary);
         REQUIRE(holder.is_open());
         const core::result<export_report> ran = export_content(loaded, outputDir);
         holder.close();
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(ran.has_value());
+        const std::string message = ran.get_error().message();
+        CAPTURE(message);
+        CHECK(message.find("prepare") != std::string::npos);
+        CHECK(message.find("held.bin' is in use") != std::string::npos);
+        CHECK(message.find("close the game") != std::string::npos);
+        CHECK(file_text(held) == "held");
+        CHECK(file_text(outputDir / "cooked" / "content.cpak") == earlierPack);
+        CHECK(holds_cooked_project(outputDir));
+        CHECK_FALSE(std::filesystem::exists(work));
 #else
         // POSIX removes a name from a folder only with write permission on the folder, which root does not need.
         const std::filesystem::perm_options replace = std::filesystem::perm_options::replace;
@@ -3650,29 +3651,32 @@ TEST_SUITE("engine/export") {
         std::filesystem::permissions(held.parent_path(), readOnly, replace, error);
         REQUIRE_FALSE(error);
         const core::result<export_report> ran = export_content(loaded, outputDir);
-        // Restored before anything can stop the case, so the temp directory can be removed again.
-        std::filesystem::permissions(held.parent_path(), std::filesystem::perms::owner_all, replace, error);
-        REQUIRE_FALSE(error);
-        if (ran.has_value()) {
+        const std::filesystem::path aside = work / "previous" / "modules" / "old";
+        const bool left = std::filesystem::exists(aside);
+        if (left) {
+            // Restored before anything can stop the case, so the temp directory can be removed again.
+            std::filesystem::permissions(aside, std::filesystem::perms::owner_all, replace, error);
+            REQUIRE_FALSE(error);
+        }
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(count_warnings(ran.value(), "could not be removed") == (left ? 1u : 0u));
+        CHECK_FALSE(std::filesystem::exists(held));
+        CHECK(holds_cooked_project(outputDir));
+        if (!left) {
             MESSAGE("this process removes files from a folder without write permission (root): the failure of a "
                     "removal is not exercised");
             return;
         }
+        CHECK(file_text(aside / "held.bin") == "held");
 #endif
-        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
-        REQUIRE_FALSE(ran.has_value());
-        const std::string message = ran.get_error().message();
-        CAPTURE(message);
-        CHECK(message.find("cook_assets") != std::string::npos);
-        CHECK(message.find("held.bin") != std::string::npos);
-        CHECK(std::filesystem::is_regular_file(held, error));
-        CHECK(holds_cooked_project(outputDir));
 
-        // Once nothing holds it, the next export clears the folder.
+        // Once nothing holds it, the next export replaces the earlier one and leaves nothing of it.
         const core::result<export_report> again = export_content(loaded, outputDir);
         CONJURE_REQUIRE_OK(again);
         CHECK(count_warnings(again.value(), NOT_AN_EXPORT_WARNING) == 0);
+        CHECK(count_warnings(again.value(), "could not be removed") == 0);
         CHECK_FALSE(std::filesystem::exists(outputDir / "modules" / "old", error));
+        CHECK_FALSE(std::filesystem::exists(work, error));
         CHECK(std::filesystem::is_regular_file(outputDir / "cooked" / "content.cpak"));
     }
 
@@ -3712,10 +3716,10 @@ TEST_SUITE("engine/export") {
         CHECK(std::filesystem::is_regular_file(outputDir / "cooked" / "content.cpak"));
     }
 
-    TEST_CASE("regression - code sweep F461 an export that fails after step 2 leaves a folder the next export clears") {
-        // Step 2 keeps the earlier export's project.json (step 6 replaces it), so an export stopped by a later step
-        // leaves a folder that is still recognised: here step 5 copies the runtime executable and then finds no shared
-        // library. The next export removes that executable, which it does not copy, with no warning about the folder.
+    TEST_CASE("regression - code sweep F461 an export that fails after step 2 leaves the earlier one as it was") {
+        // An export stopped by a later step left the earlier one partly cleared. Here step 5 copies the runtime
+        // executable and then finds no shared library: the folder still holds what it held, and nothing else. The next
+        // export replaces that.
         log_capture logs = {};
         temp_directory directory("engine_export_failed_after_clear");
         project loaded = engine_test::write_project(directory.path() / "project", "failed_after_clear");
@@ -3732,16 +3736,18 @@ TEST_SUITE("engine/export") {
         REQUIRE_FALSE(failed.has_value());
         CAPTURE(failed.get_error().message());
         CHECK(failed.get_error().message().find("copy_runtime") != std::string::npos);
-        CHECK_FALSE(std::filesystem::exists(outputDir / "modules" / "old"));
-        REQUIRE(std::filesystem::is_regular_file(outputDir / runtime_name()));
+        CHECK(file_text(outputDir / "modules" / "old" / "module.json") == "{}");
+        CHECK(std::filesystem::is_regular_file(outputDir / "cooked" / "content.cpak"));
+        CHECK_FALSE(std::filesystem::exists(outputDir / runtime_name()));
+        CHECK_FALSE(std::filesystem::exists(outputDir / ".conjure_export"));
         CHECK(holds_cooked_project(outputDir));
 
         const core::result<export_report> again = export_content(loaded, outputDir);
 
         CONJURE_REQUIRE_OK(again);
         CHECK(count_warnings(again.value(), NOT_AN_EXPORT_WARNING) == 0);
-        CHECK(count_warnings(again.value(), RUNTIME_REMOVED_WARNING) == 1);
-        CHECK_FALSE(std::filesystem::exists(outputDir / runtime_name()));
+        CHECK(count_warnings(again.value(), RUNTIME_REMOVED_WARNING) == 0);
+        CHECK_FALSE(std::filesystem::exists(outputDir / "modules" / "old"));
         CHECK(std::filesystem::is_regular_file(outputDir / "cooked" / "content.cpak"));
     }
 
@@ -3915,6 +3921,7 @@ namespace {
         export_pipeline pipeline(app.context());
         export_settings settings = {};
         settings.outputDirectory = outputDir;
+        settings.replaceEarlierExport = true;
         settings.buildNativeModule = false;
         settings.publishManaged = false;
         settings.copyRuntime = !distribution.empty();
@@ -4854,6 +4861,7 @@ namespace {
     ) {
         export_settings settings = {};
         settings.outputDirectory = outputDir;
+        settings.replaceEarlierExport = true;
         settings.distributionDirectory = distribution;
         settings.buildNativeModule = false;
         settings.publishManaged = false;
@@ -4974,10 +4982,11 @@ TEST_SUITE("engine/export") {
             const bool last = step + 1 == stepCount;
             CHECK(announced.back() == (last ? std::string_view("done") : export_pipeline::STEP_NAMES[step + 1]));
             CHECK(fractions.back() == doctest::Approx(static_cast<f32>(step + 1) / static_cast<f32>(stepCount)));
-            // Step 2 writes the pack and step 6 the project file, each in the call that works on it.
-            CHECK(std::filesystem::exists(outputDir / "cooked" / "content.cpak") == (step >= 1));
+            // Everything the steps write appears in the output with the last call.
+            CHECK(std::filesystem::exists(outputDir / "cooked" / "content.cpak") == last);
             CHECK(std::filesystem::exists(outputDir / "project.json") == last);
         }
+        CHECK_FALSE(std::filesystem::exists(outputDir / ".conjure_export"));
         CHECK(run.finished());
         CHECK(run.current_step() == "done");
 
@@ -5082,7 +5091,7 @@ TEST_SUITE("engine/export") {
         CHECK(file_text(stepped / "project.json") == file_text(whole / "project.json"));
     }
 
-    TEST_CASE("export_pipeline - cancel between steps ends with CANCELLED and the later steps write nothing") {
+    TEST_CASE("export_pipeline - cancel between steps ends with CANCELLED and leaves nothing of the export") {
         log_capture logs = {};
         temp_directory directory("engine_export_cancel");
         const std::filesystem::path outputDir = directory.path() / "out";
@@ -5116,20 +5125,187 @@ TEST_SUITE("engine/export") {
             begun.value().reset();
         }
 
-        // Steps 1 and 2 keep what they wrote, as after a failed export; no later step ran or was announced.
+        // No later step ran or was announced, and the output, which the export had created, is gone.
         CHECK(announced == std::vector<std::string>{"build_game_module", "cook_assets", "publish_managed"});
-        CHECK(std::filesystem::is_regular_file(outputDir / "cooked" / "content.cpak"));
-        CHECK_FALSE(std::filesystem::exists(outputDir / "project.json"));
+        CHECK_FALSE(std::filesystem::exists(outputDir));
 
-        // The next export into the folder succeeds, as it does after a failed one. The folder never held a finished
-        // export, so step 2 removes nothing from it, and the report says that what the cancelled run left stays.
+        // The next export into the folder succeeds, as it does after a failed one, and finds nothing there.
         begun.value().reset();
         const core::result<export_report> again = pipeline.run(settings);
         app.shutdown();
         CONJURE_REQUIRE_OK(again);
-        CHECK(count_warnings(again.value(), "no project.json of an earlier export") == 1);
+        CHECK(count_warnings(again.value(), "no project.json of an earlier export") == 0);
         CHECK(std::filesystem::is_regular_file(outputDir / "project.json"));
     }
+
+    TEST_CASE("export_pipeline - an exported game is replaced only when the export is told to") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_replace");
+        project loaded = engine_test::write_project(directory.path() / "project", "replace");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        const std::filesystem::path outputDir = directory.path() / "out";
+        CHECK_FALSE(export_settings{}.replaceEarlierExport);
+        export_settings settings = stepwise_settings(outputDir);
+        settings.replaceEarlierExport = false;
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        // A folder without a game needs no permission.
+        CONJURE_REQUIRE_OK(pipeline.run(settings));
+        CONJURE_REQUIRE_OK(directory.write_text("out/modules/old/module.json", "{}"));
+        const std::vector<std::string> before = stepwise_listing(outputDir);
+
+        const core::result<export_report> refused = pipeline.run(settings);
+
+        CONJURE_CHECK_ERROR(refused, core::error_code::ALREADY_EXISTS);
+        CHECK(stepwise_listing(outputDir) == before);
+        settings.replaceEarlierExport = true;
+        const core::result<export_report> replaced = pipeline.run(settings);
+        app.shutdown();
+        CONJURE_REQUIRE_OK(replaced);
+        CHECK_FALSE(std::filesystem::exists(outputDir / "modules" / "old"));
+    }
+
+    TEST_CASE("export_pipeline - an earlier game is whole until the new export is complete") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_untouched");
+        project loaded = engine_test::write_project(directory.path() / "project", "untouched");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        const std::filesystem::path outputDir = directory.path() / "out";
+        CONJURE_REQUIRE_OK(directory.write_text("out/project.json", R"({"cooked": true})"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/cooked/content.cpak", "earlier"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/modules/old/module.json", "{}"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/saves/slot1.sav", "save"));
+        const std::vector<std::string> before = stepwise_listing(outputDir);
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        core::result<std::unique_ptr<export_run>> begun = pipeline.begin(stepwise_settings(outputDir));
+        CONJURE_REQUIRE_OK(begun);
+        export_run &run = *begun.value();
+        while (run.current_step() != "write_project") {
+            run.advance(export_wait::POLL);
+            REQUIRE_FALSE(run.finished());
+            CHECK(file_text(outputDir / "project.json") == R"({"cooked": true})");
+            CHECK(file_text(outputDir / "cooked" / "content.cpak") == "earlier");
+            CHECK(std::filesystem::is_regular_file(outputDir / "modules" / "old" / "module.json"));
+        }
+        SUBCASE("a cancelled export leaves it") {
+            run.cancel();
+            CHECK(stepwise_listing(outputDir) == before);
+            CHECK(file_text(outputDir / "cooked" / "content.cpak") == "earlier");
+        }
+        SUBCASE("a second export into the folder is refused meanwhile") {
+            CONJURE_CHECK_ERROR(pipeline.run(stepwise_settings(outputDir)), engine_error::EXPORT_FAILED);
+            run.advance(export_wait::POLL);
+            REQUIRE(run.finished());
+            CONJURE_CHECK_OK(run.take_result());
+        }
+        SUBCASE("a complete one replaces it and keeps what is not an export's") {
+            run.advance(export_wait::POLL);
+            REQUIRE(run.finished());
+            CONJURE_CHECK_OK(run.take_result());
+            CHECK(holds_cooked_project(outputDir));
+            CHECK(file_text(outputDir / "cooked" / "content.cpak") != "earlier");
+            CHECK_FALSE(std::filesystem::exists(outputDir / "modules"));
+            CHECK(file_text(outputDir / "saves" / "slot1.sav") == "save");
+            CHECK_FALSE(std::filesystem::exists(outputDir / ".conjure_export"));
+        }
+        begun.value().reset();
+        app.shutdown();
+    }
+
+#if CONJURE_PLATFORM_WINDOWS
+    TEST_CASE("export_pipeline - a finished export waits for a game that was started meanwhile") {
+        // The game's file is free when the export begins and held when it is complete. A person is asked to close the
+        // game, and nothing has to be built again.
+        log_capture logs = {};
+        temp_directory directory("engine_export_waits");
+        project loaded = engine_test::write_project(directory.path() / "project", "waits");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        const std::filesystem::path outputDir = directory.path() / "out";
+        CONJURE_REQUIRE_OK(directory.write_text("out/project.json", R"({"cooked": true})"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/cooked/content.cpak", "earlier"));
+        const std::vector<std::string> before = stepwise_listing(outputDir);
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        core::result<std::unique_ptr<export_run>> begun = pipeline.begin(stepwise_settings(outputDir));
+        CONJURE_REQUIRE_OK(begun);
+        export_run &run = *begun.value();
+        while (run.current_step() != "write_project") {
+            run.advance(export_wait::POLL);
+            REQUIRE_FALSE(run.finished());
+        }
+        CHECK(run.waiting_for().empty());
+        std::ifstream game(outputDir / "cooked" / "content.cpak", std::ios::binary);
+        REQUIRE(game.is_open());
+        for (int visit = 0; visit < 3; ++visit) {
+            run.advance(export_wait::POLL);
+            REQUIRE_FALSE(run.finished());
+            CHECK(run.current_step() == "write_project");
+            CHECK(run.waiting_for().find("content.cpak' is in use: close the game in '") != std::string_view::npos);
+        }
+        SUBCASE("it completes once the game is closed") {
+            game.close();
+            run.advance(export_wait::POLL);
+            REQUIRE(run.finished());
+            CHECK(run.waiting_for().empty());
+            CONJURE_CHECK_OK(run.take_result());
+            CHECK(holds_cooked_project(outputDir));
+            CHECK(file_text(outputDir / "cooked" / "content.cpak") != "earlier");
+        }
+        SUBCASE("cancelling keeps the earlier game") {
+            run.cancel();
+            CHECK(run.waiting_for().empty());
+            game.close();
+            CHECK(stepwise_listing(outputDir) == before);
+            CHECK(file_text(outputDir / "cooked" / "content.cpak") == "earlier");
+        }
+        SUBCASE("an export that cannot wait fails naming the file") {
+            run.advance(export_wait::BLOCK);
+            game.close();
+            REQUIRE(run.finished());
+            const core::result<export_report> result = run.take_result();
+            CONJURE_CHECK_ERROR(result, engine_error::EXPORT_FAILED);
+            REQUIRE_FALSE(result.has_value());
+            CHECK(result.get_error().message().find("content.cpak' is in use") != std::string::npos);
+            CHECK(stepwise_listing(outputDir) == before);
+        }
+        begun.value().reset();
+        app.shutdown();
+    }
+#else
+    TEST_CASE("export_pipeline - an export that cannot fit on the drive is refused before any work") {
+        // A shared library larger than what is free, which takes no room itself: the file is one hole.
+        log_capture logs = {};
+        temp_directory directory("engine_export_no_space");
+        project loaded = engine_test::write_project(directory.path() / "project", "no_space");
+        write_distribution(directory);
+        std::error_code error = {};
+        const std::filesystem::space_info space = std::filesystem::space(directory.path(), error);
+        REQUIRE_FALSE(error);
+        const std::filesystem::path library =
+          directory.path() / "dist" / core::dynamic_library::decorate_name("conjure_shared");
+        std::filesystem::resize_file(library, space.available + (std::uintmax_t{1} << 36), error);
+        if (error) {
+            MESSAGE("this file system holds no file of that size: the refusal is not exercised");
+            return;
+        }
+        const std::filesystem::path outputDir = directory.path() / "out";
+
+        const core::result<export_report> ran =
+          export_from_distribution(loaded, outputDir, directory.path() / "dist", true);
+
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(ran.has_value());
+        const std::string message = ran.get_error().message();
+        CAPTURE(message);
+        CHECK(message.find("prepare") != std::string::npos);
+        CHECK(message.find("are missing") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(outputDir));
+    }
+#endif
 
     TEST_CASE("export_pipeline - a module unloaded between the cook and step 4 fails the export") {
         // Code sweep F490: run() does its six steps without a frame between them, so no module request is applied

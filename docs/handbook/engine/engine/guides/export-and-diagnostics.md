@@ -67,8 +67,8 @@ skipped. The editor's `project.export` answers with the `steps` list alone: its 
 | Step | What happens | Skipped when |
 |---|---|---|
 | `build_game_module` | builds the project's native module in Distribution through CMake | it builds no module: `buildNativeModule` is false, the project has no `module.json` with a binary, or `project.json` names no `extensions.build` preset (a warning says so) |
-| `cook_assets` | first removes what an earlier export left in `<out>` ([Exporting into the same folder again](#exporting-into-the-same-folder-again)), then runs `asset_cooker::cook` from the startup scene and `alwaysInclude` into `<out>/cooked/content.cpak` + `manifest.json`; a project without a startup scene, or whose startup scene is not a known asset, cooks every asset (`includeAll`): stray files no importer handles and deleted sources are skipped with an export warning (`'<path>' skipped: record is NO_IMPORTER`) unless `alwaysInclude` names them or a cooked asset depends on them, and any other unloadable asset still fails the step. The game's UI registry is always cooked, and its fonts only when text uses them ([The game UI in an export](#the-game-ui-in-an-export)); the licences the cooked content asks to credit go into `<out>/CONTENT_NOTICES.txt` | never |
-| `publish_managed` | `dotnet publish` of the bootstrap and `dotnet build` of the game scripts into `<out>/managed`. Before it probes for `dotnet`, `add_ui_reference_to_game_project` gives a `scriptsProject` that references `Conjure.Managed.dll` and not `Conjure.Ui.dll` (one written before Conjure.Ui existed) the `Conjure.Ui` reference, as `script.compile` does, with a note in the report; a project file it cannot update is built as it is, with a warning, and a link or a file with nowhere to put the reference is left for the build to report; the `.pdb` symbols are left out unless the project's `scripting.debug_symbols` is true, the assemblies' XML documentation files (such as `Conjure.Managed.xml` and `Conjure.Ui.xml`, which only code editors read) are never shipped, not even one that an earlier export left in a folder `cook_assets` did not clear, and a framework-dependent export does not publish the bootstrap's apphost (a self-contained one must). Every `dotnet` command builds as a CI build (`ContinuousIntegrationBuild=true`, which maps the source paths the compiler records to `/_/`, `/_1/`, ...) without Source Link (`EnableSourceLink=false`), so a kept `.pdb` carries no SourceLink map | it publishes nothing: `publishManaged` is false, scripting is disabled in the engine's configuration, or the settings name neither `bootstrapProject` nor `prebuiltManagedDirectory` (a warning says so) |
+| `cook_assets` | runs `asset_cooker::cook` from the startup scene and `alwaysInclude` into `<out>/cooked/content.cpak` + `manifest.json`; a project without a startup scene, or whose startup scene is not a known asset, cooks every asset (`includeAll`): stray files no importer handles and deleted sources are skipped with an export warning (`'<path>' skipped: record is NO_IMPORTER`) unless `alwaysInclude` names them or a cooked asset depends on them, and any other unloadable asset still fails the step. The game's UI registry is always cooked, and its fonts only when text uses them ([The game UI in an export](#the-game-ui-in-an-export)); the licences the cooked content asks to credit go into `<out>/CONTENT_NOTICES.txt` | never |
+| `publish_managed` | `dotnet publish` of the bootstrap and `dotnet build` of the game scripts into `<out>/managed`. Before it probes for `dotnet`, `add_ui_reference_to_game_project` gives a `scriptsProject` that references `Conjure.Managed.dll` and not `Conjure.Ui.dll` (one written before Conjure.Ui existed) the `Conjure.Ui` reference, as `script.compile` does, with a note in the report; a project file it cannot update is built as it is, with a warning, and a link or a file with nowhere to put the reference is left for the build to report; the `.pdb` symbols are left out unless the project's `scripting.debug_symbols` is true, the assemblies' XML documentation files (such as `Conjure.Managed.xml` and `Conjure.Ui.xml`, which only code editors read) are never shipped, and a framework-dependent export does not publish the bootstrap's apphost (a self-contained one must). Every `dotnet` command builds as a CI build (`ContinuousIntegrationBuild=true`, which maps the source paths the compiler records to `/_/`, `/_1/`, ...) without Source Link (`EnableSourceLink=false`), so a kept `.pdb` carries no SourceLink map | it publishes nothing: `publishManaged` is false, scripting is disabled in the engine's configuration, or the settings name neither `bootstrapProject` nor `prebuiltManagedDirectory` (a warning says so) |
 | `export_modules` | `module_manager::export_layout(<out>, DISTRIBUTION)` ships the loaded modules. Before the first step the pipeline refuses to start, naming each module, when one failed to load, did not come back from a reload or is faulted, when its manifest was rejected (`module_manager::rejected_manifests()`), when one the project requires is not loaded, or when one that ships requires an editor-only module; an unloaded module that is not required is a warning | the context has no module manager; with one, the step runs even when the project ships no module |
 | `copy_runtime` | copies `conjure_runtime` and `conjure_shared` from `distributionDirectory`, with them what an MSVC build placed there (`nethost.dll` and the Visual C++ runtime DLLs: every `vcruntime140*.dll` and `msvcp140*.dll` except the debug runtime) and the licence notices `THIRD_PARTY_NOTICES.txt`, plus `shaders/` unless `copyShaders` is false (every `index.json` and `.dxil` / `.spv` blob, subfolders included; the build's `.d` depfiles are left out; a `distributionDirectory` without `shaders/index.json` refuses the export before it writes anything), and the library of each runtime component the cooked content needs, with its notices ([Runtime components in an export](#runtime-components-in-an-export)) | `copyRuntime` is false, or `distributionDirectory` is empty (a warning says so) |
 | `write_project` | writes `<out>/project.json` with `"cooked": true`, `cooked_root = "cooked"` and `runtime_components` ([project.json](running-the-engine.md#projectjson)): each module binary shipped, with its file identity, the C# runtime when managed code was published, the system's Vulkan loader when the project renders with `AUTO` or `VULKAN`, the window system, the audio backends when audio is on, and each runtime component `copy_runtime` copied; once `publish_managed` published managed code, `scripting.assembly` names the game assembly in `managed/` ([The game assembly](#the-game-assembly)); `ui.default_font` is kept only when the pack holds that family; `modules.search_paths` is `["modules"]`, and `modules.required` loses the editor-only modules, with a warning for each | never |
@@ -161,45 +161,57 @@ core::result<engine::export_report> report = exportRun->take_result();  // the r
 
 ### Exporting into the same folder again
 
-`cook_assets` starts by removing what an earlier export left in `<out>`, so that no cooked pack, managed assembly,
-module or shader of that export ships with the new one:
+The steps write into `<out>/.conjure_export/new`, and the end of `write_project` moves the finished export into `<out>`
+by renaming. Until then an earlier export in `<out>` is whole and can be played, and an export that fails or is
+cancelled leaves `<out>` as it was.
+
+An export replaces an earlier one only when `export_settings::replaceEarlierExport` is set. Without it a folder that
+holds an exported game is refused with `ALREADY_EXISTS` before any work, so a host asks the person first:
+
+```cpp
+settings.replaceEarlierExport = true;       // the person said yes
+```
 
 - **Which folder.** `<out>` holds an earlier export only when its `project.json` is a JSON object whose `"cooked"` is
   `true`: `write_project` writes it, and a development project never has it.
 - **What goes.** What an export writes directly in `<out>`: the folders `cooked/`, `managed/`, `modules/` and
-  `shaders/`, with everything in them, `CONTENT_NOTICES.txt`, and the files `copy_runtime` copies (the runtime
-  executable, `conjure_shared`, `nethost.dll`, `THIRD_PARTY_NOTICES.txt`, the redistributable Visual C++ runtime DLLs
-  and the runtime components' libraries), so a component or a font credit the new export no longer needs does not
-  stay behind. A symbolic link, or a
-  junction on Windows, is removed as a link and what it points at stays. An entry of the other kind is not the
-  export's and stays: a link or a file named like one of those folders, a folder named like one of those files.
-- **What stays.** Everything else in `<out>`, such as a player's saved games or a readme. `project.json` stays too,
-  until `write_project` replaces it, so an export that fails after the clear leaves a folder that the next export
-  still recognises and clears.
+  `shaders/`, with everything in them, `project.json`, `CONTENT_NOTICES.txt`, and the files `copy_runtime` copies (the
+  runtime executable, `conjure_shared`, `nethost.dll`, `THIRD_PARTY_NOTICES.txt`, the redistributable Visual C++ runtime
+  DLLs and the runtime components' libraries), so a component or a font credit the new export no longer needs does not
+  stay behind. A symbolic link, or a junction on Windows, is removed as a link and what it points at stays. An entry of
+  the other kind is not the export's and stays: a link or a file named like one of those folders, a folder named like
+  one of those files.
+- **What stays.** Everything else in `<out>`, such as a player's saved games or a readme.
 
-The clear lists and removes through the core VFS's `core::vfs::list_native_directory` and
-`core::vfs::remove_native_entry` ([native_file_system.h](../../core/vfs/native-file-system.md)), which take each
-entry by its own kind and never follow a link.
-
-Two guards keep `<out>` whole. Both add a warning to `export_report::warnings` that names the entries the clear would
-have removed, and both stay silent when `<out>` holds none of the names above:
+Two guards keep `<out>` whole. With both, only files that the new export has as well are replaced, and a warning in
+`export_report::warnings` names the entries that stay; both stay silent when `<out>` holds none of the names above:
 
 1. **The folder is not an earlier export**: it has no `project.json`, a development project's, or one that is not
-   JSON. Nothing is removed, and what the new export does not write again ships with it.
+   JSON. What the new export does not write again ships with it.
 2. **The export reads from the folder**: `<out>` is, or holds, the distribution directory, the prebuilt SDK, the
-   project or the running program's own folder (the editor's, for an export into it). Clearing it would remove the
-   runtime, the SDK or the project the export copies, so nothing is removed and the warning names that folder.
+   project or the running program's own folder (the editor's, for an export into it). Replacing the folders would
+   remove the runtime, the SDK or the project the export copies. The warning names that folder.
 
-When the clear removed the earlier export's runtime (the files `copy_runtime` copies, or `shaders/`) and this export
-copies none (`copyRuntime` is false or `distributionDirectory` is empty), a warning names the removed files and says
-that the game in `<out>` does not start until an export copies the runtime again.
+When the earlier export's runtime went (the files `copy_runtime` copies, or `shaders/`) and this export copies none
+(`copyRuntime` is false or `distributionDirectory` is empty), a warning names the removed files and says that the game
+in `<out>` does not start until an export copies the runtime again.
 
 > [!WARNING]
-> A file the clear cannot remove ends the export with `EXPORT_FAILED` naming `cook_assets`, that file and the
-> operating system's reason, and asks to close an exported game that runs from `<out>`. On Windows a running game
-> holds its executable; on POSIX a file in a folder without write permission cannot be removed. What was removed
-> before that file stays removed, and nothing after it is touched. `project.json` stays, so once nothing holds the
-> file, the next export into `<out>` clears the rest.
+> On Windows a game that runs from `<out>` holds its files. `begin()` and `run()` then refuse with `EXPORT_FAILED`
+> naming the file, before any work. A game started while the export runs is found before the move: `run()` fails and
+> the earlier game stays, and an `export_run` advanced with `export_wait::POLL` waits. `waiting_for()` is then a
+> sentence to show, which names the file and the folder, and the export finishes with the first `advance()` after the
+> game was closed. Linux and macOS replace the files of a running game, which keeps the old ones until it ends.
+
+**Killed exports.** When the process dies during the move, `<out>` holds parts of two exports. `project::load` refuses
+it with `PROJECT_INVALID`, and `repair_interrupted_export(<out>)` puts the earlier files back; every export into `<out>`
+begins with it. It also removes what an export left that died before the move. A folder `.conjure_export` that no
+export made is refused with `ALREADY_EXISTS` and kept.
+
+**Free space.** An export is refused before the first step, with how much is missing, when the drive of `<out>` has
+less room than the files `publish_managed`, `export_modules` and `copy_runtime` copy need, and after `cook_assets` when
+the pack left too little for them. Until the move the drive holds both exports: an earlier one larger than the free
+space is a warning.
 
 ### The game assembly
 
@@ -247,7 +259,7 @@ later and is not copied. Linux and macOS exports have no such files.
 > against the DLL runtime, and one built against the static runtime, or for Linux or macOS, says nothing. Only
 > the two name patterns are shipped: a native game module that imports another redistributable library (the
 > Concurrency Runtime `concrt140.dll`, an OpenMP runtime) must place it in the exported folder itself. The
-> pipeline copies what it finds. From the folder of an earlier export it first removes that export's libraries
+> pipeline copies what it finds. In the folder of an earlier export it replaces that export's libraries
 > ([Exporting into the same folder again](#exporting-into-the-same-folder-again)); from any other folder it removes
 > nothing, so libraries already there stay until the folder is emptied.
 
@@ -288,11 +300,8 @@ each cooked font family's licence, copyright and licence text, as its font docum
 > of the .NET installation on the machine that built the engine, also when another machine exports the game.
 
 > [!WARNING]
-> `EXPORT_FAILED` names the step and the cause, and the steps before it keep their output: a failed
-> `publish_managed` leaves a valid `cooked/` behind. `copy_runtime` copies file by file, so when one copy fails
-> the files copied before it stay in the folder. The steps are not all-or-nothing: a failed export can leave `<out>`
-> partly cleared of an earlier export and partly written. Its `project.json` is the earlier export's until
-> `write_project` replaces it, so the next export into the folder clears it again.
+> `EXPORT_FAILED` names the step and the cause, and `<out>` is as it was before the export: nothing of the steps that
+> had finished stays, and an earlier export there is whole.
 
 ### The game UI in an export
 

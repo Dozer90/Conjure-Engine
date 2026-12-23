@@ -190,7 +190,7 @@ Limits, stated where the files are listed
 part of Windows 10 and later and is not copied; `concrt140.dll`, `vccorlib140.dll` and the OpenMP runtime are
 not copied, so a native game module that imports one ships it itself; app-local copies are not serviced by
 Windows Update, so a fixed runtime reaches players only with a new export; an export into the folder of an earlier
-export removes that export's runtime files first (amended 2026-12-15), but in any other folder it removes nothing, so
+export replaces that export's runtime files (amended 2026-12-15), but in any other folder it removes nothing, so
 libraries found there stay until the folder is emptied. Each export grows by about
 1.3 MB (eight files with the 14.51 toolset; the four the engine imports are 0.9 MB of it, and the other four are
 there for a native game module that uses them).
@@ -1001,8 +1001,34 @@ One owner for `conjure_editor --export <dir>` and the editor's `project.export` 
 `export_pipeline::run(const export_settings &settings, progress_fn progress) -> core::result<export_report>`,
 synchronous, main thread, outside a frame (the editor runs it from `editor_application::run` before frames, or
 pumps `progress` into protocol events when invoked as a command). Steps, each logged; the first that fails ends
-the export with `EXPORT_FAILED` and the steps before it keep their output. The steps are not all-or-nothing: a failed
-export can leave `<dir>` partly cleared and partly written (amended 2026-12-15).
+the export with `EXPORT_FAILED`, and `<dir>` is as it was before.
+
+**`<dir>` changes at the very end only** (amended 2026-12-23: a build that fails or is aborted leaves the original
+files recoverable). The steps below write into `<dir>/.conjure_export/new`, on the same drive for certain, and step 6
+ends by renaming what is there into `<dir>`. `.conjure_export` (`engine/src/engine/export_folder.h`) also holds
+`previous/`, where the move puts the files it replaces, `state.json`, which marks the folder as an export's and lists
+the renames before the first is made, and `lock`, which keeps a second export out. A rename that fails undoes the ones
+before it. When the process dies during the move, `repair_interrupted_export(<dir>)`, which every export into `<dir>`
+begins with, undoes them from the list, and until then `project::load` refuses `<dir>` (`PROJECT_INVALID`), so neither
+the runtime nor the editor starts from parts of two games. A `.conjure_export` without the export's marks is refused
+and kept. What cannot be deleted once the new export is in place is a warning, and the next export deletes it.
+
+**What an export replaces** (amended 2026-12-23, code sweep F461). A `<dir>` whose `project.json` says
+`"cooked": true` (step 6 writes it) holds an earlier export. Without `export_settings::replaceEarlierExport` it is
+refused with `ALREADY_EXISTS`, so that whoever calls asks the person first. With it, what an export writes there goes
+whole: `cooked/`, `managed/`, `modules/`, `shaders/`, `CONTENT_NOTICES.txt`, `project.json` and the files of step 5, a
+link removed as a link while what it points at stays. Every other entry stays. A `<dir>` without such a
+`project.json`, or one that is or holds a folder the export reads from (the distribution directory, the prebuilt SDK,
+the project, the running program's folder), loses only the files the new export has too, and the report warns when it
+holds any of those names; it also warns when the earlier runtime went and step 5 copied none.
+
+**A game that still runs, and a full drive.** Windows refuses to replace a file that is open or running
+(`core::vfs::is_file_in_use`). `begin()` looks at every file the export would replace and refuses, naming the one in
+use, before any work. The move looks again: with `POLL` it moves nothing while a file is in use,
+`export_run::waiting_for()` says what to close, and the next `advance()` asks again, so a finished export is not lost;
+with `BLOCK` it is `EXPORT_FAILED`. Linux and macOS replace such a file, and the running game keeps the old one.
+`begin()` also refuses a drive with less room than the files steps 3 to 5 copy need, and step 2 asks again once the
+pack is written: its size is not known before. An earlier export larger than the free space is a warning only.
 
 A host that has to stay responsive while it exports calls `export_pipeline::begin(settings, progress) ->
 core::result<std::unique_ptr<export_run>>` instead, and then `export_run::advance()` once a frame. `begin()` makes the
@@ -1016,30 +1042,19 @@ tool is left: a tool that has exited while a process it started keeps its output
 closes or the tool's timeout passes (dotnet runs with MSBuild's node reuse off for that reason; a cmake generator that
 leaves a server behind is not covered). `run()` is `begin()` and a loop over `advance(BLOCK)`, so both routes write
 the same export. The run holds copies of the project and the engine configuration, so an edit between two calls does
-not reach it. Only one run may be active for an output directory, and the caller sees to it: nothing in the engine
-refuses a second one. `export_run::cancel()`, or destroying the run, ends it with `CANCELLED` (core) and kills a tool
+not reach it. Only one run may be active for an output directory: a second one is refused. `export_run::cancel()`, or destroying the run, ends it with `CANCELLED` (core) and kills a tool
 that is running. The call returns once the tool and whatever holds its output are gone; the other processes the tool
 started are told to end and are not waited for, so step 3's staging directory can still be in use, and then it stays,
-with a warning. The folder is left as a failed export leaves it: what the finished steps wrote stays, and what step 2
-removed of an earlier export does not come back. `begin()` records the modules that ship, and steps 2 and 4 fail with
+with a warning. `<dir>` is as it was before the export. `begin()` records the modules that ship, and steps 2 and 4 fail with
 `EXPORT_FAILED` naming `cook_assets` or `export_modules`, and the modules that came or went, when they are no longer
-the same: step 2 asks before it clears an earlier export, step 4 before it copies the modules. Only a host that
+the same: step 2 asks before it cooks, step 4 before it copies the modules. Only a host that
 advances over several frames can cause that, because inside `run()` no module request is applied (amended 2026-12-22,
 code sweep F490; amended 2026-12-23, #360).
 
 1. If the project has a native game module (`<project>/module.json` with a `binary`), build it in Distribution
    through `core::process` (CMake preset named in `project.json` `extensions.build`), else skip.
-2. Clear what an earlier export left in `<dir>`, then cook. Only a `<dir>` whose `project.json` says `"cooked": true`
-   (step 6 writes it) holds an earlier export, and only what an export writes there goes: `cooked/`, `managed/`,
-   `modules/`, `shaders/` and the files of step 5, a link removed as a link while what it points at stays. Every
-   other entry stays, and so does `project.json` until step 6 replaces it, so an export that fails later leaves a
-   folder the next one still clears. A `<dir>` without such a `project.json`, or one that is or holds a folder
-   the export reads from (the distribution directory, the prebuilt SDK, the project, the running program's folder),
-   loses nothing, and the report warns when it holds any of those names; it also warns when the clear removed the
-   earlier runtime and step 5 copies none. A file that cannot be removed (a running exported game holds its
-   executable on Windows) is `EXPORT_FAILED` naming it, with the folder partly cleared. Then
-   `assets::asset_cooker::cook` with roots = startup scene + `always_include` -> `<dir>/cooked/content.cpak`
-   + `manifest.json` (`05_assets.md` 3.8) (amended 2026-12-15).
+2. `assets::asset_cooker::cook` with roots = startup scene + `always_include` -> `<dir>/cooked/content.cpak`
+   + `manifest.json` (`05_assets.md` 3.8).
 3. When scripting is enabled: `dotnet publish managed/Conjure.Bootstrap -c Release -r <rid>
    --self-contained <export_mode == self-contained>` and `dotnet build <project>/Scripts -c Release` into
    `<dir>/managed` (`03_scripting.md` 3.11).
@@ -1057,7 +1072,7 @@ code sweep F490; amended 2026-12-23, #360).
    the debug runtime (with the 14.51 toolset `vcruntime140.dll`, `vcruntime140_1.dll`, `vcruntime140_threads.dll`,
    `msvcp140.dll`, `msvcp140_1.dll`, `msvcp140_2.dll`, `msvcp140_atomic_wait.dll` and `msvcp140_codecvt_ids.dll`;
    D14). With them goes `THIRD_PARTY_NOTICES.txt`, the licence notices the build wrote next to the runtime (D15).
-   The step copies file by file: a copy that fails is `EXPORT_FAILED` and leaves the files copied before it.
+   The step copies file by file: a copy that fails is `EXPORT_FAILED`.
    A distribution directory without `shaders/index.json` refuses the export before step 1, so nothing is written,
    unless the settings ask for no shaders (amended 2026-12-23, code sweep F028).
 6. Write `<dir>/project.json` with `"cooked": true` and `cooked_root = "cooked"`. When step 3 published managed code,

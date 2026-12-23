@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/engine/export.h` |
 | C++ guides | [Export and diagnostics](guides/export-and-diagnostics.md), [Engine: the application and the frame](guides/index.md) |
 
-<p>The export pipeline: the one owner of <code>conjure_editor --export &lt;dir&gt;</code> and the editor&#x27;s <code>project.export</code> command. <code>export_pipeline::run()</code> is synchronous; <code>begin()</code> and <code>export_run::advance()</code> let a host spread the same work over its frames: a step starts cmake or a dotnet command, and the host looks at it between two frames instead of waiting for it. All of it runs on the main thread, at a point where no job reads the asset database. Steps, each logged; the first that fails ends the export with <code>EXPORT_FAILED</code>, the steps before it keep their output, and step 5 (a copy file by file) keeps the files it had copied. The steps are not all-or-nothing: a failed export can leave &lt;dir&gt; partly cleared and partly written.</p>
+<p>The export pipeline: the one owner of <code>conjure_editor --export &lt;dir&gt;</code> and the editor&#x27;s <code>project.export</code> command. <code>export_pipeline::run()</code> is synchronous; <code>begin()</code> and <code>export_run::advance()</code> let a host spread the same work over its frames: a step starts cmake or a dotnet command, and the host looks at it between two frames instead of waiting for it. All of it runs on the main thread, at a point where no job reads the asset database. Steps, each logged; the first that fails ends the export with <code>EXPORT_FAILED</code>.</p>
 
 ## Structs
 
@@ -104,6 +104,13 @@ struct state;
     std::string_view detail);</code></pre></div>
 
 <p>The message for a build that found no usable SDK: <code>detail</code> (what was found instead), the version required as <code>global.json</code> names it and the download page. It never asks for anything to be fetched automatically.</p>
+
+#### `repair_interrupted_export` {#function-repair-interrupted-export}
+
+<div class="function-declaration" id="function-repair-interrupted-export-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<span class="k">bool</span>&gt; repair_interrupted_export(
+    <span class="k">const</span> std::filesystem::path &amp;folder);</code></pre></div>
+
+<p>Makes <code>folder</code> whole again when an export into it was killed. True when that export was being moved into place and the files it had put aside, the earlier export&#x27;s, are back; <code>false</code> when there was no such move. Either way what the killed export left in .<code>conjure_export</code> there is gone. Every export does this for its own output directory, so only a host that knows of an earlier one calls it. <code>ALREADY_EXISTS</code> (core) when .<code>conjure_export</code> was not made by an export, <code>INVALID_STATE</code> (core) while another export writes into the folder, <code>UNSUPPORTED</code> (core) when another version of Conjure left it; any other error names the file that could not be moved or removed, and a later call goes on from there.</p>
 
 #### `required_dotnet_sdk_version` {#function-required-dotnet-sdk-version}
 

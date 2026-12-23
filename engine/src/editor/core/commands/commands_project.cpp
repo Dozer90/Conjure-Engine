@@ -796,6 +796,7 @@ namespace conjure::editor::support {
             // Both folders follow the rule of every path argument: relative means relative to the project root,
             // not to wherever the editor was started (code sweep F187).
             settings.outputDirectory = project_relative_path(context, directoryText);
+            settings.replaceEarlierExport = true;
             const std::string_view distribution = string_or(invocation.args, "distributionDirectory", "");
             const bool runtimeRefused =
               invocation.args.contains("copyRuntime") && !bool_or(invocation.args, "copyRuntime", true);

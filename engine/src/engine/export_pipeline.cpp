@@ -1,6 +1,7 @@
 #include "conjure/engine/export.h"
 
 #include "engine/export_commands.h"
+#include "engine/export_folder.h"
 #include "engine/runtime_components.h"
 
 #include "conjure/engine/application.h"
@@ -67,7 +68,7 @@ namespace {
     constexpr std::string_view SHADERS_DIRECTORY = "shaders";
     constexpr std::string_view SHADER_INDEX_NAME = "index.json";
     constexpr std::string_view NETHOST_FILE_NAME = "nethost.dll";
-    // The folders an export writes directly in its output and so owns there (code sweep F461): steps 2, 3, 4 and 5.
+    // The folders steps 2, 3, 4 and 5 write, which an export owns in the chosen folder (code sweep F461).
     constexpr std::array<std::string_view, 4> EXPORT_OWNED_FOLDERS = {
         COOKED_DIRECTORY,
         MANAGED_DIRECTORY,
@@ -481,8 +482,8 @@ namespace {
 
     /// <summary>
     /// True when 'output' holds the project.json of an earlier export: a JSON object whose "cooked" is true, which
-    /// step 6 writes and a development project never has (code sweep F461). Only then does step 2 remove what an
-    /// earlier export left there; a folder picked for anything else keeps every file.
+    /// step 6 writes and a development project never has (code sweep F461). Only then does an export replace what is
+    /// there; a folder picked for anything else keeps every file.
     /// </summary>
     [[nodiscard]] bool holds_earlier_export(const std::filesystem::path &output) {
         const std::filesystem::path file = output / PROJECT_FILE_NAME;
@@ -499,14 +500,12 @@ namespace {
     }
 
     /// <summary>
-    /// What an export writes directly in 'output' and step 2 removes there, in the folder's listing order (code
-    /// sweep F461): the folders EXPORT_OWNED_FOLDERS, the content notices and the files step 5 copies (the runtime
-    /// executable, the shared library, nethost.dll, the licence notices, the redistributable Visual C++ runtime DLLs
-    /// and the runtime components' libraries). project.json is not listed: it marks the folder as an earlier export
-    /// until step 6 replaces it, so that an export that stops after step 2 still leaves a folder the next one clears.
-    /// A name of the list that is of the other kind (a file named cooked, a folder named after the runtime) is not
-    /// the export's and is left out, and so is everything else. A folder that cannot be listed is EXPORT_FAILED
-    /// naming step 2; one that does not exist owns nothing.
+    /// The names in 'output' that belong to an export (code sweep F461), in the folder's listing order: the folders
+    /// EXPORT_OWNED_FOLDERS, the content notices and the files step 5 copies (the runtime executable, the shared
+    /// library, nethost.dll, the licence notices, the redistributable Visual C++ runtime DLLs and the runtime
+    /// components' libraries). project.json is not listed: every export replaces it. A name of the list that is of the
+    /// other kind (a file named cooked, a folder named after the runtime) is not the export's and is left out, and so
+    /// is everything else. A folder that does not exist owns nothing; IO_FAILURE for one that cannot be listed.
     /// </summary>
     [[nodiscard]] core::result<std::vector<std::filesystem::path>> export_owned_entries(
       const std::filesystem::path &output
@@ -516,13 +515,10 @@ namespace {
         if (!std::filesystem::is_directory(output, error)) {
             return owned;
         }
-        const core::result<std::vector<core::vfs::native_entry>> listed = core::vfs::list_native_directory(output);
-        if (!listed.has_value()) {
-            return export_error(
-              export_pipeline::STEP_NAMES[1],
-              std::format("clearing what an earlier export wrote: {}", listed.get_error().message())
-            );
-        }
+        CONJURE_TRY_ASSIGN(
+          const std::vector<core::vfs::native_entry> listed,
+          core::vfs::list_native_directory(output)
+        );
         // Names compare as the file system spells them (path::operator==, no conversion of the native characters).
         std::vector<std::filesystem::path> ownedFiles = {
             std::filesystem::path(export_pipeline::runtime_executable_name()),
@@ -544,38 +540,16 @@ namespace {
             };
             return std::any_of(EXPORT_OWNED_FOLDERS.begin(), EXPORT_OWNED_FOLDERS.end(), same);
         };
-        for (const core::vfs::native_entry &entry : listed.value()) {
+        for (const core::vfs::native_entry &entry : listed) {
             const std::filesystem::path name = entry.path.filename();
-            // A link is judged as a link, never by what it points at, and removed as one: a link to a folder (a
-            // junction on Windows) is no folder here, so a link named like an owned folder stays.
+            // A link is judged as a link, never by what it points at, and moved and removed as one: a link to a folder
+            // (a junction on Windows) is no folder here, so a link named like an owned folder stays.
             const bool folder = entry.kind == core::vfs::native_entry_kind::DIRECTORY;
             if (folder ? ownedFolder(name) : ownedFile(name)) {
-                owned.push_back(entry.path);
+                owned.push_back(name);
             }
         }
         return owned;
-    }
-
-    /// <summary>
-    /// Removes 'path' and, when it is a folder, everything in it, deepest first (core::vfs::remove_native_entry). A
-    /// symbolic link or a junction is removed as a link: what it points at stays. The first entry that cannot be
-    /// removed (a running exported game holds its executable on Windows) ends the removal with EXPORT_FAILED naming
-    /// step 2 and that entry; what was removed before it stays removed.
-    /// </summary>
-    [[nodiscard]] core::result<void> remove_earlier_export_entry(const std::filesystem::path &path) {
-        const core::result<void> removed = core::vfs::remove_native_entry(path);
-        if (removed.has_value()) {
-            return removed;
-        }
-        // The vfs message names the entry that stayed and the operating system's reason.
-        return export_error(
-          export_pipeline::STEP_NAMES[1],
-          std::format(
-            "clearing what an earlier export wrote: {}; the output folder is partly cleared (close an exported game "
-            "that runs from it and export again)",
-            removed.get_error().message()
-          )
-        );
     }
 
     /// <summary>
@@ -587,79 +561,100 @@ namespace {
             if (!names.empty()) {
                 names += ", ";
             }
-            names += display_utf8(entry.filename());
+            names += display_utf8(entry);
         }
         return names;
     }
 
     /// <summary>
-    /// The start of step 2 (code sweep F461): when 'output' holds an earlier export (holds_earlier_export), removes
-    /// what that export wrote there (export_owned_entries), so that no cooked pack, managed assembly, module or
-    /// shader of it ships with this one; everything else in the folder stays. Nothing is removed, and 'warnings' gets
-    /// one naming the entries, from a folder that holds such names but no earlier export's project.json, or from one
-    /// that is or holds a folder the export reads from ('sources': the distribution directory, the prebuilt SDK, the
-    /// project, the running executable's folder), whose runtime or SDK would go with the earlier export. When the
-    /// removal took the runtime of the earlier export (step 5's files or shaders/) and 'copiesRuntime' is false, a
-    /// warning says that the folder no longer holds one. EXPORT_FAILED naming step 2 when an entry cannot be listed
-    /// or removed.
+    /// What a new export replaces in the chosen folder: the entries of the earlier one, by name, and what the report
+    /// has to say about them (empty for nothing).
     /// </summary>
-    [[nodiscard]] core::result<void> clear_earlier_export(
-      const std::filesystem::path &output,
+    struct earlier_export {
+        std::vector<std::filesystem::path> entries = {};
+        std::string warning = {};
+    };
+
+    /// <summary>
+    /// What the new export replaces whole in 'folder' (code sweep F461): everything an earlier export wrote there
+    /// (export_owned_entries), so that no cooked pack, managed assembly, module or shader of it ships with this one;
+    /// everything else in the folder stays. Nothing, with a warning that names the entries, for a folder that holds
+    /// such names but no earlier export's project.json, and for one that is or holds a folder the export reads from
+    /// ('sources': the distribution directory, the prebuilt SDK, the project, the running executable's folder), whose
+    /// runtime or SDK would go with the earlier export. When the runtime of the earlier export goes (step 5's files or
+    /// shaders/) and 'copiesRuntime' is false, the warning says that the folder no longer holds one.
+    /// </summary>
+    [[nodiscard]] core::result<earlier_export> find_earlier_export(
+      const std::filesystem::path &folder,
       std::span<const std::filesystem::path> sources,
-      bool copiesRuntime,
-      std::vector<std::string> &warnings
+      bool copiesRuntime
     ) {
-        CONJURE_TRY_ASSIGN(const std::vector<std::filesystem::path> owned, export_owned_entries(output));
+        earlier_export found = {};
+        CONJURE_TRY_ASSIGN(std::vector<std::filesystem::path> owned, export_owned_entries(folder));
         if (owned.empty()) {
-            return core::result<void>::success();
+            return found;
         }
-        const auto keep = [&](std::string warning) {
-            CONJURE_LOG_WARN(LOG_ENGINE, "export: {}", warning);
-            warnings.push_back(std::move(warning));
-            return core::result<void>::success();
-        };
-        if (!holds_earlier_export(output)) {
-            // Step 6 writes project.json whatever the folder held, as it always did; the warning names what stays.
-            return keep(std::format(
+        if (!holds_earlier_export(folder)) {
+            // project.json is written whatever the folder held, as it always was; the warning names what stays.
+            found.warning = std::format(
               "the output folder '{}' holds {} but no project.json of an earlier export (\"cooked\": true), so nothing "
               "in it was removed; files this export does not write again stay there and ship with it",
-              display_utf8(output),
+              display_utf8(folder),
               joined_names(owned)
-            ));
+            );
+            return found;
         }
-        const auto inside = [&output](const std::filesystem::path &folder) {
-            return !folder.empty() && lies_inside(folder, output);
+        const auto inside = [&folder](const std::filesystem::path &source) {
+            return !source.empty() && lies_inside(source, folder);
         };
         const auto source = std::find_if(sources.begin(), sources.end(), inside);
         if (source != sources.end()) {
-            return keep(std::format(
+            found.warning = std::format(
               "the output folder '{}' holds an earlier export, but this export reads from '{}', which lies in it, so "
               "nothing in it was removed ({} stay); files this export does not write again ship with it",
-              display_utf8(output),
+              display_utf8(folder),
               display_utf8(*source),
               joined_names(owned)
-            ));
+            );
+            return found;
         }
-        CONJURE_LOG_INFO(LOG_ENGINE, "export: removing what an earlier export left in '{}'", display_utf8(output));
         std::vector<std::filesystem::path> runtime = {};
-        for (const std::filesystem::path &entry : owned) {
-            CONJURE_TRY(remove_earlier_export_entry(entry));
-            const std::filesystem::path name = entry.filename();
+        for (const std::filesystem::path &name : owned) {
             const bool content = name == std::filesystem::path(COOKED_DIRECTORY)
               || name == std::filesystem::path(MANAGED_DIRECTORY) || name == std::filesystem::path(MODULES_DIRECTORY);
             if (!content) {
-                runtime.push_back(entry);
+                runtime.push_back(name);
             }
         }
         if (!runtime.empty() && !copiesRuntime) {
-            return keep(std::format(
+            found.warning = std::format(
               "the runtime of the earlier export was removed and is not copied again ({}): the exported game in '{}' "
               "does not start until an export copies the runtime",
               joined_names(runtime),
-              display_utf8(output)
-            ));
+              display_utf8(folder)
+            );
         }
-        return core::result<void>::success();
+        found.entries = std::move(owned);
+        return found;
+    }
+
+    /// <summary>
+    /// EXPORT_FAILED naming 'step' when a file of 'entries' in 'folder' is held by something, most often the exported
+    /// game that still runs: it could not be replaced.
+    /// </summary>
+    [[nodiscard]] core::error file_in_use_error(
+      std::string_view step,
+      const std::filesystem::path &folder,
+      const std::filesystem::path &file
+    ) {
+        return export_error(
+          step,
+          std::format(
+            "'{}' is in use, so the game in '{}' cannot be replaced; close the game and export again",
+            display_utf8(file),
+            display_utf8(folder)
+          )
+        );
     }
 
     /// <summary>
@@ -1458,6 +1453,27 @@ namespace {
     }
 
     /// <summary>
+    /// EXPORT_FAILED naming 'step' when the drive of 'folder' has less than 'needed' bytes free; a drive that does not
+    /// say is taken to have them.
+    /// </summary>
+    [[nodiscard]] core::result<void> check_space_for(
+      std::string_view step,
+      u64 needed,
+      const std::filesystem::path &folder
+    ) {
+        std::error_code error = {};
+        const std::filesystem::space_info space = std::filesystem::space(folder, error);
+        if (error) {
+            return core::result<void>::success();
+        }
+        const core::result<void> enough = check_free_space(needed, static_cast<u64>(space.available), folder);
+        if (!enough.has_value()) {
+            return export_error(step, enough.get_error().message());
+        }
+        return core::result<void>::success();
+    }
+
+    /// <summary>
     /// True for a module of the registry's load order that the export ships: not an engine module, not editor-only,
     /// and with a root directory (a module linked into the program has none).
     /// </summary>
@@ -1465,6 +1481,65 @@ namespace {
         const modules::module_manifest &manifest = registry.manifest(id);
         return manifest.kind != modules::module_kind::ENGINE && !manifest.editorOnly
           && !registry.root_directory(id).empty();
+    }
+
+    /// <summary>
+    /// The size of the compiled shaders in 'folder' and the folders below it.
+    /// </summary>
+    [[nodiscard]] u64 shader_blob_bytes(const std::filesystem::path &folder) {
+        const core::result<std::vector<core::vfs::native_entry>> listed = core::vfs::list_native_directory(folder);
+        u64 bytes = 0;
+        if (listed.has_value()) {
+            for (const core::vfs::native_entry &entry : listed.value()) {
+                const std::filesystem::path extension = entry.path.extension();
+                if (entry.kind == core::vfs::native_entry_kind::DIRECTORY) {
+                    bytes += shader_blob_bytes(entry.path);
+                } else if (extension == ".dxil" || extension == ".spv") {
+                    bytes += size_on_disk(entry.path);
+                }
+            }
+        }
+        return bytes;
+    }
+
+    /// <summary>
+    /// The size of what steps 3 to 5 copy from folders that are there already: the prebuilt SDK, the binaries of the
+    /// modules that ship and the runtime with its shaders. An export needs at least that much: the pack, the managed
+    /// code that dotnet builds and the runtime components are known only once they are made.
+    /// </summary>
+    [[nodiscard]] u64 certain_copy_bytes(
+      const export_settings &settings,
+      const std::filesystem::path &prebuilt,
+      bool copiesPrebuilt,
+      const modules::module_manager *manager
+    ) {
+        u64 bytes = 0;
+        if (copiesPrebuilt) {
+            for (const std::string_view name : MANAGED_SDK_FILES) {
+                bytes += size_on_disk(prebuilt / name);
+            }
+        }
+        if (manager != nullptr) {
+            const modules::module_registry &registry = manager->registry();
+            for (const modules::module_id id : registry.load_order()) {
+                if (ships_with_export(registry, id)) {
+                    bytes += size_on_disk(modules::module_binary_path(
+                      registry.manifest(id),
+                      registry.root_directory(id),
+                      modules::host_binary_triplet(modules::build_config::DISTRIBUTION)
+                    ));
+                }
+            }
+        }
+        if (settings.copyRuntime && !settings.distributionDirectory.empty()) {
+            const std::filesystem::path &source = settings.distributionDirectory;
+            bytes += size_on_disk(source / export_pipeline::runtime_executable_name());
+            bytes += size_on_disk(source / core::dynamic_library::decorate_name("conjure_shared"));
+            if (settings.copyShaders) {
+                bytes += shader_blob_bytes(source / SHADERS_DIRECTORY);
+            }
+        }
+        return bytes;
     }
 
     /// <summary>
@@ -1698,7 +1773,8 @@ struct export_run::state {
         MANAGED_END,        // step 3: removes the staging directory and the documentation files
         MODULES,            // step 4
         RUNTIME,            // step 5
-        PROJECT,            // step 6
+        PROJECT,            // step 6: writes project.json
+        MOVE,               // step 6: brings the finished export into the chosen folder
         DONE
     };
 
@@ -1713,7 +1789,13 @@ struct export_run::state {
     assets::asset_database *assetDatabase = nullptr;
     core::jobs::job_system *jobs = nullptr;
     modules::module_manager *moduleManager = nullptr;       // nullptr: step 4 has nothing to do
-    std::filesystem::path output = {};
+    std::filesystem::path folder = {};                      // the one the user chose, untouched until the move
+    std::vector<std::filesystem::path> createdFolders = {}; // of 'folder', by begin(): a failed export removes them
+    std::vector<std::filesystem::path> sources = {};        // the folders the export reads from
+    std::optional<export_folder> work = {};                 // made by step 2
+    std::filesystem::path output = {};                      // where the steps write: work->output()
+    std::optional<std::filesystem::path> fileInUse = {};    // what the move waits for
+    std::string waitingFor = {};                            // export_run::waiting_for()
     std::filesystem::path artifacts = {};                   // empty: step 3 compiles in its staging directory
     std::filesystem::path prebuilt = {};
     // Step 2 sets them: step 5 ships the runtime components the cook needs, and step 6 names the default family
@@ -1765,6 +1847,13 @@ struct export_run::state {
     [[nodiscard]] core::result<void> write_project();       // step 6
 
     /// <summary>
+    /// The end of step 6: moves the finished export from 'output' into 'folder'. While something holds a file it
+    /// replaces, nothing moves: with POLL 'fileInUse' and 'waitingFor' say so and the next visit asks again, with BLOCK
+    /// that is the error.
+    /// </summary>
+    [[nodiscard]] core::result<void> move_into_place(export_wait wait);
+
+    /// <summary>
     /// EXPORT_FAILED naming 'step' and the modules that came or went when the modules that ship are no longer the
     /// ones the export began with. run() takes its steps without a frame between them, so no module request is
     /// applied while it works. A host that advances the run over its frames may have loaded or unloaded a module
@@ -1782,7 +1871,7 @@ struct export_run::state {
 
     /// <summary>
     /// Ends the run with 'error': the running tool is killed with what it started, then step 3's staging directory
-    /// is removed if nothing holds it any more, and no later piece runs.
+    /// is removed if nothing holds it any more, and what the export wrote; no later piece runs.
     /// </summary>
     void fail(core::error error);
 };
@@ -1850,6 +1939,10 @@ std::string_view export_run::current_step() const noexcept {
     return finished() ? std::string_view("done") : export_pipeline::STEP_NAMES[mState->step_index()];
 }
 
+std::string_view export_run::waiting_for() const noexcept {
+    return mState->waitingFor;
+}
+
 void export_run::advance(export_wait wait) {
     mState->advance(wait);
 }
@@ -1915,6 +2008,8 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
     CONJURE_TRY(check_distribution_shaders(settings));
     std::vector<std::string> warnings = {};
     CONJURE_TRY(check_modules_ship(*mContext, *loaded, warnings));
+    // The rules of the move, asked here so that a folder it would refuse is refused before any work.
+    const bool copiesRuntime = settings.copyRuntime && !settings.distributionDirectory.empty();
     // Empty: step 3 compiles in a folder of its staging directory (follow-up FU-ARTIFACTS).
     std::filesystem::path artifacts = {};
     if (!settings.artifactsDirectory.empty()) {
@@ -1980,6 +2075,80 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
         );
     }
 
+    // What the export reads from: an export into one of these folders, or around it, replaces nothing whole there. A
+    // folder that cannot be resolved is compared as given.
+    const auto absoluteFolder = [](const std::filesystem::path &folder) {
+        std::error_code error = {};
+        const std::filesystem::path resolved = std::filesystem::absolute(folder, error);
+        return error ? folder : resolved.lexically_normal();
+    };
+    std::vector<std::filesystem::path> sources = {prebuilt, artifacts, loaded->root_directory()};
+    if (!settings.distributionDirectory.empty()) {
+        sources.push_back(absoluteFolder(settings.distributionDirectory));
+    }
+    const std::filesystem::path running = core::executable_directory();
+    if (!running.empty()) {
+        sources.push_back(absoluteFolder(running));
+    }
+    const auto checkFolder = [&]() -> core::result<void> {
+        const core::result<bool> repaired = repair_interrupted_export(output);
+        if (!repaired.has_value()) {
+            return export_error("prepare", repaired.get_error());
+        }
+        if (repaired.value()) {
+            warnings.push_back(std::format(
+              "an export into '{}' was interrupted while it was moved into place; the earlier export was put back",
+              display_utf8(output)
+            ));
+        }
+        if (holds_earlier_export(output)) {
+            if (!settings.replaceEarlierExport) {
+                return core::error(
+                  core::error_code::ALREADY_EXISTS,
+                  std::format(
+                    "'{}' holds an exported game, which this export was not told to replace",
+                    display_utf8(output)
+                  )
+                );
+            }
+            core::result<earlier_export> found = find_earlier_export(output, sources, copiesRuntime);
+            if (!found.has_value()) {
+                return export_error("prepare", found.get_error());
+            }
+            std::vector<std::filesystem::path> entries = std::move(found).value().entries;
+            u64 earlierBytes = 0;
+            for (const std::filesystem::path &entry : entries) {
+                earlierBytes += size_on_disk(output / entry);
+            }
+            entries.emplace_back(PROJECT_FILE_NAME);
+            const std::optional<std::filesystem::path> used = find_file_in_use(output, entries);
+            if (used.has_value()) {
+                return file_in_use_error("prepare", output, *used);
+            }
+            std::error_code error = {};
+            const std::filesystem::space_info space = std::filesystem::space(output, error);
+            if (!error && earlierBytes > static_cast<u64>(space.available)) {
+                warnings.push_back(std::format(
+                  "the drive of '{}' has {} free and the earlier export there takes {}; both are kept until the new "
+                  "one is complete, for which the space is probably not enough",
+                  display_utf8(output),
+                  core::str::format_bytes(static_cast<u64>(space.available)),
+                  core::str::format_bytes(earlierBytes)
+                ));
+            }
+        }
+        return check_space_for(
+          "prepare",
+          certain_copy_bytes(settings, prebuilt, copiesPrebuilt, mContext->modules),
+          output
+        );
+    };
+    core::result<void> usable = checkFolder();
+    if (!usable.has_value()) {
+        remove_created_folders(createdFolders);
+        return core::error(std::move(usable).get_error());
+    }
+
     std::unique_ptr<export_run::state> initial = std::make_unique<export_run::state>();
     initial->watch = watch;
     initial->settings = settings;
@@ -1991,7 +2160,9 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
     initial->moduleManager = mContext->modules;
     initial->shippingModules = shipped_module_names(mContext->modules);
     initial->report.warnings = std::move(warnings);
-    initial->output = output;
+    initial->folder = output;
+    initial->createdFolders = createdFolders;
+    initial->sources = std::move(sources);
     initial->artifacts = std::move(artifacts);
     initial->prebuilt = std::move(prebuilt);
     initial->announce(0);
@@ -2031,7 +2202,8 @@ usize export_run::state::step_index() const noexcept {
         case phase::RUNTIME: {
             return 4;
         }
-        case phase::PROJECT: {
+        case phase::PROJECT:
+        case phase::MOVE: {
             return 5;
         }
         case phase::DONE: {
@@ -2065,7 +2237,7 @@ void export_run::state::end_step(phase next, bool didWork) {
       report.assetCount,
       report.packBytes,
       report.modulesExported,
-      output.generic_string(),
+      display_utf8(folder),
       report.elapsedSeconds
     );
 }
@@ -2115,28 +2287,17 @@ core::result<void> export_run::state::check_modules(std::string_view step) const
 }
 
 core::result<void> export_run::state::cook() {
-    // Asked before anything of an earlier export is cleared: the modules the cook works for are the ones the export
-    // began with, and step 4 asks again before it ships them.
+    // The modules the cook works for are the ones the export began with, and step 4 asks again before it ships them.
     CONJURE_TRY(check_modules(export_pipeline::STEP_NAMES[1]));
-    // 2. Cook, into an output cleared of what an earlier export left there (code sweep F461), unless the export reads
-    // from a folder in it: an export into the distribution directory or the editor's own folder keeps their runtime.
+    // 2. Cook. Everything is written into a folder of the export's own and moved into the chosen one at the end, so an
+    // export that fails or is cancelled leaves that one as it was.
     {
-        // A folder that cannot be resolved is compared as given.
-        const auto absoluteFolder = [](const std::filesystem::path &folder) {
-            std::error_code error = {};
-            const std::filesystem::path resolved = std::filesystem::absolute(folder, error);
-            return error ? folder : resolved.lexically_normal();
-        };
-        std::vector<std::filesystem::path> sources = {prebuilt, artifacts, loaded.root_directory()};
-        if (!settings.distributionDirectory.empty()) {
-            sources.push_back(absoluteFolder(settings.distributionDirectory));
+        core::result<export_folder> created = export_folder::create(folder);
+        if (!created.has_value()) {
+            return export_error(export_pipeline::STEP_NAMES[1], created.get_error());
         }
-        const std::filesystem::path running = core::executable_directory();
-        if (!running.empty()) {
-            sources.push_back(absoluteFolder(running));
-        }
-        const bool copiesRuntime = settings.copyRuntime && !settings.distributionDirectory.empty();
-        CONJURE_TRY(clear_earlier_export(output, sources, copiesRuntime, report.warnings));
+        work.emplace(std::move(created).value());
+        output = work->output();
     }
     assets::asset_database &database = *assetDatabase;
     assets::cook_settings cook = {};
@@ -2244,6 +2405,13 @@ core::result<void> export_run::state::cook() {
         }
         report.copiedFiles.emplace_back(export_pipeline::CONTENT_NOTICES_FILE_NAME);
     }
+    // The pack is on the drive now, so what is free has to hold the rest.
+    const bool copiesPrebuilt = !prebuilt.empty() && config.scripting.enabled && settings.publishManaged;
+    CONJURE_TRY(check_space_for(
+      export_pipeline::STEP_NAMES[1],
+      certain_copy_bytes(settings, prebuilt, copiesPrebuilt, moduleManager),
+      folder
+    ));
     end_step(phase::MANAGED_BEGIN, true);
     return core::result<void>::success();
 }
@@ -2329,9 +2497,7 @@ core::result<void> export_run::state::end_managed() {
         // (the SDK's PublishReferencesDocumentationFiles), and a game's own project may add more: a copy-local
         // reference brings its xml along, and GenerateDocumentationFile writes one for the game (the template's
         // Conjure.Managed reference is not copy-local). The commands' arguments do not ask dotnet to leave them
-        // out, so they leave here, after every command and on every route, the copy of a prebuilt SDK without
-        // game scripts included: that also removes one an earlier export into the same folder left (a folder step
-        // 2 did not clear).
+        // out, so they leave here, after every command and on every route.
         const core::result<void> pruned = remove_managed_documentation_files(managed);
         if (!pruned.has_value()) {
             return export_error(export_pipeline::STEP_NAMES[2], pruned.get_error());
@@ -2558,6 +2724,57 @@ core::result<void> export_run::state::write_project() {
         return export_error(export_pipeline::STEP_NAMES[5], written.get_error());
     }
     report.copiedFiles.emplace_back(PROJECT_FILE_NAME);
+    current = phase::MOVE;
+    return core::result<void>::success();
+}
+
+core::result<void> export_run::state::move_into_place(export_wait wait) {
+    const std::string_view step = export_pipeline::STEP_NAMES[5];
+    // While the export waits only the file it waits for is asked about: a host visits this once a frame.
+    if (fileInUse.has_value() && !core::vfs::is_file_in_use(*fileInUse).value_or(false)) {
+        fileInUse.reset();
+    }
+    export_move move = {};
+    std::string warning = {};
+    if (!fileInUse.has_value()) {
+        const bool copiesRuntime = settings.copyRuntime && !settings.distributionDirectory.empty();
+        core::result<earlier_export> earlier = find_earlier_export(folder, sources, copiesRuntime);
+        if (!earlier.has_value()) {
+            return export_error(step, earlier.get_error());
+        }
+        warning = std::move(earlier.value().warning);
+        core::result<export_move> planned = work->plan_move(earlier.value().entries);
+        if (!planned.has_value()) {
+            return export_error(step, planned.get_error());
+        }
+        move = std::move(planned).value();
+        fileInUse = find_file_in_use(folder, move.aside);
+    }
+    if (fileInUse.has_value()) {
+        if (wait == export_wait::BLOCK) {
+            return file_in_use_error(step, folder, *fileInUse);
+        }
+        std::string text = std::format(
+          "'{}' is in use: close the game in '{}' to finish the export",
+          display_utf8(*fileInUse),
+          display_utf8(folder)
+        );
+        if (text != waitingFor) {
+            CONJURE_LOG_INFO(LOG_ENGINE, "export: {}", text);
+            waitingFor = std::move(text);
+        }
+        return core::result<void>::success();
+    }
+    waitingFor.clear();
+    const core::result<void> moved = work->move_into_place(move, report.warnings);
+    if (!moved.has_value()) {
+        return export_error(step, std::format("moving the export into place: {}", moved.get_error().message()));
+    }
+    work.reset();
+    if (!warning.empty()) {
+        CONJURE_LOG_WARN(LOG_ENGINE, "export: {}", warning);
+        report.warnings.push_back(std::move(warning));
+    }
     end_step(phase::DONE, true);
     return core::result<void>::success();
 }
@@ -2585,9 +2802,10 @@ void export_run::state::advance(export_wait wait) {
         }
     }
     // A piece that neither starts a tool nor ends its step goes on to the next in the same call, so a call returns
-    // with a tool running, a step ended or the run ended, and an export without tools takes one call a step.
+    // with a tool running, a step ended, the move waiting for a file or the run ended, and an export without tools
+    // takes one call a step.
     const usize step = step_index();
-    while (!tool.has_value() && step_index() == step) {
+    do {
         core::result<void> worked = core::result<void>::success();
         switch (current) {
             case phase::BUILD_MODULE: {
@@ -2622,6 +2840,10 @@ void export_run::state::advance(export_wait wait) {
                 worked = write_project();
                 break;
             }
+            case phase::MOVE: {
+                worked = move_into_place(wait);
+                break;
+            }
             case phase::DONE: {
                 return;
             }
@@ -2630,7 +2852,7 @@ void export_run::state::advance(export_wait wait) {
             fail(std::move(worked).get_error());
             return;
         }
-    }
+    } while (!tool.has_value() && !fileInUse.has_value() && step_index() == step);
 }
 
 void export_run::state::fail(core::error error) {
@@ -2640,5 +2862,9 @@ void export_run::state::fail(core::error error) {
     // directory may still be in use, and then it stays with a warning (managed_export_staging).
     tool.reset();
     staging.reset();
+    // The chosen folder is as it was before the export: what the steps wrote goes, and so do the folders begin() made.
+    work.reset();
+    remove_created_folders(createdFolders);
+    waitingFor.clear();
     current = phase::DONE;
 }

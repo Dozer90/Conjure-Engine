@@ -1,0 +1,366 @@
+#include "conjure/testing/doctest.h"
+
+#include "conjure/testing/log_capture.h"
+#include "conjure/testing/temp_directory.h"
+
+#include "conjure/core/file_lock.h"
+#include "conjure/core/json/document.h"
+#include "conjure/core/platform_detect.h"
+#include "conjure/core/types.h"
+#include "conjure/engine/engine_error.h"
+#include "conjure/engine/export.h"
+#include "conjure/engine/project.h"
+#include "engine/export_folder.h"
+
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+// export_folder.h: the folder an export is written to, its move into the chosen folder, the undo of that move and the
+// repair after a kill. No engine runs here; test_export.cpp has the same through the pipeline.
+
+using namespace conjure;
+using namespace conjure::engine;
+using namespace conjure::testing;
+
+namespace {
+
+    using folder_contents = std::map<std::string, std::string>;
+
+    /// <summary>
+    /// Every entry below 'folder': files with their text, folders (their name ends in '/') with none.
+    /// </summary>
+    [[nodiscard]] folder_contents contents_of(const std::filesystem::path &folder) {
+        folder_contents contents = {};
+        std::error_code error = {};
+        std::filesystem::recursive_directory_iterator walker(folder, error);
+        const std::filesystem::recursive_directory_iterator end = {};
+        while (!error && walker != end) {
+            const std::string name = walker->path().lexically_relative(folder).generic_string();
+            if (walker->is_directory()) {
+                contents[name + "/"] = "";
+            } else {
+                std::ifstream stream(walker->path(), std::ios::binary);
+                contents[name] = std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+            }
+            walker.increment(error);
+        }
+        REQUIRE_FALSE(error);
+        return contents;
+    }
+
+    /// <summary>
+    /// The chosen folder "out" of 'directory' with an earlier export and files that are not an export's.
+    /// </summary>
+    [[nodiscard]] std::filesystem::path write_earlier(const temp_directory &directory) {
+        CONJURE_REQUIRE_OK(directory.write_text("out/project.json", "earlier project"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/cooked/content.cpak", "earlier pack"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/cooked/old.bin", "earlier"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/managed/Game.dll", "earlier game"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/mods/mine.txt", "the player's"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/mods/shared.txt", "the player's too"));
+        return directory.path() / "out";
+    }
+
+    /// <summary>
+    /// The new export in 'written': it replaces the pack and the project file, joins mods/ and brings a new folder.
+    /// </summary>
+    void write_new(const temp_directory &directory, std::string_view written) {
+        const std::string root(written);
+        CONJURE_REQUIRE_OK(directory.write_text(root + "/project.json", "new project"));
+        CONJURE_REQUIRE_OK(directory.write_text(root + "/cooked/content.cpak", "new pack"));
+        CONJURE_REQUIRE_OK(directory.write_text(root + "/mods/shared.txt", "new shared"));
+        CONJURE_REQUIRE_OK(directory.write_text(root + "/shaders/dx/a.dxil", "new shader"));
+    }
+
+    [[nodiscard]] std::vector<std::filesystem::path> earlier_entries() {
+        return {"cooked", "managed"};
+    }
+
+    /// <summary>
+    /// What "out" holds once the new export is in place.
+    /// </summary>
+    [[nodiscard]] folder_contents finished_contents() {
+        return {
+            {"project.json", "new project"},
+            {"cooked/", ""},
+            {"cooked/content.cpak", "new pack"},
+            {"mods/", ""},
+            {"mods/mine.txt", "the player's"},
+            {"mods/shared.txt", "new shared"},
+            {"shaders/", ""},
+            {"shaders/dx/", ""},
+            {"shaders/dx/a.dxil", "new shader"},
+        };
+    }
+
+    [[nodiscard]] core::json::document list_of(const std::vector<std::filesystem::path> &paths) {
+        core::json::document list = core::json::document::array();
+        for (const std::filesystem::path &path : paths) {
+            list.push_back(path.generic_string());
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// Writes the state.json of a move under way, as the export does before its first rename.
+    /// </summary>
+    void write_moving_state(const std::filesystem::path &folder, const export_move &move) {
+        core::json::document state = core::json::document::object();
+        state.set("schema", 1);
+        state.set("phase", "moving");
+        state.set("aside", list_of(move.aside));
+        state.set("folders", list_of(move.folders));
+        state.set("files", list_of(move.files));
+        CONJURE_REQUIRE_OK(state.write_file(folder / ".conjure_export" / "state.json", true));
+    }
+}
+
+TEST_SUITE("engine/export_folder") {
+
+    TEST_CASE("export_folder - the move replaces the earlier entries whole, joins other folders and leaves no trace") {
+        const temp_directory directory("engine_export_folder_move");
+        const std::filesystem::path out = write_earlier(directory);
+        core::result<export_folder> created = export_folder::create(out);
+        CONJURE_REQUIRE_OK(created);
+        export_folder &folder = created.value();
+        CHECK(folder.output() == out / ".conjure_export" / "new");
+        CHECK(std::filesystem::is_directory(folder.output()));
+        write_new(directory, "out/.conjure_export/new");
+
+        const core::result<export_move> move = folder.plan_move(earlier_entries());
+        CONJURE_REQUIRE_OK(move);
+        std::vector<std::string> warnings = {};
+        CONJURE_REQUIRE_OK(folder.move_into_place(move.value(), warnings));
+
+        CHECK(warnings.empty());
+        CHECK(contents_of(out) == finished_contents());
+    }
+
+    TEST_CASE("export_folder - an export that does not finish leaves the folder as it was") {
+        const temp_directory directory("engine_export_folder_discard");
+        const std::filesystem::path out = write_earlier(directory);
+        const folder_contents before = contents_of(out);
+        {
+            core::result<export_folder> created = export_folder::create(out);
+            CONJURE_REQUIRE_OK(created);
+            write_new(directory, "out/.conjure_export/new");
+            const export_folder moved = std::move(created).value();
+            CHECK(std::filesystem::is_directory(moved.output()));
+        }
+        CHECK(contents_of(out) == before);
+    }
+
+    TEST_CASE("export_folder - a file and a folder of one name stop the move before anything changes") {
+        const temp_directory directory("engine_export_folder_clash");
+        const std::filesystem::path out = write_earlier(directory);
+        std::string clash = {};
+        SUBCASE("a folder where the export has a file") {
+            CONJURE_REQUIRE_OK(directory.write_text("out/runtime/readme.txt", "x"));
+            clash = "runtime";
+        }
+        SUBCASE("a file where the export has a folder") {
+            CONJURE_REQUIRE_OK(directory.write_text("out/shaders", "x"));
+            clash = "shaders";
+        }
+        const folder_contents before = contents_of(out);
+        {
+            core::result<export_folder> created = export_folder::create(out);
+            CONJURE_REQUIRE_OK(created);
+            write_new(directory, "out/.conjure_export/new");
+            CONJURE_REQUIRE_OK(directory.write_text("out/.conjure_export/new/runtime", "x"));
+            const core::result<export_move> move = created.value().plan_move(earlier_entries());
+            CONJURE_CHECK_ERROR(move, core::error_code::ALREADY_EXISTS);
+            REQUIRE_FALSE(move.has_value());
+            CHECK(move.get_error().message().find(clash + "' is a ") != std::string::npos);
+        }
+        CHECK(contents_of(out) == before);
+    }
+
+    TEST_CASE("export_folder - a move that fails is undone") {
+        // The plan names a file the export did not write, after everything else has moved.
+        log_capture logs = {};
+        const temp_directory directory("engine_export_folder_undo");
+        const std::filesystem::path out = write_earlier(directory);
+        const folder_contents before = contents_of(out);
+        {
+            core::result<export_folder> created = export_folder::create(out);
+            CONJURE_REQUIRE_OK(created);
+            write_new(directory, "out/.conjure_export/new");
+            core::result<export_move> move = created.value().plan_move(earlier_entries());
+            CONJURE_REQUIRE_OK(move);
+            move.value().files.emplace_back("missing.bin");
+            std::vector<std::string> warnings = {};
+            const core::result<void> moved = created.value().move_into_place(move.value(), warnings);
+            REQUIRE_FALSE(moved.has_value());
+            CHECK(moved.get_error().message().find("missing.bin") != std::string::npos);
+            CHECK(warnings.empty());
+        }
+        CHECK(contents_of(out) == before);
+    }
+
+    TEST_CASE("repair_interrupted_export - a move killed after any of its steps gives the earlier files back") {
+        // Every point at which the process can die: the renames done so far are made here by hand, in the move's order.
+        log_capture logs = {};
+        const temp_directory directory("engine_export_folder_killed");
+        const std::filesystem::path out = write_earlier(directory);
+        const folder_contents before = contents_of(out);
+        export_move move = {};
+        {
+            core::result<export_folder> created = export_folder::create(out);
+            CONJURE_REQUIRE_OK(created);
+            write_new(directory, "out/.conjure_export/new");
+            core::result<export_move> planned = created.value().plan_move(earlier_entries());
+            CONJURE_REQUIRE_OK(planned);
+            move = std::move(planned).value();
+        }
+        REQUIRE(move.aside.size() == 4);        // cooked, managed, and project.json and mods/shared.txt one by one
+        REQUIRE(move.folders.size() == 3);      // cooked, shaders, shaders/dx
+        REQUIRE(move.files.size() == 4);
+        const usize stepCount = move.aside.size() + move.folders.size() + move.files.size();
+        for (usize done = 0; done <= stepCount; ++done) {
+            CAPTURE(done);
+            write_new(directory, "out/.conjure_export/new");
+            write_moving_state(out, move);
+            const std::filesystem::path work = out / ".conjure_export";
+            usize left = done;
+            for (usize index = 0; index < move.aside.size() && left > 0; ++index, --left) {
+                std::filesystem::create_directories((work / "previous" / move.aside[index]).parent_path());
+                std::filesystem::rename(out / move.aside[index], work / "previous" / move.aside[index]);
+            }
+            for (usize index = 0; index < move.folders.size() && left > 0; ++index, --left) {
+                REQUIRE(std::filesystem::create_directory(out / move.folders[index]));
+            }
+            for (usize index = 0; index < move.files.size() && left > 0; ++index, --left) {
+                std::filesystem::rename(work / "new" / move.files[index], out / move.files[index]);
+            }
+            CHECK(holds_interrupted_move(out));
+            // The runtime and the editor do not take such a folder for a game.
+            CONJURE_CHECK_ERROR(project::load(out), engine_error::PROJECT_INVALID);
+
+            const core::result<bool> repaired = repair_interrupted_export(out);
+
+            CONJURE_REQUIRE_OK(repaired);
+            CHECK(repaired.value());
+            CHECK(contents_of(out) == before);
+            CHECK_FALSE(holds_interrupted_move(out));
+        }
+    }
+
+    TEST_CASE("repair_interrupted_export - gives the earlier files back when the new export's own folder is gone") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_folder_tidied");
+        const std::filesystem::path out = directory.path() / "out";
+        CONJURE_REQUIRE_OK(directory.write_text("out/cooked/content.cpak", "new pack"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/.conjure_export/previous/cooked/content.cpak", "earlier pack"));
+        write_moving_state(out, {.aside = {"cooked"}, .folders = {"cooked"}, .files = {"cooked/content.cpak"}});
+        const core::result<bool> repaired = repair_interrupted_export(out);
+        CONJURE_REQUIRE_OK(repaired);
+        CHECK(repaired.value());
+        const folder_contents earlier = {{"cooked/", ""}, {"cooked/content.cpak", "earlier pack"}};
+        CHECK(contents_of(out) == earlier);
+    }
+
+    TEST_CASE("repair_interrupted_export - removes what a killed export left, and nothing that is not an export's") {
+        const temp_directory directory("engine_export_folder_leftover");
+        const std::filesystem::path out = write_earlier(directory);
+        const folder_contents before = contents_of(out);
+        SUBCASE("a folder without leftovers") {
+            CONJURE_REQUIRE_OK(repair_interrupted_export(out));
+            CHECK(contents_of(out) == before);
+        }
+        SUBCASE("killed while it was written") {
+            CONJURE_REQUIRE_OK(
+              directory.write_text("out/.conjure_export/state.json", R"({"schema":1,"phase":"writing"})")
+            );
+            CONJURE_REQUIRE_OK(directory.write_text("out/.conjure_export/new/cooked/content.cpak", "half"));
+            const core::result<bool> repaired = repair_interrupted_export(out);
+            CONJURE_REQUIRE_OK(repaired);
+            CHECK_FALSE(repaired.value());
+            CHECK(contents_of(out) == before);
+        }
+        SUBCASE("killed before it had written its state") {
+            CONJURE_REQUIRE_OK(directory.write_text("out/.conjure_export/lock", ""));
+            CONJURE_REQUIRE_OK(repair_interrupted_export(out));
+            CHECK(contents_of(out) == before);
+        }
+        SUBCASE("killed while it removed what the move had put aside: the new export stays") {
+            CONJURE_REQUIRE_OK(
+              directory.write_text("out/.conjure_export/state.json", R"({"schema":1,"phase":"moved"})")
+            );
+            CONJURE_REQUIRE_OK(directory.write_text("out/.conjure_export/previous/cooked/content.cpak", "older"));
+            const core::result<bool> repaired = repair_interrupted_export(out);
+            CONJURE_REQUIRE_OK(repaired);
+            CHECK_FALSE(repaired.value());
+            CHECK(contents_of(out) == before);
+        }
+        SUBCASE("a folder of that name with somebody's files is refused and kept") {
+            CONJURE_REQUIRE_OK(directory.write_text("out/.conjure_export/notes.txt", "mine"));
+            CONJURE_CHECK_ERROR(repair_interrupted_export(out), core::error_code::ALREADY_EXISTS);
+            CONJURE_CHECK_ERROR(export_folder::create(out), core::error_code::ALREADY_EXISTS);
+            CHECK(contents_of(out).at(".conjure_export/notes.txt") == "mine");
+        }
+        SUBCASE("a state another version wrote is refused and kept") {
+            CONJURE_REQUIRE_OK(
+              directory.write_text("out/.conjure_export/state.json", R"({"schema":2,"phase":"moving"})")
+            );
+            CONJURE_CHECK_ERROR(repair_interrupted_export(out), core::error_code::UNSUPPORTED);
+            CHECK(std::filesystem::exists(out / ".conjure_export" / "state.json"));
+        }
+        SUBCASE("the folder of an export that still runs is refused") {
+            const core::result<export_folder> running = export_folder::create(out);
+            CONJURE_REQUIRE_OK(running);
+            CONJURE_CHECK_ERROR(repair_interrupted_export(out), core::error_code::INVALID_STATE);
+            CHECK(std::filesystem::is_directory(running.value().output()));
+        }
+    }
+
+    TEST_CASE("find_file_in_use - finds a file that is open below an entry on Windows, and nothing elsewhere") {
+        const temp_directory directory("engine_export_folder_in_use");
+        const std::filesystem::path out = write_earlier(directory);
+        const std::vector<std::filesystem::path> entries = {"project.json", "cooked", "missing"};
+        CHECK_FALSE(find_file_in_use(out, entries).has_value());
+        std::ifstream held(out / "cooked" / "old.bin", std::ios::binary);
+        REQUIRE(held.is_open());
+        const std::optional<std::filesystem::path> found = find_file_in_use(out, entries);
+        if constexpr (CONJURE_PLATFORM_WINDOWS != 0) {
+            REQUIRE(found.has_value());
+            CHECK(*found == out / "cooked" / "old.bin");
+        } else {
+            CHECK_FALSE(found.has_value());
+        }
+        // Another entry is not asked about.
+        const std::vector<std::filesystem::path> others = {"managed"};
+        CHECK_FALSE(find_file_in_use(out, others).has_value());
+    }
+
+    TEST_CASE("check_free_space - says how much is missing") {
+        const std::filesystem::path folder = "games/mine";
+        CONJURE_CHECK_OK(check_free_space(1024, 1024, folder));
+        const core::result<void> refused = check_free_space(u64{3} << 30, u64{1} << 30, folder);
+        CONJURE_CHECK_ERROR(refused, core::error_code::IO_FAILURE);
+        REQUIRE_FALSE(refused.has_value());
+        const std::string message = refused.get_error().message();
+        CAPTURE(message);
+        CHECK(message.find("games/mine") != std::string::npos);
+        CHECK(message.find("at least 3") != std::string::npos);
+        CHECK(message.find("1.0") < message.find("are free"));
+        CHECK(message.find("are missing") != std::string::npos);
+    }
+
+    TEST_CASE("size_on_disk - adds up the files of a folder and counts what is missing as nothing") {
+        const temp_directory directory("engine_export_folder_size");
+        CONJURE_REQUIRE_OK(directory.write_text("tree/a.bin", "12345"));
+        CONJURE_REQUIRE_OK(directory.write_text("tree/deep/b.bin", "123"));
+        CHECK(size_on_disk(directory.path() / "tree") == 8);
+        CHECK(size_on_disk(directory.path() / "tree" / "a.bin") == 5);
+        CHECK(size_on_disk(directory.path() / "missing") == 0);
+    }
+}

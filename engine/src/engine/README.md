@@ -15,7 +15,7 @@ go through `application::step_frame()`.
 | Services | `engine_services.h` (every module object as a `unique_ptr`, declared in startup order) | 06 5 |
 | Subsystem adapters | `subsystems/{platform,rhi,assets,ecs,scene,audio,physics,renderer,ui,scripting,modules}_subsystem.{h,cpp}`, `subsystems/renderer_components.h`, `subsystems/audio_components.h` (the `CONJURE_COMPONENT` names of the renderer and audio components, R7), `subsystems/model_prefab_converter.{h,cpp}` | 06 2.9, 3.4; 09 section 3; 19 4.1, 17.3 |
 | Module consumers | `module_consumers/{ecs,assets,scripting}_module_consumer.{h,cpp}`, `module_consumers/module_content_file_system.{h,cpp}` (`modules://<name>/`, R24), `builtin_modules.{h,cpp}` (manifest-only static modules, R18) | 07 D3/D6/4.1/9 |
-| Export | `export_pipeline.cpp`, `export_commands.{h,cpp}` (the dotnet command lines of step 3) | 06 3.6, R21, R39 |
+| Export | `export_pipeline.cpp`, `export_commands.{h,cpp}` (the dotnet command lines of step 3), `export_folder.{h,cpp}` (the folder an export is written to, its move into the chosen one, the undo and the repair) | 06 3.6, R21, R39 |
 
 ## Startup and frame
 
@@ -265,14 +265,14 @@ step 3's staging directory goes: that kills the tool, tells what it started to e
 whatever holds its output, so a process that is still ending can keep the directory, which then stays with a warning.
 `begin` records which modules ship (`shipped_module_names`), and steps 2 and 4 fail when they are no longer the same
 (`state::check_modules`, which names the modules that came or went), which only a host that advances over several
-frames can cause. Step 2 asks before it clears an earlier export.
+frames can cause.
 
 `export_pipeline::run` refuses (`BAD_ARGUMENTS`) the project directory itself and any folder inside the assets
 root as output, ships only `index.json` and the `.dxil` / `.spv` blobs of `shaders/` (subfolders included, `.d`
 depfiles left out), and builds its dotnet command lines in `export_commands.{h,cpp}` (symbols stripped unless
 `scripting.exportDebugSymbols`, no bootstrap apphost for a framework-dependent export). Step 5 copies file by file
 with `std::filesystem::copy_file`: a folder where a file belongs, or a source that is a folder, is
-`EXPORT_FAILED`, and the files copied before it stay. It also ships the Visual C++ runtime of a Windows game (06
+`EXPORT_FAILED`. It also ships the Visual C++ runtime of a Windows game (06
 D14, code sweep F790): `copy_msvc_runtime_libraries` copies every `vcruntime140*.dll` and `msvcp140*.dll` directly
 in the distribution directory (an MSVC Distribution build places them there, `runtime/CMakeLists.txt`), names
 matched on their native characters without regard to ASCII case and reported in byte order. The debug runtime is
@@ -283,13 +283,22 @@ a pipeline built against Microsoft's standard library and its DLL runtime (the `
 of `modules::ABI_SIGNATURE_RUNTIME_FLAGS`; a static-runtime build imports none), where the report gains a
 warning that the game needs the Microsoft Visual C++ Redistributable.
 
-An earlier export into the same folder is cleared at the start of step 2 (code sweep F461, `clear_earlier_export`):
-only when the folder's `project.json` says `"cooked": true`, and only what an export writes there (`cooked/`,
-`managed/`, `modules/`, `shaders/` and step 5's files, links removed as links), never `project.json`, which step 6
-replaces, so an export that fails later leaves a folder the next one still clears. A folder that is no earlier
-export, or that is or holds one the export reads from (the distribution directory, the prebuilt SDK, the project,
-the running program's folder), keeps everything and the report warns. A file that cannot be removed (a running
-exported game on Windows) is `EXPORT_FAILED` naming it. `export_report::steps` lists the steps that did work and
+The steps write into `<out>/.conjure_export/new` (`export_folder`, made by step 2), and step 6 ends with the phase
+`MOVE`, which renames that into `<out>`, so `<out>` is as it was until everything is done and after any failure.
+`export_folder` renames file by file, because Windows refuses to rename a folder while anything, a virus scanner too,
+holds a file in it. The renames are written to `state.json` first. `do_move` that fails is undone at once by
+`undo_move`, which goes by what is where and so also finishes the undo of a killed process
+(`repair_interrupted_export`, called by `begin`); `project::load` refuses the folder until then. `state::fail` drops the
+`export_folder`, whose destructor removes it, and the folders `begin` created.
+
+What the move replaces is `find_earlier_export`'s answer (code sweep F461): only when the folder's `project.json` says
+`"cooked": true`, and only what an export writes there (`cooked/`, `managed/`, `modules/`, `shaders/` and step 5's
+files, links moved as links); `begin` refuses such a folder without `export_settings::replaceEarlierExport`. In a folder
+that is no earlier export, or that is or holds one the export reads from (the distribution directory, the prebuilt SDK,
+the project, the running program's folder), only files of the same name are replaced and the report warns. `begin` and
+the move ask `find_file_in_use` about every file that would go (a running exported game on Windows); the move waits for
+it when the caller polls. `check_space_for` compares what steps 3 to 5 copy with the free space, in `begin` and after
+the cook. `export_report::steps` lists the steps that did work and
 `skippedSteps` the rest (code sweep F080 (e)), and step 6 points `scripting.assembly` at `managed/` once step 3
 published the game's assembly (F080 (d)). Before it builds, step 3 adds the `Conjure.Ui` reference to a scripts project
 written before Conjure.Ui existed (`add_ui_reference_to_game_project` in `dotnet_sdk.cpp`, which the editor's
