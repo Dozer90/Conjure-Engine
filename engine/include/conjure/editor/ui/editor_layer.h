@@ -112,9 +112,10 @@ namespace conjure::editor::ui {
             [[nodiscard]] bool on_event(engine::engine_context &engineContext, const platform::event &event) override;
 
             /// <summary>
-            /// The window was asked to close: editor_workspace::request_close. True (the window stays open) while the
-            /// scene has unsaved changes, so the workspace asks Save / Discard / Cancel and quits after Save or
-            /// Discard; false (the engine quits) otherwise and without a workspace.
+            /// The window was asked to close: editor_workspace::request_close. True (the window stays open) while an
+            /// export runs, so the workspace asks Stop export / Keep going, or while the scene has unsaved changes, so
+            /// it asks Save / Discard / Cancel, and quits after the answers that go on; false (the engine
+            /// quits) otherwise and without a workspace.
             /// </summary>
             [[nodiscard]] bool on_close_request(engine::engine_context &engineContext) override;
 

@@ -390,7 +390,9 @@ namespace conjure::editor::ui {
         if (mPending.has_value() || mSaveAsPending) {
             // The unsaved-changes prompt (or Save scene as) holds another action, such as a Quit: the open would
             // take its place and drop it without a word. Nothing is recorded; the trust question stays up.
-            mTrustPromptError = "Answer the question about the open scene first, or choose Don't open.";
+            mTrustPromptError = export_question_pending()
+              ? "Answer the question about the export first, or choose Don't open."
+              : "Answer the question about the open scene first, or choose Don't open.";
             return false;
         }
         const std::string path = support::utf8_from_path(*context.trust_prompt());
@@ -413,7 +415,7 @@ namespace conjure::editor::ui {
         // scene with unsaved changes is asked about first and the open follows the answer.
         pending_action action(pending_kind::OPEN_PROJECT);
         action.path = path;
-        return guard_scene(context, std::move(action)).has_value();
+        return guard_session(context, std::move(action)).has_value();
     }
 
     /*===========================================================================*/

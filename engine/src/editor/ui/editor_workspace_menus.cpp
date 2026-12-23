@@ -88,9 +88,9 @@ namespace conjure::editor::ui {
         }
 
         // By dialog_kind: NONE, OPEN_PROJECT, NEW_PROJECT, OPEN_SCENE, IMPORT_ASSET, CREATE_FOLDER, CREATE_MATERIAL,
-        // IMPORT_MUSIC, IMPORT_SOUND, NEW_SCRIPT, SCRIPT_ERRORS, ATTACH_SCRIPT, CREATE_PREFAB, UNSAVED_CHANGES, ABOUT,
-        // MESSAGE (draw_dialogs asserts the count).
-        constexpr std::array<dialog_text, 16> DIALOGS = {{
+        // IMPORT_MUSIC, IMPORT_SOUND, NEW_SCRIPT, SCRIPT_ERRORS, ATTACH_SCRIPT, CREATE_PREFAB, UNSAVED_CHANGES,
+        // STOP_EXPORT, ABOUT, MESSAGE (draw_dialogs asserts the count).
+        constexpr std::array<dialog_text, 17> DIALOGS = {{
             {},
             {.key = "open_project", .title = "Open project"},
             {.key = "new_project", .title = "New project"},
@@ -105,6 +105,7 @@ namespace conjure::editor::ui {
             {.key = "attach_script", .title = "Attach script"},
             {.key = "create_prefab", .title = "Create prefab"},
             {.key = "unsaved_changes", .title = "Unsaved changes"},
+            {.key = "stop_export", .title = "Export running"},
             {.key = "about", .title = "About Conjure"},
             {.key = "message", .title = "Conjure"},
         }};
@@ -478,7 +479,7 @@ namespace conjure::editor::ui {
         }
         pending_action action(pending_kind::OPEN_PROJECT);
         action.path = support::utf8_from_path(resolved.value());
-        return guard_scene(context, std::move(action));
+        return guard_session(context, std::move(action));
     }
 
     core::result<void> editor_workspace::request_create_project(
@@ -496,7 +497,7 @@ namespace conjure::editor::ui {
         pending_action action(pending_kind::CREATE_PROJECT);
         action.path = support::utf8_from_path(resolved.value());
         action.name = std::string(core::str::trim(name));
-        return guard_scene(context, std::move(action));
+        return guard_session(context, std::move(action));
     }
 
     core::result<void> editor_workspace::request_open_scene(editor_context &context, std::string_view path) {
@@ -597,7 +598,7 @@ namespace conjure::editor::ui {
     }
 
     void editor_workspace::request_quit(editor_context &context) {
-        const core::result<void> done = guard_scene(context, pending_action(pending_kind::QUIT));
+        const core::result<void> done = guard_session(context, pending_action(pending_kind::QUIT));
         if (!done.has_value()) {
             show_message(done.get_error().message());
         }
@@ -608,7 +609,8 @@ namespace conjure::editor::ui {
             // A question is up already: the user answers it first.
             return true;
         }
-        if (!context.has_scene() || !context.scene_dirty()) {
+        const bool isUnsaved = context.has_scene() && context.scene_dirty();
+        if (!isUnsaved && context.export_cancel_flag() == nullptr) {
             return false;
         }
         request_quit(context);
@@ -616,7 +618,7 @@ namespace conjure::editor::ui {
     }
 
     core::result<void> editor_workspace::resolve_unsaved_prompt(editor_context &context, unsaved_choice choice) {
-        if (!mPending.has_value()) {
+        if (!unsaved_prompt_pending()) {
             return core::make_error(core::error_code::INVALID_STATE, "no unsaved-changes prompt is waiting");
         }
         if (choice == unsaved_choice::CANCEL) {
@@ -666,6 +668,46 @@ namespace conjure::editor::ui {
             show_message(done.get_error().message());
         }
         return done;
+    }
+
+    core::result<void> editor_workspace::resolve_export_question(editor_context &context, bool stop) {
+        if (!export_question_pending()) {
+            return core::make_error(core::error_code::INVALID_STATE, "no question about an export is waiting");
+        }
+        pending_action action = *std::exchange(mPending, std::nullopt);
+        mDialog = dialog_kind::NONE;
+        if (!stop) {
+            return core::result<void>::success();
+        }
+        support::fire_command(context, "project.cancel_export", core::json::document::object());
+        const core::result<void> done = guard_scene(context, std::move(action));
+        if (!done.has_value()) {
+            show_message(done.get_error().message());
+        }
+        return done;
+    }
+
+    core::result<void> editor_workspace::guard_session(editor_context &context, pending_action action) {
+        CONJURE_ASSERT(ends_engine(action.kind), "a running export goes on through any other action");
+        if (context.export_cancel_flag() != nullptr) {
+            mPending = std::move(action);
+            open_dialog(context, dialog_kind::STOP_EXPORT);
+            return core::result<void>::success();
+        }
+        return guard_scene(context, std::move(action));
+    }
+
+    bool editor_workspace::ends_engine(pending_kind trigger) noexcept {
+        switch (trigger) {
+            case pending_kind::OPEN_PROJECT:
+            case pending_kind::CREATE_PROJECT:
+            case pending_kind::QUIT:
+                return true;
+            case pending_kind::OPEN_SCENE:
+            case pending_kind::NEW_SCENE:
+                return false;
+        }
+        CONJURE_UNREACHABLE();
     }
 
     core::result<void> editor_workspace::guard_scene(editor_context &context, pending_action action) {
@@ -1156,7 +1198,7 @@ namespace conjure::editor::ui {
         }
         if (!kit::is_popup_open(key)) {
             // Closed by ImGui itself: whatever the prompt held is dropped with it.
-            if (drawn == dialog_kind::UNSAVED_CHANGES) {
+            if (drawn == dialog_kind::UNSAVED_CHANGES || drawn == dialog_kind::STOP_EXPORT) {
                 mPending.reset();
             }
             mDialog = dialog_kind::NONE;
@@ -1387,6 +1429,32 @@ namespace conjure::editor::ui {
                     case kit::dialog_choice::CANCEL:
                         (void) resolve_unsaved_prompt(context, unsaved_choice::CANCEL);
                         break;
+                    case kit::dialog_choice::NONE:
+                        break;
+                }
+                break;
+            }
+            case dialog_kind::STOP_EXPORT: {
+                if (context.export_cancel_flag() == nullptr) {
+                    // The export ended by itself: nothing is left to ask. The action is dropped rather than carried
+                    // out, so an editor nobody answered stays open with the export's result.
+                    (void) resolve_export_question(context, false);
+                    break;
+                }
+                support::paragraph(
+                  "An export is running. Stop it?",
+                  kit::type_role::BODY,
+                  kit::colour_token::BODY_TEXT
+                );
+                // Destructive: the keyboard starts on Keep going, and Enter alone never stops an export.
+                switch (dialog.buttons({.confirm = "Stop export", .cancel = "Keep going", .destructive = true})) {
+                    case kit::dialog_choice::CONFIRM:
+                        (void) resolve_export_question(context, true);
+                        break;
+                    case kit::dialog_choice::CANCEL:
+                        (void) resolve_export_question(context, false);
+                        break;
+                    case kit::dialog_choice::ALTERNATIVE:
                     case kit::dialog_choice::NONE:
                         break;
                 }

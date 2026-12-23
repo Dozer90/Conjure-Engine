@@ -4338,6 +4338,125 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK_FALSE(editor.application().is_quit_requested());
     }
 
+    TEST_CASE("editor_workspace - what would stop a running export asks about it first") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const std::filesystem::path other = editor.project_directory() / "downloaded";
+        editor_test::write_project(other, "downloaded");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        // What a running export's task holds.
+        std::shared_ptr<bool> running = std::make_shared<bool>(false);
+        editor.context().set_export_cancel_flag(running);
+
+        SUBCASE("File > Quit") {
+            workspace.request_quit(editor.context());
+        }
+        SUBCASE("closing the window") {
+            REQUIRE(workspace.request_close(editor.context()));
+        }
+        SUBCASE("File > Open project") {
+            CONJURE_REQUIRE_OK(workspace.request_open_project(editor.context(), other.generic_string()));
+        }
+        SUBCASE("File > New project") {
+            CONJURE_REQUIRE_OK(workspace.request_create_project(
+              editor.context(),
+              editor.project_directory().generic_string(),
+              "Fresh"
+            ));
+        }
+        CHECK(workspace.export_question_pending());
+        CHECK_FALSE(workspace.unsaved_prompt_pending());
+        CONJURE_CHECK_ERROR(
+          workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::DISCARD),
+          core::error_code::INVALID_STATE
+        );
+        REQUIRE(popup_open(editor, workspace, scope, "stop_export"));
+        REQUIRE(popup_open(editor, workspace, scope, "stop_export"));
+        CHECK(find_text(kit::widget_kind::LABEL, "An export is running. Stop it?") != nullptr);
+        // Closing the window again asks nothing new.
+        CHECK(workspace.request_close(editor.context()));
+
+        // An Enter meant for something else never stops it, and Keep going leaves everything as it is.
+        press_enter(editor, workspace, scope);
+        CHECK_FALSE(*running);
+        if (workspace.export_question_pending()) {
+            click_dialog_button(editor, workspace, scope, "stop_export", "cancel");
+        }
+        CHECK_FALSE(workspace.export_question_pending());
+        CHECK_FALSE(popup_open(editor, workspace, scope, "stop_export"));
+        CHECK_FALSE(*running);
+        CHECK_FALSE(editor.application().is_quit_requested());
+        CHECK_FALSE(editor.application().has_pending_project_open());
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "Fresh"));
+    }
+
+    TEST_CASE("editor_workspace - Stop export goes on to the unsaved-changes question, or to the quit") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        const std::shared_ptr<bool> running = std::make_shared<bool>(false);
+        editor.context().set_export_cancel_flag(running);
+        SUBCASE("without unsaved changes it quits") {
+            REQUIRE(workspace.request_close(editor.context()));
+            REQUIRE(popup_open(editor, workspace, scope, "stop_export"));
+            REQUIRE(popup_open(editor, workspace, scope, "stop_export"));
+            click_dialog_button(editor, workspace, scope, "stop_export", "confirm");
+            CHECK(*running);
+            CHECK(editor.application().is_quit_requested());
+        }
+        SUBCASE("with unsaved changes it asks about them next") {
+            (void) editor.create_entity("Unsaved");
+            workspace.request_quit(editor.context());
+            CHECK(workspace.export_question_pending());
+            REQUIRE(popup_open(editor, workspace, scope, "stop_export"));
+            CONJURE_REQUIRE_OK(workspace.resolve_export_question(editor.context(), true));
+            CHECK(*running);
+            check_unsaved_question(
+              editor,
+              workspace,
+              scope,
+              "The scene 'scenes/test.scene.json' has unsaved changes. Do you wish to save before quitting?"
+            );
+            CHECK_FALSE(editor.application().is_quit_requested());
+            CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::DISCARD));
+            CHECK(editor.application().is_quit_requested());
+        }
+    }
+
+    TEST_CASE("editor_workspace - an export that ends by itself takes its question with it, and nothing quits") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        std::shared_ptr<bool> running = std::make_shared<bool>(false);
+        editor.context().set_export_cancel_flag(running);
+        workspace.request_quit(editor.context());
+        REQUIRE(popup_open(editor, workspace, scope, "stop_export"));
+        REQUIRE(popup_open(editor, workspace, scope, "stop_export"));
+        running.reset();
+        draw_frame(editor, workspace, scope);
+        CHECK_FALSE(workspace.export_question_pending());
+        CHECK_FALSE(popup_open(editor, workspace, scope, "stop_export"));
+        CHECK_FALSE(editor.application().is_quit_requested());
+        CONJURE_CHECK_ERROR(
+          workspace.resolve_export_question(editor.context(), true),
+          core::error_code::INVALID_STATE
+        );
+        // With no export the window closes without a question.
+        CHECK_FALSE(workspace.request_close(editor.context()));
+    }
+
     TEST_CASE("regression - code sweep F103 the unsaved-changes prompt of Open scene asks before loading the new "
       "scene") {
         editor_test::headless_editor editor = {};
