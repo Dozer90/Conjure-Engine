@@ -757,6 +757,10 @@ namespace conjure::editor::support {
                   "no scripts/Game.csproj: create a script first"
                 );
             }
+            std::string tooDeep = engine::deep_build_folder_message(root, "project's scripts folder");
+            if (!tooDeep.empty()) {
+                return not_available(std::move(tooDeep));
+            }
             // A project file written before Conjure.Ui existed gains its reference, without which a script that names
             // Color or catches an engine exception no longer compiles. A file that cannot be updated is built as it
             // is: the build's own errors then say what is missing.

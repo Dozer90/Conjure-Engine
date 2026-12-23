@@ -72,9 +72,10 @@ struct state;
 #### `deep_build_folder_message` {#function-deep-build-folder-message}
 
 <div class="function-declaration" id="function-deep-build-folder-message-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string deep_build_folder_message(
-    <span class="k">const</span> std::filesystem::path &amp;projectRoot);</code></pre></div>
+    <span class="k">const</span> std::filesystem::path &amp;folder,
+    std::string_view name = <span class="s">"project's folder"</span>);</code></pre></div>
 
-<p>The message for a project whose tools cannot run in its folder because the folder is longer than Windows allows (<code>core::can_start_process_in()</code>): how long it is, the limit and what to do. Empty when they can. <code>module.build</code> and export step 1 run cmake there and ask this before they start.</p>
+<p>The message for a folder no build tool can run in because it is longer than Windows allows (<code>core::can_start_process_in()</code>): how long it is, the limit and what to do. Empty when they can. <code>folder</code> is the one the tool runs in and <code>name</code> what the message calls it. <code>module.build</code>, <code>script.compile</code> and an export ask this before they start any work, so that a person is not told to install a tool they have.</p>
 
 #### `dotnet_sdk_download_page` {#function-dotnet-sdk-download-page}
 
@@ -89,7 +90,7 @@ struct state;
     <span class="k">const</span> std::filesystem::path &amp;workingDirectory,
     <a href="../core/types.html#symbol-f64">f64</a> timeoutSeconds);</code></pre></div>
 
-<p>Runs <code>&lt;dotnet&gt; --version</code> in <code>workingDirectory</code> (dotnet reads the <code>global.json</code> in it or above it from there) and returns the version of the SDK it selects. <code>DEPENDENCY_FAILURE</code> (core) carrying <code><a href="#function-missing-dotnet-sdk-message-1">missing_dotnet_sdk_message</a>()</code> when dotnet could not be started, did not answer within <code>timeoutSeconds</code> (0 waits without a limit), exited with a code other than 0 (no SDK installed, or none that such a <code>global.json</code> accepts) or printed a version that <code><a href="#function-is-usable-dotnet-sdk-version-1">is_usable_dotnet_sdk_version</a>()</code> refuses. <code>workingDirectory</code> must exist; empty runs in the current directory. Blocks the calling thread while dotnet runs.</p>
+<p>Runs <code>&lt;dotnet&gt; --version</code> in <code>workingDirectory</code> (dotnet reads the <code>global.json</code> in it or above it from there) and returns the version of the SDK it selects. <code>DEPENDENCY_FAILURE</code> (core) carrying <code><a href="#function-missing-dotnet-sdk-message-1">missing_dotnet_sdk_message</a>()</code> when dotnet could not be started, did not answer within <code>timeoutSeconds</code> (0 waits without a limit), exited with a code other than 0 (no SDK installed, or none that such a <code>global.json</code> accepts) or printed a version that <code><a href="#function-is-usable-dotnet-sdk-version-1">is_usable_dotnet_sdk_version</a>()</code> refuses; <code>UNSUPPORTED</code> (core) carrying <code><a href="#function-deep-build-folder-message-1">deep_build_folder_message</a>()</code> when Windows starts no program in <code>workingDirectory</code>, which must exist; empty runs in the current directory. Blocks the calling thread while dotnet runs.</p>
 
 #### `game_project_with_ui_reference` {#function-game-project-with-ui-reference}
 

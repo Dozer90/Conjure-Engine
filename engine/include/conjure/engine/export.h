@@ -157,7 +157,8 @@ namespace conjure::engine {
     /// and returns the version of the SDK it selects. DEPENDENCY_FAILURE (core) carrying missing_dotnet_sdk_message()
     /// when dotnet could not be started, did not answer within 'timeoutSeconds' (0 waits without a limit), exited
     /// with a code other than 0 (no SDK installed, or none that such a global.json accepts) or printed a version that
-    /// is_usable_dotnet_sdk_version() refuses. 'workingDirectory' must exist; empty runs in the current directory.
+    /// is_usable_dotnet_sdk_version() refuses; UNSUPPORTED (core) carrying deep_build_folder_message() when Windows
+    /// starts no program in 'workingDirectory', which must exist; empty runs in the current directory.
     /// Blocks the calling thread while dotnet runs.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<std::string> find_dotnet_sdk(
@@ -167,11 +168,15 @@ namespace conjure::engine {
     );
 
     /// <summary>
-    /// The message for a project whose tools cannot run in its folder because the folder is longer than Windows allows
-    /// (core::can_start_process_in()): how long it is, the limit and what to do. Empty when they can. module.build and
-    /// export step 1 run cmake there and ask this before they start.
+    /// The message for a folder no build tool can run in because it is longer than Windows allows
+    /// (core::can_start_process_in()): how long it is, the limit and what to do. Empty when they can. 'folder' is the
+    /// one the tool runs in and 'name' what the message calls it. module.build, script.compile and an export ask this
+    /// before they start any work, so that a person is not told to install a tool they have.
     /// </summary>
-    [[nodiscard]] CONJURE_API std::string deep_build_folder_message(const std::filesystem::path &projectRoot);
+    [[nodiscard]] CONJURE_API std::string deep_build_folder_message(
+      const std::filesystem::path &folder,
+      std::string_view name = "project's folder"
+    );
 
     // A game's scripts project written before Conjure.Ui existed references Conjure.Managed.dll alone. Conjure.Managed
     // names types that now live in Conjure.Ui (Color, the base class of the engine's exceptions): its type forwarders

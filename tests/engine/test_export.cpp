@@ -932,6 +932,39 @@ TEST_SUITE("engine/export") {
         }
     }
 
+    TEST_CASE("regression - code sweep F193 export_pipeline managed code in a folder Windows starts no tool in is "
+      "refused before anything is written, and names no SDK") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_deep_managed");
+        const std::filesystem::path root = directory.deep() / "project";
+        const std::filesystem::path outputDir = directory.path() / "out";
+        project loaded = engine_test::write_project(root, "managed");
+        application app(scripted_desc(loaded, false));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        export_settings settings = {};
+        settings.outputDirectory = outputDir;
+        settings.buildNativeModule = false;
+        settings.copyRuntime = false;
+        settings.bootstrapProject = directory.path() / "Boot.csproj";
+        settings.dotnetExecutable = directory.file("no_dotnet_here").string();
+        const core::result<export_report> ran = pipeline.run(settings);
+        app.shutdown();
+
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(ran.has_value());
+        const std::string message = ran.get_error().message();
+        CAPTURE(message);
+        CHECK(message.find("publish_managed") != std::string::npos);
+        // Elsewhere there is no such limit, and the dotnet that is not there is the problem.
+        const bool namesSdk = message.find(dotnet_sdk_download_page()) != std::string::npos;
+        CHECK(namesSdk == (CONJURE_PLATFORM_WINDOWS == 0));
+        if constexpr (CONJURE_PLATFORM_WINDOWS == 1) {
+            CHECK(message.find(deep_build_folder_message(root)) != std::string::npos);
+            CHECK_FALSE(std::filesystem::exists(outputDir));
+        }
+    }
+
     TEST_CASE("deep_build_folder_message - names the length, the limit and what to do, and is empty for a short "
       "folder") {
         const temp_directory directory("engine_deep_message");

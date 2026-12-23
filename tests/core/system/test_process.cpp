@@ -399,6 +399,8 @@ TEST_SUITE("core/process") {
 
         CHECK(can_start_process_in(longest));
         CHECK(can_start_process_in(longest / ""));
+        // No folder is the current one, in which this program runs.
+        CHECK(can_start_process_in({}));
         process_desc desc = child({"cwd"});
         desc.workingDirectory = longest;
         const result<process_result> fits = process::run(desc);

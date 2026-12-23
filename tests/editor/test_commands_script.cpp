@@ -623,6 +623,41 @@ TEST_SUITE("editor/commands_script") {
 #endif
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("regression - code sweep F193 script.compile in a scripts folder Windows starts no tool in says so and "
+      "names no SDK") {
+        // The project's own folder is short enough for a tool; scripts/, where dotnet runs, is not.
+        editor_test::headless_editor_options options = {};
+        options.projectFolder = [](const testing::temp_directory &directory) {
+            const std::filesystem::path base = testing::long_directory(directory, 160);
+            const usize length = core::MAX_WINDOWS_WORKING_DIRECTORY - 4;
+            REQUIRE(base.native().size() + 2 < length);
+            const std::filesystem::path root = base / std::string(length - base.native().size() - 1, 'p');
+            std::error_code failure = {};
+            std::filesystem::create_directory(testing::extended_length_path(root), failure);
+            REQUIRE_FALSE(failure);
+            return root;
+        };
+        editor_test::headless_editor editor(options);
+        REQUIRE(core::can_start_process_in(editor.project_directory()));
+        (void) editor.ok("script.create", core::json::object({{"name", "Compiled"}}));
+
+        const protocol_response response = editor.send("script.compile");
+        REQUIRE_FALSE(response.ok);
+        CAPTURE(response.errorMessage);
+        CHECK(response.errorCode == protocol_error_code::NOT_AVAILABLE);
+        CHECK_FALSE(editor.context().script_compile_pending());
+        const bool namesSdk = response.errorMessage.find(engine::dotnet_sdk_download_page()) != std::string::npos;
+        if constexpr (CONJURE_PLATFORM_WINDOWS == 1) {
+            CHECK_FALSE(namesSdk);
+            CHECK(response.errorMessage.find("project's scripts folder is 262 characters long") != std::string::npos);
+            CHECK(response.errorMessage.find("Move the project to a shorter path") != std::string::npos);
+        } else {
+            CHECK(namesSdk);    // no such limit: the dotnet of these cases is not there
+        }
+    }
+#endif
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("regression - code sweep F134 script.compile builds and probes the SDK with every worker busy") {
         // The build and the SDK probe run dotnet, which blocks for seconds, so they run on dedicated threads, never
         // on a worker. Every worker is held in a gate for the whole request: a build or probe queued as a LOW job

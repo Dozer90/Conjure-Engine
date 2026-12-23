@@ -1048,6 +1048,38 @@ namespace {
     }
 
     /// <summary>
+    /// True when step 3 runs dotnet: to publish the bootstrap project, or to build the game's scripts beside a prebuilt
+    /// SDK. A prebuilt SDK alone is only copied.
+    /// </summary>
+    [[nodiscard]] bool runs_dotnet(const export_settings &settings, const scripting_settings &scripting) {
+        const std::filesystem::path &built =
+          settings.prebuiltManagedDirectory.empty() ? settings.bootstrapProject : settings.scriptsProject;
+        return scripting.enabled && settings.publishManaged && !built.empty();
+    }
+
+    /// <summary>
+    /// EXPORT_FAILED naming the step whose tool Windows cannot start in the project's folder because the folder is too
+    /// long: cmake for a native module (step 1), dotnet for managed code (step 3).
+    /// </summary>
+    [[nodiscard]] core::result<void> check_build_folder(
+      const export_settings &settings,
+      const scripting_settings &scripting,
+      const project &loaded
+    ) {
+        const std::string tooDeep = deep_build_folder_message(loaded.root_directory());
+        if (tooDeep.empty()) {
+            return core::result<void>::success();
+        }
+        if (settings.buildNativeModule && !build_preset_of(loaded).empty() && has_native_module(loaded)) {
+            return export_error(export_pipeline::STEP_NAMES[0], tooDeep);
+        }
+        if (runs_dotnet(settings, scripting)) {
+            return export_error(export_pipeline::STEP_NAMES[2], tooDeep);
+        }
+        return core::result<void>::success();
+    }
+
+    /// <summary>
     /// EXPORT_FAILED naming write_project, with the path and reason of the first problem, when the project's
     /// "rendering.defaults" is not valid (render-settings design 2.4): the exported runtime reads it strictly and
     /// would refuse to start, while the editor that exports only reported it. Unknown keys are not problems. A
@@ -2399,13 +2431,8 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
     // rendering.defaults as the project has it).
     CONJURE_TRY(check_rendering_defaults(*loaded));
     CONJURE_TRY(check_distribution_shaders(settings));
-    // And before it too: a native module that step 1 could not build in the project's folder.
-    if (settings.buildNativeModule && !build_preset_of(*loaded).empty() && has_native_module(*loaded)) {
-        const std::string tooDeep = deep_build_folder_message(loaded->root_directory());
-        if (!tooDeep.empty()) {
-            return export_error(STEP_NAMES[0], tooDeep);
-        }
-    }
+    // And before it too: a native module or managed code that no tool could build in the project's folder.
+    CONJURE_TRY(check_build_folder(settings, config.scripting, *loaded));
     std::vector<std::string> warnings = {};
     CONJURE_TRY(check_modules_ship(*mContext, *loaded, warnings));
     // The rules of the move, asked here so that a folder it would refuse is refused before any work.
@@ -2895,8 +2922,7 @@ core::result<void> export_run::state::begin_managed() {
                     );
                 }
             }
-            const bool runsDotnet = prebuilt.empty() || !settings.scriptsProject.empty();
-            if (runsDotnet) {
+            if (runs_dotnet(settings, config.scripting)) {
                 CONJURE_TRY_ASSIGN(
                   managed_build build,
                   prepare_managed_build(settings, config.scripting, loaded, managed, artifacts, prebuilt)

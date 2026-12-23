@@ -249,15 +249,16 @@ std::string conjure::engine::missing_dotnet_sdk_message(std::string_view detail)
     );
 }
 
-std::string conjure::engine::deep_build_folder_message(const std::filesystem::path &projectRoot) {
-    if (core::can_start_process_in(projectRoot)) {
+std::string conjure::engine::deep_build_folder_message(const std::filesystem::path &folder, std::string_view name) {
+    if (core::can_start_process_in(folder)) {
         return {};
     }
     std::error_code ignored = {};
     return std::format(
-      "The project's folder is {} characters long. Windows starts no build tool in a folder longer than {}. Move the "
-      "project to a shorter path.",
-      std::filesystem::absolute(projectRoot, ignored).native().size(),
+      "The {} is {} characters long. Windows starts no build tool in a folder longer than {}. Move the project to a "
+      "shorter path.",
+      name,
+      std::filesystem::absolute(folder, ignored).native().size(),
       core::MAX_WINDOWS_WORKING_DIRECTORY
     );
 }
@@ -267,6 +268,10 @@ core::result<std::string> conjure::engine::find_dotnet_sdk(
   const std::filesystem::path &workingDirectory,
   f64 timeoutSeconds
 ) {
+    std::string tooDeep = deep_build_folder_message(workingDirectory);
+    if (!tooDeep.empty()) {
+        return core::error(core::error_code::UNSUPPORTED, std::move(tooDeep));
+    }
     core::process_desc desc = {};
     desc.executable = std::string(dotnet);
     desc.arguments = {"--version"};

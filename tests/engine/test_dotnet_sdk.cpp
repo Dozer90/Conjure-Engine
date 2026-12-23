@@ -4,6 +4,7 @@
 #include "conjure/testing/test_assets.h"
 
 #include "conjure/core/error.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/types.h"
 #include "conjure/engine/export.h"
@@ -206,6 +207,24 @@ TEST_SUITE("engine/dotnet_sdk") {
         CHECK(message.find("could not be started") != std::string_view::npos);
         CHECK(message.find(required_dotnet_sdk_version()) != std::string_view::npos);
         CHECK(message.find(dotnet_sdk_download_page()) != std::string_view::npos);
+    }
+
+    TEST_CASE("regression - code sweep F193 dotnet_sdk - find_dotnet_sdk in a folder Windows starts no tool in names "
+      "the folder and no SDK") {
+        const testing::temp_directory directory("engine_dotnet_sdk_deep");
+        const std::filesystem::path deep = directory.deep();
+        const std::u8string missing = directory.file("no_dotnet_here").u8string();
+        const core::result<std::string> found =
+          find_dotnet_sdk(std::string(missing.begin(), missing.end()), deep, 30.0);
+        REQUIRE_FALSE(found.has_value());
+        const std::string message = found.get_error().message();
+        CAPTURE(message);
+        if constexpr (CONJURE_PLATFORM_WINDOWS == 1) {
+            CONJURE_CHECK_ERROR(found, core::error_code::UNSUPPORTED);
+            CHECK(message == deep_build_folder_message(deep));
+        } else {
+            CONJURE_CHECK_ERROR(found, core::error_code::DEPENDENCY_FAILURE);
+        }
     }
 
     TEST_CASE("dotnet_sdk - find_dotnet_sdk fails on a dotnet that answers --version with an error and quotes it") {

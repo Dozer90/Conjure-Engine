@@ -36,7 +36,7 @@ bool conjure::core::can_start_process_in(const std::filesystem::path &directory)
         std::error_code ignored = {};
         const std::filesystem::path absolute = std::filesystem::absolute(directory, ignored).lexically_normal();
         const conjure::usize separator = absolute.has_filename() ? 0 : 1;
-        return absolute.native().size() - separator <= MAX_WINDOWS_WORKING_DIRECTORY;
+        return absolute.native().size() <= MAX_WINDOWS_WORKING_DIRECTORY + separator;
     } else {
         return true;
     }
