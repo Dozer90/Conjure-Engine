@@ -58,6 +58,12 @@ namespace {
           std::find(settings.alwaysInclude.begin(), settings.alwaysInclude.end(), id) != settings.alwaysInclude.end();
         return isRoot || isAlwaysIncluded;
     }
+
+    bool is_under_any(std::string_view assetPath, std::span<const std::string> prefixes) noexcept {
+        return std::any_of(prefixes.begin(), prefixes.end(), [assetPath](const std::string &prefix) {
+            return assetPath.starts_with(prefix);
+        });
+    }
 }
 
 /*===========================================================================*/
@@ -99,29 +105,54 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
     // the strays nothing names, so a stray or deleted file does not block an export of the project. A
     // record of a COOK_WHEN_REFERENCED type is a root in neither case unless the settings name it: it
     // ships only when the content reaches it (docs/design/19_ui_system.md 12.8, D65). Such a record
-    // is a candidate root until its type is known.
+    // is a candidate root until its type is known. rootPrefixes adds roots by path and skipPrefixes keeps
+    // records from being any: the export takes the content of the modules it ships, and of no other.
     const asset_type_registry &types = mDatabase->types();
     std::vector<asset_id> roots = {};
     std::vector<asset_id> candidates = {};
+    std::vector<asset_id> prefixCandidates = {};   // the candidates under rootPrefixes
     std::vector<const asset_record *> skippedStrays = {};
     const std::vector<asset_record> records = mDatabase->records();
+    const std::span<const asset_mount> mounts = mDatabase->mounts();
+    const auto path_of = [mounts](const asset_record &record) {
+        return record.mountIndex < mounts.size()
+          ? make_asset_path(mounts[record.mountIndex].name, record.relativePath, record.subPath)
+          : std::string();
+    };
     if (settings.includeAll) {
         for (const asset_record &record : records) {
             const bool named = is_named(settings, record.id);
+            const std::string path = path_of(record);
+            const bool underRoot = is_under_any(path, settings.rootPrefixes);
+            if (!named && !underRoot && is_under_any(path, settings.skipPrefixes)) {
+                continue;
+            }
             if (is_skippable_stray(record.status) && !named) {
                 skippedStrays.push_back(&record);
                 continue;
             }
             (named ? roots : candidates).push_back(record.id);
+            if (!named && underRoot) {
+                prefixCandidates.push_back(record.id);
+            }
         }
     } else {
         roots.insert(roots.end(), settings.roots.begin(), settings.roots.end());
         roots.insert(roots.end(), settings.alwaysInclude.begin(), settings.alwaysInclude.end());
-        const std::span<const asset_mount> mounts = mDatabase->mounts();
         for (const asset_record &record : records) {
             if (record.mountIndex < mounts.size() && mounts[record.mountIndex].name == ENGINE_MOUNT) {
                 candidates.push_back(record.id);
+                continue;
             }
+            if (is_named(settings, record.id) || !is_under_any(path_of(record), settings.rootPrefixes)) {
+                continue;
+            }
+            if (is_skippable_stray(record.status)) {
+                skippedStrays.push_back(&record);
+                continue;
+            }
+            candidates.push_back(record.id);
+            prefixCandidates.push_back(record.id);
         }
     }
 
@@ -314,6 +345,26 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
         report.warnings.push_back(std::move(warning));
     }
     report.failures.insert(report.failures.end(), memberFailures.begin(), memberFailures.end());
+
+    // What rootPrefixes asked for and its type left out: whoever ships the folder expects the file in the pack.
+    for (const asset_id &id : prefixCandidates) {
+        const std::optional<asset_record> record = mDatabase->find(id);
+        const bool reached = std::binary_search(finalClosure.begin(), finalClosure.end(), id);
+        const bool failed = std::any_of(candidateFailures.begin(), candidateFailures.end(), [&id](
+          const cook_failure &failure
+        ) {
+            return failure.id == id;
+        });
+        if (reached || failed || !record.has_value() || !is_cooked_when_referenced(types, *record)) {
+            continue;
+        }
+        std::string warning = std::format(
+          "'{}' not cooked: its type ships only when something references it",
+          path_of(*record)
+        );
+        CONJURE_LOG_WARN(LOG_ASSETS, "cook: {}", warning);
+        report.warnings.push_back(std::move(warning));
+    }
 
     // A skipped stray that a member depends on is one of those failures, not a warning.
     for (const asset_record *stray : skippedStrays) {

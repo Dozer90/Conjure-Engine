@@ -47,6 +47,16 @@ namespace conjure::assets {
         std::vector<asset_id> alwaysInclude = {};
         cook_extend_roots extendRoots = {};    // empty: the closure of the roots is the cook
 
+        // Asset path prefixes ("modules://alpha/"). Every record under one is a root, as an engine:// record is, except
+        // that a NO_IMPORTER or MISSING_SOURCE one is left out with a warning unless something names or needs it. A
+        // record of a COOK_WHEN_REFERENCED type that nothing reaches is left out with a warning too.
+        std::vector<std::string> rootPrefixes = {};
+
+        // Asset path prefixes ("modules://"). A record under one, and under no rootPrefixes entry, is no root unless
+        // roots or alwaysInclude name it, also with includeAll, and is left out without a word. One that a member
+        // depends on is cooked all the same.
+        std::vector<std::string> skipPrefixes = {};
+
         // Every record instead of the closure of the roots, except NO_IMPORTER and MISSING_SOURCE records, which
         // are skipped with a warning; they still fail the cook when roots or alwaysInclude name them or a member
         // depends on them. Records of a COOK_WHEN_REFERENCED type are not roots here either, unless named.
@@ -106,8 +116,9 @@ namespace conjure::assets {
 
         public:
             /// <summary>
-            /// Scans, computes the closure (roots + alwaysInclude + every engine:// asset, or all
-            /// records but the unnamed NO_IMPORTER and MISSING_SOURCE ones, which become report
+            /// Scans, computes the closure (roots + alwaysInclude + every engine:// asset and every one
+            /// under rootPrefixes, or all records but those under skipPrefixes and the unnamed
+            /// NO_IMPORTER and MISSING_SOURCE ones, which become report
             /// warnings unless a member depends on them; in both, a record of a COOK_WHEN_REFERENCED
             /// type is a root only when the settings name it), imports stale members, asks extendRoots
             /// for more roots until it names nothing new, drops EXCLUDE_FROM_PACK types, verifies every

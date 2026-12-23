@@ -8,6 +8,7 @@
 #include "conjure/assets/asset_type_registry.h"
 #include "conjure/assets/binary_asset.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/core/vfs/path_utils.h"
 
 #include <algorithm>
@@ -167,6 +168,34 @@ namespace {
             const std::optional<asset_id> id = pipeline.database->find_by_path(assetPath);
             REQUIRE(id.has_value());
             return *id;
+        }
+    };
+
+    /// <summary>
+    /// What modules_fixture mounts: a base of its own, so that it outlives the database.
+    /// </summary>
+    struct modules_files {
+        core::vfs::memory_file_system modules = {};
+    };
+
+    /// <summary>
+    /// A referenced_fixture with a third mount over a file system of its own, "modules://", as the engine mounts the
+    /// content folders of the modules: "modules://alpha/a.ta" is a file of the module alpha. Scanned.
+    /// </summary>
+    struct modules_fixture : modules_files, referenced_fixture {
+        explicit modules_fixture(std::span<const std::pair<std::string_view, std::string_view>> files) {
+            for (const std::pair<std::string_view, std::string_view> &file : files) {
+                CONJURE_REQUIRE_OK(modules.write_file(file.first, bytes_of(file.second)));
+            }
+            CONJURE_REQUIRE_OK(pipeline.database->add_mount("modules", "", modules, false));
+            scan();
+        }
+
+        /// <summary>
+        /// Whether the pack of the last cook holds the asset of a path.
+        /// </summary>
+        [[nodiscard]] bool packed(std::string_view assetPath) {
+            return open_pack().find(id_at(assetPath)) != nullptr;
         }
     };
 
@@ -875,5 +904,135 @@ TEST_SUITE("assets/asset_cooker") {
         CHECK(report.value().notices.empty());
         CHECK(report.value().runtimeComponents.empty());
         CHECK(report.value().assetCount == 3);
+    }
+
+    TEST_CASE("asset_cooker - records under a root prefix are cooked without a root naming them") {
+        // One case for each kind of cook: from named roots and of everything.
+        conjure::testing::log_capture logs = {};
+        constexpr std::array<std::pair<std::string_view, std::string_view>, 4> FILES = {{
+          {"alpha/level.ta", "level"},
+          {"alpha/deep/part.ta", "part"},
+          {"alphabet/other.ta", "other"},
+          {"beta/tool.ta", "tool"},
+        }};
+        modules_fixture fixture(FILES);
+        cook_settings settings = fixture.settings_for({fixture.leaf});
+        usize projectAssets = 1;
+        SUBCASE("from roots") {}
+        SUBCASE("everything") {
+            settings.includeAll = true;
+            projectAssets = 4;
+        }
+        settings.skipPrefixes = {"modules://"};
+        settings.rootPrefixes = {"modules://alpha/"};
+        const core::result<cook_report> report = fixture.cooker.cook(settings);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().assetCount == projectAssets + 2);
+        CHECK(report.value().warnings.empty());
+        CHECK(fixture.packed("modules://alpha/level.ta"));
+        CHECK(fixture.packed("modules://alpha/deep/part.ta"));
+        // The prefix ends at the folder's name.
+        CHECK_FALSE(fixture.packed("modules://alphabet/other.ta"));
+        CHECK_FALSE(fixture.packed("modules://beta/tool.ta"));
+        pack_reader reader = fixture.open_pack();
+        const pack_toc_entry *level = reader.find(fixture.id_at("modules://alpha/level.ta"));
+        REQUIRE(level != nullptr);
+        CHECK(reader.name_of(*level) == "modules://alpha/level.ta");
+    }
+
+    TEST_CASE("asset_cooker - a record under a skip prefix is cooked only when it is named or depended on") {
+        conjure::testing::log_capture logs = {};
+        constexpr std::array<std::pair<std::string_view, std::string_view>, 5> FILES = {{
+          {"tools/skipped.ta", "skipped"},
+          {"tools/named.ta", "named"},
+          {"tools/needed.ta", "needed"},
+          {"tools/user.ta", "dep-path needed.ta\nuser"},
+          {"tools/deleted.ta", "deleted"},
+        }};
+        modules_fixture fixture(FILES);
+        // A deleted file of a module that does not ship is nobody's concern: no warning names it.
+        CONJURE_REQUIRE_OK(fixture.modules.remove("tools/deleted.ta"));
+        CONJURE_REQUIRE_OK(fixture.modules.remove("tools/deleted.ta.meta"));
+        cook_settings settings = fixture.settings_for({});
+        settings.includeAll = true;
+        settings.skipPrefixes = {"modules://"};
+        settings.alwaysInclude = {fixture.id_at("modules://tools/named.ta")};
+        settings.roots = {fixture.id_at("modules://tools/user.ta")};
+        const core::result<cook_report> report = fixture.cooker.cook(settings);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().warnings.empty());
+        CHECK(report.value().assetCount == 7);   // the fixture's four, and named, user and needed
+        CHECK(fixture.packed("modules://tools/named.ta"));
+        CHECK(fixture.packed("modules://tools/needed.ta"));
+        CHECK_FALSE(fixture.packed("modules://tools/skipped.ta"));
+    }
+
+    TEST_CASE("asset_cooker - a stray under a root prefix is a warning, and a broken meta there fails the cook") {
+        conjure::testing::log_capture logs = {};
+        constexpr std::array<std::pair<std::string_view, std::string_view>, 3> FILES = {{
+          {"alpha/level.ta", "level"},
+          {"alpha/readme.xyz", "no importer"},
+          {"alpha/gone.ta", "gone"},
+        }};
+        modules_fixture fixture(FILES);
+        cook_settings settings = fixture.settings_for({fixture.leaf});
+        settings.rootPrefixes = {"modules://alpha/"};
+        SUBCASE("strays") {
+            CONJURE_REQUIRE_OK(fixture.modules.remove("alpha/gone.ta"));
+            CONJURE_REQUIRE_OK(fixture.modules.remove("alpha/gone.ta.meta"));
+            const core::result<cook_report> report = fixture.cooker.cook(settings);
+            CONJURE_REQUIRE_OK(report);
+            CHECK(report.value().assetCount == 2);
+            CHECK(report.value().warnings.size() == 2);
+            CHECK(has_warning(report.value(), "'modules://alpha/readme.xyz' skipped: record is NO_IMPORTER"));
+            CHECK(has_warning(report.value(), "'modules://alpha/gone.ta' skipped: record is MISSING_SOURCE"));
+        }
+        SUBCASE("a broken meta") {
+            logs.allow_errors();
+            CONJURE_REQUIRE_OK(fixture.modules.write_file("alpha/gone.ta.meta", bytes_of("not a meta")));
+            CONJURE_CHECK_ERROR(fixture.cooker.cook(settings), assets_error::IMPORT_FAILED);
+            const cook_report &report = fixture.cooker.last_report();
+            REQUIRE(report.failures.size() == 1);
+            CHECK(report.failures[0].assetPath == "modules://alpha/gone.ta");
+            CHECK(report.failures[0].message == "record is META_INVALID");
+            CHECK_FALSE(fixture.pipeline.fileSystem->exists("export/content.cpak"));
+        }
+    }
+
+    TEST_CASE("asset_cooker - a COOK_WHEN_REFERENCED record under a root prefix that nothing reaches is a warning") {
+        conjure::testing::log_capture logs = {};
+        constexpr std::array<std::pair<std::string_view, std::string_view>, 4> FILES = {{
+          {"alpha/used.cwr", "used font"},
+          {"alpha/unused.cwr", "unused font"},
+          {"alpha/broken.cwr", "broken"},
+          {"alpha/hud.ta", "dep-path used.cwr\nhud"},
+        }};
+        modules_fixture fixture(FILES);
+        cook_settings settings = fixture.settings_for({fixture.leaf});
+        settings.includeAll = false;
+        SUBCASE("from roots") {}
+        SUBCASE("everything") {
+            settings.includeAll = true;
+        }
+        settings.rootPrefixes = {"modules://alpha/"};
+        // Known from an earlier import, so the broken one is left out by its type and is one warning, not two.
+        CONJURE_REQUIRE_OK(fixture.modules.write_file("alpha/broken.cwr", bytes_of("whole")));
+        fixture.pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.modules.write_file("alpha/broken.cwr", bytes_of("broken again")));
+        logs.allow_errors();   // the import that fails says so
+
+        const core::result<cook_report> report = fixture.cooker.cook(settings);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(fixture.packed("modules://alpha/used.cwr"));
+        CHECK_FALSE(fixture.packed("modules://alpha/unused.cwr"));
+        CHECK(report.value().warnings.size() == 2);
+        CHECK(has_warning(
+          report.value(),
+          "'modules://alpha/unused.cwr' not cooked: its type ships only when something references it"
+        ));
+        const std::vector<std::string> &warnings = report.value().warnings;
+        CHECK(std::count_if(warnings.begin(), warnings.end(), [](const std::string &text) {
+            return text.starts_with("'modules://alpha/broken.cwr' not cooked: nothing reaches it and its import");
+        }) == 1);
     }
 }
