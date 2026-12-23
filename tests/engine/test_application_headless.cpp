@@ -483,6 +483,7 @@ TEST_SUITE("engine/application_headless") {
         CHECK(app.time().frameIndex == 5);
     }
 
+#if !CONJURE_DISTRIBUTION   // a Distribution build has no hot reload (engine_config.h)
     TEST_CASE("regression - code sweep F314 a source saved while the engine starts up is imported by hot reload") {
         log_capture logs = {};
         temp_directory directory("engine_startup_edit");
@@ -550,6 +551,7 @@ TEST_SUITE("engine/application_headless") {
         }
         app.shutdown();
     }
+#endif
 
     TEST_CASE("application_headless - the asset database mounts the engine's content only for a project") {
         constexpr std::string_view INTER_DOCUMENT = "engine://fonts/inter/inter.font.json";
