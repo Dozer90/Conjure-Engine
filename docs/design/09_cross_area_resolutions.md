@@ -271,7 +271,7 @@ from a note in detail, the note is right.
   `scene.transform_propagation_10k` 0.225 -> 0.172, `_sparse` 0.150 -> 0.125, `ecs.iterate_100k` 0.113 -> 0.055,
   `engine.full_frame_10k_transform_render` 0.571 -> 0.492, all with the ticket lock; the final parking lock measures
   0.052, 0.173, 0.136, 0.049 and 0.470, `build/perf_final_dev_run.json`); `core/vfs` `native_file_system::write_file_atomic`
-  passes its `<target>.tmp-<uuid>` temporary through `extend_native_path` on its own (the temporary is 41
+  passes its `<target>.tmp-<uuid>` temporary through `extend_native_path` (now `core::native_path`) on its own (the temporary is 41
   characters longer than the target, so a target just under the classic Windows limit had a temporary beyond it:
   the integration tests' meta writes failed in a build directory four characters longer than the owners',
   `tests/core/vfs` regression `perf-round`); `tests/core/jobs` "stop called from a worker" polls the handle
@@ -558,7 +558,7 @@ from a note in detail, the note is right.
     identical and the move was not made. (h) The GCC/Clang builds with `CXX_VISIBILITY_PRESET hidden` are not
     verifiable from the Windows integration machine; the first Linux and macOS CI runs prove them. (i) Core
     changes made by the integration, each the smallest one: `native_file_system` prefixes `\\?\` to paths beyond
-    the classic Windows limit (`extend_native_path`); the Distribution `CONJURE_VERIFY` discards its condition's
+    the classic Windows limit (`extend_native_path`, now `core::native_path`); the Distribution `CONJURE_VERIFY` discards its condition's
     value explicitly (MSVC C4834 when the condition is a `[[nodiscard]]` call, found by the Distribution build of
     `tests/modules/fixtures/module_surface`). (j) The first Development benchmark run (`conjure_benchmarks`,
     desktop class, 16 threads, 200 iterations, 2025-11 integration machine) passed 8 of 17 scenarios against

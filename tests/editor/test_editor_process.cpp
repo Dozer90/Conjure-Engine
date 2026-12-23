@@ -413,8 +413,9 @@ TEST_SUITE("editor/editor_process") {
           "--ai-port", "0", "--log-level", "warn",
         });
         CHECK_MESSAGE(result.exitCode == 0, result.standardOutput << result.standardError);
-        CHECK(result.standardOutput.find("//?/") == std::string::npos);
-        CHECK(result.standardError.find("//?/") == std::string::npos);
+        // The prefix may be written with either slash, and doubled in JSON: '?' stands in each of them, and in no path.
+        CHECK(result.standardOutput.find('?') == std::string::npos);
+        CHECK(result.standardError.find('?') == std::string::npos);
         const std::filesystem::path scene = project / "assets" / "scenes" / "deep.scene.json";
         CHECK(std::filesystem::is_regular_file(testing::extended_length_path(scene)));
     }
