@@ -458,10 +458,10 @@ namespace conjure::engine {
             /// export_settings::replaceEarlierExport is not set, and EXPORT_FAILED when a program uses a file of that
             /// game or the drive has too little room. INVALID_STATE (core) when the context has no project or no
             /// asset database (a cooked project cannot be exported again). BAD_ARGUMENTS for an empty output
-            /// directory, the project directory itself or another project's, or a folder inside the assets root, and
-            /// for an artifacts directory inside the output directory or the assets root (checked once the output
-            /// directory exists, before step 1; the refusal removes the folders the export created for the output
-            /// again, so it writes nothing).
+            /// directory, the project directory itself or another project's, or a folder inside the assets root or
+            /// the content folder of a loaded module, and for an artifacts directory inside the output directory or
+            /// one of those (checked once the output directory exists, before step 1; the refusal removes the folders
+            /// the export created for the output again, so it writes nothing).
             /// EXPORT_FAILED naming publish_managed, before the output directory is created, when publishManaged is
             /// set and the project enables scripting but the engine's configuration disables it (--no-scripting):
             /// the exported runtime would start the .NET host and find no managed code. EXPORT_FAILED naming

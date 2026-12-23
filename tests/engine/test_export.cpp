@@ -10,6 +10,7 @@
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_manager.h"
+#include "conjure/assets/asset_meta.h"
 #include "conjure/assets/asset_pack.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/assets/binary_asset.h"
@@ -6608,6 +6609,116 @@ TEST_SUITE("engine/export_script_assets") {
         }
         // No folder is missing from the exported module, so the game has nothing to say about it.
         CHECK_FALSE(logs.contains(core::log_level::WARN, "content folder"));
+        game.shutdown();
+    }
+
+    TEST_CASE("export_pipeline - refuses an output or artifacts folder inside a module's content folder") {
+        // The next scan would take the exported files in as assets, as it would in the assets folder.
+        log_capture logs = {};
+        const temp_directory directory("engine_export_into_module");
+        const std::filesystem::path projectDir = directory.path() / "project";
+        const std::filesystem::path content = projectDir / "modules" / "extras" / "content";
+        const project loaded = engine_test::write_project(projectDir, "content");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/modules/extras/module.json", STEPWISE_CONTENT_PLUGIN));
+        CONJURE_REQUIRE_OK(directory.write_text("project/modules/extras/content/loot.bytes", "gold:10"));
+        export_settings settings = {};
+        settings.outputDirectory = directory.path() / "out";
+        settings.buildNativeModule = false;
+        settings.publishManaged = false;
+        settings.copyRuntime = false;
+        std::string_view refused = {};
+        SUBCASE("the output") {
+            settings.outputDirectory = content / "out";
+            refused = "export output";
+        }
+        SUBCASE("the output, the content folder itself") {
+            settings.outputDirectory = content;
+            refused = "export output";
+        }
+        SUBCASE("the artifacts") {
+            settings.artifactsDirectory = content / "artifacts";
+            refused = "export artifacts directory";
+        }
+        SUBCASE("the module's folder beside its content, which is fine") {
+            settings.artifactsDirectory = projectDir / "modules" / "extras" / "artifacts";
+        }
+        SUBCASE("a module that lists the whole project, whose files are not its content") {
+            CONJURE_REQUIRE_OK(directory.write_text(
+              "project/module.json",
+              R"({"schema": 1, "name": "content", "version": "1.0.0", "kind": "game", "engine": "*",
+              "content": ["."]})"
+            ));
+            settings.outputDirectory = projectDir / "export";
+        }
+
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        const core::result<export_report> ran = export_pipeline(app.context()).run(settings);
+        app.shutdown();
+        if (refused.empty()) {
+            CONJURE_CHECK_OK(ran);
+            CHECK(std::filesystem::is_regular_file(settings.outputDirectory / "project.json"));
+            return;
+        }
+        CONJURE_CHECK_ERROR(ran, engine_error::BAD_ARGUMENTS);
+        REQUIRE_FALSE(ran.has_value());
+        const std::string message(ran.get_error().message());
+        CHECK(message.find(refused) != std::string::npos);
+        CHECK(message.find("of module 'extras'") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(directory.path() / "out"));
+        CHECK_FALSE(std::filesystem::exists(content / "out"));
+        CHECK_FALSE(std::filesystem::exists(content / "project.json"));
+    }
+
+    TEST_CASE("export_pipeline - a plugin outside the project ships with the .meta files it came with") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_outside_plugin");
+        const project loaded = engine_test::write_project(
+          directory.path() / "project",
+          "content",
+          {},
+          R"("modules": {"search_paths": ["../shelf"]})"
+        );
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        CONJURE_REQUIRE_OK(directory.write_text("shelf/extras/module.json", STEPWISE_CONTENT_PLUGIN));
+        CONJURE_REQUIRE_OK(directory.write_text("shelf/extras/content/loot.bytes", "gold:10"));
+        CONJURE_REQUIRE_OK(directory.write_text("shelf/extras/content/README", "no importer reads this"));
+        const std::filesystem::path content = directory.path() / "shelf" / "extras" / "content";
+        assets::asset_meta meta = {};
+        meta.id = assets::asset_id::generate();
+        meta.importerId = std::string(assets::binary_importer::ID);
+        meta.importerVersion = 1;
+        core::vfs::native_file_system files(content, false);
+        CONJURE_REQUIRE_OK(assets::write_asset_meta(files, "loot.bytes.meta", meta));
+        bool ships = true;
+        SUBCASE("with them") {}
+        SUBCASE("without one") {
+            CONJURE_REQUIRE_OK(files.remove("loot.bytes.meta"));
+            logs.allow_errors();
+            ships = false;
+        }
+
+        const core::result<export_report> ran = export_content(loaded, directory.path() / "out");
+        CHECK(std::filesystem::exists(content / "loot.bytes.meta") == ships);
+        CHECK_FALSE(std::filesystem::exists(content / "README.meta"));
+        if (!ships) {
+            CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+            CHECK(logs.contains(core::log_level::ERR, "modules://extras/loot.bytes"));
+            CHECK_FALSE(std::filesystem::exists(directory.path() / "out" / "cooked" / "content.cpak"));
+            return;
+        }
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(exported_module_assets(directory) == "extras/loot.bytes");
+        CHECK(count_warnings(ran.value(), "'modules://extras/README' skipped: it has no .meta") == 1);
+        const core::result<project> exported = project::load(directory.path() / "out");
+        CONJURE_REQUIRE_OK(exported);
+        application game(project_desc(exported.value(), 0));
+        CONJURE_REQUIRE_OK(game.initialise());
+        REQUIRE(game.context().assets != nullptr);
+        const std::optional<assets::asset_id> loot = game.context().assets->find("modules://extras/loot.bytes");
+        REQUIRE(loot.has_value());
+        CHECK(*loot == meta.id);
         game.shutdown();
     }
 

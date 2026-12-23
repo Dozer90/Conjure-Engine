@@ -824,12 +824,67 @@ namespace {
     }
 
     /// <summary>
+    /// The content folder the engine mounts as modules://<name>/: the first of those the manifest lists.
+    /// </summary>
+    [[nodiscard]] std::filesystem::path content_folder(
+      const modules::module_registry &registry,
+      modules::module_id id
+    ) {
+        const std::string &folder = registry.manifest(id).contentDirectories.front();
+        return registry.root_directory(id) / std::u8string(folder.begin(), folder.end());
+    }
+
+    /// <summary>
+    /// BAD_ARGUMENTS for a folder inside the content folder of a loaded module: the next scan takes every file there as
+    /// an asset. A content folder that holds the project or its assets folder is not scanned as content
+    /// (assets_module_consumer), so it refuses nothing. 'what' names the folder in the message, 'files' what it gets.
+    /// </summary>
+    [[nodiscard]] core::result<void> check_outside_module_content(
+      const std::filesystem::path &directory,
+      const project &loaded,
+      const modules::module_manager *manager,
+      std::string_view what,
+      std::string_view files
+    ) {
+        if (manager == nullptr) {
+            return core::result<void>::success();
+        }
+        const modules::module_registry &registry = manager->registry();
+        for (const modules::module_id id : registry.load_order()) {
+            const bool hasContent = registry.state(id) == modules::module_state::LOADED
+              && !registry.root_directory(id).empty() && !registry.manifest(id).contentDirectories.empty();
+            if (!hasContent) {
+                continue;
+            }
+            const std::filesystem::path content = content_folder(registry, id);
+            const bool isScanned =
+              !lies_inside(loaded.root_directory(), content) && !lies_inside(loaded.assets_directory(), content);
+            if (isScanned && lies_inside(directory, content)) {
+                return core::make_error(
+                  engine_error::BAD_ARGUMENTS,
+                  std::format(
+                    "export {} '{}' lies inside the content folder '{}' of module '{}'; {} would be imported as assets",
+                    what,
+                    display_utf8(directory),
+                    display_utf8(content),
+                    registry.manifest(id).name,
+                    files
+                  )
+                );
+            }
+        }
+        return core::result<void>::success();
+    }
+
+    /// <summary>
     /// BAD_ARGUMENTS for the project directory itself (step 6 would replace the source project.json with a
-    /// cooked one) and for a folder inside the assets root (the next scan would import the exported files).
+    /// cooked one) and for a folder inside the assets root or a module's content folder (the next scan would import the
+    /// exported files).
     /// </summary>
     [[nodiscard]] core::result<void> check_output_directory(
       const std::filesystem::path &output,
-      const project &loaded
+      const project &loaded,
+      const modules::module_manager *manager
     ) {
         std::error_code ignored = {};
         const bool isRoot = std::filesystem::exists(output, ignored)
@@ -853,18 +908,19 @@ namespace {
               )
             );
         }
-        return core::result<void>::success();
+        return check_outside_module_content(output, loaded, manager, "output", "the exported files");
     }
 
     /// <summary>
     /// BAD_ARGUMENTS for an artifacts directory inside the output directory (the intermediates would ship with the
-    /// game) or inside the assets root (the next scan would import them). The output directory must exist: the file
-    /// system decides whether two spellings name the same folder.
+    /// game) or inside the assets root or a module's content folder (the next scan would import them). The output
+    /// directory must exist: the file system decides whether two spellings name the same folder.
     /// </summary>
     [[nodiscard]] core::result<void> check_artifacts_directory(
       const std::filesystem::path &artifacts,
       const std::filesystem::path &output,
-      const project &loaded
+      const project &loaded,
+      const modules::module_manager *manager
     ) {
         if (lies_inside(artifacts, output)) {
             return core::make_error(
@@ -888,7 +944,7 @@ namespace {
               )
             );
         }
-        return core::result<void>::success();
+        return check_outside_module_content(artifacts, loaded, manager, "artifacts directory", "the intermediates");
     }
 
     [[nodiscard]] std::string build_preset_of(const project &loaded) {
@@ -1552,8 +1608,10 @@ namespace {
     }
 
     /// <summary>
-    /// Takes the content of the modules the export ships into the cook: each has the files of its first content folder
-    /// under modules://<name>/. A folder that adds nothing is a warning, not a silent gap in the game.
+    /// Takes the content of the modules the export ships into the cook: each has the assets of its first content folder
+    /// under modules://<name>/. A folder that does not exist is a warning, and so are the ones after the first. One
+    /// that is, holds or lies in the project's assets folder has none there, and the export says nothing: the files of
+    /// the assets folder are assets:// assets.
     /// </summary>
     void add_module_content(
       const modules::module_registry &registry,
@@ -1575,10 +1633,8 @@ namespace {
                   folder
                 ));
             }
-            const std::filesystem::path path =
-              registry.root_directory(id) / std::u8string(folder.begin(), folder.end());
             std::error_code ignored = {};
-            if (!std::filesystem::is_directory(path, ignored)) {
+            if (!std::filesystem::is_directory(content_folder(registry, id), ignored)) {
                 warnings.push_back(std::format(
                   "module '{}' lists the content folder '{}', which does not exist",
                   manifest.name,
@@ -2278,7 +2334,7 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
           )
         );
     }
-    CONJURE_TRY(check_output_directory(output, *loaded));
+    CONJURE_TRY(check_output_directory(output, *loaded, mContext->modules));
     // Before the output directory is created: an export that cannot publish the managed code it was asked for
     // writes nothing (follow-up FU-NOSCRIPTING).
     CONJURE_TRY(check_managed_publishable(settings, config.scripting, *loaded));
@@ -2346,7 +2402,7 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
     if (!artifacts.empty()) {
         // Once the output directory exists, so that the file system decides whether two spellings name the same
         // folder; a refused export takes the folders it just created away again and so writes nothing.
-        core::result<void> checked = check_artifacts_directory(artifacts, output, *loaded);
+        core::result<void> checked = check_artifacts_directory(artifacts, output, *loaded, mContext->modules);
         if (!checked.has_value()) {
             remove_created_folders(createdFolders);
             return core::error(std::move(checked).get_error());
