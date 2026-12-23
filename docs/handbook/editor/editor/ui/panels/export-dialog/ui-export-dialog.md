@@ -54,10 +54,13 @@ class CONJURE_API export_dialog final : public editor_panel
 <tr><td>private</td><td><code class="signature">mDirectory</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFailed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mProgress</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Replace<wbr>Directory</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Replace<wbr>Folder</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRunning</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mState</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="../export-dialog.html">export_<wbr>state</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStatus</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWarnings</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">REPLACE_<wbr>DIALOG_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"replace_export"</span></code></td><td>The kit key of the question whether an exported game may be replaced.</td></tr>
 </tbody>
 </table>
 
@@ -65,13 +68,19 @@ class CONJURE_API export_dialog final : public editor_panel
 
 ### Public
 
+#### `asks_to_replace` {#function-asks-to-replace}
+
+<div class="function-declaration" id="function-asks-to-replace-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> asks_to_replace() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True while the question is open whether the exported game in the folder may be replaced.</p>
+
 #### `draw_contents` {#function-draw-contents}
 
 <div class="function-declaration" id="function-draw-contents-1"><pre><code><span class="k">void</span> draw_contents(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <a href="../../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell) <span class="k">override</span>;</code></pre></div>
 
-<p>The directory field (<code>DIRECTORY_KEY</code>), Export (<code>EXPORT_KEY</code>, disabled while an export runs), the progress of the running export, and the status of the last one with each of its warnings under it (in the warning colour); without a project, a hint alone. Drawn with the kit alone: nothing without a current kit context.</p>
+<p>The directory field (<code>DIRECTORY_KEY</code>), Export (<code>EXPORT_KEY</code>, disabled while an export runs), the progress of the running export, and the status of the last one with each of its warnings under it (in the warning colour); without a project, a hint alone. While <code><a href="#function-asks-to-replace-1">asks_to_replace</a>()</code>, the question over it all: Replace exports again and replaces the game, Cancel and Escape leave everything as it is. Drawn with the kit alone: nothing without a current kit context.</p>
 
 #### `failed` {#function-failed}
 
@@ -93,7 +102,7 @@ class CONJURE_API export_dialog final : public editor_panel
 <div class="function-declaration" id="function-start-export-1"><pre><code><span class="k">void</span> start_export(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>Starts the export of the directory field (tests call it directly).</p>
+<p>Starts the export of the directory field (tests call it directly). When the folder holds an exported game nothing is written and <code><a href="#function-asks-to-replace-1">asks_to_replace</a>()</code> turns <code>true</code>.</p>
 
 #### `status` {#function-status}
 
@@ -106,9 +115,21 @@ class CONJURE_API export_dialog final : public editor_panel
 
 ### Private
 
+#### `draw_replace_question` {#function-draw-replace-question}
+
+<div class="function-declaration" id="function-draw-replace-question-1"><pre><code><span class="k">void</span> draw_replace_question(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
 #### `release_callbacks` {#function-release-callbacks}
 
 <div class="function-declaration" id="function-release-callbacks-1"><pre><code><span class="k">void</span> release_callbacks();</code></pre></div>
+
+#### `send_export` {#function-send-export}
+
+<div class="function-declaration" id="function-send-export-1"><pre><code><span class="k">void</span> send_export(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> std::string &amp;directory,
+    <span class="k">bool</span> replaces);</code></pre></div>
 
 <!-- doc-content:notes:start -->
 

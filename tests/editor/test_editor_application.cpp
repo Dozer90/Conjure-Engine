@@ -5,6 +5,7 @@
 
 #include "editor_test_support.h"
 
+#include "conjure/core/file_lock.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/editor/command_dispatcher.h"
@@ -733,6 +734,29 @@ TEST_SUITE("editor/editor_application") {
             CHECK_FALSE(std::filesystem::exists(output / ".conjure_export"));
             CHECK_FALSE(std::filesystem::exists(note));
             CHECK(logs.contains("the earlier files were put back"));
+        }
+        SUBCASE("a folder in which an export runs keeps its note, and nothing is said") {
+            // What begins an export: the lock of its folder.
+            const core::result<core::file_lock> running =
+              core::file_lock::try_acquire(output / ".conjure_export" / "lock", core::file_lock_open::CREATE);
+            CONJURE_REQUIRE_OK(running);
+            REQUIRE(running.value().held());
+            const core::json::document written = core::json::object({{"directory", output.generic_string()}});
+            (void) directory.write_file("project/.conjure/export.json", written.to_string());
+            open();
+            CHECK(std::filesystem::exists(note));
+            CHECK(editor_test::read_text_file(pack) == "new");
+            CHECK_FALSE(logs.contains("what an export left"));
+            CHECK_FALSE(logs.contains("interrupted"));
+        }
+        SUBCASE("a folder that cannot be repaired yet keeps its note, and a warning says why") {
+            (void) directory.write_file("exported/.conjure_export/state.json", R"({"schema":1,)");
+            const core::json::document written = core::json::object({{"directory", output.generic_string()}});
+            (void) directory.write_file("project/.conjure/export.json", written.to_string());
+            open();
+            CHECK(std::filesystem::exists(note));
+            CHECK(logs.contains("what an export left in"));
+            CHECK_FALSE(logs.contains("interrupted"));
         }
         SUBCASE("a folder that is not there now keeps its note") {
             const core::json::document written =

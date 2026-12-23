@@ -74,6 +74,10 @@ namespace conjure::editor::ui {
             for (const core::json::value warning : response.result.root()["warnings"]) {
                 mWarnings.emplace_back(warning.as_string(""));
             }
+        } else if (const core::json::value held = response.errorDetails.root()["exportedGame"]; held.is_string()) {
+            // The command's own words tell an agent which argument to pass; a person gets the question.
+            mReplaceFolder = std::string(held.as_string());
+            mStatus.clear();
         } else {
             mStatus = std::format("export failed: {} {}", to_string(response.errorCode), response.errorMessage);
             mFailed = true;
@@ -132,12 +136,56 @@ namespace conjure::editor::ui {
         for (const std::string &warning : mWarnings) {
             support::warning_line(warning);
         }
+        draw_replace_question(context);
+    }
+
+    void export_dialog::draw_replace_question(editor_context &context) {
+        if (asks_to_replace() && !kit::is_popup_open(REPLACE_DIALOG_KEY)) {
+            kit::open_popup(REPLACE_DIALOG_KEY);
+        }
+        kit::modal_dialog dialog(
+          REPLACE_DIALOG_KEY,
+          {.title = "Replace exported game", .minWidth = support::DIALOG_WIDTH}
+        );
+        if (!dialog.open()) {
+            return;
+        }
+        // The folder whole: a label is as wide as its text, so a long path widens the dialog rather than end in an
+        // ellipsis.
+        const std::string held = std::format("'{}' holds an exported game.", mReplaceFolder);
+        kit::label({.text = held, .role = kit::type_role::BODY, .colour = kit::colour_token::BODY_TEXT});
+        support::paragraph(
+          "Replace it? The earlier one stays until the new one is complete.",
+          kit::type_role::BODY,
+          kit::colour_token::BODY_TEXT
+        );
+        // Destructive: only a press of the button replaces the game, never an Enter meant for something else.
+        switch (dialog.buttons({.confirm = "Replace", .cancel = "Cancel", .destructive = true})) {
+            case kit::dialog_choice::CONFIRM:
+                mReplaceFolder.clear();
+                dialog.close();
+                send_export(context, mReplaceDirectory, true);
+                break;
+            case kit::dialog_choice::CANCEL:
+                mReplaceFolder.clear();
+                dialog.close();
+                break;
+            case kit::dialog_choice::ALTERNATIVE:
+            case kit::dialog_choice::NONE:
+                break;
+        }
     }
 
     void export_dialog::start_export(editor_context &context) {
-        if (mRunning || mDirectory.empty() || !context.has_project()) {
+        mReplaceDirectory = mDirectory;
+        send_export(context, mDirectory, false);
+    }
+
+    void export_dialog::send_export(editor_context &context, const std::string &directory, bool replaces) {
+        if (mRunning || directory.empty() || !context.has_project()) {
             return;
         }
+        mReplaceFolder.clear();
         std::shared_ptr<export_state> state = std::make_shared<export_state>();
         state->clientId = context.events().register_client([state](const protocol_event &event) {
             if (
@@ -157,7 +205,10 @@ namespace conjure::editor::ui {
         protocol_request request = {};
         request.id = make_id("export");
         request.command = "project.export";
-        request.args = core::json::object({{"directory", mDirectory}});
+        request.args = core::json::object({{"directory", directory}});
+        if (replaces) {
+            request.args.set("overwrite", true);
+        }
         request.clientId = state->clientId;
         mRunning = true;
         mFailed = false;

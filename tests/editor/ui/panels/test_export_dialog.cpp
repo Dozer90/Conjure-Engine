@@ -22,10 +22,13 @@
 
 #include <array>
 #include <filesystem>
+#include <format>
+#include <fstream>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 // export_dialog.h: project.export from the UI with progress, drawn with the widget kit alone.
@@ -410,6 +413,86 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK(exported(0, 0) == "exported 0 assets, 0 bytes to out");
     }
 
+    TEST_CASE("export_dialog - a folder that holds an exported game is replaced only after its question") {
+        testing::log_capture logs = {};
+        editor_test::headless_editor editor(exporting_editor());
+        (void) editor.ok("scene.save");
+        export_dialog dialog = {};
+        dialog.set_open(true);
+        const std::filesystem::path output = editor.project_directory() / "asked_export";
+        const std::filesystem::path mark = output / "cooked" / "mark.bin";
+        dialog.set_directory(output.generic_string());
+        dialog.start_export(editor.context());
+        finish_export(editor, dialog);
+        REQUIRE_FALSE(dialog.failed());
+        REQUIRE_FALSE(dialog.asks_to_replace());
+        std::ofstream(mark) << "of the first export";
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        const auto frames = [&](u32 count) {
+            for (u32 frame = 0; frame < count; ++frame) {
+                draw_dialog(editor, dialog, scope);
+            }
+        };
+        const auto press = [&](ImGuiKey pressed) {
+            kit_test::key(pressed, true);
+            draw_dialog(editor, dialog, scope);
+            kit_test::key(pressed, false);
+            frames(2);
+        };
+        const auto ask = [&] {
+            dialog.start_export(editor.context());
+            finish_export(editor, dialog);
+            frames(3);
+            REQUIRE(dialog.asks_to_replace());
+        };
+
+        ask();
+        // The question stands alone: the refusal, which tells an agent what to pass, is not shown.
+        CHECK(dialog.status().empty());
+        CHECK_FALSE(dialog.failed());
+        const kit::record_item &question = recorded(export_dialog::REPLACE_DIALOG_KEY);
+        CHECK(question.kind == kit::widget_kind::DIALOG);
+        CHECK(record().text_of(question) == "Replace exported game");
+        const std::string held = std::format("'{}' holds an exported game.", output.generic_string());
+        CHECK(find_text(kit::widget_kind::LABEL, held) != nullptr);
+        CHECK(
+          find_text(kit::widget_kind::LABEL, "Replace it? The earlier one stays until the new one is complete.") !=
+          nullptr
+        );
+        CHECK(find_text(kit::widget_kind::BUTTON, "Replace") != nullptr);
+        CHECK(find_text(kit::widget_kind::BUTTON, "Cancel") != nullptr);
+
+        // Enter answers nothing; Escape and Cancel leave the game as it is.
+        press(ImGuiKey_Enter);
+        CHECK(dialog.asks_to_replace());
+        press(ImGuiKey_Escape);
+        CHECK_FALSE(dialog.asks_to_replace());
+        CHECK(record().find(export_dialog::REPLACE_DIALOG_KEY) == nullptr);
+        CHECK_FALSE(dialog.is_running());
+        CHECK(std::filesystem::is_regular_file(mark));
+        ask();
+        ImGui::ActivateItemByID(recorded("cancel").id);
+        frames(3);
+        CHECK_FALSE(dialog.asks_to_replace());
+        CHECK(record().find(export_dialog::REPLACE_DIALOG_KEY) == nullptr);
+        CHECK_FALSE(dialog.is_running());
+        CHECK(std::filesystem::is_regular_file(mark));
+
+        // Replace exports again into the same folder, and the question goes.
+        ask();
+        ImGui::ActivateItemByID(recorded("confirm").id);
+        frames(2);
+        finish_export(editor, dialog);
+        frames(2);
+        CHECK_FALSE(dialog.asks_to_replace());
+        CHECK(record().find(export_dialog::REPLACE_DIALOG_KEY) == nullptr);
+        CHECK_FALSE(dialog.failed());
+        CHECK(dialog.status().starts_with("exported"));
+        CHECK_FALSE(std::filesystem::exists(mark));
+        CHECK(std::filesystem::is_regular_file(output / "project.json"));
+    }
+
     TEST_CASE("export_dialog - zero canary vertices and zero stock items in every built-in theme at 100 and 150 % "
       "[kit_conformance]") {
         editor_test::headless_editor editor = {};
@@ -417,6 +500,16 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         export_dialog dialog = {};
         dialog.set_open(true);
         dialog.set_directory((editor.project_directory() / "swept").generic_string());
+        SUBCASE("the panel") {}
+        SUBCASE("the question whether an exported game may be replaced") {
+            const std::filesystem::path game = editor.project_directory() / "swept" / "project.json";
+            std::error_code error = {};
+            REQUIRE(std::filesystem::create_directories(game.parent_path(), error));
+            std::ofstream(game) << R"({"cooked": true})";
+            dialog.start_export(editor.context());
+            finish_export(editor, dialog);
+            REQUIRE(dialog.asks_to_replace());
+        }
         imgui_frame_scope scope{};
         editor_test::ui_kit uiKit;
         draw_dialog(editor, dialog, scope);

@@ -187,7 +187,8 @@ with the installer, or unpack the zip or the Linux download again, then export a
 
 ### Exporting again into the same folder
 
-You can export again into the folder of an earlier export. The new game replaces the earlier one's files (its cooked
+You can export again into the folder of an earlier export. The **Export** panel asks first whether it may replace the
+game there, and does nothing until you choose **Replace**. The new game replaces the earlier one's files (its cooked
 content, its scripts, its modules, its shaders and the program files that run the game), so nothing of the old version
 ships with the new one. Everything else in the folder stays, such as a readme you added or the saved games of someone
 who played it.
@@ -195,16 +196,19 @@ who played it.
 The earlier game stays in place until the new one is complete. If the export fails, or the editor closes before the
 end, you still have it. Until then the drive needs room for both.
 
-A folder that does not hold an earlier export loses nothing. If it already holds folders or files with the names an
-export uses, such as a `managed` or a `shaders` folder, the **Export** panel shows a warning under its result that
-names them: they stay, and the ones the new export does not write again go out with your game. An earlier export in
-a folder that holds your project is kept whole in the same way, with a warning. To start clean, export into an empty
-folder or into the folder of an earlier export.
+In a folder that does not hold an earlier export, a file with the same name as one of the exported game's files is
+replaced, and everything else stays. The **Export** panel shows a warning under its result that names the files it
+replaced. If the folder holds other files or folders with the names an export uses, such as a `managed` or a `shaders`
+folder, a second warning names them: the files in them that the new export does not write again go out with your game.
+To start clean, export into an empty folder or into the folder of an earlier export.
+
+The folder of a Conjure project is refused, so an export never replaces a project's own files. In a folder that holds
+an earlier export and your project's folder too, the export treats the earlier one like any other files, with a warning.
 
 > [!IMPORTANT]
 > On Windows, close your exported game before you export into its folder. While the game runs, Windows does not let
 > the export replace its files, so the export stops with a message that names the file in use, and the earlier game
-> stays as it is. Close the game and export again.
+> stays as it is. Close the program that uses the file, most often the game, and export again.
 
 ### Your scripts in the exported game
 

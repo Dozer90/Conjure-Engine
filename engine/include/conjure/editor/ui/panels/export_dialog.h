@@ -17,7 +17,8 @@
 // owns its export's state; the event client and response sink it registers are released when the export completes
 // or the dialog is destroyed, whichever comes first. It is drawn with the widget kit alone
 // (docs/design/04b_editor_widget_kit.md 3.16.11): the directory field, the Export button, a progress bar while the
-// export runs and the status line.
+// export runs and the status line. A folder that holds an exported game is replaced only after a question: the command
+// refuses it first and names it, and Replace sends the command again with "overwrite".
 
 namespace conjure::editor::ui {
 
@@ -29,6 +30,11 @@ namespace conjure::editor::ui {
             static constexpr std::string_view DIRECTORY_KEY = "directory";
             static constexpr std::string_view EXPORT_KEY = "export";
 
+            /// <summary>
+            /// The kit key of the question whether an exported game may be replaced.
+            /// </summary>
+            static constexpr std::string_view REPLACE_DIALOG_KEY = "replace_export";
+
         private:
             // Shared with the callbacks the export registers, so a late callback never touches a dead dialog.
             struct export_state;
@@ -37,6 +43,8 @@ namespace conjure::editor::ui {
             editor_context *mContext = nullptr;         // the context the running export registered with
             std::string mDirectory = "";
             std::string mStatus = "";
+            std::string mReplaceFolder = "";            // the exported game the question is about; empty: no question
+            std::string mReplaceDirectory = "";         // what the directory field said when it was found
             std::vector<std::string> mWarnings = {};    // the last export's warnings, each drawn under the status
             f32 mProgress = 0.0f;
             bool mRunning = false;
@@ -52,7 +60,8 @@ namespace conjure::editor::ui {
             /// <summary>
             /// The directory field (DIRECTORY_KEY), Export (EXPORT_KEY, disabled while an export runs), the
             /// progress of the running export, and the status of the last one with each of its warnings under it (in
-            /// the warning colour); without a project, a hint alone.
+            /// the warning colour); without a project, a hint alone. While asks_to_replace(), the question over it all:
+            /// Replace exports again and replaces the game, Cancel and Escape leave everything as it is.
             /// Drawn with the kit alone: nothing without a current kit context.
             /// </summary>
             void draw_contents(editor_context &context, kit::panel_shell &shell) override;
@@ -74,7 +83,15 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
-            /// Starts the export of the directory field (tests call it directly).
+            /// True while the question is open whether the exported game in the folder may be replaced.
+            /// </summary>
+            [[nodiscard]] bool asks_to_replace() const noexcept {
+                return !mReplaceFolder.empty();
+            }
+
+            /// <summary>
+            /// Starts the export of the directory field (tests call it directly). When the folder holds an exported
+            /// game nothing is written and asks_to_replace() turns true.
             /// </summary>
             void start_export(editor_context &context);
 
@@ -83,6 +100,8 @@ namespace conjure::editor::ui {
             }
 
         private:
+            void send_export(editor_context &context, const std::string &directory, bool replaces);
+            void draw_replace_question(editor_context &context);
             void release_callbacks();
     };
 }

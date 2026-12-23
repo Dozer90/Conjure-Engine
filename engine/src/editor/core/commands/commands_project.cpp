@@ -888,7 +888,9 @@ namespace conjure::editor::support {
                         "'{}' holds an exported game: pass overwrite: true (with --export: --overwrite) to replace it",
                         display_path(settings.outputDirectory)
                       )
-                    : failure.message()
+                    : failure.message(),
+                  isRefused ? core::json::object({{"exportedGame", display_path(settings.outputDirectory)}})
+                            : core::json::document::object()
                 );
                 return command_outcome{};
             }
@@ -1078,8 +1080,9 @@ namespace conjure::editor::support {
             "editor copies the player/ folder beside it, and answers PATH_NOT_FOUND naming the first missing file when "
             "that folder is incomplete (unless copyRuntime is false). Relative directories are relative to the "
             "project root. "
-            "A directory that holds an exported game is refused (INVALID_ARGS) unless overwrite is true: ask the "
-            "person first. The earlier game stays whole until the new one is complete, and after an export that fails; "
+            "A directory that holds an exported game is refused (INVALID_ARGS, details.exportedGame names it) unless "
+            "overwrite is true: ask the person first. A Conjure project's directory is always refused. The earlier "
+            "game stays whole until the new one is complete, and after an export that fails; "
             "one that still runs refuses the export (IO_ERROR naming the file in use). "
             "publishManaged (default: the project enables scripting) copies the "
             "prebuilt SDK of the editor's managed/ folder when that folder holds its manifest (an installed editor), "

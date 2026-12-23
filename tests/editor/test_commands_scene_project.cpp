@@ -970,6 +970,9 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(refused.errorMessage.find("export_twice' holds an exported game") != std::string::npos);
         CHECK(refused.errorMessage.find("overwrite: true") != std::string::npos);
         CHECK(refused.errorMessage.find("--overwrite") != std::string::npos);
+        // What the Export panel asks its question by.
+        const std::string_view held = refused.errorDetails.root()["exportedGame"].as_string("");
+        CHECK(held.ends_with("/export_twice"));
         CHECK(std::filesystem::is_regular_file(output / "cooked" / "mark.bin"));
         core::json::document args = plain_export_args(output);
         args.set("overwrite", false);

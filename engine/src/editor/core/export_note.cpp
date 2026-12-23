@@ -41,23 +41,32 @@ namespace conjure::editor {
         /// </summary>
         [[nodiscard]] bool repair(const std::filesystem::path &folder) {
             const core::result<bool> repaired = engine::repair_interrupted_export(folder);
-            // ALREADY_EXISTS: the folder there was not made by an export, so there is nothing to repair.
-            if (!repaired.has_value() && repaired.get_error().generic_code() != core::error_code::ALREADY_EXISTS) {
+            if (repaired.has_value()) {
+                return true;
+            }
+            const core::error_code code = repaired.get_error().generic_code();
+            if (code == core::error_code::ALREADY_EXISTS) {
+                // The folder there was not made by an export, so there is nothing to repair.
+                return true;
+            }
+            if (code != core::error_code::INVALID_STATE) {
+                // INVALID_STATE: another export runs there, which is no trouble; the note waits for its end.
                 CONJURE_LOG_WARN(
                   LOG_EDITOR,
-                  "an export into '{}' was interrupted and could not be cleaned up: {}",
+                  "what an export left in '{}' could not be removed yet: {}",
                   to_utf8(folder),
                   repaired.get_error().message()
                 );
-                return false;
             }
-            return true;
+            return false;
         }
     }
 
     export_note::export_note(const std::filesystem::path &projectRoot, const std::filesystem::path &folder) :
         mFile(projectRoot / NOTE_FILE),
         mFolder(folder) {
+        // The note of another folder that still waits for its repair would be lost: this one takes its place.
+        repair_noted_export(projectRoot);
         std::error_code ignored = {};
         std::filesystem::create_directories(mFile.parent_path(), ignored);
         core::json::document note = core::json::document::object();
