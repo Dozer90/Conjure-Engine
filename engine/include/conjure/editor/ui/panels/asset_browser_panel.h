@@ -28,6 +28,8 @@
 //   finds Écran.png. No locale rules and no folds to several letters: "STRASSE" does not find straße. The import
 //   field takes a file (absolute, or relative to assets://); Enter in it, or Import, sends asset.import and clears it.
 //   Import is disabled while the field is empty.
+// - The rows are kept between draws and built again only when the database's records (asset_database::revision),
+//   the registered asset types (a module loaded or unloaded) or the filter change (code sweep F530).
 // - A click selects a row (the selection is the panel's); the pointer resting on a row shows its uuid. A double click
 //   on a row, or Enter on the row the keyboard is on (kit::table_row::activated), opens its asset: a scene is asked of
 //   the workspace (take_open_scene_request), which opens it as File > Open scene does, asking first while the open
@@ -142,9 +144,16 @@ namespace conjure::editor::ui {
                 std::string title = "";
             };
 
-            std::vector<asset_row> mRows = {};          // this frame's rows, sorted by path (the memory is reused)
+            std::vector<asset_row> mRows = {};          // the rows, sorted by path, kept between draws (collect_rows)
             std::vector<worded_title> mTypeTitles = {};     // each type's title, worded once (a project has few)
             std::vector<worded_title> mStatusTitles = {};   // each status's title, worded once
+            // What mRows was built from: the next draw builds them again only when one of these differs.
+            const assets::asset_database *mBuiltDatabase = nullptr;
+            u64 mBuiltRevision = 0;                     // asset_database::revision()
+            u64 mBuiltTypes = 0;                        // the registered asset types' key
+            u64 mBuiltScene = 0;                        // editor_context::scene_generation()
+            std::string mBuiltFilter = "";              // mFilter at the build
+            bool mRowsBuilt = false;                    // false before a build, and after a draw with no database
             std::string mFilter = "";
             std::string mImportPath = "";
             std::string mSelectedPath = "";
@@ -293,7 +302,13 @@ namespace conjure::editor::ui {
 
         private:
             void draw_strip(editor_context &context);
-            void collect_rows(const assets::asset_database &database);
+
+            /// <summary>
+            /// Builds the rows again when the database (its address, or the engine bound since: scene_generation), its
+            /// records (asset_database::revision), the registered asset types or the filter changed since the last
+            /// build, and keeps them otherwise (code sweep F530).
+            /// </summary>
+            void collect_rows(const editor_context &context, const assets::asset_database &database);
 
             /// <summary>
             /// The title of a type's registered name (or an importer's id), worded the first time it is asked for and

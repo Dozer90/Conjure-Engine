@@ -13,6 +13,7 @@
 #include "conjure/assets/asset_meta.h"
 #include "conjure/assets/asset_type_registry.h"
 #include "conjure/core/clock.h"
+#include "conjure/core/hash.h"
 #include "conjure/core/log.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/engine/project.h"
@@ -63,6 +64,20 @@ namespace conjure::editor::ui {
               math::vec2(area.min.x, kit::centre_in(area.min.y, area.height(), height)),
               math::vec2(std::max(0.0f, area.width()), height)
             );
+        }
+
+        /// <summary>
+        /// A key of the registered asset types: their ids in registration order. A row's Type is its type's title
+        /// while the type is registered and its importer's otherwise, and a module that loads or unloads registers or
+        /// removes types without changing a record, so the rows follow this key beside the database's revision. A
+        /// type's name is fixed by its id (register_type checks the hash), so equal ids give equal titles.
+        /// </summary>
+        [[nodiscard]] u64 registered_types_key(const assets::asset_type_registry &types) noexcept {
+            u64 key = static_cast<u64>(types.size());
+            for (const assets::asset_type_desc *type : types.types()) {
+                key = core::hash::combine(key, static_cast<u64>(type->id));
+            }
+            return key;
         }
     }
 
@@ -211,6 +226,8 @@ namespace conjure::editor::ui {
             cancel_pending_import();
             cancel_import();
             mDropOffer.clear();
+            // The next database is listed afresh, whatever its address and revision.
+            mRowsBuilt = false;
             if (shell.begin_content()) {
                 const kit::empty_state_props props = {
                   .text = "No asset database (no project open, or a cooked project)",
@@ -235,7 +252,7 @@ namespace conjure::editor::ui {
         draw_delete_confirmation(context);
         draw_import_question(context);
         draw_import_progress();
-        collect_rows(*database);
+        collect_rows(context, *database);
         if (!shell.begin_content()) {
             return;
         }
@@ -303,8 +320,26 @@ namespace conjure::editor::ui {
         }
     }
 
-    void asset_browser_panel::collect_rows(const assets::asset_database &database) {
-        // The rows of this frame, in the vector of the last one (its strings' memory reused where it suffices).
+    void asset_browser_panel::collect_rows(const editor_context &context, const assets::asset_database &database) {
+        // Built again only when what the rows show may have changed, not on every draw (code sweep F530). The
+        // revision is read before records(): a change landing between the two moves it on, and the next draw builds
+        // again. The address alone is not trusted: a rebound engine's new database can reuse the old one's address
+        // and reach the same revision; rebind() advances scene_generation(), which tells them apart. Whether a source
+        // is stale is not shown, so the revision leaving it out loses nothing.
+        const u64 revision = database.revision();
+        const u64 types = registered_types_key(database.types());
+        const u64 scene = context.scene_generation();
+        if (mRowsBuilt && mBuiltDatabase == &database && mBuiltRevision == revision && mBuiltTypes == types &&
+            mBuiltScene == scene && mBuiltFilter == mFilter) {
+            return;
+        }
+        mRowsBuilt = true;
+        mBuiltDatabase = &database;
+        mBuiltRevision = revision;
+        mBuiltTypes = types;
+        mBuiltScene = scene;
+        mBuiltFilter = mFilter;
+        // The rows, in the vector of the last build (its strings' memory reused where it suffices).
         usize count = 0;
         const std::span<const assets::asset_mount> mounts = database.mounts();
         for (const assets::asset_record &record : database.records()) {

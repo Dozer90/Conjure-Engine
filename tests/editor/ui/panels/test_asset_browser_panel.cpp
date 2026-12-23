@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/folder_link.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
@@ -11,6 +12,9 @@
 #include "ui/panel_test_support.h"
 
 #include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_manager.h"
+#include "conjure/assets/asset_type_registry.h"
+#include "conjure/assets/asset_types.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
@@ -25,6 +29,7 @@
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
 #include "conjure/editor/undo_stack.h"
+#include "conjure/ui/register.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -44,7 +49,8 @@
 
 // asset_browser_panel.h: the asset database as a kit table (04b 3.16.11 phase 4: a table now), its filter and import
 // strip, opening by a double click or Enter, the rows' context menu, the drag out of the table, the confirmation before
-// the open scene is deleted, files and folders dropped from the system, and the enforcement sweep.
+// the open scene is deleted, files and folders dropped from the system, the rows kept between draws until the records,
+// the asset types or the filter change (F530), and the enforcement sweep.
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -53,6 +59,18 @@ using editor_test::TEST_SCENE;
 using editor_test::test_scene_file;
 
 namespace {
+    /// <summary>
+    /// A document the UI module's importer (conjure::ui::UI_DOCUMENT_IMPORTER_ID) takes: tests/ui/test_providers.cpp's
+    /// blank one.
+    /// </summary>
+    constexpr std::string_view BLANK_UI_DOCUMENT =
+      R"({"format": "conjure.ui", "version": 1, "kind": "SCREEN", "nextNodeId": 3,
+            "nextMemberId": 1, "contract": {"name": "Blank", "properties": [], "events": []},
+            "root": {"id": 1, "type": "panel", "name": "Root", "children": [
+              {"id": 2, "type": "image", "name": "Fit", "layout": {"pivot": [0, 0],
+               "x": {"anchor": 0, "position": 10}, "y": {"anchor": 0, "position": 20}}}]},
+            "bindings": [], "routes": []})";
+
     std::string uuid_of(editor_test::headless_editor &editor, std::string_view asset) {
         return std::string(editor.ok("asset.info", core::json::object({{"asset", asset}})).root()["uuid"].as_string());
     }
@@ -619,6 +637,140 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
               "assets://\xC3\x89" "cran.png"
             ));
         }
+    }
+
+    TEST_CASE("regression - code sweep F530 a draw with nothing changed does not build the rows again") {
+        // Every draw copied every record, made each row's path and uuid and sorted the rows: several allocations per
+        // asset on every frame. A draw with nothing changed now builds nothing: fewer allocations than assets.
+        constexpr usize ASSET_COUNT = 64;
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path folder = editor.project_directory() / "assets" / "a_folder_of_textures";
+        for (usize index = 0; index < ASSET_COUNT; ++index) {
+            (void) editor_test::write_tiny_png(folder / std::format("a_name_past_the_small_string_{:02}.png", index));
+        }
+        assets::asset_database *database = editor.context().asset_database();
+        REQUIRE(database != nullptr);
+        CONJURE_REQUIRE_OK(database->scan());
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        // The pointer away from the panel: no row's tooltip.
+        scope.set_mouse(math::vec2(1100.0f, 700.0f), false);
+        frames(scope, panel, editor, 3);
+        REQUIRE(panel.rows_drawn() > 0);
+        const testing::allocation_scope steady = {};
+        draw_frame(scope, panel, editor);
+        const u64 allocations = steady.allocation_count();
+        CHECK(allocations < ASSET_COUNT);
+        // The control, in the same run: a record moved, so the next draw builds the rows (at least one allocation
+        // per asset: records() copies each path), and the draw after it is steady again.
+        const std::optional<assets::asset_id> moved =
+          database->find_by_path("assets://a_folder_of_textures/a_name_past_the_small_string_00.png");
+        REQUIRE(moved.has_value());
+        CONJURE_REQUIRE_OK(database->move_asset(*moved, "assets://a_folder_of_textures/moved.png"));
+        u64 rebuilt = 0;
+        {
+            const testing::allocation_scope rebuild = {};
+            draw_frame(scope, panel, editor);
+            rebuilt = rebuild.allocation_count();
+        }
+        CHECK(rebuilt >= ASSET_COUNT);
+        const testing::allocation_scope settled = {};
+        draw_frame(scope, panel, editor);
+        const u64 afterwards = settled.allocation_count();
+        CHECK(afterwards < ASSET_COUNT);
+    }
+
+    TEST_CASE("asset_browser_panel - an import, a move, a delete, its undo and a lost source show on the next draw") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        REQUIRE(panel.rows_drawn() == 1);
+        const auto first_row = [] {
+            const std::vector<kit::record_item> rows = items_of(kit::widget_kind::TABLE_ROW);
+            REQUIRE_FALSE(rows.empty());
+            return std::string(record().text_of(rows.front()));
+        };
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "one.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "one.png"}}));
+        draw_frame(scope, panel, editor);
+        CHECK(panel.rows_drawn() == 2);
+        CHECK(first_row().starts_with("assets://one.png"));
+        // Moved by the database, as hot reload rebinds a source moved outside the editor.
+        assets::asset_database *database = editor.context().asset_database();
+        REQUIRE(database != nullptr);
+        const std::string uuid = uuid_of(editor, "one.png");
+        const std::optional<assets::asset_id> id = core::uuid::parse(uuid);
+        REQUIRE(id.has_value());
+        CONJURE_REQUIRE_OK(database->move_asset(*id, "assets://renamed.png"));
+        draw_frame(scope, panel, editor);
+        CHECK(first_row().starts_with("assets://renamed.png"));
+        (void) editor.ok("asset.delete", core::json::object({{"asset", uuid}}));
+        draw_frame(scope, panel, editor);
+        CHECK(panel.rows_drawn() == 1);
+        CHECK(first_row().starts_with(TEST_SCENE));
+        (void) editor.ok("history.undo");
+        draw_frame(scope, panel, editor);
+        CHECK(panel.rows_drawn() == 2);
+        CHECK(first_row().starts_with("assets://renamed.png"));
+        CHECK(first_row().ends_with("OK"));
+        // The source deleted behind the editor's back, and a scan: its status changes.
+        std::error_code removed = {};
+        REQUIRE(std::filesystem::remove(editor.project_directory() / "assets" / "renamed.png", removed));
+        CONJURE_REQUIRE_OK(database->scan());
+        draw_frame(scope, panel, editor);
+        CHECK(first_row().starts_with("assets://renamed.png"));
+        CHECK(first_row().ends_with("Missing source"));
+    }
+
+    TEST_CASE("asset_browser_panel - a type removed or registered without a record change shows on the next draw") {
+        // A module that unloads or loads removes or registers asset types and changes no record, so the database's
+        // revision stays; a row's Type is its type's title while the type is registered, its importer's otherwise.
+        editor_test::headless_editor editor = {};
+        const testing::temp_directory outside("types");
+        CONJURE_REQUIRE_OK(outside.write_text("blank.ui.json", BLANK_UI_DOCUMENT));
+        const std::filesystem::path source = outside.file("blank.ui.json");
+        (void) editor.ok("asset.import", core::json::object({{"source", dropped_path(source)}}));
+        assets::asset_manager *manager = editor.context().assets();
+        assets::asset_database *database = editor.context().asset_database();
+        REQUIRE(manager != nullptr);
+        REQUIRE(database != nullptr);
+        assets::asset_type_registry &types = manager->types();
+        const assets::asset_type_id document = assets::make_asset_type_id(conjure::ui::UI_DOCUMENT_TYPE_NAME);
+        REQUIRE(types.find(document) != nullptr);
+        REQUIRE_FALSE(types.is_in_use(document));
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const usize row = row_of(editor, "blank.ui.json");
+        const auto row_text = [row] {
+            const std::vector<kit::record_item> rows = items_of(kit::widget_kind::TABLE_ROW);
+            REQUIRE(row < rows.size());
+            return std::string(record().text_of(rows[row]));
+        };
+        CHECK(row_text().find("Document") != std::string::npos);
+        CHECK(row_text().find("Document importer") == std::string::npos);
+        const u64 revision = database->revision();
+        // The registry is this case's headless_editor's: a REQUIRE failing before the type is registered again
+        // leaves nothing missing for other cases.
+        // The type goes, as with the module that brought it: the row names the importer.
+        CONJURE_REQUIRE_OK(types.unregister_type(document));
+        draw_frame(scope, panel, editor);
+        CHECK(database->revision() == revision);
+        CHECK(row_text().find("Document importer") != std::string::npos);
+        // It comes back, as with the module loaded again.
+        assets::asset_type_desc again = {};
+        again.id = document;
+        again.name = std::string(conjure::ui::UI_DOCUMENT_TYPE_NAME);
+        CONJURE_REQUIRE_OK(types.register_type(std::move(again)));
+        draw_frame(scope, panel, editor);
+        CHECK(database->revision() == revision);
+        CHECK(row_text().find("Document") != std::string::npos);
+        CHECK(row_text().find("Document importer") == std::string::npos);
     }
 
     TEST_CASE("asset_browser_panel - Import is disabled until a path is typed, then Enter or Import imports it") {
