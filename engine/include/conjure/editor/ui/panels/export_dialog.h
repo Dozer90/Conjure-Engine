@@ -16,19 +16,21 @@
 // export is always a Distribution export, so there is no configuration to choose (code sweep F650). Each dialog
 // owns its export's state; the event client and response sink it registers are released when the export completes
 // or the dialog is destroyed, whichever comes first. It is drawn with the widget kit alone
-// (docs/design/04b_editor_widget_kit.md 3.16.11): the directory field, the Export button, a progress bar while the
-// export runs and the status line. A folder that holds an exported game is replaced only after a question: the command
-// refuses it first and names it, and Replace sends the command again with "overwrite".
+// (docs/design/04b_editor_widget_kit.md 3.16.11): the directory field, the Export button, Cancel and a progress bar
+// while the export runs, and the status line. A folder that holds an exported game is replaced only after a question:
+// the command refuses it first and names it, and Replace sends the command again with "overwrite".
 
 namespace conjure::editor::ui {
 
     class CONJURE_API export_dialog final : public editor_panel {
         public:
             /// <summary>
-            /// The kit keys of the directory field (its id is kit::field_id of it) and of the Export button.
+            /// The kit keys of the directory field (its id is kit::field_id of it), of the Export button and of Cancel,
+            /// which stands beside it while an export runs.
             /// </summary>
             static constexpr std::string_view DIRECTORY_KEY = "directory";
             static constexpr std::string_view EXPORT_KEY = "export";
+            static constexpr std::string_view CANCEL_KEY = "cancel_export";
 
             /// <summary>
             /// The kit key of the question whether an exported game may be replaced.
@@ -48,6 +50,7 @@ namespace conjure::editor::ui {
             std::vector<std::string> mWarnings = {};    // the last export's warnings, each drawn under the status
             f32 mProgress = 0.0f;
             bool mRunning = false;
+            bool mWaiting = false;                      // mStatus says what the person has to do for the export to end
             bool mFailed = false;                       // the last export ended in an error: mStatus says which
 
         public:
@@ -58,10 +61,11 @@ namespace conjure::editor::ui {
             void update(editor_context &context) override;
 
             /// <summary>
-            /// The directory field (DIRECTORY_KEY), Export (EXPORT_KEY, disabled while an export runs), the
-            /// progress of the running export, and the status of the last one with each of its warnings under it (in
-            /// the warning colour); without a project, a hint alone. While asks_to_replace(), the question over it all:
-            /// Replace exports again and replaces the game, Cancel and Escape leave everything as it is.
+            /// The directory field (DIRECTORY_KEY) and Export (EXPORT_KEY), both disabled while an export runs, then
+            /// Cancel (CANCEL_KEY), the progress and what the export does or, in the warning colour, waits for; after
+            /// it the status of the last one with each of its warnings under it (in the warning colour); without a
+            /// project, a hint alone. While asks_to_replace(), the question over it all: Replace exports again and
+            /// replaces the game, Cancel and Escape leave everything as it is.
             /// Drawn with the kit alone: nothing without a current kit context.
             /// </summary>
             void draw_contents(editor_context &context, kit::panel_shell &shell) override;
@@ -100,6 +104,11 @@ namespace conjure::editor::ui {
             }
 
         private:
+            /// <summary>
+            /// Shows how far the running export is, as its last progress event said.
+            /// </summary>
+            void take_progress();
+            void draw_buttons(editor_context &context);
             void send_export(editor_context &context, const std::string &directory, bool replaces);
             void draw_replace_question(editor_context &context);
             void release_callbacks();

@@ -11,17 +11,44 @@
 #include "conjure/editor/protocol/protocol_message.h"
 
 #include "conjure/core/json/value.h"
+#include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 
+#include <array>
 #include <filesystem>
 #include <format>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace conjure::editor::ui {
+
+    namespace {
+        // What the panel says while each step runs, in the order of export_pipeline::STEP_NAMES.
+        constexpr std::array<std::string_view, engine::export_pipeline::STEP_NAMES.size()> STEP_TEXTS = {
+          "Building the game's module",
+          "Preparing the assets",
+          "Building the scripts",
+          "Copying the plugins",
+          "Copying the player",
+          "Finishing the export",
+        };
+
+        /// <summary>
+        /// A step's text; for a name that is no step ("done"), the last step's.
+        /// </summary>
+        [[nodiscard]] std::string_view step_text(std::string_view step) noexcept {
+            for (usize index = 0; index < STEP_TEXTS.size(); ++index) {
+                if (engine::export_pipeline::STEP_NAMES[index] == step) {
+                    return STEP_TEXTS[index];
+                }
+            }
+            return STEP_TEXTS.back();
+        }
+    }
 
     /// <summary>
     /// Shared between the dialog and the callbacks it registers: survives the dialog so a late response
@@ -29,7 +56,8 @@ namespace conjure::editor::ui {
     /// </summary>
     struct export_dialog::export_state {
         std::optional<protocol_response> response = std::nullopt;
-        std::string message = "";
+        std::string step = "";
+        std::string waitingFor = "";        // what the person has to do before the export can go on; empty: nothing
         f32 fraction = 0.0f;
         u32 clientId = 0;
         bool registered = false;
@@ -48,13 +76,11 @@ namespace conjure::editor::ui {
         if (!mRunning || mState == nullptr) {
             return;
         }
-        if (!mState->message.empty()) {
-            mStatus = mState->message;
-            mProgress = mState->fraction;
-        }
+        take_progress();
         if (!mState->response.has_value()) {
             return;
         }
+        mWaiting = false;
         const protocol_response &response = *mState->response;
         if (response.ok) {
             // A count as people read it: "1 asset, 64 bytes".
@@ -78,6 +104,8 @@ namespace conjure::editor::ui {
             // The command's own words tell an agent which argument to pass; a person gets the question.
             mReplaceFolder = std::string(held.as_string());
             mStatus.clear();
+        } else if (response.errorCode == protocol_error_code::CANCELLED) {
+            mStatus = "Export cancelled. The folder is as it was before.";
         } else {
             mStatus = std::format("export failed: {} {}", to_string(response.errorCode), response.errorMessage);
             mFailed = true;
@@ -86,6 +114,15 @@ namespace conjure::editor::ui {
         mRunning = false;
         mState.reset();
         mContext = nullptr;
+    }
+
+    void export_dialog::take_progress() {
+        if (mState->step.empty()) {
+            return;
+        }
+        mWaiting = !mState->waitingFor.empty();
+        mStatus = mWaiting ? mState->waitingFor : std::string(step_text(mState->step));
+        mProgress = mState->fraction;
     }
 
     void export_dialog::draw_contents(editor_context &context, kit::panel_shell &shell) {
@@ -118,18 +155,19 @@ namespace conjure::editor::ui {
               .height = kit::field_height::REGULAR,
             };
             (void) kit::path_field(DIRECTORY_KEY, mDirectory, folder);
-            if (kit::button(EXPORT_KEY, {.label = "Export", .look = kit::button_look::PRIMARY})) {
-                start_export(context);
-            }
         }
+        draw_buttons(context);
         if (mRunning) {
             // The running export's progress across the width left on the line (the kit's passive progress bar); the
             // status line under it says the same in words.
             kit::progress({.fraction = mProgress});
         }
-        // A failure is a problem, BODY in the error colour (3.16.12); the progress and the outcome are hints.
+        // A failure is a problem, BODY in the error colour (3.16.12), what the export waits for a warning; the progress
+        // and the outcome, a cancelled export among them, are hints.
         if (mFailed) {
             support::problem_line(mStatus);
+        } else if (mWaiting) {
+            support::warning_line(mStatus);
         } else if (!mStatus.empty()) {
             support::hint_line(mStatus);
         }
@@ -137,6 +175,32 @@ namespace conjure::editor::ui {
             support::warning_line(warning);
         }
         draw_replace_question(context);
+    }
+
+    void export_dialog::draw_buttons(editor_context &context) {
+        const kit::kit_context &kit = kit::require_kit();
+        const kit::button_props exports = {.label = "Export", .look = kit::button_look::PRIMARY};
+        const kit::button_props cancels = {.label = "Cancel"};
+        const math::vec2 cursor = kit::layout_cursor();
+        // Asked before Export can start one: the press that starts an export draws no Cancel in the same frame.
+        const bool running = mRunning;
+        {
+            const kit::disabled_scope off(running);
+            if (kit::button(EXPORT_KEY, exports)) {
+                start_export(context);
+            }
+        }
+        if (!running) {
+            return;
+        }
+        // At an explicit rectangle after Export: the layout goes on below Export, as it does without Cancel.
+        const kit::layout_guard guard;
+        const f32 x = cursor.x + kit::measure(exports, kit.metrics(), kit.tokens()).x +
+          kit.tokens().px(kit::metric::GAP_ROW);
+        const math::vec2 size = kit::measure(cancels, kit.metrics(), kit.tokens());
+        if (kit::button(CANCEL_KEY, cancels, kit::rect::at(math::vec2(x, cursor.y), size))) {
+            support::fire_command(context, "project.cancel_export", core::json::document::object());
+        }
     }
 
     void export_dialog::draw_replace_question(editor_context &context) {
@@ -198,7 +262,8 @@ namespace conjure::editor::ui {
                 editor_event::PROGRESS
               ) && event.data.root()["operation"].as_string("") == "project.export"
             ) {
-                state->message = std::string(event.data.root()["message"].as_string(""));
+                state->step = std::string(event.data.root()["message"].as_string(""));
+                state->waitingFor = std::string(event.data.root()["waitingFor"].as_string(""));
                 state->fraction = event.data.root()["fraction"].as_f32(0.0f);
             }
         });
@@ -217,15 +282,17 @@ namespace conjure::editor::ui {
         request.clientId = state->clientId;
         mRunning = true;
         mFailed = false;
+        mWaiting = false;
         mWarnings.clear();
         mProgress = 0.0f;
-        mStatus = "exporting...";
+        mStatus = STEP_TEXTS.front();
         mState = state;
         mContext = &context;
         std::optional<protocol_response> immediate = context.dispatcher().dispatch(request);
         if (immediate.has_value()) {
             state->response = std::move(immediate);
         }
+        take_progress();
     }
 
     void export_dialog::release_callbacks() {

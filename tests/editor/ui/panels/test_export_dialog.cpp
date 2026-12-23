@@ -339,6 +339,123 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK(find_text(kit::widget_kind::LABEL, dialog.status()) != nullptr);
     }
 
+    TEST_CASE("export_dialog - the bar and the text follow the steps, and say what the export waits for") {
+        editor_test::headless_editor editor = {};
+        // A stand-in for the export: the case tells the steps itself.
+        const std::shared_ptr<async_reply> parked = std::make_shared<async_reply>();
+        command_registry &registry = editor.context().registry();
+        REQUIRE(registry.remove("project.export"));
+        command_descriptor waiting = {};
+        waiting.name = "project.export";
+        waiting.summary = "A stand-in that answers later.";
+        waiting.argsSchema = R"({"type":"object","additionalProperties":true})";
+        waiting.resultSchema = R"({"type":"object"})";
+        waiting.flags = command_flags::ASYNC;
+        waiting.owner = "test";
+        waiting.handler = [parked](command_invocation &invocation) -> core::result<command_outcome> {
+            *parked = invocation.reply;
+            return command_outcome{};
+        };
+        CONJURE_REQUIRE_OK(registry.add(std::move(waiting)));
+        export_dialog dialog = {};
+        dialog.set_open(true);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_dialog(editor, dialog, scope);
+        dialog.set_directory("somewhere");
+        dialog.start_export(editor.context());
+        const std::array<std::pair<std::string_view, std::string_view>, 7> steps = {{
+          {"build_game_module", "Building the game's module"},
+          {"cook_assets", "Preparing the assets"},
+          {"publish_managed", "Building the scripts"},
+          {"export_modules", "Copying the plugins"},
+          {"copy_runtime", "Copying the player"},
+          {"write_project", "Finishing the export"},
+          {"done", "Finishing the export"},
+        }};
+        f32 fraction = 0.0f;
+        for (const auto &[step, text] : steps) {
+            CAPTURE(step);
+            editor.context().events().emit(
+              editor_event::PROGRESS,
+              core::json::object({{"operation", "project.export"}, {"fraction", fraction}, {"message", step}})
+            );
+            fraction += 1.0f / 6.0f;
+            draw_dialog(editor, dialog, scope);
+            draw_dialog(editor, dialog, scope);
+            CHECK(dialog.status() == text);
+            const kit::record_item *said = find_text(kit::widget_kind::LABEL, text);
+            REQUIRE(said != nullptr);
+            CHECK(said->text == kit::colour_token::MUTED);
+        }
+        // What a person has to do stands out from what the export does.
+        const std::string_view held = "'game.exe' is in use: close the program that uses it to finish the export";
+        editor.context().events().emit(
+          editor_event::PROGRESS,
+          core::json::object({
+            {"operation", "project.export"},
+            {"fraction", 0.9},
+            {"message", "write_project"},
+            {"waitingFor", held},
+          })
+        );
+        draw_dialog(editor, dialog, scope);
+        const kit::record_item *asked = find_text(kit::widget_kind::LABEL, held);
+        REQUIRE(asked != nullptr);
+        CHECK(asked->text == kit::colour_token::WARNING);
+        parked->succeed(core::json::object({{"assetCount", 1}, {"bytes", 64}, {"directory", "somewhere"}}));
+        finish_export(editor, dialog);
+        draw_dialog(editor, dialog, scope);
+        const kit::record_item *ended = find_text(kit::widget_kind::LABEL, dialog.status());
+        REQUIRE(ended != nullptr);
+        CHECK(ended->text == kit::colour_token::MUTED);
+    }
+
+    TEST_CASE("export_dialog - Cancel stops the running export, which is no failure") {
+        testing::log_capture logs = {};
+        editor_test::headless_editor editor(exporting_editor());
+        (void) editor.ok("scene.save");
+        export_dialog dialog = {};
+        dialog.set_open(true);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_dialog(editor, dialog, scope);
+        draw_dialog(editor, dialog, scope);
+        CHECK(record().find(export_dialog::CANCEL_KEY) == nullptr);
+        const std::filesystem::path output = editor.project_directory() / "cancelled_export";
+        dialog.set_directory(output.generic_string());
+        ImGui::ActivateItemByID(recorded(export_dialog::EXPORT_KEY).id);
+        draw_dialog(editor, dialog, scope);
+        REQUIRE(dialog.is_running());
+        draw_dialog(editor, dialog, scope);
+        // Beside Export, on its line, and it can be pressed while Export cannot.
+        const kit::record_item exports = recorded(export_dialog::EXPORT_KEY);
+        const kit::record_item cancels = recorded(export_dialog::CANCEL_KEY);
+        CHECK(exports.has(kit::item_state_flags::DISABLED));
+        CHECK_FALSE(cancels.has(kit::item_state_flags::DISABLED));
+        CHECK(cancels.bounds.min.x > exports.bounds.max.x);
+        CHECK(cancels.bounds.min.y == exports.bounds.min.y);
+        CHECK(cancels.bounds.max.y == exports.bounds.max.y);
+
+        ImGui::ActivateItemByID(cancels.id);
+        draw_dialog(editor, dialog, scope);
+        finish_export(editor, dialog);
+        CHECK_FALSE(dialog.is_running());
+        CHECK_FALSE(dialog.failed());
+        CHECK(dialog.status() == "Export cancelled. The folder is as it was before.");
+        CHECK_FALSE(std::filesystem::exists(output));
+        draw_dialog(editor, dialog, scope);
+        const kit::record_item *said = find_text(kit::widget_kind::LABEL, dialog.status());
+        REQUIRE(said != nullptr);
+        CHECK(said->text == kit::colour_token::MUTED);
+        CHECK(record().find(export_dialog::CANCEL_KEY) == nullptr);
+        CHECK_FALSE(recorded(export_dialog::EXPORT_KEY).has(kit::item_state_flags::DISABLED));
+        // At once again.
+        dialog.start_export(editor.context());
+        finish_export(editor, dialog);
+        CHECK(dialog.status().starts_with("exported"));
+    }
+
     TEST_CASE("export_dialog - \"...\" opens at a relative folder under the project root, where the export writes") {
         editor_test::headless_editor editor = {};
         export_dialog dialog = {};
