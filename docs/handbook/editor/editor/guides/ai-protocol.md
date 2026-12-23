@@ -469,6 +469,9 @@ and `play.stop` after their `OnDestroy`. The game UI follows the session too: `p
 scene snapshot, before any script's `OnCreate`, so the instances the project's UI registry creates at start exist when
 scripts look for them, and `play.stop` stops it after the scripts' `OnDestroy`. A `ui.registry` that names no asset
 answers `ASSET_NOT_FOUND`, and one that cannot be read or is not a registry `IO_ERROR`; the editor then stays editing.
+The game's sound follows as well: `play.pause` fades it out and holds it, `play.resume` lets it go on from there,
+`play.step` lets it go on for the forced frame, and `play.stop` ends every sound and gives the mix groups back
+the volume and the pause they had at `play.start`. No audio source starts while editing or paused.
 `profiler.frame_stats` has two fields of the same names that are instead the engine's clocks (`engine_time.time` and
 `fixedStepIndex`, the clocks game code reads) since the engine started: they run on across play sessions, and
 `project.open` restarts them. `cpuMs`, `averageCpuMs` and `history` are a frame's time less the frame pacer's sleep,

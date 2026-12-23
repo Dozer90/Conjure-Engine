@@ -184,6 +184,9 @@ The documents, fonts and other files that come with the engine are in the `engin
 `ui.get` reads engine documents, with `readOnly` set to `true`. To change one, copy it into your project's `assets`
 folder.
 
+The content of a plugin or module, under `modules://`, is refused in the same way. Edit those files in the plugin's own
+folder.
+
 If you build Conjure from source, [The AI control protocol](../handbook/editor/editor/guides/ai-protocol.md) lists
 every command and its arguments.
 <!-- doc-content:body:end -->

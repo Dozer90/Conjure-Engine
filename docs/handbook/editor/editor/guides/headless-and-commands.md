@@ -474,6 +474,11 @@ snapshot, before anything else changes, so the instances the registry creates at
 A registry that names no asset fails `start()` with `ASSET_NOT_FOUND`, one that cannot be read or is not a registry
 with `IO_ERROR`, and the editor stays editing. `stop()` stops the game UI (`engine().stop_game_ui()`) after the
 scripts' `OnDestroy`.
+The game's sound follows: `pause()` pauses the mixer, `resume()` lets it go on unless the game had paused it itself,
+`step()` lets it go on until the forced frame has run, and `stop()` ends every voice. The mix groups get the gain and the
+pause they had at `start()` back once the last voice has faded out. While the game does not run the controller keeps
+`engine_context::audioStartsHeld` set, so no audio source starts
+([when a source starts](../../../engine/audio/guides/index.md#when-a-source-starts-in-the-editor)).
 While the stack is frozen the dispatcher reports each recorded edit to the controller:
 `note_unrecorded_edit(touched)` for a scene edit (not recorded, discarded by the restore, warning
 `UNRECORDED_PLAY_EDIT` once per session; `touched_in_play(guid)` and `touched_entities()` answer the guids it named

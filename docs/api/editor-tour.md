@@ -261,7 +261,7 @@ content, such as the engine font, is not listed: you name it by its `engine://` 
 ([Fonts](fonts.md#the-engine-font)).
 
 - Click a folder in the tree to open it, or double-click one beside the tree. A filled folder icon means that there is
-  an asset in the folder or below it, an outlined one that there is none.
+  an asset in the folder or below it, an outlined one that there is none, or only ones whose files are missing.
 - **Filter** searches the open folder and everything below it for what you type. Letter case does not matter, for
   accented letters too: `écran` finds `Écran.png`. The accent itself does: `ecran` does not find it.
 - The wide field takes a file to import. Type its path, or press **...** at its end to choose the file in your
@@ -314,7 +314,8 @@ lighter so that it stands out, and a light theme of your own can make some much 
 | UI documents and UI registries | pale pink |
 | all other files | grey |
 
-- **Folders** have no band. A filled folder has an asset in it or below it, an outlined one has none.
+- **Folders** have no band. A filled folder has an asset in it or below it, an outlined one has none, or only ones whose
+  files are missing.
 - **Textures** show their own picture. Of a picture that is not square you see the middle. When the middle is empty, as
   in a strip of sprites that starts at the left, you see its beginning. The icon stands in until the picture is ready,
   and stays when there is nothing to see there or the file is missing. It also stays for a texture larger than 2048 x
@@ -370,7 +371,8 @@ along. The editor follows within a moment, or at its next start, and your scenes
 - **Switching to another git branch and back** keeps your scenes on the right files. An asset that returns to its old
   place takes over again from a copy that stood in for it, and a warning names both files.
 - **A file you delete outside the editor** stays in the list with the status **Missing source**, also after a restart.
-  If the file comes back, so does the asset. **Delete** does not work on such a row yet.
+  If the file comes back, so does the asset. Until then its folder stays in the list too, with an outlined icon when it
+  holds nothing else. **Delete** does not work on such a row yet.
 
 In four cases Conjure cannot tell the original from a copy, and may use the wrong one:
 
@@ -645,6 +647,13 @@ The same commands are in the **Play** menu. Play is greyed while no scene is ope
 
 While the game plays or is paused, the Scene view and the Game panel are framed in the play colour.
 
+Your game's sound follows these controls:
+
+- **While you edit,** the scene makes no sound. An audio source with **Play on start** starts when you press Play.
+- **Pause** fades the sound out and holds it. When you resume, it goes on from the same place.
+- **Step** lets the sound go on for that one step.
+- **Stop** ends every sound.
+
 <!-- screenshot: editor-tour/playing: the whole editor window while paused, the Scene tab in front with its play outline, Pause lit on the toolbar; feature_test sample project with scenes/feature_test.scene.json open, F5 pressed then Pause clicked; Midnight theme, 100 % scale, window 1920x1080 -->
 ![The whole editor window while paused, with the play outline around the Scene view](images/editor-tour/playing.jxl)
 
@@ -659,8 +668,8 @@ Those changes go into the running game only:
 - **Save scene** and **Save scene as...** are greyed, and so are **New scene** and **Open scene...**.
 
 Stop puts the copy back. Every entity, value and change made while playing, by you or by the game, returns to how it
-was when you pressed Play. Your selection and the scene's unsaved state come back as they were too. Two kinds of
-change survive Stop:
+was when you pressed Play. Your selection and the scene's unsaved state come back as they were too, and so do volumes
+that your scripts changed with `Audio.MasterGain` or `Audio.SetGroupGain`. Two kinds of change survive Stop:
 
 - **Changes to your project's files**, such as an imported asset or a new script. They stay on disk and become one
   undo step named **File changes during play**.

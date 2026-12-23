@@ -1074,7 +1074,8 @@ All containers are RAII scope objects and cannot be copied.
   for the gallery), and house icons in the same style: `view.orthographic`, `view.shading`, `view.shading.occlusion`
   (Shaded while Ambient occlusion is on), `view.grid`, `view.bounds`, `view.physics`, `view.gizmos`, `view.info` and
   `view.focus` (the Scene view's options strip) and `action.more` (the inspector's settings button). Since 2026-12-23
-  (code sweep F531) `asset.folder`, `asset.folder.empty` (outlined: no asset in it or below it) and `asset.file` serve
+  (code sweep F531) `asset.folder`, `asset.folder.empty` (outlined: no asset in it or below it whose file is
+  there, #382) and `asset.file` serve
   the Assets panel, and `asset.problem` (a missing or failed file) and the `tile.*` set its tiles (#183).
 - **Rendering:** each icon is flattened once per (icon, pixel size) at 0.25 px tolerance and cached; the cache is
   dropped when the atlas or the scale changes. A draw copies the cached mesh with an offset and the token colour.

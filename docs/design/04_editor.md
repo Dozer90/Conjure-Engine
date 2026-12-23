@@ -235,9 +235,10 @@ names by edit distance). Codes travel as strings; the enum is internal. `PATH_NO
 that does not resolve or a file or folder that does not exist, `IO_ERROR` a file or folder that exists and cannot
 be read (or a failed write), `ASSET_NOT_FOUND` an asset reference that names no asset (D20). Amended 2026-12-16:
 `STALE_STATE` is an asynchronous command that found the scene, the play state or its target changed while it
-waited; `READ_ONLY_MOUNT` a command that would write into a read-only mount (the engine's content), which changed
-nothing; `UI_CONTRACT_NAME_TAKEN` a UI contract name that another document, the generated code, the UI library, the
-`Conjure` or `System` namespace or a type of the Conjure SDK takes (`19_ui_system.md` 8.1, 20.1, D167).
+waited; `READ_ONLY_MOUNT` a command that would write into the engine's content (`engine://`) or, since 2026-12-24, a
+module's (`modules://`), which changed nothing; `UI_CONTRACT_NAME_TAKEN` a UI contract name that another document, the
+generated code, the UI library, the `Conjure` or `System` namespace or a type of the Conjure SDK takes
+(`19_ui_system.md` 8.1, 20.1, D167).
 Amended 2026-12-22: `NOT_AVAILABLE` also answers a valid request that the editor's services cannot carry out until the
 project is reopened, such as `project.export` after a change of `assets_root` or `modules`.
 
@@ -473,15 +474,17 @@ play.start   require EDITING, and no pending project.open (BUSY: its restart wou
              mFileEdits.clear(); undo.set_frozen(true)
              engine.restore_configured_time_scale()   (before the scripts' OnCreate, so a scale OnCreate sets wins;
              each session starts at the project's scale; 19_ui_system.md 4.6)
+             remember the gain and the pause of every mix group (#386)
              script_runtime.set_mode(PLAY); engine.set_simulation_mode(RUNNING)
              state = PLAYING; emit play.state
-play.pause   PLAYING -> PAUSED; engine.set_simulation_mode(PAUSED)
-play.resume  PAUSED -> PLAYING; engine.set_simulation_mode(RUNNING)
+play.pause   PLAYING -> PAUSED; engine.set_simulation_mode(PAUSED); audio_engine.set_paused(true)
+play.resume  PAUSED -> PLAYING; engine.set_simulation_mode(RUNNING); the mixer's pause goes back to what the game had
 play.step    {fixedSteps?=1} PAUSED only; async: engine.step_fixed(n) forces the next frame: it takes n fixed
              steps of unscaled time and runs the steps the time scale makes of them, floor(n * timeScale + carry),
              carrying the fraction of a step to the next play.step of the session (none run at TimeScale 0), then
              returns to PAUSED (R13 under the scaled rule, code sweep F146); the reply completes in tick() once
-             that frame has run (engine.fixed_steps_pending() is false), however many steps it ran
+             that frame has run (engine.fixed_steps_pending() is false), however many steps it ran; the sound goes
+             on until then
 play.stop    engine.set_simulation_mode(PAUSED); engine.cancel_fixed_steps() (a forced step not run yet would
              override PAUSED; the carried fraction ends with the session); a pending play.step's reply fails CANCELLED
              captured = persist_list.capture(scene) (3.13, before restore)
@@ -495,11 +498,28 @@ play.stop    engine.set_simulation_mode(PAUSED); engine.cancel_fixed_steps() (a 
              selection.set(existing guids of mSelection); undo.set_frozen(false)
              undo.push(mFileEdits labelled "File changes during play") when not empty (D21; also after a
              failed restore: the files do not depend on the scene)
+             audio_engine.stop_all(), set_paused(false) (after OnDestroy, which may start a sound; the mix groups
+             follow in tick())                                                                      (#386)
              persist_list.apply(captured) as one recorded edit (3.13), pushed after the file edits' entry, so a
              single history.undo takes back the pins first; persist_list.clear(); emit play.state
 tick()       every frame, after its fixed steps and before its TRANSFORM phase: transforms().set_interpolation_enabled(
              PLAYING && a fixed step ran since play.start or play.resume && time.interpolatePhysics)  (#363)
+             audioStartsHeld = not PLAYING, but in the forced frame of a play.step; after a play.stop, once no voice
+             is left, the mix groups get their gains and pauses back                                (#386)
 ```
+
+**The game's sound follows the play state** (amended 2026-12-24, #386; the engine's side is `12_audio.md` 8). A pause
+fades the sound out over the audio engine's 5 ms and holds it, and resume goes on from there. A pause of the mixer that
+the game holds itself outlasts both. Stop ends every voice, those that scripts started without an entity too.
+
+- No audio source starts while the game does not run: the controller keeps `engine_context::audioStartsHeld` set while
+  editing and while paused, so a scene being edited makes no sound although SYNC runs, and its `playOnStart` sources
+  start with the session. A `PLAY` request waits; it is not lost.
+- The gain and the pause of each mix group, the master's among them, go back at Stop to what they were at `play.start`,
+  as the scene does. This waits until the last voice has ended: given back at once, the volume of a game that had
+  itself at 0 would let the end of its sounds be heard. A new `play.start` before that puts them back first.
+- The editor plays no sound of its own. A preview of a clip would need a way past the pause, which holds the whole
+  mixer.
 
 **Interpolation follows the play state** (amended 2026-12-23, #363). An entity with a DYNAMIC or KINEMATIC `rigid_body`,
 or a `character_controller`, carries `interpolated_transform`, and with interpolation on the scene draws it and what
@@ -1304,7 +1324,9 @@ As built (2026-12-09, editor UX round 2, #249), the shell and the Scene view now
   folder is shown, kept per user as `assetsView` (3.15), the list at first. Both show the same rows: selection, opening,
   menu, tooltip and filter are shared, and a switch brings the selected asset into view, or goes to the top without one.
   A tile shows its file type by a filled icon and a colour band (`look_of_asset`, `panels/asset_tile.h`) and its name
-  without the ending; a file with the general icon keeps it. A folder has no band. An asset with a problem (any status
+  without the ending; a file with the general icon keeps it. A folder has no band. In the tree, the list and the tiles
+  its icon is filled when an asset lies in it or below it, and an outline otherwise. An asset whose file is gone does
+  not count: its row stays, and its folder shows as empty (amended 2026-12-24, #382). An asset with a problem (any status
   but `OK` and `NO_IMPORTER`) is dimmed and marked with `asset.problem`, and its tooltip begins with the status. While a
   filter is typed, a second line names the folder below the open one. The filter's field narrows from 200 px to 100 px
   before Import leaves a narrow strip. The Scene and Game tabs show no icon, as no other tab does (#350).
@@ -2133,7 +2155,7 @@ Listed in 3.16.1 ([`04b_editor_widget_kit.md`](04b_editor_widget_kit.md)): `kit.
 | `asset.delete {closeOpenScene: true}` whose file cannot be removed | the delete's own error (`IO_ERROR`); the scene stays open with its unsaved changes and its undo history, because the file is deleted before the scene is closed (D20) |
 | Child of atomic batch fails | inverses rolled back, `details.failedIndex`, undo entry discarded |
 | `prefab.create`, `scene.save` or `scene.save_as` while playing or paused | `WRONG_PLAY_STATE` (details: current state); nothing written (D21) |
-| `prefab.create`, `prefab.apply`, `scene.save` or `scene.save_as` whose path, or whose prefab, is in the engine's read-only content | `READ_ONLY_MOUNT`; nothing written (amended 2026-12-16; `19_ui_system.md` 20.1, D167) |
+| `prefab.create`, `prefab.apply`, `scene.save` or `scene.save_as` whose path, or whose prefab, is in the engine's read-only content or a module's | `READ_ONLY_MOUNT`; nothing written (amended 2026-12-16; `19_ui_system.md` 20.1, D167; `modules://` since 2026-12-24, code sweep F034) |
 | Async never completes | `TIMEOUT` after 120 s (`--timeout-seconds`), slot freed; not for a request its handler exempted (`async_reply::exempt_from_timeout`: `project.export`, and an `editor.exec_file` while it waits for one), whose frame task answers in every case |
 | Client disconnects | open transaction committed; pending async replies dropped (`CANCELLED` logged) |
 | 9th pending async for a client | `BUSY` |

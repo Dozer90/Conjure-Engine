@@ -67,7 +67,7 @@ CONJURE_REQUIRE_OK(game_ui::apply_generated_files(folder, written.value()));
 | Write the C# facades into `scripts/Generated/UI` | `ui.generate {}` |
 | Generate from C++ (tools, tests) | `game_ui::collect_project_sources`, `generate_game_ui`, `write_generated_files` |
 | Undo or redo a generation | `game_ui::apply_generated_files(folder, states)` |
-| Refuse a write into the engine's content | `support::require_writable(context, assetPath)` before the first write |
+| Refuse a write into the engine's or a module's content | `support::require_writable(context, assetPath)` before the first write |
 <!-- doc-content:at_a_glance:end -->
 
 ## Variables and Properties
@@ -100,7 +100,7 @@ while playing stays after Stop ([The AI control protocol](ai-protocol.md#edits-w
 document with an empty root panel named `Root` and an empty contract. The contract is named after the path's stem in
 PascalCase unless `contract` names one. It refuses, before writing anything:
 
-- a path in the engine's content: `READ_ONLY_MOUNT` ([below](#the-engines-content-is-read-only));
+- a path in the engine's or a module's content: `READ_ONLY_MOUNT` ([below](#the-engines-content-is-read-only));
 - a `kind` other than `SCREEN` (the only kind this version creates), a path that already exists, or a contract name
   the document reader refuses: `INVALID_ARGS`, the reader's problems in `details.diagnostics`;
 - a contract name the generated code or the UI library takes (`reserved_contract_name_reason`), or that another

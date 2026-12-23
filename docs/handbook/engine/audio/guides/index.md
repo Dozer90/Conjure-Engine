@@ -81,8 +81,8 @@ void audio_frame(audio_engine &engine, const listener_state &listener, f32 delta
 
 `conjure/audio/components.h` declares the two components as plain reflected structs. They are data only: the
 audio module never touches entities. The engine's `audio_subsystem` registers them into the ECS and
-runs two systems that map them onto voices every frame. Until that lands you drive `audio_engine` directly; the
-mapping below is what the systems will do, and `play_params_from()` already turns a source into `play_params`.
+runs two systems that map them onto voices every frame ([below](#how-the-engine-syncs-them)).
+`play_params_from()` turns a source into `play_params`.
 
 ### `audio_source`
 
@@ -93,7 +93,7 @@ mapping below is what the systems will do, and `play_params_from()` already turn
 | `pitch` | `1` | `[0.25, 4]`; `2` plays twice as fast and an octave higher |
 | `loop` | `false` | restart at the end |
 | `spatial` | `true` | 3D: attenuate and pan from the entity's world position; `play_params::spatial` defaults to `false` instead |
-| `playOnStart` | `true` | start the first time the sync sees the entity |
+| `playOnStart` | `true` | start the first time the sync sees the entity with its clip loaded; in the editor, once the game runs ([when a source starts](#when-a-source-starts-in-the-editor)) |
 | `oneShot` | `false` | destroy the entity when the voice finishes |
 | `group` | null (`MASTER_GROUP`) | `string_id` of a mix group, resolved with `find_group()` |
 | `attenuation`, `minDistance`, `maxDistance`, `rolloff` | `INVERSE`, `1`, `100`, `1` | the distance curve, see [3D sound](playing-sounds.md#3d-sound-and-the-listener) |
@@ -172,6 +172,23 @@ void start_source(audio_engine &engine, audio_source &source) {
 > and their field order is mirrored by the C# `AudioSourceData` / `AudioListenerData` structs. Reflection names:
 > `conjure.audio.audio_source`, `conjure.audio.audio_listener`, `conjure.audio.attenuation_model`,
 > `conjure.audio.audio_playback_request`.
+
+### When a source starts in the editor
+
+The sync also runs while a scene is being edited, so it needs to be told not to start anything. While
+`engine_context::audioStartsHeld` is `true`:
+
+- a source with `playOnStart` does not start, and a `PLAY` request stays in `playbackRequest`; both happen in the first
+  sync after the flag is cleared;
+- `STOP`, `PAUSE` and `RESUME`, edited fields and positions reach the voices as usual.
+
+The editor's `play_controller` sets the flag whenever the game does not run: while editing and while paused, except in
+the frame a `play.step` forces. Nothing else sets it. A game that pauses itself, by its time scale or with
+`set_simulation_mode(PAUSED)`, therefore still starts its menu sounds.
+
+The controller also pauses the whole mixer with the game, and at Stop ends every voice and gives the mix groups back
+the gain and the pause they had before play
+([Undo, selection, play](../../../editor/editor/guides/headless-and-commands.md#undo-selection-play)).
 
 ## Errors
 
