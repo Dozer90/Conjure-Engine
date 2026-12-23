@@ -179,11 +179,43 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
     // stale members alternate until no member is left to import. Each primary is imported at most
     // once per cook (importedThisCook), so that part ends. The stable closure then goes to
     // extendRoots, whose new roots start the alternation again; the roots only grow and a root it
-    // names again is not new, so the loop ends with the callback. Only the final closure's members
-    // can fail as non-cookable.
+    // names again is not new, so the loop ends with the callback. Last, the members' cached files are
+    // read (read_members below), and a source whose file cannot be used joins the same import, once.
+    // Only the final closure's members can fail as non-cookable.
     std::vector<asset_id> members = {};
     std::vector<cook_failure> memberFailures = {};
     std::vector<asset_id> finalClosure = {};
+
+    // The members' cached files are read once the closure is complete. One that is missing or damaged although
+    // its record says it is current (a crash, a partial sync, a disk error) is no different from a stale one:
+    // its source is imported, once per cook like every other, and the closure is built again. What still cannot
+    // be read after that is the member's failure further down.
+    std::vector<core::result<cooked_blob>> blobs = {};   // one per member, in the members' order
+    const auto read_members = [this, &members, &blobs, &importedThisCook]() {
+        std::vector<asset_id> damagedSources = {};
+        blobs.clear();
+        blobs.reserve(members.size());
+        for (const asset_id &id : members) {
+            blobs.push_back(mCache->read(id));
+            if (blobs.back().has_value()) {
+                continue;
+            }
+            const core::error &error = blobs.back().get_error();
+            const bool unusable = error.is(assets_error::CACHE_MISS) || error.is(assets_error::CACHE_CORRUPT);
+            const std::optional<asset_record> record = mDatabase->find(id);
+            if (!unusable || !record.has_value()) {
+                continue;
+            }
+            const asset_id primary = record->is_sub_asset() ? record->parentId : id;
+            if (!importedThisCook.contains(primary)) {
+                CONJURE_LOG_WARN(LOG_ASSETS, "cook: importing the source of {} again: {}", id, error.message());
+                damagedSources.push_back(primary);
+            }
+        }
+        std::sort(damagedSources.begin(), damagedSources.end());
+        damagedSources.erase(std::unique(damagedSources.begin(), damagedSources.end()), damagedSources.end());
+        return damagedSources;
+    };
     while (true) {
         core::result<std::vector<asset_id>> closure = mDatabase->dependency_closure(roots);
         if (!closure.has_value()) {
@@ -221,30 +253,31 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
         std::sort(toImport.begin(), toImport.end());
         toImport.erase(std::unique(toImport.begin(), toImport.end()), toImport.end());
         if (toImport.empty()) {
-            if (!settings.extendRoots) {
-                finalClosure = std::move(closure).value();
-                break;
-            }
-            core::result<std::vector<asset_id>> extra =
-              settings.extendRoots(std::span<const asset_id>(closure.value()));
-            if (!extra.has_value()) {
-                report.failures.push_back(cook_failure{asset_id(), {}, extra.get_error().to_string()});
-                return std::move(extra).get_error();
-            }
-            const usize rootCount = roots.size();
-            for (const asset_id &id : extra.value()) {
-                const auto knownEnd = roots.begin() + static_cast<std::ptrdiff_t>(rootCount);
-                if (!std::binary_search(roots.begin(), knownEnd, id)) {
-                    roots.push_back(id);
+            if (settings.extendRoots) {
+                core::result<std::vector<asset_id>> extra =
+                  settings.extendRoots(std::span<const asset_id>(closure.value()));
+                if (!extra.has_value()) {
+                    report.failures.push_back(cook_failure{asset_id(), {}, extra.get_error().to_string()});
+                    return std::move(extra).get_error();
+                }
+                const usize rootCount = roots.size();
+                for (const asset_id &id : extra.value()) {
+                    const auto knownEnd = roots.begin() + static_cast<std::ptrdiff_t>(rootCount);
+                    if (!std::binary_search(roots.begin(), knownEnd, id)) {
+                        roots.push_back(id);
+                    }
+                }
+                if (roots.size() != rootCount) {
+                    std::sort(roots.begin(), roots.end());
+                    roots.erase(std::unique(roots.begin(), roots.end()), roots.end());
+                    continue;
                 }
             }
-            if (roots.size() == rootCount) {
+            toImport = read_members();
+            if (toImport.empty()) {
                 finalClosure = std::move(closure).value();
                 break;
             }
-            std::sort(roots.begin(), roots.end());
-            roots.erase(std::unique(roots.begin(), roots.end()), roots.end());
-            continue;
         }
         for (const asset_id &primary : toImport) {
             importedThisCook.insert(primary);
@@ -302,12 +335,14 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
         report.warnings.push_back(std::move(warning));
     }
 
-    // Every member must have a valid blob now; types unregistered since import are failures too. Each
-    // member's export inspector reads the blob before it goes into the pack: a refusal is a failure
-    // (nothing is written), notices and runtime components go into the report.
+    // Every member must have a valid blob now (they were read above, when the closure was complete); types
+    // unregistered since import are failures too. Each member's export inspector reads the blob before it
+    // goes into the pack: a refusal is a failure (nothing is written), notices and runtime components go
+    // into the report.
     pack_writer writer = {};
-    for (const asset_id &id : members) {
-        core::result<cooked_blob> blob = mCache->read(id);
+    for (usize index = 0; index < members.size(); ++index) {
+        const asset_id &id = members[index];
+        core::result<cooked_blob> &blob = blobs[index];
         const std::optional<std::string> path = mDatabase->asset_path_of(id);
         if (!blob.has_value()) {
             report.failures.push_back(cook_failure{id, path.value_or(std::string()), blob.get_error().to_string()});

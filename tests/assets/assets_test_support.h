@@ -568,4 +568,11 @@ namespace conjure::assets::testing {
         private:
             void start(core::vfs::file_system &databaseFileSystem, u32 workerCount, asset_type_flags testAssetFlags);
     };
+
+    /// <summary>
+    /// Flips one bit in the last byte of an asset's cached file, as a disk error would. The header stays whole
+    /// and the file keeps its size, so only a full read, which hashes the payload, finds the damage. Fails the
+    /// case when the file cannot be read or written.
+    /// </summary>
+    void damage_cached_payload(pipeline_fixture &fixture, const asset_id &id);
 }

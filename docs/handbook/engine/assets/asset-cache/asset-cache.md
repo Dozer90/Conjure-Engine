@@ -119,7 +119,7 @@ class CONJURE_API asset_cache
 <div class="function-declaration" id="function-read-header-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../cooked-blob/cooked-blob-header.html">cooked_blob_header</a>&gt; read_header(
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id) <span class="k">const</span>;</code></pre></div>
 
-<p>Reads and validates only the header. <code>CACHE_MISS</code> when absent, <code>CACHE_CORRUPT</code> when the header is malformed or names another uuid.</p>
+<p>Reads and validates only the header. <code>CACHE_MISS</code> when absent, <code>CACHE_CORRUPT</code> when the header is malformed, names another uuid or gives a size the file does not have (a truncated file). The payload is not read, so a damaged payload of the right size passes.</p>
 
 #### `remove` {#function-remove}
 

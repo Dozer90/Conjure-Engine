@@ -137,6 +137,19 @@ imported; only members of the final closure can fail the cook. With `includeAll`
 records that `roots` and `alwaysInclude` do not name are not roots: each one outside the final closure becomes a
 `cook_report::warnings` entry, so a stray or deleted file does not block an export.
 
+A damaged cached file (A9-6). `asset_cache::read()` checks every field and the payload's hash. `read_header()`, which is
+what a scan asks to decide whether a source is stale, checks the header and that the file has the size the header gives,
+and reads no payload. So a file that was cut short is stale at the next scan, and a file of the right size with damaged
+bytes is found only by a full read: a load, which fails with `CACHE_CORRUPT`, or a cook. Hot reload imports the source
+of a slot that failed that way, as it does for `CACHE_MISS`, but once: if the load fails on the rebuilt file too,
+nothing more is imported for it until the slot has loaded or its source changes. The one repair is spent when the source
+was imported and the slot is asked again, so a source whose import fails (its slot waits for a change, as ever) still
+gets it after an import that another caller ran, such as a reimport from the editor. A cook reads its members' cached
+files when the closure is complete, imports the source of each member whose file is missing or damaged (once per cook,
+like every other source, with a WARN naming it) and builds the closure again, which asks `extendRoots` once more. A file
+that still cannot be read after that is the member's failure. A run without hot reload (a headless run, CI) repairs
+nothing while it runs: the next cook does, or a change to the source.
+
 Mounts (`asset_mount`) address a root directory as `<name>://`. A mount added over another file system reads its
 sources, metas and side files there, while the cache and the snapshot stay in the database's: the engine's content is
 mounted that way as `engine://`, read-only, so its metas are committed, every edit of its assets is refused with

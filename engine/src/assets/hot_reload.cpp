@@ -33,6 +33,14 @@ namespace {
     }
 
     /// <summary>
+    /// The source that produces 'id': the parent of a sub-asset, and 'id' itself otherwise (also without a record).
+    /// </summary>
+    asset_id source_of(const asset_database &database, const asset_id &id) {
+        const std::optional<asset_record> record = database.find(id);
+        return record.has_value() && record->is_sub_asset() ? record->parentId : id;
+    }
+
+    /// <summary>
     /// Design 3.7: a .meta change marks its owner dirty only when the import it describes differs
     /// from the last one (importer or settings), the record is not OK or its blobs are stale. The
     /// metas written by add_file and by an import (sub-asset uuids appended) therefore cause no
@@ -184,7 +192,25 @@ void hot_reload_controller::update() {
 
     // IMPORT_FAILED means the import already ran for the current source state; a change to the
     // source, its meta or a side file puts the owner back into dirty through collect_dirty.
-    const std::vector<asset_id> cacheMisses = mManager->failed_ids(assets_error::CACHE_MISS);
+    std::vector<asset_id> cacheMisses = mManager->failed_ids(assets_error::CACHE_MISS);
+    const usize missingCount = cacheMisses.size();   // what follows them in the list is there, and damaged
+    // A cached file that is there but damaged is rebuilt the same way, once: its repair is spent further down,
+    // where its source was imported and its slot is asked again. A slot whose load fails on the file the repair
+    // wrote is left alone until it has loaded or its source changes: a disk that keeps returning bad bytes would
+    // otherwise run an import on every update. A changed source is imported in this update anyway, and its slot
+    // is asked again even when that import writes the payload it wrote before.
+    std::erase_if(mRepaired, [this, &dirty](const asset_id &id) {
+        const asset_state state = mManager->state_of(id);
+        if (state != asset_state::FAILED && !is_in_flight(state)) {
+            return true;
+        }
+        return std::find(dirty.begin(), dirty.end(), source_of(*mDatabase, id)) != dirty.end();
+    });
+    for (const asset_id &damaged : mManager->failed_ids(assets_error::CACHE_CORRUPT)) {
+        if (std::find(mRepaired.begin(), mRepaired.end(), damaged) == mRepaired.end()) {
+            cacheMisses.push_back(damaged);
+        }
+    }
     for (const asset_id &failed : cacheMisses) {
         if (has_ok_record(*mDatabase, failed)) {
             dirty.push_back(failed);
@@ -233,13 +259,23 @@ void hot_reload_controller::update() {
     }
     mLastReport.sourcesReimported = imported.sourcesImported;
 
-    // Changed blobs plus, for the previously missing ones, the failed slots themselves, so the
-    // CACHE_MISS repair re-queues them even when the payload hash is unchanged. Only a record that
+    // Changed blobs plus, for the previously missing or damaged ones, the failed slots themselves, so
+    // the repair re-queues them even when the payload hash is unchanged. Only a record that
     // is OK after the import has a blob now; a dropped sub-asset has no record any more.
     std::vector<asset_id> changed = std::move(imported.changed);
-    for (const asset_id &failed : cacheMisses) {
-        if (has_ok_record(*mDatabase, failed)) {
-            changed.push_back(failed);
+    for (usize index = 0; index < cacheMisses.size(); ++index) {
+        const asset_id &failed = cacheMisses[index];
+        if (!has_ok_record(*mDatabase, failed)) {
+            continue;   // its import failed, now or earlier: whoever imports the source next owes the slot its load
+        }
+        changed.push_back(failed);
+        // The one repair of a damaged file: its source was imported in this update, and its slot is asked again
+        // below. A source that was only moved was not imported. Its slot reads the damaged file once more and
+        // is repaired by the next update.
+        const bool importedNow = std::binary_search(stale.begin(), stale.end(), failed) ||
+          std::binary_search(stale.begin(), stale.end(), source_of(*mDatabase, failed));
+        if (index >= missingCount && importedNow) {
+            mRepaired.push_back(failed);
         }
     }
     // A restored source can produce byte-identical blobs. Its previous NOT_FOUND loads still

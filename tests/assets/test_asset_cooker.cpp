@@ -281,6 +281,76 @@ TEST_SUITE("assets/asset_cooker") {
         CHECK(reader.toc().empty());
     }
 
+    TEST_CASE("regression - A9-6 a cook re-imports a member whose cached payload is corrupt") {
+        cook_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        fixture.pipeline.scan_and_import();
+        damage_cached_payload(fixture.pipeline, fixture.leaf);
+        CONJURE_REQUIRE_OK(fixture.pipeline.database->scan());
+        REQUIRE(fixture.pipeline.database->stale_ids().empty());   // the header is whole: no scan finds this
+
+        core::result<cook_report> report = fixture.cooker.cook(fixture.settings_for({fixture.mid}));
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().assetCount == 2);
+        pack_reader reader = fixture.open_pack();
+        const pack_toc_entry *packed = reader.find(fixture.leaf);
+        REQUIRE(packed != nullptr);
+        core::result<cooked_blob> fromPack = reader.read(*packed);
+        CONJURE_REQUIRE_OK(fromPack);
+        CHECK(text_of(fromPack.value().payload) == "leaf");
+        CONJURE_CHECK_OK(fixture.pipeline.cache().read(fixture.leaf));   // the cached file is whole again
+        CHECK(logs.contains(core::log_level::WARN, "cook: importing the source of"));
+    }
+
+    TEST_CASE("regression - A9-6 a cook re-imports a member whose cached file went missing after the scan") {
+        cook_fixture fixture = {};
+        fixture.pipeline.scan_and_import();
+        // The cook asks extendRoots once per complete closure, right before it reads the cached files: the
+        // first time before anything is found missing, the second time after the import that puts it back.
+        u32 asked = 0;
+        cook_settings settings = fixture.settings_for({fixture.mid});
+        settings.extendRoots = [&](std::span<const asset_id>) {
+            if (++asked == 1) {
+                const std::string path = fixture.pipeline.cache().blob_path(fixture.leaf);
+                CONJURE_REQUIRE_OK(fixture.pipeline.fileSystem->remove(path));
+            }
+            return std::vector<asset_id>{};
+        };
+        core::result<cook_report> report = fixture.cooker.cook(settings);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(asked == 2);
+        CHECK(report.value().assetCount == 2);
+        CHECK(fixture.open_pack().find(fixture.leaf) != nullptr);
+        CONJURE_CHECK_OK(fixture.pipeline.cache().read(fixture.leaf));
+    }
+
+    TEST_CASE("regression - A9-6 a member whose cached file is damaged again after its import fails the cook") {
+        cook_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        fixture.pipeline.scan_and_import();
+        damage_cached_payload(fixture.pipeline, fixture.leaf);
+        // The second time extendRoots is asked, the import that repaired the file has run. The disk gives bad
+        // bytes again, that once.
+        u32 asked = 0;
+        cook_settings settings = fixture.settings_for({fixture.mid});
+        settings.extendRoots = [&](std::span<const asset_id>) {
+            if (++asked == 2) {
+                damage_cached_payload(fixture.pipeline, fixture.leaf);
+            }
+            return std::vector<asset_id>{};
+        };
+        core::result<cook_report> report = fixture.cooker.cook(settings);
+        CONJURE_CHECK_ERROR(report, assets_error::IMPORT_FAILED);
+        CHECK(asked == 2);   // each source is imported once per cook: the cook ends here instead of trying again
+        const cook_report &last = fixture.cooker.last_report();
+        REQUIRE(last.failures.size() == 1);
+        CHECK(last.failures[0].id == fixture.leaf);
+        CHECK(last.failures[0].assetPath == "assets://leaf.ta");
+        CHECK(last.failures[0].message.find("payload hash") != std::string::npos);
+        CHECK_FALSE(fixture.pipeline.fileSystem->exists("export/content.cpak"));
+    }
+
     TEST_CASE("asset_cooker - one failing asset writes nothing and lists every failure") {
         cook_fixture fixture = {};
         conjure::testing::log_capture logs = {};

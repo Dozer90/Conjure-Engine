@@ -60,6 +60,7 @@ namespace conjure::assets {
             std::vector<asset_id> mDeferred = {};   // first discoveries and same-type changes still in flight
             std::vector<asset_id> mReturned = {};   // owners whose source came back in the running update
             std::vector<asset_id> mRacing = {};     // loads that were in flight when their source came back
+            std::vector<asset_id> mRepaired = {};      // damaged cached files rebuilt once, until the slot loads
             std::vector<refused_copy> mRefused = {};   // each once, in the order of refusal
             std::vector<taken_copy> mTaken = {};
             std::vector<asset_id> mMustImport = {};    // of the running update: owners of a side file that changed
@@ -92,8 +93,9 @@ namespace conjure::assets {
             /// no record (the editor deleted the asset, and undoing that needs the uuid). An asset that
             /// comes back to the path it had takes its uuid back from such a copy. A changed or removed
             /// side file imports the sources that read it, also one that was moved in the same update.
-            /// Then it re-imports dirty sources (plus slots FAILED with CACHE_MISS whose record is OK: a
-            /// source whose import failed waits for a change) and reloads changed assets and flagged
+            /// Then it re-imports dirty sources (plus slots FAILED with CACHE_MISS or CACHE_CORRUPT whose
+            /// record is OK: a source whose import failed waits for a change, and a damaged cached
+            /// file is rebuilt once until its slot loads) and reloads changed assets and flagged
             /// dependents. Restored sources retry NOT_FOUND loads, including sub-assets; a load that is
             /// still in flight when its source comes back is retried once if it then fails for the
             /// source it missed. A changed UNLOADED slot gets its new type without loading. A type

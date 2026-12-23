@@ -429,6 +429,23 @@ TEST_SUITE("assets/import_cache") {
         CHECK(text_of(fixture.cache().read(id).value().payload) == "A");
     }
 
+    TEST_CASE("regression - A9-6 a cached blob cut short is stale at the next scan and re-imported") {
+        pipeline_fixture fixture = {};
+        fixture.write_source("a.ta", "A");
+        fixture.scan_and_import();
+        const asset_id id = fixture.id_of("a.ta");
+        const std::string path = fixture.cache().blob_path(id);
+        core::result<std::vector<std::byte>> bytes = fixture.fileSystem->read_file(path);
+        CONJURE_REQUIRE_OK(bytes);
+        bytes.value().pop_back();   // the header is whole: a crash or a partial sync lost the end of the file
+        CONJURE_REQUIRE_OK(fixture.fileSystem->write_file(path, bytes.value()));
+
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        CHECK(fixture.database->stale_ids() == std::vector<asset_id>{id});
+        CONJURE_REQUIRE_OK(fixture.database->import_stale(fixture.jobs));
+        CHECK(text_of(fixture.cache().read(id).value().payload) == "A");
+    }
+
     TEST_CASE("import - parallel import of 1000 sources equals the serial result byte for byte [parallel]") {
         constexpr u32 COUNT = 1000;
         pipeline_fixture serial(0);

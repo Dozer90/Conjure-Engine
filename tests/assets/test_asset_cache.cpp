@@ -120,6 +120,44 @@ TEST_SUITE("assets/asset_cache") {
         CONJURE_CHECK_ERROR(cache.read_header(test_id(1)), assets_error::CACHE_CORRUPT);
     }
 
+    TEST_CASE("regression - A9-6 a blob whose file is not the size its header gives fails the header read") {
+        // Header field offsets (docs/design/05_assets.md 2.8).
+        constexpr usize PAYLOAD_SIZE_OFFSET = 48;
+        constexpr usize DEPENDENCY_COUNT_OFFSET = 56;
+        core::vfs::memory_file_system fileSystem = {};
+        const asset_cache cache(fileSystem, "cache", "test");
+        CONJURE_REQUIRE_OK(cache.write(make_test_blob(test_id(1), "cut short")));
+        const std::string path = cache.blob_path(test_id(1));
+        core::result<std::vector<std::byte>> whole = fileSystem.read_file(path);
+        CONJURE_REQUIRE_OK(whole);
+        CONJURE_CHECK_OK(cache.read_header(test_id(1)));
+
+        // The header is whole in each of these. Only the file's size gives the damage away.
+        SUBCASE("the end of the file is lost") {
+            std::vector<std::byte> cut = whole.value();
+            cut.resize(cut.size() - 3);
+            CONJURE_REQUIRE_OK(fileSystem.write_file(path, cut));
+        }
+        SUBCASE("the file is longer than the blob") {
+            std::vector<std::byte> grown = whole.value();
+            grown.push_back(std::byte{0});
+            CONJURE_REQUIRE_OK(fileSystem.write_file(path, grown));
+        }
+        SUBCASE("the header gives a size that wraps around to the file's") {
+            // One dependency puts the payload at 96, past the end of an 80 byte file, and a payload of
+            // 2^64 - 16 bytes makes the difference of the two come out as the size the header gives.
+            std::vector<std::byte> wrapped = whole.value();
+            wrapped.resize(cooked_blob_header::SIZE);
+            wrapped[PAYLOAD_SIZE_OFFSET] = std::byte{0xF0};   // little-endian, as the blob format is
+            for (usize index = 1; index < sizeof(u64); ++index) {
+                wrapped[PAYLOAD_SIZE_OFFSET + index] = std::byte{0xFF};
+            }
+            wrapped[DEPENDENCY_COUNT_OFFSET] = std::byte{0x01};
+            CONJURE_REQUIRE_OK(fileSystem.write_file(path, wrapped));
+        }
+        CONJURE_CHECK_ERROR(cache.read_header(test_id(1)), assets_error::CACHE_CORRUPT);
+    }
+
     TEST_CASE("asset_cache - a blob stored under another uuid's path is CACHE_CORRUPT") {
         core::vfs::memory_file_system fileSystem = {};
         const asset_cache cache(fileSystem, "cache", "test");

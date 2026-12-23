@@ -13,8 +13,10 @@
 
 // The cooked blob cache under <cacheRoot>/<platform>/blobs/<xx>/<uuid>.cab
 // (docs/design/05_assets.md 2.9, 4.6). Every write goes to a .tmp sibling and is renamed into
-// place; reads validate every field, and anything failing validation is reported as corrupt so
-// the database re-imports it.
+// place. read() validates every field and the payload's hash; read_header() validates the header
+// and the file's size, and does not hash the payload. What fails either is reported as corrupt, and
+// its source is imported again: by the database's next scan when the header read fails, by hot
+// reload and by a cook when only the full read does.
 
 namespace conjure::assets {
 
@@ -72,7 +74,8 @@ namespace conjure::assets {
 
             /// <summary>
             /// Reads and validates only the header. CACHE_MISS when absent, CACHE_CORRUPT when the
-            /// header is malformed or names another uuid.
+            /// header is malformed, names another uuid or gives a size the file does not have (a
+            /// truncated file). The payload is not read, so a damaged payload of the right size passes.
             /// </summary>
             [[nodiscard]] core::result<cooked_blob_header> read_header(const asset_id &id) const;
 

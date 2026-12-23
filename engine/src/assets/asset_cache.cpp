@@ -84,6 +84,22 @@ core::result<cooked_blob_header> asset_cache::read_header(const asset_id &id) co
           std::format("blob of {} names {}", id, header.value().id)
         );
     }
+    // A file cut short (a crash, a partial sync) is found here without reading or hashing its payload. In
+    // subtraction form, like the full read: a corrupt payloadSize must not wrap a sum into the right size.
+    const u64 fileSize = opened.value()->size();
+    const u64 payloadOffset = header.value().payload_offset();
+    if (payloadOffset > fileSize || header.value().payloadSize != fileSize - payloadOffset) {
+        return core::make_error(
+          assets_error::CACHE_CORRUPT,
+          std::format(
+            "blob of {} declares a {} byte payload at offset {} but the file holds {} bytes",
+            id,
+            header.value().payloadSize,
+            payloadOffset,
+            fileSize
+          )
+        );
+    }
     return header;
 }
 

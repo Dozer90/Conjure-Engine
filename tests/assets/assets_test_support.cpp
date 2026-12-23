@@ -122,6 +122,16 @@ void conjure::assets::testing::move_outside_editor(
     CONJURE_REQUIRE_OK(fileSystem.rename(from, to));
 }
 
+void conjure::assets::testing::damage_cached_payload(pipeline_fixture &fixture, const asset_id &id) {
+    const std::string path = fixture.cache().blob_path(id);
+    core::result<std::vector<std::byte>> bytes = fixture.fileSystem->read_file(path);
+    CONJURE_REQUIRE_OK(bytes);
+    REQUIRE_FALSE(bytes.value().empty());
+    std::byte &last = bytes.value().back();
+    last = static_cast<std::byte>(static_cast<u8>(last) ^ 0x01);
+    CONJURE_REQUIRE_OK(fixture.fileSystem->write_file(path, bytes.value()));
+}
+
 void conjure::assets::testing::copy_outside_editor(
   core::vfs::file_system &fileSystem,
   std::string_view from,

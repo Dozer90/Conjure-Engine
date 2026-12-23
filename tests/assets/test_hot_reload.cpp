@@ -968,6 +968,207 @@ TEST_SUITE("assets/hot_reload") {
         CHECK(handle.get<test_asset>()->content == "fixed");
     }
 
+    TEST_CASE("regression - A9-6 a blob with an intact header and damaged payload is re-imported on the next update") {
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        fixture.pipeline.write_source("late.ta", "late");
+        fixture.pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const asset_id late = fixture.pipeline.id_of("late.ta");
+        damage_cached_payload(fixture.pipeline, late);
+        asset_handle handle = fixture.pipeline.manager->load(late);
+        fixture.pipeline.manager->flush();
+        REQUIRE(handle.state() == asset_state::FAILED);
+        CHECK(fixture.pipeline.manager->last_error(late)->is(assets_error::CACHE_CORRUPT));
+
+        fixture.controller.update();
+        fixture.pipeline.manager->flush();
+        CHECK(fixture.controller.last_report().sourcesReimported == 1);
+        CHECK(fixture.controller.reloads_this_frame() == 1);
+        CHECK(handle.state() == asset_state::LOADED);
+        REQUIRE(handle.get<test_asset>() != nullptr);
+        CHECK(handle.get<test_asset>()->content == "late");
+    }
+
+    TEST_CASE("regression - A9-6 a cached file that is damaged again after its repair is not rebuilt on every update") {
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        fixture.pipeline.write_source("late.ta", "late");
+        fixture.pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const asset_id late = fixture.pipeline.id_of("late.ta");
+        damage_cached_payload(fixture.pipeline, late);
+        asset_handle handle = fixture.pipeline.manager->load(late);
+        fixture.pipeline.manager->flush();
+        REQUIRE(handle.state() == asset_state::FAILED);
+
+        // The repair imports the source and asks for the load again. The disk gives bad bytes once more before
+        // that load reads the new file.
+        fixture.controller.update();
+        CHECK(fixture.controller.last_report().sourcesReimported == 1);
+        damage_cached_payload(fixture.pipeline, late);
+        fixture.pipeline.manager->flush();
+        REQUIRE(handle.state() == asset_state::FAILED);
+        CHECK(fixture.pipeline.manager->last_error(late)->is(assets_error::CACHE_CORRUPT));
+
+        // Nothing is imported for it again, however many frames pass.
+        for (u32 frame = 0; frame < 2; ++frame) {
+            CAPTURE(frame);
+            fixture.controller.update();
+            fixture.pipeline.manager->flush();
+            CHECK(fixture.controller.last_report().sourcesReimported == 0);
+            CHECK(fixture.controller.reloads_this_frame() == 0);
+            CHECK(handle.state() == asset_state::FAILED);
+        }
+
+        // The source saved again is a new reason to import it and to try its file, also when the import writes
+        // the payload it wrote before, so that no asset counts as changed.
+        fixture.pipeline.write_source("late.ta", "late");
+        fixture.tick();
+        CHECK(fixture.controller.last_report().sourcesReimported == 1);
+        REQUIRE(handle.state() == asset_state::LOADED);
+        CHECK(handle.get<test_asset>()->content == "late");
+
+        SUBCASE("once the slot has loaded, a new damage is repaired like the first") {
+            fixture.controller.update();   // a frame passes with the slot loaded
+            handle = asset_handle();
+            REQUIRE(fixture.pipeline.manager->collect() == 1);
+            damage_cached_payload(fixture.pipeline, late);
+            handle = fixture.pipeline.manager->load(late);
+            fixture.pipeline.manager->flush();
+            REQUIRE(handle.state() == asset_state::FAILED);
+
+            fixture.controller.update();
+            fixture.pipeline.manager->flush();
+            CHECK(fixture.controller.last_report().sourcesReimported == 1);
+            REQUIRE(handle.state() == asset_state::LOADED);
+            CHECK(handle.get<test_asset>()->content == "late");
+        }
+    }
+
+    TEST_CASE("regression - A9-6 a damaged cached file whose source cannot be imported is repaired when it can") {
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        fixture.pipeline.write_source("late.ta", "late");
+        fixture.pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const asset_id late = fixture.pipeline.id_of("late.ta");
+
+        // The source breaks, so the cached file of its last good import stays in use, and that file is damaged.
+        fixture.pipeline.write_source("late.ta", "fail\nlate");
+        fixture.tick();
+        REQUIRE(fixture.pipeline.database->status_of(late) == std::optional(asset_record_status::IMPORT_FAILED));
+        damage_cached_payload(fixture.pipeline, late);
+        asset_handle handle = fixture.pipeline.manager->load(late);
+        fixture.pipeline.manager->flush();
+        REQUIRE(handle.state() == asset_state::FAILED);
+        CHECK(fixture.pipeline.manager->last_error(late)->is(assets_error::CACHE_CORRUPT));
+
+        // An import would fail again, so none is tried, and that does not count as the one repair.
+        fixture.controller.update();
+        fixture.pipeline.manager->flush();
+        CHECK(fixture.controller.last_report().sourcesReimported == 0);
+        CHECK(handle.state() == asset_state::FAILED);
+
+        // The source is put back as it was. Its import writes the payload it had before the damage, so no asset
+        // counts as changed. The slot is asked again all the same, in the update that imported the source: that
+        // import was its repair, and no second one follows.
+        fixture.pipeline.write_source("late.ta", "late");
+        fixture.tick();
+        CHECK(fixture.controller.last_report().sourcesReimported == 1);
+        REQUIRE(handle.state() == asset_state::LOADED);
+        CHECK(handle.get<test_asset>()->content == "late");
+        fixture.controller.update();
+        CHECK(fixture.controller.last_report().sourcesReimported == 0);
+    }
+
+    TEST_CASE("regression - A9-6 a damaged cached file is repaired after an import that another caller ran") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture pipeline(PROBED_DATABASE);
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        polling_file_watcher watcher(*pipeline.fileSystem, pipeline.jobs, 0.0);
+        hot_reload_controller controller(*pipeline.database, *pipeline.manager, watcher, pipeline.jobs);
+        pipeline.write_source("late.ta", "late");
+        pipeline.scan_and_import();
+        const asset_id late = pipeline.id_of("late.ta");
+        watcher.add_root("assets");
+        CONJURE_REQUIRE_OK(watcher.snapshot());
+        const auto tick = [&watcher, &controller, &pipeline]() {
+            CONJURE_REQUIRE_OK(watcher.scan_now());
+            CONJURE_REQUIRE_OK(watcher.scan_now());
+            controller.update();
+            pipeline.manager->flush();
+        };
+        asset_handle handle = {};
+        const auto load_damaged_file = [&pipeline, &handle, &late]() {
+            damage_cached_payload(pipeline, late);
+            handle = pipeline.manager->load(late);
+            pipeline.manager->flush();
+            REQUIRE(handle.state() == asset_state::FAILED);
+            CHECK(pipeline.manager->last_error(late)->is(assets_error::CACHE_CORRUPT));
+        };
+        // The source is saved while the cache cannot take a file (a full disk): its import fails, and the cached
+        // file of the import before it stays in use.
+        const auto save_on_a_full_disk = [&pipeline, &tick, &late]() {
+            pipeline.write_source("late.ta", "later");
+            pipeline.probe.fail_call(operation::WRITE_FILE, ".cab.tmp", 1);
+            tick();
+            REQUIRE(pipeline.database->status_of(late) == std::optional(asset_record_status::IMPORT_FAILED));
+        };
+
+        SUBCASE("the cached file is damaged after the import failed") {
+            save_on_a_full_disk();
+            load_damaged_file();
+            // An import that failed waits for a change, so none is tried, and no repair is spent.
+            tick();
+            CHECK(controller.last_report().sourcesReimported == 0);
+        }
+        SUBCASE("the cached file was damaged before, and the import that failed was to repair it") {
+            load_damaged_file();
+            save_on_a_full_disk();
+        }
+        REQUIRE(handle.state() == asset_state::FAILED);
+
+        // The disk has room again, and the source is imported from the editor. No file changed, so the watcher
+        // reports nothing, and the slot still holds the failure of the damaged file. Its repair is still owed.
+        const std::vector<asset_id> asked = {late};
+        CONJURE_REQUIRE_OK(pipeline.database->import(asked, pipeline.jobs));
+        REQUIRE(pipeline.database->status_of(late) == std::optional(asset_record_status::OK));
+        tick();
+        CHECK(controller.last_report().changesSeen == 0);
+        CHECK(controller.last_report().sourcesReimported == 1);
+        REQUIRE(handle.state() == asset_state::LOADED);
+        CHECK(handle.get<test_asset>()->content == "later");
+    }
+
+    TEST_CASE("regression - A9-6 a damaged cached file of a source that moved in the same update is repaired") {
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        fixture.pipeline.write_source("late.ta", "late");
+        fixture.pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const asset_id late = fixture.pipeline.id_of("late.ta");
+        damage_cached_payload(fixture.pipeline, late);
+        asset_handle handle = fixture.pipeline.manager->load(late);
+        fixture.pipeline.manager->flush();
+        REQUIRE(handle.state() == asset_state::FAILED);
+
+        // The source is moved with its meta before hot reload has seen the failed load. A source that was only
+        // moved is not imported, so its slot reads the damaged file once more. That was not its repair.
+        move_outside_editor(*fixture.pipeline.fileSystem, "assets/late.ta", "assets/moved/late.ta");
+        fixture.tick();
+        CHECK(fixture.controller.last_report().sourcesReimported == 0);
+        REQUIRE(handle.state() == asset_state::FAILED);
+        CHECK(fixture.pipeline.manager->last_error(late)->is(assets_error::CACHE_CORRUPT));
+
+        fixture.tick();
+        CHECK(fixture.controller.last_report().sourcesReimported == 1);
+        REQUIRE(handle.state() == asset_state::LOADED);
+        CHECK(handle.get<test_asset>()->content == "late");
+    }
+
     TEST_CASE("hot_reload - the meta written by an import does not trigger a second import") {
         reload_fixture fixture = {};
         fixture.pipeline.write_source("fresh.ta", "fresh");

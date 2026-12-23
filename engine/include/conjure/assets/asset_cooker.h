@@ -111,7 +111,8 @@ namespace conjure::assets {
             /// warnings unless a member depends on them; in both, a record of a COOK_WHEN_REFERENCED
             /// type is a root only when the settings name it), imports stale members, asks extendRoots
             /// for more roots until it names nothing new, drops EXCLUDE_FROM_PACK types, verifies every
-            /// blob, runs each member's export inspector and writes the pack. IMPORT_FAILED with every
+            /// blob (a member whose cached file is missing or damaged has its source imported once
+            /// more), runs each member's export inspector and writes the pack. IMPORT_FAILED with every
             /// failure listed in the report when any member cannot be cooked or an inspector refuses one;
             /// extendRoots' own error when it returns one. Nothing is written then.
             /// </summary>
