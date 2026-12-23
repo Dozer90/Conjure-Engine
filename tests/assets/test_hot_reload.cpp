@@ -837,4 +837,118 @@ TEST_SUITE("assets/hot_reload") {
         CHECK(database.record_count() == 2);
         CHECK(logs.count(core::log_level::WARN) == 0);
     }
+
+    TEST_CASE(
+      "regression - code sweep F299 a source moved with its meta outside the editor keeps its uuid and stays "
+      "loadable"
+    ) {
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        pipeline_fixture &pipeline = fixture.pipeline;
+        pipeline.write_source("prop.ta", "prop");
+        pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const asset_id prop = pipeline.id_of("prop.ta");
+        const asset_handle handle = pipeline.manager->load(prop);
+        pipeline.manager->flush();
+        REQUIRE(handle.state() == asset_state::LOADED);
+        const test_asset *loaded = handle.get<test_asset>();
+        fixture.events.clear();
+
+        move_outside_editor(*pipeline.fileSystem, "assets/prop.ta", "assets/moved/prop.ta");
+        CHECK(fixture.tick() == 0);
+        CHECK(pipeline.database->find_by_path("assets://moved/prop.ta") == std::optional<asset_id>(prop));
+        CHECK_FALSE(pipeline.database->find_by_path("assets://prop.ta").has_value());
+        CHECK(pipeline.database->status_of(prop) == asset_record_status::OK);
+        CHECK(handle.state() == asset_state::LOADED);
+        CHECK(handle.get<test_asset>() == loaded);
+        CHECK(fixture.events.empty());
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "cannot add"));
+        CHECK(logs.count(core::log_level::WARN) == 0);
+
+        // Nothing is left to do in the frames after, and a fresh load reads the asset at its new place.
+        for (u32 frame = 0; frame < 2; ++frame) {
+            CAPTURE(frame);
+            CHECK(fixture.tick() == 0);
+            CHECK(fixture.controller.last_report().sourcesReimported == 0);
+            CHECK(fixture.events.empty());
+        }
+        core::result<asset_handle> again = pipeline.manager->load_blocking(prop);
+        CONJURE_REQUIRE_OK(again);
+        CHECK(again.value().get<test_asset>()->content == "prop");
+    }
+
+    TEST_CASE("regression - code sweep F299 a moved source with sub-assets keeps every sub-asset") {
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        pipeline_fixture &pipeline = fixture.pipeline;
+        asset_manager &manager = *pipeline.manager;
+        pipeline.write_source("robot.ta", "sub Body\nsub Head\nrobot");
+        pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const asset_id robot = pipeline.id_of("robot.ta");
+        const asset_id body = pipeline.id_of("robot.ta#Body");
+        const asset_id head = pipeline.id_of("robot.ta#Head");
+        const usize records = pipeline.database->record_count();
+        const asset_handle robotHandle = manager.load(robot);
+        const asset_handle bodyHandle = manager.load(body);
+        const asset_handle headHandle = manager.load(head);
+        manager.flush();
+        REQUIRE(robotHandle.state() == asset_state::LOADED);
+        REQUIRE(bodyHandle.state() == asset_state::LOADED);
+        REQUIRE(headHandle.state() == asset_state::LOADED);
+        const test_asset *loadedBody = bodyHandle.get<test_asset>();
+        const test_asset *loadedHead = headHandle.get<test_asset>();
+        fixture.events.clear();
+
+        move_outside_editor(*pipeline.fileSystem, "assets/robot.ta", "assets/parts/robot.ta");
+        CHECK(fixture.tick() == 0);
+        CHECK(pipeline.database->record_count() == records);
+        CHECK(pipeline.database->find_by_path("assets://parts/robot.ta") == std::optional<asset_id>(robot));
+        CHECK(pipeline.database->find_by_path("assets://parts/robot.ta#Body") == std::optional<asset_id>(body));
+        CHECK(pipeline.database->find_by_path("assets://parts/robot.ta#Head") == std::optional<asset_id>(head));
+        for (const asset_id &id : std::array{robot, body, head}) {
+            CAPTURE(id);
+            CHECK(pipeline.database->status_of(id) == asset_record_status::OK);
+            CHECK(manager.state_of(id) == asset_state::LOADED);
+        }
+        CHECK(bodyHandle.get<test_asset>() == loadedBody);
+        CHECK(headHandle.get<test_asset>() == loadedHead);
+        CHECK(fixture.events.empty());
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("regression - code sweep F299 a load refused while the source was away succeeds after the move") {
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        pipeline_fixture &pipeline = fixture.pipeline;
+        asset_manager &manager = *pipeline.manager;
+        pipeline.write_source("prop.ta", "prop");
+        pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const asset_id prop = pipeline.id_of("prop.ta");
+        core::result<std::vector<std::byte>> meta = pipeline.fileSystem->read_file("assets/prop.ta.meta");
+        CONJURE_REQUIRE_OK(meta);
+
+        // The files leave in one frame and arrive in a later one (a slow mover, or a move across disks).
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/prop.ta"));
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/prop.ta.meta"));
+        CHECK(fixture.tick() == 0);
+        REQUIRE(pipeline.database->status_of(prop) == asset_record_status::MISSING_SOURCE);
+        const asset_handle handle = manager.load(prop);
+        manager.flush();
+        REQUIRE(handle.state() == asset_state::FAILED);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(manager.last_error(prop)).is(assets_error::NOT_FOUND));
+
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->create_directories("assets/moved"));
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->write_file("assets/moved/prop.ta.meta", meta.value()));
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->write_file("assets/moved/prop.ta", bytes_of("prop")));
+        CHECK(fixture.tick() == 1);
+        CHECK(pipeline.database->find_by_path("assets://moved/prop.ta") == std::optional<asset_id>(prop));
+        CHECK(pipeline.database->status_of(prop) == asset_record_status::OK);
+        CHECK(handle.state() == asset_state::LOADED);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(handle.get<test_asset>()).content == "prop");
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "cannot add"));
+    }
 }

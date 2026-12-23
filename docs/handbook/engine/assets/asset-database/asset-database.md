@@ -83,7 +83,7 @@ class CONJURE_API asset_database
 <div class="function-declaration" id="function-add-file-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; add_file(
     std::string_view assetPath);</code></pre></div>
 
-<p>Registers a source that exists on disk but was not scanned yet, creating its .meta. <code>NOT_FOUND</code> when the file is missing, <code>ALREADY_EXISTS</code> when it is known, <code>INVALID_ARGUMENT</code> when the path leaves its mount (&quot;assets://../x&quot;, an absolute path) or is inside the cache. A sub-asset whose uuid in an existing .meta is already taken gets no record (<code>WARN</code>).</p>
+<p>Registers a source that exists on disk but was not scanned yet, creating its .meta. <code>NOT_FOUND</code> when the file is missing, <code>ALREADY_EXISTS</code> when it is known, <code>INVALID_ARGUMENT</code> when the path leaves its mount (&quot;assets://../x&quot;, an absolute path) or is inside the cache. A sub-asset whose uuid in an existing .meta is already taken gets no record (<code>WARN</code>). A file whose .meta carries the uuid of an asset whose own source is gone is that asset, moved or renamed with its meta outside the editor: its record and sub-assets are re-pointed to the new path and its uuid is returned. <code>DUPLICATE_UUID</code> when the uuid&#x27;s source is still there (a copy), when the uuid is a sub-asset&#x27;s, or when either mount is read-only.</p>
 
 #### `add_mount` {#function-add-mount}
 
@@ -422,6 +422,17 @@ class CONJURE_API asset_database
 #### `persist_snapshot` {#function-persist-snapshot}
 
 <div class="function-declaration" id="function-persist-snapshot-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; persist_snapshot();</code></pre></div>
+
+#### `rebind_source` {#function-rebind-source}
+
+<div class="function-declaration" id="function-rebind-source-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; rebind_source(
+    <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id,
+    <a href="../../core/types.html#symbol-u32">u32</a> mountIndex,
+    std::string_view relativePath,
+    <span class="k">const</span> <a href="../../core/vfs/file-system/vfs-file-stat.html">core::vfs::file_stat</a> &amp;stat,
+    <span class="k">const</span> <a href="../asset-meta/asset-meta.html">asset_meta</a> &amp;meta);</code></pre></div>
+
+<p>Re-points the primary <code>id</code> and its sub-assets to the source that carries its meta at a new place (<code>register_source</code> decides that it is a move). The record keeps its uuid, its cached files and its place in the dependency graph. <code>IO_ERROR</code>, with the record untouched, when the source cannot be read there.</p>
 
 #### `rebuild_graphs_locked` {#function-rebuild-graphs-locked}
 

@@ -1959,4 +1959,169 @@ TEST_SUITE("assets/asset_database") {
         CONJURE_REQUIRE_OK(probe.remove("a.cab"));
         CHECK_FALSE(inner.exists("a.cab"));
     }
+
+    TEST_CASE("regression - code sweep F299 add_file of a source moved with its meta keeps the uuid") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        fixture.write_source("robot.ta", "sub Body\nrobot");
+        fixture.scan_and_import();
+        const asset_id robot = fixture.id_of("robot.ta");
+        const asset_id body = fixture.id_of("robot.ta#Body");
+
+        // Moved in a file manager while the editor runs. The file at the new place carries the asset's meta
+        // and the old place is empty, so it is the asset itself and not a copy.
+        move_outside_editor(*fixture.fileSystem, "assets/robot.ta", "assets/moved/robot.ta");
+        core::result<asset_id> added = fixture.database->add_file("assets://moved/robot.ta");
+        CONJURE_REQUIRE_OK(added);
+        CHECK(added.value() == robot);
+        CHECK(fixture.database->find_by_path("assets://moved/robot.ta") == std::optional<asset_id>(robot));
+        CHECK(fixture.database->find_by_path("assets://moved/robot.ta#Body") == std::optional<asset_id>(body));
+        CHECK_FALSE(fixture.database->find_by_path("assets://robot.ta").has_value());
+        CHECK_FALSE(fixture.database->find_by_path("assets://robot.ta#Body").has_value());
+        CHECK(fixture.database->record_count() == 2);
+        const std::optional<asset_record> record = fixture.database->find(robot);
+        REQUIRE(record.has_value());
+        CHECK(record->status == asset_record_status::OK);
+        CHECK(record->relativePath == "moved/robot.ta");
+        CHECK(fixture.database->status_of(body) == asset_record_status::OK);
+        CHECK(logs.contains(core::log_level::INFO, "assets://robot.ta moved to assets://moved/robot.ta"));
+
+        // The bytes and the settings are the same, so the cached files are still good: nothing is imported.
+        CHECK(fixture.database->stale_ids().empty());
+        core::result<import_report> imported = fixture.database->import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(imported);
+        CHECK(imported.value().sourcesImported == 0);
+        CHECK(text_of(fixture.cache().read(body).value().payload) == "Body:robot");
+
+        // The move is in the snapshot: a restart finds the asset where it is.
+        asset_database reopened(*fixture.fileSystem, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        CONJURE_REQUIRE_OK(reopened.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(reopened.add_mount("engine", "engine"));
+        CONJURE_REQUIRE_OK(reopened.open(".conjure/cache", "test"));
+        CHECK(reopened.find_by_path("assets://moved/robot.ta") == std::optional<asset_id>(robot));
+        CHECK(reopened.find_by_path("assets://moved/robot.ta#Body") == std::optional<asset_id>(body));
+    }
+
+    TEST_CASE(
+      "regression - code sweep F299 add_file after mark_source_missing re-points even while the old path answers"
+    ) {
+        pipeline_fixture fixture = {};
+        fixture.write_source("a.ta", "one");
+        fixture.scan_and_import();
+        const asset_id id = fixture.id_of("a.ta");
+
+        // A rename that changes only letter case, on a disk that ignores case: the old name still answers.
+        // Both files exist here, which is the same to the database. While the record is in service the second
+        // file is a copy; once hot reload has marked the old name removed, it is the asset.
+        copy_outside_editor(*fixture.fileSystem, "assets/a.ta", "assets/A.ta");
+        CONJURE_CHECK_ERROR(fixture.database->add_file("assets://A.ta"), assets_error::DUPLICATE_UUID);
+        CONJURE_REQUIRE_OK(fixture.database->mark_source_missing(id));
+        core::result<asset_id> added = fixture.database->add_file("assets://A.ta");
+        CONJURE_REQUIRE_OK(added);
+        CHECK(added.value() == id);
+        CHECK(fixture.database->find_by_path("assets://A.ta") == std::optional<asset_id>(id));
+        CHECK_FALSE(fixture.database->find_by_path("assets://a.ta").has_value());
+        CHECK(fixture.database->status_of(id) == asset_record_status::OK);
+        CHECK(fixture.database->stale_ids().empty());
+    }
+
+    TEST_CASE("asset_database - add_file of a copied source whose original exists is DUPLICATE_UUID") {
+        pipeline_fixture fixture = {};
+        fixture.write_source("robot.ta", "sub Body\nrobot");
+        fixture.scan_and_import();
+        const asset_id robot = fixture.id_of("robot.ta");
+
+        copy_outside_editor(*fixture.fileSystem, "assets/robot.ta", "assets/copy/robot.ta");
+        CONJURE_CHECK_ERROR(fixture.database->add_file("assets://copy/robot.ta"), assets_error::DUPLICATE_UUID);
+        CHECK(fixture.database->find_by_path("assets://robot.ta") == std::optional<asset_id>(robot));
+        CHECK_FALSE(fixture.database->find_by_path("assets://copy/robot.ta").has_value());
+        CHECK(fixture.database->status_of(robot) == asset_record_status::OK);
+        CHECK(fixture.database->record_count() == 2);
+    }
+
+    TEST_CASE("asset_database - add_file does not take over a sub-asset's uuid or an engine-mount record") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+
+        SUBCASE("the uuid is a sub-asset's, and its source is gone") {
+            fixture.write_source("robot.ta", "sub Body\nrobot");
+            fixture.scan_and_import();
+            const asset_id robot = fixture.id_of("robot.ta");
+            const asset_id body = fixture.id_of("robot.ta#Body");
+            CONJURE_REQUIRE_OK(fixture.fileSystem->remove("assets/robot.ta"));
+            CONJURE_REQUIRE_OK(fixture.fileSystem->remove("assets/robot.ta.meta"));
+
+            asset_meta meta = {};
+            meta.id = body;
+            meta.importerId = std::string(test_importer::ID);
+            meta.importerVersion = 1;
+            fixture.write_source("thief.ta", "thief");
+            CONJURE_REQUIRE_OK(write_asset_meta(*fixture.fileSystem, "assets/thief.ta.meta", meta));
+            CONJURE_CHECK_ERROR(fixture.database->add_file("assets://thief.ta"), assets_error::DUPLICATE_UUID);
+            const std::optional<asset_record> record = fixture.database->find(body);
+            REQUIRE(record.has_value());
+            CHECK(record->parentId == robot);
+            CHECK(record->relativePath == "robot.ta");
+            CHECK_FALSE(fixture.database->find_by_path("assets://thief.ta").has_value());
+        }
+        SUBCASE("a read-only mount is on either side") {
+            core::vfs::memory_file_system content = {};
+            CONJURE_REQUIRE_OK(content.write_file("fonts/a.ta", bytes_of("engine font")));
+            write_committed_meta(content, "fonts/a.ta", 1);
+            fixture.write_source("props/b.ta", "project prop");
+            write_committed_meta(*fixture.fileSystem, "assets/props/b.ta", 2);
+            asset_database database(*fixture.fileSystem, fixture.importers, fixture.manager->types(), &fixture.jobs);
+            CONJURE_REQUIRE_OK(database.add_mount("assets", "assets"));
+            CONJURE_REQUIRE_OK(database.add_mount("engine", "", content, true));
+            CONJURE_REQUIRE_OK(database.open(".conjure/cache", "test"));
+            CONJURE_REQUIRE_OK(database.scan());
+            REQUIRE(database.find_by_path("engine://fonts/a.ta") == std::optional<asset_id>(test_id(1)));
+            REQUIRE(database.find_by_path("assets://props/b.ta") == std::optional<asset_id>(test_id(2)));
+
+            // The engine's file is gone from its mount and a project file carries its uuid: the record of a
+            // read-only mount is not the project's to move.
+            CONJURE_REQUIRE_OK(content.remove("fonts/a.ta"));
+            fixture.write_source("fonts/a.ta", "project font");
+            write_committed_meta(*fixture.fileSystem, "assets/fonts/a.ta", 1);
+            CONJURE_CHECK_ERROR(database.add_file("assets://fonts/a.ta"), assets_error::DUPLICATE_UUID);
+            CHECK(database.find_by_path("engine://fonts/a.ta") == std::optional<asset_id>(test_id(1)));
+            CHECK_FALSE(database.find_by_path("assets://fonts/a.ta").has_value());
+
+            // The other way round: a project asset is gone and a file of the read-only mount carries its uuid.
+            CONJURE_REQUIRE_OK(fixture.fileSystem->remove("assets/props/b.ta"));
+            CONJURE_REQUIRE_OK(content.write_file("props/b.ta", bytes_of("engine prop")));
+            write_committed_meta(content, "props/b.ta", 2);
+            CONJURE_CHECK_ERROR(database.add_file("engine://props/b.ta"), assets_error::DUPLICATE_UUID);
+            CHECK(database.find_by_path("assets://props/b.ta") == std::optional<asset_id>(test_id(2)));
+            CHECK_FALSE(database.find_by_path("engine://props/b.ta").has_value());
+        }
+    }
+
+    TEST_CASE("asset_database - a moved member of a dependency cycle stays CYCLIC_DEPENDENCY") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        fixture.write_source("a.ta", "a");
+        fixture.write_source("b.ta", "b");
+        fixture.scan_and_import();
+        const asset_id a = fixture.id_of("a.ta");
+        const asset_id b = fixture.id_of("b.ta");
+        fixture.write_source("a.ta", "dep " + b.to_string() + "\na");
+        fixture.write_source("b.ta", "dep " + a.to_string() + "\nb");
+        fixture.scan_and_import();
+        REQUIRE(fixture.database->status_of(a) == asset_record_status::CYCLIC_DEPENDENCY);
+        REQUIRE(fixture.database->status_of(b) == asset_record_status::CYCLIC_DEPENDENCY);
+
+        // The re-pointed record is in service again without an import, so the move itself has to keep a member
+        // of a cycle from reading as OK, which would make it loadable.
+        move_outside_editor(*fixture.fileSystem, "assets/a.ta", "assets/moved/a.ta");
+        CONJURE_REQUIRE_OK(fixture.database->mark_source_missing(a));
+        REQUIRE(fixture.database->status_of(a) == asset_record_status::MISSING_SOURCE);
+        core::result<asset_id> added = fixture.database->add_file("assets://moved/a.ta");
+        CONJURE_REQUIRE_OK(added);
+        CHECK(added.value() == a);
+        CHECK(fixture.database->find_by_path("assets://moved/a.ta") == std::optional<asset_id>(a));
+        CHECK(fixture.database->status_of(a) == asset_record_status::CYCLIC_DEPENDENCY);
+        CHECK(fixture.database->status_of(b) == asset_record_status::CYCLIC_DEPENDENCY);
+    }
 }

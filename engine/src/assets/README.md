@@ -233,7 +233,13 @@ uuid: the first source in the same claim order keeps it, whoever had it before. 
 in-memory uuid kept), except for a meta the scan itself created and for the uuid of a known asset
 that left its old place (moved here). Removed sources become `MISSING_SOURCE` (at scan, or at once
 through the hot reload controller); loaded payloads stay loaded and fresh loads fail `NOT_FOUND`
-until the file is back. A successful re-import retries those failed loads once for the source and
+until the file is back. A source moved or renamed with its `.meta` outside the editor while it runs keeps its
+record: `add_file()` of a file whose meta carries the uuid of an asset whose own source is gone (marked missing,
+or no file at its path) re-points that record and its sub-assets to the new path. The uuid, the cached files and
+the place in the dependency graph stay, and nothing is imported while the bytes and the settings are the same
+(F299). While the uuid's source is still there the file is a copy and is refused with `DUPLICATE_UUID`, as is a
+meta that carries a sub-asset's uuid, and a read-only mount on either side. A successful re-import retries those
+failed loads once for the source and
 its surviving sub-assets, even when the payload hashes are unchanged. A dropped sub-asset stays
 unavailable. The importer named in the `.meta` is authoritative at import time: an importer change made
 by hand re-imports with the new importer (an unknown name makes the record `NO_IMPORTER` until the

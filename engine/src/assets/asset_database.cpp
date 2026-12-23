@@ -1823,13 +1823,36 @@ core::result<asset_id> asset_database::register_source(
     primary.record.sourceWriteTime = static_cast<i64>(stat.value().writeTimeNanoseconds);
     primary.record.status = importer != nullptr ? asset_record_status::OK : asset_record_status::NO_IMPORTER;
 
+    // A uuid that has a record already. A copy of a source and its meta is refused: the uuid is the original's.
+    // When the record's own source is gone, this file is that asset, moved or renamed with its meta outside the
+    // editor, and the record follows it (code sweep F299). Gone means MISSING_SOURCE, or no regular file at the
+    // record's path. Any other answer of stat (access denied, a share that dropped out) is not "gone", so a
+    // hiccup never gives a copy the original's identity. A sub-asset's uuid, a transient one and a read-only
+    // mount's are never taken over.
     {
-        const std::shared_lock lock(mMutex);
-        if (find_entry_locked(meta.id) != nullptr) {
-            return core::make_error(
-              assets_error::DUPLICATE_UUID,
-              std::format("uuid {} of '{}' is already in use", meta.id, filePath)
-            );
+        std::optional<asset_record> existing = std::nullopt;
+        {
+            const std::shared_lock lock(mMutex);
+            if (const entry *known = find_entry_locked(meta.id); known != nullptr) {
+                existing = known->record;
+            }
+        }
+        if (existing.has_value()) {
+            bool moved = !existing->is_sub_asset() && !is_transient(existing->status) &&
+              !mMounts[existing->mountIndex].readOnly && !mMounts[mountIndex].readOnly &&
+              (existing->mountIndex != mountIndex || existing->relativePath != relativePath);
+            if (moved && existing->status != asset_record_status::MISSING_SOURCE) {
+                const std::string oldFile = file_path_for(existing->mountIndex, existing->relativePath);
+                const core::result<core::vfs::file_stat> old = file_system_of(existing->mountIndex).stat(oldFile);
+                moved = old.has_value() ? !old.value().isRegular : old.get_error().is(core::error_code::NOT_FOUND);
+            }
+            if (!moved) {
+                return core::make_error(
+                  assets_error::DUPLICATE_UUID,
+                  std::format("uuid {} of '{}' is already in use", meta.id, filePath)
+                );
+            }
+            return rebind_source(meta.id, mountIndex, relativePath, stat.value(), meta);
         }
     }
     primary.record.sourceHash = hash_source(mountIndex, relativePath, {});
@@ -1893,6 +1916,83 @@ core::result<asset_id> asset_database::register_source(
         rebuild_graphs_locked();
     }
     refresh_stale(std::span<const asset_id>(&id, 1));
+    return id;
+}
+
+core::result<asset_id> asset_database::rebind_source(
+  const asset_id &id,
+  u32 mountIndex,
+  std::string_view relativePath,
+  const core::vfs::file_stat &stat,
+  const asset_meta &meta
+) {
+    std::vector<std::string> sideFiles = {};
+    std::string oldPath = {};
+    {
+        const std::shared_lock lock(mMutex);
+        const entry *existing = find_entry_locked(id);
+        if (existing == nullptr) {
+            return core::make_error(assets_error::NOT_FOUND, std::format("asset {} is unknown", id));
+        }
+        sideFiles = existing->sideFiles;
+        oldPath = make_asset_path(mMounts[existing->record.mountIndex].name, existing->record.relativePath);
+    }
+    // The side files keep their recorded paths, as move_asset and a scan leave them: moved along, they are
+    // gone from there, the hash differs and the import finds them anew; left behind, they still answer.
+    const u64 sourceHash = hash_source(mountIndex, relativePath, sideFiles);
+    if (sourceHash == 0) {
+        return core::make_error(
+          assets_error::IO_ERROR,
+          std::format("cannot read the moved source '{}'", file_path_for(mountIndex, relativePath))
+        );
+    }
+
+    const asset_importer *importer = meta.importerId.empty() ? nullptr : mImporters->find(meta.importerId);
+    {
+        const std::unique_lock lock(mMutex);
+        entry *primary = find_entry_locked(id);
+        if (primary == nullptr) {
+            return core::make_error(assets_error::NOT_FOUND, std::format("asset {} is unknown", id));
+        }
+        // The meta came along and may name another importer than the record: as in write_meta.
+        if (primary->record.type != asset_type_id::INVALID && primary->record.importerId != meta.importerId) {
+            primary->importerSwitched = true;
+        }
+        primary->record.mountIndex = mountIndex;
+        primary->record.relativePath = std::string(relativePath);
+        primary->record.displayName = std::string(path_utils::stem(relativePath));
+        primary->record.sourceSize = stat.size;
+        primary->record.sourceWriteTime = static_cast<i64>(stat.writeTimeNanoseconds);
+        primary->record.sourceHash = sourceHash;
+        primary->record.importerId = meta.importerId;
+        primary->record.importerVersion = importer != nullptr ? importer->version() : meta.importerVersion;
+        primary->record.settingsHash = canonical_settings_hash(meta.settings.root());
+        primary->record.status = importer != nullptr ? asset_record_status::OK : asset_record_status::NO_IMPORTER;
+        const asset_record moved = primary->record;
+        for (const usize child : mChildren[static_cast<usize>(primary - mEntries.data())]) {
+            asset_record &sub = mEntries[child].record;
+            sub.mountIndex = moved.mountIndex;
+            sub.relativePath = moved.relativePath;
+            sub.status = moved.status;
+            sub.sourceHash = moved.sourceHash;
+            sub.importerId = moved.importerId;
+            sub.importerVersion = moved.importerVersion;
+            sub.settingsHash = moved.settingsHash;
+        }
+        rebuild_indexes_locked();
+        // The status is OK again and no import need follow (the cached files of a moved source are still
+        // good), so a member of a dependency cycle is marked here. No entry was added or removed and the
+        // graph's edges are indices, so the graph itself stands.
+        detect_cycles_locked();
+    }
+    refresh_stale(std::span<const asset_id>(&id, 1));
+    CONJURE_LOG_INFO(
+      LOG_ASSETS,
+      "{} moved to {} outside the editor, kept as {}",
+      oldPath,
+      make_asset_path(mMounts[mountIndex].name, relativePath),
+      id
+    );
     return id;
 }
 

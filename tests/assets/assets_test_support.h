@@ -227,6 +227,17 @@ namespace conjure::assets::testing {
     [[nodiscard]] std::string text_of(std::span<const std::byte> bytes);
 
     /// <summary>
+    /// Moves a source and its .meta on the file system alone, as a file manager or git does while the editor
+    /// runs: the database is not told. The target's folder is created. Fails the case on error.
+    /// </summary>
+    void move_outside_editor(core::vfs::file_system &fileSystem, std::string_view from, std::string_view to);
+
+    /// <summary>
+    /// Copies a source and its .meta the same way, so the copy carries the original's uuid.
+    /// </summary>
+    void copy_outside_editor(core::vfs::file_system &fileSystem, std::string_view from, std::string_view to);
+
+    /// <summary>
     /// A blob of test_asset type with the given content and dependencies, hashes computed.
     /// </summary>
     [[nodiscard]] cooked_blob make_test_blob(

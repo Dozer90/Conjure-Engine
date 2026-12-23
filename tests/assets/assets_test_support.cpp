@@ -1,5 +1,6 @@
 #include "assets_test_support.h"
 
+#include "conjure/assets/asset_meta.h"
 #include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/path_utils.h"
@@ -106,6 +107,36 @@ cooked_blob conjure::assets::testing::make_test_blob(
     header.id = id;
     std::sort(dependencies.begin(), dependencies.end());
     return make_cooked_blob(header, std::move(dependencies), bytes_of(content));
+}
+
+void conjure::assets::testing::move_outside_editor(
+  core::vfs::file_system &fileSystem,
+  std::string_view from,
+  std::string_view to
+) {
+    const std::string_view folder = core::vfs::path_utils::parent(to);
+    if (!folder.empty()) {
+        CONJURE_REQUIRE_OK(fileSystem.create_directories(folder));
+    }
+    CONJURE_REQUIRE_OK(fileSystem.rename(meta_path_of(from), meta_path_of(to)));
+    CONJURE_REQUIRE_OK(fileSystem.rename(from, to));
+}
+
+void conjure::assets::testing::copy_outside_editor(
+  core::vfs::file_system &fileSystem,
+  std::string_view from,
+  std::string_view to
+) {
+    const std::string_view folder = core::vfs::path_utils::parent(to);
+    if (!folder.empty()) {
+        CONJURE_REQUIRE_OK(fileSystem.create_directories(folder));
+    }
+    core::result<std::vector<std::byte>> meta = fileSystem.read_file(meta_path_of(from));
+    CONJURE_REQUIRE_OK(meta);
+    core::result<std::vector<std::byte>> source = fileSystem.read_file(from);
+    CONJURE_REQUIRE_OK(source);
+    CONJURE_REQUIRE_OK(fileSystem.write_file(meta_path_of(to), meta.value()));
+    CONJURE_REQUIRE_OK(fileSystem.write_file(to, source.value()));
 }
 
 asset_id conjure::assets::testing::test_id(u64 index) noexcept {

@@ -342,6 +342,10 @@ namespace conjure::assets {
             /// NOT_FOUND when the file is missing, ALREADY_EXISTS when it is known, INVALID_ARGUMENT
             /// when the path leaves its mount ("assets://../x", an absolute path) or is inside the cache.
             /// A sub-asset whose uuid in an existing .meta is already taken gets no record (WARN).
+            /// A file whose .meta carries the uuid of an asset whose own source is gone is that asset, moved
+            /// or renamed with its meta outside the editor: its record and sub-assets are re-pointed to the
+            /// new path and its uuid is returned. DUPLICATE_UUID when the uuid's source is still there (a
+            /// copy), when the uuid is a sub-asset's, or when either mount is read-only.
             /// </summary>
             [[nodiscard]] core::result<asset_id> add_file(std::string_view assetPath);
 
@@ -538,6 +542,20 @@ namespace conjure::assets {
               u32 mountIndex,
               std::string_view relativePath,
               bool &outMetaCreated
+            );
+
+            /// <summary>
+            /// Re-points the primary 'id' and its sub-assets to the source that carries its meta at a new
+            /// place (register_source decides that it is a move). The record keeps its uuid, its cached
+            /// files and its place in the dependency graph. IO_ERROR, with the record untouched, when the
+            /// source cannot be read there.
+            /// </summary>
+            [[nodiscard]] core::result<asset_id> rebind_source(
+              const asset_id &id,
+              u32 mountIndex,
+              std::string_view relativePath,
+              const core::vfs::file_stat &stat,
+              const asset_meta &meta
             );
             [[nodiscard]] core::result<void> apply_import_results(std::vector<source_job> &jobs, import_report &report);
             [[nodiscard]] core::result<void> write_import_log(const import_report &report) const;
