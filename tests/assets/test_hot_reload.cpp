@@ -1696,6 +1696,78 @@ TEST_SUITE("assets/hot_reload") {
         CHECK(logs.count(core::log_level::WARN) == 0);
     }
 
+    TEST_CASE("regression - code sweep F299 a model moved before its side file follows that file") {
+        reload_fixture fixture = {};
+        pipeline_fixture &pipeline = fixture.pipeline;
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->write_file("assets/robot.bin", bytes_of("mesh")));
+        pipeline.write_source("robot.ta", "side robot.bin\nrobot");
+        pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const asset_id robot = pipeline.id_of("robot.ta");
+        REQUIRE(pipeline.database->owners_of_side_file("assets://robot.bin") == std::vector<asset_id>{robot});
+
+        // The model first. Its side file still answers at the old place, so its cached files are in order.
+        move_outside_editor(*pipeline.fileSystem, "assets/robot.ta", "assets/chars/robot.ta");
+        fixture.tick();
+        CHECK(fixture.controller.last_report().sourcesReimported == 0);
+        CHECK(pipeline.database->find_by_path("assets://chars/robot.ta") == std::optional<asset_id>(robot));
+
+        // The side file a few seconds later. It is a file of the project like any other, with a record of its
+        // own. The model read it at the old place: it is imported, and finds the file beside it again.
+        SUBCASE("the side file alone") {
+            CONJURE_REQUIRE_OK(pipeline.fileSystem->rename("assets/robot.bin", "assets/chars/robot.bin"));
+        }
+        SUBCASE("the side file with its meta") {
+            move_outside_editor(*pipeline.fileSystem, "assets/robot.bin", "assets/chars/robot.bin");
+        }
+        fixture.tick();
+        CHECK(fixture.controller.last_report().sourcesReimported == 1);
+        CHECK(pipeline.database->status_of(robot) == asset_record_status::OK);
+        CHECK(pipeline.database->owners_of_side_file("assets://chars/robot.bin") == std::vector<asset_id>{robot});
+        CHECK(pipeline.database->owners_of_side_file("assets://robot.bin").empty());
+
+        // An edit of the moved file reaches the model.
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->write_file("assets/chars/robot.bin", bytes_of("mesh, edited")));
+        fixture.tick();
+        CHECK(fixture.controller.last_report().sourcesReimported == 1);
+        REQUIRE(pipeline.cache().contains(robot));
+        CHECK(text_of(pipeline.cache().read(robot).value().payload) == "robot|mesh, edited");
+    }
+
+    TEST_CASE("regression - code sweep F299 a model whose folder changes only letter case reads its side file there") {
+        pipeline_fixture pipeline = {};
+        scripted_file_watcher watcher = {};
+        hot_reload_controller controller(*pipeline.database, *pipeline.manager, watcher, pipeline.jobs);
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->write_file("assets/Props/robot.bin", bytes_of("mesh")));
+        pipeline.write_source("Props/robot.ta", "side robot.bin\nrobot");
+        pipeline.scan_and_import();
+        const asset_id robot = pipeline.id_of("Props/robot.ta");
+        REQUIRE(pipeline.database->owners_of_side_file("assets://Props/robot.bin") == std::vector<asset_id>{robot});
+
+        // Props is renamed to props on a disk that ignores case: both spellings answer afterwards, which two
+        // folders stand in for here. The model's recorded side file still reads, so its cached files are in
+        // order, and it is imported all the same: it has to know the file under the name that is reported
+        // from now on, or an edit of props/robot.bin would not reach it.
+        copy_outside_editor(*pipeline.fileSystem, "assets/Props/robot.bin", "assets/props/robot.bin");
+        copy_outside_editor(*pipeline.fileSystem, "assets/Props/robot.ta", "assets/props/robot.ta");
+        for (const std::string_view name : {"robot.bin", "robot.bin.meta", "robot.ta", "robot.ta.meta"}) {
+            watcher.queue(file_change_kind::ADDED, "assets/props/" + std::string(name));
+        }
+        for (const std::string_view name : {"robot.bin", "robot.bin.meta", "robot.ta", "robot.ta.meta"}) {
+            watcher.queue(file_change_kind::REMOVED, "assets/Props/" + std::string(name));
+        }
+        controller.update();
+        CHECK(pipeline.database->find_by_path("assets://props/robot.ta") == std::optional<asset_id>(robot));
+        CHECK_FALSE(pipeline.database->find_by_path("assets://Props/robot.ta").has_value());
+        CHECK(pipeline.database->status_of(robot) == asset_record_status::OK);
+        CHECK(controller.last_report().sourcesReimported == 1);
+        CHECK(pipeline.database->owners_of_side_file("assets://props/robot.bin") == std::vector<asset_id>{robot});
+        CHECK(pipeline.database->owners_of_side_file("assets://Props/robot.bin").empty());
+
+        controller.update();
+        CHECK(controller.last_report().sourcesReimported == 0);
+    }
+
     TEST_CASE("regression - code sweep F299 a copy refused before a scan is still taken up after it") {
         reload_fixture fixture = {};
         conjure::testing::log_capture logs = {};

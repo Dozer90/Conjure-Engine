@@ -271,7 +271,11 @@ file is registered. The refusal names the asset that has the uuid and what to do
 its `.meta` to make it an asset of its own. A move repairs nothing: a source whose import had failed, or whose
 meta lists a sub-asset uuid that another asset took while it was away, is imported once at its new place, which
 brings the sub-asset back or says who has it. Sub-assets that the records know and the moved `.meta` lacks (an
-import that ended after the move wrote them at the old place) are written into it. A successful re-import
+import that ended after the move wrote them at the old place) are written into it. A side file that changed or
+went imports the sources that read it, also when the side file has a record of its own, and also a source that
+arrived in the same update with its cached files in order: a model moved before its side files, or with them
+on a disk that ignores case, reads them at their new place from then on. A model whose side file is deleted in
+place is therefore imported at once, and fails if it cannot do without the file. A successful re-import
 retries those
 failed loads once for the source and
 its surviving sub-assets, even when the payload hashes are unchanged. A dropped sub-asset stays

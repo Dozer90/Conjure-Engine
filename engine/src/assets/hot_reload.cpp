@@ -284,6 +284,7 @@ void hot_reload_controller::collect_dirty(std::vector<asset_id> &outDirty, std::
         return change.kind == file_change_kind::REMOVED && !core::str::ends_with(change.path, META_SUFFIX) &&
           !detail::is_temporary_path(change.path);
     };
+    mMustImport.clear();
     bool removed = false;   // a source or a meta went
     for (const file_change &change : mChanges) {
         if (change.kind == file_change_kind::REMOVED && !detail::is_temporary_path(change.path) &&
@@ -314,6 +315,13 @@ void hot_reload_controller::collect_dirty(std::vector<asset_id> &outDirty, std::
         mRetryAtPass = 0;
         retry_refused(outDirty, outCurrent);
     }
+
+    // A source that read a file which changed or went is imported, also when it arrived in this update with its
+    // cached files in order: its hash was taken with the side files it knew, and on a disk that ignores case
+    // those still answer after the folder they are in was given another spelling.
+    std::erase_if(outCurrent, [this](const asset_id &id) {
+        return std::find(mMustImport.begin(), mMustImport.end(), id) != mMustImport.end();
+    });
 }
 
 void hot_reload_controller::collect_change(
@@ -352,24 +360,26 @@ void hot_reload_controller::collect_change(
                   marked.get_error().message()
                 );
             }
-            return;
-        }
-        if (change.kind == file_change_kind::ADDED && !isMeta) {
-            // The file is back (moved back or re-created): the record returns to service and
-            // is re-imported like any other dirty source.
-            core::result<void> restored = mDatabase->mark_source_present(*owner);
-            if (restored.has_value()) {
-                mReturned.push_back(*owner);
-            } else {
-                CONJURE_LOG_WARN(
-                  LOG_ASSETS,
-                  "hot reload cannot restore '{}': {}",
-                  path,
-                  restored.get_error().message()
-                );
+            // Nothing to import for a source that is gone. The sources that read it as a side file are told
+            // below, like those of a side file that has no record of its own.
+        } else {
+            if (change.kind == file_change_kind::ADDED && !isMeta) {
+                // The file is back (moved back or re-created): the record returns to service and
+                // is re-imported like any other dirty source.
+                core::result<void> restored = mDatabase->mark_source_present(*owner);
+                if (restored.has_value()) {
+                    mReturned.push_back(*owner);
+                } else {
+                    CONJURE_LOG_WARN(
+                      LOG_ASSETS,
+                      "hot reload cannot restore '{}': {}",
+                      path,
+                      restored.get_error().message()
+                    );
+                }
             }
+            outDirty.push_back(*owner);
         }
-        outDirty.push_back(*owner);
     } else if (change.kind == file_change_kind::ADDED && !isMeta) {
         std::string assetPath = asset_path_of(*mDatabase, path);
         if (!assetPath.empty()) {
@@ -410,6 +420,7 @@ void hot_reload_controller::collect_change(
         const std::string sideAssetPath = make_asset_path(mount.name, path.substr(prefix.size()));
         for (const asset_id &sideOwner : mDatabase->owners_of_side_file(sideAssetPath)) {
             outDirty.push_back(sideOwner);
+            mMustImport.push_back(sideOwner);
         }
     }
 }
