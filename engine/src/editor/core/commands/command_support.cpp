@@ -11,6 +11,7 @@
 #include "conjure/core/json/writer.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/core/vfs/path_utils.h"
 #include "conjure/engine/export.h"
@@ -660,6 +661,116 @@ namespace conjure::editor::support {
         }
         CONJURE_TRY_ASSIGN(const std::string relative, contained_relative_path(text, *parts));
         return assets::make_asset_path(parts->mount, relative, parts->subPath);
+    }
+
+    namespace {
+        /// <summary>
+        /// Only called after stat found this name. On a case-sensitive volume several names may fold to the
+        /// same text, so an exact entry always wins. A hard link with a different name is a different entry.
+        /// </summary>
+        [[nodiscard]] core::result<std::string> asset_entry_spelling(
+          core::vfs::file_system &files,
+          std::string_view parent,
+          std::string_view wanted
+        ) {
+            std::string match = {};
+            bool ambiguous = false;
+            const auto inspect = [&](std::string_view entry, const core::vfs::file_stat &) {
+                const std::string_view name = core::vfs::path_utils::filename(entry);
+                if (name == wanted) {
+                    match = name;
+                    ambiguous = false;
+                } else if (match != wanted && core::str::icontains_unicode(name, wanted) &&
+                           core::str::icontains_unicode(wanted, name)) {
+                    ambiguous = !match.empty();
+                    match = name;
+                }
+            };
+            const auto listed = files.enumerate(parent, core::vfs::enumerate_flags::NONE, inspect);
+            if (!listed.has_value()) {
+                return read_failure(parent, listed.get_error());
+            }
+            if (match.empty() || ambiguous) {
+                return io_error(std::format("cannot identify the spelling of '{}' in '{}'", wanted, parent));
+            }
+            return match;
+        }
+
+        /// <summary>
+        /// Resolve existing folders even when the file is new. The first missing name and everything below
+        /// it keep the caller's spelling. For a missing source, a remaining .meta still owns its spelling.
+        /// </summary>
+        [[nodiscard]] core::result<std::string> asset_write_spelling(
+          core::vfs::file_system &files,
+          std::string_view path,
+          asset_write_target target
+        ) {
+            const usize scheme = path.find("://");
+            if (scheme == std::string_view::npos) {
+                return invalid_args(std::format("'{}' is not a path inside a mount", path));
+            }
+            std::string spelled(path.substr(0, scheme + 3));
+            path.remove_prefix(spelled.size());
+            while (!path.empty()) {
+                if (path.front() == '/') {
+                    path.remove_prefix(1);
+                    continue;
+                }
+                const usize slash = path.find('/');
+                const bool last = slash == std::string_view::npos;
+                std::string probe = spelled;
+                probe.append(path.substr(0, slash));
+                auto status = files.stat(probe);
+                const bool sidecar = last && target != asset_write_target::NEW_FOLDER && !status.has_value() &&
+                  status.get_error().generic_code() == core::error_code::NOT_FOUND;
+                if (sidecar) {
+                    probe = assets::meta_path_of(probe);
+                    status = files.stat(probe);
+                }
+                if (!status.has_value()) {
+                    if (status.get_error().generic_code() != core::error_code::NOT_FOUND) {
+                        return read_failure(probe, status.get_error());
+                    }
+                    spelled.append(path);
+                    break;
+                }
+                CONJURE_TRY_ASSIGN(
+                  const std::string name,
+                  asset_entry_spelling(files, spelled, core::vfs::path_utils::filename(probe))
+                );
+                spelled.append(sidecar ? core::vfs::path_utils::stem(name) : std::string_view(name));
+                if (last) {
+                    break;
+                }
+                spelled.push_back('/');
+                path.remove_prefix(slash + 1);
+            }
+            return spelled;
+        }
+    }
+
+    core::result<void> prepare_asset_write(editor_context &context, std::string &path, asset_write_target target) {
+        CONJURE_TRY(require_writable(context, path));
+        core::vfs::file_system &files = context.filesystem();
+        const assets::asset_database *database = context.asset_database();
+        const auto registered = [&]() { return database != nullptr && database->find_by_path(path).has_value(); };
+        if (!registered()) {
+            CONJURE_TRY_ASSIGN(std::string spelled, asset_write_spelling(files, path, target));
+            if (spelled != path) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "Using '{}' for '{}' to keep the spelling on disk.", spelled, path);
+                path = std::move(spelled);
+            }
+        }
+        if (target == asset_write_target::SOURCE) {
+            return core::result<void>::success();
+        }
+        if (files.exists(path) || (target == asset_write_target::NEW_SOURCE && registered())) {
+            return invalid_args(std::format("'{}' already exists", path));
+        }
+        if (target == asset_write_target::NEW_SOURCE && files.exists(assets::meta_path_of(path))) {
+            return invalid_args(std::format("'{}' already has a .meta file", path));
+        }
+        return core::result<void>::success();
     }
 
     core::vfs::file_system &source_files(assets::asset_database &database, const assets::asset_id &id) {

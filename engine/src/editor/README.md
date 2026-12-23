@@ -145,6 +145,9 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    uuid, byte count and content hash.
    Undo checks the current file and ownership. Redo checks what undo left. A move, different owner or external
    edit leaves that operation and its paired replay inert, with one warning. Other steps remain available.
+   Asset writes use the filesystem to resolve each existing name and warn once when its spelling
+   differs. On a case-sensitive volume, another spelling still denotes a distinct entry. New material
+   and prefab commands also refuse a pre-existing source or orphan sidecar.
    An in-place `asset.import` or `asset.reimport` that assigns or switches an importer, or an in-place
    `asset.import` that changes its settings, records only the before and after `.meta` bytes. Restoring
    an unassigned importer returns the record to `NO_IMPORTER` without a cook. Restoring keeps the exact saved

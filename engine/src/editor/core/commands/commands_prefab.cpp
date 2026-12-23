@@ -54,8 +54,8 @@ namespace conjure::editor::support {
                 }
                 path = "assets://" + core::str::replace_all(path, "\\", "/");
             }
-            if (!core::str::ends_with(path, ".prefab.json")) {
-                if (core::str::ends_with(path, ".json")) {
+            if (!core::str::iends_with(path, ".prefab.json")) {
+                if (core::str::iends_with(path, ".json")) {
                     path.erase(path.size() - 5);
                 }
                 path += ".prefab.json";
@@ -832,12 +832,9 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(assets::asset_database *database, require_database(context));
             CONJURE_TRY_ASSIGN(const ecs::entity root, resolve_entity(invocation, invocation.args["entity"]));
             CONJURE_TRY_ASSIGN(const std::string_view pathText, require_string(invocation.args, "path"));
-            const std::string path = normalise_prefab_path(pathText);
+            std::string path = normalise_prefab_path(pathText);
             CONJURE_TRY(check_prefab_path(pathText, path));
-            CONJURE_TRY(require_writable(context, path));
-            if (database->find_by_path(path).has_value()) {
-                return invalid_args(std::format("'{}' already exists", path));
-            }
+            CONJURE_TRY(prepare_asset_write(context, path, asset_write_target::NEW_SOURCE));
             std::optional<core::uuid> wanted = std::nullopt;
             if (invocation.args.contains("uuid")) {
                 wanted = core::uuid::parse(string_or(invocation.args, "uuid", ""));

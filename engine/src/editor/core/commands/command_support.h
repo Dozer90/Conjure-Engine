@@ -350,6 +350,25 @@ namespace conjure::editor::support {
     [[nodiscard]] core::result<std::string> checked_asset_path(std::string_view text);
 
     /// <summary>
+    /// Which existing names a command may reuse. Only source files can have a sidecar.
+    /// </summary>
+    enum class asset_write_target : u8 {
+        SOURCE,
+        NEW_SOURCE,
+        NEW_FOLDER
+    };
+
+    /// <summary>
+    /// Checks a validated path for a writable mount and updates it to the spelling of the entries already on
+    /// disk. A new asset must have both its names free. Save and import have their own replacement rules.
+    /// </summary>
+    [[nodiscard]] core::result<void> prepare_asset_write(
+      editor_context &context,
+      std::string &path,
+      asset_write_target target = asset_write_target::SOURCE
+    );
+
+    /// <summary>
     /// Pin both versions of a source that an edit replaced, so its undo cannot recreate a moved asset.
     /// </summary>
     void guard_replacement(

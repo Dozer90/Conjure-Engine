@@ -135,8 +135,8 @@ namespace conjure::editor::support {
             return outcome;
         }
 
-        core::result<void> save_to(editor_context &context, const std::string &path) {
-            CONJURE_TRY(require_writable(context, path));
+        core::result<void> save_to(editor_context &context, std::string &path) {
+            CONJURE_TRY(prepare_asset_write(context, path));
             const core::result<void> saved = scene::scene_serializer::save_scene_file(
               context.scene(),
               context.filesystem(),
@@ -154,9 +154,9 @@ namespace conjure::editor::support {
             if (context.scene_path().empty()) {
                 return invalid_args("the scene has no path yet: use scene.save_as");
             }
-            const std::string path = context.scene_path();
+            std::string path = context.scene_path();
             CONJURE_TRY(save_to(context, path));
-            context.set_scene_dirty(false);
+            context.set_scene_path(path);
             command_outcome outcome = {};
             outcome.label = "Save scene";
             outcome.result = core::json::object({{"path", path}});
@@ -166,7 +166,7 @@ namespace conjure::editor::support {
         core::result<command_outcome> scene_save_as(command_invocation &invocation) {
             editor_context &context = invocation.context;
             CONJURE_TRY_ASSIGN(const std::string_view pathText, require_string(invocation.args, "path"));
-            const std::string path = editor_context::normalise_scene_path(pathText);
+            std::string path = editor_context::normalise_scene_path(pathText);
             if (path.empty()) {
                 return not_a_scene_path(pathText);
             }

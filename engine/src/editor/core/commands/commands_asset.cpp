@@ -1165,7 +1165,7 @@ namespace conjure::editor::support {
             file_stamp copied = {};
             const bool copiedIn = assetPath.empty();
             if (!copiedIn) {
-                CONJURE_TRY(require_writable(context, assetPath));
+                CONJURE_TRY(prepare_asset_write(context, assetPath));
             }
             source_backup backup = {};
             assets::asset_record record = {};
@@ -1184,7 +1184,7 @@ namespace conjure::editor::support {
                       assetPath
                     ));
                 }
-                CONJURE_TRY(require_writable(context, assetPath));
+                CONJURE_TRY(prepare_asset_write(context, assetPath));
                 CONJURE_TRY_ASSIGN(record, copy_in_and_import(
                   invocation, *database, source, assetPath, backup, copied
                 ));
@@ -1295,11 +1295,8 @@ namespace conjure::editor::support {
         core::result<command_outcome> asset_create_folder(command_invocation &invocation) {
             editor_context &context = invocation.context;
             CONJURE_TRY_ASSIGN(const std::string_view pathText, require_string(invocation.args, "path"));
-            CONJURE_TRY_ASSIGN(const std::string path, checked_asset_path(pathText));
-            CONJURE_TRY(require_writable(context, path));
-            if (context.filesystem().exists(path)) {
-                return invalid_args(std::format("'{}' already exists", path));
-            }
+            CONJURE_TRY_ASSIGN(std::string path, checked_asset_path(pathText));
+            CONJURE_TRY(prepare_asset_write(context, path, asset_write_target::NEW_FOLDER));
             const core::result<void> created = context.filesystem().create_directories(path);
             if (!created.has_value()) {
                 return io_error(std::format("cannot create '{}': {}", path, created.get_error().message()));
@@ -1642,13 +1639,10 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(assets::asset_database *database, require_database(context));
             CONJURE_TRY_ASSIGN(const std::string_view pathText, require_string(invocation.args, "path"));
             CONJURE_TRY_ASSIGN(std::string path, checked_asset_path(pathText));
-            if (!core::str::ends_with(path, ".cmat")) {
+            if (!core::str::iends_with(path, ".cmat")) {
                 path += ".cmat";
             }
-            CONJURE_TRY(require_writable(context, path));
-            if (database->find_by_path(path).has_value()) {
-                return invalid_args(std::format("'{}' already exists", path));
-            }
+            CONJURE_TRY(prepare_asset_write(context, path, asset_write_target::NEW_SOURCE));
             renderer::material_desc desc = {};
             if (invocation.args.contains("baseColor")) {
                 const core::json::value colour = invocation.args["baseColor"];

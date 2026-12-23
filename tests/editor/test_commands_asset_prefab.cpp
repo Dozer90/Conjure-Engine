@@ -603,6 +603,158 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(filtered.root()["count"].as_i64() == 1);
     }
 
+    TEST_CASE("regression - F191 a scene saved under another spelling keeps its real file and uuid") {
+        editor_test::headless_editor editor = {};
+        core::vfs::file_system &files = editor.context().filesystem();
+        assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        (void) editor.create_entity("First");
+        (void) editor.ok("scene.save");
+        const auto original = database.find_by_path(TEST_SCENE);
+        REQUIRE(original.has_value());
+        constexpr std::string_view OTHER = "assets://Scenes/TEST.scene.json";
+        const bool sameFile = files.exists(OTHER);
+        const std::string_view expected = sameFile ? TEST_SCENE : OTHER;
+        (void) editor.create_entity("Second");
+        const testing::log_capture logs = {};
+        const auto saved = editor.ok("scene.save_as", core::json::object({{"path", OTHER}}));
+        CHECK(saved.root()["path"].as_string() == expected);
+        CHECK(editor.context().scene_path() == expected);
+        CHECK(editor.ok("scene.save").root()["path"].as_string() == expected);
+        const auto lines = logs.messages(core::log_level::WARN);
+        const auto correction = [](const std::string &line) {
+            return line.find("Scenes/TEST.scene.json") != std::string::npos &&
+              line.find(TEST_SCENE) != std::string::npos;
+        };
+        CHECK(std::count_if(lines.begin(), lines.end(), correction) == (sameFile ? 1 : 0));
+
+        // An existence check on the old name would miss a case-only rename. Rebuild from the directory entries.
+        CONJURE_REQUIRE_OK(database.scan());
+        CHECK(database.find_by_path(TEST_SCENE) == original);
+        const auto other = database.find_by_path(OTHER);
+        CHECK(other.has_value() == !sameFile);
+        CHECK(other != original);
+        (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}}));
+        CHECK(editor.scene().world().entity_count() == (sameFile ? 2u : 1u));
+        (void) editor.ok("scene.open", core::json::object({{"path", OTHER}}));
+        CHECK(editor.scene().world().entity_count() == 2);
+        // A plain Save after opening by the alternate spelling must make the same decision.
+        CHECK(editor.ok("scene.save").root()["path"].as_string() == expected);
+        CHECK(editor.context().scene_path() == expected);
+    }
+
+    TEST_CASE("regression - F191 copy-in resolves the destination before checking overwrite or recording history") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor.project_directory() / "assets" / "materials" / "stone.cmat";
+        constexpr std::string_view FIRST = R"({"name":"stone","metallicFactor":0.25})";
+        constexpr std::string_view SECOND = R"({"name":"stone","metallicFactor":0.75})";
+        write_file(file, FIRST);
+        constexpr std::string_view PATH = "assets://materials/stone.cmat";
+        constexpr std::string_view OTHER = "assets://Materials/STONE.cmat";
+        const auto original = editor.ok("asset.import", core::json::object({{"source", PATH}}));
+        const auto incoming = editor.project_directory() / "incoming" / "stone.cmat";
+        write_file(incoming, SECOND);
+        core::vfs::file_system &files = editor.context().filesystem();
+        const bool sameFile = files.exists(OTHER);
+        if (sameFile) {
+            const auto refused = editor.send(
+              "asset.import",
+              core::json::object({{"source", incoming.generic_string()}, {"destination", OTHER}})
+            );
+            REQUIRE_FALSE(refused.ok);
+            CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(refused.errorMessage.find(PATH) != std::string::npos);
+            CHECK(editor_test::read_text_file(file) == FIRST);
+        }
+        const auto copy = editor.ok("asset.import", core::json::object({
+          {"source", incoming.generic_string()},
+          {"destination", OTHER},
+          {"overwrite", true},
+        }));
+        CHECK(copy.root()["path"].as_string() == (sameFile ? PATH : OTHER));
+        CHECK(copy.root()["replaced"].as_bool() == sameFile);
+        CHECK((copy.root()["uuid"].as_string() == original.root()["uuid"].as_string()) == sameFile);
+        CHECK(editor_test::read_text_file(file) == (sameFile ? SECOND : FIRST));
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == FIRST);
+        CHECK(files.exists(OTHER) == sameFile);
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(file) == (sameFile ? SECOND : FIRST));
+        const auto restored = files.read_text_file(OTHER);
+        CONJURE_REQUIRE_OK(restored);
+        CHECK(restored.value() == SECOND);
+        CHECK(editor.ok("asset.info", core::json::object({{"asset", PATH}})).root()["uuid"].as_string() ==
+          original.root()["uuid"].as_string());
+    }
+
+    TEST_CASE("regression - F191 asset creation uses the spelling of existing folders and refuses aliases") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("asset.create_folder", core::json::object({{"path", "Props"}}));
+        core::vfs::file_system &files = editor.context().filesystem();
+        const bool sameFolder = files.exists("assets://props");
+        const std::string parent = sameFolder ? "assets://Props/" : "assets://props/";
+        const auto folder = editor.ok("asset.create_folder", core::json::object({{"path", "props/Art"}}));
+        CHECK(folder.root()["path"].as_string() == parent + "Art");
+        const auto material = editor.ok("asset.create_material", core::json::object({{"path", "props/Mat"}}));
+        CHECK(material.root()["path"].as_string() == parent + "Mat.cmat");
+        const std::string root = editor.create_entity("One");
+        const auto prefab = editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "props/Unit"}}));
+        CHECK(prefab.root()["path"].as_string() == parent + "Unit.prefab.json");
+        const std::string another = editor.create_entity("Two");
+        const auto before = editor_test::capture_snapshot(editor);
+        const auto secondFolder = editor.send("asset.create_folder", core::json::object({{"path", "props/art"}}));
+        const auto secondMaterial = editor.send(
+          "asset.create_material",
+          core::json::object({{"path", sameFolder ? "props/mat.CMAT" : "props/mat"}})
+        );
+        const auto secondPrefab = editor.send(
+          "prefab.create",
+          core::json::object({{"entity", another}, {"path", sameFolder ? "props/unit.PREFAB.JSON" : "props/unit"}})
+        );
+        if (sameFolder) {
+            const auto refused = [](const protocol_response &response, const std::string &name) {
+                CHECK_FALSE(response.ok);
+                CHECK(response.errorCode == protocol_error_code::INVALID_ARGS);
+                CHECK(response.errorMessage.find(name) != std::string::npos);
+            };
+            refused(secondFolder, parent + "Art");
+            refused(secondMaterial, parent + "Mat.cmat");
+            refused(secondPrefab, parent + "Unit.prefab.json");
+            const auto after = editor_test::capture_snapshot(editor);
+            CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+            return;
+        }
+        REQUIRE(secondFolder.ok);
+        REQUIRE(secondMaterial.ok);
+        REQUIRE(secondPrefab.ok);
+        CHECK(secondMaterial.result.root()["uuid"].as_string() != material.root()["uuid"].as_string());
+        CHECK(secondPrefab.result.root()["uuid"].as_string() != prefab.root()["uuid"].as_string());
+        CHECK(files.exists("assets://props/Mat.cmat"));
+        CHECK(files.exists("assets://props/Unit.prefab.json"));
+    }
+
+    TEST_CASE("regression - F191 prefab.create leaves an unregistered file alone even before the next scan") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("One");
+        const auto file = editor.project_directory() / "assets" / "pending.prefab.json";
+        const auto meta = file.parent_path() / "pending.prefab.json.meta";
+        bool source = false;
+        SUBCASE("source") {
+            source = true;
+            write_file(file, "external work");
+        }
+        SUBCASE("sidecar only") {
+            write_file(meta, "external work");
+        }
+        const auto response = editor.send(
+          "prefab.create",
+          core::json::object({{"entity", root}, {"path", "pending"}})
+        );
+        REQUIRE_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(editor_test::read_text_file(source ? file : meta) == "external work");
+        CHECK_FALSE(std::filesystem::exists(source ? meta : file));
+    }
+
     TEST_CASE("asset.create_material / asset.set - a material is written, edited by path and undone") {
         editor_test::headless_editor editor = {};
         const core::json::document created = editor.ok(
