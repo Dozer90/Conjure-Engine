@@ -8,7 +8,11 @@ here.
 
 The C++ sources in this directory (`test_*.cpp`, `assets_test_support.*`, `CMakeLists.txt`) are the unit tests of the
 `assets` module (`conjure_assets_tests`), which the directory name also stands for; the fixtures are the
-subdirectories below.
+subdirectories below. They run on `memory_file_system`, except the failed delete in `test_asset_database.cpp` and
+`test_assets_native_fs.cpp`. The latter runs the scan, the import, hot reload, the export and the next start in a
+`temp_directory` on the real disk (code sweep F327), where renaming over an existing file, write times and names that
+differ only in case behave as the disk does. Its edits always change a file's length, so no case depends on how fine
+the disk's time stamps are. The long case runs in a plain folder, one named outside ASCII and one past MAX_PATH.
 
 | Fixture | Owner test | Purpose | Regenerating |
 |---|---|---|---|

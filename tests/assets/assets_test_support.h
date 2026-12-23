@@ -572,6 +572,17 @@ namespace conjure::assets::testing {
               u32 workerCount = 0,
               asset_type_flags testAssetFlags = asset_type_flags::NONE
             );
+
+            /// <summary>
+            /// The same pipeline with its sources, database and cache on a file system of the case's own (a real
+            /// directory), which must outlive the fixture. 'fileSystem' and write_source() are not used then:
+            /// the case writes its sources through its own file system, under "assets/".
+            /// </summary>
+            explicit pipeline_fixture(
+              core::vfs::file_system &ownFileSystem,
+              u32 workerCount = 0,
+              asset_type_flags testAssetFlags = asset_type_flags::NONE
+            );
             ~pipeline_fixture();
 
             pipeline_fixture(const pipeline_fixture &) = delete;

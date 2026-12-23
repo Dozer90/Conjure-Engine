@@ -744,6 +744,14 @@ pipeline_fixture::pipeline_fixture(probed_database_tag, u32 workerCount, asset_t
     start(probe, workerCount, testAssetFlags);
 }
 
+pipeline_fixture::pipeline_fixture(
+  core::vfs::file_system &ownFileSystem,
+  u32 workerCount,
+  asset_type_flags testAssetFlags
+) {
+    start(ownFileSystem, workerCount, testAssetFlags);
+}
+
 pipeline_fixture::~pipeline_fixture() {
     controls().blockLoadCpu = false;   // an early assertion can leave a worker parked while shutdown waits
     if (manager != nullptr) {
@@ -798,7 +806,7 @@ void pipeline_fixture::start(
     database = std::make_unique<asset_database>(databaseFileSystem, importers, manager->types(), &jobs);
     CONJURE_REQUIRE_OK(database->add_mount("assets", "assets"));
     CONJURE_REQUIRE_OK(database->add_mount("engine", "engine"));
-    CONJURE_REQUIRE_OK(fileSystem->create_directories("assets"));
+    CONJURE_REQUIRE_OK(databaseFileSystem.create_directories("assets"));
     CONJURE_REQUIRE_OK(database->open(".conjure/cache", "test"));
     manager->swap_source(std::make_unique<cache_asset_source>(*database->cache(), *database));
 }
