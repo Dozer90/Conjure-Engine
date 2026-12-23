@@ -347,6 +347,56 @@ TEST_SUITE("engine/audio_subsystem") {
         CHECK(engine.active_voice_count() == 0);
     }
 
+    TEST_CASE("audio_subsystem - a game that pauses its simulation still starts sounds") {
+        audio_fixture fixture = {};
+        fixture.app.set_simulation_mode(simulation_mode::PAUSED);
+        const ecs::entity click = fixture.add_source("click", [](audio::audio_source &source) {
+            source.playOnStart = false;
+            source.loop = true;
+            source.playbackRequest = audio::audio_playback_request::PLAY;
+        });
+        const ecs::entity music = fixture.add_source("pause music", [](audio::audio_source &source) {
+            source.loop = true;
+        });
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(fixture.source(click).isPlaying);
+        CHECK(fixture.source(music).isPlaying);
+    }
+
+    TEST_CASE("audio_subsystem - no source starts while the starts are held, and it does once they are let go") {
+        audio_fixture fixture = {};
+        audio::audio_engine &engine = *fixture.app.context().audio;
+        fixture.app.context().audioStartsHeld = true;
+        const ecs::entity starts = fixture.add_source("starts", [](audio::audio_source &source) {
+            source.loop = true;
+        });
+        const ecs::entity asked = fixture.add_source("asked", [](audio::audio_source &source) {
+            source.loop = true;
+            source.playOnStart = false;
+            source.playbackRequest = audio::audio_playback_request::PLAY;
+        });
+        for (int frame = 0; frame < 3; ++frame) {
+            CONJURE_REQUIRE_OK(fixture.app.step_frame());
+            CHECK(fixture.subsystem->stats().voicesStarted == 0);
+            CHECK(engine.active_voice_count() == 0);
+        }
+        // The request waits, it is not lost.
+        CHECK(fixture.source(asked).playbackRequest == audio::audio_playback_request::PLAY);
+        CHECK_FALSE(fixture.source(starts).isPlaying);
+        fixture.app.context().audioStartsHeld = false;
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(fixture.subsystem->stats().voicesStarted == 2);
+        CHECK(fixture.source(asked).playbackRequest == audio::audio_playback_request::NONE);
+        CHECK(fixture.source(starts).isPlaying);
+        // Held again, what plays stays, and a request to stop is still taken.
+        fixture.app.context().audioStartsHeld = true;
+        fixture.source(asked).playbackRequest = audio::audio_playback_request::STOP;
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(fixture.source(asked).playbackRequest == audio::audio_playback_request::NONE);
+        CHECK(fixture.source(starts).isPlaying);
+        CHECK(fixture.subsystem->owned_voice_count() >= 1);
+    }
+
     TEST_CASE("audio_subsystem - a finished voice is given back and a one-shot source takes its entity with it") {
         log_capture logs = {};
         audio_fixture fixture = {};

@@ -151,10 +151,9 @@ edit.
 | **Groups** | the mixing groups, each with its name, parent and gain; read only | none |
 
 While your game runs, a change of the master volume or of a group's volume glides over 5 milliseconds, so moving a
-volume slider does not click. Pausing a sound fades it out over 5 milliseconds and resuming fades it back in. A sound
-that has not played yet starts at full level. Pausing the game in the editor does not pause its sounds yet. With
-**Device** empty, the sound moves along when the player's default output changes, such as when they plug in headphones,
-and the game keeps running meanwhile.
+volume slider does not click. Pausing a sound fades it out over 5 milliseconds and resuming fades it back in. A
+sound that has not played yet starts at full level. With **Device** empty, the sound moves along when the player's
+default output changes, such as when they plug in headphones, and the game keeps running meanwhile.
 
 ## Assets
 

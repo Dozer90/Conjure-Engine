@@ -233,6 +233,10 @@ if(TARGET conjure::renderer)
     )
     target_include_directories(conjure_editor_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/renderer")
 endif()
+if(TARGET conjure::audio)
+    # The play controller's sound (test_play_controller) is read from the audio engine itself.
+    target_link_libraries(conjure_editor_tests PRIVATE conjure::audio)
+endif()
 if(TARGET conjure::editor_ui)
     # The UI and kit cases drive ImGui directly (frames, windows, IO) around the panels and widgets.
     target_link_libraries(conjure_editor_tests PRIVATE conjure::thirdparty::imgui)

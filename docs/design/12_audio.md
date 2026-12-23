@@ -811,8 +811,13 @@ warnings stay suppressed. Only `miniaudio_backend.cpp` and `decoder_impl.cpp` in
   and `world::clear`. The record is the truth, not `handle`: the handle is plain component bytes that a duplicated
   entity or a restored snapshot carries along, so a component whose `handle.voice` is not the voice its entity owns
   is reset to a fresh component (its own voice, `playOnStart` applies) and never releases or steers the original's.
-- Pause: the editor's PAUSED simulation mode is to call `set_paused(true / false)` (R13; not built yet, #386); SYNC keeps
-  running so inspector edits take effect when play resumes.
+- Pause (R13; built 2026-12-24, #386): the editor's play controller calls `set_paused(true)` at play.pause and puts the
+  mixer's pause back to what the game had set at play.resume and, for its forced frame, at play.step; play.stop calls
+  `stop_all()` and, once the voices have ended, gives every group, the master among them, the gain and the pause it had
+  at play.start. While the game does not run in the editor (a scene being edited, a paused game) the controller sets
+  `engine_context::audioStartsHeld`: SYNC still takes inspector edits to the voices, but `playOnStart` and `PLAY`
+  requests wait, so a scene being edited makes no sound. No runtime sets the flag: a game that pauses itself, by its
+  time scale or by `set_simulation_mode(PAUSED)`, starts sounds as before.
 
 **Offers to `bindings` (wave 4, R26, R50).** The `audio_*` native entries are entity-keyed and listed in
 `15_bindings.md` 2.3 (that document owns the table): `audio_play/stop/pause/resume(entity)` write

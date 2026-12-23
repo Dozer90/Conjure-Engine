@@ -202,6 +202,10 @@ endif()
 if(CONJURE_WITH_SCRIPTING AND TARGET conjure::scripting)
     list(APPEND CONJURE_EDITOR_CORE_PRIVATE_DEPS conjure::scripting)
 endif()
+# play_controller holds and ends the game's sound (04_editor.md 3.7).
+if(CONJURE_WITH_AUDIO AND TARGET conjure::audio)
+    list(APPEND CONJURE_EDITOR_CORE_PRIVATE_DEPS conjure::audio)
+endif()
 # The bindings module precedes the editor in CONJURE_ENGINE_MODULES: when it exists, editor_application adds
 # bindings::scripting_bindings_subsystem before initialise() (04_editor.md 3.1, startup step 16), the way
 # runtime/CMakeLists.txt does with CONJURE_RUNTIME_WITH_BINDINGS.

@@ -13,6 +13,10 @@
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/project.h"
 
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+    #include "conjure/audio/audio_engine.h"
+#endif
+
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/renderer.h"
 #endif
@@ -23,10 +27,26 @@
 
 #include <algorithm>
 #include <format>
+#include <memory>
+#include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace conjure::editor {
+
+    struct play_controller::game_sound {
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        struct group_state {
+            audio::group_id id = {};
+            f32 gain = 1.0f;
+            bool paused = false;
+        };
+
+        std::vector<group_state> groups = {};   // every mix group at start(), the master among them
+#endif
+        bool pausedByGame = false;              // the mixer's pause before the editor held it
+    };
 
     std::string_view to_string(play_state state) noexcept {
         switch (state) {
@@ -100,9 +120,13 @@ namespace conjure::editor {
         // Before the scripts start, so a time scale their OnCreate sets wins: each session starts at the project's
         // scale whatever the last one left (19_ui_system.md 4.6).
         mContext->engine().restore_configured_time_scale();
+        // A session stopped just now may still have its volumes to put back.
+        restore_mix_groups();
+        remember_mix_groups();
         set_script_mode(true);
         mContext->engine().set_simulation_mode(engine::simulation_mode::RUNNING);
         mState = play_state::PLAYING;
+        update_audio_starts();
         ++mStateChanges;
         mSessionStartFrame = mContext->frame_index();
         mSimulationFrames = 0;
@@ -200,7 +224,10 @@ namespace conjure::editor {
             mFileEdits.label = std::string(FILE_EDITS_LABEL);
             mContext->undo().push(std::exchange(mFileEdits, {}));
         }
+        // After OnDestroy, which may still start a sound, and after the restore, which gives back those of entities.
+        end_game_sound();
         mState = play_state::EDITING;
+        update_audio_starts();
         ++mStateChanges;
         mLastPersist = {};
         if (applyPins) {
@@ -247,7 +274,9 @@ namespace conjure::editor {
             );
         }
         mContext->engine().set_simulation_mode(engine::simulation_mode::PAUSED);
+        hold_game_sound(true);
         mState = play_state::PAUSED;
+        update_audio_starts();
         ++mStateChanges;
         emit_state();
         return core::result<void>::success();
@@ -264,7 +293,9 @@ namespace conjure::editor {
             return core::make_error(protocol_error_code::BUSY, "a play.step is still running");
         }
         mContext->engine().set_simulation_mode(engine::simulation_mode::RUNNING);
+        hold_game_sound(false);
         mState = play_state::PLAYING;
+        update_audio_starts();
         mRunStartFixedStep = mContext->engine().time().fixedStepIndex;   // tick: no step has run since the pause
         ++mStateChanges;
         emit_state();
@@ -288,7 +319,86 @@ namespace conjure::editor {
         pending.reply = reply;
         mPendingStep = pending;
         mContext->engine().step_fixed(fixedSteps);
+        // Until tick() sees that the forced frame has run.
+        hold_game_sound(false);
         return core::result<void>::success();
+    }
+
+    void play_controller::hold_game_sound([[maybe_unused]] bool held) {
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        audio::audio_engine *sound = mContext->engine().context().audio;
+        if (sound == nullptr || mSoundBeforePlay == nullptr) {
+            return;
+        }
+        if (held) {
+            mSoundBeforePlay->pausedByGame = sound->is_paused();
+        }
+        const bool paused = held || mSoundBeforePlay->pausedByGame;
+        if (sound->is_paused() != paused) {
+            sound->set_paused(paused);
+        }
+#endif
+    }
+
+    void play_controller::update_audio_starts() {
+        // The forced frame of play.step runs the game: its own sounds start in it.
+        const bool stepping = mPendingStep.has_value() && !mContext->engine().fixed_steps_pending();
+        mContext->engine().context().audioStartsHeld = mState != play_state::PLAYING && !stepping;
+    }
+
+    void play_controller::remember_mix_groups() {
+        mSoundBeforePlay = std::make_unique<game_sound>();
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        const audio::audio_engine *sound = mContext->engine().context().audio;
+        if (sound != nullptr) {
+            for (const audio::group_info &group : sound->groups()) {
+                mSoundBeforePlay->groups.push_back({.id = group.id, .gain = group.gain, .paused = group.paused});
+            }
+        }
+#endif
+    }
+
+    void play_controller::restore_mix_groups() {
+        const std::unique_ptr<game_sound> before = std::move(mSoundBeforePlay);
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        audio::audio_engine *sound = mContext->engine().context().audio;
+        if (sound == nullptr || before == nullptr) {
+            return;
+        }
+        for (const game_sound::group_state &group : before->groups) {
+            const std::optional<audio::group_info> now = sound->group(group.id);
+            if (!now.has_value()) {
+                continue;
+            }
+            if (now->gain != group.gain) {
+                sound->set_group_gain(group.id, group.gain);
+            }
+            if (now->paused != group.paused) {
+                sound->set_group_paused(group.id, group.paused);
+            }
+        }
+#endif
+    }
+
+    void play_controller::end_game_sound() {
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        audio::audio_engine *sound = mContext->engine().context().audio;
+        if (sound != nullptr) {
+            sound->stop_all();
+            if (sound->is_paused()) {
+                sound->set_paused(false);
+            }
+        }
+#endif
+    }
+
+    bool play_controller::game_sound_ended() const {
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        const audio::audio_engine *sound = mContext->engine().context().audio;
+        return sound == nullptr || sound->active_voice_count() == 0;
+#else
+        return true;
+#endif
     }
 
     void play_controller::tick() {
@@ -308,6 +418,11 @@ namespace conjure::editor {
         if (mState == play_state::PLAYING) {
             ++mSimulationFrames;
         }
+        update_audio_starts();
+        // Put back at once, a volume the game had at 0 would let the last 5 ms of its sounds be heard.
+        if (mState == play_state::EDITING && mSoundBeforePlay != nullptr && game_sound_ended()) {
+            restore_mix_groups();
+        }
         if (!mPendingStep.has_value()) {
             return;
         }
@@ -317,7 +432,8 @@ namespace conjure::editor {
         if (mContext->engine().fixed_steps_pending()) {
             return;
         }
-        // The engine returns to PAUSED on its own after a forced step; the state already says so.
+        // The engine returns to PAUSED on its own after a forced step; the state already says so. The sound does not.
+        hold_game_sound(true);
         ++mSimulationFrames;
         if (mPendingStep->reply.is_valid()) {
             mPendingStep->reply.succeed(describe());
@@ -326,6 +442,11 @@ namespace conjure::editor {
     }
 
     void play_controller::apply_engine_mode() {
+        if (mState == play_state::EDITING) {
+            // Another engine may have taken the place of the one these groups belong to.
+            mSoundBeforePlay.reset();
+        }
+        update_audio_starts();
         switch (mState) {
             case play_state::EDITING:
             case play_state::PAUSED:

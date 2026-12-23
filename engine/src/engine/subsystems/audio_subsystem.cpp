@@ -73,6 +73,7 @@ std::string_view audio_subsystem::name() const noexcept {
 
 core::result<void> audio_subsystem::startup(engine_context &context) {
     const engine_config &config = *context.config;
+    mContext = &context;
     mStats = {};
 
     // Components and asset types exist whatever the enabled flag says: a scene with sources still loads.
@@ -168,6 +169,7 @@ void audio_subsystem::shutdown(engine_context &context) {
     mObservers.clear();
     mVoices.clear();
     context.audio = nullptr;
+    mContext = nullptr;
     mServices->audio.reset();
     mPositions.clear();
     mEnabled = false;
@@ -206,6 +208,10 @@ void audio_subsystem::sync(ecs::system_context &context) {
     mStats.positionsPushed = 0;
     mStats.listenerSeen = false;
     mPositions.clear();
+    // The editor holds the starts back while it edits a scene or pauses the game; what is edited then still reaches
+    // the voices. The flag, not the frame, decides: a play.stop that arrives inside a frame ends the game after that
+    // frame has simulated.
+    const bool held = mContext != nullptr && mContext->audioStartsHeld;
 
     context.view<audio::audio_source, ecs::maybe<const scene::world_transform>>().for_each(
       [&](ecs::entity entity, audio::audio_source &source, const scene::world_transform *transform) {
@@ -222,7 +228,8 @@ void audio_subsystem::sync(ecs::system_context &context) {
               source.isPlaying = false;
           }
 
-          switch (source.playbackRequest) {
+          const bool waits = held && source.playbackRequest == audio::audio_playback_request::PLAY;
+          switch (waits ? audio::audio_playback_request::NONE : source.playbackRequest) {
               case audio::audio_playback_request::PLAY:
                   // The old voice is given back, not only stopped: a retained voice that is merely
                   // stopped stays in the engine's table for good, one entry per replay.
@@ -254,9 +261,11 @@ void audio_subsystem::sync(ecs::system_context &context) {
               case audio::audio_playback_request::NONE:
                   break;
           }
-          source.playbackRequest = audio::audio_playback_request::NONE;
+          if (!waits) {
+              source.playbackRequest = audio::audio_playback_request::NONE;
+          }
 
-          if (!valid && source.playOnStart && !source.handle.started_once()) {
+          if (!valid && !held && source.playOnStart && !source.handle.started_once()) {
               start_voice(entity, source);
               valid = engine.is_valid(source.handle.voice);
           }

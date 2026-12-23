@@ -127,5 +127,10 @@ namespace conjure::engine {
         // owned by the UI subsystem: set at its startup, cleared at its shutdown; nullptr without one (no UI
         // subsystem in this application), before that startup and after that shutdown. Main thread only.
         conjure::ui::ui_runtime *ui = nullptr;
+        // Appended after ui for the same reason. While true, engine.audio_sync starts no audio source: playOnStart
+        // and PLAY requests wait. The editor's play controller sets it whenever the game is not running (a scene
+        // being edited, a paused game); nothing else does, so a game that pauses itself still starts sounds. Main
+        // thread only.
+        bool audioStartsHeld = false;
     };
 }

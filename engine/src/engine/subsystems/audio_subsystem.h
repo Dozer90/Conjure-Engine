@@ -27,7 +27,8 @@
 // scenes with sources still load) and the clip asset type. Owns two systems:
 //   engine.audio_sync (SYNC, MAIN_THREAD | RUNS_WHILE_PAUSED): consumes playbackRequest, starts playOnStart
 //     sources once, mirrors authored fields and world positions into the voices, writes isPlaying and the
-//     listener;
+//     listener. While engine_context::audioStartsHeld is set (the editor, whenever the game is not running),
+//     playOnStart and PLAY requests wait;
 //   engine.audio_finish_one_shots (FRAME_END, MAIN_THREAD): releases the voices that ended this frame,
 //     clears isPlaying and destroys the entities of oneShot sources.
 //
@@ -58,6 +59,7 @@ namespace conjure::engine {
 
         private:
             engine_services *mServices = nullptr;
+            const engine_context *mContext = nullptr;       // from startup to shutdown: audioStartsHeld
             audio_sync_stats mStats = {};
             std::vector<audio::voice_transform> mPositions = {};
             core::flat_hash_map<ecs::entity, audio::voice_id> mVoices = {};    // the voice each source entity owns

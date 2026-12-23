@@ -7,6 +7,9 @@
 <mask id="node-assets" maskUnits="userSpaceOnUse" x="0" y="0" width="576" height="722" style="mask-type:luminance"><rect width="576" height="722" fill="white"/>
 <circle cx="252" cy="110" r="8" fill="black"/>
 </mask>
+<mask id="node-audio" maskUnits="userSpaceOnUse" x="0" y="0" width="576" height="722" style="mask-type:luminance"><rect width="576" height="722" fill="white"/>
+<circle cx="324" cy="110" r="8" fill="black"/>
+</mask>
 <mask id="node-bindings" maskUnits="userSpaceOnUse" x="0" y="0" width="576" height="722" style="mask-type:luminance"><rect width="576" height="722" fill="white"/>
 <circle cx="324" cy="186" r="8" fill="black"/>
 </mask>
@@ -53,6 +56,7 @@
 <path data-dependency="modules" data-consumer="editor" d="M252,414 L280,442" fill="none" stroke="#8c8c8c" stroke-width="2.5"/>
 <path data-dependency="platform" data-consumer="editor" d="M252,490 L280,518" fill="none" stroke="#8c8c8c" stroke-width="2.5"/>
 <path data-dependency="scene" data-consumer="editor" d="M252,566 L280,594" fill="none" stroke="#8c8c8c" stroke-width="2.5"/>
+<path data-dependency="audio" data-consumer="editor" d="M324,110 L296,138" fill="none" stroke="#8c8c8c" stroke-width="2.5" stroke-dasharray="7 5"/>
 <path data-dependency="bindings" data-consumer="editor" d="M324,186 L296,214" fill="none" stroke="#8c8c8c" stroke-width="2.5" stroke-dasharray="7 5"/>
 <path data-dependency="physics" data-consumer="editor" d="M324,262 L296,290" fill="none" stroke="#8c8c8c" stroke-width="2.5" stroke-dasharray="7 5"/>
 <path data-dependency="renderer" data-consumer="editor" d="M324,338 L296,366" fill="none" stroke="#8c8c8c" stroke-width="2.5" stroke-dasharray="7 5"/>
@@ -60,7 +64,7 @@
 <path data-dependency="scripting" data-consumer="editor" d="M324,490 L296,518" fill="none" stroke="#8c8c8c" stroke-width="2.5" stroke-dasharray="7 5"/>
 <path data-dependency="ui" data-consumer="editor" d="M324,566 L296,594" fill="none" stroke="#8c8c8c" stroke-width="2.5" stroke-dasharray="7 5"/>
 <path data-trunk="public" data-consumer="editor" d="M280,138 L280,604.5" fill="none" stroke="#8c8c8c" stroke-width="2.5" marker-end="url(#arrow)"/>
-<path data-trunk="private" data-consumer="editor" d="M296,214 L296,604.5" fill="none" stroke="#8c8c8c" stroke-width="2.5" marker-end="url(#arrow)" stroke-dasharray="7 5"/>
+<path data-trunk="private" data-consumer="editor" d="M296,138 L296,604.5" fill="none" stroke="#8c8c8c" stroke-width="2.5" marker-end="url(#arrow)" stroke-dasharray="7 5"/>
 <text x="144" y="30" text-anchor="middle" fill="#c8c8c8" font-family="Futura Bk BT, sans-serif" font-size="19">Public</text>
 <text x="432" y="30" text-anchor="middle" fill="#c8c8c8" font-family="Futura Bk BT, sans-serif" font-size="19">Private</text>
 <a href="../../handbook/editor/editor.html" target="_top">
@@ -95,6 +99,10 @@
 <rect x="32" y="518" width="224" height="56" rx="15" fill="#171717" stroke="#171717" stroke-width="3" mask="url(#node-scene)"/>
 <text x="144" y="552" text-anchor="middle" fill="#ffffff" font-family="Futura Bk BT, sans-serif" font-size="19">scene</text>
 </a>
+<a href="../../handbook/engine/audio.html" target="_top">
+<rect x="320" y="62" width="224" height="56" rx="15" fill="#171717" stroke="#171717" stroke-width="3" mask="url(#node-audio)"/>
+<text x="432" y="96" text-anchor="middle" fill="#ffffff" font-family="Futura Bk BT, sans-serif" font-size="19">audio</text>
+</a>
 <a href="../../handbook/engine/bindings.html" target="_top">
 <rect x="320" y="138" width="224" height="56" rx="15" fill="#171717" stroke="#171717" stroke-width="3" mask="url(#node-bindings)"/>
 <text x="432" y="172" text-anchor="middle" fill="#ffffff" font-family="Futura Bk BT, sans-serif" font-size="19">bindings</text>
@@ -120,6 +128,7 @@
 <text x="432" y="552" text-anchor="middle" fill="#ffffff" font-family="Futura Bk BT, sans-serif" font-size="19">ui</text>
 </a>
 <circle data-port="assets" data-access="public" cx="252" cy="110" r="4" fill="#8c8c8c"/>
+<circle data-port="audio" data-access="private" cx="324" cy="110" r="4" fill="#8c8c8c"/>
 <circle data-port="bindings" data-access="private" cx="324" cy="186" r="4" fill="#8c8c8c"/>
 <circle data-port="core" data-access="public" cx="252" cy="186" r="4" fill="#8c8c8c"/>
 <circle data-port="ecs" data-access="public" cx="252" cy="262" r="4" fill="#8c8c8c"/>

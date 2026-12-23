@@ -69,6 +69,7 @@ class CONJURE_API play_controller
 <tr><td>private</td><td><code class="signature">m<wbr>Simulation<wbr>Frames</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSnapshot</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../../../engine/scene/scene-snapshot/scene-snapshot.html">scene::<wbr>scene_<wbr>snapshot</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Snapshot<wbr>Json</code></td><td><code class="signature">std::<wbr>map&lt;<wbr>std::<wbr>pair&lt;<wbr>core::<wbr>uuid,<wbr> <a href="../../../engine/core/types.html#symbol-u16">u16</a>&gt;,<wbr> <a href="../../../engine/core/json/document/json-document.html">core::<wbr>json::<wbr>document</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Sound<wbr>Before<wbr>Play</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../play-controller.html">game_<wbr>sound</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mState</code></td><td><code class="signature"><a href="../play-controller.html#symbol-play-state">play_state</a></code></td><td><code class="signature">play_<wbr>state::<wbr>EDITING</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>State<wbr>Changes</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTouched</code></td><td><code class="signature">std::vector&lt;<a href="../../../engine/core/uuid/uuid.html">core::uuid</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -257,7 +258,7 @@ class CONJURE_API play_controller
 <div class="function-declaration" id="function-stop-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; stop(
     <a href="../play-controller.html#symbol-play-stop-mode">play_stop_mode</a> mode = play_stop_mode::DISCARD_PINS);</code></pre></div>
 
-<p><code>PLAYING</code> or <code>PAUSED</code> -&gt; <code>EDITING</code>: <code>PAUSED</code> engine, a forced step not run yet cancelled (its <code>play.step</code> answers <code>CANCELLED</code>) and the fraction of a step a scaled <code>play.step</code> carried dropped (<code>application::cancel_fixed_steps</code>); with <code>APPLY_PINS</code> the pinned values read (before the script runtime leaves play mode, since OnDestroy may change the scene); <code>EDIT</code> scripts; then, when the engine has a renderer, its anti-aliasing override (<code>renderer::set_anti_aliasing</code>, C# <code>Rendering.AntiAliasing</code>) cleared, so one set in the session or by OnDestroy does not outlive it and the project&#x27;s and the scene&#x27;s group render again; snapshot restored, then the load records of <code><a href="#function-start-1">start</a>()</code> (<code>restore_records</code>: scenes loaded during play are forgotten, unloaded or replaced ones come back under their ids, and loads and unloads still pending are dropped); a failed restore logs an ERROR, leaves the scene empty with no record and drops the read values; the scene&#x27;s dirty flag put back to what it was at <code><a href="#function-start-1">start</a>()</code>, since the scene is again the one it was then (set after a failed restore: the scene differs from its file); selection remapped; undo thawed; the file edits kept by <code><a href="#function-keep-file-edit-1">keep_file_edit</a>()</code> pushed as one undo entry labelled <code>FILE_EDITS_LABEL</code> (also after a failed restore: the files do not depend on the scene); the read values applied as one more entry (<code>persist_list::apply</code>) and the selection of before play put back once more, since the apply may destroy entities (the applied values mark the scene dirty like any scene edit); the pins cleared. Emits <code>persist.applied</code> (<code>APPLY_PINS</code> with pins), <code>persist.changed</code> (when there were pins), <code>play.state</code> with the ended session&#x27;s clocks, which stay until the next <code><a href="#function-start-1">start</a>()</code>, and <code>selection.changed</code>. The default discards the pins: only the paths that keep the scene apply them.</p>
+<p><code>PLAYING</code> or <code>PAUSED</code> -&gt; <code>EDITING</code>: <code>PAUSED</code> engine, a forced step not run yet cancelled (its <code>play.step</code> answers <code>CANCELLED</code>) and the fraction of a step a scaled <code>play.step</code> carried dropped (<code>application::cancel_fixed_steps</code>); with <code>APPLY_PINS</code> the pinned values read (before the script runtime leaves play mode, since OnDestroy may change the scene); <code>EDIT</code> scripts; then, when the engine has a renderer, its anti-aliasing override (<code>renderer::set_anti_aliasing</code>, C# <code>Rendering.AntiAliasing</code>) cleared, so one set in the session or by OnDestroy does not outlive it and the project&#x27;s and the scene&#x27;s group render again; snapshot restored, then the load records of <code><a href="#function-start-1">start</a>()</code> (<code>restore_records</code>: scenes loaded during play are forgotten, unloaded or replaced ones come back under their ids, and loads and unloads still pending are dropped); a failed restore logs an ERROR, leaves the scene empty with no record and drops the read values; the scene&#x27;s dirty flag put back to what it was at <code><a href="#function-start-1">start</a>()</code>, since the scene is again the one it was then (set after a failed restore: the scene differs from its file); selection remapped; undo thawed; the file edits kept by <code><a href="#function-keep-file-edit-1">keep_file_edit</a>()</code> pushed as one undo entry labelled <code>FILE_EDITS_LABEL</code> (also after a failed restore: the files do not depend on the scene); the read values applied as one more entry (<code>persist_list::apply</code>) and the selection of before play put back once more, since the apply may destroy entities (the applied values mark the scene dirty like any scene edit); the pins cleared. Before the read values are applied, every sound of the game ends; once they have faded out, <code><a href="#function-tick-1">tick</a>()</code> gives the mix groups the gains and pauses of <code><a href="#function-start-1">start</a>()</code> back. Emits <code>persist.applied</code> (<code>APPLY_PINS</code> with pins), <code>persist.changed</code> (when there were pins), <code>play.state</code> with the ended session&#x27;s clocks, which stay until the next <code><a href="#function-start-1">start</a>()</code>, and <code>selection.changed</code>. The default discards the pins: only the paths that keep the scene apply them.</p>
 
 #### `tick` {#function-tick}
 
@@ -301,11 +302,51 @@ class CONJURE_API play_controller
 
 <div class="function-declaration" id="function-emit-state-1"><pre><code><span class="k">void</span> emit_state();</code></pre></div>
 
+#### `end_game_sound` {#function-end-game-sound}
+
+<div class="function-declaration" id="function-end-game-sound-1"><pre><code><span class="k">void</span> end_game_sound();</code></pre></div>
+
+<p>Ends every sound of the game, those its scripts started without an entity too, and a pause of the mixer. The mix groups follow in <code><a href="#function-tick-1">tick</a>()</code>, once the voices have faded out.</p>
+
+#### `game_sound_ended` {#function-game-sound-ended}
+
+<div class="function-declaration" id="function-game-sound-ended-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> game_sound_ended() <span class="k">const</span>;</code></pre></div>
+
+<p>True when no voice is left, fading ones included.</p>
+
+#### `hold_game_sound` {#function-hold-game-sound}
+
+<div class="function-declaration" id="function-hold-game-sound-1"><pre><code><span class="k">void</span> hold_game_sound(
+    <span class="k">bool</span> held);</code></pre></div>
+
+<p>Holds the game&#x27;s sound at silence, or lets it go on from where it was held, unless the game had paused the mixer itself; each with the audio engine&#x27;s short fade.</p>
+
+#### `remember_mix_groups` {#function-remember-mix-groups}
+
+<div class="function-declaration" id="function-remember-mix-groups-1"><pre><code><span class="k">void</span> remember_mix_groups();</code></pre></div>
+
+#### `restore_mix_groups` {#function-restore-mix-groups}
+
+<div class="function-declaration" id="function-restore-mix-groups-1"><pre><code><span class="k">void</span> restore_mix_groups();</code></pre></div>
+
+<p>Puts back the gain and the pause of each mix group that a script or a module changed since <code><a href="#function-remember-mix-groups-1">remember_mix_groups</a>()</code>. Nothing the second time.</p>
+
 #### `set_script_mode` {#function-set-script-mode}
 
 <div class="function-declaration" id="function-set-script-mode-1"><pre><code><span class="k">void</span> set_script_mode(
     <span class="k">bool</span> playing);</code></pre></div>
 
+#### `update_audio_starts` {#function-update-audio-starts}
+
+<div class="function-declaration" id="function-update-audio-starts-1"><pre><code><span class="k">void</span> update_audio_starts();</code></pre></div>
+
+<p>Sets <code>engine_context::audioStartsHeld</code>: <code>true</code> unless the game runs, in play or in a forced frame.</p>
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
+
+<!-- doc-legacy-anchors:start -->
+<a id="function-remember-game-volumes"></a>
+<a id="function-remember-game-volumes-1"></a>
+<!-- doc-legacy-anchors:end -->

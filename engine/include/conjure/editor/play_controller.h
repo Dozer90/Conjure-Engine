@@ -14,6 +14,7 @@
 #include "conjure/scene/scene_snapshot.h"
 
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -27,6 +28,10 @@
 // (an ON_DISK command, D21) stays on disk, so the controller keeps its inverse and play.stop pushes all of them as
 // one undo entry. play.step forces one frame through application::step_fixed, which runs the fixed steps the time
 // scale makes of n (none at a time scale of 0), and answers once that frame ran.
+// The game's sound follows (#386): play.pause fades it out and holds it, play.resume lets it go on from there,
+// play.step lets it go on for the forced frame, and play.stop ends every sound and gives the mix groups back the volume
+// and the pause they had. While the game does not run no audio source starts (engine_context::audioStartsHeld): the
+// scene's sources start with the session.
 // The clocks play.* report belong to the play session: play.start records the engine's fixedTime and
 // fixedStepIndex, the session's time and fixed steps count from there (they stop while paused), and the ended
 // session's values stay until the next play.start.
@@ -72,10 +77,13 @@ namespace conjure::editor {
                 async_reply reply = {};
             };
 
+            struct game_sound;                          // the mix groups at start(), and who paused the mixer
+
             editor_context *mContext = nullptr;
             std::optional<scene::scene_snapshot> mSnapshot = std::nullopt;
             scene::scene_records mSceneRecords = {};    // the load records at start(), with their asset batches
             std::vector<core::uuid> mSelectionBackup = {};
+            std::unique_ptr<game_sound> mSoundBeforePlay{};     // from start() until the ended session is silent
             std::optional<pending_step> mPendingStep = std::nullopt;
             undo_entry mFileEdits = {};                 // the ON_DISK commands of this session, pushed by stop()
             persist_list mPersist = {};                 // the pins of this session (D16)
@@ -132,7 +140,8 @@ namespace conjure::editor {
             /// labelled FILE_EDITS_LABEL (also after a failed restore: the files do not depend on the scene); the read
             /// values applied as one more entry (persist_list::apply) and the selection of before play put back once
             /// more, since the apply may destroy entities (the applied values mark the scene dirty like any scene
-            /// edit); the pins cleared.
+            /// edit); the pins cleared. Before the read values are applied, every sound of the game ends; once they
+            /// have faded out, tick() gives the mix groups the gains and pauses of start() back.
             /// Emits persist.applied (APPLY_PINS with pins), persist.changed (when there were pins), play.state with
             /// the ended session's clocks, which stay until the next start(), and selection.changed. The default
             /// discards the pins: only the paths that keep the scene apply them.
@@ -361,6 +370,36 @@ namespace conjure::editor {
             void emit_state();
             void emit_persist_changed();
             void set_script_mode(bool playing);
+
+            /// <summary>
+            /// Holds the game's sound at silence, or lets it go on from where it was held, unless the game had paused
+            /// the mixer itself; each with the audio engine's short fade.
+            /// </summary>
+            void hold_game_sound(bool held);
+
+            /// <summary>
+            /// Sets engine_context::audioStartsHeld: true unless the game runs, in play or in a forced frame.
+            /// </summary>
+            void update_audio_starts();
+
+            void remember_mix_groups();
+
+            /// <summary>
+            /// Puts back the gain and the pause of each mix group that a script or a module changed since
+            /// remember_mix_groups(). Nothing the second time.
+            /// </summary>
+            void restore_mix_groups();
+
+            /// <summary>
+            /// Ends every sound of the game, those its scripts started without an entity too, and a pause of the
+            /// mixer. The mix groups follow in tick(), once the voices have faded out.
+            /// </summary>
+            void end_game_sound();
+
+            /// <summary>
+            /// True when no voice is left, fading ones included.
+            /// </summary>
+            [[nodiscard]] bool game_sound_ended() const;
     };
 
     /// <summary>

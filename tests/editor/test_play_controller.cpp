@@ -3,6 +3,7 @@
 #include "editor_test_support.h"
 
 #include "editor/core/commands/command_support.h"
+#include "engine/subsystems/audio_components.h"
 #include "game_ui/hud_test_support.h"
 
 #include "conjure/assets/asset_manager.h"
@@ -28,6 +29,12 @@
 #include "conjure/scripting/script_runtime.h"
 #include "conjure/ui/handles.h"
 #include "conjure/ui/ui_runtime.h"
+
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+    #include "conjure/audio/audio_engine.h"
+    #include "conjure/audio/components.h"
+    #include "conjure/audio/voice.h"
+#endif
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/render_settings.h"
@@ -185,6 +192,44 @@ namespace {
     };
 }
 
+#endif
+
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+namespace {
+    /// <summary>
+    /// Gives the scene an audio source that loops from the start of a session, its clip loaded, and returns the
+    /// entity's guid. Opening the scene loads the clip; giving it to a component does not.
+    /// </summary>
+    [[nodiscard]] std::string add_looping_speaker(editor_test::headless_editor &editor) {
+        (void) editor_test::write_silent_wav(editor.project_directory() / "assets" / "theme.wav", 2.0);
+        const core::json::document clip = editor.ok("asset.import", core::json::object({{"source", "theme.wav"}}));
+        const core::json::document source = core::json::object({
+          {"clip", clip.root()["uuid"].as_string()},
+          {"loop", true},
+          {"spatial", false},
+        });
+        const std::string speaker = editor.create_entity("Speaker");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", speaker},
+          {"type", "conjure.audio.audio_source"},
+          {"value", source},
+        }));
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.open", core::json::object({{"path", editor.context().scene_path()}}));
+        const std::optional<assets::asset_id> clipId = core::uuid::parse(clip.root()["uuid"].as_string());
+        REQUIRE(clipId.has_value());
+        REQUIRE(editor_test::pump_until(editor, [&] {
+            return editor.context().assets()->state_of(*clipId) == assets::asset_state::LOADED;
+        }));
+        return speaker;
+    }
+
+    [[nodiscard]] audio::audio_engine &sound_of(editor_test::headless_editor &editor) {
+        audio::audio_engine *sound = editor.context().engine().context().audio;
+        REQUIRE(sound != nullptr);
+        return *sound;
+    }
+}
 #endif
 
 TEST_SUITE("editor/play_controller") {
@@ -745,6 +790,198 @@ TEST_SUITE("editor/play_controller") {
         CHECK(editor.context().engine().time().fixedStepIndex > paused + 4);
         (void) editor.ok("play.stop");
     }
+
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+    TEST_CASE("regression - #386 pausing holds the game's sound, step and resume go on from there, stop ends it") {
+        editor_test::headless_editor editor = {};
+        const std::string speaker = add_looping_speaker(editor);
+        audio::audio_engine *sound = &sound_of(editor);
+        const auto voice = [&editor, &speaker, sound]() -> std::optional<audio::voice_info> {
+            const ecs::entity entity = editor.scene().find_guid(core::uuid::parse(speaker).value());
+            const audio::audio_source *component = editor.scene().world().get<audio::audio_source>(entity);
+            return component != nullptr ? sound->voice(component->handle.voice) : std::nullopt;
+        };
+        // The scene being edited makes no sound, though its source plays on start.
+        editor.pump(5);
+        CHECK(sound->active_voice_count() == 0);
+
+        (void) editor.ok("play.start");
+        REQUIRE(editor_test::pump_until(editor, [&] {
+            return voice().has_value() && voice()->cursorFrames > 0;
+        }));
+        // A sound a script starts belongs to no entity.
+        audio::play_params oneShot = {};
+        oneShot.loop = true;
+        const audio::audio_source *component = editor.scene().world().get<audio::audio_source>(
+          editor.scene().find_guid(core::uuid::parse(speaker).value())
+        );
+        REQUIRE(component != nullptr);
+        CONJURE_REQUIRE_OK(sound->play(component->clip, oneShot));
+        editor.pump(2);
+        CHECK(sound->active_voice_count() == 2);
+
+        (void) editor.ok("play.pause");
+        editor.pump(2);
+        CHECK(sound->is_paused());
+        const u64 held = voice()->cursorFrames;
+        editor.pump(5);
+        CHECK(voice()->cursorFrames == held);
+
+        (void) editor.ok("play.step", core::json::object({{"fixedSteps", 3}}));
+        CHECK(sound->is_paused());
+        editor.pump(2);
+        const u64 stepped = voice()->cursorFrames;
+        CHECK(stepped > held);
+        editor.pump(3);
+        CHECK(voice()->cursorFrames == stepped);
+
+        (void) editor.ok("play.resume");
+        CHECK_FALSE(sound->is_paused());
+        editor.pump(2);
+        CHECK(voice()->cursorFrames > stepped);
+
+        // Stop ends both, from play as from a pause, and the next session starts anew.
+        for (const bool paused : {false, true}) {
+            CAPTURE(paused);
+            if (paused) {
+                (void) editor.ok("play.pause");
+                editor.pump(2);
+            }
+            (void) editor.ok("play.stop");
+            editor.pump(3);
+            CHECK(sound->active_voice_count() == 0);
+            CHECK_FALSE(sound->is_paused());
+            (void) editor.ok("play.start");
+            REQUIRE(editor_test::pump_until(editor, [&] {
+                return voice().has_value() && voice()->cursorFrames > 0;
+            }));
+            CHECK(sound->active_voice_count() == 1);
+        }
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("regression - #386 play.stop that arrives inside a frame leaves the edited scene silent") {
+        editor_test::headless_editor editor = {};
+        (void) add_looping_speaker(editor);
+        audio::audio_engine &sound = sound_of(editor);
+        editor_test::loopback_session session(editor);
+        const auto play = [&] {
+            (void) session.ok("play.start");
+            REQUIRE(editor_test::pump_until(editor, [&] {
+                return sound.active_voice_count() == 1;
+            }));
+        };
+        play();
+        SUBCASE("while the game plays") {
+            (void) session.ok("play.stop");
+        }
+        SUBCASE("in the frame that play.step runs") {
+            (void) session.ok("play.pause");
+            session.client().send(R"({"id":900,"cmd":"play.step","args":{"fixedSteps":1}})");
+            editor.pump(1);
+            // The next frame is the forced one: it simulates, and only then reads the request.
+            (void) session.ok("play.stop");
+        }
+        REQUIRE(editor.context().play().is_editing());
+        REQUIRE(editor_test::pump_until(editor, [&] {
+            return sound.active_voice_count() == 0;
+        }));
+        for (int frame = 0; frame < 10; ++frame) {
+            editor.pump(1);
+            CHECK(sound.active_voice_count() == 0);
+        }
+        // The scene is as it was: its source starts with the next session.
+        play();
+        (void) session.ok("play.stop");
+    }
+
+    TEST_CASE("play.pause - a pause of the mixer that the game holds itself outlasts resume and step") {
+        editor_test::headless_editor editor = {};
+        (void) add_looping_speaker(editor);
+        audio::audio_engine &sound = sound_of(editor);
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        sound.set_paused(true);
+        (void) editor.ok("play.pause");
+        editor.pump(1);
+        CHECK(sound.is_paused());
+        (void) editor.ok("play.step");
+        CHECK(sound.is_paused());
+        editor.pump(3);
+        (void) editor.ok("play.resume");
+        CHECK(sound.is_paused());
+        // The next session starts without it.
+        (void) editor.ok("play.stop");
+        CHECK_FALSE(sound.is_paused());
+        // One the game lets go of does not come back.
+        (void) editor.ok("play.start");
+        sound.set_paused(true);
+        sound.set_paused(false);
+        (void) editor.ok("play.pause");
+        (void) editor.ok("play.resume");
+        CHECK_FALSE(sound.is_paused());
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("play.stop - a game with its volume at 0 fades out before the volume comes back") {
+        editor_test::headless_editor editor = {};
+        (void) add_looping_speaker(editor);
+        audio::audio_engine &sound = sound_of(editor);
+        (void) editor.ok("play.start");
+        REQUIRE(editor_test::pump_until(editor, [&] {
+            return sound.active_voice_count() == 1;
+        }));
+        const f32 before = sound.group(audio::MASTER_GROUP)->gain;
+        REQUIRE(before > 0.0f);
+        sound.set_master_gain(0.0f);
+        editor.pump(2);
+        (void) editor.ok("play.stop");
+        REQUIRE(sound.active_voice_count() == 1);
+        CHECK(sound.group(audio::MASTER_GROUP)->gain == 0.0f);
+        REQUIRE(editor_test::pump_until(editor, [&] {
+            return sound.group(audio::MASTER_GROUP)->gain == before;
+        }));
+        CHECK(sound.active_voice_count() == 0);
+        // A new session at once does not take the game's volume for the project's.
+        (void) editor.ok("play.start");
+        sound.set_master_gain(0.0f);
+        (void) editor.ok("play.stop");
+        (void) editor.ok("play.start");
+        CHECK(sound.group(audio::MASTER_GROUP)->gain == before);
+        (void) editor.ok("play.stop");
+        editor.pump(3);
+        CHECK(sound.group(audio::MASTER_GROUP)->gain == before);
+    }
+
+    TEST_CASE("play.stop - puts back the volumes and pauses a session changed, the master's and a group's") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson =
+          R"("audio": {"master_gain": 0.8, "groups": [{"name": "Music", "gain": 0.5}, {"name": "Effects"}]})";
+        editor_test::headless_editor editor(options);
+        audio::audio_engine *sound = editor.context().engine().context().audio;
+        REQUIRE(sound != nullptr);
+        const audio::group_id music = sound->find_group(core::string_id("Music"));
+        REQUIRE(music.is_valid());
+        const std::vector<audio::group_info> before(sound->groups().begin(), sound->groups().end());
+        for (int session = 0; session < 2; ++session) {
+            CAPTURE(session);
+            (void) editor.ok("play.start");
+            editor.pump(1);
+            // As a script's options menu does (audio_set_master_gain, audio_set_group_gain).
+            sound->set_master_gain(0.1f);
+            sound->set_group_gain(music, 0.0f);
+            // As a module's pause menu does.
+            sound->set_group_paused(music, true);
+            editor.pump(1);
+            CHECK(sound->group(audio::MASTER_GROUP)->gain == doctest::Approx(0.1f));
+            CHECK(sound->group(music)->paused);
+            (void) editor.ok("play.stop");
+            editor.pump(1);
+            const std::vector<audio::group_info> after(sound->groups().begin(), sound->groups().end());
+            CHECK(after == before);
+        }
+    }
+#endif
 
     TEST_CASE("regression - code sweep F146 play.step honours the time scale and answers after the forced frame") {
         editor_test::headless_editor editor = {};
