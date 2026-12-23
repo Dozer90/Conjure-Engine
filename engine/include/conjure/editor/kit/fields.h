@@ -18,7 +18,7 @@
 #include <string_view>
 
 // The kit's fields (docs/design/04b_editor_widget_kit.md 3.16.4): text, search, number, vector and angle fields, the
-// enum and reference fields, the colour swatch and the asset slot, with the field marks (widget.h).
+// enum and reference fields, the colour swatch, the asset slot and the path field, with the field marks (widget.h).
 //
 // A field is painted by the kit until it is activated (graft 4). A click anywhere on it (its padding and icon
 // included), or keyboard activation while it has the navigation focus, starts an edit: ImGui's TempInputText then edits
@@ -629,6 +629,38 @@ namespace conjure::editor::kit {
       std::string_view key,
       std::string &value,
       const asset_slot_props &props = {},
+      const std::optional<rect> &bounds = std::nullopt
+    );
+
+    /*-----------------------------------------------------------------------*/
+    // Path field
+
+    /// <summary>
+    /// A path field: a text field for a path (MONO, its placeholder a sentence in BODY) and a "..." button
+    /// after it that asks the kit context's picker (kit_context::picker) for one. A path chosen there fills the field
+    /// as a whole edit in one frame (started, changed and committed); a cancel leaves it. Without a picker, or when
+    /// the marks hold READ_ONLY, the button is disabled and its tooltip says why.
+    /// </summary>
+    struct path_field_props {
+        path_kind kind = path_kind::OPEN_FILE;
+        std::string_view filterName = {};       // the dialog's file type ("Themes"); files only
+        std::string_view extensions = {};       // its extensions without dots, a space apart ("json"); empty: any
+        std::string_view folder = {};           // where the dialog opens; empty: a folder field's path, or the system's
+        std::string_view placeholder = {};
+        field_height height = field_height::SMALL;
+        field_mark_flags marks = field_mark_flags::NONE;
+        f32 width = 0.0f;                       // at the cursor: 0 takes the width left on the line
+        bool live = false;                      // 'value' follows the edit as it is typed (text_field_props::live)
+    };
+
+    /// <summary>
+    /// A path field editing 'value': its text field is keyed 'key' itself (kit::field_id(key)), its button "pick"
+    /// under the key. The picker waits for the person, so the frame stands still while its dialog is up.
+    /// </summary>
+    [[nodiscard]] CONJURE_API edit_result path_field(
+      std::string_view key,
+      std::string &value,
+      const path_field_props &props = {},
       const std::optional<rect> &bounds = std::nullopt
     );
 }

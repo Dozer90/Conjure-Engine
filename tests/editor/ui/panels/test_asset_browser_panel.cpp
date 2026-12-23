@@ -530,6 +530,50 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(editor.ok("asset.info", core::json::object({{"asset", "two.png"}})).root()["uuid"].is_string());
     }
 
+    TEST_CASE("asset_browser_panel - the import field's \"...\" picks a file into it, which Import then imports") {
+        editor_test::headless_editor editor = {};
+        const testing::temp_directory outside("pick");
+        const std::filesystem::path picked = editor_test::write_tiny_png(outside.path() / "picked one.png");
+        // The path as the system's picker hands it over: UTF-8 text.
+        const std::u8string pickedUtf8 = picked.u8string();
+        const std::string pickedText(pickedUtf8.begin(), pickedUtf8.end());
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        // No picker (a headless session's kit has none): "..." is disabled, and typing works as the case above shows.
+        const kit::record_item *dots = record().find("pick");
+        REQUIRE(dots != nullptr);
+        CHECK(has_flag(dots->state, kit::item_state_flags::DISABLED));
+        u32 asks = 0;
+        bool anyFile = false;
+        uiKit.kit().set_picker({.pick = [&](const kit::path_request &request) {
+            ++asks;
+            anyFile = request.kind == kit::path_kind::OPEN_FILE && request.extensions.empty() && request.folder.empty();
+            return std::optional<std::string>(pickedText);
+        }});
+        frames(scope, panel, editor, 2);
+        REQUIRE_FALSE(has_flag(record().find("pick")->state, kit::item_state_flags::DISABLED));
+        ImGui::ActivateItemByID(record().find("pick")->id);
+        frames(scope, panel, editor, 2);
+        CHECK(asks == 1);
+        CHECK(anyFile);
+        // The pick fills the field and enables Import, and imports nothing by itself.
+        const kit::record_item *field = record().find("##" + std::string(asset_browser_panel::IMPORT_FIELD_KEY));
+        REQUIRE(field != nullptr);
+        CHECK(record().text_of(*field) == pickedText);
+        CHECK_FALSE(has_flag(record().find(asset_browser_panel::IMPORT_KEY)->state, kit::item_state_flags::DISABLED));
+        CHECK_FALSE(std::filesystem::exists(assets / "picked one.png"));
+        // Import imports it as a typed path, and clears the field.
+        ImGui::ActivateItemByID(record().find(asset_browser_panel::IMPORT_KEY)->id);
+        frames(scope, panel, editor, 2);
+        CHECK(std::filesystem::is_regular_file(assets / "picked one.png"));
+        CHECK(editor.ok("asset.info", core::json::object({{"asset", "picked one.png"}})).root()["uuid"].is_string());
+        CHECK(has_flag(record().find(asset_browser_panel::IMPORT_KEY)->state, kit::item_state_flags::DISABLED));
+        CHECK(asks == 1);
+    }
+
     TEST_CASE("asset_browser_panel - a click selects a row, a double click asks for a scene, instantiates a prefab") {
         editor_test::headless_editor editor = {};
         make_prefab(editor);

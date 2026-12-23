@@ -14,7 +14,9 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The kit context (docs/design/04b_editor_widget_kit.md 3.16.1, 3.16.7): what every kit widget draws with. It owns
@@ -159,6 +161,35 @@ namespace conjure::editor::kit {
     };
 
     /// <summary>
+    /// What a path field's "..." asks the system's dialog for.
+    /// </summary>
+    enum class path_kind : u8 {
+        OPEN_FILE = 0,      // an existing file
+        PICK_FOLDER         // an existing folder
+    };
+
+    /// <summary>
+    /// A path field's question to the picker: the kind, one file type (its name and its extensions without dots, a
+    /// space apart; none when 'extensions' is empty) and the folder the dialog opens in (empty: the system's choice).
+    /// </summary>
+    struct path_request {
+        path_kind kind = path_kind::OPEN_FILE;
+        std::string_view filterName = {};
+        std::string_view extensions = {};
+        std::string_view folder = {};
+    };
+
+    /// <summary>
+    /// The system's picker behind the path fields, so the kit knows no platform: 'pick' waits for the person and
+    /// gives the chosen path or nullopt; 'unavailable' says why there is none. A path field's "..." is enabled only
+    /// with a 'pick' and no 'unavailable'.
+    /// </summary>
+    struct path_picker {
+        std::function<std::optional<std::string>(const path_request &request)> pick = {};
+        std::string unavailable = {};
+    };
+
+    /// <summary>
     /// What one end_frame() found.
     /// </summary>
     struct canary_report {
@@ -188,6 +219,7 @@ namespace conjure::editor::kit {
             usize mSplitterDepth = 0;
             layout_host *mHost = nullptr;                           // the container placing measured widgets
             width_store mWidths = {};
+            path_picker mPicker = {};                               // what a path field's "..." asks
             item_state_flags mPreviewLook = item_state_flags::NONE; // what a state_preview_scope shows
             u64 mFrame = 0;
             stock_style mStockStyle = DEFAULT_STOCK_STYLE;
@@ -384,6 +416,17 @@ namespace conjure::editor::kit {
             }
             void set_widths(const width_store &store) {
                 mWidths = store;
+            }
+
+            /// <summary>
+            /// The system's picker the path fields ask (path_picker); empty: none, "..." is disabled.
+            /// </summary>
+            [[nodiscard]] const path_picker &picker() const noexcept {
+                return mPicker;
+            }
+
+            void set_picker(path_picker picker) {
+                mPicker = std::move(picker);
             }
 
             /// <summary>

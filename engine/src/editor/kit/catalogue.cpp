@@ -38,6 +38,7 @@ namespace conjure::editor::kit {
         constexpr std::array<std::string_view, 3> TEXT_ALIGNS = {"left", "centre", "right"};
         constexpr std::array<std::string_view, 2> FIELD_HEIGHTS = {"small", "regular"};
         constexpr std::array<std::string_view, 4> VECTOR_TAGS = {"axes", "channels", "none", "rect"};
+        constexpr std::array<std::string_view, 2> PATH_KINDS = {"open_file", "pick_folder"};
         constexpr std::array<std::string_view, 4> CORNER_BITS = {
             "top_left", "top_right", "bottom_left", "bottom_right",
         };
@@ -299,6 +300,19 @@ namespace conjure::editor::kit {
             {"marks", FLAGS, "none", FIELD_MARK_BITS, BOUND, "The field marks."},
             {"width", NUMBER, "0", {}, FIXED, "Its width in pixels; 0 takes the width left on the line."},
             {"value", STRING, "", {}, EDITED, "The asset's path."},
+        }};
+
+        constexpr std::array<prop_desc, 10> PATH_FIELD_PROPS = {{
+            {"kind", ENUM, "open_file", PATH_KINDS, FIXED, "What the system's dialog picks: a file or a folder."},
+            {"filterName", STRING, "", {}, FIXED, "The dialog's file type, for a file."},
+            {"extensions", STRING, "", {}, FIXED, "Its extensions without dots, a space apart; empty: any file."},
+            {"folder", STRING, "", {}, BOUND, "Where the dialog opens; empty: a folder field's path, or the system's."},
+            {"placeholder", STRING, "", {}, BOUND, "Shown in faint while the path is empty."},
+            {"height", ENUM, "small", FIELD_HEIGHTS, FIXED, "22 or 26 px at 100 %."},
+            {"marks", FLAGS, "none", FIELD_MARK_BITS, BOUND, "The field marks."},
+            {"width", NUMBER, "0", {}, FIXED, "Its width in pixels; 0 takes the width left on the line."},
+            {"live", BOOL, "false", {}, FIXED, "The value follows the edit as it is typed."},
+            {"value", STRING, "", {}, EDITED, "The path, typed or chosen."},
         }};
 
         /*===================================================================*/
@@ -700,6 +714,7 @@ namespace conjure::editor::kit {
         constexpr std::array<widget_kind, 1> GRID_PARTS = {widget_kind::GRID_TILE};
         constexpr std::array<widget_kind, 2> LIST_PARTS = {widget_kind::LOG_ROW, widget_kind::HISTORY_ROW};
         constexpr std::array<widget_kind, 1> TABLE_PARTS = {widget_kind::TABLE_HEADER};
+        constexpr std::array<widget_kind, 1> PATH_PARTS = {widget_kind::BUTTON};
 
         constexpr std::string_view CONTROLS_H = "conjure/editor/kit/controls.h";
         constexpr std::string_view FIELDS_H = "conjure/editor/kit/fields.h";
@@ -712,7 +727,7 @@ namespace conjure::editor::kit {
         constexpr children_kind WIDGETS = children_kind::WIDGETS;
         constexpr children_kind ITEMS = children_kind::ITEMS;
 
-        constexpr std::array<widget_desc, 53> CATALOGUE = {{
+        constexpr std::array<widget_desc, 54> CATALOGUE = {{
             {"button", 1, widget_kind::BUTTON, {}, CONTROLS_H, "button_props", BUTTON_PROPS, PRESSED, NO_CHILDREN, {},
               "A button: an optional icon, the label, a muted detail, a shortcut hint and a chevron.",
               "if (kit::button(\"layout\", {.label = \"Layout\", .detail = \"Default\", .dropdown = true})) { ... }"},
@@ -777,6 +792,9 @@ namespace conjure::editor::kit {
             {"asset_slot", 1, widget_kind::ASSET_SLOT, {}, FIELDS_H, "asset_slot_props", ASSET_SLOT_PROPS,
               EDITED_EVENTS, NO_CHILDREN, {}, "A thumbnail and an asset path field.",
               "(void) kit::asset_slot(\"texture\", path, {.placeholder = \"None\"});"},
+            {"path_field", 1, widget_kind::TEXT_FIELD, PATH_PARTS, FIELDS_H, "path_field_props", PATH_FIELD_PROPS,
+              EDITED_EVENTS, NO_CHILDREN, {}, "A path typed, or chosen with the system's dialog through \"...\".",
+              "(void) kit::path_field(\"folder\", folder, {.kind = kit::path_kind::PICK_FOLDER});"},
 
             {"colour_picker", 1, widget_kind::COLOUR_PICKER, COLOUR_PICKER_PARTS, PICKER_H, "colour_picker_props",
               COLOUR_PICKER_PROPS, EDITED_EVENTS, NO_CHILDREN, {},

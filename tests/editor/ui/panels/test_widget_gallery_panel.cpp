@@ -225,7 +225,7 @@ namespace {
     /// while open: the popups' own case opens them). A text-edited field records its hidden label ("##<key>"). A
     /// property grid records nothing of its own and is shown by its sections, which exist only in a grid.
     /// </summary>
-    constexpr std::array<gallery_drawing, 42> GALLERY_DRAWINGS = {{
+    constexpr std::array<gallery_drawing, 43> GALLERY_DRAWINGS = {{
         {"button", kit::widget_kind::BUTTON, "button"},
         {"icon_button", kit::widget_kind::ICON_BUTTON, "button"},
         {"toggle", kit::widget_kind::TOGGLE, "toggle"},
@@ -241,6 +241,7 @@ namespace {
         {"reference_field", kit::widget_kind::TEXT_FIELD, "##target"},
         {"colour_swatch", kit::widget_kind::COLOUR_SWATCH, "colour"},
         {"asset_slot", kit::widget_kind::ASSET_SLOT, "texture"},
+        {"path_field", kit::widget_kind::TEXT_FIELD, "##path"},
         {"label", kit::widget_kind::LABEL, "", "Type roles"},
         {"badge", kit::widget_kind::BADGE, "", "Badges"},
         {"dot", kit::widget_kind::DOT, "", "Dots"},

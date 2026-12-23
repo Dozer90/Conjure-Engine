@@ -432,6 +432,7 @@ namespace {
             checked<reference_field_props>("reference_field_props"),
             checked<colour_swatch_props>("colour_swatch_props"),
             checked<asset_slot_props>("asset_slot_props"),
+            checked<path_field_props>("path_field_props"),
             checked<colour_picker_props>("colour_picker_props"),
             checked<gradient_stops_props>("gradient_stops_props"),
             checked<menu_props>("menu_props"),
@@ -522,7 +523,7 @@ namespace {
         {.header = "Type", .track = {.kind = slot_kind::FIXED, .size = 80.0f}},
     }};
 
-    const std::array<drawing, 53> DRAWINGS = {{
+    const std::array<drawing, 54> DRAWINGS = {{
         {"button", [](kit_test::kit_test_frame &frame) {
             frames(frame, [] { (void) button("button", {.label = "Layout"}); }, 2);
         }},
@@ -597,6 +598,10 @@ namespace {
         {"asset_slot", [](kit_test::kit_test_frame &frame) {
             std::string value = "textures/cell.png";
             frames(frame, [&] { (void) asset_slot("texture", value); }, 2);
+        }},
+        {"path_field", [](kit_test::kit_test_frame &frame) {
+            std::string value = "textures";
+            frames(frame, [&] { (void) path_field("folder", value, {.kind = path_kind::PICK_FOLDER}); }, 2);
         }},
         {"colour_picker", [](kit_test::kit_test_frame &frame) {
             theme_colour value = {200, 100, 50, 255};
@@ -1054,7 +1059,7 @@ namespace {
     /// <summary>
     /// Every list of names the catalogue holds, by the first prop that uses it.
     /// </summary>
-    constexpr std::array<enumeration_names, 20> ENUMERATIONS = {{
+    constexpr std::array<enumeration_names, 21> ENUMERATIONS = {{
         {"button", "look", "conjure/editor/kit/controls.h", "button_look"},
         {"button", "height", "conjure/editor/kit/controls.h", "control_height"},
         {"button", "corners", "conjure/editor/kit/paint.h", "corner_flags"},
@@ -1065,6 +1070,7 @@ namespace {
         {"checkbox", "marks", "conjure/editor/kit/widget.h", "field_mark_flags"},
         {"text_field", "height", "conjure/editor/kit/fields.h", "field_height"},
         {"vector_field", "tags", "conjure/editor/kit/fields.h", "vector_tags"},
+        {"path_field", "kind", "conjure/editor/kit/kit_context.h", "path_kind"},
         {"context_menu", "target", "conjure/editor/kit/popups.h", "context_target"},
         {"tree_row", "drops", "conjure/editor/kit/views.h", "tree_drop_flags"},
         {"list_view", "look", "conjure/editor/kit/views.h", "list_look"},
@@ -1185,6 +1191,8 @@ namespace {
     template <typename... Args>
     constexpr bool CALLS_ASSET_SLOT = requires(Args &...args) { asset_slot(args...); };
     template <typename... Args>
+    constexpr bool CALLS_PATH_FIELD = requires(Args &...args) { path_field(args...); };
+    template <typename... Args>
     constexpr bool CALLS_COLOUR_PICKER = requires(Args &...args) { colour_picker(args...); };
     template <typename... Args>
     constexpr bool CALLS_GRADIENT_STOPS = requires(Args &...args) { gradient_stops(args...); };
@@ -1214,7 +1222,7 @@ namespace {
         bool takesWithoutRequired = false;
     };
 
-    const std::array<argument_signature, 18> ARGUMENT_SIGNATURES = {{
+    const std::array<argument_signature, 19> ARGUMENT_SIGNATURES = {{
         {"text_field", {prop_kind::STRING}, 1, 1, CALLS_TEXT_FIELD<key_type, std::string, text_field_props>,
           CALLS_TEXT_FIELD<key_type, text_field_props>},
         {"search_field", {prop_kind::STRING}, 1, 1, CALLS_SEARCH_FIELD<key_type, std::string, search_field_props>,
@@ -1238,6 +1246,8 @@ namespace {
           CALLS_COLOUR_SWATCH<key_type, colour_swatch_props>},
         {"asset_slot", {prop_kind::STRING}, 1, 1, CALLS_ASSET_SLOT<key_type, std::string, asset_slot_props>,
           CALLS_ASSET_SLOT<key_type, asset_slot_props>},
+        {"path_field", {prop_kind::STRING}, 1, 1, CALLS_PATH_FIELD<key_type, std::string, path_field_props>,
+          CALLS_PATH_FIELD<key_type, path_field_props>},
         {"colour_picker", {prop_kind::COLOUR}, 1, 1,
           CALLS_COLOUR_PICKER<key_type, theme_colour, colour_picker_props> &&
             CALLS_COLOUR_PICKER<key_type, float_values, colour_picker_props>,

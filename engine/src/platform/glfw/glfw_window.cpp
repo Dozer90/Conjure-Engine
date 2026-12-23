@@ -420,6 +420,12 @@ std::span<const event> glfw_window::pump_events() {
     return std::span<const event>(mDelivered.data(), mDelivered.size());
 }
 
+void glfw_window::wait_events(f64 seconds, usize from, void (*filter)(std::vector<event> &pending, usize from)) {
+    assert_main_thread("wait_events");
+    glfwWaitEventsTimeout(seconds);
+    filter(mPending, from);
+}
+
 bool glfw_window::should_close() const noexcept {
     assert_main_thread("should_close");
     return glfwWindowShouldClose(mWindow) == GLFW_TRUE;
@@ -857,7 +863,7 @@ void glfw_window::on_joystick(int joystickId, bool connected) {
         value.connected = false;
         mPending.push_back(event(value));
         CONJURE_LOG_INFO(LOG_PLATFORM, "Gamepad {} disconnected", index);
-        // Not scanned here: this callback runs inside glfwPollEvents or glfwGetGamepadState (pump_events).
+        // Not scanned here: this callback runs inside glfwPollEvents, glfwGetGamepadState or a file picker's wait.
         mRescanJoysticks = true;
         return;
     }

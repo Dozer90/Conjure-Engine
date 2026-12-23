@@ -97,6 +97,7 @@ namespace conjure::editor::ui {
             std::string mSearch = {};
             std::string mFilter = {};
             std::string mAsset = "cell_open";
+            std::string mPath = "levels";                       // a path field's folder
             std::string mMessage = {};                          // why the last theme switch failed
             std::string mTarget = "3c1f9e07-52d4-5b1e-8f0a-6b2d41c07e19";  // a reference field's guid
             std::string mRename = "Cell (20)";                  // the tree's row being renamed

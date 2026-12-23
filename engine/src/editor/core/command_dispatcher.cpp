@@ -110,6 +110,15 @@ namespace conjure::editor {
         return std::move(response->result);
     }
 
+    void command_dispatcher::extend_deadlines(f64 seconds) noexcept {
+        if (!(seconds > 0.0)) {
+            return;
+        }
+        for (pending_request &pending : mPending) {
+            pending.deadlineSeconds += seconds;
+        }
+    }
+
     void command_dispatcher::resolve_completed(std::vector<protocol_response> &outResponses) {
         const f64 now = now_seconds();
         for (usize index = 0; index < mPending.size();) {

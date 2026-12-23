@@ -58,6 +58,7 @@ class CONJURE_API kit_context final
 <tr><td>private</td><td><code class="signature">m<wbr>Metrics<wbr>Override</code></td><td><code class="signature"><span class="k">const</span> <a href="../paint/kit-text-metrics.html">text_metrics</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mNavIdSeen</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mNavKeyFrame</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mPicker</code></td><td><code class="signature"><a href="kit-path-picker.html">path_picker</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pointer<wbr>Held<wbr>X</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pointer<wbr>Held<wbr>Y</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pointer<wbr>Tooltips<wbr>Held</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -157,6 +158,12 @@ class CONJURE_API kit_context final
 
 <p>The text metrics widgets measure with: an injected one (<code>set_metrics</code>) or the typography&#x27;s.</p>
 
+#### `picker` {#function-picker}
+
+<div class="function-declaration" id="function-picker-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="kit-path-picker.html">path_picker</a> &amp;picker() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The system&#x27;s picker the path fields ask (<code><a href="kit-path-picker.html">path_picker</a></code>); empty: none, &quot;...&quot; is disabled.</p>
+
 #### `preview_look` {#function-preview-look}
 
 <div class="function-declaration" id="function-preview-look-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../record.html#symbol-kit-item-state-flags">item_state_flags</a> preview_look() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -197,6 +204,11 @@ class CONJURE_API kit_context final
     <span class="k">const</span> <a href="../paint/kit-text-metrics.html">text_metrics</a> *metrics) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Injects text metrics (tests, an embedder without fonts); <code>nullptr</code> restores the typography&#x27;s. The object must outlive its use.</p>
+
+#### `set_picker` {#function-set-picker}
+
+<div class="function-declaration" id="function-set-picker-1"><pre><code><span class="k">void</span> set_picker(
+    <a href="kit-path-picker.html">path_picker</a> picker);</code></pre></div>
 
 #### `set_preview_look` {#function-set-preview-look}
 

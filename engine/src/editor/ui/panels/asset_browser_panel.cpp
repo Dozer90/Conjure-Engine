@@ -182,15 +182,14 @@ namespace conjure::editor::ui {
         (void) kit::search_field(FILTER_KEY, mFilter, filter, centred_field(filterSlot, fieldHeight));
 
         // The file to import takes the room the filter and Import leave; Enter in it imports, as Import does. Live, so
-        // Import is enabled as soon as a path is typed. The path is code, its placeholder a sentence as the filter's.
+        // Import is enabled as soon as a path is typed. Its "..." picks any file (the importers are engine-internal;
+        // import refuses a file none reads, with its reason) and only fills the field: Import or Enter imports it.
         const kit::rect importSlot = strip.spacer();
-        const kit::text_field_props path = {
+        const kit::path_field_props path = {
           .placeholder = "File to import (absolute, or relative to assets://)",
-          .role = kit::type_role::MONO,
-          .placeholderRole = kit::type_role::BODY,
           .live = true,
         };
-        const kit::edit_result typed = kit::text_field(
+        const kit::edit_result typed = kit::path_field(
           IMPORT_FIELD_KEY,
           mImportPath,
           path,

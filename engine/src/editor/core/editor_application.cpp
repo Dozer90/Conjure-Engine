@@ -305,6 +305,7 @@ namespace conjure::editor {
         }
         mContext->set_trust(&mTrust);
         mContext->set_trust_prompt_enabled(can_ask_about_trust(options));
+        mContext->set_system_dialogs_enabled(run_by_a_person(options));
         if (mContext->raise_trust_prompt(plan.unanswered)) {
             CONJURE_LOG_WARN(
               LOG_EDITOR,

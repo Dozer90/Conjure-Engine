@@ -21,8 +21,11 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 // The kit's fields (docs/design/04b_editor_widget_kit.md 3.16.4), on the shared edit session (graft 4, phase 0 memo).
@@ -1921,6 +1924,77 @@ namespace conjure::editor::kit {
             return detail::with_scope(label.view(), field, nameSize, nameOptions, [&](widget_scope &nameScope) {
                 return edit_text(nameScope, value, look, label.c_str());
             });
+        });
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Path field
+
+    edit_result path_field(
+      std::string_view key,
+      std::string &value,
+      const path_field_props &props,
+      const std::optional<rect> &bounds
+    ) {
+        kit_context &kit = require_kit();
+        const token_set &tokens = kit.tokens();
+        const text_field_props text = {
+          .placeholder = props.placeholder,
+          .role = type_role::MONO,
+          .placeholderRole = type_role::BODY,
+          .height = props.height,
+          .marks = props.marks,
+          .live = props.live,
+        };
+        math::vec2 size = math::vec2(std::max(0.0f, props.width), height_of(props.height, tokens));
+        if (props.width <= 0.0f && !bounds.has_value() && kit.host() == nullptr) {
+            size = detail::fill_size(size, 0.0f);
+        }
+        // The frame records nothing of its own: the field and the button inside it do.
+        const widget_options options = detail::frame_options(widget_kind::CUSTOM);
+        return detail::with_scope(key, bounds, size, options, [&](widget_scope &scope) {
+            const layout_guard layout;
+            const rect &area = scope.bounds();
+            const button_props dots = {.label = "...", .height = control_height_of(props.height)};
+            const f32 dotsWidth = std::min(area.width(), measure(dots, kit.metrics(), tokens).x);
+            const f32 fieldRight = std::max(area.min.x, area.max.x - dotsWidth - tokens.px(metric::GAP_ROW));
+            edit_result result = text_field(key, value, text, rect{area.min, math::vec2(fieldRight, area.max.y)});
+            const path_picker &picker = kit.picker();
+            // A READ_ONLY path is never changed (widget.h), through the dialog either.
+            const bool readOnly = has(props.marks, field_mark_flags::READ_ONLY);
+            const bool available = picker.pick != nullptr && picker.unavailable.empty();
+            const bool usable = available && !readOnly;
+            bool pressed = false;
+            {
+                const id_scope ids(key);
+                const disabled_scope off(!usable);
+                pressed = button("pick", dots, rect{math::vec2(area.max.x - dotsWidth, area.min.y), area.max});
+                std::string_view reason = "Choose with the system's dialog";
+                if (readOnly) {
+                    reason = "This path is read-only";
+                } else if (!available) {
+                    reason = picker.unavailable.empty() ? std::string_view("No file picker here: type the path.") :
+                      std::string_view(picker.unavailable);
+                }
+                (void) tooltip(reason);
+            }
+            if (!pressed || !usable) {
+                return result;
+            }
+            // The dialog waits for the person: this frame stands still until it closes. A folder field opens at its
+            // own path unless the props name a folder.
+            const bool here = props.folder.empty() && props.kind == path_kind::PICK_FOLDER;
+            const path_request request = {props.kind, props.filterName, props.extensions, here ? value : props.folder};
+            std::optional<std::string> picked = picker.pick(request);
+            if (picked.has_value()) {
+                // A whole edit in one frame, as the enum field's choice: started, changed and committed together.
+                value = std::move(*picked);
+                result.started = true;
+                result.changed = true;
+                result.committed = true;
+            }
+            return result;
         });
     }
 }

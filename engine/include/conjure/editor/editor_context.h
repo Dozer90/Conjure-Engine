@@ -259,6 +259,7 @@ namespace conjure::editor {
             editor_display_mode mDisplayMode = editor_display_mode::HEADLESS;
             bool mConsumerInstalled = false;
             bool mTrustPromptEnabled = false;           // a window is there to ask in (set by the application)
+            bool mSystemDialogs = false;                // a person may be shown the system's file picker
 
         public:
             /// <summary>
@@ -528,6 +529,18 @@ namespace conjure::editor {
 
             [[nodiscard]] bool trust_prompt_enabled() const noexcept {
                 return mTrustPromptEnabled;
+            }
+
+            /// <summary>
+            /// Whether the path fields' "..." shows the system's file picker, which waits for the person. The
+            /// application turns it on for a session run by a person, as the trust prompt; scripts never meet one.
+            /// </summary>
+            void set_system_dialogs_enabled(bool enabled) noexcept {
+                mSystemDialogs = enabled;
+            }
+
+            [[nodiscard]] bool system_dialogs_enabled() const noexcept {
+                return mSystemDialogs;
             }
 
             /// <summary>

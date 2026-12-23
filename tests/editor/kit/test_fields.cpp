@@ -32,8 +32,10 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -4345,6 +4347,153 @@ TEST_SUITE("editor/kit/fields") {
         click_at(frame, bounds.centre(), draw);
         REQUIRE(ImGui::GetCurrentContext()->OpenPopupStack.Size == 1);
         CHECK(frame.kit().record().find("##hex") != nullptr);
+        frame.kit().set_metrics(nullptr);
+    }
+}
+
+/*===========================================================================*/
+// #316: the path field asks the kit context's picker, which waits for the person
+
+TEST_SUITE("editor/kit/fields") {
+    TEST_CASE("path_field - a path chosen with the picker fills the field as a commit, a cancel leaves it") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        std::optional<std::string> answer = std::string("/home/my games/level one");
+        u32 asks = 0;
+        std::string asked = {};
+        frame.kit().set_picker({.pick = [&](const path_request &request) {
+            ++asks;
+            asked = std::format("{} {} {}", static_cast<u32>(request.kind), request.extensions, request.folder);
+            return answer;
+        }});
+        std::string value = "typed";
+        edit_log log = {};
+        const rect bounds = rect::at(math::vec2(20.0f, 20.0f), math::vec2(300.0f, 22.0f));
+        path_field_props props = {.extensions = "json", .folder = "/home"};
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                log.add(path_field("path", value, props, bounds));
+            });
+        };
+        const math::vec2 dots(bounds.max.x - 4.0f, bounds.centre().y);
+        click_at(frame, dots, draw);
+        CHECK(asks == 1);
+        CHECK(asked == "0 json /home");
+        CHECK(value == "/home/my games/level one");
+        // A whole edit in one frame, as the enum field's choice: it starts as well as commits.
+        CHECK(log.started == 1);
+        CHECK(log.changed == 1);
+        CHECK(log.committed == 1);
+        CHECK_FALSE(recorded(frame, "pick").has(item_state_flags::DISABLED));
+        // A cancel, from a folder field that opens at its own path: the field keeps the path and reports nothing.
+        answer = std::nullopt;
+        props = {.kind = path_kind::PICK_FOLDER};
+        log = {};
+        click_at(frame, dots, draw);
+        CHECK(asks == 2);
+        CHECK(asked == "1  /home/my games/level one");
+        CHECK(value == "/home/my games/level one");
+        CHECK(log == edit_log{});
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("path_field - with no picker, an unavailable one or READ_ONLY, the button is disabled and never asks") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        std::string value = "kept";
+        const rect bounds = rect::at(math::vec2(20.0f, 20.0f), math::vec2(300.0f, 22.0f));
+        path_field_props props = {.kind = path_kind::PICK_FOLDER};
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                (void) path_field("path", value, props, bounds);
+            });
+        };
+        const math::vec2 dots(bounds.max.x - 4.0f, bounds.centre().y);
+        click_at(frame, dots, draw);
+        CHECK(value == "kept");
+        CHECK(recorded(frame, "pick").has(item_state_flags::DISABLED));
+        u32 asks = 0;
+        frame.kit().set_picker({
+          .pick = [&](const path_request &) {
+              ++asks;
+              return std::optional<std::string>("/elsewhere");
+          },
+          .unavailable = "No file picker found (zenity or kdialog): type the path, or install one.",
+        });
+        click_at(frame, dots, draw);
+        CHECK(asks == 0);
+        CHECK(value == "kept");
+        CHECK(recorded(frame, "pick").has(item_state_flags::DISABLED));
+        // A picker that would answer, under a READ_ONLY mark: a read-only path is never changed (widget.h), through
+        // the dialog either, and the tooltip says why.
+        frame.kit().set_picker({.pick = [&](const path_request &) {
+            ++asks;
+            return std::optional<std::string>("/elsewhere");
+        }});
+        draw();
+        CHECK_FALSE(recorded(frame, "pick").has(item_state_flags::DISABLED));
+        props.marks = field_mark_flags::READ_ONLY;
+        click_at(frame, dots, draw);
+        CHECK(asks == 0);
+        CHECK(value == "kept");
+        CHECK(recorded(frame, "pick").has(item_state_flags::DISABLED));
+        // The press held the pointer's tooltips until it moves (kit_context::tooltip_allowed): a pixel along, on "...".
+        frame.set_mouse(dots - math::vec2(1.0f, 0.0f), false);
+        for (i32 index = 0; index < 40; ++index) {
+            draw();
+        }
+        bool told = false;
+        for (const record_item &item : frame.kit().record().items()) {
+            told = told || frame.kit().record().text_of(item) == "This path is read-only";
+        }
+        CHECK(told);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("path_field - live, the path follows the typing and Enter submits it, not live it waits for a commit") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        std::string live = {};
+        std::string plain = {};
+        edit_log log = {};
+        u32 submits = 0;
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                const rect liveBounds = rect::at(math::vec2(20.0f, 20.0f), math::vec2(300.0f, 22.0f));
+                const edit_result result = path_field("live", live, {.live = true}, liveBounds);
+                log.add(result);
+                submits += result.submitted ? 1 : 0;
+                const rect plainBounds = rect::at(math::vec2(20.0f, 60.0f), math::vec2(300.0f, 22.0f));
+                (void) path_field("plain", plain, {}, plainBounds);
+            });
+        };
+        draw();
+        enter_on(recorded(frame, "##live").id);
+        draw();
+        draw();
+        kit_test::type_text("one.png");
+        draw();
+        CHECK(live == "one.png");
+        CHECK(log.changed > 0);
+        CHECK(log.committed == 0);
+        // Enter keeps the path and is reported as a submit (the Assets panel imports on it).
+        tap(ImGuiKey_Enter, draw);
+        draw();
+        CHECK(live == "one.png");
+        CHECK(submits == 1);
+        CHECK(active_id() == 0);
+        // Not live: the path changes only on the commit.
+        enter_on(recorded(frame, "##plain").id);
+        draw();
+        draw();
+        kit_test::type_text("two.png");
+        draw();
+        CHECK(plain.empty());
+        tap(ImGuiKey_Enter, draw);
+        CHECK(plain == "two.png");
         frame.kit().set_metrics(nullptr);
     }
 }

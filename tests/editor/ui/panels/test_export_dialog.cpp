@@ -23,6 +23,7 @@
 #include <array>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -333,6 +334,45 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         draw_dialog(editor, dialog, scope);
         CHECK_FALSE(recorded(export_dialog::EXPORT_KEY).has(kit::item_state_flags::DISABLED));
         CHECK(find_text(kit::widget_kind::LABEL, dialog.status()) != nullptr);
+    }
+
+    TEST_CASE("export_dialog - \"...\" opens at a relative folder under the project root, where the export writes") {
+        editor_test::headless_editor editor = {};
+        export_dialog dialog = {};
+        dialog.set_open(true);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        u32 asks = 0;
+        std::string asked = {};
+        uiKit.kit().set_picker({.pick = [&](const kit::path_request &request) {
+            ++asks;
+            asked = std::string(request.folder);
+            return std::optional<std::string>();
+        }});
+        const auto pick = [&] {
+            draw_dialog(editor, dialog, scope);
+            draw_dialog(editor, dialog, scope);
+            ImGui::ActivateItemByID(recorded("pick").id);
+            draw_dialog(editor, dialog, scope);
+            draw_dialog(editor, dialog, scope);
+        };
+        const auto folderOf = [](const std::string &text) {
+            return std::filesystem::path(std::u8string(text.begin(), text.end()));
+        };
+        // Typed relative: the export would write under the project root, so the dialog opens there too.
+        dialog.set_directory("builds/linux");
+        pick();
+        CHECK(asks == 1);
+        CHECK(folderOf(asked) == editor.project_directory() / "builds" / "linux");
+        // An absolute folder opens as it is; a cancel keeps the typed text.
+        const std::filesystem::path absolute = editor.project_directory() / "elsewhere";
+        const std::u8string absoluteText = absolute.generic_u8string();
+        dialog.set_directory(std::string(absoluteText.begin(), absoluteText.end()));
+        pick();
+        CHECK(asks == 2);
+        CHECK(folderOf(asked) == absolute);
+        CHECK(record().text_of(recorded(field_key(export_dialog::DIRECTORY_KEY))) ==
+              std::string(absoluteText.begin(), absoluteText.end()));
     }
 
     TEST_CASE("regression - phase4b follow-6 the status counts an export as people read it, never with (s)") {

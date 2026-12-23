@@ -2,6 +2,7 @@
 
 #include "editor/ui/ui_common.h"
 
+#include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/kit/icons.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/ui/editor_icon.h"
@@ -9,10 +10,14 @@
 
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/project.h"
+#include "conjure/platform/file_picker.h"
 #include "conjure/platform/platform_error.h"
 #include "conjure/platform/window.h"
 
+#include <chrono>
+#include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -39,6 +44,39 @@ namespace conjure::editor::ui {
             }
             CONJURE_LOG_WARN(LOG_EDITOR, "window icon not set: {}", applied.get_error().to_string());
         }
+
+        /// <summary>
+        /// The system's file picker behind the kit's path fields (#316), for a person at a real window; none for a
+        /// session scripts drive. The hook holds the picker, which holds the window: on_detach drops it. The time
+        /// the dialog is up does not count against pending requests: the editor could not complete them meanwhile.
+        /// </summary>
+        [[nodiscard]] kit::path_picker system_path_picker(editor_context &context, platform::window *window) {
+            kit::path_picker hook = {};
+            if (!context.system_dialogs_enabled() || window == nullptr) {
+                return hook;
+            }
+            const std::shared_ptr<platform::file_picker> picker = std::make_shared<platform::file_picker>(*window);
+            hook.unavailable = std::string(picker->unavailable_reason());
+            if (!picker->available()) {
+                return hook;
+            }
+            hook.pick = [picker, owner = &context](const kit::path_request &request) -> std::optional<std::string> {
+                platform::file_picker_request asked = {};
+                const bool folder = request.kind == kit::path_kind::PICK_FOLDER;
+                asked.kind = folder ? platform::file_picker_kind::PICK_FOLDER : platform::file_picker_kind::OPEN_FILE;
+                if (!request.extensions.empty()) {
+                    asked.filters.push_back({std::string(request.filterName), std::string(request.extensions)});
+                    asked.filters.push_back({"All files", "*"});
+                }
+                asked.folder = std::string(request.folder);
+                const auto opened = std::chrono::steady_clock::now();
+                std::optional<std::string> picked = picker->pick(asked);
+                const std::chrono::duration<f64> blocked = std::chrono::steady_clock::now() - opened;
+                owner->dispatcher().extend_deadlines(blocked.count());
+                return picked;
+            };
+            return hook;
+        }
     }
 
     editor_layer::editor_layer(editor_context &context) :
@@ -57,6 +95,7 @@ namespace conjure::editor::ui {
 
     core::result<void> editor_layer::on_attach(engine::engine_context &engineContext) {
         apply_window_icon(engineContext);
+        mKit.set_picker(system_path_picker(*mContext, engineContext.window));
         mWorkspace = std::make_unique<editor_workspace>();
         mProjectRoot.clear();
         if (const engine::project *project = mContext->project(); project != nullptr) {
@@ -85,6 +124,7 @@ namespace conjure::editor::ui {
         (void) engineContext;
         unregister_host();
         release_module_icons();
+        mKit.set_picker({});
         // The Theme editor that previewed goes with the workspace; the next layer shows the active theme.
         mThemes.clear_preview();
         if (mWorkspace == nullptr) {

@@ -148,6 +148,13 @@ class CONJURE_API command_dispatcher
 
 <p>UI convenience: dispatches from client 0 and returns the result object or the error (the error&#x27;s code is the protocol code). An asynchronous command answers through <code>on_local_response</code>; when such a reply of client 0 fails, <code><a href="#function-complete-1">complete</a>()</code> also logs a <code>WARN</code> &quot;ui: &lt;command&gt; failed: &lt;message&gt;&quot;.</p>
 
+#### `extend_deadlines` {#function-extend-deadlines}
+
+<div class="function-declaration" id="function-extend-deadlines-1"><pre><code><span class="k">void</span> extend_deadlines(
+    <a href="../../../engine/core/types.html#symbol-f64">f64</a> seconds) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Moves the deadline of every pending request <code>seconds</code> later: time the editor stood still where no request could complete (a system file dialog the person had open, #316) does not count against their timeout. The editor&#x27;s file picker calls it with how long its dialog was up. 0 or less changes nothing.</p>
+
 #### `in_batch` {#function-in-batch}
 
 <div class="function-declaration" id="function-in-batch-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> in_batch() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>

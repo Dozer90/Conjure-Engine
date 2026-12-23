@@ -18,6 +18,8 @@ kind: header
 | File | Description |
 |---|---|
 | [`kit::canary_report`](kit-context/kit-canary-report.md) | What one <code>end_frame()</code> found. |
+| [`kit::path_picker`](kit-context/kit-path-picker.md) | The system&#x27;s picker behind the path fields, so the kit knows no platform: <code>pick</code> waits for the person and gives the chosen path or nullopt; <code>unavailable</code> says why there is none. A path field&#x27;s &quot;...&quot; is enabled only with a <code>pick</code> and no <code>unavailable</code>. |
+| [`kit::path_request`](kit-context/kit-path-request.md) | A path field&#x27;s question to the picker: the kind, one file type (its name and its extensions without dots, a space apart; none when <code>extensions</code> is empty) and the folder the dialog opens in (empty: the system&#x27;s choice). |
 | [`kit::stock_colour`](kit-context/kit-stock-colour.md) | One row of the stock colour table: the ImGui colour, its group and its colour. A <code>PRIMITIVE</code> row is <code>token</code>; a <code>STOCK_WIDGET</code> row&#x27;s <code>COMPAT</code> look is <code>token</code> moved towards <code>mixWith</code> by <code>mix</code> (<code>readable_mix</code> with the text token when <code>readable</code>, so ImGui&#x27;s one text colour stays legible on it); either is then faded by <code>alpha</code>. Two rows are stepped instead: HeaderHovered and HeaderActive are the hovered and held steps of Header&#x27;s colour through <code>derive_state_steps</code>, so they stay <code>MIN_STATE_STEP</code> apart and move as the kit&#x27;s families do. HeaderHovered&#x27;s <code>mix</code> gives the part of the way left after Header&#x27;s mix that its step asks for (0.6 is a third of the way on from Header&#x27;s 0.4); HeaderActive&#x27;s row holds Header&#x27;s own mix, and its step is the selected family&#x27;s held step, <code>SELECTED_HELD_MIX</code> towards the pole away from the text. |
 | [`kit::width_store`](kit-context/kit-width-store.md) | Where grids and tables given a persist scope keep dragged widths (#352), in pixels at 100 %: <code>find</code> is asked once per key and window; <code>remember</code> hears once at a drag&#x27;s release, and nullopt at a double click&#x27;s reset. |
 
@@ -30,6 +32,17 @@ kind: header
 | [`kit::stock_canary_scope`](kit-context/kit-stock-canary-scope.md) | Pushes the canary on every <code>STOCK_WIDGET</code> colour for its lifetime when the current kit context&#x27;s canary is enabled (and nothing otherwise), so a stock widget inside a migrated surface shows magenta and <code>end_frame()</code> counts it. Inside an ImGui frame. |
 
 ## Enumerations
+
+### `kit::path_kind` {#symbol-kit-path-kind}
+
+```cpp
+enum class path_kind : u8 {
+    OPEN_FILE = 0,      // an existing file
+    PICK_FOLDER         // an existing folder
+};
+```
+
+What a path field&#x27;s &quot;...&quot; asks the system&#x27;s dialog for.
 
 ### `kit::stock_group` {#symbol-kit-stock-group}
 

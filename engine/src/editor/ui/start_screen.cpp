@@ -294,13 +294,13 @@ namespace conjure::editor::ui {
         support::hint_line("The project's folder, the one that holds project.json.");
         {
             const kit::disabled_scope off(busy);
-            const kit::text_field_props path = {
+            const kit::path_field_props path = {
+              .kind = kit::path_kind::PICK_FOLDER,
               .placeholder = "full path of the project folder",
-              .role = kit::type_role::MONO,
               .height = kit::field_height::REGULAR,
             };
-            // Enter in the field opens, as the button does.
-            const bool submitted = kit::text_field(OPEN_PATH_KEY, mOpenPath, path).submitted;
+            // Enter in the field opens, as the button does; a folder chosen with "..." only fills it.
+            const bool submitted = kit::path_field(OPEN_PATH_KEY, mOpenPath, path).submitted;
             if (kit::button(OPEN_KEY, {.label = "Open"}) || submitted) {
                 (void) open_project(context, mOpenPath);
             }
@@ -314,13 +314,13 @@ namespace conjure::editor::ui {
             const kit::disabled_scope off(busy);
             (void) support::labelled_field(NEW_NAME_KEY, "Name", mNewName, "My Game");
             // Enter in the Folder field, the last one, creates, as the button does.
-            const bool submitted = support::labelled_field(
-              NEW_FOLDER_KEY,
-              "Folder",
-              mNewFolder,
-              "full path of the folder to create it in",
-              kit::type_role::MONO
-            ).submitted;
+            kit::label({.text = "Folder", .role = kit::type_role::BODY, .colour = kit::colour_token::MUTED});
+            const kit::path_field_props folder = {
+              .kind = kit::path_kind::PICK_FOLDER,
+              .placeholder = "full path of the folder to create it in",
+              .height = kit::field_height::REGULAR,
+            };
+            const bool submitted = kit::path_field(NEW_FOLDER_KEY, mNewFolder, folder).submitted;
             support::hint_line("The project gets a folder of its own, named after it, inside that folder.");
             if (kit::button(CREATE_KEY, {.label = "Create"}) || submitted) {
                 (void) create_project(context, mNewFolder, mNewName);

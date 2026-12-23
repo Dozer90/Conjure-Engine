@@ -38,9 +38,9 @@ namespace conjure::editor::ui {
         constexpr std::array<std::string_view, 1> BUTTON_WIDGETS = {"button"};
         constexpr std::array<std::string_view, 4> TOGGLE_WIDGETS = {"icon_button", "toggle", "pin_toggle", "checkbox"};
         constexpr std::array<std::string_view, 1> DROPDOWN_WIDGETS = {"dropdown"};
-        constexpr std::array<std::string_view, 9> FIELD_WIDGETS = {
+        constexpr std::array<std::string_view, 10> FIELD_WIDGETS = {
             "text_field", "search_field", "number_field", "vector_field", "angle_field", "enum_field",
-            "reference_field", "colour_swatch", "asset_slot",
+            "reference_field", "colour_swatch", "asset_slot", "path_field",
         };
         constexpr std::array<std::string_view, 6> PASSIVE_WIDGETS = {
             "label", "badge", "dot", "segmented", "separator", "progress",
@@ -850,6 +850,9 @@ namespace conjure::editor::ui {
         state_row("asset_slot", "Asset slot", [&](usize, const kit::rect &cell) {
             const kit::asset_slot_props props = {.thumbnail = THUMBNAIL};
             (void) kit::asset_slot("texture", mAsset, props, across(cell, small));
+        });
+        state_row("path", "Path", [&](usize, const kit::rect &cell) {
+            (void) kit::path_field("path", mPath, {.kind = kit::path_kind::PICK_FOLDER}, across(cell, small));
         });
         state_row("unit", "Number, unit", [&](usize, const kit::rect &cell) {
             (void) kit::number_field("speed", mSpeed, {.unit = SPEED_UNIT}, across(cell, small));

@@ -18,6 +18,7 @@ test harness - consumes three types: `window`, `event` and `input_state`.
 | `backend.h` | `backend_kind` (`NULL_BACKEND`, `GLFW`), `parse_backend_kind` (`UNKNOWN_BACKEND`), `is_backend_compiled`, `default_backend_kind` |
 | `monitor.h`, `native_handle.h` | `video_mode`, `monitor_info`; `native_handle_kind` (`WINDOWS`, `COCOA`, `X11`, `WAYLAND`), `native_window_handle` |
 | `platform_error.h`, `log_category.h`, `platform.h` | `platform_error` bound to the `"platform"` category; `LOG_PLATFORM`; umbrella plus `backend_version_string` |
+| `file_picker.h` | `file_picker` (`pick`, `available`, `unavailable_reason`), `file_picker_request`: the system's open-file and pick-folder dialog, which waits for the person (#316) |
 | `user_directories.h` | `user_config_directory()`: the per-user configuration folder (`%APPDATA%/Conjure`, `$XDG_CONFIG_HOME/conjure` or `~/.config/conjure`, `~/Library/Application Support/Conjure`), design P16 |
 
 ## Behaviour worth knowing
@@ -108,6 +109,14 @@ test harness - consumes three types: `window`, `event` and `input_state`.
   service). "Absolute" is judged by the target system's rules (`detail::is_absolute_for`), not the host's
   `std::filesystem::path::is_absolute()`. The answer is lexically normal and the folder is never created;
   `core::error_code::NOT_FOUND` when no value the rule needs is absolute.
+- **File picker (#316).** `pick()` blocks until the person closes the dialog. Windows: `IFileOpenDialog` owned by the
+  window, on the main thread when it is in a single-threaded apartment, otherwise on a `dedicated_thread` with its
+  own while the main thread waits for the window's events. Linux: `zenity`, else `kdialog`, through `core::process`
+  on a `dedicated_thread` until its output is drained; a code other than 0 (a pick) or 1 (a cancel) is a WARN with
+  the program's first line of standard error. Meanwhile `glfw_window::wait_events` keeps the window answering and
+  drops presses, text and scrolls, and every pointer move but the newest. On X11 the dialog is attached to the
+  window (`--attach`); on Wayland the desktop places it, maybe behind. `pick()` opens a relative start folder
+  against the working folder, and a path given back that does not exist is a WARN and no pick.
 - `CONJURE_PLATFORM_GLFW=OFF` builds a null-only library: `create_window(GLFW)` returns `BACKEND_NOT_COMPILED`,
   `is_backend_compiled(GLFW)` is false and `default_backend_kind()` is `NULL_BACKEND`. The editor requires the
   option ON (checked in the root `CMakeLists.txt`).

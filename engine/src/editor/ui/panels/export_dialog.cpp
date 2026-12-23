@@ -13,6 +13,7 @@
 #include "conjure/core/json/value.h"
 #include "conjure/engine/project.h"
 
+#include <filesystem>
 #include <format>
 #include <memory>
 #include <mutex>
@@ -100,7 +101,19 @@ namespace conjure::editor::ui {
         }
         {
             const kit::disabled_scope running(mRunning);
-            (void) support::labelled_field(DIRECTORY_KEY, "Output directory", mDirectory, {}, kit::type_role::MONO);
+            kit::label({.text = "Output directory", .role = kit::type_role::BODY, .colour = kit::colour_token::MUTED});
+            // project.export takes a relative folder against the project root (as every path argument), so "..."
+            // opens where the export would write, not against the editor's working folder.
+            const std::filesystem::path typed = support::path_from_utf8(support::trim_path_text(mDirectory));
+            const engine::project *project = context.project();
+            const std::string start = typed.empty() || project == nullptr ? std::string() :
+              support::utf8_from_path(project->root_directory() / typed);
+            const kit::path_field_props folder = {
+              .kind = kit::path_kind::PICK_FOLDER,
+              .folder = start,
+              .height = kit::field_height::REGULAR,
+            };
+            (void) kit::path_field(DIRECTORY_KEY, mDirectory, folder);
             if (kit::button(EXPORT_KEY, {.label = "Export", .look = kit::button_look::PRIMARY})) {
                 start_export(context);
             }

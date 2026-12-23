@@ -337,14 +337,16 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// A path field and its button on one row: the field takes what the button leaves. True in the frame the
-        /// button is pressed; the button is disabled unless 'buttonEnabled', the field never.
+        /// A path field (its "..." picks a 'kind', a theme file or a folder) and its button on one row: the field
+        /// takes what the button leaves. True in the frame the button is pressed; the button is disabled unless
+        /// 'buttonEnabled', the field never.
         /// </summary>
         bool path_row(
           kit::property_section &section,
           std::string_view rowKey,
           std::string_view label,
           std::string_view fieldKey,
+          kit::path_kind kind,
           std::string &path,
           std::string_view placeholder,
           std::string_view buttonKey,
@@ -361,12 +363,13 @@ namespace conjure::editor::ui {
             const f32 fieldRight = std::max(values.min.x, values.max.x - buttonWidth - gap);
             const kit::rect field{values.min, math::vec2(fieldRight, values.max.y)};
             // The path is code (MONO); its placeholder a sentence (BODY), as the Assets import field's.
-            const kit::text_field_props props = {
+            const kit::path_field_props props = {
+              .kind = kind,
+              .filterName = "Themes",
+              .extensions = kind == kit::path_kind::OPEN_FILE ? "json" : "",
               .placeholder = placeholder,
-              .role = kit::type_role::MONO,
-              .placeholderRole = kit::type_role::BODY,
             };
-            (void) kit::text_field(fieldKey, path, props, field);
+            (void) kit::path_field(fieldKey, path, props, field);
             const kit::rect place{math::vec2(values.max.x - buttonWidth, values.min.y), values.max};
             const kit::disabled_scope off(!buttonEnabled);
             return kit::button(buttonKey, button, place);
@@ -1102,6 +1105,7 @@ namespace conjure::editor::ui {
               "import_row",
               "Import",
               IMPORT_PATH_KEY,
+              kit::path_kind::OPEN_FILE,
               mImportPath,
               "Theme file to import (full path)",
               IMPORT_KEY,
@@ -1117,6 +1121,7 @@ namespace conjure::editor::ui {
               "export_row",
               "Export",
               EXPORT_PATH_KEY,
+              kit::path_kind::PICK_FOLDER,
               mExportPath,
               "Folder or file to export to (full path)",
               EXPORT_KEY,

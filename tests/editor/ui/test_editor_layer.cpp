@@ -191,6 +191,24 @@ TEST_SUITE("editor/ui/editor_layer") {
         layer.on_detach(editor.context().engine_context());
     }
 
+    TEST_CASE("editor_layer - a scripted session's path fields get no picker, a null window's says why until detach") {
+        editor_test::headless_editor editor = {};
+        editor_layer layer(editor.context());
+        CHECK_FALSE(editor.context().system_dialogs_enabled());
+        CONJURE_REQUIRE_OK(layer.on_attach(editor.context().engine_context()));
+        CHECK(layer.kit().picker().pick == nullptr);
+        CHECK(layer.kit().picker().unavailable.empty());
+        layer.on_detach(editor.context().engine_context());
+        // As if a person ran it (#316): the null window has no picker and says so; detaching drops the hook.
+        editor.context().set_system_dialogs_enabled(true);
+        editor_layer second(editor.context());
+        CONJURE_REQUIRE_OK(second.on_attach(editor.context().engine_context()));
+        CHECK(second.kit().picker().pick == nullptr);
+        CHECK(second.kit().picker().unavailable.find("type the path") != std::string::npos);
+        second.on_detach(editor.context().engine_context());
+        CHECK(second.kit().picker().unavailable.empty());
+    }
+
     TEST_CASE("editor_layer - on_update refreshes and on_imgui draws only inside an ImGui frame") {
         editor_test::headless_editor editor = {};
         (void) editor.create_entity("Visible");

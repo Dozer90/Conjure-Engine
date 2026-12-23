@@ -5,6 +5,7 @@
 #include "conjure/testing/assert_capture.h"
 #include "conjure/testing/log_capture.h"
 
+#include "conjure/core/clock.h"
 #include "conjure/core/error.h"
 #include "conjure/core/event.h"
 #include "conjure/core/json/document.h"
@@ -25,6 +26,7 @@
 #include <array>
 #include <filesystem>
 #include <format>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -537,6 +539,45 @@ TEST_SUITE("editor/command_dispatcher") {
         CHECK(response.errorCode == protocol_error_code::TIMEOUT);
         CHECK(dispatcher.pending_count() == 0);
         dispatcher.set_async_timeout_seconds(30.0);
+    }
+
+    TEST_CASE("command_dispatcher - the time a file dialog is up does not count against a pending request (#316)") {
+        // Declared first so it outlives the editor whose dispatcher reads it.
+        core::manual_clock clock = {};
+        editor_test::headless_editor editor = {};
+        command_dispatcher &dispatcher = editor.context().dispatcher();
+        dispatcher.set_clock(&clock);
+        dispatcher.set_async_timeout_seconds(10.0);
+        const u32 client = editor.context().events().register_client({});
+        CHECK_FALSE(dispatcher.dispatch(request_of(
+          "editor.wait_frames",
+          core::json::object({{"frames", 1000000}}),
+          client
+        )).has_value());
+        // A pick the person takes 15 s over passes the request's deadline; the editor's pick hook then extends the
+        // deadlines by the time the dialog was up.
+        clock.advance(15.0);
+        dispatcher.extend_deadlines(15.0);
+        std::vector<protocol_response> responses = {};
+        dispatcher.resolve_completed(responses);
+        CHECK(responses.empty());
+        CHECK(dispatcher.pending_count(client) == 1);
+        // Nothing else moves: 0 or less, and NaN, change no deadline.
+        dispatcher.extend_deadlines(0.0);
+        dispatcher.extend_deadlines(-100.0);
+        dispatcher.extend_deadlines(std::numeric_limits<f64>::quiet_NaN());
+        // The request's own 10 s still count once the dialog is gone.
+        clock.advance(9.0);
+        dispatcher.resolve_completed(responses);
+        CHECK(responses.empty());
+        clock.advance(1.5);
+        dispatcher.resolve_completed(responses);
+        REQUIRE(responses.size() == 1);
+        CHECK(responses.front().errorCode == protocol_error_code::TIMEOUT);
+        CHECK(dispatcher.pending_count() == 0);
+        dispatcher.set_clock(nullptr);
+        dispatcher.set_async_timeout_seconds(30.0);
+        editor.context().events().unregister_client(client);
     }
 
     TEST_CASE("command_dispatcher - cancel_client drops the client's pending requests without a response") {

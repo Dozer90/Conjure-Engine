@@ -90,6 +90,7 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">m<wbr>Selection<wbr>Subscription</code></td><td><code class="signature"><a href="../../../engine/core/event/event-subscription.html">core::event_subscription</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mServer</code></td><td><code class="signature"><a href="../protocol/protocol-server/protocol-server.html">protocol_server</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mShadingMode</code></td><td><code class="signature"><a href="../editor-context.html#symbol-editor-context-shading-mode">shading_mode</a></code></td><td><code class="signature">shading_<wbr>mode::<wbr>LIT</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>System<wbr>Dialogs</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mThemes</code></td><td><code class="signature"><a href="../theme-library/theme-library.html">theme_library</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Ticks<wbr>Since<wbr>Theme<wbr>Scan</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTrust</code></td><td><code class="signature"><a href="../project-trust/project-trust.html">project_trust</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
@@ -537,6 +538,13 @@ class CONJURE_API editor_context
 
 <p>Sets the shading mode for the Scene panel (<code>view.set_debug_view</code>). Screenshots are not affected: each one names its own.</p>
 
+#### `set_system_dialogs_enabled` {#function-set-system-dialogs-enabled}
+
+<div class="function-declaration" id="function-set-system-dialogs-enabled-1"><pre><code><span class="k">void</span> set_system_dialogs_enabled(
+    <span class="k">bool</span> enabled) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Whether the path fields&#x27; &quot;...&quot; shows the system&#x27;s file picker, which waits for the person. The application turns it on for a session run by a person, as the trust prompt; scripts never meet one.</p>
+
 #### `set_trust` {#function-set-trust}
 
 <div class="function-declaration" id="function-set-trust-1"><pre><code><span class="k">void</span> set_trust(
@@ -587,6 +595,10 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-sync-themes-1"><pre><code><span class="k">void</span> sync_themes();</code></pre></div>
 
 <p>Requests <code><a href="#function-user-settings-1">user_settings</a>()</code>.activeTheme from the library and, when the active theme changed since the last call (another theme, or new values of the same one), emits <code>theme.changed</code> {active} and asks the UI host, when one is registered, to refresh. Every change the context or a command makes to the themes ends with it; code that changes the library directly calls it too.</p>
+
+#### `system_dialogs_enabled` {#function-system-dialogs-enabled}
+
+<div class="function-declaration" id="function-system-dialogs-enabled-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> system_dialogs_enabled() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 #### `themes` {#function-themes}
 

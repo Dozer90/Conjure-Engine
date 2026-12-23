@@ -493,12 +493,17 @@ TEST_SUITE("editor/ui/start_screen") {
         CHECK(version->bounds.max.y <= openHeading->bounds.min.y);
         CHECK(recorded(start_screen::OPEN_KEY).bounds.max.y <= newHeading->bounds.min.y);
         CHECK(recorded(start_screen::CREATE_KEY).bounds.max.y <= recentHeading->bounds.min.y);
-        // The column is 560 px, centred: the fields fill it.
+        // The column is 560 px, centred: the path fields and their "..." buttons (#316) fill it.
         const kit::rect path = recorded(field_key(start_screen::OPEN_PATH_KEY)).bounds;
-        CHECK(path.width() == doctest::Approx(560.0f));
+        const kit::rect column{path.min, math::vec2(path.min.x + 560.0f, path.max.y)};
         CHECK(path.min.x == doctest::Approx(520.0f));
+        const std::vector<const kit::record_item *> picks = all_recorded("pick");
+        REQUIRE(picks.size() == 2);
+        CHECK(path.max.x + uiKit.kit().tokens().px(kit::metric::GAP_ROW) == doctest::Approx(picks[0]->bounds.min.x));
+        CHECK(picks[0]->bounds.max.x == doctest::Approx(column.max.x));
+        CHECK(picks[0]->has(kit::item_state_flags::DISABLED));
         CHECK(recorded(field_key(start_screen::OPEN_PATH_KEY)).role == kit::type_role::MONO);
-        CHECK(recorded(field_key(start_screen::NEW_FOLDER_KEY)).bounds.width() == doctest::Approx(560.0f));
+        CHECK(recorded(field_key(start_screen::NEW_FOLDER_KEY)).bounds.width() == doctest::Approx(path.width()));
 
         // Each recent project: its name, its folder, Open (disabled for a missing one) and Remove side by side.
         const std::vector<const kit::record_item *> opens = all_recorded(start_screen::RECENT_OPEN_KEY);
@@ -513,12 +518,12 @@ TEST_SUITE("editor/ui/start_screen") {
         CHECK(removes[0]->bounds.min.x > opens[0]->bounds.max.x);
         // The folder in the column's width, its end kept (display::elide_path).
         const std::string shownRoot =
-          display::elide_path(presentRoot, path.width(), kit::type_role::MONO_SMALL, uiKit.kit().metrics());
+          display::elide_path(presentRoot, column.width(), kit::type_role::MONO_SMALL, uiKit.kit().metrics());
         const kit::record_item *root = find_text(kit::widget_kind::LABEL, shownRoot);
         REQUIRE(root != nullptr);
         CHECK(root->role == kit::type_role::MONO_SMALL);
         CHECK(root->text == kit::colour_token::MUTED);
-        CHECK(root->bounds.max.x <= path.max.x + 0.5f);
+        CHECK(root->bounds.max.x <= column.max.x + 0.5f);
         const kit::record_item *missing = find_text(kit::widget_kind::LABEL, "(missing)");
         REQUIRE(missing != nullptr);
         CHECK(missing->text == kit::colour_token::FAINT);
@@ -727,7 +732,12 @@ TEST_SUITE("editor/ui/start_screen") {
             const kit::record_item *shown = find_text(kit::widget_kind::LABEL, problem);
             REQUIRE(shown != nullptr);
             CHECK(shown->text == kit::colour_token::ERR);
-            CHECK(shown->bounds.width() <= recorded(field_key(start_screen::OPEN_PATH_KEY)).bounds.width());
+            // The column runs from the Open field to the end of its "..." button.
+            const std::vector<const kit::record_item *> picks = all_recorded("pick");
+            REQUIRE_FALSE(picks.empty());
+            const f32 columnStart = recorded(field_key(start_screen::OPEN_PATH_KEY)).bounds.min.x;
+            const f32 columnWidth = picks[0]->bounds.max.x - columnStart;
+            CHECK(shown->bounds.width() <= columnWidth + 0.5f);
             // An Open attempt says its own outcome, and later frames keep it.
             CONJURE_CHECK_ERROR(screen.open_project(application.context(), ""), core::error_code::INVALID_ARGUMENT);
             const std::string attempt = screen.open_problem();
@@ -842,8 +852,12 @@ TEST_SUITE("editor/ui/start_screen") {
         const kit::record_item *name = find_text(kit::widget_kind::LABEL, longName);
         REQUIRE(missing != nullptr);
         REQUIRE(name != nullptr);
-        // The column is the path field's width; the name ends in an ellipsis before the note, which ends in it.
-        const kit::rect column = recorded(field_key(start_screen::OPEN_PATH_KEY)).bounds;
+        // The column runs from the Open field to the end of its "..." button; the name ends in an ellipsis before
+        // the note, which ends in it.
+        const std::vector<const kit::record_item *> picks = all_recorded("pick");
+        REQUIRE_FALSE(picks.empty());
+        const kit::rect field = recorded(field_key(start_screen::OPEN_PATH_KEY)).bounds;
+        const kit::rect column{field.min, math::vec2(picks[0]->bounds.max.x, field.max.y)};
         CHECK(missing->bounds.max.x <= column.max.x + 0.5f);
         CHECK(name->bounds.max.x <= missing->bounds.min.x);
         CHECK(name->bounds.min.x == doctest::Approx(column.min.x));

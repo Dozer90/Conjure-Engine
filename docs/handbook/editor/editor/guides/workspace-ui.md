@@ -164,11 +164,14 @@ Themes... only show and hide panels (UI state), and the other items whose label 
 A menu whose items are all disabled shows its title disabled: on the start screen that is true of Assets, Entity,
 Play and Window, while File, Edit and Help stay usable.
 
-There is no native file dialog: the dialogs take a typed or pasted path and check it before anything is sent, so a
-typo gets a sentence that says what to do (`dialog_problem()`). Open project takes the project's folder or its
-`project.json`, with or without the quotes a file manager adds when it copies a path. New project takes a name,
-which becomes the project's own folder, and the folder to create it in; a folder of that name may exist only when it
-is empty. Import's Into names a folder under `assets://` that the file is copied into under its own name.
+The menu dialogs (New project..., Open project..., Import...) take a typed or pasted path and check it before
+anything is sent, so a typo gets a sentence that says what to do (`dialog_problem()`). The start screen, the Assets
+panel's import field, the Export dialog and the Theme editor also have "..." beside their path fields
+(`kit::path_field`), which opens the system's file or folder picker and fills the field with the path chosen. Open
+project takes the project's folder or its `project.json`, with or without the quotes a file manager adds when it
+copies a path. New project takes a name, which becomes the project's own folder, and the folder to create it in; a
+folder of that name may exist only when it is empty. Import's Into names a folder under `assets://` that the file is
+copied into under its own name.
 
 New script takes a class name and a template (`Behaviour` or `Empty`) and saves `scripts/<name>.cs` in the `Game`
 namespace. The dialog refuses a name that is not a C# class name before anything is sent. Compile scripts is enabled

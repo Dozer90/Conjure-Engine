@@ -1187,6 +1187,11 @@ nav:
                   - "mouse_move_event": handbook/engine/platform/event/mouse-move-event.md
                   - "mouse_scroll_event": handbook/engine/platform/event/mouse-scroll-event.md
                   - "text_event": handbook/engine/platform/event/text-event.md
+              - "file_picker.h":
+                  - handbook/engine/platform/file-picker.md
+                  - "file_picker": handbook/engine/platform/file-picker/file-picker.md
+                  - "file_picker_filter": handbook/engine/platform/file-picker/file-picker-filter.md
+                  - "file_picker_request": handbook/engine/platform/file-picker/file-picker-request.md
               - "gamepad.h": handbook/engine/platform/gamepad.md
               - "input.h":
                   - handbook/engine/platform/input.md
@@ -2115,6 +2120,7 @@ nav:
                   - "kit::colour_swatch_props": handbook/editor/editor/kit/fields/kit-colour-swatch-props.md
                   - "kit::enum_field_props": handbook/editor/editor/kit/fields/kit-enum-field-props.md
                   - "kit::number_field_props": handbook/editor/editor/kit/fields/kit-number-field-props.md
+                  - "kit::path_field_props": handbook/editor/editor/kit/fields/kit-path-field-props.md
                   - "kit::reference_field_props": handbook/editor/editor/kit/fields/kit-reference-field-props.md
                   - "kit::search_field_props": handbook/editor/editor/kit/fields/kit-search-field-props.md
                   - "kit::text_field_props": handbook/editor/editor/kit/fields/kit-text-field-props.md
@@ -2136,6 +2142,8 @@ nav:
                   - "kit::canary_report": handbook/editor/editor/kit/kit-context/kit-canary-report.md
                   - "kit::current_kit_scope": handbook/editor/editor/kit/kit-context/kit-current-kit-scope.md
                   - "kit::kit_context": handbook/editor/editor/kit/kit-context/kit-kit-context.md
+                  - "kit::path_picker": handbook/editor/editor/kit/kit-context/kit-path-picker.md
+                  - "kit::path_request": handbook/editor/editor/kit/kit-context/kit-path-request.md
                   - "kit::stock_canary_scope": handbook/editor/editor/kit/kit-context/kit-stock-canary-scope.md
                   - "kit::stock_colour": handbook/editor/editor/kit/kit-context/kit-stock-colour.md
                   - "kit::width_store": handbook/editor/editor/kit/kit-context/kit-width-store.md

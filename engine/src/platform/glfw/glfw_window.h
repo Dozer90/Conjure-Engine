@@ -146,6 +146,20 @@ namespace conjure::platform::glfw {
             [[nodiscard]] core::result<std::string> clipboard_text() const override;
             [[nodiscard]] core::result<void> set_clipboard_text(std::string_view text) override;
 
+            /// <summary>
+            /// Waits up to 'seconds' for the system's events outside pump_events(), while a file picker waits for the
+            /// person (file_picker.h), then lets 'filter' edit the pending events from index 'from' on (those the
+            /// dialog's waits recorded); what stays goes out with the next pump.
+            /// </summary>
+            void wait_events(f64 seconds, usize from, void (*filter)(std::vector<event> &pending, usize from));
+
+            /// <summary>
+            /// How many events wait for the next pump: where a file picker's waits start recording.
+            /// </summary>
+            [[nodiscard]] usize pending_event_count() const noexcept {
+                return mPending.size();
+            }
+
             /*---------------------------------------------------------------*/
             // Process-wide callbacks dispatched by glfw_context
 

@@ -18,6 +18,7 @@ conjure_add_test_module(platform
         test_button_action.cpp
         test_content_scale.cpp
         test_event.cpp
+        test_file_picker.cpp
         test_gamepad.cpp
         test_input.cpp
         test_input_state.cpp

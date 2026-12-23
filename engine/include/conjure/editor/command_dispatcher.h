@@ -125,6 +125,13 @@ namespace conjure::editor {
             /// </summary>
             void cancel_all(protocol_error_code code, std::string_view message);
 
+            /// <summary>
+            /// Moves the deadline of every pending request 'seconds' later: time the editor stood still where no
+            /// request could complete (a system file dialog the person had open, #316) does not count against their
+            /// timeout. The editor's file picker calls it with how long its dialog was up. 0 or less changes nothing.
+            /// </summary>
+            void extend_deadlines(f64 seconds) noexcept;
+
             [[nodiscard]] usize pending_count(u32 clientId) const noexcept;
             [[nodiscard]] usize pending_count() const noexcept {
                 return mPending.size();
