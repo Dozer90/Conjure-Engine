@@ -107,6 +107,10 @@ namespace {
     // How long step 3 waits for `dotnet --version` (find_dotnet_sdk) at most; a smaller process timeout wins.
     constexpr f64 DOTNET_PROBE_TIMEOUT_SECONDS = 120.0;
 
+    // The longest path of a program that Windows starts, measured with conjure_runtime.exe on Windows 11: one of 252
+    // characters ends with STATUS_NAME_TOO_LONG before main, whether or not long paths are turned on in Windows.
+    constexpr usize LONGEST_PROGRAM_PATH = 251;
+
     [[nodiscard]] core::error export_error(std::string_view step, std::string_view detail) {
         return core::make_error(engine_error::EXPORT_FAILED, std::format("export step '{}' failed: {}", step, detail));
     }
@@ -898,13 +902,13 @@ namespace {
     }
 
     /// <summary>
-    /// The warning about an exported game in 'folder' that Windows cannot start from there: it starts no program whose
-    /// path, or the path of a library beside it, is past its classic limit. Empty for a shorter folder and on Linux and
-    /// macOS, which have no such limit. The files are complete, so the folder can be moved or zipped.
+    /// The warning about an exported game in 'folder' (absolute) that Windows cannot start from there because the
+    /// program's path is longer than LONGEST_PROGRAM_PATH. Empty for a shorter folder and on Linux and macOS, which
+    /// have no such limit. The files are complete, so the folder can be moved or zipped.
     /// </summary>
     [[nodiscard]] std::string deep_game_warning(const std::filesystem::path &folder) {
         const std::filesystem::path program = folder / export_pipeline::runtime_executable_name();
-        if (core::native_path(program) == program) {
+        if (CONJURE_PLATFORM_WINDOWS == 0 || program.native().size() <= LONGEST_PROGRAM_PATH) {
             return {};
         }
         return std::format(

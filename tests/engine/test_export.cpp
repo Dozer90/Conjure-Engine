@@ -899,6 +899,25 @@ TEST_SUITE("engine/export") {
         CHECK(cooked.run() == 0);
     }
 
+    TEST_CASE("regression - code sweep F190 export_pipeline warns from the first path Windows starts no program with") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_long_start");
+        const project loaded = engine_test::write_project(directory.path() / "project", "long");
+        write_distribution(directory);
+        const std::filesystem::path base = long_directory(directory, 160);
+        const auto warnings = [&](usize programLength) {
+            const usize folderLength = programLength - runtime_name().size() - 1;
+            REQUIRE(base.native().size() + 2 < folderLength);
+            const std::filesystem::path outputDir = base / std::string(folderLength - base.native().size() - 1, 'o');
+            REQUIRE((outputDir / runtime_name()).native().size() == programLength);
+            const core::result<export_report> ran = export_with_runtime(loaded, directory, outputDir, false);
+            CONJURE_REQUIRE_OK(ran);
+            return count_warnings(ran.value(), CANNOT_START_WARNING);
+        };
+        CHECK(warnings(251) == 0);
+        CHECK(warnings(252) == (CONJURE_PLATFORM_WINDOWS ? usize{1} : usize{0}));
+    }
+
     TEST_CASE("regression - code sweep F190 export_pipeline a native module in a folder Windows starts no tool in is "
       "refused before anything is written") {
         log_capture logs = {};
