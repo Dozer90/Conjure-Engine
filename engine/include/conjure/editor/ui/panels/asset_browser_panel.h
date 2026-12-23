@@ -61,7 +61,8 @@
 // - Deleting the file behind the open scene asks first: a dialog, "Delete open scene", whose Close and delete closes
 //   the scene and deletes its file (code sweep F656; disabled while playing, as the command refuses it then; a press
 //   of it alone confirms, never Enter, as it destroys); every other asset is deleted at once and comes back with
-//   undo.
+//   undo. When that file is gone the open scene is the only copy left: the dialog says so, that Save writes the file
+//   back and that undo cannot bring the scene back, and its button is Remove.
 // - Without an asset database (no project, or a cooked one), or without an asset or a folder, the panel says so; a
 //   filter that matches nothing shows an empty state whose Clear filter brings the rows back.
 // - Files dropped on the editor window from the system (the workspace hands them over, offer_drop) are imported when
@@ -122,6 +123,7 @@ namespace conjure::editor::ui {
             static constexpr std::string_view INSTANTIATE_ITEM = "instantiate";
             static constexpr std::string_view COPY_UUID_ITEM = "copy_uuid";
             static constexpr std::string_view DELETE_ITEM = "delete";
+            static constexpr std::string_view MISSING_DIALOG_KEY = "remove_missing";
             static constexpr std::string_view DELETE_DIALOG_KEY = "delete_open_scene";
             static constexpr std::string_view NO_DATABASE_KEY = "no_database";
             static constexpr std::string_view FOLDERS_KEY = "tree";
@@ -190,6 +192,19 @@ namespace conjure::editor::ui {
             };
 
             /// <summary>
+            /// A Delete on an asset whose file is gone, waiting for its answer: asset.delete refused it, as scenes or
+            /// prefabs still use the asset.
+            /// </summary>
+            struct missing_delete {
+                std::string uuid = "";
+                std::string path = "";
+                std::vector<std::string> users = {};    // the paths of those that use it, not all when they are many
+                usize count = 0;                        // how many use it
+                bool taken = false;                     // another asset has its path now
+                bool closesScene = false;               // it is the open scene's, which Remove closes
+            };
+
+            /// <summary>
             /// An asset the panel may list: its path below assets://, its record's index, and whether its file is gone.
             /// </summary>
             struct listed_asset {
@@ -230,8 +245,14 @@ namespace conjure::editor::ui {
             std::string mFilter = "";
             std::string mImportPath = "";
             std::string mSelectedPath = "";
+            std::unique_ptr<missing_delete> mPendingMissing{};  // an asset whose file is gone and that is still used
+            bool mAskMissingRequested = false;          // its question opens at the panel's own level on the next draw
             std::string mPendingDeleteUuid = "";        // the open scene's asset, waiting for the confirmation
             std::string mPendingDeletePath = "";
+            bool mPendingDeleteGone = false;            // its file is gone: the question says what Remove costs
+            // The records a waiting question was last checked against: the disk is read again when they change.
+            const assets::asset_database *mAskedDatabase = nullptr;
+            u64 mAskedRevision = 0;
             std::optional<std::string> mOpenSceneRequest = std::nullopt;   // a scene to open, for the workspace
             std::vector<std::string> mDropOffer = {};   // the paths dropped on the window, for the next draw
             std::unique_ptr<drop_plan> mPendingPlan{};      // a drop that asks first, kept for its answer
@@ -267,6 +288,9 @@ namespace conjure::editor::ui {
             /// The Delete action of a row (tests call it directly). An asset is deleted at once through asset.delete.
             /// The file behind the open scene is not: it becomes the pending delete, and the next draw opens the
             /// confirmation dialog whose buttons are confirm_pending_delete() and cancel_pending_delete().
+            /// An asset whose file is gone leaves the list, at once when no scene or prefab uses it and after a
+            /// question that names them otherwise (confirm_missing_delete, cancel_missing_delete). A question that
+            /// already waits is dropped for the new one.
             /// </summary>
             void request_delete(editor_context &context, std::string_view uuid, std::string_view path);
 
@@ -288,9 +312,30 @@ namespace conjure::editor::ui {
             /// The dialog's "Close and delete": one asset.delete with closeOpenScene, which deletes the scene's
             /// file and closes the scene (unsaved changes are dropped). Nothing happens when no delete is pending.
             /// While playing or paused the command refuses closeOpenScene, so nothing is sent and the delete stays
-            /// pending: the dialog disables the button and asks to stop playing first.
+            /// pending: the dialog disables the button and asks to stop playing first. When the file went away or came
+            /// back since the question was put, nothing is sent either and the dialog asks about what is there now.
+            /// A scene whose file is gone and that others use turns into the question that names them.
             /// </summary>
             void confirm_pending_delete(editor_context &context);
+
+            /// <summary>
+            /// True while the question for removing an asset whose file is gone waits for an answer.
+            /// </summary>
+            [[nodiscard]] bool has_pending_missing_delete() const noexcept {
+                return mPendingMissing != nullptr;
+            }
+
+            /// <summary>
+            /// The question's "Remove": takes the asset off the list though scenes or prefabs use it (undo brings it
+            /// back), and closes the open scene when it is that scene's (not while playing: the question stays then).
+            /// Nothing without a pending one, or when the file is back.
+            /// </summary>
+            void confirm_missing_delete(editor_context &context);
+
+            /// <summary>
+            /// The question's "Cancel": the asset stays listed.
+            /// </summary>
+            void cancel_missing_delete() noexcept;
 
             /// <summary>
             /// The dialog's "Cancel": forgets the pending delete; the scene and its file stay.
@@ -466,6 +511,30 @@ namespace conjure::editor::ui {
             /// </summary>
             void choose_view(editor_context &context, assets_view view);
             void draw_delete_confirmation(editor_context &context);
+            void draw_missing_question(editor_context &context);
+
+
+            /// <summary>
+            /// Sends asset.delete, and puts the question for a missing asset when it is refused because others use it.
+            /// </summary>
+            void send_delete(editor_context &context, std::string_view uuid, std::string_view path, bool closesScene);
+
+            /// <summary>
+            /// Remembers the records the waiting question was checked against.
+            /// </summary>
+            void note_question_checked(editor_context &context);
+
+            /// <summary>
+            /// True once for each change of the asset records since then: the disk is read again only for one, not
+            /// every frame.
+            /// </summary>
+            [[nodiscard]] bool question_is_stale(editor_context &context);
+
+            /// <summary>
+            /// False once the asset is gone from the records or its file is back while the question for it waits. Reads
+            /// the disk (support::presence_of, the test of asset.delete), and updates what the question says.
+            /// </summary>
+            [[nodiscard]] bool missing_delete_applies(editor_context &context);
             void draw_import_question(editor_context &context);
             void draw_import_progress();
             void cancel_pending_import() noexcept;

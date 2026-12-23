@@ -385,6 +385,8 @@ flags and header padding as `PACK_CORRUPT`, because the content hash covers only
 When the source is already gone, `capture_missing_asset()` stores its family of records, dependencies
 and exact optional sidecar. `restore_missing_asset()` restores only that missing family after checking
 the destination and all claimed ids. A returned source, a new owner or an occupied sidecar stops it.
+A missing asset whose path another asset has taken (`is_shadowed()`) is only its records: deleting,
+capturing and restoring it leave the file and the sidecar at the path alone.
 
 For several primaries, `delete_assets()` preflights the whole group and stages all its files before
 removing any. A single pass erases selected records and their children, collecting blob ids at the

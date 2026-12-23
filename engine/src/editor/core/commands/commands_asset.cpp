@@ -102,6 +102,7 @@ namespace conjure::editor {
         std::vector<asset_edit> together = {};
         bool removal = false;
         bool missing = false;
+        bool recordOnly = false;        // a missing asset whose path another one has: no file belongs to the step
         bool kept = false;
     };
 
@@ -353,6 +354,15 @@ namespace conjure::editor::support {
             if (owner.has_value() && *owner != edit.path) {
                 check.moved = *owner;
                 return false;
+            }
+            if (edit.recordOnly) {
+                // What is at the path is another asset's, whatever happened to it since.
+                gone = !undo && !owner.has_value();
+                if (undo || gone) {
+                    return !owner.has_value();
+                }
+                const auto family = database->capture_missing_asset(edit.id);
+                return family.has_value() && stamp(family.value()) == edit.written;
             }
             const auto atPath = database->find_by_path(edit.path);
             core::vfs::file_system &files = context.filesystem();
@@ -1111,9 +1121,12 @@ namespace conjure::editor::support {
             editor_context &context = invocation.context;
             if (!bool_or(invocation.args, "closeOpenScene", false)) {
                 return invalid_args(std::format(
-                  "'{}' is the open scene: pass closeOpenScene: true to close it (unsaved changes are dropped) and "
-                  "delete it, or run scene.close first",
-                  path
+                  "'{}' is the open scene: pass closeOpenScene: true to close it ({}) and delete it, or run "
+                  "scene.close first",
+                  path,
+                  absent(context.filesystem(), path) ?
+                    "its file is gone, so what is open is the only copy: scene.save writes it back" :
+                    "unsaved changes are dropped"
                 ));
             }
             const bool historyInUse = context.dispatcher().in_batch() || context.dispatcher().replaying() ||
@@ -1930,11 +1943,17 @@ namespace conjure::editor::support {
                     }
                 }
             }
-            // An unsaved addition counts as well as what is still in the saved file.
-            if (context.has_scene() && context.scene_dirty() && context.play().is_editing()) {
-                const auto snapshot = scene::capture(context.scene());
-                if (snapshot.has_value()) {
-                    for (const auto &id : document_asset_ids(context, snapshot.value().archive)) {
+            // An unsaved addition counts as well as what is still in the saved file. During play it is in the snapshot,
+            // which play.stop puts back.
+            if (context.has_scene() && (context.scene_dirty() || !context.play().is_editing())) {
+                std::optional<core::result<scene::scene_snapshot>> captured = {};
+                const scene::scene_snapshot *edited = context.play().snapshot();
+                if (edited == nullptr) {
+                    captured.emplace(scene::capture(context.scene()));
+                    edited = captured->has_value() ? &captured->value() : nullptr;
+                }
+                if (edited != nullptr) {
+                    for (const auto &id : document_asset_ids(context, edited->archive)) {
                         if (reached.contains(id)) {
                             note(id, context.scene_path().empty() ?
                               std::string(context.scene().name()) : context.scene_path());
@@ -1990,12 +2009,16 @@ namespace conjure::editor::support {
             edit->path = path;
             edit->removal = true;
             edit->missing = true;
+            edit->recordOnly = database.is_shadowed(id);
             edit->written = stamp(family.value());
             command_inverse inverse = {};
             inverse.name = "asset.restore";
             inverse.args = core::json::object({
               {"path", path}, {"missingUuid", id.to_string()}, {"missingBase64", base64_encode(family.value())}
             });
+            if (edit->recordOnly) {
+                inverse.args.set("recordOnly", true);
+            }
             inverse.fileEdit = std::move(edit);
             return inverse;
         }
@@ -2149,7 +2172,7 @@ namespace conjure::editor::support {
                     CONJURE_TRY(check_open_scene_delete(invocation, path));
                     closeScene = true;
                 }
-                const bool gone = absent(context.filesystem(), path);
+                const bool gone = presence_of(context, id) != source_presence::THERE;
                 // A group must be able to register every restored member before any import. A scan's
                 // temporary id for damaged or duplicate metadata cannot be registered by add_file.
                 if (group && !gone && (record->status == assets::asset_record_status::META_INVALID ||
@@ -2731,6 +2754,12 @@ namespace conjure::editor::support {
             if (!restored.has_value()) {
                 bool unchanged = true;
                 for (const auto member : members) {
+                    if (member["args"]["recordOnly"].as_bool()) {
+                        // What is at its path was never this member's.
+                        const auto id = core::uuid::parse(member["args"]["missingUuid"].as_string());
+                        unchanged = unchanged && !(id.has_value() && database->contains(*id));
+                        continue;
+                    }
                     const auto path = member["args"]["path"].as_string();
                     const auto owner = database->find_by_path(path);
                     const bool waiting = owner.has_value() &&
@@ -3145,12 +3174,15 @@ namespace conjure::editor::support {
           make_command(
             "asset.delete",
             "Pass one asset, or a non-empty assets array of distinct primary assets for a single atomic delete. "
-            "For a missing source, removes its record and remaining .meta. If scenes or prefabs reference it, "
+            "For a missing source, removes its record and remaining .meta, or its record alone when another asset has "
+            "its path now. If scenes or prefabs reference it, "
             "requires force and reports missingSource, path, count and up to 20 paths in references on refusal. "
             "Deletes an asset (source, .meta and cooked blobs) or an empty folder; undo restores it with the same "
             "uuid. The file behind the open scene is refused unless closeOpenScene is true, which also closes the "
             "scene (unsaved changes are dropped and the undo history cleared; undoing the delete restores the file "
-            "without reopening it). Deleting the project's startup scene succeeds and emits warning "
+            "without reopening it). When that file is missing, the open scene is the only copy: scene.save writes it "
+            "back, and undoing the delete restores the record alone. "
+            "Deleting the project's startup scene succeeds and emits warning "
             "{code: \"STARTUP_SCENE_DELETED\"}. previous is what an import's undo passes: the .meta (metaBase64) and "
             "the record (registered) that were there before the file came, which are left as they were.",
             R"({"type":"object","properties":{"asset":{"type":"string"},"closeOpenScene":{"type":"boolean"},)"
@@ -3229,7 +3261,7 @@ namespace conjure::editor::support {
             "Restoring a different importer can change the slot's type.",
             R"({"type":"object","properties":{"path":{"type":"string"},"contentBase64":{"type":"string"},)"
             R"("deleted":{"type":"array","items":{"type":"object"}},"deferImport":{"type":"boolean"},)"
-            R"("missingBase64":{"type":"string"},"missingUuid":{"type":"string"},)"
+            R"("missingBase64":{"type":"string"},"missingUuid":{"type":"string"},"recordOnly":{"type":"boolean"},)"
             R"("metaBase64":{"type":"string"}},"required":["path"]})",
             R"({"type":"object","properties":{"uuid":{"type":"string"},"path":{"type":"string"},)"
             R"("revision":{"type":"integer"}}})",

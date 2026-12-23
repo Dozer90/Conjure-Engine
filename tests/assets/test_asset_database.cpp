@@ -823,6 +823,62 @@ TEST_SUITE("assets/asset_database") {
         }
     }
 
+    TEST_CASE("regression - #382 a missing asset beside another one at its path is only its records") {
+        pipeline_fixture fixture = {};
+        fixture.write_source("top.ta", "sub Part\nmodel");
+        fixture.scan_and_import();
+        const asset_id lost = fixture.id_of("top.ta");
+        const asset_id part = fixture.id_of("top.ta#Part");
+        auto &files = *fixture.fileSystem;
+        auto &database = *fixture.database;
+        CHECK_FALSE(database.is_shadowed(lost));
+        CONJURE_REQUIRE_OK(files.remove("assets/top.ta"));
+        CONJURE_REQUIRE_OK(files.remove("assets/top.ta.meta"));
+        CONJURE_REQUIRE_OK(database.mark_source_missing(lost));
+        CHECK_FALSE(database.is_shadowed(lost));   // nothing has its path yet
+        fixture.write_source("top.ta", "sub Part\nnew work");
+        fixture.scan_and_import();
+        const asset_id owner = fixture.id_of("top.ta");
+        REQUIRE(owner != lost);
+        const auto meta = files.read_text_file("assets/top.ta.meta");
+        CONJURE_REQUIRE_OK(meta);
+        bool live = true;
+        SUBCASE("the other asset has its file") {}
+        SUBCASE("the other asset lost its file too") {
+            CONJURE_REQUIRE_OK(files.remove("assets/top.ta"));
+            CONJURE_REQUIRE_OK(database.mark_source_missing(owner));
+            live = false;
+        }
+        CHECK(database.is_shadowed(lost));
+        CHECK_FALSE(database.is_shadowed(owner));
+
+        const auto backup = database.capture_missing_asset(lost);
+        CONJURE_REQUIRE_OK(backup);
+        for (u32 pass = 0; pass < 2; ++pass) {
+            CAPTURE(pass);
+            CONJURE_REQUIRE_OK(database.delete_asset(lost));
+            CHECK_FALSE(database.contains(lost));
+            CHECK_FALSE(database.contains(part));
+            const asset_id ownPart = fixture.id_of("top.ta#Part");
+            const auto after = files.read_text_file("assets/top.ta.meta");
+            CONJURE_REQUIRE_OK(after);
+            CHECK(after.value() == meta.value());
+            CHECK(files.exists("assets/top.ta") == live);
+
+            CONJURE_REQUIRE_OK(database.restore_missing_asset(lost, "assets://top.ta", backup.value()));
+            CHECK(database.is_shadowed(lost));
+            CHECK(database.status_of(part) == asset_record_status::MISSING_SOURCE);
+            CHECK(database.find_by_path("assets://top.ta") == owner);
+            CHECK(database.find_by_path("assets://top.ta#Part") == ownPart);
+            CHECK(files.exists("assets/top.ta") == live);
+        }
+        // A backup that claims both the record alone and a sidecar is none of this database's.
+        auto damaged = backup.value();
+        damaged.front() = std::byte{2};
+        CONJURE_REQUIRE_OK(database.delete_asset(lost));
+        CHECK_FALSE(database.restore_missing_asset(lost, "assets://top.ta", damaged).has_value());
+    }
+
     TEST_CASE("regression - #382 a missing asset never overwrites files or takes an id back from a new owner") {
         pipeline_fixture fixture(PROBED_DATABASE);
         fixture.write_source("top.ta", "sub Part\nmodel");

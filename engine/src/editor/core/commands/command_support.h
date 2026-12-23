@@ -70,6 +70,21 @@ namespace conjure::editor::support {
     [[nodiscard]] core::error read_failure(std::string_view path, const core::error &failure);
 
     /// <summary>
+    /// Where the file of a registered asset is.
+    /// </summary>
+    enum class source_presence : u8 {
+        THERE,          // something is at its path, or the path cannot be examined
+        GONE,           // nothing is
+        TAKEN           // the file is gone and another asset has its path now (asset_database::is_shadowed)
+    };
+
+    /// <summary>
+    /// The one test, by the disk and not by the record's status, that asset.delete applies to tell a missing asset
+    /// from one with a file, and the asset browser before it asks about one. It reads the disk: not for every frame.
+    /// </summary>
+    [[nodiscard]] source_presence presence_of(editor_context &context, const assets::asset_id &id);
+
+    /// <summary>
     /// The on-disk path an argument names (docs/design/04_editor.md D24, code sweep F187). An absolute path is
     /// taken as it is. A relative one is joined to the root of the open project, never left to the editor's
     /// working directory, which a protocol client neither chose nor knows. Two cases stay as given: an empty

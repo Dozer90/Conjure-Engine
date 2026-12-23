@@ -66,13 +66,15 @@ Result:
 Flags: `mutates`, `requires_project`, `on_disk`
 
 Pass one asset, or a non-empty assets array of distinct primary assets for a single atomic delete. For a missing
-source, removes its record and remaining .meta. If scenes or prefabs reference it, requires force and reports
-missingSource, path, count and up to 20 paths in references on refusal. Deletes an asset (source, .meta and cooked
-blobs) or an empty folder; undo restores it with the same uuid. The file behind the open scene is refused unless
-closeOpenScene is true, which also closes the scene (unsaved changes are dropped and the undo history cleared;
-undoing the delete restores the file without reopening it). Deleting the project's startup scene succeeds and emits
-warning {code: "STARTUP_SCENE_DELETED"}. previous is what an import's undo passes: the .meta (metaBase64) and the
-record (registered) that were there before the file came, which are left as they were.
+source, removes its record and remaining .meta, or its record alone when another asset has its path now. If scenes
+or prefabs reference it, requires force and reports missingSource, path, count and up to 20 paths in references on
+refusal. Deletes an asset (source, .meta and cooked blobs) or an empty folder; undo restores it with the same uuid.
+The file behind the open scene is refused unless closeOpenScene is true, which also closes the scene (unsaved
+changes are dropped and the undo history cleared; undoing the delete restores the file without reopening it). When
+that file is missing, the open scene is the only copy: scene.save writes it back, and undoing the delete restores
+the record alone. Deleting the project's startup scene succeeds and emits warning {code: "STARTUP_SCENE_DELETED"}.
+previous is what an import's undo passes: the .meta (metaBase64) and the record (registered) that were there before
+the file came, which are left as they were.
 
 Arguments:
 
@@ -203,6 +205,7 @@ Arguments:
 | `deferImport` | `boolean` | no | |
 | `missingBase64` | `string` | no | |
 | `missingUuid` | `string` | no | |
+| `recordOnly` | `boolean` | no | |
 | `metaBase64` | `string` | no | |
 
 Result:

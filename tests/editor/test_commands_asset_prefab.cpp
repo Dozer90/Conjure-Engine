@@ -5377,6 +5377,54 @@ TEST_SUITE("editor/commands_asset_prefab") {
         (void) editor.ok("entity.get", core::json::object({{"entity", "Kept"}}));
     }
 
+    TEST_CASE("regression - #382 asset.delete of the open scene whose file is gone says what it costs") {
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("Kept");
+        (void) editor.ok("scene.save");
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto id = database.find_by_path(TEST_SCENE);
+        REQUIRE(id.has_value());
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(test_scene_file(editor), error));
+        const auto refused = editor.send("asset.delete", core::json::object({{"asset", TEST_SCENE}}));
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorMessage.find("the only copy") != std::string::npos);
+        CHECK(refused.errorMessage.find("scene.save") != std::string::npos);
+        CHECK(editor.context().has_scene());
+
+        // As told: the scene is closed, and undo lists the asset again without the file or the scene.
+        (void) editor.ok("asset.delete", core::json::object({{"asset", TEST_SCENE}, {"closeOpenScene", true}}));
+        CHECK_FALSE(editor.context().has_scene());
+        CHECK_FALSE(database.contains(*id));
+        (void) editor.ok("history.undo");
+        CHECK(database.contains(*id));
+        CHECK_FALSE(std::filesystem::exists(test_scene_file(editor)));
+        CHECK_FALSE(editor.context().has_scene());
+    }
+
+    TEST_CASE("regression - #382 asset.delete leaves the scene that took a missing scene's path alone") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto lost = database.find_by_path(TEST_SCENE);
+        REQUIRE(lost.has_value());
+        std::error_code error = {};
+        const auto file = test_scene_file(editor);
+        REQUIRE(std::filesystem::remove(assets::meta_path_of(file.generic_string()), error));
+        CONJURE_REQUIRE_OK(database.scan());
+        const auto owner = database.find_by_path(TEST_SCENE);
+        REQUIRE(owner.has_value());
+        REQUIRE(owner != lost);
+        REQUIRE(database.is_shadowed(*lost));
+
+        // The open scene is the other asset's: nothing asks for closeOpenScene, and nothing is closed.
+        const auto deleted = editor.ok("asset.delete", core::json::object({{"asset", lost->to_string()}}));
+        CHECK_FALSE(deleted.root()["closedScene"].as_bool(true));
+        CHECK(editor.context().has_scene());
+        CHECK(std::filesystem::exists(file));
+        CHECK(database.find_by_path(TEST_SCENE) == owner);
+    }
+
     TEST_CASE("asset.delete - closeOpenScene changes nothing for an asset that is not the open scene") {
         editor_test::headless_editor editor = {};
         (void) editor.create_entity("Kept");
@@ -6046,6 +6094,101 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(refused.errorDetails.root()["count"].as_u64() == 1);
         CHECK(refused.errorDetails.root()["references"][0].as_string() == TEST_SCENE);
         CHECK(editor.context().scene_dirty());
+    }
+
+    TEST_CASE("regression - #382 an edit made before play counts as a use of a missing asset during play") {
+        editor_test::headless_editor editor = {};
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        constexpr std::string_view PATH = "assets://textures/sky.png";
+        const auto file = editor_test::write_tiny_png(editor.project_directory() / "assets" / "textures" / "sky.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", PATH}}));
+        const auto texture = database.find_by_path(PATH);
+        REQUIRE(texture.has_value());
+        (void) editor.ok("scene.save");
+        const auto sprite = core::json::object({{"texture", texture->to_string()}});
+        const auto components = core::json::object({{"conjure.renderer.sprite", sprite}});
+        const std::string sky = std::string(editor.ok(
+          "entity.create",
+          core::json::object({{"name", "Sky"}, {"components", components}})
+        ).root()["guid"].as_string());
+        (void) editor.ok("play.start");
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(file, error));
+        SUBCASE("the game still has it") {}
+        SUBCASE("the game destroyed it, and play.stop brings it back") {
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", sky}}));
+        }
+        const auto refused = editor.send("asset.delete", core::json::object({{"asset", PATH}}));
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorDetails.root()["count"].as_u64() == 1);
+        CHECK(refused.errorDetails.root()["references"][0].as_string() == TEST_SCENE);
+        CHECK(database.contains(*texture));
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("regression - #382 a missing asset beside another one at its path goes alone and comes back alone") {
+        const auto exercise = [](bool live, bool group) {
+            CAPTURE(live);
+            CAPTURE(group);
+            editor_test::headless_editor editor = {};
+            auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+            const auto root = editor.project_directory() / "assets";
+            const auto file = editor_test::write_tiny_png(root / "rock.png");
+            const auto meta = root / "rock.png.meta";
+            (void) editor.ok("asset.import", core::json::object({{"source", "rock.png"}}));
+            (void) editor.ok("asset.create_material", core::json::object({{"path", "sand"}}));
+            const auto lost = database.find_by_path("assets://rock.png");
+            REQUIRE(lost.has_value());
+            const auto sprite = core::json::object({{"texture", lost->to_string()}});
+            const auto components = core::json::object({{"conjure.renderer.sprite", sprite}});
+            (void) editor.ok("entity.create", core::json::object({{"name", "Rock"}, {"components", components}}));
+            std::error_code error = {};
+            REQUIRE(std::filesystem::remove(meta, error));
+            CONJURE_REQUIRE_OK(database.scan());
+            const auto owner = database.find_by_path("assets://rock.png");
+            REQUIRE(owner.has_value());
+            REQUIRE(owner != lost);
+            if (!live) {
+                REQUIRE(std::filesystem::remove(file, error));
+                CONJURE_REQUIRE_OK(database.mark_source_missing(*owner));
+            }
+            const auto sidecar = editor_test::read_text_file(meta);
+            const auto untouched = [&]() {
+                CHECK(std::filesystem::exists(file) == live);
+                CHECK(editor_test::read_text_file(meta) == sidecar);
+                CHECK(database.find_by_path("assets://rock.png") == owner);
+            };
+
+            // The scene still names the lost one: it is asked about as any missing asset is.
+            core::json::document args = core::json::object({{"asset", lost->to_string()}});
+            if (group) {
+                args = core::json::object({{"assets", core::json::array({lost->to_string(), "sand.cmat"})}});
+            }
+            const auto refused = editor.send("asset.delete", args);
+            REQUIRE_FALSE(refused.ok);
+            CHECK(refused.errorDetails.root()["missingSource"].as_bool());
+            CHECK(database.contains(*lost));
+
+            args.set("force", true);
+            (void) editor.ok("asset.delete", args);
+            CHECK_FALSE(database.contains(*lost));
+            untouched();
+            for (u32 pass = 0; pass < 2; ++pass) {
+                CAPTURE(pass);
+                (void) editor.ok("history.undo");
+                CHECK(database.is_shadowed(*lost));
+                CHECK(std::filesystem::exists(root / "sand.cmat"));
+                untouched();
+                (void) editor.ok("history.redo");
+                CHECK_FALSE(database.contains(*lost));
+                CHECK(std::filesystem::exists(root / "sand.cmat") == !group);
+                untouched();
+            }
+        };
+        for (const bool live : {true, false}) {
+            exercise(live, false);
+            exercise(live, true);
+        }
     }
 
     TEST_CASE("regression - #382 a missing file or sidecar that comes back is protected in both directions") {

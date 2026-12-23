@@ -448,7 +448,8 @@ namespace conjure::assets {
             [[nodiscard]] bool was_uuid_taken_from(const asset_id &id, std::string_view assetPath) const;
 
             /// <summary>
-            /// Deletes the source, its .meta, its blobs and its records.
+            /// Deletes the source, its .meta, its blobs and its records. Of a shadowed asset (is_shadowed) only its
+            /// records and blobs go: the files at its path belong to the other asset.
             /// </summary>
             [[nodiscard]] core::result<void> delete_asset(const asset_id &id);
 
@@ -477,14 +478,16 @@ namespace conjure::assets {
 
             /// <summary>
             /// Captures a primary whose file is absent, its children and its optional .meta for undo. The watcher
-            /// need not have run. Main thread only. The result is opaque and valid only within this database.
+            /// need not have run. Of a shadowed primary (is_shadowed) only the records are captured. Main thread
+            /// only. The result is opaque and valid only within this database.
             /// </summary>
             [[nodiscard]] core::result<std::vector<std::byte>> capture_missing_asset(const asset_id &id) const;
 
             /// <summary>
             /// Restores the captured family as MISSING_SOURCE and its original .meta if present. Never creates
             /// a source. An older missing record can wait at the same path. Refuses a file, sidecar,
-            /// live record or new uuid owner. Main thread only.
+            /// live record or new uuid owner; records captured from a shadowed primary come back beside whatever
+            /// is at the path. Main thread only.
             /// </summary>
             [[nodiscard]] core::result<void> restore_missing_asset(
               const asset_id &id,
@@ -588,6 +591,12 @@ namespace conjure::assets {
             [[nodiscard]] bool contains(const asset_id &id) const;
             [[nodiscard]] std::optional<asset_type_id> type_of(const asset_id &id) const;
             [[nodiscard]] std::optional<asset_record_status> status_of(const asset_id &id) const;
+
+            /// <summary>
+            /// Whether the asset is MISSING_SOURCE and another asset has its path now (a new file with a uuid of its
+            /// own took the place of the lost one). What is on disk at the path belongs to the other asset.
+            /// </summary>
+            [[nodiscard]] bool is_shadowed(const asset_id &id) const;
 
             [[nodiscard]] std::optional<asset_id> find_by_path(std::string_view assetPath) const;
 

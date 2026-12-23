@@ -125,7 +125,7 @@ class CONJURE_API asset_database
 <div class="function-declaration" id="function-capture-missing-asset-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;std::vector&lt;std::byte&gt;&gt; capture_missing_asset(
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id) <span class="k">const</span>;</code></pre></div>
 
-<p>Captures a primary whose file is absent, its children and its optional .meta for undo. The watcher need not have run. Main thread only. The result is opaque and valid only within this database.</p>
+<p>Captures a primary whose file is absent, its children and its optional .meta for undo. The watcher need not have run. Of a shadowed primary (<code>is_shadowed</code>) only the records are captured. Main thread only. The result is opaque and valid only within this database.</p>
 
 #### `collect_dependents` {#function-collect-dependents}
 
@@ -156,7 +156,7 @@ class CONJURE_API asset_database
 <div class="function-declaration" id="function-delete-asset-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; delete_asset(
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id);</code></pre></div>
 
-<p>Deletes the source, its .meta, its blobs and its records.</p>
+<p>Deletes the source, its .meta, its blobs and its records. Of a shadowed asset (<code>is_shadowed</code>) only its records and blobs go: the files at its path belong to the other asset.</p>
 
 #### `delete_assets` {#function-delete-assets}
 
@@ -263,6 +263,13 @@ class CONJURE_API asset_database
 
 <div class="function-declaration" id="function-is-open-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_open() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `is_shadowed` {#function-is-shadowed}
+
+<div class="function-declaration" id="function-is-shadowed-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_shadowed(
+    <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id) <span class="k">const</span>;</code></pre></div>
+
+<p>Whether the asset is <code>MISSING_SOURCE</code> and another asset has its path now (a new file with a uuid of its own took the place of the lost one). What is on disk at the path belongs to the other asset.</p>
+
 #### `is_stale` {#function-is-stale}
 
 <div class="function-declaration" id="function-is-stale-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_stale(
@@ -355,7 +362,7 @@ class CONJURE_API asset_database
     std::string_view assetPath,
     std::span&lt;<span class="k">const</span> std::byte&gt; backup);</code></pre></div>
 
-<p>Restores the captured family as <code>MISSING_SOURCE</code> and its original .meta if present. Never creates a source. An older missing record can wait at the same path. Refuses a file, sidecar, live record or new uuid owner. Main thread only.</p>
+<p>Restores the captured family as <code>MISSING_SOURCE</code> and its original .meta if present. Never creates a source. An older missing record can wait at the same path. Refuses a file, sidecar, live record or new uuid owner; records captured from a shadowed primary come back beside whatever is at the path. Main thread only.</p>
 
 #### `revision` {#function-revision}
 

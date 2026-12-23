@@ -23,6 +23,7 @@
 #include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/core/uuid.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/kit/icons.h"
 #include "conjure/editor/kit/kit_context.h"
@@ -35,6 +36,7 @@
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/editor/user_settings.h"
+#include "conjure/engine/project.h"
 #include "conjure/scene/register.h"
 #include "conjure/scene/scene_serializer.h"
 #include "conjure/ui/register.h"
@@ -3124,6 +3126,87 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(editor.context().scene_path() == "assets://scenes/other.scene.json");
     }
 
+    TEST_CASE("asset_browser_panel - Delete takes a row whose file is gone off the list, asking while it is used") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        for (const std::string_view name : {"used.png", "unused.png"}) {
+            (void) editor_test::write_tiny_png(assets / std::filesystem::path(name));
+            (void) editor.ok("asset.import", core::json::object({{"source", name}}));
+        }
+        const std::string used = uuid_of(editor, "used.png");
+        const std::string unused = uuid_of(editor, "unused.png");
+        const std::string sprite = editor.create_entity("Sprite");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", sprite},
+          {"type", "sprite"},
+          {"value", core::json::object({{"texture", used}})},
+        }));
+        (void) editor.ok("scene.save");
+        std::error_code failure = {};
+        REQUIRE(std::filesystem::remove(assets / "used.png", failure));
+        REQUIRE(std::filesystem::remove(assets / "unused.png", failure));
+        CONJURE_REQUIRE_OK(editor.context().asset_database()->scan());
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        REQUIRE(listed_row("unused.png").has_value());
+
+        // Nothing uses it: it goes at once, and undo lists it again.
+        panel.request_delete(editor.context(), unused, "assets://unused.png");
+        CHECK_FALSE(panel.has_pending_missing_delete());
+        frames(scope, panel, editor, 2);
+        CHECK_FALSE(listed_row("unused.png").has_value());
+        (void) editor.ok("history.undo");
+        frames(scope, panel, editor, 2);
+        CHECK(listed_row("unused.png").has_value());
+
+        // The scene uses the other one: the question names it, and Cancel keeps the row.
+        panel.request_delete(editor.context(), used, "assets://used.png");
+        REQUIRE(panel.has_pending_missing_delete());
+        frames(scope, panel, editor, 2);
+        CHECK(record().find(asset_browser_panel::MISSING_DIALOG_KEY) != nullptr);
+        CHECK(label_holds("Its file is gone, but this still uses it:"));
+        CHECK(label_holds("test.scene.json"));
+        ImGui::ActivateItemByID(record().find("cancel")->id);
+        frames(scope, panel, editor, 3);
+        CHECK_FALSE(panel.has_pending_missing_delete());
+        CHECK(listed_row("used.png").has_value());
+
+        // Remove takes it off the list all the same.
+        panel.request_delete(editor.context(), used, "assets://used.png");
+        frames(scope, panel, editor, 2);
+        ImGui::ActivateItemByID(record().find("confirm")->id);
+        frames(scope, panel, editor, 3);
+        CHECK_FALSE(panel.has_pending_missing_delete());
+        CHECK_FALSE(listed_row("used.png").has_value());
+        (void) editor.ok("history.undo");
+        frames(scope, panel, editor, 2);
+        CHECK(listed_row("used.png").has_value());
+
+        // The file back while the question is up: it no longer applies.
+        panel.request_delete(editor.context(), used, "assets://used.png");
+        frames(scope, panel, editor, 2);
+        REQUIRE(panel.has_pending_missing_delete());
+        (void) editor_test::write_tiny_png(assets / "used.png");
+        SUBCASE("a scan has seen it") {
+            CONJURE_REQUIRE_OK(editor.context().asset_database()->scan());
+        }
+        SUBCASE("the records changed though the asset's own did not") {
+            (void) editor.ok("asset.create_material", core::json::object({{"path", "other"}}));
+        }
+        SUBCASE("no scan has yet, and Remove is pressed") {
+            const testing::log_capture logs = {};
+            panel.confirm_missing_delete(editor.context());
+            // Nothing is asked of the command, which would refuse.
+            CHECK(logs.messages(core::log_level::WARN).empty());
+        }
+        frames(scope, panel, editor, 3);
+        CHECK_FALSE(panel.has_pending_missing_delete());
+        CHECK(listed_row("used.png").has_value());
+        CHECK(std::filesystem::is_regular_file(assets / "used.png"));
+    }
+
     TEST_CASE("regression - code sweep F656 asset_browser_panel asks for the open scene under another name of its "
       "file") {
         editor_test::headless_editor editor = {};
@@ -3298,6 +3381,179 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         panel.confirm_pending_delete(editor.context());
         CHECK_FALSE(panel.has_pending_delete());
         CHECK_FALSE(std::filesystem::exists(test_scene_file(editor)));
+        CHECK_FALSE(editor.context().has_scene());
+    }
+
+    TEST_CASE("asset_browser_panel - the question names eight users and counts the others") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path file = editor.project_directory() / "assets" / "used.png";
+        (void) editor_test::write_tiny_png(file);
+        (void) editor.ok("asset.import", core::json::object({{"source", "used.png"}}));
+        const std::string used = uuid_of(editor, "used.png");
+        (void) editor.ok("entity.create", core::json::object({
+          {"name", "Sprite"},
+          {"components", core::json::object({
+            {"conjure.renderer.sprite", core::json::object({{"texture", used}})}
+          })},
+        }));
+        constexpr usize SCENES = 10;
+        for (usize index = 0; index < SCENES; ++index) {
+            (void) editor.ok(
+              "scene.save_as",
+              core::json::object({{"path", std::format("scenes/user{}", index)}})
+            );
+        }
+        std::error_code failure = {};
+        REQUIRE(std::filesystem::remove(file, failure));
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        panel.request_delete(editor.context(), used, "assets://used.png");
+        frames(scope, panel, editor, 2);
+        REQUIRE(panel.has_pending_missing_delete());
+        CHECK(label_holds("Its file is gone, but 10 scenes and prefabs still use it:"));
+        for (usize index = 0; index < SCENES; ++index) {
+            CAPTURE(index);
+            // Only the dialog draws labels with whole asset paths.
+            CHECK(label_holds(std::format("assets://scenes/user{}.scene.json", index)) == (index < 8));
+        }
+        CHECK(label_holds("and 2 more"));
+
+        // The project goes away with the question up: it goes too, and nothing is sent to the next one.
+        const std::filesystem::path other = editor.project_directory() / "second";
+        editor_test::write_project(other, "second");
+        editor.trust_project(other);
+        (void) editor.ok("project.open", core::json::object({{"path", other.generic_string()}, {"discard", true}}));
+        editor.pump(1);
+        REQUIRE(editor.context().project()->description().name == "second");
+        const testing::log_capture logs = {};
+        SUBCASE("drawn") {
+            frames(scope, panel, editor, 3);
+            CHECK(record().find(asset_browser_panel::MISSING_DIALOG_KEY) == nullptr);
+        }
+        SUBCASE("answered before the next draw") {
+            panel.confirm_missing_delete(editor.context());
+        }
+        CHECK_FALSE(panel.has_pending_missing_delete());
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("asset_browser_panel - Remove asks by the disk, before any scan has marked the asset") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path file = editor.project_directory() / "assets" / "used.png";
+        (void) editor_test::write_tiny_png(file);
+        (void) editor.ok("asset.import", core::json::object({{"source", "used.png"}}));
+        const std::string used = uuid_of(editor, "used.png");
+        (void) editor.ok("entity.create", core::json::object({
+          {"name", "Sprite"},
+          {"components", core::json::object({
+            {"conjure.renderer.sprite", core::json::object({{"texture", used}})}
+          })},
+        }));
+        std::error_code failure = {};
+        REQUIRE(std::filesystem::remove(file, failure));
+        assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const std::optional<assets::asset_id> id = core::uuid::parse(used);
+        REQUIRE(id.has_value());
+        REQUIRE(database.status_of(*id) != assets::asset_record_status::MISSING_SOURCE);
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        panel.request_delete(editor.context(), used, "assets://used.png");
+        frames(scope, panel, editor, 3);
+        REQUIRE(panel.has_pending_missing_delete());
+        REQUIRE(record().find(asset_browser_panel::MISSING_DIALOG_KEY) != nullptr);
+        ImGui::ActivateItemByID(record().find("confirm")->id);
+        frames(scope, panel, editor, 3);
+        CHECK_FALSE(panel.has_pending_missing_delete());
+        CHECK_FALSE(database.contains(*id));
+    }
+
+    TEST_CASE("asset_browser_panel - Delete on the open scene whose file is gone says it is the only copy") {
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("Kept");
+        (void) editor.ok("scene.save");
+        const std::string uuid = uuid_of(editor, TEST_SCENE);
+        std::error_code failure = {};
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        const auto shows_only_copy = []() {
+            return label_holds("the open scene is the only copy left. Save writes the file back.") &&
+              label_holds("After Remove, undo can't bring the scene back.") &&
+              !label_holds("Undo restores the file");
+        };
+
+        SUBCASE("its own text, and Remove closes the scene") {
+            REQUIRE(std::filesystem::remove(test_scene_file(editor), failure));
+            panel.request_delete(editor.context(), uuid, TEST_SCENE);
+            frames(scope, panel, editor, 2);
+            REQUIRE(panel.has_pending_delete());
+            CHECK(record().text_of(*record().find(asset_browser_panel::DELETE_DIALOG_KEY)) == "Remove open scene");
+            CHECK(shows_only_copy());
+            CHECK(record().text_of(*record().find("confirm")) == "Remove");
+            CHECK(record().text_of(*record().find("cancel")) == "Cancel");
+            SUBCASE("Cancel keeps the scene, which Save writes back") {
+                ImGui::ActivateItemByID(record().find("cancel")->id);
+                frames(scope, panel, editor, 3);
+                CHECK(editor.context().has_scene());
+                (void) editor.ok("scene.save");
+                CHECK(std::filesystem::is_regular_file(test_scene_file(editor)));
+            }
+            SUBCASE("Remove") {
+                ImGui::ActivateItemByID(record().find("confirm")->id);
+                frames(scope, panel, editor, 3);
+                CHECK_FALSE(panel.has_pending_delete());
+                CHECK_FALSE(editor.context().has_scene());
+                (void) editor.ok("history.undo");
+                CHECK_FALSE(editor.context().has_scene());
+                CHECK_FALSE(std::filesystem::exists(test_scene_file(editor)));
+            }
+        }
+        SUBCASE("a file that goes away while the question is up changes the question instead of the scene") {
+            panel.request_delete(editor.context(), uuid, TEST_SCENE);
+            frames(scope, panel, editor, 2);
+            CHECK_FALSE(shows_only_copy());
+            REQUIRE(std::filesystem::remove(test_scene_file(editor), failure));
+            ImGui::ActivateItemByID(record().find("confirm")->id);
+            frames(scope, panel, editor, 3);
+            CHECK(panel.has_pending_delete());
+            CHECK(editor.context().has_scene());
+            CHECK(shows_only_copy());
+        }
+    }
+
+    TEST_CASE("asset_browser_panel - Remove on the open scene names what else uses it before it closes the scene") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const std::string uuid = uuid_of(editor, TEST_SCENE);
+        // Any reference counts: the other scene names this one where a texture belongs.
+        (void) editor.ok("entity.create", core::json::object({
+          {"name", "User"},
+          {"components", core::json::object({
+            {"conjure.renderer.sprite", core::json::object({{"texture", uuid}})}
+          })},
+        }));
+        (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/user"}}));
+        (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}}));
+        std::error_code failure = {};
+        REQUIRE(std::filesystem::remove(test_scene_file(editor), failure));
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        panel.request_delete(editor.context(), uuid, TEST_SCENE);
+        frames(scope, panel, editor, 2);
+        ImGui::ActivateItemByID(record().find("confirm")->id);
+        frames(scope, panel, editor, 4);
+        CHECK_FALSE(panel.has_pending_delete());
+        REQUIRE(panel.has_pending_missing_delete());
+        CHECK(editor.context().has_scene());
+        CHECK(record().find(asset_browser_panel::MISSING_DIALOG_KEY) != nullptr);
+        CHECK(label_holds("user.scene.json"));
+        CHECK(label_holds("Remove closes the open scene, and undo can't bring it back."));
+        ImGui::ActivateItemByID(record().find("confirm")->id);
+        frames(scope, panel, editor, 3);
+        CHECK_FALSE(panel.has_pending_missing_delete());
         CHECK_FALSE(editor.context().has_scene());
     }
 

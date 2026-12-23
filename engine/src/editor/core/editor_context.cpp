@@ -338,8 +338,8 @@ namespace conjure::editor {
         // resolves to another record is compared too, because a file reached under two spellings can end up
         // registered under both.
         const std::optional<std::string> registered = database->asset_path_of(id);
-        if (!registered.has_value() || !mProject.has_value()) {
-            return false;
+        if (!registered.has_value() || !mProject.has_value() || database->is_shadowed(id)) {
+            return false;   // of a missing asset whose path another one has, that file is not its own
         }
         const std::optional<std::filesystem::path> named = assets_file_of(*mProject, assetPath);
         const std::optional<std::filesystem::path> owned = assets_file_of(*mProject, *registered);

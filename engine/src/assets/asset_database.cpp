@@ -2925,6 +2925,9 @@ core::result<void> asset_database::delete_assets(std::span<const asset_id> ids) 
             return core::error(core::error_code::INVALID_ARGUMENT, "sub-assets are deleted with their primary");
         }
         CONJURE_TRY(ensure_writable(record->mountIndex, record->relativePath));
+        if (is_shadowed(id)) {
+            continue;   // the file and the .meta at its path are another asset's: only the record goes
+        }
         const std::string path = make_asset_path(mMounts[record->mountIndex].name, record->relativePath);
         if (find_by_path(path) != id) {
             return core::make_error(assets_error::IO_ERROR, "'{}' now names another asset", path);
@@ -3195,17 +3198,20 @@ core::result<std::vector<std::byte>> asset_database::capture_missing_asset(const
     const std::string path = make_asset_path(mMounts[owner.mountIndex].name, owner.relativePath);
     const std::string file = file_path_for(owner.mountIndex, owner.relativePath);
     core::vfs::file_system &files = file_system_of(owner.mountIndex);
-    CONJURE_TRY_ASSIGN(const bool present, delete_file_present(files, file));
-    if (present || find_by_path(path) != id) {
-        return core::error(core::error_code::ALREADY_EXISTS, std::format("'{}' is no longer missing", path));
-    }
-    const std::string metaPath = meta_path_of(file);
-    CONJURE_TRY_ASSIGN(const bool hasMeta, delete_file_present(files, metaPath));
+    const bool recordOnly = is_shadowed(id);
     std::vector<std::byte> meta = {};
-    if (hasMeta) {
-        CONJURE_TRY_ASSIGN(meta, files.read_file(metaPath));
-        if (meta.empty()) {
-            return core::make_error(assets_error::META_INVALID, "'{}' is empty", metaPath);
+    if (!recordOnly) {
+        CONJURE_TRY_ASSIGN(const bool present, delete_file_present(files, file));
+        if (present || find_by_path(path) != id) {
+            return core::error(core::error_code::ALREADY_EXISTS, std::format("'{}' is no longer missing", path));
+        }
+        const std::string metaPath = meta_path_of(file);
+        CONJURE_TRY_ASSIGN(const bool hasMeta, delete_file_present(files, metaPath));
+        if (hasMeta) {
+            CONJURE_TRY_ASSIGN(meta, files.read_file(metaPath));
+            if (meta.empty()) {
+                return core::make_error(assets_error::META_INVALID, "'{}' is empty", metaPath);
+            }
         }
     }
     CONJURE_TRY_ASSIGN(const auto claims, missing_family_ids(family, meta));
@@ -3224,6 +3230,7 @@ core::result<std::vector<std::byte>> asset_database::capture_missing_asset(const
     // Retain the exact bytes including unknown keys, whitespace and any byte order mark.
     std::vector<std::byte> backup = {};
     detail::byte_writer writer(backup);
+    writer.u8_value(recordOnly ? 1 : 0);
     writer.u64_value(meta.size());
     writer.bytes(meta);
     writer.bytes(detail::write_database_snapshot(family));
@@ -3238,10 +3245,16 @@ core::result<void> asset_database::restore_missing_asset(
     CONJURE_ASSERT(core::jobs::is_main_thread(), "restore_missing_asset is main-thread only");
     CONJURE_TRY(ensure_open());
     detail::byte_reader reader(backup);
+    u8 kind = 0;
     u64 size = 0;
     std::span<const std::byte> meta = {};
-    if (!reader.u64_value(size) || size > reader.remaining() || !reader.bytes(static_cast<usize>(size), meta)) {
+    if (!reader.u8_value(kind) || !reader.u64_value(size) || size > reader.remaining() ||
+        !reader.bytes(static_cast<usize>(size), meta)) {
         return core::make_error(assets_error::CACHE_CORRUPT, "missing asset backup is truncated");
+    }
+    const bool recordOnly = kind == 1;
+    if (kind > 1 || (recordOnly && !meta.empty())) {
+        return core::make_error(assets_error::CACHE_CORRUPT, "invalid missing asset backup");
     }
     CONJURE_TRY_ASSIGN(auto family, detail::parse_database_snapshot(backup.subspan(reader.cursor())));
     if (family.records.empty() || !family.taken.empty() || family.mountNames.size() != mMounts.size()) {
@@ -3268,20 +3281,20 @@ core::result<void> asset_database::restore_missing_asset(
     core::vfs::file_system &files = file_system_of(mount);
     const std::string file = file_path_for(mount, relative);
     const std::string metaPath = meta_path_of(file);
-    CONJURE_TRY_ASSIGN(const bool present, delete_file_present(files, file));
-    CONJURE_TRY_ASSIGN(const bool hasMeta, delete_file_present(files, metaPath));
     std::optional<usize> waiting = {};
-    bool occupied = present || hasMeta;
-    {
+    if (!recordOnly) {   // a record that stood beside another at its path takes nothing there, so nothing is in its way
+        CONJURE_TRY_ASSIGN(const bool present, delete_file_present(files, file));
+        CONJURE_TRY_ASSIGN(const bool hasMeta, delete_file_present(files, metaPath));
+        bool occupied = present || hasMeta;
         const std::shared_lock lock(mMutex);
         const auto found = mIndexByPath.find(std::string(assetPath));
         if (found != mIndexByPath.end()) {
             waiting = found->second;
             occupied = occupied || mEntries[*waiting].record.status != asset_record_status::MISSING_SOURCE;
         }
-    }
-    if (occupied) {
-        return core::error(core::error_code::ALREADY_EXISTS, std::format("'{}' or its .meta is in use", assetPath));
+        if (occupied) {
+            return core::error(core::error_code::ALREADY_EXISTS, std::format("'{}' or its .meta is in use", assetPath));
+        }
     }
     if (!meta.empty()) {
         const auto written = files.write_file_atomic(metaPath, meta);
@@ -3494,6 +3507,19 @@ std::optional<asset_record_status> asset_database::status_of(const asset_id &id)
         return std::nullopt;
     }
     return found->record.status;
+}
+
+bool asset_database::is_shadowed(const asset_id &id) const {
+    const std::shared_lock lock(mMutex);
+    const entry *item = find_entry_locked(id);
+    if (item == nullptr || item->record.status != asset_record_status::MISSING_SOURCE) {
+        return false;
+    }
+    const asset_record &record = item->record;
+    const auto found = mIndexByPath.find(
+      make_asset_path(mMounts[record.mountIndex].name, record.relativePath, record.subPath)
+    );
+    return found != mIndexByPath.end() && mEntries[found->second].record.id != id;
 }
 
 std::optional<asset_id> asset_database::find_by_path(std::string_view assetPath) const {

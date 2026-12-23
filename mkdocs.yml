@@ -1905,6 +1905,7 @@ nav:
                   - "ui::asset_browser_panel::asset_row": handbook/editor/editor/ui/panels/asset-browser-panel/ui-asset-browser-panel-asset-row.md
                   - "ui::asset_browser_panel::folder_row": handbook/editor/editor/ui/panels/asset-browser-panel/ui-asset-browser-panel-folder-row.md
                   - "ui::asset_browser_panel::listed_asset": handbook/editor/editor/ui/panels/asset-browser-panel/ui-asset-browser-panel-listed-asset.md
+                  - "ui::asset_browser_panel::missing_delete": handbook/editor/editor/ui/panels/asset-browser-panel/ui-asset-browser-panel-missing-delete.md
                   - "ui::asset_browser_panel::worded_title": handbook/editor/editor/ui/panels/asset-browser-panel/ui-asset-browser-panel-worded-title.md
               - "console_buffer.h":
                   - handbook/editor/editor/console-buffer.md

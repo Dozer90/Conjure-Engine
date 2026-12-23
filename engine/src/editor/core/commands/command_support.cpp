@@ -88,6 +88,23 @@ namespace conjure::editor::support {
         return io_error(std::move(message));
     }
 
+    source_presence presence_of(editor_context &context, const assets::asset_id &id) {
+        const assets::asset_database *database = context.asset_database();
+        if (database == nullptr) {
+            return source_presence::THERE;
+        }
+        if (database->is_shadowed(id)) {
+            return source_presence::TAKEN;
+        }
+        const std::optional<std::string> path = database->asset_path_of(id);
+        if (!path.has_value()) {
+            return source_presence::THERE;
+        }
+        const core::result<core::vfs::file_stat> stat = context.filesystem().stat(*path);
+        const bool gone = !stat.has_value() && stat.get_error().generic_code() == core::error_code::NOT_FOUND;
+        return gone ? source_presence::GONE : source_presence::THERE;
+    }
+
     std::filesystem::path project_relative_path(const editor_context &context, std::filesystem::path path) {
         const engine::project *project = context.project();
         if (path.empty() || path.is_absolute() || project == nullptr) {

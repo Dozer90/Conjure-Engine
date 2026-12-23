@@ -1,5 +1,6 @@
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
 
+#include "editor/core/commands/command_support.h"
 #include "editor/ui/asset_pictures.h"
 #include "editor/ui/clip_kinds.h"
 #include "editor/ui/display_text.h"
@@ -69,6 +70,9 @@ namespace conjure::editor::ui {
         constexpr f32 FILTER_LEAST_WIDTH = 100.0f;
         constexpr f32 IMPORT_FIELD_LEAST_WIDTH = 100.0f;
 
+        // How many of the scenes and prefabs that use a missing asset its question names.
+        constexpr usize MISSING_USERS_SHOWN = 8;
+
         // The view switch, by assets_view.
         constexpr std::array<kit::segment_item, 2> VIEWS = {{{.label = "List"}, {.label = "Tiles"}}};
 
@@ -88,6 +92,21 @@ namespace conjure::editor::ui {
         [[nodiscard]] bool is_open_scene(editor_context &context, std::string_view uuid) {
             const std::optional<assets::asset_id> id = core::uuid::parse(uuid);
             return id.has_value() && context.is_open_scene(*id);
+        }
+
+        [[nodiscard]] bool is_registered(editor_context &context, std::string_view uuid) {
+            const assets::asset_database *database = context.asset_database();
+            const std::optional<assets::asset_id> id = core::uuid::parse(uuid);
+            return database != nullptr && id.has_value() && database->contains(*id);
+        }
+
+        /// <summary>
+        /// Where the file of the asset is, as asset.delete judges it. Reads the disk.
+        /// </summary>
+        [[nodiscard]] editor::support::source_presence file_presence(editor_context &context, std::string_view uuid) {
+            const std::optional<assets::asset_id> id = core::uuid::parse(uuid);
+            return id.has_value() ? editor::support::presence_of(context, *id) :
+                                    editor::support::source_presence::THERE;
         }
 
         /// <summary>
@@ -158,13 +177,64 @@ namespace conjure::editor::ui {
     asset_browser_panel::~asset_browser_panel() = default;
 
     void asset_browser_panel::request_delete(editor_context &context, std::string_view uuid, std::string_view path) {
+        cancel_pending_delete();
+        cancel_missing_delete();
         if (!is_open_scene(context, uuid)) {
-            support::fire_command(context, "asset.delete", core::json::object({{"asset", uuid}}));
+            send_delete(context, uuid, path, false);
             return;
         }
         mPendingDeleteUuid = std::string(uuid);
         mPendingDeletePath = std::string(path);
+        mPendingDeleteGone = file_presence(context, uuid) != editor::support::source_presence::THERE;
         mConfirmOpenRequested = true;
+        note_question_checked(context);
+    }
+
+    void asset_browser_panel::send_delete(
+      editor_context &context,
+      std::string_view uuid,
+      std::string_view path,
+      bool closesScene
+    ) {
+        core::json::document args = core::json::object({{"asset", uuid}});
+        if (closesScene) {
+            args.set("closeOpenScene", true);
+        }
+        // Asked with its answer, which carries what a refusal is about.
+        support::tracked_command remove = {};
+        const core::result<void> sent = remove.start(context, "asset.delete", std::move(args));
+        const std::optional<protocol_response> answer = sent.has_value() ? remove.take() : std::nullopt;
+        if (!answer.has_value() || answer->ok) {
+            return;
+        }
+        const core::json::value details = answer->errorDetails.root();
+        if (!details["missingSource"].as_bool()) {
+            CONJURE_LOG_WARN(LOG_EDITOR, "ui: asset.delete failed: {}", answer->errorMessage);
+            return;
+        }
+        mPendingMissing = std::make_unique<missing_delete>();
+        mPendingMissing->uuid = std::string(uuid);
+        mPendingMissing->path = std::string(path);
+        mPendingMissing->closesScene = closesScene;
+        for (const core::json::value user : details["references"]) {
+            mPendingMissing->users.emplace_back(user.as_string());
+        }
+        mPendingMissing->count = std::max<usize>(details["count"].as_u64(), mPendingMissing->users.size());
+        mAskMissingRequested = true;
+        (void) missing_delete_applies(context);
+        note_question_checked(context);
+    }
+
+    void asset_browser_panel::note_question_checked(editor_context &context) {
+        mAskedDatabase = context.asset_database();
+        mAskedRevision = mAskedDatabase != nullptr ? mAskedDatabase->revision() : 0;
+    }
+
+    bool asset_browser_panel::question_is_stale(editor_context &context) {
+        const assets::asset_database *before = mAskedDatabase;
+        const u64 revision = mAskedRevision;
+        note_question_checked(context);
+        return before != mAskedDatabase || revision != mAskedRevision;
     }
 
     void asset_browser_panel::confirm_pending_delete(editor_context &context) {
@@ -176,19 +246,58 @@ namespace conjure::editor::ui {
         if (!context.play().is_editing()) {
             return;
         }
+        // What was agreed to was for the file as the question found it: with it gone, the scene cannot come back.
+        const bool gone = file_presence(context, mPendingDeleteUuid) != editor::support::source_presence::THERE;
+        if (mPendingDeleteGone != gone) {
+            mPendingDeleteGone = gone;
+            return;
+        }
         // Taken out first: the command closes the scene, and nothing here may outlive what it changes.
         const std::string uuid = std::move(mPendingDeleteUuid);
+        const std::string path = std::move(mPendingDeletePath);
         cancel_pending_delete();
-        support::fire_command(
-          context,
-          "asset.delete",
-          core::json::object({{"asset", uuid}, {"closeOpenScene", true}})
-        );
+        send_delete(context, uuid, path, true);
+    }
+
+    void asset_browser_panel::confirm_missing_delete(editor_context &context) {
+        if (mPendingMissing == nullptr) {
+            return;
+        }
+        const bool closesScene = mPendingMissing->closesScene;
+        if (closesScene && !context.play().is_editing()) {
+            return;
+        }
+        const bool applies = missing_delete_applies(context);
+        const std::string uuid = std::move(mPendingMissing->uuid);
+        cancel_missing_delete();
+        if (!applies) {
+            return;
+        }
+        core::json::document args = core::json::object({{"asset", uuid}, {"force", true}});
+        if (closesScene) {
+            args.set("closeOpenScene", true);
+        }
+        support::fire_command(context, "asset.delete", std::move(args));
+    }
+
+    bool asset_browser_panel::missing_delete_applies(editor_context &context) {
+        if (!has_pending_missing_delete()) {
+            return false;
+        }
+        const editor::support::source_presence presence = file_presence(context, mPendingMissing->uuid);
+        mPendingMissing->taken = presence == editor::support::source_presence::TAKEN;
+        return presence != editor::support::source_presence::THERE;
+    }
+
+    void asset_browser_panel::cancel_missing_delete() noexcept {
+        mPendingMissing.reset();
+        mAskMissingRequested = false;
     }
 
     void asset_browser_panel::cancel_pending_delete() noexcept {
         mPendingDeleteUuid.clear();
         mPendingDeletePath.clear();
+        mPendingDeleteGone = false;
         mConfirmOpenRequested = false;
     }
 
@@ -302,6 +411,7 @@ namespace conjure::editor::ui {
             // The project went away with a confirmation up: there is nothing left to ask about, nor anywhere to
             // import a drop.
             cancel_pending_delete();
+            cancel_missing_delete();
             cancel_pending_import();
             cancel_import();
             mDropOffer.clear();
@@ -329,6 +439,7 @@ namespace conjure::editor::ui {
         // The Delete item runs inside a row's context menu, Import inside the question: their dialogs open here, at the
         // panel's own level, on the next draw.
         draw_delete_confirmation(context);
+        draw_missing_question(context);
         draw_import_question(context);
         draw_import_progress();
         if (mDiskFolders->update(context) && !shows_disk_folders()) {
@@ -1012,7 +1123,11 @@ namespace conjure::editor::ui {
             kit::open_popup(DELETE_DIALOG_KEY);
             mConfirmOpenRequested = false;
         }
-        kit::modal_dialog dialog(DELETE_DIALOG_KEY, {.title = "Delete open scene"});
+        if (has_pending_delete() && question_is_stale(context)) {
+            mPendingDeleteGone = file_presence(context, mPendingDeleteUuid) != editor::support::source_presence::THERE;
+        }
+        const bool gone = mPendingDeleteGone;
+        kit::modal_dialog dialog(DELETE_DIALOG_KEY, {.title = gone ? "Remove open scene" : "Delete open scene"});
         if (!dialog.open()) {
             if (has_pending_delete() && !kit::is_popup_open(DELETE_DIALOG_KEY)) {
                 // Closed from elsewhere: nothing waits for an answer.
@@ -1029,26 +1144,29 @@ namespace conjure::editor::ui {
         }
         kit::label({.text = mPendingDeletePath, .role = kit::type_role::MONO});
         support::paragraph(
-          "This is the open scene. Deleting it closes the scene.",
+          gone ? "The scene's file is gone: the open scene is the only copy left. Save writes the file back." :
+            "This is the open scene. Deleting it closes the scene.",
           kit::type_role::BODY,
           kit::colour_token::BODY_TEXT
         );
-        if (context.scene_dirty()) {
+        if (!gone && context.scene_dirty()) {
             support::paragraph(
               "The scene has unsaved changes, which will be lost.",
               kit::type_role::BODY,
               kit::colour_token::BODY_TEXT
             );
         }
-        support::hint_line("Undo restores the file; it does not reopen the scene.");
+        support::hint_line(gone ? "After Remove, undo can't bring the scene back." :
+          "Undo restores the file; it does not reopen the scene.");
         // The command closes the scene, which it refuses while playing or paused: the button says so up front.
         const bool editing = context.play().is_editing();
         if (!editing) {
-            support::problem_line("Stop playing before deleting the open scene.");
+            support::problem_line(gone ? "Stop playing before removing the open scene." :
+              "Stop playing before deleting the open scene.");
         }
         // Destructive: only a press of the button deletes, never an Enter meant to dismiss the dialog.
         const kit::dialog_buttons buttons = {
-          .confirm = "Close and delete",
+          .confirm = gone ? "Remove" : "Close and delete",
           .cancel = "Cancel",
           .confirmEnabled = editing,
           .destructive = true,
@@ -1056,7 +1174,9 @@ namespace conjure::editor::ui {
         switch (dialog.buttons(buttons)) {
             case kit::dialog_choice::CONFIRM:
                 confirm_pending_delete(context);
-                dialog.close();
+                if (!has_pending_delete()) {
+                    dialog.close();
+                }
                 break;
             case kit::dialog_choice::CANCEL:
                 cancel_pending_delete();
@@ -1066,6 +1186,71 @@ namespace conjure::editor::ui {
             case kit::dialog_choice::NONE:
             default:
                 break;
+        }
+    }
+
+    void asset_browser_panel::draw_missing_question(editor_context &context) {
+        if (mAskMissingRequested) {
+            kit::open_popup(MISSING_DIALOG_KEY);
+            mAskMissingRequested = false;
+        }
+        kit::modal_dialog dialog(MISSING_DIALOG_KEY, {.title = "Remove missing asset"});
+        if (!dialog.open()) {
+            if (has_pending_missing_delete() && !kit::is_popup_open(MISSING_DIALOG_KEY)) {
+                // Closed from elsewhere: nothing waits for an answer.
+                cancel_missing_delete();
+            }
+            return;
+        }
+        // The scene it closes was closed or replaced meanwhile: another question than the one that was put.
+        const bool closes = has_pending_missing_delete() && mPendingMissing->closesScene;
+        if (!has_pending_missing_delete() || !is_registered(context, mPendingMissing->uuid) ||
+            (question_is_stale(context) && !missing_delete_applies(context)) ||
+            (closes && !is_open_scene(context, mPendingMissing->uuid))) {
+            cancel_missing_delete();
+            dialog.close();
+            return;
+        }
+        kit::label({.text = mPendingMissing->path, .role = kit::type_role::MONO});
+        const usize count = mPendingMissing->count;
+        const std::string_view lost = mPendingMissing->taken ?
+          "Its file is gone and another asset has its name now" : "Its file is gone";
+        support::paragraph(
+          count == 1 ? std::format("{}, but this still uses it:", lost) :
+            std::format("{}, but {} scenes and prefabs still use it:", lost, count),
+          kit::type_role::BODY,
+          kit::colour_token::BODY_TEXT
+        );
+        const usize named = std::min(mPendingMissing->users.size(), MISSING_USERS_SHOWN);
+        for (usize index = 0; index < named; ++index) {
+            kit::label({.text = mPendingMissing->users[index], .role = kit::type_role::MONO});
+        }
+        if (count > named) {
+            support::hint_line(std::format("and {} more", count - named));
+        }
+        if (!mPendingMissing->taken) {
+            support::hint_line("If you put the file back, they find it only while the asset is still listed.");
+        }
+        support::hint_line(closes ? "Remove closes the open scene, and undo can't bring it back." :
+          "Undo lists it again.");
+        const bool enabled = !closes || context.play().is_editing();
+        if (!enabled) {
+            support::problem_line("Stop playing before removing the open scene.");
+        }
+        // Only a press of the button removes, as in the question for the open scene.
+        const kit::dialog_buttons buttons = {
+          .confirm = "Remove",
+          .cancel = "Cancel",
+          .confirmEnabled = enabled,
+          .destructive = true,
+        };
+        const kit::dialog_choice choice = dialog.buttons(buttons);
+        if (choice == kit::dialog_choice::CONFIRM) {
+            confirm_missing_delete(context);
+            dialog.close();
+        } else if (choice == kit::dialog_choice::CANCEL) {
+            cancel_missing_delete();
+            dialog.close();
         }
     }
 

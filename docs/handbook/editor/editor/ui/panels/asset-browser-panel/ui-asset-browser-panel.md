@@ -63,6 +63,9 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <tr><td>public</td><td><code class="signature">IMPORT_<wbr>QUESTION_<wbr>BYTES</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">100</span> * MIB</code></td><td>The most bytes a drop imports without asking, 100 MiB: more ask once, as more files do.</td></tr>
 <tr><td>public</td><td><code class="signature">IMPORT_<wbr>QUESTION_<wbr>THRESHOLD</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">200</span></code></td><td>The most files a drop imports without asking: more ask once, with the count and the size (a folder dropped by mistake can hold thousands).</td></tr>
 <tr><td>public</td><td><code class="signature">INSTANTIATE_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"instantiate"</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Asked<wbr>Database</code></td><td><code class="signature"><span class="k">const</span> <a href="../../../../../engine/assets/asset-database/asset-database.html">assets::<wbr>asset_<wbr>database</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Asked<wbr>Revision</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Ask<wbr>Missing<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Built<wbr>Database</code></td><td><code class="signature"><span class="k">const</span> <a href="../../../../../engine/assets/asset-database/asset-database.html">assets::<wbr>asset_<wbr>database</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mBuiltFilter</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mBuiltFolder</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
@@ -84,12 +87,15 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mImport</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="../asset-browser-panel.html">drop_<wbr>progress</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mImportPath</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Import<wbr>Question<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">MISSING_<wbr>DIALOG_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"remove_missing"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMenuDrawn</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMenuRow</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMenuUuid</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Open<wbr>Scene<wbr>Request</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr>std::<wbr>string&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Delete<wbr>Gone</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Delete<wbr>Path</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Delete<wbr>Uuid</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Missing</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="ui-asset-browser-panel-missing-delete.html">missing_<wbr>delete</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPendingPlan</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../asset-browser-panel.html">drop_<wbr>plan</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPictures</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../asset-browser-panel.html">asset_<wbr>pictures</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Progress<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -128,18 +134,31 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 
 <p>The progress dialog&#x27;s Cancel: the import stops at its next frame and takes back everything it did. Nothing when no import runs.</p>
 
+#### `cancel_missing_delete` {#function-cancel-missing-delete}
+
+<div class="function-declaration" id="function-cancel-missing-delete-1"><pre><code><span class="k">void</span> cancel_missing_delete() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The question&#x27;s &quot;Cancel&quot;: the asset stays listed.</p>
+
 #### `cancel_pending_delete` {#function-cancel-pending-delete}
 
 <div class="function-declaration" id="function-cancel-pending-delete-1"><pre><code><span class="k">void</span> cancel_pending_delete() <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The dialog&#x27;s &quot;Cancel&quot;: forgets the pending delete; the scene and its file stay.</p>
 
+#### `confirm_missing_delete` {#function-confirm-missing-delete}
+
+<div class="function-declaration" id="function-confirm-missing-delete-1"><pre><code><span class="k">void</span> confirm_missing_delete(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>The question&#x27;s &quot;Remove&quot;: takes the asset off the list though scenes or prefabs use it (undo brings it back), and closes the open scene when it is that scene&#x27;s (not while playing: the question stays then). Nothing without a pending one, or when the file is back.</p>
+
 #### `confirm_pending_delete` {#function-confirm-pending-delete}
 
 <div class="function-declaration" id="function-confirm-pending-delete-1"><pre><code><span class="k">void</span> confirm_pending_delete(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>The dialog&#x27;s &quot;Close and delete&quot;: one <code>asset.delete</code> with closeOpenScene, which deletes the scene&#x27;s file and closes the scene (unsaved changes are dropped). Nothing happens when no delete is pending. While playing or paused the command refuses closeOpenScene, so nothing is sent and the delete stays pending: the dialog disables the button and asks to stop playing first.</p>
+<p>The dialog&#x27;s &quot;Close and delete&quot;: one <code>asset.delete</code> with closeOpenScene, which deletes the scene&#x27;s file and closes the scene (unsaved changes are dropped). Nothing happens when no delete is pending. While playing or paused the command refuses closeOpenScene, so nothing is sent and the delete stays pending: the dialog disables the button and asks to stop playing first. When the file went away or came back since the question was put, nothing is sent either and the dialog asks about what is there now. A scene whose file is gone and that others use turns into the question that names them.</p>
 
 #### `decorate` {#function-decorate}
 
@@ -172,6 +191,12 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <div class="function-declaration" id="function-has-pending-import-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> has_pending_import() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True while the question about a drop waits for an answer.</p>
+
+#### `has_pending_missing_delete` {#function-has-pending-missing-delete}
+
+<div class="function-declaration" id="function-has-pending-missing-delete-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> has_pending_missing_delete() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True while the question for removing an asset whose file is gone waits for an answer.</p>
 
 #### `import_files` {#function-import-files}
 
@@ -229,7 +254,7 @@ class CONJURE_API asset_browser_panel final : public editor_panel
     std::string_view uuid,
     std::string_view path);</code></pre></div>
 
-<p>The Delete action of a row (tests call it directly). An asset is deleted at once through <code>asset.delete</code>. The file behind the open scene is not: it becomes the pending delete, and the next draw opens the confirmation dialog whose buttons are <code><a href="#function-confirm-pending-delete-1">confirm_pending_delete</a>()</code> and <code><a href="#function-cancel-pending-delete-1">cancel_pending_delete</a>()</code>.</p>
+<p>The Delete action of a row (tests call it directly). An asset is deleted at once through <code>asset.delete</code>. The file behind the open scene is not: it becomes the pending delete, and the next draw opens the confirmation dialog whose buttons are <code><a href="#function-confirm-pending-delete-1">confirm_pending_delete</a>()</code> and <code><a href="#function-cancel-pending-delete-1">cancel_pending_delete</a>()</code>. An asset whose file is gone leaves the list, at once when no scene or prefab uses it and after a question that names them otherwise (<code>confirm_missing_delete</code>, <code>cancel_missing_delete</code>). A question that already waits is dropped for the new one.</p>
 
 #### `rows_drawn` {#function-rows-drawn}
 
@@ -313,6 +338,11 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 
 <p>The items of an asset&#x27;s menu, for its row and its tile.</p>
 
+#### `draw_missing_question` {#function-draw-missing-question}
+
+<div class="function-declaration" id="function-draw-missing-question-1"><pre><code><span class="k">void</span> draw_missing_question(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
 #### `draw_row_menu` {#function-draw-row-menu}
 
 <div class="function-declaration" id="function-draw-row-menu-1"><pre><code><span class="k">void</span> draw_row_menu(
@@ -352,6 +382,20 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 
 <p>The kind of a row&#x27;s audio clip as far as it is read (<code><a href="../asset-browser-panel.html">clip_kinds</a>.h</code>); <code>UNKNOWN</code> for any other asset.</p>
 
+#### `missing_delete_applies` {#function-missing-delete-applies}
+
+<div class="function-declaration" id="function-missing-delete-applies-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> missing_delete_applies(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>False once the asset is gone from the records or its file is back while the question for it waits. Reads the disk (<code>support::presence_of</code>, the test of <code>asset.delete</code>), and updates what the question says.</p>
+
+#### `note_question_checked` {#function-note-question-checked}
+
+<div class="function-declaration" id="function-note-question-checked-1"><pre><code><span class="k">void</span> note_question_checked(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>Remembers the records the waiting question was checked against.</p>
+
 #### `open_folder` {#function-open-folder}
 
 <div class="function-declaration" id="function-open-folder-1"><pre><code><span class="k">void</span> open_folder(
@@ -368,11 +412,28 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 
 <p>Opens what a double click or Enter chose: a folder in the panel, an asset through <code>open_asset</code>.</p>
 
+#### `question_is_stale` {#function-question-is-stale}
+
+<div class="function-declaration" id="function-question-is-stale-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> question_is_stale(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>True once for each change of the asset records since then: the disk is read again only for one, not every frame.</p>
+
 #### `row_to_reveal` {#function-row-to-reveal}
 
 <div class="function-declaration" id="function-row-to-reveal-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../../../../../engine/core/types.html#symbol-usize">usize</a>&gt; row_to_reveal();</code></pre></div>
 
 <p>The selected row&#x27;s index once after the view was switched, for the new view to scroll to.</p>
+
+#### `send_delete` {#function-send-delete}
+
+<div class="function-declaration" id="function-send-delete-1"><pre><code><span class="k">void</span> send_delete(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    std::string_view uuid,
+    std::string_view path,
+    <span class="k">bool</span> closesScene);</code></pre></div>
+
+<p>Sends <code>asset.delete</code>, and puts the question for a missing asset when it is refused because others use it.</p>
 
 #### `shows_disk_folders` {#function-shows-disk-folders}
 
