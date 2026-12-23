@@ -258,6 +258,13 @@ namespace conjure::renderer {
             [[nodiscard]] gpu_environment_id find_environment(const assets::asset_id &id) const noexcept;
 
             /// <summary>
+            /// True once the texture's upload has run, so that drawing it shows it and no fallback; false for an id
+            /// that is unknown, released or still queued. Whoever draws a texture through the ImGui renderer asks
+            /// first: there a texture that is not ready draws the font atlas. Render thread.
+            /// </summary>
+            [[nodiscard]] bool is_texture_ready(gpu_texture_id id) const noexcept;
+
+            /// <summary>
             /// Creates an off-screen target. Fails with INVALID_ARGUMENT for a zero size or an unsupported
             /// colour format and RESOURCE_CREATION_FAILED / PIPELINE_CREATION_FAILED when the device refuses.
             /// </summary>

@@ -166,6 +166,13 @@ class CONJURE_API renderer
 
 <p>True after <code><a href="#function-on-device-lost-1">on_device_lost</a>()</code> or after the device reported loss during a frame.</p>
 
+#### `is_texture_ready` {#function-is-texture-ready}
+
+<div class="function-declaration" id="function-is-texture-ready-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_texture_ready(
+    <a href="../gpu-ids.html#symbol-gpu-texture-id">gpu_texture_id</a> id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True once the texture&#x27;s upload has run, so that drawing it shows it and no fallback; <code>false</code> for an id that is unknown, released or still queued. Whoever draws a texture through the ImGui <code><a href="renderer.html">renderer</a></code> asks first: there a texture that is not ready draws the font atlas. Render thread.</p>
+
 #### `on_device_lost` {#function-on-device-lost}
 
 <div class="function-declaration" id="function-on-device-lost-1"><pre><code><span class="k">void</span> on_device_lost();</code></pre></div>

@@ -581,6 +581,10 @@ gpu_environment_id renderer::find_environment(const assets::asset_id &id) const 
     return mImpl->resources->find_environment(id);
 }
 
+bool renderer::is_texture_ready(gpu_texture_id id) const noexcept {
+    return mImpl->resources->is_texture_ready(id);
+}
+
 /*===========================================================================*/
 /*===========================================================================*/
 // Render targets

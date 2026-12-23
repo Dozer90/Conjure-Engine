@@ -10,6 +10,7 @@
 #include "conjure/editor/editor_context.h"
 #include "conjure/engine/application.h"
 
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -44,6 +45,11 @@ namespace editor_test {
 
         public:
             picture_editor();
+
+            /// <summary>
+            /// With the project in 'projectDirectory' open (its project.json written before); empty: no project.
+            /// </summary>
+            explicit picture_editor(const std::filesystem::path &projectDirectory);
             ~picture_editor();
 
             picture_editor(const picture_editor &) = delete;

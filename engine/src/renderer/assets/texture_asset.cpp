@@ -295,6 +295,138 @@ core::result<texture_asset> texture_asset::parse_blob(std::span<const std::byte>
     return result;
 }
 
+core::result<texture_asset> texture_asset::read_preview(core::vfs::file &file, u64 offset, u32 side) {
+    if (side == 0) {
+        return core::make_error(core::error_code::INVALID_ARGUMENT, "texture_asset::read_preview: a side of 0");
+    }
+    // Reads exactly 'out' and moves on; a file that ends before is a cut blob.
+    u64 position = offset;
+    const auto read = [&file, &position](std::span<std::byte> out) -> core::result<void> {
+        usize count = 0;
+        if (position <= file.size()) {
+            CONJURE_TRY_ASSIGN(count, file.read_at(position, out));
+        }
+        if (count != out.size()) {
+            return core::make_error(renderer_error::INVALID_ASSET, "texture_asset::read_preview: the blob is cut");
+        }
+        position += count;
+        return core::result<void>::success();
+    };
+    // Magic, version, format, colour space, filter, wrap, mip count and the name's length.
+    constexpr usize HEAD_BYTES = 20;
+    std::array<std::byte, HEAD_BYTES> head = {};
+    CONJURE_TRY(read(head));
+    detail::blob_reader reader(head, "ctex");
+    CONJURE_TRY(reader.expect_magic(TEXTURE_MAGIC));
+    u32 version = 0;
+    u8 formatValue = 0;
+    u8 colourSpaceValue = 0;
+    u8 filterValue = 0;
+    u8 wrapValue = 0;
+    u32 mipCount = 0;
+    u32 nameLength = 0;
+    CONJURE_TRY_ASSIGN(version, reader.read_u32());
+    CONJURE_TRY_ASSIGN(formatValue, reader.read_u8());
+    CONJURE_TRY_ASSIGN(colourSpaceValue, reader.read_u8());
+    CONJURE_TRY_ASSIGN(filterValue, reader.read_u8());
+    CONJURE_TRY_ASSIGN(wrapValue, reader.read_u8());
+    CONJURE_TRY_ASSIGN(mipCount, reader.read_u32());
+    CONJURE_TRY_ASSIGN(nameLength, reader.read_u32());
+    const bool enumeratorsOk = colourSpaceValue <= static_cast<u8>(texture_colour_space::LINEAR) &&
+      filterValue <= static_cast<u8>(sampler_filter::POINT) && wrapValue <= static_cast<u8>(texture_wrap::MIRROR);
+    if (version != TEXTURE_BLOB_VERSION || !enumeratorsOk || mipCount == 0 || mipCount > 15 ||
+      nameLength > detail::MAX_BLOB_NAME_LENGTH) {
+        return reader.invalid("a header read_preview cannot use");
+    }
+    const rhi::texture_format format = static_cast<rhi::texture_format>(formatValue);
+    if (format != rhi::texture_format::RGBA8_UNORM && format != rhi::texture_format::RGBA8_SRGB) {
+        return core::make_error(core::error_code::UNSUPPORTED, "texture_asset::read_preview: not an RGBA8 texture");
+    }
+    position += nameLength;
+
+    // Down the levels, from their sizes alone, to the smallest whose shorter side still has 'side' texels.
+    u32 width = 0;
+    u32 height = 0;
+    u64 pixelsAt = 0;
+    for (u32 mip = 0; mip < mipCount; ++mip) {
+        constexpr usize LEVEL_BYTES = 16;
+        std::array<std::byte, LEVEL_BYTES> levelHead = {};
+        CONJURE_TRY(read(levelHead));
+        detail::blob_reader level(levelHead, "ctex");
+        u32 levelWidth = 0;
+        u32 levelHeight = 0;
+        u64 byteCount = 0;
+        CONJURE_TRY_ASSIGN(levelWidth, level.read_u32());
+        CONJURE_TRY_ASSIGN(levelHeight, level.read_u32());
+        CONJURE_TRY_ASSIGN(byteCount, level.read_u64());
+        const bool sized = levelWidth > 0 && levelHeight > 0 && levelWidth <= MAX_DIMENSION &&
+          levelHeight <= MAX_DIMENSION && byteCount == static_cast<u64>(levelWidth) * levelHeight * 4;
+        if (!sized) {
+            return level.invalid("a level whose size and bytes disagree");
+        }
+        if (mip > 0 && std::min(levelWidth, levelHeight) < side) {
+            break;
+        }
+        width = levelWidth;
+        height = levelHeight;
+        pixelsAt = position;
+        position += byteCount;
+    }
+    const u64 bytes = static_cast<u64>(width) * height * 4;
+    if (bytes > MAX_PREVIEW_READ_BYTES) {
+        return core::make_error(
+          core::error_code::UNSUPPORTED,
+          "texture_asset::read_preview: {}x{} without a smaller level is too large to read",
+          width,
+          height
+        );
+    }
+    std::vector<std::byte> pixels(static_cast<usize>(bytes));
+    position = pixelsAt;
+    CONJURE_TRY(read(pixels));
+
+    // Its middle square, or the first one where nothing is drawn in the middle (a strip of sprites filled from its
+    // start).
+    const u32 square = std::min(width, height);
+    const auto is_clear = [&pixels, width, square](usize left, usize top) {
+        for (usize row = top; row < top + square; ++row) {
+            for (usize column = left; column < left + square; ++column) {
+                if (pixels[(row * width + column) * 4 + 3] != std::byte{0}) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+    usize left = static_cast<usize>((width - square) / 2);
+    usize top = static_cast<usize>((height - square) / 2);
+    if (width != height && is_clear(left, top)) {
+        left = 0;
+        top = 0;
+    }
+    // In place: each row moves towards the front.
+    const usize rowBytes = static_cast<usize>(square) * 4;
+    for (usize row = 0; row < square; ++row) {
+        const std::byte *from = pixels.data() + ((top + row) * width + left) * 4;
+        std::memmove(pixels.data() + row * rowBytes, from, rowBytes);
+    }
+    pixels.resize(rowBytes * square);
+    const texture_colour_space colourSpace =
+      format == rhi::texture_format::RGBA8_SRGB ? texture_colour_space::SRGB : texture_colour_space::LINEAR;
+    texture_asset result = {};
+    CONJURE_TRY_ASSIGN(result, from_rgba8(square, square, pixels, colourSpace, true));
+    // One cooked without mips is still large: its own first levels go.
+    usize first = 0;
+    while (first + 1 < result.mMips.size() && result.mMips[first + 1].width >= side) {
+        ++first;
+    }
+    result.mMips.erase(result.mMips.begin(), result.mMips.begin() + static_cast<std::ptrdiff_t>(first));
+    // Pixel art keeps its hard edges where the picture is enlarged. Drawn smaller than it is, unfiltered, it would lose
+    // whole rows and columns of texels, so there every picture is filtered.
+    result.mFilter = result.width() < side ? static_cast<sampler_filter>(filterValue) : sampler_filter::LINEAR;
+    return result;
+}
+
 std::vector<std::byte> texture_asset::write_blob() const {
     detail::blob_writer writer = {};
     writer.write_magic(TEXTURE_MAGIC);

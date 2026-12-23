@@ -1,0 +1,408 @@
+#include "conjure/testing/doctest.h"
+
+#include "conjure/testing/temp_directory.h"
+
+#include "editor_test_support.h"
+
+#include "ui/draw_test_support.h"
+#include "ui/picture_test_support.h"
+
+#include "conjure/core/types.h"
+#include "editor/ui/asset_pictures.h"
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/assets/asset_database.h"
+    #include "conjure/assets/asset_types.h"
+    #include "conjure/core/image.h"
+    #include "conjure/core/json/document.h"
+    #include "conjure/editor/ui/imgui_frame_scope.h"
+    #include "conjure/editor/ui/panels/asset_browser_panel.h"
+    #include "conjure/editor/user_settings.h"
+    #include "conjure/renderer/imgui_renderer.h"
+    #include "conjure/renderer/renderer.h"
+#endif
+
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <algorithm>
+#include <filesystem>
+#include <format>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+// editor/ui/asset_pictures.h (#183): the pictures on the Assets panel's tiles. Read small by a job for what is on
+// screen alone, uploaded under an id of their own, read again after a reimport, held to a limit of memory, and given
+// back. Everything runs on the null device, in a project on the disk, through a renderer with an ImGui renderer.
+
+using namespace conjure;
+using namespace conjure::editor;
+using namespace conjure::editor::ui;
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+
+namespace {
+    /// <summary>
+    /// A project on the disk, open in an editor whose renderer is the window's.
+    /// </summary>
+    class picture_project {
+        private:
+            testing::temp_directory mDirectory = {};
+            std::optional<editor_test::picture_editor> mEditor = std::nullopt;
+
+        public:
+            picture_project() {
+                editor_test::write_project(mDirectory.path(), "pictures", "");
+                mEditor.emplace(mDirectory.path());
+                mEditor->use_window_renderer(true);
+            }
+
+        public:
+            [[nodiscard]] editor_test::picture_editor &editor() noexcept {
+                return *mEditor;
+            }
+
+            [[nodiscard]] editor_context &context() noexcept {
+                return mEditor->context();
+            }
+
+            [[nodiscard]] renderer::renderer &renderer() noexcept {
+                return mEditor->window_renderer();
+            }
+
+            [[nodiscard]] const std::filesystem::path &directory() const noexcept {
+                return mDirectory.path();
+            }
+
+            /// <summary>
+            /// Writes a square picture of one colour to assets/'name' and imports it, again when it is there already.
+            /// </summary>
+            void import(std::string_view name, u32 side, const core::rgba8 &colour) {
+                core::image picture(side, side);
+                picture.fill(colour);
+                CONJURE_REQUIRE_OK(picture.save_png(mDirectory.path() / "assets" / std::filesystem::path(name)));
+                (void) mEditor->ok("asset.import", core::json::object({{"source", name}}));
+            }
+
+            [[nodiscard]] assets::asset_record record(std::string_view name) {
+                for (const assets::asset_record &entry : context().asset_database()->records()) {
+                    if (entry.relativePath == name) {
+                        return entry;
+                    }
+                }
+                FAIL("no asset named " << name);
+                return {};
+            }
+    };
+
+    /// <summary>
+    /// One frame of tiles for 'shown', pictures of 'side' pixels: what each shows.
+    /// </summary>
+    std::vector<u64> tiles_frame(
+      picture_project &project,
+      asset_pictures &pictures,
+      const std::vector<assets::asset_record> &shown,
+      u32 side
+    ) {
+        std::vector<u64> textures = {};
+        pictures.begin(project.context(), side);
+        for (const assets::asset_record &record : shown) {
+            textures.push_back(pictures.show(project.context(), record.id, record.payloadHash));
+        }
+        pictures.end(project.context());
+        CHECK(pictures.reading() <= asset_pictures::MAX_READS);
+        CHECK(pictures.bytes() <= asset_pictures::MAX_BYTES);
+        project.editor().end_frame();
+        return textures;
+    }
+
+    /// <summary>
+    /// Frames until each of 'shown' has its picture; what they show then.
+    /// </summary>
+    std::vector<u64> wait_for_pictures(
+      picture_project &project,
+      asset_pictures &pictures,
+      const std::vector<assets::asset_record> &shown,
+      u32 side
+    ) {
+        std::vector<u64> textures = {};
+        REQUIRE(editor_test::step_until([&] {
+            textures = tiles_frame(project, pictures, shown, side);
+        }, [&] {
+            return !textures.empty() && std::find(textures.begin(), textures.end(), u64{0}) == textures.end();
+        }));
+        return textures;
+    }
+}
+
+TEST_SUITE("editor/ui/asset_pictures") {
+
+    TEST_CASE("asset_pictures - a texture on screen gets its picture, read small, and gives it back") {
+        picture_project project = {};
+        project.import("grass.png", 256, core::rgba8{10, 200, 30, 255});
+        project.import("stone.png", 16, core::rgba8{90, 90, 90, 255});
+        const u32 before = project.renderer().imgui()->texture_count();
+        asset_pictures pictures = {};
+        const assets::asset_record grass = project.record("grass.png");
+        // Nothing at first: the tile keeps its icon while a job reads.
+        CHECK(tiles_frame(project, pictures, {grass}, 72) == std::vector<u64>{0});
+        CHECK(pictures.reading() == 1);
+        CHECK(wait_for_pictures(project, pictures, {grass}, 72)[0] != 0);
+        // The level of 128 and those below it, not the 256 of the file; and only what was asked for.
+        CHECK(pictures.uploaded() == 1);
+        CHECK(pictures.bytes() == u64{(16384 + 4096 + 1024 + 256 + 64 + 16 + 4 + 1) * 4});
+        CHECK(project.renderer().imgui()->texture_count() == before + 1);
+        // The game's own copy of the texture is not made by it.
+        CHECK_FALSE(project.renderer().find_texture(grass.id).is_valid());
+        // A smaller file is taken whole.
+        const assets::asset_record stone = project.record("stone.png");
+        (void) wait_for_pictures(project, pictures, {grass, stone}, 72);
+        CHECK(pictures.uploaded() == 2);
+        // Larger tiles read every picture again.
+        CHECK(tiles_frame(project, pictures, {grass}, 200) == std::vector<u64>{0});
+        CHECK(pictures.bytes() == 0);
+        (void) wait_for_pictures(project, pictures, {grass}, 200);
+        CHECK(pictures.bytes() > u64{256} * 256 * 4);
+        const assets::asset_id picture = asset_pictures::picture_id(grass.id);
+        CHECK(project.renderer().find_texture(picture).is_valid());
+        pictures.clear(project.context());
+        CHECK(pictures.bytes() == 0);
+        CHECK(pictures.uploaded() == 0);
+        // Off the graphics card too, not only out of ImGui's hands.
+        CHECK_FALSE(project.renderer().find_texture(picture).is_valid());
+        CHECK(project.renderer().imgui()->texture_count() == before);
+    }
+
+    TEST_CASE("asset_pictures - a reimport reads the picture again and shows the old one until then") {
+        picture_project project = {};
+        project.import("grass.png", 128, core::rgba8{10, 200, 30, 255});
+        asset_pictures pictures = {};
+        const assets::asset_record first = project.record("grass.png");
+        const u64 shown = wait_for_pictures(project, pictures, {first}, 72)[0];
+        const u64 bytes = pictures.bytes();
+        project.import("grass.png", 16, core::rgba8{200, 10, 30, 255});
+        const assets::asset_record second = project.record("grass.png");
+        REQUIRE(second.id == first.id);
+        REQUIRE(second.payloadHash != first.payloadHash);
+        CHECK(tiles_frame(project, pictures, {second}, 72) == std::vector<u64>{shown});
+        CHECK(pictures.reading() == 1);
+        REQUIRE(editor_test::step_until([&] {
+            CHECK(tiles_frame(project, pictures, {second}, 72) == std::vector<u64>{shown});
+        }, [&] {
+            return pictures.bytes() != bytes;
+        }));
+        CHECK(pictures.uploaded() == 1);
+        CHECK(pictures.bytes() == u64{(256 + 64 + 16 + 4 + 1) * 4});
+        // Read once: nothing more is asked for.
+        (void) tiles_frame(project, pictures, {second}, 72);
+        CHECK(pictures.reading() == 0);
+    }
+
+    TEST_CASE("asset_pictures - the memory has a limit: what is on screen stays, what was seen longest ago goes") {
+        picture_project project = {};
+        // Just under two times the side asked for: the most a picture can take, so that 48 reach the limit.
+        constexpr usize COUNT = 52;
+        std::vector<assets::asset_record> textures = {};
+        for (usize index = 0; index < COUNT; ++index) {
+            const std::string name = std::format("t{:02}.png", index);
+            project.import(name, 511, core::rgba8{static_cast<u8>(index), 0, 0, 255});
+            textures.push_back(project.record(name));
+        }
+        asset_pictures pictures = {};
+        std::vector<u64> shown = {};
+        // All on screen: they fill up to the limit, and the rest keep their icons.
+        REQUIRE(editor_test::step_until([&] {
+            shown = tiles_frame(project, pictures, textures, asset_pictures::MAX_SIDE);
+        }, [&] {
+            return pictures.reading() == 0 && pictures.uploaded() > 40;
+        }));
+        const usize full = pictures.uploaded();
+        CHECK(full < COUNT);
+        for (int frame = 0; frame < 5; ++frame) {
+            shown = tiles_frame(project, pictures, textures, asset_pictures::MAX_SIDE);
+        }
+        CHECK(pictures.uploaded() == full);
+        CHECK(shown.front() != 0);
+        CHECK(shown.back() == 0);
+        // Scrolled to the last ones: they get their pictures, for which others went.
+        const std::vector<assets::asset_record> last(textures.end() - 6, textures.end());
+        (void) wait_for_pictures(project, pictures, last, asset_pictures::MAX_SIDE);
+        CHECK(pictures.uploaded() <= full);
+        // What the pictures count is what the renderer holds: those that went are off the graphics card.
+        const auto held = std::count_if(textures.begin(), textures.end(), [&](const assets::asset_record &record) {
+            return project.renderer().find_texture(asset_pictures::picture_id(record.id)).is_valid();
+        });
+        CHECK(static_cast<usize>(held) == pictures.uploaded());
+        pictures.clear(project.context());
+    }
+
+    TEST_CASE("asset_pictures - their number has a limit too, for small pictures that would never fill the memory") {
+        picture_project project = {};
+        constexpr usize COUNT = asset_pictures::MAX_PICTURES + 8;
+        for (usize index = 0; index < COUNT; ++index) {
+            const std::filesystem::path path = project.directory() / "assets" / std::format("t{:03}.png", index);
+            (void) editor_test::write_tiny_png(path);
+        }
+        assets::asset_database &database = *project.context().asset_database();
+        CONJURE_REQUIRE_OK(database.scan());
+        CONJURE_REQUIRE_OK(database.import_stale(*project.context().engine_context().jobs));
+        // Without the engine's own content, which its mount lists too.
+        std::vector<assets::asset_record> textures = database.records();
+        std::erase_if(textures, [&database](const assets::asset_record &record) {
+            return database.mounts()[record.mountIndex].name != "assets";
+        });
+        REQUIRE(textures.size() == COUNT);
+        asset_pictures pictures = {};
+        REQUIRE(editor_test::step_until([&] {
+            (void) tiles_frame(project, pictures, textures, 72);
+            CHECK(pictures.uploaded() <= asset_pictures::MAX_PICTURES);
+        }, [&] {
+            return pictures.uploaded() == asset_pictures::MAX_PICTURES;
+        }));
+        for (int frame = 0; frame < 5; ++frame) {
+            (void) tiles_frame(project, pictures, textures, 72);
+        }
+        CHECK(pictures.uploaded() == asset_pictures::MAX_PICTURES);
+        CHECK(pictures.reading() == 0);
+        // The last ones scrolled to: they get theirs, and the number stays.
+        const std::vector<assets::asset_record> last(textures.end() - 8, textures.end());
+        (void) wait_for_pictures(project, pictures, last, 72);
+        CHECK(pictures.uploaded() == asset_pictures::MAX_PICTURES);
+        pictures.clear(project.context());
+    }
+
+    TEST_CASE("asset_pictures - a reimport that has no picture gives the icon back, not the picture of before") {
+        picture_project project = {};
+        project.import("cover.png", 64, core::rgba8{10, 200, 30, 255});
+        asset_pictures pictures = {};
+        (void) wait_for_pictures(project, pictures, {project.record("cover.png")}, 72);
+        // Transparent all over now: an empty tile would say less than the icon.
+        project.import("cover.png", 64, core::rgba8{255, 255, 255, 0});
+        const assets::asset_record now = project.record("cover.png");
+        std::vector<u64> shown = {1};
+        REQUIRE(editor_test::step_until([&] {
+            shown = tiles_frame(project, pictures, {now}, 72);
+        }, [&] {
+            return shown.front() == 0;
+        }));
+        CHECK(pictures.uploaded() == 0);
+        CHECK(pictures.bytes() == 0);
+        CHECK_FALSE(project.renderer().find_texture(asset_pictures::picture_id(now.id)).is_valid());
+        // Nor is it asked for again.
+        for (int frame = 0; frame < 3; ++frame) {
+            CHECK(tiles_frame(project, pictures, {now}, 72) == std::vector<u64>{0});
+            CHECK(pictures.reading() == 0);
+        }
+    }
+
+    TEST_CASE("asset_pictures - a sprite drawn in a part of its texture alone has a picture") {
+        picture_project project = {};
+        // Opaque in the bottom 16 of 48 rows, which the mips' averages never reach; and one texel of many.
+        core::image tuft(48, 48);
+        for (u32 y = 32; y < 48; ++y) {
+            for (u32 x = 0; x < 48; ++x) {
+                tuft.set_pixel(x, y, core::rgba8{20, 160, 40, 255});
+            }
+        }
+        core::image dot(64, 64);
+        dot.set_pixel(40, 21, core::rgba8{255, 255, 255, 255});
+        std::vector<assets::asset_record> sprites = {};
+        for (const auto &[name, picture] : {std::pair<const char *, const core::image &>{"tuft.png", tuft},
+               std::pair<const char *, const core::image &>{"dot.png", dot}}) {
+            CONJURE_REQUIRE_OK(picture.save_png(project.directory() / "assets" / name));
+            (void) project.editor().ok("asset.import", core::json::object({{"source", name}}));
+            sprites.push_back(project.record(name));
+        }
+        asset_pictures pictures = {};
+        (void) wait_for_pictures(project, pictures, sprites, 72);
+        CHECK(pictures.uploaded() == 2);
+        pictures.clear(project.context());
+    }
+
+    TEST_CASE("asset_pictures - no picture without a renderer, an import or a cooked file that can be read") {
+        picture_project project = {};
+        project.import("grass.png", 64, core::rgba8{10, 200, 30, 255});
+        const assets::asset_record grass = project.record("grass.png");
+        asset_pictures pictures = {};
+        assets::asset_record never = grass;
+        never.payloadHash = 0;
+        CHECK(tiles_frame(project, pictures, {never}, 72) == std::vector<u64>{0});
+        CHECK(pictures.reading() == 0);
+        // The engine's own renderer has no ImGui renderer to draw with.
+        project.editor().use_window_renderer(false);
+        CHECK(tiles_frame(project, pictures, {grass}, 72) == std::vector<u64>{0});
+        CHECK(pictures.reading() == 0);
+        project.editor().use_window_renderer(true);
+        // A hash the cooked file does not have: another import's file is never shown as this one's.
+        assets::asset_record other = grass;
+        other.payloadHash ^= 1;
+        CHECK(tiles_frame(project, pictures, {other}, 72) == std::vector<u64>{0});
+        REQUIRE(editor_test::step_until([&] {
+            pictures.begin(project.context(), 72);
+        }, [&] {
+            return pictures.reading() == 0;
+        }));
+        CHECK(pictures.uploaded() == 0);
+        // The right one is read as soon as it is asked for.
+        (void) wait_for_pictures(project, pictures, {grass}, 72);
+        pictures.clear(project.context());
+    }
+
+    TEST_CASE("asset_browser_panel - a texture's tile shows its picture, and the list gives it back") {
+        picture_project project = {};
+        project.import("grass.png", 128, core::rgba8{10, 200, 30, 255});
+        project.context().user_settings().assetsView = assets_view::TILES;
+        renderer::imgui_renderer &imgui = *project.renderer().imgui();
+        const u32 before = imgui.texture_count();
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        // True when a draw command of the last frame draws with a texture of the renderer's.
+        const auto draws_picture = [] {
+            for (const ImDrawList *list : ImGui::GetDrawData()->CmdLists) {
+                for (const ImDrawCmd &command : list->CmdBuffer) {
+                    if (command.ElemCount != 0 && command.GetTexID() != ImGui::GetIO().Fonts->TexID) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+        const auto draw = [&] {
+            panel.update(project.context());
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame kitFrame(project.context());
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(900.0f, 500.0f), ImGuiCond_Always);
+                panel.draw(project.context());
+            }
+            scope.end_frame();
+            project.editor().end_frame();
+        };
+        draw();
+        CHECK_FALSE(draws_picture());
+        REQUIRE(editor_test::step_until(draw, draws_picture));
+        CHECK(imgui.texture_count() == before + 1);
+        // Back to the list: nothing of the tiles is kept.
+        const kit::frame_record &record = kit::require_kit().record();
+        std::optional<u32> list = std::nullopt;
+        for (const kit::record_item &item : record.items()) {
+            if (item.kind == kit::widget_kind::TOGGLE && record.text_of(item) == "List") {
+                list = item.id;
+            }
+        }
+        REQUIRE(list.has_value());
+        ImGui::ActivateItemByID(*list);
+        draw();
+        draw();
+        CHECK(project.context().user_settings().assetsView == assets_view::LIST);
+        CHECK(imgui.texture_count() == before);
+        CHECK_FALSE(draws_picture());
+    }
+}
+
+#endif

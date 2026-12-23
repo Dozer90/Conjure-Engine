@@ -1,5 +1,6 @@
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
 
+#include "editor/ui/asset_pictures.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_drop.h"
 #include "editor/ui/panels/asset_folders.h"
@@ -138,6 +139,7 @@ namespace conjure::editor::ui {
 
     asset_browser_panel::asset_browser_panel() :
         editor_panel("Assets"),
+        mPictures(std::make_unique<asset_pictures>()),
         mDiskFolders(std::make_unique<asset_folder_list>()) {}
 
     asset_browser_panel::~asset_browser_panel() = default;
@@ -492,6 +494,8 @@ namespace conjure::editor::ui {
                 row.folder = true;
                 row.tileIcon = folder.empty ? EMPTY_FOLDER_TILE_ICON : FOLDER_TILE_ICON;
                 row.tileBand = kit::colour_token::CLEAR;
+                row.picture = {};
+                row.payloadHash = 0;
                 row.empty = folder.empty;
                 row.problem = false;
             }
@@ -526,6 +530,8 @@ namespace conjure::editor::ui {
             const asset_tile_look look = look_of_asset(typeName);
             row.tileIcon = look.icon;
             row.tileBand = look.band;
+            row.picture = look.icon == TEXTURE_TILE_ICON && !row.problem ? record.id : assets::asset_id();
+            row.payloadHash = record.payloadHash;
             row.status.assign(title_of_status(assets::to_string(record.status)));
             row.uuid = record.id.to_string();
             row.hint = std::format("{}\n{}", row.path, row.uuid);
@@ -778,6 +784,8 @@ namespace conjure::editor::ui {
         // A filter lists assets of many folders: a second line says which.
         const bool notes = !mFilter.empty();
         const std::optional<usize> shown = row_to_reveal();
+        const f32 side = kit::require_kit().tokens().px(kit::metric::THUMBNAIL) * kit::framebuffer_scale().x;
+        mPictures->begin(context, static_cast<u32>(std::clamp(std::ceil(side), 1.0f, 4096.0f)));
         {
             const kit::grid_view_props props = {
               .tiles = mRows.size(),
@@ -802,6 +810,8 @@ namespace conjure::editor::ui {
                       .note = notes ? asset_tile_folder(entry.name) : std::string_view(),
                       .icon = entry.tileIcon,
                       .hint = entry.problem ? problem : entry.hint,
+                      .thumbnail = entry.picture.is_null() ? 0 :
+                        mPictures->show(context, entry.picture, entry.payloadHash),
                       .key = core::hash::fnv1a64(entry.path),
                       .band = entry.tileBand,
                       .mark = entry.problem ? PROBLEM_ICON : std::string_view(),
@@ -813,6 +823,7 @@ namespace conjure::editor::ui {
             }
             events = grid.events();
         }
+        mPictures->end(context);
         if (events.select.has_value()) {
             const usize row = events.select->row;
             mSelectedPath = row < mRows.size() ? mRows[row].path : std::string();
@@ -870,6 +881,9 @@ namespace conjure::editor::ui {
         // its top without one.
         mRevealSelected = true;
         mFolderOpened = true;
+        if (view != assets_view::TILES) {
+            mPictures->clear(context);
+        }
         if (!context.keeps_column_widths()) {
             return;
         }

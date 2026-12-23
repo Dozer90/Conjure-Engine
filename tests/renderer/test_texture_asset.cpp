@@ -17,9 +17,11 @@
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/types.h"
+#include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/rhi/texture_format.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <filesystem>
@@ -27,6 +29,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 // texture_asset.h (docs/design/02_renderer.md 2.6, 4.2): RGBA8 textures with CPU mips, decoding
@@ -38,6 +41,39 @@ using namespace conjure::renderer;
 using namespace conjure::testing;
 
 namespace {
+    /// <summary>
+    /// A file in memory that counts the bytes read out of it.
+    /// </summary>
+    class counting_file final : public core::vfs::file {
+        private:
+            std::vector<std::byte> mBytes = {};
+            usize mRead = 0;
+
+        public:
+            explicit counting_file(std::vector<std::byte> bytes) :
+                mBytes(std::move(bytes)) {}
+
+        public:
+            [[nodiscard]] core::result<usize> read_at(u64 offset, std::span<std::byte> out) override {
+                if (offset > mBytes.size()) {
+                    return core::make_error(core::error_code::OUT_OF_RANGE, "past the end");
+                }
+                const usize from = static_cast<usize>(offset);
+                const usize count = std::min(out.size(), mBytes.size() - from);
+                std::copy_n(mBytes.begin() + static_cast<std::ptrdiff_t>(from), count, out.begin());
+                mRead += count;
+                return count;
+            }
+
+            [[nodiscard]] u64 size() const noexcept override {
+                return mBytes.size();
+            }
+
+            [[nodiscard]] usize bytes_read() const noexcept {
+                return mRead;
+            }
+    };
+
 
     [[nodiscard]] std::vector<std::byte> solid_pixels(u32 width, u32 height, core::rgba8 colour) {
         std::vector<std::byte> pixels = {};
@@ -339,6 +375,141 @@ TEST_SUITE("renderer/texture_asset") {
         CHECK(parsed.value().mip_count() == 3);
         CHECK(parsed.value().pixel(1, 0) == core::rgba8{5, 6, 7, 8});
         CHECK_FALSE(parsed.value() == texture_asset());
+    }
+
+    TEST_CASE("texture_asset - read_preview reads the smallest level that is large enough, and its middle square") {
+        // 64 x 32, the left quarter red, the right one blue, the middle green: only the middle is in the square.
+        constexpr u32 WIDTH = 64;
+        constexpr u32 HEIGHT = 32;
+        std::vector<std::byte> pixels(usize{WIDTH} * HEIGHT * 4);
+        for (usize index = 0; index < usize{WIDTH} * HEIGHT; ++index) {
+            const usize x = index % WIDTH;
+            const usize channel = x < 16 ? 0 : (x < 48 ? 1 : 2);
+            pixels[index * 4 + channel] = std::byte{255};
+            pixels[index * 4 + 3] = std::byte{255};
+        }
+        core::result<texture_asset> made = texture_asset::from_rgba8(WIDTH, HEIGHT, pixels, texture_colour_space::SRGB);
+        CONJURE_REQUIRE_OK(made);
+        made.value().set_name("quarters");
+        made.value().set_filter(sampler_filter::POINT);
+        // The blob lies behind other bytes, as a cooked file's header is.
+        constexpr u64 OFFSET = 96;
+        const std::vector<std::byte> blob = made.value().write_blob();
+        std::vector<std::byte> stored(OFFSET);
+        stored.insert(stored.end(), blob.begin(), blob.end());
+        counting_file file(stored);
+
+        core::result<texture_asset> preview = texture_asset::read_preview(file, OFFSET, 8);
+        CONJURE_REQUIRE_OK(preview);
+        // Levels 64x32, 32x16, 16x8, 8x4: the third's shorter side is the 8 asked for.
+        CHECK(preview.value().width() == 8);
+        CHECK(preview.value().height() == 8);
+        CHECK(preview.value().mip_count() == 4);
+        CHECK(preview.value().format() == rhi::texture_format::RGBA8_SRGB);
+        // Its level is as wide as the side, or wider: drawn smaller, it is filtered whatever the texture asks for.
+        CHECK(preview.value().filter() == sampler_filter::LINEAR);
+        for (u32 x = 0; x < 8; ++x) {
+            CHECK(preview.value().pixel(x, 3) == core::rgba8{0, 255, 0, 255});
+        }
+        // Its pixels and the heads of the levels, not the 8 KiB of the first.
+        CHECK(file.bytes_read() < 1024);
+
+        // A side between two levels takes the larger; one larger than the texture takes all of it.
+        preview = texture_asset::read_preview(file, OFFSET, 9);
+        CONJURE_REQUIRE_OK(preview);
+        CHECK(preview.value().width() == 16);
+        preview = texture_asset::read_preview(file, OFFSET, 200);
+        CONJURE_REQUIRE_OK(preview);
+        CHECK(preview.value().width() == 32);
+        CHECK(preview.value().mip_count() == 6);
+        // Enlarged, pixel art keeps its hard edges.
+        CHECK(preview.value().filter() == sampler_filter::POINT);
+    }
+
+    TEST_CASE("texture_asset - read_preview takes the first square where the middle one is transparent") {
+        // Strips of eight 32 x 32 frames, the first three drawn: across, then down.
+        for (const bool across : {true, false}) {
+            CAPTURE(across);
+            const u32 width = across ? 256 : 32;
+            const u32 height = across ? 32 : 256;
+            std::vector<std::byte> pixels(usize{width} * height * 4);
+            for (u32 y = 0; y < height; ++y) {
+                for (u32 x = 0; x < width; ++x) {
+                    const u32 frame = (across ? x : y) / 32;
+                    if (frame < 3) {
+                        const usize texel = (usize{y} * width + x) * 4;
+                        pixels[texel + frame] = std::byte{255};
+                        pixels[texel + 3] = std::byte{255};
+                    }
+                }
+            }
+            const core::result<texture_asset> strip =
+              texture_asset::from_rgba8(width, height, pixels, texture_colour_space::SRGB);
+            CONJURE_REQUIRE_OK(strip);
+            counting_file file(strip.value().write_blob());
+            const core::result<texture_asset> preview = texture_asset::read_preview(file, 0, 32);
+            CONJURE_REQUIRE_OK(preview);
+            REQUIRE(preview.value().width() == 32);
+            CHECK(preview.value().pixel(0, 0) == core::rgba8{255, 0, 0, 255});
+            CHECK(preview.value().pixel(31, 31) == core::rgba8{255, 0, 0, 255});
+        }
+    }
+
+    TEST_CASE("texture_asset - read_preview makes a texture without mips small itself") {
+        const texture_asset whole = texture_asset::checker(
+          core::rgba8{255, 255, 255, 255},
+          core::rgba8{255, 255, 255, 255},
+          256,
+          8,
+          texture_colour_space::LINEAR
+        );
+        core::result<texture_asset> single =
+          texture_asset::from_rgba8(256, 256, whole.mips()[0].pixels, texture_colour_space::LINEAR, false);
+        CONJURE_REQUIRE_OK(single);
+        REQUIRE(single.value().mip_count() == 1);
+        counting_file file(single.value().write_blob());
+        const core::result<texture_asset> preview = texture_asset::read_preview(file, 0, 72);
+        CONJURE_REQUIRE_OK(preview);
+        CHECK(preview.value().width() == 128);
+        CHECK(preview.value().mip_count() == 8);
+        CHECK(preview.value().pixel(64, 64) == core::rgba8{255, 255, 255, 255});
+        CHECK(preview.value().format() == rhi::texture_format::RGBA8_UNORM);
+    }
+
+    TEST_CASE("texture_asset - read_preview refuses what it cannot read") {
+        const texture_asset texture = texture_asset::checker(core::rgba8{}, core::rgba8{1, 2, 3, 4}, 16, 2);
+        const std::vector<std::byte> blob = texture.write_blob();
+        counting_file whole(blob);
+        core::result<texture_asset> refused = texture_asset::read_preview(whole, 0, 0);
+        CHECK(refused.get_error().is(core::error_code::INVALID_ARGUMENT));
+        // Cut anywhere before the level it wants ends, and never read past the end.
+        for (const usize length : {usize{0}, usize{10}, usize{30}, usize{200}, usize{1000}}) {
+            CAPTURE(length);
+            counting_file cut(std::vector<std::byte>(blob.begin(), blob.begin() + static_cast<std::ptrdiff_t>(length)));
+            refused = texture_asset::read_preview(cut, 0, 16);
+            REQUIRE_FALSE(refused.has_value());
+            CHECK(refused.get_error().is(renderer_error::INVALID_ASSET));
+        }
+        // Another format, and a level too large to read for a picture (its size alone says so: no pixels follow).
+        std::vector<std::byte> other = blob;
+        other[8] = static_cast<std::byte>(rhi::texture_format::R8_UNORM);
+        counting_file otherFormat(other);
+        refused = texture_asset::read_preview(otherFormat, 0, 16);
+        CHECK(refused.get_error().is(core::error_code::UNSUPPORTED));
+        std::vector<std::byte> large(blob.begin(), blob.begin() + 20);
+        large[12] = std::byte{1};
+        large[16] = std::byte{0};
+        const auto append = [&large](u64 value, usize bytes) {
+            for (usize index = 0; index < bytes; ++index) {
+                large.push_back(static_cast<std::byte>((value >> (index * 8)) & 0xff));
+            }
+        };
+        append(4096, 4);
+        append(4096, 4);
+        append(u64{4096} * 4096 * 4, 8);
+        counting_file tooLarge(large);
+        refused = texture_asset::read_preview(tooLarge, 0, 72);
+        CHECK(refused.get_error().is(core::error_code::UNSUPPORTED));
     }
 
     TEST_CASE("texture_asset - corrupt blobs fail with INVALID_ASSET") {

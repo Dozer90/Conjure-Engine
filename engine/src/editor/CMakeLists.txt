@@ -596,6 +596,10 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/property_drawer.cpp
     ui/scene_overlays.cpp
     ui/scene_overlays.h
+    ui/asset_pictures.cpp
+    ui/asset_pictures.h
+    ui/cooked_files.cpp
+    ui/cooked_files.h
     ui/scene_picture.cpp
     ui/scene_picture.h
     ui/start_screen.cpp

@@ -6,6 +6,7 @@
 #include "conjure/editor/editor_command.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/engine/engine_config.h"
+#include "conjure/engine/project.h"
 #include "conjure/rhi/native_window.h"
 
 #include <utility>
@@ -14,7 +15,10 @@ using namespace conjure;
 
 namespace editor_test {
 
-    picture_editor::picture_editor() {
+    picture_editor::picture_editor() :
+        picture_editor(std::filesystem::path()) {}
+
+    picture_editor::picture_editor(const std::filesystem::path &projectDirectory) {
         engine::application_desc desc = {};
         desc.config = engine::engine_config::headless_defaults();
         desc.config.scripting.enabled = false;
@@ -22,6 +26,11 @@ namespace editor_test {
         desc.config.rendering.backend = engine::rhi_backend_choice::NULL_DEVICE;
         desc.config.rendering.gpuValidation = engine::gpu_validation_level::OFF;
         desc.config.logLevel = core::log_level::WARN;
+        if (!projectDirectory.empty()) {
+            core::result<engine::project> project = engine::project::load(projectDirectory);
+            CONJURE_REQUIRE_OK(project);
+            desc.project = std::move(project).value();
+        }
         mApplication = std::make_unique<engine::application>(std::move(desc));
         CONJURE_REQUIRE_OK(mApplication->initialise());
         mEngineRenderer = mApplication->context().renderer;

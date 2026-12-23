@@ -11,6 +11,7 @@
 #include "conjure/core/json/writer.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
+#include "conjure/core/vfs/file_system.h"
 #include "conjure/rhi/texture_format.h"
 
 #include <array>
@@ -83,6 +84,12 @@ namespace conjure::renderer {
             /// Largest width or height accepted (the D3D12 / Vulkan guaranteed limit).
             /// </summary>
             static constexpr u32 MAX_DIMENSION = 16384;
+
+            /// <summary>
+            /// The most bytes of one level read_preview reads, 16 MiB (2048 x 2048): only a texture cooked without
+            /// mips comes near it.
+            /// </summary>
+            static constexpr u64 MAX_PREVIEW_READ_BYTES = 16 * MIB;
 
         public:
             texture_asset();
@@ -177,6 +184,19 @@ namespace conjure::renderer {
             /// Parses a .ctex blob. Fails with renderer_error::INVALID_ASSET naming the problem.
             /// </summary>
             [[nodiscard]] static core::result<texture_asset> parse_blob(std::span<const std::byte> bytes);
+
+            /// <summary>
+            /// A small square picture of a cooked texture, for a thumbnail: the middle of the smallest level
+            /// whose shorter side has at least 'side' texels (all of a smaller texture's), or its first
+            /// square, at the left or the top, where the middle is transparent all over, with its own mips
+            /// and the texture's colour space, and its filter where it is smaller than 'side' (linear
+            /// otherwise). Reads that level and the few bytes before each larger one out of the .ctex blob
+            /// that begins at 'offset' of 'file', never the whole texture; one cooked without mips has its
+            /// only level read and made smaller. Any thread. Fails with INVALID_ARGUMENT for a side of 0,
+            /// UNSUPPORTED for a format other than RGBA8 or a level of more than MAX_PREVIEW_READ_BYTES,
+            /// renderer_error::INVALID_ASSET for a damaged or cut blob, and as the file does.
+            /// </summary>
+            [[nodiscard]] static core::result<texture_asset> read_preview(core::vfs::file &file, u64 offset, u32 side);
 
             /// <summary>
             /// Serialises the texture as a .ctex blob (little-endian, deterministic).

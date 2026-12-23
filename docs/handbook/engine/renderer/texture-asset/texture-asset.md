@@ -50,6 +50,7 @@ class CONJURE_API texture_asset
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature">MAX_<wbr>DIMENSION</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">16384</span></code></td><td>Largest width or height accepted (the <code>D3D12</code> / Vulkan guaranteed limit).</td></tr>
+<tr><td>public</td><td><code class="signature">MAX_<wbr>PREVIEW_<wbr>READ_<wbr>BYTES</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">16</span> * MIB</code></td><td>The most bytes of one level <code>read_preview</code> reads, 16 MiB (2048 x 2048): only a texture cooked without mips comes near it.</td></tr>
 <tr><td>private</td><td><code class="signature">mColourSpace</code></td><td><code class="signature"><a href="../texture-asset.html#symbol-texture-colour-space">texture_colour_space</a></code></td><td><code class="signature">texture_<wbr>colour_<wbr>space::<wbr>SRGB</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFilter</code></td><td><code class="signature"><a href="../texture-asset.html#symbol-sampler-filter">sampler_filter</a></code></td><td><code class="signature">sampler_<wbr>filter::<wbr>LINEAR</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFormat</code></td><td><code class="signature"><a href="../../rhi/texture-format.html#symbol-texture-format">rhi::texture_format</a></code></td><td><code class="signature">rhi::<wbr>texture_<wbr>format::<wbr>RGBA8_<wbr>SRGB</code></td><td></td></tr>
@@ -162,6 +163,15 @@ class CONJURE_API texture_asset
     <a href="../../core/types.html#symbol-u32">u32</a> y) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The pixel of mip 0 at (x, y) as RGBA8 (the 8-bit formats only; other formats read opaque black). Out of range asserts and reads black.</p>
+
+#### `read_preview` {#function-read-preview}
+
+<div class="function-declaration" id="function-read-preview-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;<a href="texture-asset.html">texture_asset</a>&gt; read_preview(
+    <a href="../../core/vfs/file-system/vfs-file.html">core::vfs::file</a> &amp;file,
+    <a href="../../core/types.html#symbol-u64">u64</a> offset,
+    <a href="../../core/types.html#symbol-u32">u32</a> side);</code></pre></div>
+
+<p>A small square picture of a cooked texture, for a thumbnail: the middle of the smallest level whose shorter side has at least <code>side</code> texels (all of a smaller texture&#x27;s), or its first square, at the left or the top, where the middle is transparent all over, with its own mips and the texture&#x27;s colour space, and its filter where it is smaller than <code>side</code> (linear otherwise). Reads that level and the few bytes before each larger one out of the .ctex blob that begins at <code>offset</code> of <code>file</code>, never the whole texture; one cooked without mips has its only level read and made smaller. Any thread. Fails with <code>INVALID_ARGUMENT</code> for a side of 0, <code>UNSUPPORTED</code> for a format other than RGBA8 or a level of more than <code>MAX_PREVIEW_READ_BYTES</code>, <code>renderer_error::INVALID_ASSET</code> for a damaged or cut blob, and as the file does.</p>
 
 #### `set_filter` {#function-set-filter}
 

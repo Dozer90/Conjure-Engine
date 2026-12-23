@@ -29,8 +29,9 @@
 // - List and Tiles switch the view; the choice is kept per user (editor_user_settings::assetsView). A tile shows its
 //   file type by a filled icon and a colour band (asset_tile.h) and its name without the ending that says the type,
 //   which a file without a type of its own keeps; while a filter is typed, a second line names the folder it lies in;
-//   an asset with a problem (a missing source) is dimmed and marked. Selection, opening, menu, tooltip and filter are
-//   the list's. A switch brings the selected row into view.
+//   an asset with a problem (a missing source) is dimmed and marked. A texture shows its own picture, which a job reads
+//   small once its tile is on screen, and again after a reimport; the icon stands in until then (asset_pictures.h).
+//   Selection, opening, menu, tooltip and filter are the list's. A switch brings the selected row into view.
 // - The panel opens on the top of assets://. A click on a folder in the tree, or a double click on one in the list
 //   (or Enter on it), opens it, and so does collapsing a folder above the open one. Every folder under assets://
 //   shows, but links to folders and hidden ones (".git") without an asset in them; its icon is an outline while the
@@ -86,6 +87,7 @@
 namespace conjure::editor::ui {
 
     class asset_folder_list;
+    class asset_pictures;
     struct drop_plan;
     struct drop_progress;
 
@@ -160,6 +162,8 @@ namespace conjure::editor::ui {
                 std::string hint = "";                  // the row's tooltip
                 std::string_view tileIcon = {};         // the tile's icon and band, by the type (asset_tile.h)
                 kit::colour_token tileBand = kit::colour_token::CLEAR;
+                assets::asset_id picture = {};          // the texture its tile shows a picture of; null: none
+                u64 payloadHash = 0;                    // of its last import, which tells a new picture is due
                 bool folder = false;
                 bool empty = false;                     // a folder with no asset in it or below it
                 bool problem = false;                   // its status is one to act on (a missing source)
@@ -193,6 +197,7 @@ namespace conjure::editor::ui {
             std::vector<usize> mFolderRows = {};        // each folder's row in mShownFolders (NO_VIEW_ROW: hidden)
             std::set<std::string, std::less<>> mExpanded = {""};    // the folders whose folders the tree shows
             std::string mFolder = "";                   // the open folder, "" for the top of assets://
+            std::unique_ptr<asset_pictures> mPictures{};    // the pictures on the tiles of textures
             std::unique_ptr<asset_folder_list> mDiskFolders{};  // the folders on the disk, empty ones included
             std::vector<worded_title> mTypeTitles = {};     // each type's title, worded once (a project has few)
             std::vector<worded_title> mStatusTitles = {};   // each status's title, worded once

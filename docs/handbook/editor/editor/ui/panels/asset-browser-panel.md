@@ -35,6 +35,12 @@ kind: header
 class asset_folder_list;
 ```
 
+### `ui::asset_pictures` {#symbol-ui-asset-pictures}
+
+```cpp
+class asset_pictures;
+```
+
 ### `ui::drop_plan` {#symbol-ui-drop-plan}
 
 ```cpp

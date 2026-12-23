@@ -135,6 +135,7 @@ if(TARGET conjure::editor_ui)
         ui/panel_test_support.h
         ui/picture_test_support.cpp
         ui/picture_test_support.h
+        ui/test_asset_pictures.cpp
         ui/test_property_drawer.cpp
         ui/test_scene_overlays.cpp
         ui/test_scene_picture.cpp

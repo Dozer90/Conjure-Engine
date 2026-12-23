@@ -14,6 +14,11 @@
 namespace conjure::editor::ui {
 
     /// <summary>
+    /// A texture's icon: what its tile shows until its picture is there (asset_pictures.h).
+    /// </summary>
+    inline constexpr std::string_view TEXTURE_TILE_ICON = "tile.texture";
+
+    /// <summary>
     /// A file type's icon (of the kit's "tile.*" set) and band.
     /// </summary>
     struct asset_tile_look {
@@ -38,7 +43,7 @@ namespace conjure::editor::ui {
             {"conjure.scene.prefab", {"tile.prefab", kit::colour_token::BAND_PREFAB}},
             {"conjure.renderer.model", {"tile.model", kit::colour_token::BAND_MODEL}},
             {"conjure.renderer.mesh", {"tile.model", kit::colour_token::BAND_MODEL}},
-            {"conjure.renderer.texture", {"tile.texture", kit::colour_token::BAND_TEXTURE}},
+            {"conjure.renderer.texture", {TEXTURE_TILE_ICON, kit::colour_token::BAND_TEXTURE}},
             {"conjure.renderer.material", {"tile.material", kit::colour_token::BAND_MATERIAL}},
             {"conjure.renderer.environment", {"tile.environment", kit::colour_token::BAND_ENVIRONMENT}},
             {"conjure.audio.clip", {"tile.sound", kit::colour_token::BAND_SOUND}},

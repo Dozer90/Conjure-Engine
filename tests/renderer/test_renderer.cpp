@@ -116,6 +116,9 @@ TEST_SUITE("renderer/renderer") {
         CHECK(fixture->pending_upload_count() == 4);
         CHECK(fixture->find_mesh(meshAsset) == mesh);
         CHECK(fixture->find_texture(textureAsset) == texture);
+        // Known, but nothing to draw until its upload has run.
+        CHECK_FALSE(fixture->is_texture_ready(texture));
+        CHECK_FALSE(fixture->is_texture_ready(gpu_texture_id()));
         CHECK(fixture->find_material(materialAsset) == material);
         CHECK(fixture->find_environment(environmentAsset) == environment);
         CHECK_FALSE(fixture->find_mesh(test_asset_id(99)).is_valid());
@@ -123,6 +126,7 @@ TEST_SUITE("renderer/renderer") {
         CONJURE_REQUIRE_OK(fixture->render(render_scene()));
         CHECK(fixture->pending_upload_count() == 0);
         CHECK(fixture->stats().uploadsCompleted == 4);
+        CHECK(fixture->is_texture_ready(texture));
         CHECK(fixture->stats().uploadsPending == 0);
         CHECK(fixture->stats().uploadBytes > 0);
         CHECK(fixture->frame_count() == 1);
