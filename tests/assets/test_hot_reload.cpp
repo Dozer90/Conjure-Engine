@@ -1323,6 +1323,62 @@ TEST_SUITE("assets/hot_reload") {
         }
     }
 
+    TEST_CASE("hot_reload - an edit right after the editor's copy is imported, and what an undo puts back is right") {
+        reload_fixture fixture = {};
+        pipeline_fixture &pipeline = fixture.pipeline;
+        core::vfs::file_system &files = *pipeline.fileSystem;
+        conjure::testing::log_capture logs = {};
+        const auto import_now = [&pipeline](const asset_id &id) {
+            const core::result<import_report> report = pipeline.database->import(
+              std::span<const asset_id>(&id, 1),
+              pipeline.jobs
+            );
+            CONJURE_REQUIRE_OK(report);
+            REQUIRE(report.value().sourcesImported == 1);
+        };
+        const auto cached = [&pipeline](const asset_id &id) {
+            return text_of(pipeline.cache().read(id).value().payload);
+        };
+
+        SUBCASE("a file is copied in, and saved by another program before the watcher looks") {
+            CONJURE_REQUIRE_OK(files.write_file_atomic("assets/new.ta", bytes_of("new")));
+            const core::result<asset_id> added = pipeline.database->add_file("assets://new.ta");
+            CONJURE_REQUIRE_OK(added);
+            import_now(added.value());
+            pipeline.write_source("new.ta", "NEW");   // the same size
+            fixture.tick();
+            CHECK(fixture.controller.last_report().sourcesReimported == 1);
+            CHECK(cached(added.value()) == "NEW");
+        }
+        SUBCASE("a file is copied over an asset, and an undo writes the old bytes") {
+            const std::string before = files.read_text_file("assets/texture.ta").value();
+            CONJURE_REQUIRE_OK(files.write_file_atomic("assets/texture.ta", bytes_of("other")));
+            import_now(fixture.texture);
+            fixture.tick();
+            CONJURE_REQUIRE_OK(files.write_file_atomic("assets/texture.ta", bytes_of(before)));
+            import_now(fixture.texture);
+            fixture.tick();
+            CHECK(fixture.controller.last_report().sourcesReimported == 0);
+            CHECK(cached(fixture.texture) == before);
+        }
+        SUBCASE("an asset is deleted, and an undo writes its file and its meta") {
+            const std::string before = files.read_text_file("assets/texture.ta").value();
+            const std::string meta = files.read_text_file("assets/texture.ta.meta").value();
+            CONJURE_REQUIRE_OK(pipeline.database->delete_asset(fixture.texture));
+            fixture.tick();
+            CONJURE_REQUIRE_OK(files.write_file_atomic("assets/texture.ta.meta", bytes_of(meta)));
+            CONJURE_REQUIRE_OK(files.write_file_atomic("assets/texture.ta", bytes_of(before)));
+            const core::result<asset_id> added = pipeline.database->add_file("assets://texture.ta");
+            CONJURE_REQUIRE_OK(added);
+            CHECK(added.value() == fixture.texture);
+            import_now(added.value());
+            fixture.tick();
+            CHECK(fixture.controller.last_report().sourcesReimported == 0);
+            CHECK(cached(fixture.texture) == before);
+            CHECK(pipeline.database->status_of(fixture.texture) == asset_record_status::OK);
+        }
+    }
+
     TEST_CASE("regression - a reported source with the size and write time of its record is imported when owed") {
         reload_fixture fixture = {};
         pipeline_fixture &pipeline = fixture.pipeline;
