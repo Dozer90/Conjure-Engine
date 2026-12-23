@@ -161,6 +161,13 @@ class CONJURE_API protocol_server
 
 <p>Writes queued bytes without blocking, applies the backlog policy and flushes the audit log.</p>
 
+#### `input_ended` {#function-input-ended}
+
+<div class="function-declaration" id="function-input-ended-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> input_ended(
+    <a href="../../../../engine/core/types.html#symbol-u32">u32</a> clientId) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True for the client of standard input once that has ended: it still gets its answers, but it can send nothing any more. False for a client id no transport knows.</p>
+
 #### `inspect_token` {#function-inspect-token}
 
 <div class="function-declaration" id="function-inspect-token-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;inspect_token() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>

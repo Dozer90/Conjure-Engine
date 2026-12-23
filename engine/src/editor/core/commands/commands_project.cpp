@@ -896,15 +896,10 @@ namespace conjure::editor::support {
                         return true;
                     }
                     const bool isAnswered = mRequest.reply.is_valid();
-                    // Whoever could close the program that uses the folder: the person at the window, or the client
-                    // that reads waitingFor. With neither, the export waits a moment and then fails.
-                    const bool isWatched = !context.is_unattended() && (isAnswered || !context.is_headless());
                     if (*mCancel) {
                         mRun->cancel();
-                    } else if (mRun->waiting_for().empty() || isWatched) {
-                        mRun->advance(engine::export_wait::POLL);
                     } else {
-                        mRun->advance(engine::export_wait::BLOCK);
+                        mRun->advance(wait_for(context));
                     }
                     if (!mRun->finished()) {
                         mProgress->tell_waiting(mRun->waiting_for());
@@ -916,7 +911,9 @@ namespace conjure::editor::support {
                     if (report.has_value()) {
                         succeed(report.value());
                     } else {
-                        if (!isAnswered && !*mCancel) {
+                        if (*mCancel) {
+                            log_stopped();
+                        } else if (!isAnswered) {
                             // Nobody gets the answer; the pipeline itself logs an export that worked.
                             CONJURE_LOG_ERROR(
                               LOG_EDITOR,
@@ -937,6 +934,42 @@ namespace conjure::editor::support {
 
             private:
                 /// <summary>
+                /// How the next piece of the export waits, for a tool or for a file in use. Nothing is drawn or
+                /// answered in a headless --exec or --export run while it exports: it sleeps until a tool has ended.
+                /// A file in use is waited for only while somebody could close the program that uses it, the person at
+                /// the window or a client that reads waitingFor and can still cancel; with neither, the export waits a
+                /// moment and then fails.
+                /// </summary>
+                [[nodiscard]] engine::export_wait wait_for(editor_context &context) const {
+                    if (context.is_unattended() && context.is_headless()) {
+                        return engine::export_wait::BLOCK;
+                    }
+                    const protocol_server *server = context.server();
+                    const bool hasClient = mRequest.reply.is_valid() &&
+                      (server == nullptr || !server->input_ended(mRequest.clientId));
+                    const bool isWatched = !context.is_unattended() && (hasClient || !context.is_headless());
+                    return mRun->waiting_for().empty() || isWatched ? engine::export_wait::POLL
+                                                                    : engine::export_wait::BLOCK;
+                }
+
+                /// <summary>
+                /// Logs a warning of an export whose client has gone, as nobody gets it with the answer.
+                /// </summary>
+                void log_unanswered(std::string_view warning) const {
+                    if (!mRequest.reply.is_valid()) {
+                        CONJURE_LOG_WARN(LOG_EDITOR, "export: {}", warning);
+                    }
+                }
+
+                void log_stopped() const {
+                    CONJURE_LOG_INFO(
+                      LOG_EDITOR,
+                      "the export into '{}' was stopped before it finished",
+                      display_path(mRequest.folder)
+                    );
+                }
+
+                /// <summary>
                 /// Ends an export that has not finished, with the folder as it was before.
                 /// </summary>
                 void drop() {
@@ -945,11 +978,7 @@ namespace conjure::editor::support {
                     }
                     mRun.reset();
                     mRequest.note.reset();
-                    CONJURE_LOG_INFO(
-                      LOG_EDITOR,
-                      "the export into '{}' was stopped before it finished",
-                      display_path(mRequest.folder)
-                    );
+                    log_stopped();
                     mRequest.reply.fail(
                       protocol_error_code::CANCELLED,
                       "project.export was dropped before it finished"
@@ -964,6 +993,7 @@ namespace conjure::editor::support {
                     core::json::document warnings = core::json::document::array();
                     for (const std::string &warning : report.warnings) {
                         warnings.push_back(std::string_view(warning));
+                        log_unanswered(warning);
                     }
                     if (!mRequest.missingPlayer.empty()) {
                         const std::string text = std::format(
@@ -972,10 +1002,7 @@ namespace conjure::editor::support {
                           mRequest.missingPlayer
                         );
                         warnings.push_back(std::string_view(text));
-                        if (!mRequest.reply.is_valid()) {
-                            // As the pipeline's own warnings, for an export whose client has gone.
-                            CONJURE_LOG_WARN(LOG_EDITOR, "export: {}", text);
-                        }
+                        log_unanswered(text);
                     }
                     core::json::document result = core::json::object({
                       {"directory", mRequest.folder.generic_string()},

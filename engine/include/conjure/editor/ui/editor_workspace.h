@@ -180,6 +180,8 @@ namespace conjure::editor::ui {
                                                         // prompt names, which the constructor takes
                 std::string path = "";                  // project folder (UTF-8) or scene path
                 std::string name = "";                  // CREATE_PROJECT: the project's name
+                bool mayStopExport = false;             // the person chose Stop export
+                bool sceneSettled = false;              // the person saved the open scene or chose Discard
             };
 
             /// <summary>
@@ -653,9 +655,10 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
-            /// Answers the question about the running export. True stops the export (project.cancel_export) and goes on
-            /// with the held action, through the unsaved-changes prompt when the scene has unsaved changes; false drops
-            /// the action and leaves the export alone. INVALID_STATE without the question, else the action's error.
+            /// Answers the question about the running export. True goes on with the held action, through the
+            /// unsaved-changes prompt when the scene has unsaved changes; the export ends only when the quit or the
+            /// project switch happens, so Cancel in that prompt leaves it alone. False drops the action. INVALID_STATE
+            /// without the question, else the action's error.
             /// </summary>
             [[nodiscard]] core::result<void> resolve_export_question(editor_context &context, bool stop);
 
@@ -762,8 +765,7 @@ namespace conjure::editor::ui {
             void show_message(std::string message);
             void draw_dialogs(editor_context &context);
             [[nodiscard]] bool draw_dialog_body(editor_context &context, dialog_kind kind);
-            [[nodiscard]] core::result<void> guard_session(editor_context &context, pending_action action);
-            [[nodiscard]] core::result<void> guard_scene(editor_context &context, pending_action action);
+            [[nodiscard]] core::result<void> guard_action(editor_context &context, pending_action action);
             [[nodiscard]] static bool ends_engine(pending_kind trigger) noexcept;
             [[nodiscard]] core::result<void> perform(editor_context &context, const pending_action &action);
             [[nodiscard]] static std::string_view unsaved_prompt_action(pending_kind trigger) noexcept;

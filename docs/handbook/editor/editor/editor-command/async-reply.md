@@ -59,6 +59,12 @@ class CONJURE_API async_reply
 
 ### Public
 
+#### `exempt_from_timeout` {#function-exempt-from-timeout}
+
+<div class="function-declaration" id="function-exempt-from-timeout-1"><pre><code><span class="k">void</span> exempt_from_timeout() <span class="k">const</span>;</code></pre></div>
+
+<p>The dispatcher&#x27;s timeout no longer applies to this request: for work that may take any time and whose frame task answers in every case (<code>project.export</code>). Nothing on a reply that is no longer valid.</p>
+
 #### `fail` {#function-fail}
 
 <div class="function-declaration" id="function-fail-1"><pre><code><span class="k">void</span> fail(

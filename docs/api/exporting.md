@@ -29,11 +29,16 @@ or modules.
 
 While the export runs, a progress bar and a line under it show what it is doing, and you can go on working in the
 editor. The editor stands still for a moment while the export prepares your assets and copies files, longer in a large
-project. Changes you make meanwhile may miss this export, so export again to be sure they are in it.
+project. Changes you make meanwhile may miss this export, so export again to be sure they are in it. The export packs
+your assets first and builds your scripts after that, so a script you change in between can end up in a game with the
+older scenes. The panel then says "Scripts changed while the export ran. Export again to be sure they match."
 
 **Cancel**, beside **Export**, stops the export and leaves the folder as it was before. If you open another project
 or close the editor while an export runs, the editor asks first: **Keep going** leaves the export alone, **Stop
-export** ends it.
+export** ends it as the editor closes or the other project opens.
+
+An AI agent that works in your editor can export too. The panel shows its export like your own, and **Cancel** stops
+it.
 
 If you started the earlier game from that folder while the export ran, the export waits, and the line tells you which
 file to free. Close the game, and the export finishes by itself.

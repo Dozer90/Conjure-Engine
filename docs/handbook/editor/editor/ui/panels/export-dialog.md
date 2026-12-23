@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/panels/export_dialog.h` |
 | C++ guides | [The editor](../../guides/index.md), [The workspace UI](../../guides/workspace-ui.md) |
 
-<p>The export dialog: the output directory, the <code>project.export</code> command and the progress events it emits. An export is always a Distribution export, so there is no configuration to choose. Each dialog owns its export&#x27;s state; the event client and response sink it registers are released when the export completes or the dialog is destroyed, whichever comes first. It is drawn with the widget kit alone: the directory field, the Export button, a progress bar while the export runs and the status line. A folder that holds an exported game is replaced only after a question: the command refuses it first and names it, and Replace sends the command again with &quot;overwrite&quot;.</p>
+<p>The export dialog: the output directory, the <code>project.export</code> command and the progress events it emits. An export is always a Distribution export, so there is no configuration to choose. Each dialog owns its export&#x27;s state; the event client and response sink it registers are released when the export completes or the dialog is destroyed, whichever comes first. It is drawn with the widget kit alone: the directory field, the Export button, Cancel and a progress bar while an export runs, and the status line. An export that a client of the AI protocol started is shown the same way. A folder that holds an exported game is replaced only after a question: the command refuses it first and names it, and Replace sends the command again with &quot;overwrite&quot;.</p>
 
 
 
@@ -37,8 +37,13 @@ an editor installed from a package copies its own `player/` folder, and an edito
 ([The AI control protocol](../../guides/ai-protocol.md#deleting-scenes-and-exporting) describes both). While the
 export runs, the dialog shows the last `progress` event: the step in words, or, in the warning colour, what the export
 waits for. **Cancel** sends `project.cancel_export`, and an answer of `CANCELLED` is shown as a hint, not as a failure.
-Closing the panel stops nothing. When the export
-finishes, the dialog lists each of its warnings under the status line, in the warning colour: a runtime that was
+Closing the panel stops nothing.
+
+An export that a client of the AI protocol started is shown the same way, from the frame in which `update` finds
+`editor_context::export_cancel_flag()` set. Its answer goes to that client, so the dialog tells from the last step
+whether it worked, and names neither its folder nor its warnings.
+
+When the dialog's own export finishes, the dialog lists each of its warnings under the status line, in the warning colour: a runtime that was
 not copied, for example, or a game folder that cannot start as it is. The next export clears them.
 <!-- doc-content:notes:end -->
 

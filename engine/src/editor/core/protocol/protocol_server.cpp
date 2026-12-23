@@ -439,6 +439,11 @@ namespace conjure::editor {
         return entry == nullptr ? access_level::FULL_CONTROL : entry->access;
     }
 
+    bool protocol_server::input_ended(u32 clientId) const noexcept {
+        const client_state *entry = client(clientId);
+        return entry != nullptr && entry->inputEnded;
+    }
+
     void protocol_server::record_command(audit_entry entry) {
         const client_state *sender = client(entry.clientId);
         if (sender == nullptr) {

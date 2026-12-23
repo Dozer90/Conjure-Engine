@@ -415,7 +415,7 @@ namespace conjure::editor::ui {
         // scene with unsaved changes is asked about first and the open follows the answer.
         pending_action action(pending_kind::OPEN_PROJECT);
         action.path = path;
-        return guard_session(context, std::move(action)).has_value();
+        return guard_action(context, std::move(action)).has_value();
     }
 
     /*===========================================================================*/

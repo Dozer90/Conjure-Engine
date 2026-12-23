@@ -493,15 +493,18 @@ writes; rerun that case with `--conjure-update-golden` after a generator change 
 is answered at once, and the task calls `export_run::advance(POLL)` once a frame. It holds the flag that
 `editor_context::export_cancel_flag()` hands to `project.cancel_export`, whose life is also what makes a second export
 `BUSY`. The export goes on when the client that asked for it has gone; the task then logs a failure, which nobody is
-answered, and the pipeline logs a success itself. While `waiting_for()` names a file in use the task polls, unless
-nobody could close the program (`editor_context::is_unattended`, or a headless session without the client): then it
-advances with `BLOCK`, which fails after a moment. `export_progress` turns the pipeline's callback and `waiting_for()`
-into `progress` events.
+answered, and the warnings; the pipeline logs a success itself. While `waiting_for()` names a file in use the task
+polls, unless nobody could close the program (`editor_context::is_unattended`, or a headless session whose client has
+left or can send nothing more, `protocol_server::input_ended`): then it advances with `BLOCK`, which fails after a
+moment. A headless unattended run uses `BLOCK` throughout: nothing paces its frames, and `POLL` would take a core from
+the build. `export_progress` turns the pipeline's callback and `waiting_for()` into `progress` events, which
+`export_dialog` also shows for an export it did not start.
 
 A client's `editor.quit` or `project.open` waits in `editor_context::mHeldForExport` meanwhile (`hold_for_export`), with
 what the client sends after it; its token is checked and the audit log written as it is held, because the client may
-have left when it runs. The window asks instead: `editor_workspace::guard_session` puts "An export is running. Stop
-it?" before a quit or a project switch, ahead of `guard_scene`'s question.
+have left when it runs. The window asks instead: `editor_workspace::guard_action` puts "An export is running. Stop it?"
+before a quit or a project switch, ahead of the question about unsaved changes. The answer cancels nothing: the export
+ends with the engine (`export_task::release_engine`), so taking the action back keeps it.
 
 The export runs with the current editor project and its managed publish options. Changes to `assets_root` or
 `modules` need a reopen first, as the asset database and module manager belong to the running application.

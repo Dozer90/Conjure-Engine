@@ -156,12 +156,26 @@ class CONJURE_API command_dispatcher
 
 <p>UI convenience: dispatches from client 0 and returns the result object or the error (the error&#x27;s code is the protocol code). An asynchronous command answers through <code>on_local_response</code>; when such a reply of client 0 fails, <code><a href="#function-complete-1">complete</a>()</code> also logs a <code>WARN</code> &quot;ui: &lt;command&gt; failed: &lt;message&gt;&quot;.</p>
 
+#### `exempt_from_timeout` {#function-exempt-from-timeout}
+
+<div class="function-declaration" id="function-exempt-from-timeout-1"><pre><code><span class="k">void</span> exempt_from_timeout(
+    <a href="../../../engine/core/types.html#symbol-u64">u64</a> ticket) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>No timeout answers the parked request any more (called by <code><a href="../editor-command/async-reply.html">async_reply</a></code>): its frame task does, however long that takes. A ticket that is not pending changes nothing.</p>
+
 #### `extend_deadlines` {#function-extend-deadlines}
 
 <div class="function-declaration" id="function-extend-deadlines-1"><pre><code><span class="k">void</span> extend_deadlines(
     <a href="../../../engine/core/types.html#symbol-f64">f64</a> seconds) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Moves the deadline of every pending request <code>seconds</code> later: time the editor stood still where no request could complete (a system file dialog the person had open) does not count against their timeout. The editor&#x27;s file picker calls it with how long its dialog was up. 0 or less changes nothing.</p>
+
+#### `has_request_without_timeout` {#function-has-request-without-timeout}
+
+<div class="function-declaration" id="function-has-request-without-timeout-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> has_request_without_timeout(
+    <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True while the client has a parked request that no timeout answers. Whoever waits for the client&#x27;s requests with a limit of its own must not apply it then.</p>
 
 #### `in_batch` {#function-in-batch}
 

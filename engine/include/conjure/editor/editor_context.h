@@ -847,7 +847,7 @@ namespace conjure::editor {
             /// <summary>
             /// True for the commands that would end a running project.export, editor.quit and project.open, while one
             /// runs: whoever dispatches a client's request waits with them until the export has ended. The window
-            /// asks its person instead and cancels the export.
+            /// asks its person instead, and what they then choose ends the export.
             /// </summary>
             [[nodiscard]] bool waits_for_export(std::string_view command) const noexcept;
 

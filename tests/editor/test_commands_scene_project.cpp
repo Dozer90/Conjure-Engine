@@ -6,6 +6,8 @@
 
 #include "editor_test_support.h"
 
+#include "editor/core/protocol/stdio_transport.h"
+
 #include "conjure/assets/asset_pack.h"
 #include "conjure/core/dynamic_library.h"
 #include "conjure/core/json/document.h"
@@ -17,6 +19,7 @@
 #include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/protocol/protocol_message.h"
+#include "conjure/editor/protocol/protocol_server.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/export.h"
@@ -38,7 +41,9 @@
 #include <format>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -1153,6 +1158,7 @@ TEST_SUITE("editor/commands_scene_project") {
         core::json::document args = plain_export_args(output);
         args.set("overwrite", true);
 
+        const editor_test::info_log_scope infoLogging = {};
         editor_test::parked_client client(editor);
         REQUIRE_FALSE(client.dispatch("project.export", args).has_value());
         // The assets are cooked by then: the export has written into its own folder.
@@ -1163,6 +1169,8 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK_FALSE(cancelled.ok);
         CHECK(cancelled.errorCode == protocol_error_code::CANCELLED);
         CHECK(cancelled.errorMessage.find("copy_runtime") != std::string::npos);
+        // The Console says so too: whoever cancelled it need not be the client that gets the answer.
+        CHECK(logs.contains(core::log_level::INFO, "was stopped before it finished"));
         CHECK(editor_test::read_text_file(output / "project.json") == before);
         CHECK(std::filesystem::is_regular_file(output / "cooked" / "mark.bin"));
         CHECK_FALSE(std::filesystem::exists(output / ".conjure_export"));
@@ -1179,6 +1187,12 @@ TEST_SUITE("editor/commands_scene_project") {
         (void) editor.ok("scene.save");
         const std::filesystem::path root = editor.project_directory();
         const std::filesystem::path output = root / "export_left";
+        core::json::document missing = core::json::document::array();
+        missing.push_back("assets://data/missing.bytes");
+        (void) editor.ok("project.set_settings", core::json::object({
+          {"settings", core::json::object({{"assets", core::json::object({{"always_include", missing}})}})},
+        }));
+        const editor_test::info_log_scope infoLogging = {};
         std::optional<editor_test::parked_client> client(std::in_place, editor);
         REQUIRE_FALSE(client->dispatch("project.export", plain_export_args(output)).has_value());
         pump_to_step(editor, *client, "copy_runtime");
@@ -1193,6 +1207,8 @@ TEST_SUITE("editor/commands_scene_project") {
             CHECK(std::filesystem::is_regular_file(output / "project.json"));
             // The pipeline's line about the export that worked.
             CHECK(logs.contains(core::log_level::INFO, "module(s) into '"));
+            // Its warnings, which nobody gets with an answer.
+            CHECK(logs.contains(core::log_level::WARN, "always_include 'assets://data/missing.bytes'"));
         }
         SUBCASE("another project opens") {
             const std::filesystem::path other = root / "other";
@@ -1210,7 +1226,88 @@ TEST_SUITE("editor/commands_scene_project") {
         }
     }
 
+    TEST_CASE("project.export - an export that runs when the editor quits leaves the folder as it was") {
+        testing::log_capture logs = {};
+        testing::temp_directory directory("editor_export_quit");
+        const std::filesystem::path output = directory.path() / "exported";
+        std::optional<editor_test::headless_editor> editor(std::in_place);
+        (void) editor->ok("scene.save");
+        // No info_log_scope: the editor's end puts back the level of before its start, and a scope that ends after it
+        // would leave the editor's own.
+        core::log::set_global_level(core::log_level::INFO);
+        {
+            editor_test::parked_client client(*editor);
+            REQUIRE_FALSE(client.dispatch("project.export", plain_export_args(output)).has_value());
+            pump_to_step(*editor, client, "copy_runtime");
+        }
+        editor.reset();
+        CHECK(logs.contains(core::log_level::INFO, "was stopped before it finished"));
+        CHECK_FALSE(std::filesystem::exists(output));
+    }
+
+    TEST_CASE("project.export - a headless run that nobody watches sleeps while a tool runs") {
+        // It asked for the tool's end in every frame, and as nothing paces the frames of --exec and --export, that
+        // took a whole core from the build it waited for.
+        testing::log_capture logs = {};
+        testing::temp_directory tools("editor_export_sleeps");
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        CONJURE_REQUIRE_OK(tools.write_text("Boot.csproj", "<Project />\n"));
+        editor.context().set_prebuilt_managed_directory(tools.path() / "no_sdk");
+        editor.context().set_bootstrap_project(tools.path() / "Boot.csproj");
+        const std::string_view version = engine::required_dotnet_sdk_version();
+        editor_test::use_fake_dotnet(
+          editor,
+          tools,
+          std::format("when --version echo {}\nwhen publish sleep 1000\nexit 2\n", version)
+        );
+        editor.context().set_unattended(true);
+        core::json::document args = plain_export_args(editor.project_directory() / "export_sleeps");
+        args.set("publishManaged", true);
+        editor_test::parked_client client(editor);
+        REQUIRE_FALSE(client.dispatch("project.export", args).has_value());
+        pump_to_step(editor, client, "publish_managed");
+        // The publish starts in one frame and ends in the next. How the export of an empty SDK ends is another matter.
+        u32 frames = 0;
+        while (editor.context().export_cancel_flag() != nullptr && frames < 1000) {
+            editor.pump(1);
+            ++frames;
+        }
+        CHECK(frames <= 10);
+    }
+
 #if CONJURE_PLATFORM_WINDOWS
+    TEST_CASE("project.export - a client whose standard input has ended cannot make an export wait for ever") {
+        testing::log_capture logs = {};
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const std::filesystem::path output = editor.project_directory() / "export_piped";
+        core::json::document args = plain_export_args(output);
+        (void) editor.ok("project.export", args);
+        args.set("overwrite", true);
+        protocol_request request = {};
+        request.id = make_id(1);
+        request.command = "project.export";
+        request.args = std::move(args);
+        // The streams outlive the client: the server's transport reads and writes them until the case closes it.
+        std::istringstream input(serialise(request) + "\n");
+        std::ostringstream answers = {};
+        protocol_server &server = editor.application().server();
+        CONJURE_REQUIRE_OK(server.add_transport(std::make_unique<stdio_transport>(input, answers, false)));
+        REQUIRE(editor_test::pump_until(editor, [&editor]() {
+            return editor.context().export_cancel_flag() != nullptr;
+        }));
+        std::ifstream game(output / "cooked" / "content.cpak", std::ios::binary);
+        REQUIRE(game.is_open());
+        REQUIRE(editor_test::pump_until(editor, [&server]() {
+            return server.stdio_closed();
+        }));
+        CHECK(answers.str().find("IO_ERROR") != std::string::npos);
+        CHECK(answers.str().find("content.cpak' is in use") != std::string::npos);
+        game.close();
+        CHECK(std::filesystem::is_regular_file(output / "project.json"));
+    }
+
     TEST_CASE("project.export - an export waits for the earlier game to be closed, and says so once") {
         testing::log_capture logs = {};
         editor_test::headless_editor editor = {};
@@ -1254,6 +1351,7 @@ TEST_SUITE("editor/commands_scene_project") {
         }
         SUBCASE("without its client and without a window it fails, and the log says why") {
             logs.allow_errors();
+            editor.log().allow_errors();
             editor.context().dispatcher().cancel_client(client.client_id());
             editor.pump(1);
             CHECK(editor.context().export_cancel_flag() == nullptr);

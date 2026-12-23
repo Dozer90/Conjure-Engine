@@ -13,8 +13,8 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `eee11c151af4a482`
-- commands: 127
+- schemaHash: `100cb1b53d5226da`
+- commands: 128
 
 ## `asset.create_folder`
 
@@ -1645,6 +1645,21 @@ Notes: other keys: `any`
 - `simulationTime`: `number`; the engine's scaled seconds since it started, which project.open restarts
 - `fixedStepIndex`: `integer`; the engine's fixed steps since it started, which project.open restarts
 
+## `project.cancel_export`
+
+Flags: `requires_project`
+
+Stops the running project.export, whoever started it: that request answers CANCELLED, and its directory is as it was
+before the export. cancelling is false when no export runs.
+
+Arguments:
+
+(none)
+
+Result:
+
+- `cancelling`: `boolean`
+
 ## `project.create`
 
 Flags: `mutates`, `not_in_batch`, `no_undo`
@@ -1675,13 +1690,17 @@ answers PATH_NOT_FOUND naming the first missing file when that folder is incompl
 Relative directories are relative to the project root. A directory that holds an exported game is refused
 (INVALID_ARGS, details.exportedGame names it) unless overwrite is true: ask the person first. A Conjure project's
 directory is always refused. The earlier game stays whole until the new one is complete, and after an export that
-fails; one that still runs refuses the export (IO_ERROR naming the file in use). publishManaged (default: the
-project enables scripting) copies the prebuilt SDK of the editor's managed/ folder when that folder holds its
-manifest (an installed editor), otherwise publishes Conjure.Bootstrap from the engine source the editor was built
-from, and builds scripts/Game.csproj when present. Publishing and building need a .NET SDK: without a usable one the
-export fails naming the version global.json asks for and Microsoft's download page. An editor with neither the
-source nor the prebuilt SDK answers NOT_AVAILABLE, and an editor run with --no-scripting refuses a project that
-enables scripting.
+fails; one that still runs refuses the export (IO_ERROR naming the file in use), and one started meanwhile is waited
+for: the progress event's waitingFor then says what the person has to close (with --exec or --export, which nobody
+watches, it fails after a moment). The export runs over many frames and answers when it ends, without a time limit;
+a second one meanwhile answers BUSY. project.cancel_export stops it: CANCELLED, with the directory as it was before.
+An editor.quit or project.open sent meanwhile waits until it has ended. It goes on when its client leaves, and the
+log then has the result. publishManaged (default: the project enables scripting) copies the prebuilt SDK of the
+editor's managed/ folder when that folder holds its manifest (an installed editor), otherwise publishes
+Conjure.Bootstrap from the engine source the editor was built from, and builds scripts/Game.csproj when present.
+Publishing and building need a .NET SDK: without a usable one the export fails naming the version global.json asks
+for and Microsoft's download page. An editor with neither the source nor the prebuilt SDK answers NOT_AVAILABLE, and
+an editor run with --no-scripting refuses a project that enables scripting.
 
 Arguments:
 

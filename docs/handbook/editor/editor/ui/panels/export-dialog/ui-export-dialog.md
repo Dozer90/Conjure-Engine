@@ -48,17 +48,20 @@ class CONJURE_API export_dialog final : public editor_panel
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td>public</td><td><code class="signature">DIRECTORY_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"directory"</span></code></td><td>The kit keys of the directory field (its id is <code>kit::field_id</code> of it) and of the Export button.</td></tr>
+<tr><td>public</td><td><code class="signature">CANCEL_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"cancel_export"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">DIRECTORY_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"directory"</span></code></td><td>The kit keys of the directory field (its id is <code>kit::field_id</code> of it), of the Export button and of Cancel, which stands beside it while an export runs.</td></tr>
 <tr><td>public</td><td><code class="signature">EXPORT_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"export"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mContext</code></td><td><code class="signature"><a href="../../../editor-context/editor-context.html">editor_context</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDirectory</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFailed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mFollows</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mProgress</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Replace<wbr>Directory</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Replace<wbr>Folder</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRunning</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mState</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="../export-dialog.html">export_<wbr>state</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStatus</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mWaiting</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWarnings</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">REPLACE_<wbr>DIALOG_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"replace_export"</span></code></td><td>The kit key of the question whether an exported game may be replaced.</td></tr>
 </tbody>
@@ -80,7 +83,7 @@ class CONJURE_API export_dialog final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <a href="../../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell) <span class="k">override</span>;</code></pre></div>
 
-<p>The directory field (<code>DIRECTORY_KEY</code>), Export (<code>EXPORT_KEY</code>, disabled while an export runs), the progress of the running export, and the status of the last one with each of its warnings under it (in the warning colour); without a project, a hint alone. While <code><a href="#function-asks-to-replace-1">asks_to_replace</a>()</code>, the question over it all: Replace exports again and replaces the game, Cancel and Escape leave everything as it is. Drawn with the kit alone: nothing without a current kit context.</p>
+<p>The directory field (<code>DIRECTORY_KEY</code>) and Export (<code>EXPORT_KEY</code>), both disabled while an export runs, then Cancel (<code>CANCEL_KEY</code>), the progress and what the export does or, in the warning colour, waits for; after it the status of the last one with each of its warnings under it (in the warning colour); without a project, a hint alone. While <code><a href="#function-asks-to-replace-1">asks_to_replace</a>()</code>, the question over it all: Replace exports again and replaces the game, Cancel and Escape leave everything as it is. Drawn with the kit alone: nothing without a current kit context.</p>
 
 #### `failed` {#function-failed}
 
@@ -91,6 +94,8 @@ class CONJURE_API export_dialog final : public editor_panel
 #### `is_running` {#function-is-running}
 
 <div class="function-declaration" id="function-is-running-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_running() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True while an export runs, whoever started it.</p>
 
 #### `set_directory` {#function-set-directory}
 
@@ -115,10 +120,26 @@ class CONJURE_API export_dialog final : public editor_panel
 
 ### Private
 
+#### `draw_buttons` {#function-draw-buttons}
+
+<div class="function-declaration" id="function-draw-buttons-1"><pre><code><span class="k">void</span> draw_buttons(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
 #### `draw_replace_question` {#function-draw-replace-question}
 
 <div class="function-declaration" id="function-draw-replace-question-1"><pre><code><span class="k">void</span> draw_replace_question(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `end_export` {#function-end-export}
+
+<div class="function-declaration" id="function-end-export-1"><pre><code><span class="k">void</span> end_export();</code></pre></div>
+
+#### `follow_export` {#function-follow-export}
+
+<div class="function-declaration" id="function-follow-export-1"><pre><code><span class="k">void</span> follow_export(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>Shows an export that something else started: its answer goes there, so the dialog reads the progress events and sees the end in <code>editor_context::export_cancel_flag()</code>.</p>
 
 #### `release_callbacks` {#function-release-callbacks}
 
@@ -130,6 +151,19 @@ class CONJURE_API export_dialog final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> std::string &amp;directory,
     <span class="k">bool</span> replaces);</code></pre></div>
+
+#### `show_export` {#function-show-export}
+
+<div class="function-declaration" id="function-show-export-1"><pre><code><span class="k">void</span> show_export(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>Listens to the progress events and shows an export at its first step.</p>
+
+#### `take_progress` {#function-take-progress}
+
+<div class="function-declaration" id="function-take-progress-1"><pre><code><span class="k">void</span> take_progress();</code></pre></div>
+
+<p>Shows how far the running export is, as its last progress event said.</p>
 
 <!-- doc-content:notes:start -->
 

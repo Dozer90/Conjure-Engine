@@ -273,15 +273,20 @@ namespace editor_test {
         // project.open applied in one of these frames replaces the engine and the clock it owns. There is no frame
         // cap: a Development build pumps an allocation-free headless frame in microseconds, so 100,000 frames passed
         // before dotnet could answer (performance round).
+        // A request the dispatcher never times out (project.export) has no such fallback: the case's own timeout bounds
+        // it, as it did while the export ran inside its handler.
         const f64 pumpLimit = mApplication.options().timeoutSeconds * 2.0 + 5.0;
-        const bool answered = step_until(
-          [this]() {
-              const core::result<void> stepped = mApplication.pump_frame();
-              REQUIRE_MESSAGE(stepped.has_value(), testing::describe_error(stepped));
-          },
-          [this]() { return mCaptured.has_value(); },
-          pumpLimit
-        );
+        bool answered = false;
+        do {
+            answered = step_until(
+              [this]() {
+                  const core::result<void> stepped = mApplication.pump_frame();
+                  REQUIRE_MESSAGE(stepped.has_value(), testing::describe_error(stepped));
+              },
+              [this]() { return mCaptured.has_value(); },
+              pumpLimit
+            );
+        } while (!answered && context().dispatcher().has_request_without_timeout(mClientId));
         REQUIRE_MESSAGE(answered, std::format("'{}' never answered", command));
         editor::protocol_response captured = *mCaptured;
         mCaptured.reset();

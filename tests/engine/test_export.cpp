@@ -6228,6 +6228,75 @@ TEST_SUITE("engine/export") {
         begun.value().reset();
         app.shutdown();
     }
+
+    TEST_CASE("regression - F490 an export whose scripts change while it runs warns that they may not match the "
+      "assets") {
+        // Step 2 packs the scenes, and step 3 builds the scripts later: a class renamed in between is missing in the
+        // game although a scene names it. The stand-in dotnet builds until the case releases it.
+        log_capture logs = {};
+        temp_directory directory("engine_export_scripts_changed");
+        const std::filesystem::path prebuilt = write_prebuilt_sdk(directory, "editor/managed", prebuilt_manifest());
+        const std::filesystem::path projectDir = directory.path() / "project";
+        const std::filesystem::path outputDir = directory.path() / "out";
+        project loaded = engine_test::write_project(projectDir, "scripts_changed");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/scripts/Game.csproj", "<Project />\n"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/scripts/Player.cs", "class Player {}\n"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/scripts/Enemies/Slime.cs", "class Slime {}\n"));
+        const core::result<std::filesystem::path> dotnet = replaying_copy(
+          directory,
+          std::filesystem::path(CONJURE_ENGINE_TEST_PROCESS_CHILD),
+          "waiting_dotnet",
+          std::format(
+            "when --version echo {}\nwhen build report build_started.txt build_release.txt\nexit 2\n",
+            required_dotnet_sdk_version()
+          )
+        );
+        CONJURE_REQUIRE_OK(dotnet);
+        application app(scripted_desc(loaded, false));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        export_settings settings = stepwise_settings(outputDir);
+        settings.publishManaged = true;
+        settings.prebuiltManagedDirectory = prebuilt;
+        settings.scriptsProject = projectDir / "scripts" / "Game.csproj";
+        settings.dotnetExecutable = utf8(dotnet.value());
+        settings.processTimeoutSeconds = 60.0;
+        core::result<std::unique_ptr<export_run>> begun = pipeline.begin(settings);
+        CONJURE_REQUIRE_OK(begun);
+        export_run &run = *begun.value();
+        REQUIRE_FALSE(poll_until_report(run, projectDir / "build_started.txt").empty());
+
+        usize expected = 1;
+        std::error_code error = {};
+        SUBCASE("a script was saved") {
+            CONJURE_REQUIRE_OK(directory.write_text("project/scripts/Enemies/Slime.cs", "class GreenSlime {}\n"));
+        }
+        SUBCASE("a script was added") {
+            CONJURE_REQUIRE_OK(directory.write_text("project/scripts/Enemies/Bat.cs", "class Bat {}\n"));
+        }
+        SUBCASE("a script was deleted") {
+            REQUIRE(std::filesystem::remove(projectDir / "scripts" / "Player.cs", error));
+        }
+        SUBCASE("only the build wrote, and an asset changed") {
+            CONJURE_REQUIRE_OK(directory.write_text("project/scripts/obj/Game.AssemblyInfo.cs", "// generated\n"));
+            CONJURE_REQUIRE_OK(directory.write_text("project/scripts/bin/Release/Copied.cs", "// generated\n"));
+            CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "changed"));
+            expected = 0;
+        }
+        CONJURE_REQUIRE_OK(directory.write_text("project/build_release.txt", "go"));
+        while (!run.finished()) {
+            run.advance(export_wait::BLOCK);
+        }
+        const core::result<export_report> result = run.take_result();
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(
+          result.value(),
+          "Scripts changed while the export ran. Export again to be sure they match."
+        ) == expected);
+        begun.value().reset();
+        app.shutdown();
+    }
 }
 
 /*===========================================================================*/

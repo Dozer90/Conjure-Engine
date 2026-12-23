@@ -4409,7 +4409,6 @@ TEST_SUITE("editor/ui/editor_workspace") {
             REQUIRE(popup_open(editor, workspace, scope, "stop_export"));
             REQUIRE(popup_open(editor, workspace, scope, "stop_export"));
             click_dialog_button(editor, workspace, scope, "stop_export", "confirm");
-            CHECK(*running);
             CHECK(editor.application().is_quit_requested());
         }
         SUBCASE("with unsaved changes it asks about them next") {
@@ -4418,7 +4417,6 @@ TEST_SUITE("editor/ui/editor_workspace") {
             CHECK(workspace.export_question_pending());
             REQUIRE(popup_open(editor, workspace, scope, "stop_export"));
             CONJURE_REQUIRE_OK(workspace.resolve_export_question(editor.context(), true));
-            CHECK(*running);
             check_unsaved_question(
               editor,
               workspace,
@@ -4426,8 +4424,68 @@ TEST_SUITE("editor/ui/editor_workspace") {
               "The scene 'scenes/test.scene.json' has unsaved changes. Do you wish to save before quitting?"
             );
             CHECK_FALSE(editor.application().is_quit_requested());
-            CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::DISCARD));
-            CHECK(editor.application().is_quit_requested());
+            // The person may still change their mind, and then the export goes on.
+            CHECK_FALSE(*running);
+            SUBCASE("Cancel keeps the editor open and the export running") {
+                CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::CANCEL));
+                CHECK_FALSE(*running);
+                CHECK_FALSE(editor.application().is_quit_requested());
+                // The next quit asks again.
+                workspace.request_quit(editor.context());
+                CHECK(workspace.export_question_pending());
+            }
+            SUBCASE("Discard quits") {
+                CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::DISCARD));
+                CHECK(editor.application().is_quit_requested());
+            }
+        }
+    }
+
+    TEST_CASE("editor_workspace - an export that a client starts behind the unsaved-changes prompt is asked about") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        (void) editor.create_entity("Unsaved");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        workspace.request_quit(editor.context());
+        REQUIRE(workspace.unsaved_prompt_pending());
+        const std::shared_ptr<bool> running = std::make_shared<bool>(false);
+        editor.context().set_export_cancel_flag(running);
+        CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::DISCARD));
+        CHECK(workspace.export_question_pending());
+        CHECK_FALSE(editor.application().is_quit_requested());
+        // Discard was the answer about the scene: it is not asked about again.
+        CONJURE_REQUIRE_OK(workspace.resolve_export_question(editor.context(), true));
+        CHECK_FALSE(workspace.unsaved_prompt_pending());
+        CHECK(editor.application().is_quit_requested());
+    }
+
+    TEST_CASE("editor_workspace - Trust and open asks about a running export before the project opens") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const std::filesystem::path other = editor.project_directory() / "downloaded";
+        editor_test::write_project(other, "downloaded");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        editor.context().set_trust_prompt_enabled(true);
+        const std::shared_ptr<bool> running = std::make_shared<bool>(false);
+        editor.context().set_export_cancel_flag(running);
+        CONJURE_REQUIRE_OK(workspace.request_open_project(editor.context(), other.generic_string()));
+        REQUIRE(editor.context().trust_prompt().has_value());
+        SUBCASE("after the trust question") {
+            CHECK(workspace.answer_trust_prompt(editor.context(), true));
+            CHECK(workspace.export_question_pending());
+            CHECK_FALSE(editor.application().has_pending_project_open());
+            CONJURE_REQUIRE_OK(workspace.resolve_export_question(editor.context(), true));
+            CHECK(editor.application().has_pending_project_open());
+        }
+        SUBCASE("the trust question waits while the one about the export holds a quit") {
+            workspace.request_quit(editor.context());
+            REQUIRE(workspace.export_question_pending());
+            CHECK_FALSE(workspace.answer_trust_prompt(editor.context(), true));
+            CHECK(workspace.trust_prompt_error().find("the question about the export first") != std::string::npos);
+            CHECK(editor.context().trust_prompt().has_value());
+            CHECK(workspace.export_question_pending());
         }
     }
 

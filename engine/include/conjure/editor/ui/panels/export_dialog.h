@@ -17,7 +17,8 @@
 // owns its export's state; the event client and response sink it registers are released when the export completes
 // or the dialog is destroyed, whichever comes first. It is drawn with the widget kit alone
 // (docs/design/04b_editor_widget_kit.md 3.16.11): the directory field, the Export button, Cancel and a progress bar
-// while the export runs, and the status line. A folder that holds an exported game is replaced only after a question:
+// while an export runs, and the status line. An export that a client of the AI protocol started is shown the same way.
+// A folder that holds an exported game is replaced only after a question:
 // the command refuses it first and names it, and Replace sends the command again with "overwrite".
 
 namespace conjure::editor::ui {
@@ -49,7 +50,8 @@ namespace conjure::editor::ui {
             std::string mReplaceDirectory = "";         // what the directory field said when it was found
             std::vector<std::string> mWarnings = {};    // the last export's warnings, each drawn under the status
             f32 mProgress = 0.0f;
-            bool mRunning = false;
+            bool mRunning = false;                      // an export runs: this dialog's, or with mFollows a client's
+            bool mFollows = false;
             bool mWaiting = false;                      // mStatus says what the person has to do for the export to end
             bool mFailed = false;                       // the last export ended in an error: mStatus says which
 
@@ -70,6 +72,9 @@ namespace conjure::editor::ui {
             /// </summary>
             void draw_contents(editor_context &context, kit::panel_shell &shell) override;
 
+            /// <summary>
+            /// True while an export runs, whoever started it.
+            /// </summary>
             [[nodiscard]] bool is_running() const noexcept {
                 return mRunning;
             }
@@ -108,6 +113,18 @@ namespace conjure::editor::ui {
             /// Shows how far the running export is, as its last progress event said.
             /// </summary>
             void take_progress();
+
+            /// <summary>
+            /// Shows an export that something else started: its answer goes there, so the dialog reads the progress
+            /// events and sees the end in editor_context::export_cancel_flag().
+            /// </summary>
+            void follow_export(editor_context &context);
+
+            /// <summary>
+            /// Listens to the progress events and shows an export at its first step.
+            /// </summary>
+            void show_export(editor_context &context);
+            void end_export();
             void draw_buttons(editor_context &context);
             void send_export(editor_context &context, const std::string &directory, bool replaces);
             void draw_replace_question(editor_context &context);

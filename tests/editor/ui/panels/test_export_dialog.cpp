@@ -9,6 +9,7 @@
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/result.h"
+#include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/command_registry.h"
 #include "conjure/editor/editor_command.h"
 #include "conjure/editor/editor_error.h"
@@ -21,6 +22,7 @@
 #include <imgui_internal.h>
 
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -87,6 +89,30 @@ namespace {
 
     [[nodiscard]] std::string field_key(std::string_view key) {
         return "##" + std::string(key);
+    }
+
+    /// <summary>
+    /// Checks that the progress bar of the last frame is filled as far as 'fraction' says.
+    /// </summary>
+    void check_bar(f32 fraction) {
+        const kit::kit_context &kit = kit::require_kit();
+        const ImGuiWindow *window = ImGui::FindWindowByName("Export");
+        REQUIRE(window != nullptr);
+        const kit::record_item *bar = nullptr;
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::PROGRESS) {
+                bar = &item;
+            }
+        }
+        REQUIRE(bar != nullptr);
+        const kit::progress_parts parts =
+          kit::arrange_progress({.fraction = fraction}, bar->bounds, 0.0, kit.metrics(), kit.tokens());
+        const kit::rect filled = kit_test::vertex_bounds(
+          kit_test::window_draw_list(window),
+          kit.tokens().colour(kit::colour_token::ACCENT)
+        );
+        // Its anti-aliased edge takes half a pixel off each side.
+        CHECK(std::abs(filled.width() - parts.done.width()) <= 1.0f);
     }
 
     /// <summary>
@@ -183,8 +209,11 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
             CHECK(editor.context().events().client_count() == clientsBefore + 1);
         }
         CHECK(editor.context().events().client_count() == clientsBefore);
-        // The abandoned export may still finish; its reply has nowhere to go and is dropped.
-        editor.pump(4);
+        // The abandoned export finishes; its reply has nowhere to go and is dropped.
+        for (u32 frame = 0; frame < 2000 && editor.context().export_cancel_flag() != nullptr; ++frame) {
+            editor.pump(1);
+        }
+        CHECK(std::filesystem::is_regular_file(editor.project_directory() / "abandoned_export" / "project.json"));
         export_dialog dialog = {};
         const std::filesystem::path output = editor.project_directory() / "second_export";
         dialog.set_directory(output.generic_string());
@@ -380,10 +409,11 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
               editor_event::PROGRESS,
               core::json::object({{"operation", "project.export"}, {"fraction", fraction}, {"message", step}})
             );
-            fraction += 1.0f / 6.0f;
             draw_dialog(editor, dialog, scope);
             draw_dialog(editor, dialog, scope);
             CHECK(dialog.status() == text);
+            check_bar(fraction);
+            fraction += 1.0f / 6.0f;
             const kit::record_item *said = find_text(kit::widget_kind::LABEL, text);
             REQUIRE(said != nullptr);
             CHECK(said->text == kit::colour_token::MUTED);
@@ -454,6 +484,79 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         dialog.start_export(editor.context());
         finish_export(editor, dialog);
         CHECK(dialog.status().starts_with("exported"));
+    }
+
+    TEST_CASE("export_dialog - an export that a client started is shown as the dialog's own, and can be cancelled") {
+        testing::log_capture logs = {};
+        editor_test::headless_editor editor(exporting_editor());
+        (void) editor.ok("scene.save");
+        const usize clientsBefore = editor.context().events().client_count();
+        export_dialog dialog = {};
+        dialog.set_open(true);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_dialog(editor, dialog, scope);
+        draw_dialog(editor, dialog, scope);
+        const std::filesystem::path output = editor.project_directory() / "agent_export";
+        std::optional<editor_test::parked_client> agent(std::in_place, editor);
+        REQUIRE_FALSE(agent->dispatch(
+          "project.export",
+          core::json::object({{"directory", output.generic_string()}, {"copyRuntime", false}})
+        ).has_value());
+        bool leaves = false;
+        bool stops = false;
+        bool presses = false;
+        SUBCASE("it finishes") {}
+        SUBCASE("it finishes although the client has left") {
+            leaves = true;
+        }
+        SUBCASE("Cancel stops it") {
+            stops = true;
+        }
+        SUBCASE("a press before the dialog has seen it is refused in plain words") {
+            presses = true;
+        }
+        if (presses) {
+            dialog.start_export(editor.context());
+            dialog.update(editor.context());
+            CHECK(dialog.status() == "Another export is running. Wait for it, or cancel it.");
+            CHECK(dialog.failed());
+        }
+        if (leaves) {
+            editor.context().dispatcher().cancel_client(agent->client_id());
+            agent.reset();
+        }
+        draw_dialog(editor, dialog, scope);
+        CHECK(dialog.is_running());
+        CHECK_FALSE(dialog.failed());
+        CHECK(dialog.status() == "Building the game's module");
+        editor.pump(1);
+        draw_dialog(editor, dialog, scope);
+        CHECK(dialog.status() == "Preparing the assets");
+        check_bar(1.0f / 6.0f);
+        CHECK(recorded(export_dialog::EXPORT_KEY).has(kit::item_state_flags::DISABLED));
+        CHECK(recorded(field_key(export_dialog::DIRECTORY_KEY)).has(kit::item_state_flags::DISABLED));
+        const kit::record_item cancels = recorded(export_dialog::CANCEL_KEY);
+        CHECK_FALSE(cancels.has(kit::item_state_flags::DISABLED));
+        if (stops) {
+            ImGui::ActivateItemByID(cancels.id);
+            draw_dialog(editor, dialog, scope);
+        }
+        finish_export(editor, dialog);
+        if (stops) {
+            CHECK(dialog.status() == "The export did not finish. The folder is as it was before.");
+            CHECK_FALSE(std::filesystem::exists(output));
+        } else {
+            CHECK(dialog.status() == "The export is finished.");
+            CHECK(std::filesystem::is_regular_file(output / "project.json"));
+        }
+        CHECK_FALSE(dialog.is_running());
+        CHECK_FALSE(dialog.failed());
+        draw_dialog(editor, dialog, scope);
+        CHECK(record().find(export_dialog::CANCEL_KEY) == nullptr);
+        CHECK_FALSE(recorded(export_dialog::EXPORT_KEY).has(kit::item_state_flags::DISABLED));
+        agent.reset();
+        CHECK(editor.context().events().client_count() == clientsBefore);
     }
 
     TEST_CASE("export_dialog - \"...\" opens at a relative folder under the project root, where the export writes") {

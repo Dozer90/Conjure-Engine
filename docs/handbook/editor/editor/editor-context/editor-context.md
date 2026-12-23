@@ -63,7 +63,9 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">m<wbr>Dotnet<wbr>Executable</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">"dotnet"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEngine</code></td><td><code class="signature"><a href="../../../engine/engine/application/application.html">engine::application</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEvents</code></td><td><code class="signature"><a href="../event-broadcaster/event-broadcaster.html">event_broadcaster</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Export<wbr>Cancel</code></td><td><code class="signature">std::weak_ptr&lt;<span class="k">bool</span>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrameTasks</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="frame-task.html">frame_<wbr>task</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Held<wbr>For<wbr>Export</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../protocol/protocol-message/protocol-request.html">protocol_<wbr>request</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mHost</code></td><td><code class="signature"><a href="editor-host.html">editor_host</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mInbound</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../protocol/protocol-message/protocol-request.html">protocol_<wbr>request</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Keeps<wbr>Column<wbr>Widths</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -98,6 +100,7 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">mTrustPrompt</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr>std::<wbr>filesystem::<wbr>path&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Trust<wbr>Prompt<wbr>Enabled</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mUiHost</code></td><td><code class="signature"><a href="../editor-ui-host/editor-ui-host.html">editor_ui_host</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mUnattended</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mUndo</code></td><td><code class="signature"><a href="../undo-stack/undo-stack.html">undo_stack</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>User<wbr>Config<wbr>Directory</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>User<wbr>Settings</code></td><td><code class="signature"><a href="../user-settings/editor-user-settings.html">editor_user_settings</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -234,6 +237,12 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-events-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../event-broadcaster/event-broadcaster.html">event_broadcaster</a> &amp;events() <span class="k">noexcept</span>;</code></pre></div>
 
+#### `export_cancel_flag` {#function-export-cancel-flag}
+
+<div class="function-declaration" id="function-export-cancel-flag-1"><pre><code>[[<span class="na">nodiscard</span>]] std::shared_ptr&lt;<span class="k">bool</span>&gt; export_cancel_flag() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The cancel flag of the running <code>project.export</code>, <code>null</code> when none runs: set to <code>true</code>, it makes the export&#x27;s task cancel the export at its next tick.</p>
+
 #### `filesystem` {#function-filesystem}
 
 <div class="function-declaration" id="function-filesystem-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/vfs/file-system/vfs-file-system.html">core::vfs::file_system</a> &amp;filesystem() <span class="k">noexcept</span>;</code></pre></div>
@@ -286,6 +295,10 @@ class CONJURE_API editor_context
     <span class="k">const</span> <a href="../../../engine/assets/asset-types.html#symbol-asset-id">assets::asset_id</a> &amp;id);</code></pre></div>
 
 <p>True when the asset is the file behind the open scene (<code><a href="#function-names-asset-1">names_asset</a>()</code> of <code><a href="#function-scene-path-1">scene_path</a>()</code>): the one test <code>asset.delete</code> applies before it asks for closeOpenScene and the asset browser before it asks the user. False without an open scene and for a scene that has no path yet.</p>
+
+#### `is_unattended` {#function-is-unattended}
+
+<div class="function-declaration" id="function-is-unattended-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_unattended() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 #### `keeps_column_widths` {#function-keeps-column-widths}
 
@@ -488,6 +501,13 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-set-dotnet-executable-1"><pre><code><span class="k">void</span> set_dotnet_executable(
     std::string executable);</code></pre></div>
 
+#### `set_export_cancel_flag` {#function-set-export-cancel-flag}
+
+<div class="function-declaration" id="function-set-export-cancel-flag-1"><pre><code><span class="k">void</span> set_export_cancel_flag(
+    <span class="k">const</span> std::shared_ptr&lt;<span class="k">bool</span>&gt; &amp;flag) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Registers the flag the running <code>project.export</code> task owns (see <code>export_cancel_flag</code>).</p>
+
 #### `set_keeps_column_widths` {#function-set-keeps-column-widths}
 
 <div class="function-declaration" id="function-set-keeps-column-widths-1"><pre><code><span class="k">void</span> set_keeps_column_widths(
@@ -576,6 +596,13 @@ class CONJURE_API editor_context
     <a href="../editor-ui-host/editor-ui-host.html">editor_ui_host</a> *host) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Registers the UI (the UI layer when it attaches) or, with <code>nullptr</code>, forgets it (when it detaches). The host must stay alive while registered; <code><a href="#function-rebind-1">rebind</a>()</code> forgets it.</p>
+
+#### `set_unattended` {#function-set-unattended}
+
+<div class="function-declaration" id="function-set-unattended-1"><pre><code><span class="k">void</span> set_unattended(
+    <span class="k">bool</span> unattended) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>A run nobody watches (--exec, --export): a <code>project.export</code> whose folder a program uses then fails after a moment, instead of waiting until somebody closes that program. The application sets it.</p>
 
 #### `set_user_config_directory` {#function-set-user-config-directory}
 
@@ -680,6 +707,13 @@ class CONJURE_API editor_context
 
 <p>The width / height of the viewport the UI draws (<code>DEFAULT_VIEWPORT_ASPECT</code> until a viewport panel reports one): <code>view.pick</code> builds its ray with it when the request names no aspect.</p>
 
+#### `waits_for_export` {#function-waits-for-export}
+
+<div class="function-declaration" id="function-waits-for-export-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> waits_for_export(
+    std::string_view command) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True for the commands that would end a running <code>project.export</code>, <code>editor.quit</code> and <code>project.open</code>, while one runs: whoever dispatches a client&#x27;s request waits with them until the export has ended. The window asks its person instead, and what they then choose ends the export.</p>
+
 #### `world` {#function-world}
 
 <div class="function-declaration" id="function-world-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/ecs/world/world.html">ecs::world</a> &amp;world() <span class="k">noexcept</span>;</code></pre></div>
@@ -695,12 +729,19 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-forward-log-events-1"><pre><code><span class="k">void</span> forward_log_events();</code></pre></div>
 
+#### `hold_for_export` {#function-hold-for-export}
+
+<div class="function-declaration" id="function-hold-for-export-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> hold_for_export(
+    <a href="../protocol/protocol-message/protocol-request.html">protocol_request</a> &amp;request);</code></pre></div>
+
+<p>Takes the request into <code>mHeldForExport</code> and returns <code>true</code> when it waits for the running export, or its client already has one there: a client&#x27;s requests keep their order. <code>project.cancel_export</code> never waits, and neither does what the client&#x27;s token refuses.</p>
+
 #### `holds_work_of` {#function-holds-work-of}
 
 <div class="function-declaration" id="function-holds-work-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> holds_work_of(
     <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True while something of the client is still with the editor: a request held back behind a <code>project.open</code>, one that is pending, or an answer not sent yet.</p>
+<p>True while something of the client is still with the editor: a request held back behind a <code>project.open</code> or for an export, one that is pending, or an answer not sent yet.</p>
 
 #### `report_modules_failed_before` {#function-report-modules-failed-before}
 

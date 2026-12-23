@@ -345,7 +345,7 @@ The commands that change the project's files (flag `on_disk`):
 <!-- END GENERATED on-disk -->
 
 <!-- BEGIN GENERATED catalogue (python tools/generate_agent_skills.py) -->
-## 5. Catalogue (127 commands)
+## 5. Catalogue (128 commands)
 
 | Group | Commands |
 |---|---|
@@ -361,7 +361,7 @@ The commands that change the project's files (flag `on_disk`):
 | play | `pause`, `persist`, `persisted`, `resume`, `start`, `state`, `step`, `stop`, `unpersist` |
 | prefab | `apply`, `create`, `instantiate`, `revert`, `unpack` |
 | profiler | `frame_stats` |
-| project | `create`, `export`, `info`, `list_scenes`, `open`, `revoke_trust`, `save`, `set_settings`, `trust`, `trust_state` |
+| project | `cancel_export`, `create`, `export`, `info`, `list_scenes`, `open`, `revoke_trust`, `save`, `set_settings`, `trust`, `trust_state` |
 | reflection | `asset_types`, `components`, `type` |
 | render | `resolved_settings` |
 | scene | `close`, `get_hierarchy`, `info`, `new`, `open`, `query`, `save`, `save_as`, `set_settings` |

@@ -844,20 +844,26 @@ game that still runs from the folder answers `IO_ERROR` naming the file in use.
 
 The export runs over many frames, one step or part of a step in each, and answers when it ends, without a time limit.
 Each step's `progress` event (`operation` `project.export`, `message` the step, `fraction`) comes in the frame before
-the step's work. The editor goes on drawing and answering while cmake or dotnet
-runs, and stands still while the assets are cooked and files are copied. A game that was started from the folder
-meanwhile holds the finished export up: a `progress` event with `waitingFor`, a sentence that names the file, says what
-to close, and the export ends by itself after that. With `--exec` or `--export`, or once the client of a headless
-session has left, nobody would close it: the export then fails after about two seconds with `IO_ERROR`.
+the step's work. The editor goes on drawing and answering while cmake or dotnet builds. It stands still while the
+assets are cooked, while files are copied, and for a moment before the scripts are built, while it asks dotnet for its
+version; a headless `--exec` or `--export` run stands still through the builds too. A game that was started from the
+folder meanwhile holds the finished export up: a `progress` event with `waitingFor`, a sentence that names the file,
+says what to close, and the export ends by itself after that. With `--exec` or `--export`, or once the client of a
+headless session has left or its standard input has ended, nobody would close it: the export then fails after about two
+seconds with `IO_ERROR`.
+
+The scripts are built after the assets were packed. When a script file was saved, added or deleted in between,
+`warnings` says to export again.
 
 One export runs at a time: another one answers `BUSY`. `project.cancel_export` stops the running one, whoever started
-it, and answers `{cancelling}`, `false` when none runs. The export's request then answers `CANCELLED`, and the folder is as
-it was before.
+it, and answers `{cancelling}`, `false` when none runs. The export's request then answers `CANCELLED`, and the folder is
+as it was before.
 
 An `editor.quit` or `project.open` that a client sends while an export runs is held until the export has ended, and so
 is everything the client sends after it, except `project.cancel_export`: a script may send the export and the quit at
 once, and leave. In the editor window, a person who quits or opens another project meanwhile is asked "An export is
-running. Stop it?".
+running. Stop it?". When they stop it, another project's opening answers the export's request with `CANCELLED`; a quit
+closes the connection without an answer.
 
 A client that disconnects leaves its export running, and the Console and the log have the result. A headless
 `--ai-stdio` session ends only after that. While the export runs,

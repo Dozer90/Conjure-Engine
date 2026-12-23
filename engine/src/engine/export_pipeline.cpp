@@ -1319,6 +1319,43 @@ namespace {
     }
 
     /// <summary>
+    /// One script as stamp_scripts() found it: two that are equal were not saved in between.
+    /// </summary>
+    struct script_stamp {
+        std::string path = "";
+        u64 size = 0;
+        u64 written = 0;
+
+        [[nodiscard]] bool operator==(const script_stamp &other) const = default;
+    };
+
+    /// <summary>
+    /// The .cs files below the folder of the project file 'scriptsProject', with their size and write time, in the
+    /// order of their paths; none without a project. Its own bin and obj folders are left out, as they are by the
+    /// build, which writes there.
+    /// </summary>
+    [[nodiscard]] std::vector<script_stamp> stamp_scripts(const std::filesystem::path &scriptsProject) {
+        std::vector<script_stamp> scripts = {};
+        if (scriptsProject.empty()) {
+            return scripts;
+        }
+        core::vfs::native_file_system files(scriptsProject.parent_path(), true);
+        const core::result<void> listed = files.enumerate(
+          "",
+          core::vfs::enumerate_flags::RECURSIVE | core::vfs::enumerate_flags::FILES,
+          [&scripts](std::string_view path, const core::vfs::file_stat &stat) {
+              if (path.ends_with(".cs") && !path.starts_with("bin/") && !path.starts_with("obj/")) {
+                  scripts.push_back({std::string(path), stat.size, stat.writeTimeNanoseconds});
+              }
+          }
+        );
+        if (!listed.has_value()) {
+            CONJURE_LOG_DEBUG(LOG_ENGINE, "export: {}", listed.get_error().message());
+        }
+        return scripts;
+    }
+
+    /// <summary>
     /// The text of export_pipeline::CONTENT_NOTICES_FILE_NAME for the cook's notices (assets::cook_report::notices:
     /// a heading line, then the notice's text), numbered in the cook's order: a list of the headings, then each
     /// notice under its heading framed by rules, as THIRD_PARTY_NOTICES.txt lays out its entries.
@@ -2047,6 +2084,8 @@ struct export_run::state {
     std::optional<managed_export_staging> staging = {};
     std::vector<std::vector<std::string>> commands = {};
     usize nextCommand = 0;
+    // The scripts as step 2 found them, before it packed the assets: step 3 builds them later.
+    std::vector<script_stamp> scriptsAtCook = {};
     // Steps 4 and 5 set them: step 6 lists them as runtime components.
     std::vector<std::filesystem::path> moduleBinaries = {};
     std::vector<core::runtime_component_listing> shippedComponents = {};
@@ -2554,6 +2593,9 @@ core::result<void> export_run::state::cook() {
         work.emplace(std::move(created).value());
         output = work->output();
     }
+    if (settings.publishManaged) {
+        scriptsAtCook = stamp_scripts(settings.scriptsProject);
+    }
     // Step 1 may have taken minutes, and only from here on does the lock keep other exports out.
     CONJURE_TRY(check_folder_use(export_pipeline::STEP_NAMES[1], folder, settings.replaceEarlierExport));
     assets::asset_database &database = *assetDatabase;
@@ -2785,6 +2827,10 @@ core::result<void> export_run::state::end_managed() {
         }
         report.managedPublished = true;
         report.copiedFiles.emplace_back(MANAGED_DIRECTORY);
+        if (stamp_scripts(settings.scriptsProject) != scriptsAtCook) {
+            // The pack holds the scenes as step 2 found them, so they may name what the scripts no longer have.
+            report.warnings.emplace_back("Scripts changed while the export ran. Export again to be sure they match.");
+        }
     }
     end_step(phase::MODULES, report.managedPublished);
     return core::result<void>::success();

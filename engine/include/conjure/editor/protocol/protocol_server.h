@@ -325,6 +325,12 @@ namespace conjure::editor {
             [[nodiscard]] access_level access_of_client(u32 clientId) const noexcept;
 
             /// <summary>
+            /// True for the client of standard input once that has ended: it still gets its answers, but it can send
+            /// nothing any more. False for a client id no transport knows.
+            /// </summary>
+            [[nodiscard]] bool input_ended(u32 clientId) const noexcept;
+
+            /// <summary>
             /// Records one dispatched command in the audit log (the dispatcher calls it; 'entry' carries
             /// the command, its arguments and its outcome, the server adds the client's transport and
             /// access). Only commands of transport clients are recorded: a client id no transport knows is

@@ -3283,6 +3283,28 @@
             }
         },
         {
+            "name": "project.cancel_export",
+            "summary": "Stops the running project.export, whoever started it: that request answers CANCELLED, and its directory is as it was before the export. cancelling is false when no export runs.",
+            "flags": [
+                "requires_project"
+            ],
+            "owner": "editor",
+            "args": {
+                "type": "object"
+            },
+            "result": {
+                "type": "object",
+                "properties": {
+                    "cancelling": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "cancelling"
+                ]
+            }
+        },
+        {
             "name": "project.create",
             "summary": "Creates a project directory with project.json, assets/ and scripts/. A project created in a folder that did not exist is trusted (result.trust); one created in an existing folder, even an empty one, is not, see project.trust.",
             "flags": [
@@ -3313,7 +3335,7 @@
         },
         {
             "name": "project.export",
-            "summary": "Exports the current project settings into a directory, with progress events. After changes to assets_root or modules, reopen to reload those services first (NOT_AVAILABLE). runtimePath names the copied runtime executable, null when the runtime was not copied. An export is always a Distribution export: distributionDirectory names the Distribution build whose runtime is copied; without it an installed editor copies the player/ folder beside it, and answers PATH_NOT_FOUND naming the first missing file when that folder is incomplete (unless copyRuntime is false). Relative directories are relative to the project root. A directory that holds an exported game is refused (INVALID_ARGS, details.exportedGame names it) unless overwrite is true: ask the person first. A Conjure project's directory is always refused. The earlier game stays whole until the new one is complete, and after an export that fails; one that still runs refuses the export (IO_ERROR naming the file in use). publishManaged (default: the project enables scripting) copies the prebuilt SDK of the editor's managed/ folder when that folder holds its manifest (an installed editor), otherwise publishes Conjure.Bootstrap from the engine source the editor was built from, and builds scripts/Game.csproj when present. Publishing and building need a .NET SDK: without a usable one the export fails naming the version global.json asks for and Microsoft's download page. An editor with neither the source nor the prebuilt SDK answers NOT_AVAILABLE, and an editor run with --no-scripting refuses a project that enables scripting.",
+            "summary": "Exports the current project settings into a directory, with progress events. After changes to assets_root or modules, reopen to reload those services first (NOT_AVAILABLE). runtimePath names the copied runtime executable, null when the runtime was not copied. An export is always a Distribution export: distributionDirectory names the Distribution build whose runtime is copied; without it an installed editor copies the player/ folder beside it, and answers PATH_NOT_FOUND naming the first missing file when that folder is incomplete (unless copyRuntime is false). Relative directories are relative to the project root. A directory that holds an exported game is refused (INVALID_ARGS, details.exportedGame names it) unless overwrite is true: ask the person first. A Conjure project's directory is always refused. The earlier game stays whole until the new one is complete, and after an export that fails; one that still runs refuses the export (IO_ERROR naming the file in use), and one started meanwhile is waited for: the progress event's waitingFor then says what the person has to close (with --exec or --export, which nobody watches, it fails after a moment). The export runs over many frames and answers when it ends, without a time limit; a second one meanwhile answers BUSY. project.cancel_export stops it: CANCELLED, with the directory as it was before. An editor.quit or project.open sent meanwhile waits until it has ended. It goes on when its client leaves, and the log then has the result. publishManaged (default: the project enables scripting) copies the prebuilt SDK of the editor's managed/ folder when that folder holds its manifest (an installed editor), otherwise publishes Conjure.Bootstrap from the engine source the editor was built from, and builds scripts/Game.csproj when present. Publishing and building need a .NET SDK: without a usable one the export fails naming the version global.json asks for and Microsoft's download page. An editor with neither the source nor the prebuilt SDK answers NOT_AVAILABLE, and an editor run with --no-scripting refuses a project that enables scripting.",
             "flags": [
                 "requires_project",
                 "async",
@@ -5286,5 +5308,5 @@
         "UI_CONTRACT_NAME_TAKEN",
         "INTERNAL"
     ],
-    "schemaHash": "eee11c151af4a482"
+    "schemaHash": "100cb1b53d5226da"
 }

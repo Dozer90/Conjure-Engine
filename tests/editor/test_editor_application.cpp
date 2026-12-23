@@ -798,6 +798,30 @@ TEST_SUITE("editor/editor_application") {
         application.shutdown();
     }
 
+    TEST_CASE("editor_application - a run of --exec or --export is unattended, a headless server is not") {
+        // An export then fails on a file in use instead of waiting for somebody to close the program.
+        testing::log_capture logs = {};
+        testing::temp_directory directory = {};
+        write_project(directory.path() / "project", "unattended");
+        editor_options options = bare_options(directory);
+        options.projectPath = directory.path() / "project";
+        options.trustProject = true;
+        bool expected = true;
+        SUBCASE("--exec") {
+            options.execFile = directory.write_file("commands.json", R"([{"cmd":"editor.state"}])");
+        }
+        SUBCASE("--export") {
+            options.exportDirectory = directory.path() / "exported";
+        }
+        SUBCASE("neither") {
+            expected = false;
+        }
+        editor_application application = {};
+        CONJURE_REQUIRE_OK(application.initialise(options, {}));
+        CHECK(application.context().is_unattended() == expected);
+        application.shutdown();
+    }
+
     TEST_CASE("regression - code sweep FU-NOSCRIPTING editor_application --no-scripting --export of a project that "
       "enables scripting exits 1 naming --no-scripting and writes nothing") {
         // The export used to succeed and ship the game without its managed code. A project that disables scripting

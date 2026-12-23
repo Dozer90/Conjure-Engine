@@ -49,6 +49,7 @@ enum class dialog_kind : u8 {
     ATTACH_SCRIPT,
     CREATE_PREFAB,
     UNSAVED_CHANGES,
+    STOP_EXPORT,
     ABOUT,
     MESSAGE
 };
@@ -68,7 +69,7 @@ enum class pending_kind : u8 {
 };
 ```
 
-What raises the unsaved-changes prompt: an action that replaces the open scene or ends the session, held while the prompt asks. The prompt&#x27;s question ends with the trigger&#x27;s own phrase (<code>unsaved_prompt_action</code>, the owner&#x27;s ruling of 2026-12-10), whose switch has no default: a trigger added without a phrase does not compile (-Wswitch, an error with warnings as errors).
+What raises the unsaved-changes prompt: an action that replaces the open scene or ends the session, held while the prompt asks, and before that while the question about a running export does (<code>ends_engine</code>). Its question ends with the trigger&#x27;s own phrase (<code>unsaved_prompt_action</code>, the owner&#x27;s ruling of 2026-12-10), whose switch has no default: a trigger added without a phrase does not compile (-Wswitch, an error with warnings as errors).
 
 ### `ui::unsaved_choice` {#symbol-ui-unsaved-choice}
 

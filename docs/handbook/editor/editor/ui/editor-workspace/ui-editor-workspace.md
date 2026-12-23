@@ -200,6 +200,12 @@ class CONJURE_API editor_workspace
 
 <p>Files dropped on the editor window (<code><a href="../../../../engine/platform/event/drop-files-event.html">platform::drop_files_event</a></code>; UTF-8 paths, copied). The next draw with a project offers them to the Assets panel (<code>asset_browser_panel::offer_drop</code>), which imports them when they were dropped on it, and withdraws them once the panels drew: a drop anywhere else, with the panel closed or behind another tab, or with a menu or dialog open is not imported, and logs <code>DROP_NOT_TAKEN_LINE</code> once. While the pointer&#x27;s position is unknown (<code>kit::mouse_position</code>, as on Wayland until the next motion) the drop waits up to <code>DROP_POSITION_WAIT_FRAMES</code> draws and is then let go with the same line. Without a project nothing is kept, and nothing is logged.</p>
 
+#### `export_question_pending` {#function-export-question-pending}
+
+<div class="function-declaration" id="function-export-question-pending-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> export_question_pending() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True while the question &quot;An export is running. Stop it?&quot; holds an action.</p>
+
 #### `find_panel` {#function-find-panel}
 
 <div class="function-declaration" id="function-find-panel-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../editor-panel/ui-editor-panel.html">editor_panel</a> *find_panel(
@@ -290,7 +296,7 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-request-close-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> request_close(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>The window was asked to close (its close button, Alt+<code>F4</code>; the UI layer&#x27;s <code>layer::on_close_request</code>). True when the window stays open: the scene has unsaved changes, so the unsaved-changes prompt now holds a quit, or that prompt or Save scene as is up already and the user answers it first. False when nothing needs asking (no scene, or no unsaved changes): nothing is done and the caller quits as it would.</p>
+<p>The window was asked to close (its close button, Alt+<code>F4</code>; the UI layer&#x27;s <code>layer::on_close_request</code>). True when the window stays open: an export runs or the scene has unsaved changes, so a question now holds a quit, or one of the two or Save scene as is up already and the user answers it first. False when nothing needs asking: nothing is done and the caller quits as it would.</p>
 
 #### `request_create_project` {#function-request-create-project}
 
@@ -335,7 +341,7 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-request-quit-1"><pre><code><span class="k">void</span> request_quit(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>File &gt; Quit: <code>editor.quit</code>, or first the unsaved-changes prompt (also while playing or paused).</p>
+<p>File &gt; Quit: <code>editor.quit</code>, or first the question about a running export and the unsaved-changes prompt (also while playing or paused).</p>
 
 #### `request_save_scene` {#function-request-save-scene}
 
@@ -350,6 +356,14 @@ class CONJURE_API editor_workspace
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 <p>Opens the Save scene as dialog on the next draw, its path field set to the scene&#x27;s path, or to &quot;scenes/&lt;scene name&gt;&quot; (&quot;scenes/untitled&quot; for an unnamed scene) when it has none. No-op without a scene, while playing or paused, or while the dialog is already pending.</p>
+
+#### `resolve_export_question` {#function-resolve-export-question}
+
+<div class="function-declaration" id="function-resolve-export-question-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; resolve_export_question(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">bool</span> stop);</code></pre></div>
+
+<p>Answers the question about the running export. True goes on with the held action, through the unsaved-changes prompt when the scene has unsaved changes; the export ends only when the quit or the project switch happens, so Cancel in that prompt leaves it alone. False drops the action. <code>INVALID_STATE</code> without the question, else the action&#x27;s error.</p>
 
 #### `resolve_unsaved_prompt` {#function-resolve-unsaved-prompt}
 
@@ -585,6 +599,11 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-draw-window-menu-1"><pre><code><span class="k">void</span> draw_window_menu(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
+#### `ends_engine` {#function-ends-engine}
+
+<div class="function-declaration" id="function-ends-engine-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <span class="k">bool</span> ends_engine(
+    <a href="../editor-workspace.html#symbol-ui-editor-workspace-pending-kind">pending_kind</a> trigger) <span class="k">noexcept</span>;</code></pre></div>
+
 #### `ensure_settings_handler` {#function-ensure-settings-handler}
 
 <div class="function-declaration" id="function-ensure-settings-handler-1"><pre><code><span class="k">void</span> ensure_settings_handler();</code></pre></div>
@@ -598,9 +617,9 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-front-persist-on-pin-1"><pre><code><span class="k">void</span> front_persist_on_pin(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-#### `guard_scene` {#function-guard-scene}
+#### `guard_action` {#function-guard-action}
 
-<div class="function-declaration" id="function-guard-scene-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; guard_scene(
+<div class="function-declaration" id="function-guard-action-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; guard_action(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <a href="ui-editor-workspace-pending-action.html">pending_action</a> action);</code></pre></div>
 
@@ -745,6 +764,8 @@ class CONJURE_API editor_workspace
 <!-- doc-content:notes:end -->
 
 <!-- doc-legacy-anchors:start -->
+<a id="function-guard-scene"></a>
+<a id="function-guard-scene-1"></a>
 <a id="function-load-layout-once"></a>
 <a id="function-load-layout-once-1"></a>
 <!-- doc-legacy-anchors:end -->

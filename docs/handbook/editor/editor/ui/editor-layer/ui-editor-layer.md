@@ -100,7 +100,7 @@ class CONJURE_API editor_layer final : public engine::layer, public editor_ui_ho
 <div class="function-declaration" id="function-on-close-request-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> on_close_request(
     <a href="../../../../engine/engine/engine-context/engine-context.html">engine::engine_context</a> &amp;engineContext) <span class="k">override</span>;</code></pre></div>
 
-<p>The window was asked to close: <code>editor_workspace::request_close</code>. True (the window stays open) while the scene has unsaved changes, so the workspace asks Save / Discard / Cancel and quits after Save or Discard; <code>false</code> (the engine quits) otherwise and without a workspace.</p>
+<p>The window was asked to close: <code>editor_workspace::request_close</code>. True (the window stays open) while an export runs, so the workspace asks Stop export / Keep going, or while the scene has unsaved changes, so it asks Save / Discard / Cancel, and quits after the answers that go on; <code>false</code> (the engine quits) otherwise and without a workspace.</p>
 
 #### `on_detach` {#function-on-detach}
 

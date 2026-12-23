@@ -449,8 +449,9 @@ namespace conjure::editor::ui {
         mSaveAsOpenRequested = false;
         // The unsaved-changes prompt sent the user here first: what it held follows the save.
         if (mPending.has_value()) {
-            const std::optional<pending_action> action = std::exchange(mPending, std::nullopt);
-            const core::result<void> done = perform(context, *action);
+            pending_action action = *std::exchange(mPending, std::nullopt);
+            action.sceneSettled = true;
+            const core::result<void> done = guard_action(context, std::move(action));
             if (!done.has_value()) {
                 show_message(done.get_error().message());
             }
@@ -479,7 +480,7 @@ namespace conjure::editor::ui {
         }
         pending_action action(pending_kind::OPEN_PROJECT);
         action.path = support::utf8_from_path(resolved.value());
-        return guard_session(context, std::move(action));
+        return guard_action(context, std::move(action));
     }
 
     core::result<void> editor_workspace::request_create_project(
@@ -497,7 +498,7 @@ namespace conjure::editor::ui {
         pending_action action(pending_kind::CREATE_PROJECT);
         action.path = support::utf8_from_path(resolved.value());
         action.name = std::string(core::str::trim(name));
-        return guard_session(context, std::move(action));
+        return guard_action(context, std::move(action));
     }
 
     core::result<void> editor_workspace::request_open_scene(editor_context &context, std::string_view path) {
@@ -510,7 +511,7 @@ namespace conjure::editor::ui {
         }
         pending_action action(pending_kind::OPEN_SCENE);
         action.path = std::string(trimmed);
-        return guard_scene(context, std::move(action));
+        return guard_action(context, std::move(action));
     }
 
     void editor_workspace::take_asset_scene_request(editor_context &context) {
@@ -591,14 +592,14 @@ namespace conjure::editor::ui {
         if (!context.has_project() || !context.play().is_editing()) {
             return;
         }
-        const core::result<void> done = guard_scene(context, pending_action(pending_kind::NEW_SCENE));
+        const core::result<void> done = guard_action(context, pending_action(pending_kind::NEW_SCENE));
         if (!done.has_value()) {
             show_message(done.get_error().message());
         }
     }
 
     void editor_workspace::request_quit(editor_context &context) {
-        const core::result<void> done = guard_session(context, pending_action(pending_kind::QUIT));
+        const core::result<void> done = guard_action(context, pending_action(pending_kind::QUIT));
         if (!done.has_value()) {
             show_message(done.get_error().message());
         }
@@ -659,11 +660,12 @@ namespace conjure::editor::ui {
                 return saved;
             }
         }
-        const std::optional<pending_action> action = std::exchange(mPending, std::nullopt);
+        pending_action action = *std::exchange(mPending, std::nullopt);
         if (mDialog == dialog_kind::UNSAVED_CHANGES) {
             mDialog = dialog_kind::NONE;
         }
-        const core::result<void> done = perform(context, *action);
+        action.sceneSettled = true;
+        const core::result<void> done = guard_action(context, std::move(action));
         if (!done.has_value()) {
             show_message(done.get_error().message());
         }
@@ -679,22 +681,29 @@ namespace conjure::editor::ui {
         if (!stop) {
             return core::result<void>::success();
         }
-        support::fire_command(context, "project.cancel_export", core::json::document::object());
-        const core::result<void> done = guard_scene(context, std::move(action));
+        // Nothing is cancelled here: the quit or the project switch ends the export with the engine it runs on, and
+        // the person may still take the action back in the unsaved-changes prompt.
+        action.mayStopExport = true;
+        const core::result<void> done = guard_action(context, std::move(action));
         if (!done.has_value()) {
             show_message(done.get_error().message());
         }
         return done;
     }
 
-    core::result<void> editor_workspace::guard_session(editor_context &context, pending_action action) {
-        CONJURE_ASSERT(ends_engine(action.kind), "a running export goes on through any other action");
-        if (context.export_cancel_flag() != nullptr) {
+    core::result<void> editor_workspace::guard_action(editor_context &context, pending_action action) {
+        // Asked anew after each answer: a client may start an export while the unsaved-changes prompt is up.
+        if (ends_engine(action.kind) && !action.mayStopExport && context.export_cancel_flag() != nullptr) {
             mPending = std::move(action);
             open_dialog(context, dialog_kind::STOP_EXPORT);
             return core::result<void>::success();
         }
-        return guard_scene(context, std::move(action));
+        if (!action.sceneSettled && context.has_scene() && context.scene_dirty()) {
+            mPending = std::move(action);
+            open_dialog(context, dialog_kind::UNSAVED_CHANGES);
+            return core::result<void>::success();
+        }
+        return perform(context, action);
     }
 
     bool editor_workspace::ends_engine(pending_kind trigger) noexcept {
@@ -710,15 +719,6 @@ namespace conjure::editor::ui {
         CONJURE_UNREACHABLE();
     }
 
-    core::result<void> editor_workspace::guard_scene(editor_context &context, pending_action action) {
-        if (context.has_scene() && context.scene_dirty()) {
-            mPending = std::move(action);
-            open_dialog(context, dialog_kind::UNSAVED_CHANGES);
-            return core::result<void>::success();
-        }
-        return perform(context, action);
-    }
-
     core::result<void> editor_workspace::perform(editor_context &context, const pending_action &action) {
         switch (action.kind) {
             case pending_kind::OPEN_PROJECT:
@@ -726,7 +726,7 @@ namespace conjure::editor::ui {
             case pending_kind::CREATE_PROJECT:
                 return project_flow::create_project(context, support::path_from_utf8(action.path), action.name);
             case pending_kind::OPEN_SCENE:
-                // After the unsaved-changes prompt (guard_scene): the user saved or chose Discard.
+                // After the unsaved-changes prompt (guard_action): the user saved or chose Discard.
                 return support::run_status(
                   context,
                   "scene.open",

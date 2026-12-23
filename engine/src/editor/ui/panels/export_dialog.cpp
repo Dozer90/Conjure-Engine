@@ -37,8 +37,11 @@ namespace conjure::editor::ui {
           "Finishing the export",
         };
 
+        // What the progress of an export that worked says after its last step.
+        constexpr std::string_view DONE_STEP = "done";
+
         /// <summary>
-        /// A step's text; for a name that is no step ("done"), the last step's.
+        /// A step's text; for a name that is no step (DONE_STEP), the last step's.
         /// </summary>
         [[nodiscard]] std::string_view step_text(std::string_view step) noexcept {
             for (usize index = 0; index < STEP_TEXTS.size(); ++index) {
@@ -72,15 +75,25 @@ namespace conjure::editor::ui {
     }
 
     void export_dialog::update(editor_context &context) {
-        (void) context;
+        if (mState == nullptr && context.export_cancel_flag() != nullptr) {
+            follow_export(context);
+        }
         if (!mRunning || mState == nullptr) {
             return;
         }
         take_progress();
+        if (mFollows) {
+            if (context.export_cancel_flag() == nullptr) {
+                // Its answer went to whoever started it; the steps tell how it ended.
+                mStatus = mState->step == DONE_STEP ? "The export is finished."
+                                                    : "The export did not finish. The folder is as it was before.";
+                end_export();
+            }
+            return;
+        }
         if (!mState->response.has_value()) {
             return;
         }
-        mWaiting = false;
         const protocol_response &response = *mState->response;
         if (response.ok) {
             // A count as people read it: "1 asset, 64 bytes".
@@ -106,12 +119,22 @@ namespace conjure::editor::ui {
             mStatus.clear();
         } else if (response.errorCode == protocol_error_code::CANCELLED) {
             mStatus = "Export cancelled. The folder is as it was before.";
+        } else if (response.errorCode == protocol_error_code::BUSY) {
+            // The command's own words name a command.
+            mStatus = "Another export is running. Wait for it, or cancel it.";
+            mFailed = true;
         } else {
             mStatus = std::format("export failed: {} {}", to_string(response.errorCode), response.errorMessage);
             mFailed = true;
         }
+        end_export();
+    }
+
+    void export_dialog::end_export() {
         release_callbacks();
+        mWaiting = false;
         mRunning = false;
+        mFollows = false;
         mState.reset();
         mContext = nullptr;
     }
@@ -255,7 +278,33 @@ namespace conjure::editor::ui {
             return;
         }
         mReplaceFolder.clear();
-        std::shared_ptr<export_state> state = std::make_shared<export_state>();
+        show_export(context);
+        const std::shared_ptr<export_state> state = mState;
+        context.register_response_sink(state->clientId, [state](const protocol_response &response) {
+            state->response = response;
+        });
+        protocol_request request = {};
+        request.id = make_id("export");
+        request.command = "project.export";
+        request.args = core::json::object({{"directory", directory}});
+        if (replaces) {
+            request.args.set("overwrite", true);
+        }
+        request.clientId = state->clientId;
+        std::optional<protocol_response> immediate = context.dispatcher().dispatch(request);
+        if (immediate.has_value()) {
+            state->response = std::move(immediate);
+        }
+        take_progress();
+    }
+
+    void export_dialog::follow_export(editor_context &context) {
+        show_export(context);
+        mFollows = true;
+    }
+
+    void export_dialog::show_export(editor_context &context) {
+        const std::shared_ptr<export_state> state = std::make_shared<export_state>();
         state->clientId = context.events().register_client([state](const protocol_event &event) {
             if (
               event.name == to_string(
@@ -268,18 +317,7 @@ namespace conjure::editor::ui {
             }
         });
         context.events().set_subscriptions(state->clientId, event_bit(editor_event::PROGRESS));
-        context.register_response_sink(state->clientId, [state](const protocol_response &response) {
-            state->response = response;
-        });
         state->registered = true;
-        protocol_request request = {};
-        request.id = make_id("export");
-        request.command = "project.export";
-        request.args = core::json::object({{"directory", directory}});
-        if (replaces) {
-            request.args.set("overwrite", true);
-        }
-        request.clientId = state->clientId;
         mRunning = true;
         mFailed = false;
         mWaiting = false;
@@ -288,11 +326,6 @@ namespace conjure::editor::ui {
         mStatus = STEP_TEXTS.front();
         mState = state;
         mContext = &context;
-        std::optional<protocol_response> immediate = context.dispatcher().dispatch(request);
-        if (immediate.has_value()) {
-            state->response = std::move(immediate);
-        }
-        take_progress();
     }
 
     void export_dialog::release_callbacks() {
