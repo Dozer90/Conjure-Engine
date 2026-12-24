@@ -148,10 +148,12 @@ public readonly struct Transform
     }
 
     /// <summary>
-    /// The pose of the last fixed step that physics wrote for the entity (InterpolatedTransform.Current). An entity
-    /// with a RigidBodyData or a CharacterControllerData that physics does not move gives its World transform, which is
-    /// where it is drawn: one whose body is not made yet (its collider is still loading or missing) and one whose body
-    /// is static. Throws ConjureNativeException(ComponentMissing) for an entity with neither component.
+    /// The world pose drawn this frame. In OnUpdate and OnLateUpdate a moving body blends between its last two
+    /// physics poses. A child follows its nearest moving ancestor, including on frames without a physics step.
+    /// Position follows the drawn matrix. Rotation and signed scale compose as in World, including when an axis
+    /// has zero scale. TransformData cannot represent shear from rotated, scaled parents.
+    /// With no moving body in the chain or with interpolation disabled this returns World. In OnFixedUpdate it
+    /// returns World, the unblended simulation pose from the last completed step.
     /// </summary>
     public unsafe TransformData Interpolated
     {

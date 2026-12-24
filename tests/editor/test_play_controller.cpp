@@ -1521,6 +1521,74 @@ TEST_SUITE("editor/play_controller") {
 #endif
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE(
+      "regression - #372 Interpolated matches the first picture with steps on Play and Resume [dotnet]" *
+      doctest::timeout(120)
+    ) {
+        CONJURE_TEST_REQUIRE(testing::precondition::DOTNET_RUNTIME);
+        editor_test::headless_editor editor(editor_test::dotnet_test_scripts_options());
+        scripting::script_runtime &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        REQUIRE(runtime.is_assembly_loaded());
+        play_controller_drawn_body bodies(editor);
+        bodies.add("rigid_body", core::json::object({{"motionType", "DYNAMIC"}}));
+        bodies.add("box_collider", core::json::object({}));
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", "Body"},
+          {"className", "Conjure.TestScripts.InterpolatedPoseProbe"},
+        }));
+        editor.pump(1);
+        (void) editor.ok("play.start");
+        engine::application &app = editor.context().engine();
+        const ecs::entity body = editor.scene().find_path("Body");
+        const ecs::world &world = editor.scene().world();
+        const std::vector<scripting::script_entry_id> scripts = runtime.scripts_of(body);
+        REQUIRE(scripts.size() == 1);
+        const auto check = [&](i64 updates, bool blending) {
+            CAPTURE(updates);
+            const auto fields = runtime.collect_entry_fields(scripts.front());
+            CONJURE_REQUIRE_OK(fields);
+            const core::json::value sample = fields.value().root();
+            CHECK_MESSAGE(sample["Errors"].as_string().empty(), sample["Errors"].as_string());
+            CHECK(sample["Updates"].as_i64(-1) == updates);
+            CHECK(sample["LateUpdates"].as_i64(-1) == updates);
+            const auto &picture = CONJURE_REQUIRE_NOT_NULL(world.get<scene::render_world_transform>(body));
+            const auto &simulation = CONJURE_REQUIRE_NOT_NULL(world.get<scene::world_transform>(body));
+            const f32 drawn = picture.matrix[3].y;
+            if (blending) {
+                CHECK(drawn > simulation.matrix[3].y);
+            } else {
+                CHECK(drawn == doctest::Approx(simulation.matrix[3].y));
+            }
+            CHECK(sample["UpdateY"].as_f64() == doctest::Approx(drawn));
+            CHECK(sample["LateY"].as_f64() == doctest::Approx(drawn));
+        };
+
+        // The first pull seeds both endpoints. Two steps in the first frame make the poses distinct,
+        // exposing an editor that waits until between OnUpdate and OnLateUpdate to turn blending on.
+        app.set_time_scale(2.0f);
+        editor.pump(1);
+        CHECK(app.time().fixedStepsThisFrame == 2);
+        check(1, true);
+        (void) editor.ok("play.pause");
+        editor.pump(1);
+        app.set_time_scale(1.0f);
+        (void) editor.ok("play.step", core::json::object({{"fixedSteps", 1}}));
+        check(2, false);
+
+        // The first frame after Resume has no step. The second must already blend in both callbacks.
+        (void) editor.ok("play.resume");
+        app.set_time_scale(0.5f);
+        editor.pump(1);
+        CHECK(app.time().fixedStepsThisFrame == 0);
+        check(3, false);
+        editor.pump(1);
+        CHECK(app.time().fixedStepsThisFrame == 1);
+        check(4, true);
+        (void) editor.ok("play.stop");
+    }
+    #endif
+
     TEST_CASE("regression - #363 an entity with a body is drawn where it is moved to while editing") {
         // On an entity that carries interpolated_transform the scene drew from that component alone, and only a fixed
         // step writes the component. While editing none runs, so the entity, and a child that hangs on it, stayed

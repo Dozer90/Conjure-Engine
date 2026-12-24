@@ -12,6 +12,7 @@
 #include "conjure/ecs/system.h"
 
 #include <atomic>
+#include <optional>
 #include <vector>
 
 // Transform propagation (docs/design/13_scene.md 3.4, R3): the body of scene.propagate_transforms. One
@@ -91,6 +92,7 @@ namespace conjure::scene {
             propagation_stats mStats = {};
             u32 mRunCounter = 0;
             bool mInterpolationEnabled = true;
+            std::optional<u64> mInterpolateAfterStep = {};
 
         public:
             explicit transform_system(scene &target);
@@ -115,6 +117,24 @@ namespace conjure::scene {
             /// </summary>
             void set_interpolation_enabled(bool enabled) noexcept {
                 mInterpolationEnabled = enabled;
+                mInterpolateAfterStep.reset();
+            }
+
+            /// <summary>
+            /// Draw world poses until a fixed step has refreshed the physics poses after a pause.
+            /// An explicit set_interpolation_enabled cancels the wait.
+            /// </summary>
+            void enable_interpolation_after(u64 completedSteps) noexcept {
+                mInterpolationEnabled = false;
+                mInterpolateAfterStep = completedSteps;
+            }
+
+            /// <summary>
+            /// Whether this frame will blend poses, including the first frame with a step after resuming.
+            /// Scripts can ask before the propagation pass runs.
+            /// </summary>
+            [[nodiscard]] bool interpolation_enabled(u64 completedSteps) const noexcept {
+                return mInterpolationEnabled || (mInterpolateAfterStep && completedSteps > *mInterpolateAfterStep);
             }
 
             /// <summary>

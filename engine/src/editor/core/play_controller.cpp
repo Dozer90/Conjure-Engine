@@ -12,6 +12,7 @@
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/project.h"
+#include "conjure/scene/transform_system.h"
 
 #if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
     #include "conjure/audio/audio_engine.h"
@@ -141,7 +142,7 @@ namespace conjure::editor {
         mSessionStartFrame = mContext->frame_index();
         mSimulationFrames = 0;
         mSessionStartFixedStep = mContext->engine().time().fixedStepIndex;
-        mRunStartFixedStep = mSessionStartFixedStep;
+        update_interpolation();
         mSessionStartFixedTime = mContext->engine().time().fixedTime;
         mWarnedUnrecordedEdit = false;
         mWarnedFileEdit = false;
@@ -237,6 +238,7 @@ namespace conjure::editor {
         // After OnDestroy, which may still start a sound, and after the restore, which gives back those of entities.
         end_game_sound();
         mState = play_state::EDITING;
+        update_interpolation();
         update_audio_starts();
         ++mStateChanges;
         mLastPersist = {};
@@ -286,6 +288,7 @@ namespace conjure::editor {
         mContext->engine().set_simulation_mode(engine::simulation_mode::PAUSED);
         hold_game_sound(true);
         mState = play_state::PAUSED;
+        update_interpolation();
         update_audio_starts();
         ++mStateChanges;
         emit_state();
@@ -306,7 +309,7 @@ namespace conjure::editor {
         hold_game_sound(false);
         mState = play_state::PLAYING;
         update_audio_starts();
-        mRunStartFixedStep = mContext->engine().time().fixedStepIndex;   // tick: no step has run since the pause
+        update_interpolation();
         ++mStateChanges;
         emit_state();
         return core::result<void>::success();
@@ -411,20 +414,20 @@ namespace conjure::editor {
 #endif
     }
 
-    void play_controller::tick() {
-        // Every frame, after its fixed steps and the commands that change the state, before its TRANSFORM phase.
-        // The poses that interpolation draws from are written by fixed steps alone. While editing and while play is
-        // paused none runs, so an entity with a body that is moved there would stay drawn where the last step left
-        // it, or where it stood when its body component arrived. The frames before the first step after play
-        // starts or resumes would draw from such poses too: an entity moved during a pause would jump back to where
-        // the last step had left it, and forward again with that step. In all of them the scene draws every entity
-        // where it is.
+    void play_controller::update_interpolation() {
+        // While editing, paused or stepping, draw the world pose so edits and single steps show immediately.
+        // Arm at Play/Resume. Waiting until tick() to turn blending on would miss OnUpdate on the first
+        // frame with a fixed step, and turning it on immediately would draw stale poses before that step.
         const engine::application &engine = mContext->engine();
-        const bool stepsWriteThePoses =
-          mState == play_state::PLAYING && engine.time().fixedStepIndex > mRunStartFixedStep;
-        mContext->scene_manager().transforms().set_interpolation_enabled(
-          stepsWriteThePoses && engine.context().config->time.interpolatePhysics
-        );
+        scene::transform_system &transforms = mContext->scene_manager().transforms();
+        if (mState == play_state::PLAYING && engine.context().config->time.interpolatePhysics) {
+            transforms.enable_interpolation_after(engine.time().fixedStepIndex);
+        } else {
+            transforms.set_interpolation_enabled(false);
+        }
+    }
+
+    void play_controller::tick() {
         if (mState == play_state::PLAYING) {
             ++mSimulationFrames;
         }
@@ -456,6 +459,7 @@ namespace conjure::editor {
             // Another engine may have taken the place of the one these groups belong to.
             mSoundBeforePlay.reset();
         }
+        update_interpolation();
         update_audio_starts();
         switch (mState) {
             case play_state::EDITING:

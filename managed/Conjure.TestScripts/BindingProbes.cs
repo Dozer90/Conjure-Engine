@@ -167,6 +167,52 @@ public sealed class BindingFacadeProbe : ScriptBehaviour
 }
 
 /// <summary>
+/// Samples a falling body's height or its child's in each callback. The native tests compare those readings
+/// with the simulation before each step and the render matrices written later in the same frame.
+/// </summary>
+public sealed class InterpolatedPoseProbe : ScriptBehaviour
+{
+    public string Errors = "";
+    public int FixedUpdates;
+    public int Updates;
+    public int LateUpdates;
+    public float FixedY;
+    public float UpdateY;
+    public float LateY;
+
+    protected override void OnFixedUpdate(float fixedDeltaTime)
+    {
+        ++FixedUpdates;
+        FixedY = ReadHeight();
+    }
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        ++Updates;
+        UpdateY = ReadHeight();
+    }
+
+    protected override void OnLateUpdate(float deltaTime)
+    {
+        ++LateUpdates;
+        LateY = ReadHeight();
+    }
+
+    private float ReadHeight()
+    {
+        try
+        {
+            return Transform.Interpolated.Position.Y;
+        }
+        catch (Exception exception)
+        {
+            Errors += exception.GetType().Name + ": " + exception.Message + "\n";
+            return 0.0f;
+        }
+    }
+}
+
+/// <summary>
 /// Provokes one failure per status family and records the exception type each one maps to (3.4).
 /// </summary>
 public sealed class BindingExceptionProbe : ScriptBehaviour

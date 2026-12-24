@@ -1,13 +1,13 @@
 #include "bindings/entry_support.h"
 
 #include "conjure/core/math/transform.h"
-#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
-    #include "conjure/physics/character_controller.h"
-    #include "conjure/physics/components.h"
-#endif
+#include "conjure/engine/engine_time.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
+#include "conjure/scene/scene_manager.h"
+#include "conjure/scene/transform_system.h"
 
+#include <array>
 #include <cstring>
 #include <optional>
 
@@ -22,6 +22,57 @@ namespace {
 
     constexpr std::string_view LOCAL_TRANSFORM = "local_transform";
 
+    // UPDATE runs before TRANSFORM, so render_world_transform still describes the previous frame.
+    // Stop at the nearest driven pose (already in world space). Carry it down in the same order as
+    // transform_system::process_chunk so position follows the picture even when the matrix contains shear.
+    [[nodiscard]] std::optional<math::transform> drawn_pose(const scene::scene &target, ecs::entity entity, f32 alpha) {
+        const ecs::world &world = target.world();
+        std::array<const scene::local_transform *, scene::MAX_HIERARCHY_DEPTH> locals = {};
+        usize count = 0;
+        const scene::interpolated_transform *poses = nullptr;
+        ecs::entity current = entity;
+        for (u32 depth = 0; depth < scene::MAX_HIERARCHY_DEPTH && !current.is_null(); ++depth) {
+            const scene::local_transform *local = world.get<scene::local_transform>(current);
+            if (local != nullptr) {
+                poses = world.get<scene::interpolated_transform>(current);
+                if (poses != nullptr) {
+                    break;
+                }
+                locals[count] = local;
+                ++count;
+            } else if (current == entity) {
+                return std::nullopt;
+            }
+            // A transformless ancestor contributes the identity.
+            current = target.tree().parent_of(current);
+        }
+        if (poses == nullptr) {
+            // Same bottom-up composition as World, without walking the hierarchy a second time.
+            math::transform result = locals[0]->to_transform();
+            for (usize index = 1; index < count; ++index) {
+                result = locals[index]->to_transform() * result;
+            }
+            return result;
+        }
+
+        const math::transform pose = math::transform::lerp(poses->previous, poses->current, alpha);
+        if (count == 0) {
+            return pose;
+        }
+        // A matrix loses the rotation of a collapsed axis and the axis of a reflection. Compose rotation
+        // and signed scale as World does, and take only the drawn position from the matrix.
+        math::transform composed = pose;
+        math::mat4 matrix = pose.to_matrix();
+        while (count > 0) {
+            --count;
+            const math::transform local = locals[count]->to_transform();
+            composed = composed * local;
+            matrix = matrix * local.to_matrix();
+        }
+        composed.position = math::vec3(matrix[3]);
+        return composed;
+    }
+
     [[nodiscard]] int32_t write_world(native_function_id id, uint64_t packed, conjure_transform *out) noexcept {
         if (out == nullptr) {
             return fail_entry(id, bindings_error::INVALID_ARGUMENT, "out");
@@ -31,26 +82,21 @@ namespace {
         if (entity.is_null()) {
             return status;
         }
-        const std::optional<math::transform> world = active_scene()->world_transform_of(entity);
+        const binding_context &context = active_context();
+        if (context.scenes == nullptr) {
+            return unavailable(id, "scene");
+        }
+        const scene::scene &target = context.scenes->active();
+        const engine::engine_time *time = context.time;
+        const bool blend = id == native_function_id::transform_get_interpolated && time != nullptr
+          && !time->inFixedStep && context.scenes->transforms().interpolation_enabled(time->fixedStepIndex);
+        const std::optional<math::transform> world =
+          blend ? drawn_pose(target, entity, time->interpolationAlpha) : target.world_transform_of(entity);
         if (!world.has_value()) {
             return fail_entry(id, bindings_error::COMPONENT_MISSING, LOCAL_TRANSFORM);
         }
         *out = marshal::from_transform(*world);
         return 0;
-    }
-
-    /// <summary>
-    /// Whether physics is to drive the entity: it has a rigid_body or a character_controller. Never without
-    /// the physics module, whose components do not exist then.
-    /// </summary>
-    [[nodiscard]] bool has_physics_component(const ecs::world &world, ecs::entity entity) noexcept {
-#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
-        return world.has<physics::rigid_body>(entity) || world.has<physics::character_controller>(entity);
-#else
-        static_cast<void>(world);
-        static_cast<void>(entity);
-        return false;
-#endif
     }
 
     [[nodiscard]] int32_t reparent(
@@ -214,26 +260,5 @@ int32_t conjure::bindings::entries::transform_set_parent_ex(
 int32_t conjure::bindings::entries::transform_get_interpolated(uint64_t entity, conjure_transform *out) {
     constexpr native_function_id ID = native_function_id::transform_get_interpolated;
     CONJURE_BINDINGS_GUARD_STATUS(ID);
-    if (out == nullptr) {
-        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "out");
-    }
-    int32_t status = 0;
-    const ecs::entity target = resolve_alive(ID, entity, status);
-    if (target.is_null()) {
-        return status;
-    }
-    const ecs::world &world = *active_world();
-    const scene::interpolated_transform *interpolated = world.get<scene::interpolated_transform>(target);
-    if (interpolated != nullptr) {
-        *out = marshal::from_transform(interpolated->current);
-        return 0;
-    }
-    // An entity with a rigid_body or a character_controller carries the component only while it has a body
-    // that moves: not while its collider asset loads, before it has a collider, past a body limit, or while
-    // it is static. It is drawn at its world transform then, so a script that follows it reads that pose
-    // and not an error in every frame (#349).
-    if (has_physics_component(world, target)) {
-        return write_world(ID, entity, out);
-    }
-    return fail_entry(ID, bindings_error::COMPONENT_MISSING, "interpolated_transform");
+    return write_world(ID, entity, out);
 }

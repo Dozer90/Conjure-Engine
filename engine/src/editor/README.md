@@ -418,10 +418,10 @@ place of OnCreate. The UI pins through `play_controller` directly as client 0. H
 
 An entity with a DYNAMIC or KINEMATIC `rigid_body`, or a `character_controller`, carries `interpolated_transform`, and
 with interpolation on the scene draws it, and what hangs on it, from that component's poses, which only a fixed step
-writes. `play_controller::tick` runs every frame, after the frame's fixed steps and before its TRANSFORM phase, and sets
-`transform_system::set_interpolation_enabled`: on only while playing, once a fixed step has run since play started or
-resumed (`start` and `resume` record the engine's `fixedStepIndex`), and when the project's `time.interpolatePhysics` is
-on (04_editor.md 3.7, #363). So while editing, while play is paused and in the frames before the first step after play
+writes. When the project enables `time.interpolatePhysics`, Play and Resume tell the transform system to wait for
+a fixed step past the current `fixedStepIndex`. Both script updates can tell when the first step has run, even before
+the editor layer ticks. Pause and Stop turn interpolation off (04_editor.md 3.7, #363, #372).
+So while editing, while play is paused and in the frames before the first step after play
 starts or resumes, an entity moved with the gizmo or the Inspector is drawn where it is, and a single step shows the
 step that ran; an entity moved during a pause does not jump back to where the last step left it when play goes on.
 

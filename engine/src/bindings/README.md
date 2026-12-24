@@ -115,6 +115,11 @@ Getters have no side effects: `entity_get_guid` reports `COMPONENT_MISSING` for 
 `scene.guid` (C# `Entity.Guid` reads `AssetId.Null`) instead of generating one; guids come from
 `scene::create_entity`, the serializer and `scene::ensure_guid`.
 
+`Transform.Interpolated` reads the frame's blend factor in Update and LateUpdate. Propagation runs later, so the
+binding walks to the nearest physics pose and composes the child's local matrices down from there for position.
+Rotation and signed scale compose as in World so a collapsed axis or mirror keeps its orientation. A TRS cannot
+express shear. With no such pose, in FixedUpdate or with interpolation off the getter returns World.
+
 Pose writes validate all fields before changing a transform, queuing a physics operation or instantiating a
 prefab. `storable_pose` borrows the input when position and scale are finite and the rotation is within unit
 tolerance. Otherwise it checks each vector and calls `scene::storable_rotation`. A local edit can preserve

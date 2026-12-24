@@ -123,7 +123,9 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   (`set_interpolation_enabled(false)`) the pass leaves `interpolated_transform` out and every row is drawn from its
   world matrix: only fixed steps write those poses, so a caller turns interpolation off for the frames in which no
   step keeps them current, as the editor does while editing, while play is paused and before the first fixed step after
-  play starts or resumes (#363). A row that was drawn from the poses still carries `INTERPOLATED_SUBTREE`, so the first
+  play starts or resumes (#363). `enable_interpolation_after` records the completed step count on Play or Resume.
+  Both a script reading a pose before propagation and the pass itself compare that count with the frame's count.
+  A row that was drawn from the poses still carries `INTERPOLATED_SUBTREE`, so the first
   run after the switch rewrites its render matrix, and its children's, from the world matrix. A transformless ancestor
   contributes the identity (the pass and `compute_world_transform` both skip it and continue upwards). The second frame
   after a structural change recomputes the moved rows once more and the pass is allocation-free from the third (the

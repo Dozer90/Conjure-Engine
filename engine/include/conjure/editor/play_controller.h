@@ -98,7 +98,6 @@ namespace conjure::editor {
             u64 mSessionStartFrame = 0;
             u64 mSimulationFrames = 0;
             u64 mSessionStartFixedStep = 0;
-            u64 mRunStartFixedStep = 0;                 // fixedStepIndex when play last began to run: start, resume
             f64 mSessionStartFixedTime = 0.0;
             u64 mEndedFixedSteps = 0;
             u64 mStateChanges = 0;
@@ -371,6 +370,7 @@ namespace conjure::editor {
             void emit_state();
             void emit_persist_changed();
             void set_script_mode(bool playing);
+            void update_interpolation();
 
             /// <summary>
             /// Holds the game's sound at silence, or lets it go on from where it was held, unless the game had paused

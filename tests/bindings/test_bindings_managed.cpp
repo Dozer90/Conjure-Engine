@@ -2,6 +2,7 @@
 
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/test_environment.h"
+#include "conjure/testing/world_builder.h"
 #include "bindings_test_support.h"
 
 #include "conjure/assets/asset_manager.h"
@@ -1425,6 +1426,69 @@ TEST_SUITE("bindings/bindings_managed") {
     }
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE(
+      "regression - #372 Interpolated follows the drawn body and child at twice the fixed rate [dotnet]" *
+      doctest::timeout(120)
+    ) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        managed_app fixture = {};
+        engine::application &app = fixture.app();
+        scene::scene &active = CONJURE_REQUIRE_NOT_NULL(app.context().scenes).active();
+        const ecs::world &world = active.world();
+        constexpr f32 HEIGHT = 3.0f;
+        const auto body = spawn_box_body(active, math::vec3(0.0f, HEIGHT, 0.0f), physics::motion_type::DYNAMIC);
+        CONJURE_REQUIRE_OK(body);
+        const auto child = active.create_entity(core::string_id("child"), body.value());
+        CONJURE_REQUIRE_OK(child);
+        scene::local_transform offset = {};
+        offset.position.y = 1.0f;
+        CONJURE_REQUIRE_OK(active.set_local_transform(child.value(), offset));
+        constexpr std::string_view PROBE = "Conjure.TestScripts.InterpolatedPoseProbe";
+        const scripting::script_entry_id bodyProbe = fixture.attach(body.value(), PROBE, 0);
+        const scripting::script_entry_id childProbe = fixture.attach(child.value(), PROBE, 0);
+
+        // The first frame runs a full step. Subsequent pairs share a step, so the second picture of a
+        // moving pair must advance even though physics has written nothing since the first picture.
+        const f64 halfStep = static_cast<f64>(app.desc().config.time.fixedDeltaSeconds) * 0.5;
+        f32 lastSimulation = HEIGHT;
+        f32 lastPicture = HEIGHT;
+        for (i64 frame = 1; frame <= 6; ++frame) {
+            CAPTURE(frame);
+            CONJURE_REQUIRE_OK(app.step_frame(halfStep));
+            const bool stepped = frame % 2 == 1;
+            CHECK(app.time().fixedStepsThisFrame == (stepped ? 1u : 0u));
+            CHECK(app.time().interpolationAlpha == doctest::Approx(stepped ? 0.0f : 0.5f));
+            const auto check = [&](ecs::entity entity, scripting::script_entry_id id, f32 previousY) {
+                const core::json::document fields = fixture.fields_of(id);
+                const core::json::value sample = fields.root();
+                CHECK_MESSAGE(sample["Errors"].as_string().empty(), sample["Errors"].as_string());
+                CHECK(sample["FixedUpdates"].as_i64(-1) == (frame + 1) / 2);
+                CHECK(sample["Updates"].as_i64(-1) == frame);
+                CHECK(sample["LateUpdates"].as_i64(-1) == frame);
+                if (stepped) {
+                    CHECK(sample["FixedY"].as_f64() == doctest::Approx(previousY));
+                }
+                const auto &picture = CONJURE_REQUIRE_NOT_NULL(world.get<scene::render_world_transform>(entity));
+                const f32 drawn = picture.matrix[3].y;
+                CHECK(sample["UpdateY"].as_f64() == doctest::Approx(drawn));
+                CHECK(sample["LateY"].as_f64() == doctest::Approx(drawn));
+                return drawn;
+            };
+            const f32 drawn = check(body.value(), bodyProbe, lastSimulation);
+            const f32 childDrawn = check(child.value(), childProbe, lastSimulation + offset.position.y);
+            CHECK(childDrawn == doctest::Approx(drawn + offset.position.y));
+            const auto &simulation = CONJURE_REQUIRE_NOT_NULL(world.get<scene::world_transform>(body.value()));
+            lastSimulation = simulation.matrix[3].y;
+            if (!stepped && frame > 2) {
+                CHECK(drawn < lastPicture);
+                CHECK(drawn > lastSimulation);
+            }
+            lastPicture = drawn;
+        }
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
     TEST_CASE(
       "regression - sweep-2026-11-12 F437: Physics queries with LayerMask.None hit nothing [dotnet]" *
       doctest::timeout(120)

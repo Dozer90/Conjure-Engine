@@ -17,6 +17,7 @@
 #endif
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
+#include "conjure/scene/transform_system.h"
 
 #include <array>
 #include <cstring>
@@ -291,18 +292,22 @@ TEST_SUITE("bindings/transform_bindings") {
         CHECK(fixture.active().tree().children_of(parent).back() == first);
     }
 
-    TEST_CASE("transform - interpolated is COMPONENT_MISSING without physics") {
+    TEST_CASE("transform - interpolated gives World without physics and blends the two physics poses") {
         bare_fixture fixture = {};
         conjure_native_api &api = fixture.api();
         const ecs::entity player = fixture.create("player");
         conjure_transform value = {};
-        CHECK(api.transform_get_interpolated(player.to_u64(), &value) == to_status(bindings_error::COMPONENT_MISSING));
-        CHECK(last_error_message() == "transform_get_interpolated: interpolated_transform");
+        REQUIRE(api.transform_get_interpolated(player.to_u64(), &value) == 0);
+        const conjure_transform identity = at(0.0f, 0.0f, 0.0f);
+        CHECK(std::memcmp(&value, &identity, sizeof(value)) == 0);
         scene::interpolated_transform interpolated = {};
         interpolated.current.position = math::vec3(0.0f, 7.0f, 0.0f);
         CONJURE_REQUIRE_OK(fixture.world.add<scene::interpolated_transform>(player, interpolated));
-        CHECK(api.transform_get_interpolated(player.to_u64(), &value) == 0);
-        CHECK(value.position.y == 7.0f);
+        for (const f32 alpha : {0.0f, 0.5f, 1.0f}) {
+            fixture.time.interpolationAlpha = alpha;
+            REQUIRE(api.transform_get_interpolated(player.to_u64(), &value) == 0);
+            CHECK(value.position.y == alpha * 7.0f);
+        }
         CHECK(api.transform_get_interpolated(player.to_u64(), nullptr) == to_status(bindings_error::INVALID_ARGUMENT));
     }
 
@@ -347,14 +352,103 @@ TEST_SUITE("bindings/transform_bindings") {
         scene::interpolated_transform interpolated = {};
         interpolated.current.position = math::vec3(0.0f, 7.0f, 0.0f);
         CONJURE_REQUIRE_OK(fixture.world.add<scene::interpolated_transform>(waiting, interpolated));
-        CHECK(api.transform_get_interpolated(waiting.to_u64(), &value) == 0);
-        CHECK(value.position.y == 7.0f);
+        for (const f32 alpha : {0.0f, 0.5f, 1.0f}) {
+            fixture.time.interpolationAlpha = alpha;
+            REQUIRE(api.transform_get_interpolated(waiting.to_u64(), &value) == 0);
+            CHECK(value.position.y == alpha * 7.0f);
+        }
 
-        // An entity physics has nothing to do with is the error it was.
-        CHECK(api.transform_get_interpolated(parent.to_u64(), &value) == to_status(bindings_error::COMPONENT_MISSING));
-        CHECK(last_error_message() == "transform_get_interpolated: interpolated_transform");
+        REQUIRE(api.transform_get_interpolated(parent.to_u64(), &value) == 0);
+        CHECK(std::memcmp(&value, &parentLocal, sizeof(value)) == 0);
     }
 #endif
+
+    TEST_CASE("regression - #372 fixed updates and disabled interpolation read World even with stale poses") {
+        bare_fixture fixture = {};
+        conjure_native_api &api = fixture.api();
+        const ecs::entity body = fixture.create("body");
+        const conjure_transform moved = at(4.0f, 8.0f, 2.0f);
+        REQUIRE(api.transform_set_local(body.to_u64(), &moved) == 0);
+        scene::interpolated_transform poses = {};
+        poses.current.position.y = 6.0f;
+        CONJURE_REQUIRE_OK(fixture.world.add<scene::interpolated_transform>(body, poses));
+        fixture.time.interpolationAlpha = 0.5f;
+        SUBCASE("OnFixedUpdate") {
+            fixture.time.inFixedStep = true;
+        }
+        SUBCASE("interpolation off") {
+            fixture.scenes.transforms().set_interpolation_enabled(false);
+        }
+        conjure_transform value = {};
+        REQUIRE(api.transform_get_interpolated(body.to_u64(), &value) == 0);
+        CHECK(std::memcmp(&value, &moved, sizeof(value)) == 0);
+    }
+
+    TEST_CASE("regression - #372 a flat or mirrored child keeps its world rotation and signed scale") {
+        bare_fixture fixture = {};
+        conjure_native_api &api = fixture.api();
+        const ecs::entity body = fixture.create("body");
+        const ecs::entity child = fixture.create("child", body);
+        scene::interpolated_transform poses = {};
+        poses.current.rotation = math::quat(0.8660254f, 0.5f, 0.0f, 0.0f);
+        const conjure_transform turned = marshal::from_transform(poses.current);
+        REQUIRE(api.transform_set_local(body.to_u64(), &turned) == 0);
+        CONJURE_REQUIRE_OK(fixture.world.add<scene::interpolated_transform>(body, poses));
+        fixture.time.interpolationAlpha = 1.0f;
+
+        conjure_transform local = at(1.0f, 2.0f, 3.0f);
+        SUBCASE("one collapsed axis") {
+            local.scale = {1.0f, 0.0f, 1.0f};
+        }
+        SUBCASE("mirror across Y") {
+            local.scale = {1.0f, -1.0f, 1.0f};
+        }
+        SUBCASE("all axes collapsed") {
+            local.scale = {};
+        }
+        REQUIRE(api.transform_set_local(child.to_u64(), &local) == 0);
+        conjure_transform world = {};
+        conjure_transform drawn = {};
+        REQUIRE(api.transform_get_world(child.to_u64(), &world) == 0);
+        REQUIRE(api.transform_get_interpolated(child.to_u64(), &drawn) == 0);
+        const math::transform expected = marshal::to_transform(world);
+        const math::transform actual = marshal::to_transform(drawn);
+        CHECK(math::same_rotation(actual.rotation, expected.rotation));
+        CONJURE_CHECK_APPROX(actual.scale, expected.scale);
+        CONJURE_CHECK_APPROX(actual.position, expected.position);
+    }
+
+    TEST_CASE("regression - #372 a deep child follows the drawn matrix before propagation without allocating") {
+        bare_fixture fixture = {};
+        conjure_native_api &api = fixture.api();
+        const ecs::entity body = fixture.create("body");
+        ecs::entity tip = body;
+        const conjure_transform offset = at(1.0f, 0.0f, 0.0f);
+        for (u32 depth = 1; depth < scene::MAX_HIERARCHY_DEPTH; ++depth) {
+            tip = fixture.create("link", tip);
+            REQUIRE(api.transform_set_local(tip.to_u64(), &offset) == 0);
+        }
+        scene::interpolated_transform poses = {};
+        poses.current.position.y = 6.0f;
+        poses.current.rotation = math::quat(0.0f, 0.0f, 0.0f, 1.0f);
+        poses.current.scale = math::vec3(3.0f);
+        CONJURE_REQUIRE_OK(fixture.world.add<scene::interpolated_transform>(body, poses));
+        fixture.step();
+        fixture.time.interpolationAlpha = 0.5f;
+        fixture.frame.interpolationAlpha = fixture.time.interpolationAlpha;
+        conjure_transform value = {};
+        REQUIRE(api.transform_get_interpolated(tip.to_u64(), &value) == 0);
+        {
+            allocation_scope scope = {};
+            const int32_t status = api.transform_get_interpolated(tip.to_u64(), &value);
+            CHECK(scope.allocation_count() == 0);
+            CHECK(status == 0);
+        }
+        fixture.step();
+        const auto &render = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<const scene::render_world_transform>(tip));
+        CHECK(math::nearly_equal(marshal::to_transform(value).to_matrix(), render.matrix, 0.0001f));
+        CONJURE_CHECK_APPROX(value.scale.x, 2.0f);
+    }
 
     TEST_CASE("transform - a dead entity reports ENTITY_NOT_ALIVE and logs once per frame") {
         log_capture logs = {};

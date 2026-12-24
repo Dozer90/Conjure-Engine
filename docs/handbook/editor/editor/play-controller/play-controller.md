@@ -60,7 +60,6 @@ class CONJURE_API play_controller
 <tr><td>private</td><td><code class="signature">mPendingStep</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="play-controller-pending-step.html">pending_<wbr>step</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPersist</code></td><td><code class="signature"><a href="../persist-list/persist-list.html">persist_list</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPinsAdded</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">m<wbr>Run<wbr>Start<wbr>Fixed<wbr>Step</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Scene<wbr>Records</code></td><td><code class="signature"><a href="../../../engine/scene/scene-manager/scene-records.html">scene::scene_records</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Selection<wbr>Backup</code></td><td><code class="signature">std::vector&lt;<a href="../../../engine/core/uuid/uuid.html">core::uuid</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Session<wbr>Start<wbr>Fixed<wbr>Step</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -341,6 +340,10 @@ class CONJURE_API play_controller
 <div class="function-declaration" id="function-update-audio-starts-1"><pre><code><span class="k">void</span> update_audio_starts();</code></pre></div>
 
 <p>Sets <code>engine_context::audioStartsHeld</code>: <code>true</code> unless the game runs, in play or in a forced frame.</p>
+
+#### `update_interpolation` {#function-update-interpolation}
+
+<div class="function-declaration" id="function-update-interpolation-1"><pre><code><span class="k">void</span> update_interpolation();</code></pre></div>
 
 <!-- doc-content:notes:start -->
 

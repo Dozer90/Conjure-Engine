@@ -98,6 +98,9 @@ void transform_system::run(ecs::system_context &context) {
     const u32 runId = mRunCounter;
     const u64 since = context.since_version();
     const f32 alpha = context.frame().interpolationAlpha;
+    if (!mInterpolationEnabled && interpolation_enabled(context.frame().fixedStepIndex)) {
+        set_interpolation_enabled(true);
+    }
 
     mCounters.entitiesVisited.store(0, std::memory_order_relaxed);
     mCounters.worldRecomputed.store(0, std::memory_order_relaxed);

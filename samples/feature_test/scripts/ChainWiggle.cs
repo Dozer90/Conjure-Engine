@@ -179,8 +179,7 @@ public sealed class ChainWiggle : FeatureScript
             return failure;
         });
         FeatureCheck.Run("ChainWiggle.interpolated_not_driven", () =>
-            FeatureCheck.Throws<ConjureNativeException>(
-                "Interpolated of an entity physics does not drive", () => _ = self.Transform.Interpolated));
+            FeatureCheck.Equal("Interpolated without physics", self.Transform.Interpolated, self.Transform.World));
     }
 
     /// <summary>
