@@ -121,9 +121,14 @@ component through `scene::set_layer`, so the editor never stores an index the sc
 ### Undo and play mode
 
 `undo_stack` stores `{label, undo[], redo[], coalesceKey, clientId}`, depth 1024 and 256 MiB of serialised
-arguments (oldest evicted first); `history.undo` dispatches the inverses with recording suppressed. Coalescing
+arguments (oldest evicted first); `history.undo` dispatches the inverses with recording suppressed. An inverse and its
+replay that change files share an `asset_edit` (`commands_asset.cpp`), the identity and the hashes of those files, and
+`support::history_step` compares it with the disk before the dispatcher sends either one, so a file changed outside the
+editor stays as it is ([Undo and changes made
+outside](editor/guides/ai-protocol.md#undo-and-changes-made-outside)). Coalescing
 merges consecutive single-command entries of equal key and client (inspector drags) and, inside an open
-transaction, consecutive records of equal key and command (one gizmo drag is one step). Inverses that restore
+transaction, consecutive records of equal key and command (one gizmo drag is one step); `support::merge_file_edits`
+refuses the merge for two different files. Inverses that restore
 several subtrees (`entity.destroy_many`) are one `editor.batch` whose children run in ascending sibling order.
 Play mode: `play.start` captures a `scene_snapshot`, freezes the stack and runs the engine; `play.stop`
 restores the snapshot byte for byte (guids preserved) and remaps the selection, its primary included (the backup
@@ -132,15 +137,15 @@ handler returned: a scene edit goes to `play_controller::note_unrecorded_edit` (
 `ON_DISK` command's inverse and replay go to `keep_file_edit`, and `play_controller::stop` pushes the kept ones as
 one undo entry, `File changes during play`. A batch run while playing records which child
 was an `ON_DISK` command (`batch_state::fileCommands`) and hands those over once it has succeeded. A new command
-that writes project files gets the flag only when its inverse and replay touch no scene state (`prefab.apply`
-replays as an `asset.restore` while playing for that reason); otherwise it is `EDITING_ONLY`, as `prefab.create`,
-`scene.save` and `scene.save_as` are.
-`play.step` runs exactly `n` fixed steps through `application::step_fixed` and answers once they ran, and a
-`play.stop` before then calls `application::cancel_fixed_steps`, because a forced step runs even while PAUSED. No play session crosses an engine restart: `play.start` answers `BUSY` while a
-`project.open` is pending, and `apply_pending_project_open` stops play before it shuts the old engine down.
-`editor_context::selection_payload` is the one builder of `{guids, primary}` (`primary` null for an empty
-selection): every `selection.changed` carries it through `emit_selection_changed`, the selection's `on_changed`
-handler and `play.stop` alike, and the `selection.*` answers add `entities` and `count` to it.
+that writes project files gets the flag only when its inverse and replay touch no scene state after `play.stop`
+(`prefab.apply` replays as an `asset.restore` and leaves the links of an Apply made while playing alone); otherwise it
+is `EDITING_ONLY`, as `prefab.create`, `scene.save` and `scene.save_as` are. `play.step` runs exactly `n` fixed steps
+through `application::step_fixed` and answers once they ran, and a `play.stop` before then calls
+`application::cancel_fixed_steps`, because a forced step runs even while PAUSED. No play session crosses an engine
+restart: `play.start` answers `BUSY` while a `project.open` is pending, and `apply_pending_project_open` stops play
+before it shuts the old engine down. `editor_context::selection_payload` is the one builder of `{guids, primary}`
+(`primary` null for an empty selection): every `selection.changed` carries it through `emit_selection_changed`, the
+selection's `on_changed` handler and `play.stop` alike, and the `selection.*` answers add `entities` and `count` to it.
 
 ### Scene dirty state
 
@@ -153,9 +158,10 @@ dot and the Save, Discard or Cancel question read it. Only a change to the scene
   completes, not when it is dispatched.
 - `history.undo` and `history.redo` set nothing themselves on success: each inverse or replay they dispatch goes
   through the same rule, so undoing a scene edit dirties the scene and undoing a file command does not. A step
-  that fails part-way sets it, because the commands applied before the failure changed the scene. A step kept for
-  a retry sets nothing: a metadata-only `asset.restore` that failed first in its step and changed nothing
-  ([Undoing an importer change](editor/guides/ai-protocol.md#undoing-an-importer-change)).
+  that fails part-way sets it, because the commands applied before the failure changed the scene. The undo and redo
+  of `prefab.create` and `prefab.apply` set it when they change the links of entities. A step kept for a retry sets
+  nothing, since nothing of it was applied ([Undoing an importer
+  change](editor/guides/ai-protocol.md#undoing-an-importer-change)).
 - Commands that are not undoable manage the flag themselves: `editor.batch` leaves it to its children,
   `scene.save` clears it, `scene.save_as` clears it through `editor_context::set_scene_path`, and `scene.new`,
   `scene.open` and `scene.close` clear it through `editor_context::set_scene_state`.

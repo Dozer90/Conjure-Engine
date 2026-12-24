@@ -284,7 +284,7 @@ A `command_descriptor` is `name`, `summary`, `argsSchema` and `resultSchema` (a 
 `ON_DISK`, `READ_ONLY`, `SYNC_IN_BATCH`), `owner` and the `command_handler`. The handler receives a `command_invocation`
 (context, args, clientId, an `async_reply` for `ASYNC` commands) and returns a `command_outcome`: `result`, the
 `inverse` (mandatory for `MUTATES` without `NO_UNDO`; `skipRecording` when nothing undoable happened), an optional
-normalised `replay` and an undo `label`. `builtin_command_count()` says how many the editor registers (128);
+normalised `replay` and an undo `label`. `builtin_command_count()` says how many the editor registers (129);
 `command_registry` adds, finds, lists (`names()`, `closest_names(name, count)` for `didYouMean`, empty for a name over
 128 bytes) and describes commands (`describe_all` is `editor.schema`; `schema_hash()` the `schemaHash`, recomputed on
 first use after a change).
@@ -298,16 +298,17 @@ children atomically (the rollback works while playing and when the batch is itse
 `resolve_completed` delivers finished asynchronous replies once per frame; `cancel_client` / `cancel_all` answer
 pending requests with `CANCELLED`; `set_async_timeout_seconds`, `set_max_pending_per_client` and `set_clock` tune
 the queue. `dispatch_inverses` / `dispatch_replays` apply an undo or redo step without recording, bumping the revision
-or emitting `scene.changed`: `history.undo` / `redo` do that once per step. Their `outUnchanged` is set when the step
-failed in its first command, a metadata-only `asset.restore` or a `prefab.apply` whose error carries
-`details.unchanged`, so nothing changed and `history.*` may keep the step for a retry ([Undoing an importer
-change](ai-protocol.md#undoing-an-importer-change)). `prefab.apply` sets it only when it refuses a prefab left
-incomplete by a module change ([Prefabs](ai-protocol.md#prefabs)). `replaying()` is true meanwhile (and during a batch
-rollback), so a handler can accept a value an earlier state held that a client may not send, such as a legacy entity
-name. `run_step(request, entry)` runs one request like a batch child and appends its undo pair to an `undo_entry` the
-caller assembles, leaving the stack and any open transaction alone; `rollback_steps(entry, first)` takes the steps from
-`first` on back, newest first. [Play-mode persist](#play-mode-persist) builds its `Persist from play (N)` entry that
-way.
+or emitting `scene.changed`: `history.undo` / `redo` do that once per step. Before each command they compare the files
+it would change with what the step recorded, and pass over a command whose file somebody else changed ([Undo and changes
+made outside](ai-protocol.md#undo-and-changes-made-outside)). Their `outUnchanged` is set when the step failed before
+any of its commands was applied: a file could not be read to compare it, the prefab of an Apply to redo does not load,
+or an `asset.restore` failed with `details.unchanged`. Nothing changed then, and `history.*` may keep the step for a
+retry ([Undoing an importer change](ai-protocol.md#undoing-an-importer-change)). `replaying()` is true meanwhile (and
+during a batch rollback), so a handler can accept a value an earlier state held that a client may not send, such as a
+legacy entity name. `run_step(request, entry)` runs one request like a batch child and appends its undo pair to an
+`undo_entry` the caller assembles, leaving the stack and any open transaction alone; `rollback_steps(entry, first)`
+takes the steps from `first` on back, newest first. [Play-mode persist](#play-mode-persist) builds its `Persist from
+play (N)` entry that way.
 
 An `ASYNC` command parks its request and answers through its `async_reply`, frames later; an asynchronous command
 that changes the scene is recorded, bumps the revision and emits `scene.changed` when it completes, not when it is
@@ -447,7 +448,8 @@ of serialised arguments: `record(...)` and `push(entry)`, `begin_transaction(lab
 `end_transaction` group a client's commands, `has_transaction(clientId)` / `has_open_transaction()` (any client)
 report them, `pop_for_undo()` / `pop_for_redo()` hand the inverses and replays to the dispatcher,
 `set_frozen(true)` while playing, `can_undo()`, `can_redo()`, `cursor()`, `size()`, `clear()`. Consecutive
-single-command entries with the same coalesce key and client merge (the inspector's drags). `history.undo`,
+single-command entries with the same coalesce key and client merge (the inspector's drags); two that changed files
+merge only when the same command changed the same file, with nothing changed outside in between. `history.undo`,
 `history.redo` and `history.clear` answer `INVALID_REQUEST` while any transaction is open: ending it would push
 its entry at the cursor and drop the redo tail.
 

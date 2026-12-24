@@ -191,7 +191,7 @@ old file whole, and the answer is `IO_ERROR` naming the file and the cause. The 
 
 ## The catalogue
 
-128 commands in 21 groups (`editor.schema` lists each with its summary, flags and the JSON schemas of its arguments and
+129 commands in 21 groups (`editor.schema` lists each with its summary, flags and the JSON schemas of its arguments and
 result): `session.*`, `editor.*` (`schema`, `state`, `batch`, `begin_transaction`, `end_transaction`, `wait_frames`,
 `exec_file`, `quit`, `layout.reset`, `theme.list`, `theme.get`, `theme.set`, `theme.save`, `theme.delete`,
 `preferences.get`, `preferences.set`), `history.*`, `project.*` (incl. `export`, `trust`, `revoke_trust`,
@@ -427,6 +427,17 @@ the root's guid and the number of entities under the root, the root included. Wi
 stays an instance, whole: its root and members keep their markers, and `entities` still counts them. With
 `recursive: true` the nested instances are unpacked too. Undo puts back exactly the markers the unpack removed, and
 nothing else.
+
+`prefab.apply {entity}` refuses an instance whose root no longer links to the root of its own prefab, with
+`INVALID_ARGS` before it writes. That is so for an instance that came into the scene as part of another prefab: its
+root links to an entry of the outer one, and applying it would give the inner prefab new entry guids. The message names
+both prefabs: apply the outer one, or change the inner one on an instance of its own. Applying the outer prefab leaves
+the links of the instances nested in it as they are.
+
+The redo of `prefab.create` and `prefab.apply` writes the recorded bytes back instead of capturing the entities again,
+so the prefab's entry guids stay the same through any number of undos and redos. Undo and redo also put the links of
+the scene's entities back, found by their guids, which marks the scene changed. A `prefab.apply` made while playing
+keeps only its file for history: its links belonged to the running scene.
 
 ### Attaching scripts
 
@@ -721,7 +732,8 @@ the project, as the next paragraphs say. A switch made by an `overwrite: true` c
 `importer` holds the asset's `.meta` as it was before and after the change, and nothing of the source. `history.undo`
 and `history.redo` write those settings back (`asset.restore` with `metaBase64` alone) and cook the source as it is
 now, so a source exported again since keeps its new content. The importer and settings written are the saved ones:
-a change made to them outside the editor between the change and its undo is overwritten. Sub-asset ids follow the
+a change made to them outside the editor between the change and its undo is overwritten, and the Console warns, naming
+the `.meta`. Sub-asset ids follow the
 `.meta` as it is now: every sub-asset it lists keeps its current uuid, so the scenes and prefabs that refer to one, such
 as a mesh a later export added, still find it. A sub-asset that only the saved `.meta` lists comes back only when its
 uuid is not taken in the current one. Undoing the first importer given to a file leaves it with no importer again, and
@@ -748,12 +760,21 @@ a skipped step does not use one up and the undo goes on to the next. With `count
 one of `count` as well; the History panel sends it, so a click on a row stops at that row even when a step on the way
 was skipped.
 
-A redo whose first command is a `prefab.apply` is kept in the same way when it is refused because a module change left
-the prefab incomplete ([Prefabs](#prefabs)). No other failed step is kept to try again. A step that fails after some of
-its commands ran leaves the history and answers `INTERNAL`, and the scene is marked changed, since those commands
-changed it. Either way, when the same `history.undo` or `history.redo` had already undone, redone or skipped earlier
-steps, the error's `details` carry `applied` and `labels` for the steps it applied and `skipped` for the ones it
-skipped.
+Four more failures keep the step in the same way, as long as nothing of it was applied yet:
+
+- the redo of a `prefab.apply` whose prefab does not load, or that a module change left incomplete
+  ([Prefabs](#prefabs));
+- a file the step would change that cannot be read to compare it ([Undo and changes made
+  outside](#undo-and-changes-made-outside));
+- an `asset.restore` with content that could not write the source, or that put the source back after its `.meta` was
+  refused;
+- the undo of an `asset.delete` that could not bring back the record of a missing asset, or that failed on one of
+  several assets and took the others back.
+
+No other failed step is kept to try again. A step that fails after some of its commands ran leaves the history and
+answers `INTERNAL`, and the scene is marked changed, since those commands changed it. Either way, when the same
+`history.undo` or `history.redo` had already undone, redone or skipped earlier steps, the error's `details` carry
+`applied` and `labels` for the steps it applied and `skipped` for the ones it skipped.
 
 `asset.set {asset, path, value}` sets one member of a JSON asset (`.cmat`, `.scene.json`, `.prefab.json`), imports
 the asset again and answers `{uuid, path, previous}`. The path is written as component paths are: dotted names, and
@@ -764,6 +785,17 @@ the asset again and answers `{uuid, path, previous}`. The path is written as com
 - A name cannot hold a dot, so the components of a scene or prefab file, whose keys do (`conjure.renderer.camera`),
   are out of reach: change those with `component.set` on the open scene.
 - A value the importer refuses puts the file and its `.meta` back byte for byte and cooks the asset again from them.
+
+On a volume that ignores letter case, a path that differs only in case from a file or folder on disk means that entry.
+The commands that write assets, `scene.save_as` among them, then use the spelling on disk, warn once in the Console and
+answer with that spelling, so no second asset appears for one file. `asset.create_material`, `prefab.create` and
+`ui.create` refuse a path where a file or its `.meta` already lies, also one the editor has not registered yet
+(`INVALID_ARGS`).
+
+`asset.unload_unused {}` frees the memory of loaded assets that nothing uses and answers `{unloaded}`, how many. It
+keeps pinned assets, assets a handle holds and every loaded asset the open scene names, in script fields too, and it
+loads nothing. It answers `WRONG_PLAY_STATE` while playing or paused and `BUSY` while an import still runs, and it is
+refused inside `editor.batch`.
 
 The engine's own content, mounted as `engine://`, is read-only. A command that would write there answers
 `READ_ONLY_MOUNT` before it writes anything: `asset.set`, `asset.delete`, `asset.restore`, `asset.create_folder`,
@@ -779,6 +811,57 @@ those files in the module's own folder. Listing, reading and using them works as
 -> {"id":72,"cmd":"asset.set","args":{"asset":"engine://fonts/inter/inter.font.json","path":"name","value":"renamed"}}
 <- {"id":72,"ok":false,"error":{"code":"READ_ONLY_MOUNT","message":"'engine://fonts/inter/inter.font.json' lies in the read-only engine:// mount (the engine's content), which no command changes; make a copy under assets:// to change it","details":{}}}
 ```
+
+### Undo and changes made outside
+
+A file can change between a step and its undo: in a text editor, in a file manager or through git. The history does not
+write over that work. A step of these commands records the files it wrote, each with its size and content hashes, and
+for an asset its uuid, importer and import settings too: `asset.import` when it copies a file in,
+`asset.create_material`, `asset.set`, `asset.restore`, `asset.delete`, `prefab.create`, `prefab.apply`, `ui.create`,
+`ui.edit`, `script.create`, `script.write` and `script.delete`. Undo, redo and the rollback of a batch compare them
+first:
+
+| Since the step | Undo and redo |
+|---|---|
+| the file holds other content, or its `.meta` names another uuid, importer or settings | leave the file alone, and stay away from it in both directions from then on |
+| the asset moved, and the editor has registered it at its new path | the same; the warning names both paths |
+| a file the step made is gone | the undo removes the record and the `.meta` that are left |
+| a file the step changed is gone | leave it alone: nothing is written |
+| the `.meta` of a file the step wrote is gone | leave the file alone (the undo of `asset.set` writes the saved `.meta` back) |
+| something new lies where a file would come back | leave the new file alone |
+
+Each time a warning in the Console names the file, as in `Undo left 1 file alone because 'assets://rock.cmat' changed.`
+The answer is still `ok`, the step counts in `applied`, its other commands are undone, and older steps stay within
+reach.
+
+- **Several files of one command** are compared together. When one file of an `asset.delete` with `assets`, or one of
+  the files `ui.create` wrote, `project.json` included, does not match, all of them stay as they are.
+- **An undone delete that finds its path taken** restores nothing, no other member of the selection either, and keeps
+  what it needs. Free the path the warning names, redo, and undo again.
+- **A move the editor has not seen yet** does not stop the undo of a delete, which looks only at the asset's own path
+  and at the database, never through other folders. The file comes back at its old path, and the next scan leaves the
+  moved pair out as a copy, with a warning.
+- **`asset.set`** changes the source alone, so an importer or settings changed outside do not stop its undo, and the
+  `.meta` stays as it is now. The saved `.meta` is written only when there is none. New ids that an import gave to
+  sub-assets never count as a change made outside.
+- **`prefab.create`** also has a half in the scene: undo takes the markers off the entity even when the file stays, and
+  redo links it again if the prefab is still there.
+- **`script.create` and `script.write`** make `scripts/Game.csproj` when the project has none. Undo removes it with
+  the last script, and only while it still holds the template's text.
+- **A folder** that is not empty stays, with a warning.
+- **A file that cannot be read,** such as one another program holds, stops the undo with `IO_ERROR`. While nothing of
+  the step was applied, the step stays for another try, as [Undoing an importer change](#undoing-an-importer-change)
+  describes. Later in a step, only that file is skipped, for good, with a warning.
+- **A file that can be read but not replaced or removed** fails the command that writes it. An `asset.restore` keeps the
+  step in the cases that [Undoing an importer change](#undoing-an-importer-change) lists. A failed `asset.delete`,
+  `script.write` or `script.delete` answers `INTERNAL`, and the step leaves the history.
+
+Three commands do not compare. The undo of an importer change writes the saved settings over the current ones, the undo
+of `project.set_settings` writes the whole of `project.json`, and the undo and redo of `ui.generate` write the files
+that generation changed, `scripts/Game.csproj` among them when it added the reference.
+
+Changes that one `coalesceKey` joins become one step only when they come from the same command on the same file, and,
+for `asset.set`, on the same `path`. A change made outside in between starts a new step.
 
 ### Game UI documents
 
@@ -812,7 +895,17 @@ The rules behind each command, and the generator, are in
 ### Deleting scenes and exporting
 
 `asset.delete {asset}` answers `{uuid, path, closedScene, startupScene}` and is undone by `history.undo`, which
-restores the file with the same uuid.
+restores the file with the same uuid ([Undo and changes made outside](#undo-and-changes-made-outside)).
+
+- `assets` in place of `asset` deletes several: an array of different primary assets, not empty. Either all of them go
+  or, when one is refused, none. The answer is `{assets, count}` with the fields above for each, and the whole selection
+  is one step in the history. A member whose `.meta` is damaged or repeats another asset's uuid is refused
+  (`INVALID_ARGS`), since undo could not register it: repair that `.meta` first.
+- An asset whose file is gone already is forgotten: its record and a `.meta` left behind are removed. While a scene or a
+  prefab still names it, script fields and unsaved changes of the open scene included, that is refused with
+  `INVALID_ARGS` and `details {missingSource, path, count, references}`: how many scenes and prefabs, and the paths of
+  the first 20. `force: true` forgets it all the same. Undo brings the record and the `.meta` back, so the scenes find
+  the asset again once the file returns; it does not make the file.
 
 - The file behind the open scene is refused with `INVALID_ARGS` until the request says `closeOpenScene: true`.
   The command then deletes the file and closes the scene (unsaved changes are dropped). Closing clears the undo

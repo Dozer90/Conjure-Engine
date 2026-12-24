@@ -281,7 +281,7 @@ Right-click a file for its menu:
 | **Open scene** | opens it (scenes only) |
 | **Instantiate** | adds an instance of the prefab to the scene (prefabs only) |
 | **Copy UUID** | copies the asset's UUID, to paste into an asset slot in the Inspector |
-| **Delete** | deletes the asset's file; **Undo** brings it back |
+| **Delete** | deletes the asset's file; **Undo** brings it back, unless [another file has taken its place](#files-you-changed-outside-the-editor) |
 
 Deleting the file of the scene you have open asks first, in a **Delete open scene** dialog: **Close and delete**
 closes the scene and deletes its file. Undo restores the file but does not reopen the scene. You cannot delete the
@@ -348,8 +348,9 @@ brings its subfolders, the empty ones too.
 
 - **Many files at once.** The editor asks first when you drop more than 200 files or 100 MiB. While it copies and
   imports them, a dialog counts them, and **Cancel** takes everything back.
-- **One undo.** **Undo** takes back the whole drop. After a drop of more than about 48 MiB there is no **Redo**: drop
-  the files again.
+- **One undo.** **Undo** takes back the whole drop. A file you have edited or moved outside the editor since then stays,
+  and the Console names it. So does a file that another program holds, but then there is no **Redo**. After a drop of
+  more than about 48 MiB there is no **Redo** either: drop the files again.
 - **What stays behind.** A file whose name is taken is left out; nothing is ever overwritten. Links to folders and names
   with a `#` are left out too. The Console says so; of several taken names it gives the first and how many there were.
   In a folder you drop, everything whose name starts with a dot, `Thumbs.db`, `desktop.ini` and `.meta` files are
@@ -768,6 +769,26 @@ Inspector field, is one step. Selecting and moving the camera are not changes, s
 
 The [History](#history) panel shows every step and lets you jump to any of them. Opening, creating or closing a scene
 clears the history.
+
+#### Files you changed outside the editor
+
+You can edit a script in your code editor, or move an asset in your file manager, after a step that changed the same
+file. Undo and Redo do not write over that work. They leave the file as it is, a warning in the Console names it, and
+you can go on undoing older steps. From then on that step never touches the file again, in either direction. This holds
+for assets, prefabs, scripts and UI documents.
+
+- **When you deleted the file,** Undo does not bring it back. Undoing the step that made an asset only takes the asset
+  off the list, and undoing an edit leaves the file deleted.
+- **When another file lies where a deleted one was,** Undo cannot bring the deleted one back. Move the file the warning
+  names, then press Ctrl+Y and Ctrl+Z.
+- **When another program holds a file,** Undo can fail, and the Console says why. Close the program first. If the
+  message says "Undo again to skip" and names the step, press Ctrl+Z to try the step again; when it fails a second
+  time, Undo skips it. Without those words the step has left the history, and Ctrl+Z goes on to the one before it.
+- **Generated UI code is an exception.** Undoing or redoing **Generate UI code** writes the files of that step without
+  looking at what you changed in them, `scripts/Game.csproj` included when the step added the UI reference to it.
+- **Settings are the other exception.** Undoing a change in [Project settings](project-settings.md#how-the-panel-works)
+  writes the whole of `project.json` back, and undoing **Change to music** or **Change to sound** puts the file's old
+  import settings back, whatever you changed in them since.
 
 ### Saving a scene
 

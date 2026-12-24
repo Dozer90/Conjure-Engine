@@ -23,7 +23,7 @@ main-thread finalisation under a time budget; exposes `asset_ref<T>` (non-owning
 |---|---|---|
 | D1 | Identity is `asset_id = core::uuid` (v4). Paths are editor metadata. Sub-assets (glTF meshes, materials, embedded textures) get their own uuid, persisted in the owner's `.meta` under a stable `subPath` (`mesh/Body`). | Renames and moves never break references; re-import never silently changes references. |
 | D2 | `asset_ref<T>` is **non-owning**: `{asset_id, const asset_slot *}` (24 bytes, trivially copyable). `asset_handle` is the **owning**, type-erased, ref-counted RAII type. | Components live in ECS chunks and are memcpy'd, cloned and serialised 10,000 at a time; an atomic RMW per copy is unacceptable. Residency is owned by scene manager, renderer and editor through handles. |
-| D3 | Slots are allocated once per uuid and **never freed before `asset_manager` shutdown**. `get()` reads `mSlot->mObject` without hashing or locking, null unless an object of `T` is published. No generation counters. A uuid keeps its slot, handles and pin when its importer changes, so the slot's type can change in place: `get()` reads the object, checks the type and reads the object again (3.1) (amended 2026-12-22, #83; it was one atomic load while a slot's type could not change). | Removes the ABA/generation class of bugs; 128 bytes per touched uuid is negligible. |
+| D3 | Slots are allocated once per uuid and **never freed before `asset_manager` shutdown**. `get()` reads `mSlot->mObject` without hashing or locking, null unless an object of `T` is published. No generation counters. A uuid keeps its slot, handles and pin when its importer changes, so the slot's type can change in place: `get()` reads the object, checks the type and reads the object again (3.1) (amended 2026-12-22, #83; it was one atomic load while a slot's type could not change). | Removes the ABA/generation class of bugs at a small, bounded cost: about 370 bytes per touched uuid, index included (4,096 uuids in a 64-bit Linux Debug build with GCC 15.2: `asset_slot` 56 bytes, `slot_data` 256), without what a slot allocates itself (amended 2026-12-24, code sweep F178; it said 128 bytes). |
 | D4 | Publishing a payload (first load or reload) **swaps the pointer and bumps a per-slot `mVersion`**; the previous payload is retired for `RETIRE_FRAMES = 2` frames, then destroyed. A pointer from `get()` is valid until the end of the next frame; anything longer-lived holds the `asset_ref`. One exception: `unregister_type` frees the retired payloads of the type it removes at once (4.2), because their deleter is code of the module that registered the type, which may close its binary next; only code that knows the type can use such a pointer, and that code goes with the module. Retired payloads do not count as "in use", or every module unload would be vetoed for two frames after a scene unload (amended 2026-12-11, code sweep A9-1). | No per-type in-place swap code (the biggest implementation risk in the performance-first proposal). Dependents detect change with one `uint32_t` compare during work they already do. |
 | D5 | Unloading for residency is **explicit**: `asset_manager::collect()` retires payloads of LOADED slots with zero strong refs and no pin. Nothing is unloaded implicitly mid-frame. One exception: a re-import that changes the asset's type withdraws the old payload at once, whatever handles or pins hold the slot, and queues `UNLOADED` with the old type (3.3, 3.5) (amended 2026-12-22, #83). | Predictable; a system that forgot a handle gets a deterministic failure at scene unload, not a random one two frames later. |
 | D6 | Two plugin interfaces: `asset_importer` (source bytes -> cooked blobs, worker thread, deterministic, stateless) and `asset_loader` (blob -> payload in two stages: `load_cpu` on a worker, or on the main thread under `load_blocking` (amended 2026-12-22, code sweep F584), `finalise` on the main thread). `typed_asset_loader<T, Intermediate>` does the type erasure. | Export cooking and dev loading share the importer; GPU upload is isolated to one function on one thread; implementers write two typed functions. |
@@ -446,6 +446,10 @@ UNLOADED, payload retired, dependency handles released; the pass loops until no 
 and `engine://` built-ins are pinned. Slots themselves are never freed. A change of importer withdraws a payload the
 same way in any state, handles and pins notwithstanding, and queues the same `UNLOADED` event with the old type (3.3;
 amended 2026-12-22, #83).
+
+The editor's "unload unused" is the command `asset.unload_unused` (amended 2026-12-24, code sweep F178). Component refs
+own nothing, so before `collect()` it takes a handle on every loaded asset the edit world names, script fields
+included. It pins and loads nothing, and refuses Play and an open import batch (`asset_database::has_open_batch()`).
 
 ### 3.6 Import and cache (editor/dev)
 
@@ -1015,6 +1019,15 @@ namespace conjure::assets {
             [[nodiscard]] core::result<asset_id> add_file(std::string_view assetPath);
             [[nodiscard]] core::result<void> move_asset(const asset_id &id, std::string_view newAssetPath);
             [[nodiscard]] core::result<void> delete_asset(const asset_id &id);
+            [[nodiscard]] core::result<void> delete_assets(std::span<const asset_id> ids);   // All or none.
+
+            // An asset whose file is gone, for the undo of forgetting it (amended 2026-12-24, #382).
+            [[nodiscard]] core::result<std::vector<std::byte>> capture_missing_asset(const asset_id &id) const;
+            [[nodiscard]] core::result<void> restore_missing_asset(
+              const asset_id &id,
+              std::string_view assetPath,
+              std::span<const std::byte> backup
+            );
 
             // Lookups are thread-safe (shared lock).
             [[nodiscard]] std::optional<asset_record> find(const asset_id &id) const;
@@ -1160,6 +1173,8 @@ total strong refs == 0; release: log and continue). Slots are owned by the manag
 | Reload fails | Old payload stays published, state back to LOADED, event RELOAD_FAILED; with a refresh requested during the attempt, RELOADING again at once (3.3; amended 2026-12-22, #347) |
 | Same-type `reload` while the asset is still loading (amended 2026-12-22, #347) | Queued work reads the newest blob; a stage waiting to finalise restarts; requests during a job coalesce into one more read when the attempt ends, also after a failure. The attempt's LOADED, RELOADED, RELOAD_FAILED or FAILED event can arrive with the slot already RELOADING or QUEUED (3.3) |
 | Source removed while loaded | Payload stays loaded; record `MISSING_SOURCE`; future loads FAIL `NOT_FOUND` |
+| Missing asset removed on purpose, then undone (amended 2026-12-24, #382) | `delete_asset` drops the family's records and a leftover `.meta`; `restore_missing_asset` brings both back as `MISSING_SOURCE`, never the source, and refuses a path or a uuid that is in use. An older missing record at the path stays, found by path again once the restored family is gone |
+| A deletion fails part way (amended 2026-12-24, #382) | Every source and `.meta` of the list is renamed to a `.tmp-delete-<uuid>` sibling before any is removed; a failure restores names and contents and keeps the records, or names the copy left when that fails too. A scan warns of leftovers and never removes them |
 | Removed source restored (amended 2026-12-22) | Re-imported by hot reload; its loads that failed `NOT_FOUND`, the owner's and each surviving sub-asset's, are retried once even when the payload hashes are unchanged (3.7); a dropped sub-asset stays failed |
 | Cook: any import failure | Nothing written; `cook_report::mFailures` lists every failing asset |
 | Cook with `mIncludeAll`: `NO_IMPORTER` / `MISSING_SOURCE` record nothing names or depends on | Skipped; one `cook_report::mWarnings` entry each (F021) |
@@ -1257,7 +1272,7 @@ builds (R23); `asset_database::scan()` + `import_stale()` in `post_startup`, aft
 (R33); `asset_cooker` as step 2 of the engine's `export_pipeline` (R21).
 
 **Offers to `editor`.** `asset_database` queries for the asset browser; `records()`, `last_error`,
-`reload`, `create_asset` / `move_asset` / `delete_asset`, `write_meta` as undoable commands
+`reload`, `create_asset` / `move_asset` / `delete_asset` / `delete_assets`, `write_meta` as undoable commands
 reachable from the AI JSON protocol; `import_log.txt` and events for console and agent feedback.
 
 **Offers to `bindings`.** `asset_ref<T>` marshals as a 16-byte uuid plus 64-bit type id; C#

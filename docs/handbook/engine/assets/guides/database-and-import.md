@@ -78,7 +78,7 @@ core::result<void> open_project(
 | Re-import what changed | `database.scan()` then `database.import_stale(jobs)` |
 | Change an asset's import settings | `read_meta(id)`, edit `settings`, `write_meta(id, meta)` |
 | Import a file with an importer other than its extension's | `set_importer(id, importerId)`, then `import` |
-| Rename, create or delete an asset from a tool | `move_asset`, `create_asset`, `delete_asset` |
+| Rename, create or delete an asset from a tool | `move_asset`, `create_asset`, `delete_asset`, `delete_assets` ([Deleting assets](#deleting-assets)) |
 | Pick up file changes while the editor runs | `polling_file_watcher` plus `hot_reload_controller::update()` each frame |
 <!-- doc-content:at_a_glance:end -->
 
@@ -106,11 +106,14 @@ during `scan()`); then `add_mount()` the roots (`"assets"`, `"engine"`), `open()
 | `vector<asset_id> stale_ids()` / `bool is_stale(id)` / `result<import_report> import_stale(jobs)` / `result<import_report> import(ids, jobs)` | cook sources into the cache, one job per source |
 | `result<asset_id> add_file(assetPath)` / `result<asset_id> create_asset(assetPath, importerId, bytes)` | register a new source (and write it); `create_asset` removes the source again when its `.meta` cannot be written |
 | `result<void> move_asset(id, newAssetPath)` / `result<void> delete_asset(id)` | rename keeps every uuid; delete removes source, `.meta`, blobs and records |
+| `result<void> delete_assets(ids)` | several primaries together, all or none ([Deleting assets](#deleting-assets)) |
+| `result<vector<byte>> capture_missing_asset(id)` / `result<void> restore_missing_asset(id, assetPath, backup)` | the records and the `.meta` of an asset whose file is gone, kept for an undo ([Forgetting a missing asset](#forgetting-a-missing-asset)) |
 | `result<asset_meta> read_meta(id)` / `result<void> write_meta(id, meta)` | the sidecar; a changed uuid is refused; a new importer or new settings make the asset stale |
 | `result<void> set_importer(id, importerId)` | "import as": the `.meta` names another registered importer and takes its default settings, the uuid is kept and the asset is stale; `NO_IMPORTER` for an unknown id. For an importer that reads a format without claiming its extension (a `.glb` as `conjure.physics.collision_mesh_importer`). A loaded asset keeps its slot, its handles and its pin; the reload after the import re-types it in place (C++ guide: [Changing an asset's type](referencing-and-loading.md#changing-an-assets-type)) |
 | `result<void> save_snapshot()` | persists `db.bin` (a cache; `scan()` saves it too) |
 | `void hold_snapshot()` / `result<void> release_snapshot()` | many edits, one snapshot write ([Many edits in one go](#many-edits-in-one-go)) |
 | `u64 revision()` | a number that is new after every change to the records, for a list built from `records()`: equal numbers mean equal records. Staleness and the type registry are not part of it. Any thread |
+| `bool has_open_batch()` | an import runs, or a caller holds the snapshot ([Many edits in one go](#many-edits-in-one-go)) |
 | `void hold_cycle_check()` / `void release_cycle_check()` | many `add_file()` calls for moved sources, one check for dependency cycles |
 | `void remember_taken_uuid(id, originalPath)` / `bool was_uuid_taken_from(id, assetPath)` / `void forget_left_out(assetPaths)` | what hot reload notes about copies ([Moving and copying files](#moving-and-copying-files)) |
 | `bool is_cache_path(filePath)` | whether a path of the database's own file system lies in the cache, which is never a source ([Mounts](#mounts)) |
@@ -126,6 +129,10 @@ during `scan()`); then `add_mount()` the roots (`"assets"`, `"engine"`), `open()
 `"assets://what?.png"`; `core::vfs::path_utils::is_portable_name`, see [Files](../../core/guides/files.md)), and so does
 `add_file` for a source without a `.meta`. A scan that finds such a source writes it no `.meta` and warns that the file,
 or its folder, has to be renamed.
+
+A record marked `MISSING_SOURCE` does not keep its path. `add_file` accepts a new source there when the source has a
+`.meta` with a uuid no other asset uses, and the path then finds the new asset. The missing one keeps its uuid, and the
+path finds it again once the new asset is gone. Without such a `.meta`, `add_file` answers `ALREADY_EXISTS`.
 
 An import stages every cached file of a source before it replaces any: only when all of them are on disk are they put in
 place, sub-assets first and the primary last. A write that fails, a full disk for one, keeps the previous version of
@@ -203,6 +210,40 @@ Four cases are not told apart. An asset that comes back to another path is the o
 at a start where the copy was new to the scan. An old version put back at the old path becomes the asset again, until a
 scan has seen the copy change while the asset was away. And when a parent folder is renamed while the editor is closed,
 the shorter path wins.
+
+### Deleting assets
+
+`delete_assets(ids)` deletes several primary assets, and `delete_asset(id)` is the same call for one. An empty list, an
+id given twice, a sub-asset, an unknown id or an asset of a read-only mount is refused before anything is touched. So is
+a file that may no longer be the asset's own: a `.meta` that names another uuid, a source that is back while its record
+still says it is missing, and a source that has changed and has no `.meta` that says whose it is.
+
+The files go in two steps, so that a failure can be taken back:
+
+1. Every source and `.meta` of the whole list is renamed to a new name beside it: its own name followed by
+   `.tmp-delete-<uuid>`, or that ending alone when the name would be longer than 255 bytes.
+2. When all are renamed and none has changed meanwhile, they are removed. Then the records and the cached files go, the
+   indexes are built again once, and one snapshot is asked for.
+
+When a rename or a removal fails, the files already handled get their names and contents back, and the records stay. If
+that fails as well, the error names the file and the copy that is left. An editor that is killed in between can leave
+such files too. A scan warns once for each and never removes one, and hot reload passes over them: rename the file back,
+or delete it when you do not need it.
+
+Putting a file back needs a name that every system accepts, so a file or folder with a name that is not portable is
+refused. Rename it in the file manager first, its `.meta` with it.
+
+### Forgetting a missing asset
+
+`delete_asset` also takes an asset whose file is gone: it removes the records and a `.meta` left behind. To be able to
+undo that, call `capture_missing_asset(id)` first. It returns the records of the asset and its sub-assets, their
+dependencies and the exact bytes of the `.meta`, in a form only the same database reads. A source that has come back is
+`ALREADY_EXISTS`.
+
+`restore_missing_asset(id, assetPath, backup)` brings them back as `MISSING_SOURCE`, writes the `.meta` if there was one
+and never makes a source. It refuses a path where a source, a `.meta` or a live asset is now (`ALREADY_EXISTS`), and a
+backup with a uuid another asset has taken (`DUPLICATE_UUID`). Another missing asset may wait at the same path: the path
+then finds the restored one. Both calls are main-thread only.
 
 ### A copied `.meta`
 
@@ -554,6 +595,9 @@ brackets them with `hold_snapshot()` and `release_snapshot()`: the edits only no
 last release writes it once, when one of them asked. Holds nest, and a write that fails at the release is that release's
 error. `hot_reload_controller::update()` holds one for its frame, so a branch switch that changes fifty files writes the
 snapshot once. `save_snapshot()` always writes.
+
+`has_open_batch()` is true while someone holds the snapshot or an importer runs, so also between two files of an import
+that takes several frames. The editor asks it before it unloads unused assets. Main thread.
 <!-- doc-content:body:end -->
 
 ## Functions

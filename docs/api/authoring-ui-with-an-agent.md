@@ -73,7 +73,9 @@ yourself ([The UI registry](ui-registry.md)).
 
 [Exporting](exporting.md#what-goes-into-the-pack) picks up the new registry immediately.
 **Undo** takes back everything `ui.create` wrote in one step, including the
-[changes to project settings](project-settings.md#how-the-panel-works).
+[changes to project settings](project-settings.md#how-the-panel-works). If you have changed one of those files outside
+the editor since, `project.json` included, Undo leaves them all as they are, and a warning in the Console says which
+file it was.
 
 `ui.create` refuses a path where a file already exists, a `kind` other than `"SCREEN"`, and a contract name it
 cannot use (`UI_CONTRACT_NAME_TAKEN`): one another document of the project has, `Conjure`, `System`, or the name of
@@ -143,7 +145,8 @@ project does not hold passes it and is written, then the import that follows fai
 answer is a plain `INVALID_ARGS` error, `import of '<path>' failed: ...`, with the import's message and no
 `details.diagnostics`.
 
-Each edit is one step in the **History** panel, so **Undo** takes it back.
+Each edit is one step in the **History** panel, so **Undo** takes it back. If you have changed the document outside the
+editor since, Undo leaves it as it is and a warning in the Console names it.
 
 ### Revisions
 
@@ -170,6 +173,9 @@ ui.generate {}
 the files it wrote in `written` and the files it removed in `removed`, and `referenceAdded` says whether it added the
 UI reference to `scripts/Game.csproj`. [Generated UI code](generated-ui-code.md) explains the code and its name
 errors. Compile your scripts afterwards.
+
+**Undo** and **Redo** of this step do not look for changes made outside the editor: they write over the generated files
+it changed, and over `scripts/Game.csproj` when it added the UI reference.
 
 ## Engine content is read-only
 

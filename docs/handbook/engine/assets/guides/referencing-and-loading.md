@@ -404,6 +404,13 @@ unloaded. The engine calls it after a scene is unloaded. `pin(id, true)` protect
 fallbacks are pinned). `shutdown()` refuses new work (`load()` then ends `FAILED` with `SHUTTING_DOWN`), waits for
 jobs in flight and returns queued slots to `UNLOADED`.
 
+`collect()` frees payloads, not slots. A slot lives until the manager is destroyed, so a bound `asset_ref` stays valid:
+it reads `nullptr` until something loads the asset again. An `asset_ref` holds nothing, so a component alone does not
+keep its asset loaded. To keep such assets through one `collect()`, take a handle for the time of the call:
+`make_handle(id)` for each id whose `state_of(id)` is `LOADED`, which starts no load. The editor's
+`asset.unload_unused` command protects the assets of the open scene ([The AI control
+protocol](../../../editor/editor/guides/ai-protocol.md#importing-and-editing-assets)).
+
 `cancel_load(id)` gives up a first load that nothing waits for any more, for code about to discard the asset (the
 editor removing a prefab file it has just written): the load then neither publishes the asset nor reports its
 source missing, and no event fires. A `QUEUED` slot, or one in `FINALISING` waiting for its dependencies, returns to
