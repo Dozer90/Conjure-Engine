@@ -36,6 +36,7 @@ struct ui_draw_command
 <tr><td>public</td><td><code class="signature">firstIndex</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">indexCount</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">material</code></td><td><code class="signature"><a href="../ui-draw-list.html#symbol-ui-material">ui_material</a></code></td><td><code class="signature">ui_<wbr>material::<wbr>SOLID</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">nearest</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">texture</code></td><td><code class="signature"><a href="../gpu-ids.html#symbol-gpu-texture-id">gpu_texture_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>

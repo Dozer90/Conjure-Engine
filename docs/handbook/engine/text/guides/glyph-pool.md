@@ -80,13 +80,13 @@ A `glyph_key` names one image: `family` (the family's `identity()`), `sizeQuarte
 which must be 0 in this build.
 
 A `glyph_lookup` is the answer: `status`, `placement` (valid for `CACHED` and `FALLBACK` only, until the next
-`begin_frame()`), `scale` (for `FALLBACK`) and `request` (for `REQUESTED`). A `glyph_placement` gives the `page`, the
+`begin_frame()`), `scale` (the size asked for over the image's, for `CACHED` and `FALLBACK`) and `request` (for `REQUESTED`). A `glyph_placement` gives the `page`, the
 rectangle `x`, `y`, `width`, `height` in pixels, and the bearing `bearingX`, `bearingY` from the pen position (x to
 the right, y up to the rectangle's top edge).
 
 | Status | Means | Draw |
 |---|---|---|
-| `CACHED` | the glyph is in a page | the placement |
+| `CACHED` | the glyph is in a page | the placement, scaled by `scale`: 1, unless the glyph is [too large for a page](#pages-and-eviction) |
 | `REQUESTED` | queued; `result(request)` answers after `rasterise()` | nothing yet |
 | `EMPTY` | the glyph has no ink (a space) | nothing; advance only |
 | `FALLBACK` | the frame's budget is spent; the placement is the nearest cached size | the placement, scaled by `scale` |
@@ -107,7 +107,7 @@ the right, y up to the rectangle's top edge).
 | `pageEvictions` | pages cleared to make room, or given back |
 | `fullPoolTofu` | glyphs drawn as tofu because every page held a glyph drawn this frame |
 | `budgetFallbacks` | `FALLBACK` answers: a glyph drawn five times in a frame counts five |
-| `rasterScaleMisses` | runs of RASTER families painted at a size their import did not bake, which `report_scale_miss()` counts |
+| `rasterScaleMisses` | runs of RASTER families drawn scaled and soft (`glyph_atlas_size::miss`), which `report_scale_miss()` counts |
 | `unansweredRequests` | lookups that got no answer in their frame although the pool has a rasteriser: the request list was full, or no context could be made |
 <!-- doc-content:variables:end -->
 
@@ -146,7 +146,10 @@ again. `result(NO_GLYPH_REQUEST)` is `REQUESTED`.
 A page is `GLYPH_POOL_PAGE_SIZE` (512) pixels square, one byte a pixel: 256 KiB. Pages open on demand, up to the
 desc's page count. Glyphs are packed in shelves, rows of glyphs of about one height (a shelf takes cells up to a
 quarter, plus two pixels, shorter than itself), with an empty one-pixel border around each glyph so a linear sampler
-at a glyph's edge never reads its neighbour. A glyph larger than a page holds is refused and draws as tofu.
+at a glyph's edge never reads its neighbour.
+
+A glyph whose image is larger than a page holds, 510 pixels with its border, is rasterised at the size at which it fills
+one, and `scale` enlarges it: a little soft, but the right letter.
 
 A new glyph goes into the first open page with room, then into a new page, then into the page drawn least recently.
 That page is evicted whole: its pixels are cleared, its glyphs forgotten, and it counts in `pageEvictions`. A page
@@ -203,7 +206,7 @@ The UI runtime prewarms its labels ([Layout and paint](../../ui/guides/layout-an
 
 **The budget.** A frame rasterises at most `rasterisePerFrame` glyphs before it falls back. Past the budget, a glyph
 with a cached size answers `FALLBACK`: the nearest cached size of the same glyph (the larger of two equally near),
-with `scale` the requested size over the cached one, and `budgetFallbacks` counts it. A glyph with no cached size is
+with `scale` the requested size over that of the image, and `budgetFallbacks` counts it. A glyph with no cached size is
 rasterised anyway. The next frame has budget again and asks for the real size.
 
 **Subpixel phases.** Below a family's `subpixel_below_px()` (24 pixels unless its document says otherwise), a glyph

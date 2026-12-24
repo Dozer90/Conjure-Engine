@@ -318,7 +318,7 @@ class CONJURE_API renderer
     <a href="../../core/types.html#symbol-u32">u32</a> height,
     std::span&lt;<span class="k">const</span> std::byte&gt; pixels);</code></pre></div>
 
-<p>Queues a page of the game UI&#x27;s glyphs: width x height bytes, rows top to bottom, as an <code>R8_UNORM</code> texture with one mip, sampled bilinearly with clamped edges; a UI command names it as its texture, and an <code>SDF_TEXT</code> or <code>COVERAGE_TEXT</code> command draws nothing until the page is ready. The page goes up whole, like <code>upload_texture</code>. A page uploaded again under the same asset id keeps the id: one of the same size is rewritten in place, a new size replaces the texture. A size of 0, past <code>texture_asset::MAX_DIMENSION</code> or not matching the bytes is refused with a <code>WARN</code> and an invalid id. Safe from any thread, like the other <code>upload_</code>* calls.</p>
+<p>Queues a page of the game UI&#x27;s glyphs: width x height bytes, rows top to bottom, as an <code>R8_UNORM</code> texture with one mip, sampled with clamped edges, bilinearly unless the command sets <code>ui_draw_command::nearest</code>; a UI command names it as its texture, and an <code>SDF_TEXT</code> or <code>COVERAGE_TEXT</code> command draws nothing until the page is ready. The page goes up whole, like <code>upload_texture</code>. A page uploaded again under the same asset id keeps the id: one of the same size is rewritten in place, a new size replaces the texture. A size of 0, past <code>texture_asset::MAX_DIMENSION</code> or not matching the bytes is refused with a <code>WARN</code> and an invalid id. Safe from any thread, like the other <code>upload_</code>* calls.</p>
 
 #### `upload_material` {#function-upload-material}
 

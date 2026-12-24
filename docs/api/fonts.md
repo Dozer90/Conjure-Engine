@@ -73,7 +73,7 @@ document's path, `assets://fonts/pixel-hero.font.json`. A character Pixel Hero l
 
 | Mode | Good for | What to know |
 |---|---|---|
-| `DYNAMIC`, the default | body text, numbers, chat, player names | Sharp at every size, and every character of the font file works. The game draws characters as it runs, so it ships the font file's contents and FreeType, the library that draws them. |
+| `DYNAMIC`, the default | body text, numbers, chat, player names | Sharp at every size, except that a character of more than 510 pixels is enlarged and a little soft. Every character of the font file works. The game draws characters as it runs, so it ships the font file's contents and FreeType, the library that draws them. |
 | `SDF` | titles that grow and shrink, large text | One picture of each character serves all sizes. Small text looks softer, and sharp corners get a little round. |
 | `RASTER` | pixel fonts, games with a fixed resolution | Sharp at the sizes you list, softer between them. |
 
@@ -106,11 +106,16 @@ They fit windows 1280 by 720, 1600 by 900 (a new project's), 1920 by 1080, 2560 
 "raster": { "sizes": [16], "scales": [1], "antialias": false }
 ```
 
-Each pixel is then fully on or off.
+Each pixel is then fully on or off, and the text is sharp at that size and at two, three or more times it, so use label
+sizes such as 16, 32 and 48. More sizes or scales do not help, because only whole multiples of the *largest* baked size
+stay sharp: baked at 16 and 32, text of 48 is soft. The window counts too. Such text is sharp in windows 1080 and 2160
+pixels high and softer in others, such as 720, 900 and 1440. A new project's window is 1600 by 900, so give a game with
+a pixel font one of 1920 by 1080 ([Project settings](project-settings.md#window)).
 
 Without `sizes`, the font is baked for text of 16 pixels only. The import does not mention it. Text at a size that was
 not baked is scaled from the next larger one, or from the largest when there is none, and looks soft. While you work,
-the Console says so, once for each baked size it had to scale:
+the Console says so, once for each baked size it had to scale. A pixel font at a whole multiple is sharp, so it gives no
+warning:
 
 ```text
 RASTER_SCALE_MISS: font Pixel Hero (regular) has no glyphs baked for 24 px, so that text is scaled from its 26.75 px ones and looks soft; add the size to 'render.raster.sizes' or the scale to 'render.raster.scales' of the font document
@@ -146,7 +151,7 @@ and `faces.regular` are required:
 | `render.subpixelBelowPx` | below this size in pixels, each character is drawn at four positions within a pixel, so small text spaces evenly; `0` turns it off (up to 4096) | `24` |
 | `render.raster.sizes` | `RASTER`: up to 256 text sizes to bake | 16 pixels |
 | `render.raster.scales` | `RASTER`: up to 256 scales to bake each size at | `[0.667, 0.833, 1, 1.333, 2]` |
-| `render.raster.antialias` | `RASTER`: `false` for hard edges without grey pixels | `true` |
+| `render.raster.antialias` | `RASTER`: `false` for hard edges without grey pixels, also at whole multiples of the largest baked size | `true` |
 | `render.sdf.bakeEmPx` | `SDF`: the size in pixels the characters are baked at, up to 4096. Larger keeps more detail and takes more room | `48` |
 | `render.sdf.spreadPx` | `SDF`: how many baked pixels the picture reaches past the edge of a character, 2 to 32 | `6` |
 | `glyphs.sets`, `glyphs.ranges` | the characters you expect to draw ([Which characters a font draws](#which-characters-a-font-draws)) | `LATIN_1` and `GENERAL_PUNCTUATION` |
@@ -349,7 +354,8 @@ each of the 64 pages the glyph pool can grow to holds a glyph drawn this frame: 
 ```
 
 Each size of a character is a picture of its own, so text shown at many sizes, and large text, needs the most room. An
-`SDF` font suits such text better.
+`SDF` font suits such text better. A character more than 510 pixels wide or high on the screen is drawn at 510 and
+enlarged, which looks a little soft. A 4K window doubles every size, so a large title can reach that there first.
 
 ## Text with no font
 

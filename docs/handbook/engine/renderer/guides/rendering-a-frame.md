@@ -506,10 +506,12 @@ void add_panel(renderer::render_scene &scene, renderer::render_target_id target)
 | `SOLID` | the vertex colour; no texture is read |
 | `IMAGE` | the vertex colour times the command's texture, which samples white while it is not ready or the id is invalid |
 | `SDF_TEXT` | the vertex colour, its alpha times the coverage of a signed distance field page; `edgeGain` is the coverage slope per byte of distance, `spreadPx * pxPerBakePx / (128 * softness)`. The command draws nothing until its page is ready |
-| `COVERAGE_TEXT` | the vertex colour, its alpha times a one-channel coverage page: each texel holds how much of that pixel the glyph covers, 0 outside to 255 inside, as the rasteriser wrote it (`DYNAMIC` text from the glyph pool). The sample itself is the coverage, applied in display space; `edgeGain` is not read. The command draws nothing until its page is ready |
+| `COVERAGE_TEXT` | the vertex colour, its alpha times a one-channel coverage page: each texel holds how much of that pixel the glyph covers, 0 outside to 255 inside, as the rasteriser wrote it (`DYNAMIC` text from the glyph pool, `RASTER` text from its font's baked pages). The sample itself is the coverage, applied in display space; `edgeGain` is not read. The command draws nothing until its page is ready |
 
 The two text materials sample their page bilinearly with clamped edges, whatever the page's texture entry says, so
-the coverage between texels is the one the CPU rasteriser of the UI's golden images computes. An `IMAGE` command
+the coverage between texels is the one the CPU rasteriser of the UI's golden images computes. The one exception is a
+`COVERAGE_TEXT` command with `nearest` set, for a pixel font at a whole multiple of its baked size: it samples the
+nearest texel, which keeps the font's pixels square. An `IMAGE` command
 samples its texture with the texture's own filter and wrap. A text command whose page is not ready (no id, its
 upload pending or failed, or released) is skipped, because the white the texture resolves to would read as the
 inside of every glyph.
@@ -591,7 +593,8 @@ counters.
 ### Glyph pages
 
 `upload_glyph_page(assetId, width, height, pixels)` puts a page of the UI's glyphs on the GPU: `width` x `height`
-bytes, rows top to bottom, as an `R8_UNORM` texture with one mip, sampled bilinearly with clamped edges. It returns a
+bytes, rows top to bottom, as an `R8_UNORM` texture with one mip, sampled with clamped edges, bilinearly unless the
+command sets `nearest`. It returns a
 `gpu_texture_id` at once, which an `SDF_TEXT` or `COVERAGE_TEXT` command names as its `texture`.
 
 - Like `upload_texture`, the page goes up whole at the start of a later frame, and text that names it draws nothing

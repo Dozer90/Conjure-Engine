@@ -136,13 +136,15 @@ frame. Paint does that in three phases.
 |---|---|
 | panel, button | one `SOLID` quad of its colour; nothing when the colour is fully transparent |
 | image | one `IMAGE` quad of its texture in its tint, or a `SOLID` quad of the tint with no image |
-| label | a `COVERAGE_TEXT` quad per glyph from the pool's pages or a RASTER family's, an `SDF_TEXT` quad from an SDF family's, with the edge gain of its scale as its effect; a `FALLBACK` glyph scaled from its nearest cached size; the tofu box (four `SOLID` quads) for a `TOFU` answer, and for a missing-character glyph without ink |
+| label | a `COVERAGE_TEXT` quad per glyph from the pool's pages or a RASTER family's, an `SDF_TEXT` quad from an SDF family's, with the edge gain of its scale as its effect; a glyph scaled by the lookup's `scale`, for a `FALLBACK` from the nearest cached size and for a glyph too large for a page; the tofu box (four `SOLID` quads) for a `TOFU` answer, and for a missing-character glyph without ink |
 
 Each line of a label starts at its left edge. A label with a `FIT` width shows its whole text; any other width cuts each
 line at the last glyph that fits. Labels do not wrap or shrink their text yet. Rectangles snap to whole pixels. The
 snapped rectangle places a label's text, but the text is laid out in the label's own width, before snapping and in 64ths
 of a pixel: snapping can take almost a pixel off, which would cut the last character of a text that fits, at some
-positions only. The draw writer appends four vertices and six indices per quad, drops quads with no area, and extends
+positions only. A pixel font at a whole multiple of its baked size sets `glyph_page_ref::nearest`, so its page is
+sampled nearest and its pixels stay sharp ([The baked pages](../../text/guides/fonts-and-import.md#the-baked-pages)). A
+quad that is sampled in another way starts a new command. The draw writer appends four vertices and six indices per quad, drops quads with no area, and extends
 the last command when a quad has the same material, texture, page, clip and text effect, so adjacent quads of one
 material merge. A hidden element and its children draw nothing. An empty surface draws nothing and leaves nothing to
 hit. The painter keeps its scratch buffers, so a steady frame allocates nothing.

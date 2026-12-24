@@ -371,8 +371,12 @@ of a size draws, and `find(size, glyph, phase, style)` where a glyph's image lie
 
 - A RASTER family draws from the smallest baked size at or above the text's, scaled down, and past the largest from that
   one, scaled up. A size at most a quarter pixel above a baked one draws from that one. At a baked size the image is
-  unscaled and the pen snaps to pixels; further off, `miss` is true, and `glyph_pool::report_scale_miss()` counts it and
-  warns (`RASTER_SCALE_MISS`).
+  unscaled and the pen snaps to pixels. Further off the text looks soft: `miss` is true, and
+  `glyph_pool::report_scale_miss()` counts it and warns (`RASTER_SCALE_MISS`).
+- A RASTER family baked with `antialias` `false`, a pixel font, is sampled nearest at its baked size and at every whole
+  multiple of the largest one, as near as two sizes rounded to quarter pixels can tell. `nearest` is then true and
+  `scale` exactly that whole number, so its pixels stay square. That is no miss, so nothing is counted and nothing warned about. Between two multiples it is
+  sampled bilinearly, as every other text is.
 - An SDF family draws every size from its one bake, with the `edgeGain` that keeps the edges one pixel wide.
 
 The engine's UI subsystem uploads the pages when a font loads or reloads and releases them with the payload. A draw

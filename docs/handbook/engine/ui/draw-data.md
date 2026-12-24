@@ -20,7 +20,7 @@ kind: header
 | [`draw_command`](draw-data/draw-command.md) | One draw: a range of indices under one clip, texture or page, and material. Adjacent commands merge only when all of these match (13.1). |
 | [`draw_data`](draw-data/draw-data.md) | A context&#x27;s paint for one frame. <code>clear()</code> keeps capacity, so a context repainting each frame allocates nothing in a steady frame (22.2). |
 | [`draw_vertex`](draw-data/draw-vertex.md) | One vertex, 24 bytes, laid out as <code><a href="../renderer/ui-draw-list/ui-vertex.html">renderer::ui_vertex</a></code> so extraction copies whole arrays. |
-| [`glyph_page_ref`](draw-data/glyph-page-ref.md) | The glyph page a text command samples: a page of a font document&#x27;s cooked payload, or a page of the <code>DYNAMIC</code> pool. |
+| [`glyph_page_ref`](draw-data/glyph-page-ref.md) | The glyph page a text command samples: a page of a font document&#x27;s cooked payload, or a page of the <code>DYNAMIC</code> pool; and how it samples it. |
 | [`text_effect`](draw-data/text-effect.md) | How an <code>SDF_TEXT</code> command turns distance into coverage. Outlines and shadows are appended by. |
 
 ## Enumerations
