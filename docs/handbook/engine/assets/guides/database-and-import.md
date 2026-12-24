@@ -272,6 +272,23 @@ its sub-assets use those uuids. Then reimport the copy, which gives each sub-ass
 original if that was the source refused. Deleting the copy works too: the next scan marks a source whose last import
 failed as stale once no uuid of its meta is contested, and `import_stale()` imports it.
 
+### The prefab beside a model
+
+The database registers and cooks sources; it never writes one for another asset. The editor does, for glTF models: a
+`.gltf` or `.glb` that it copies into the project gets `<model>.prefab.json` beside it, an asset of its own with its own
+uuid and `.meta`.
+
+- **Copied in** by `asset.import` or by a drop on the Assets panel: the prefab is written. A name that is taken is left
+  alone, with a warning, and the model is imported all the same.
+- **Exported again over the same file:** hot reload imports the model, and the prefab stays as it was. **Reimport**
+  (`asset.reimport`), or an import in place, renews it, if it is the file the editor wrote and still has that content.
+- **Put into the folder by another program, or in the project from before:** no prefab is written. **Create prefab** in
+  the model's menu makes one, and so does dragging the model into the scene.
+- **Undo** takes the import and the prefab back together.
+
+C++ guides: [A model's prefab](../../../editor/editor/guides/ai-protocol.md#a-models-prefab) has the rules of a
+renewal, [Prefabs](../../scene/guides/scene-files-and-prefabs.md#prefabs) what the prefab holds.
+
 ### Mounts
 
 An `asset_mount` (`name`, `rootPath`, `fileSystem`, `readOnly`) addresses a directory as `<name>://`.
@@ -337,7 +354,8 @@ mounts on different file systems is `INVALID_ARGUMENT`, since a rename cannot cr
 
 `asset_meta` (`conjure/assets/asset_meta.h`) is the parsed form of `<source>.meta`: `id`, `importerId`,
 `importerVersion`, `settings` (a JSON object the importer defines, opaque to the module), `subAssets` (`subPath`
-to uuid) and `unknown` (top-level keys the module does not know, preserved on write). Helpers:
+to uuid) and `unknown` (top-level keys the module does not know, preserved on write; the editor keeps the stamp of a
+prefab it made from a model there, as `modelPrefab`). Helpers:
 `meta_path_of(sourcePath)`, `is_meta_path(path)`, `parse_asset_meta(text)`, `serialize_asset_meta(meta)`
 (sorted keys, deterministic), `read_asset_meta(fs, path)`, `write_asset_meta(fs, path, meta)` (atomic) and
 `canonical_settings_hash(value)`, which ignores key order and whitespace. Prefer `database.read_meta()` /

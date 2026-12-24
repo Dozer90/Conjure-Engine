@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/engine/model_prefab.h` |
-| C++ guides | N/A |
+| C++ guides | [Running the engine](guides/running-the-engine.md) |
 
 <p>Declarations for <code>model_prefab.h</code>.</p>
 

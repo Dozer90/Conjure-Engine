@@ -453,6 +453,25 @@ again with the same root guid gives the same guids. When a derived guid is alrea
 leaving an earlier instance), the next guid of a fixed chain is used instead, so the request does not fail on it.
 Without `guids` every guid is fresh and random.
 
+`prefab.create` has two forms, both for the editing state only:
+
+- `{entity, path, uuid?}` saves the entity's subtree and makes it the prefab's first instance. It needs an open scene
+  (`SCENE_NOT_OPEN`).
+- `{asset, path?}` makes a prefab from a glTF model, named by its asset path or uuid, and answers `{uuid, path,
+  revision}`. It needs no scene and changes none, so the scene's unsaved state stays as it was. Without `path` the file
+  is `<model>.prefab.json` beside the model. A path without an ending gets `.prefab.json`.
+
+The model form does not wait for the new prefab to load. It answers `INVALID_ARGS`, having written nothing, when `asset`
+comes with `entity` or `uuid`, when the asset is not an imported glTF model, when the path or its `.meta` is taken, and
+when the model on disk is newer than its last import (send `asset.reimport` first). A client's request waits for the
+project's files ([Requests while a project is imported](#requests-while-a-project-is-imported)); a command run directly
+from C++ on a model that is not imported yet answers `BUSY`.
+
+```
+-> {"id":61,"cmd":"prefab.create","args":{"asset":"models/tree.glb"}}
+-> {"id":62,"cmd":"prefab.instantiate","args":{"prefab":"assets://models/tree.prefab.json"}}
+```
+
 `prefab.revert {entity}` (`mutates`, `requires_project`, `requires_scene`, `async`, `sync_in_batch`) replaces a
 prefab instance (any entity of it names it) with a fresh one from its asset at the same place, keeping the root's
 guid, name and local transform. The instance's overrides are dropped and every other entity gets a fresh guid, even
@@ -740,6 +759,29 @@ says how the editor shows it, not how it plays. The answer describes the asset a
 - An in-place import, or an `asset.reimport` with an `importer`, that fails puts the `.meta` back as it was, cooks the
   asset again with it and answers the import's error.
 
+<a id="a-models-prefab"></a>
+**A model's prefab.** An `asset.import` that copies a `.gltf` or `.glb` into the project and imports it as a model also
+writes `<model>.prefab.json` beside it, with the model's hierarchy, meshes, materials and lights, and its cameras when
+the model's import option `importCameras` is on. An import in place and `asset.reimport` never make that file. They
+renew it when it is there and nobody has changed it:
+
+- The prefab's `.meta` carries a `modelPrefab` stamp: the uuids of the model and the prefab, and a signature of the
+  content that was written. Other line endings or another order of members are not a change; an `asset.set`, a
+  `prefab.apply` or an edit by hand is.
+- The root keeps its uuid, whatever its name. Any other part keeps its own when its name is unique among its siblings,
+  before and after, under a parent that kept its own. The rest get new uuids. The Console warns with the number of old
+  parts without a match, removed ones included: check the overrides of their placed instances.
+- A model that went from one root to several, or back, is not renewed: the prefab stays as it was, with a warning.
+- Instances in the scene stay as they are until `prefab.revert`.
+- When the prefab cannot be written, because its name is taken or it was edited, the command still succeeds and the
+  model is imported. The Console says `Imported '<model>' but left '<prefab>' alone.` and the reason, and the answer
+  does not mention it.
+
+The model's change and the prefab's are one undo step, also for an `asset.reimport` that renewed only the prefab.
+Undo and redo compare both files first and leave both alone when one was changed outside. A model that was only
+exported again since a renewal does not count as changed. The second file is compared again just before it is written,
+since the first one's events can change it.
+
 `asset.restore` over a file that was there puts the old file and `.meta` back when the import fails, and its undo
 writes that file back. Onto nothing, an import that fails leaves the written file and `.meta` with the asset marked
 failed, to import again once the cause is fixed, so an undone `asset.delete` never loses the asset. A restore onto
@@ -781,10 +823,11 @@ uuid is not taken in the current one. Undoing the first importer given to a file
 nothing is cooked.
 
 A change that leaves the `.meta` as it was records nothing: an `asset.reimport` without an `importer` still bumps the
-revision and sends `scene.changed`, but leaves a saved scene clean and adds no undo step. While playing, a change to the
-`.meta` is a file edit, kept in `File changes during play` ([Edits while playing](#edits-while-playing)).
-`asset.reimport` of a sub-asset cooks its primary, the source the two share, and answers the primary's error when that
-cook fails; an `importer` that switches a sub-asset is refused, since the sub-asset shares its primary's `.meta`.
+revision and sends `scene.changed`, but leaves a saved scene clean and adds no undo step, unless it renewed [a model's
+prefab](#a-models-prefab). While playing, a change to the `.meta` is a file edit, kept in `File changes during play`
+([Edits while playing](#edits-while-playing)). `asset.reimport` of a sub-asset cooks its primary, the source the two
+share, and answers the primary's error when that cook fails; an `importer` that switches a sub-asset is refused, since
+the sub-asset shares its primary's `.meta`.
 
 An undo or redo of such a step fails when the source is missing or cannot be opened (deleted, or held by another
 program), or when the source no longer imports with the settings being restored, which puts the `.meta` back. The step
@@ -801,7 +844,7 @@ a skipped step does not use one up and the undo goes on to the next. With `count
 one of `count` as well; the History panel sends it, so a click on a row stops at that row even when a step on the way
 was skipped.
 
-Four more failures keep the step in the same way, as long as nothing of it was applied yet:
+Five more failures keep the step in the same way, as long as nothing of it was applied yet:
 
 - the redo of a `prefab.apply` whose prefab does not load, or that a module change left incomplete
   ([Prefabs](#prefabs));
@@ -810,7 +853,8 @@ Four more failures keep the step in the same way, as long as nothing of it was a
 - an `asset.restore` with content that could not write the source, or that put the source back after its `.meta` was
   refused;
 - the undo of an `asset.delete` that could not bring back the record of a missing asset, or that failed on one of
-  several assets and took the others back.
+  several assets and took the others back;
+- the undo or redo of a step that wrote [a model's prefab](#a-models-prefab), when it left the files as they were.
 
 No other failed step is kept to try again. A step that fails after some of its commands ran leaves the history and
 answers `INTERNAL`, and the scene is marked changed, since those commands changed it. Either way, when the same
@@ -891,8 +935,9 @@ reach.
 - **`asset.set`** changes the source alone, so an importer or settings changed outside do not stop its undo, and the
   `.meta` stays as it is now. The saved `.meta` is written only when there is none. New ids that an import gave to
   sub-assets never count as a change made outside.
-- **`prefab.create`** also has a half in the scene: undo takes the markers off the entity even when the file stays, and
-  redo links it again if the prefab is still there.
+- **A prefab made from a model** is compared by its content, so other line endings are not a change.
+- **`prefab.create`** of an entity also has a half in the scene: undo takes the markers off the entity even when the
+  file stays, and redo links it again if the prefab is still there.
 - **`script.create` and `script.write`** make `scripts/Game.csproj` when the project has none. Undo removes it with
   the last script, and only while it still holds the template's text.
 - **A folder** that is not empty stays, with a warning.

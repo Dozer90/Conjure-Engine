@@ -576,6 +576,31 @@ matrices decomposed with `transform::from_matrix`), mesh node -> `conjure.render
 materials}` by sub-asset uuid, `KHR_lights_punctual` -> `conjure.renderer.light`, cameras only on request. The
 editor's `asset.import` of a glTF writes the resulting `<model>.prefab.json` next to the source.
 
+As built (2026-12-25, code sweep F142 and F465), the public entry is `engine::convert_model_to_prefab`
+(`conjure/engine/model_prefab.h`):
+
+- **Shape.** A model with several roots gets one more root above them, named after the model, with the identity
+  transform. It counts towards the depth limit (S2). A single root without a name takes the model's name, and a model
+  without nodes is one empty root. Nodes may come in any order. A cycle or an index out of range is `BUILDER_INVALID`.
+- **Cameras.** `model_prefab_options::importCameras` is off by default. The editor passes the model's own import setting
+  `importCameras`. The node of a camera is kept either way.
+- **When the editor writes it.** Only an import that copies a `.gltf` or `.glb` into the project and imports it as a
+  model creates the sibling. An import in place and `asset.reimport` renew a sibling that is there and never create one,
+  so a deleted prefab stays deleted. The file watcher writes no prefab. `prefab.create {asset, path?}` and a drag into
+  the scene (04_editor.md 3.14) create one for a model that has none.
+- **Whose file it is.** The sidecar's `modelPrefab` member holds the uuids of the model and the prefab, a signature of
+  the prefab's canonical JSON, the hash of the cooked model it came from and what kind of root it has. A sibling without
+  a matching stamp, or whose content no longer matches the signature, is left alone with a WARN. Line endings and member
+  order are not an edit, and moving both files together is not one either.
+- **Ids on renewal.** The root keeps its uuid, whatever its name. Below it a node keeps its uuid when its name is unique
+  among its siblings, before and after, under a parent that matched. Nothing else counts, not the mesh either: a mesh's
+  uuid follows its place in the file (`mesh/<index>`), so a new part can have the one a removed part had. A wrong match
+  would put a placed instance's overrides on another part, a missed one only gives that part a new id. The WARN counts
+  the old nodes without a match, removed ones included. A change between one root and several is not renewed: the file
+  stays as it was, with a WARN.
+- **Failure and undo.** A prefab that cannot be written leaves the imported model in place and says why. The model and
+  its prefab are one undo step, guarded together: when either was changed outside, both stay.
+
 ### 3.14 Snapshot capture and restore (`scene_snapshot.h`)
 
 `capture(const scene &)`: collect every entity in hierarchy order (iterative over `mRoots` and `children`),

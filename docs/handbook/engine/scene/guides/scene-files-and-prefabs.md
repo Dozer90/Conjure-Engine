@@ -190,9 +190,42 @@ subtree, or an entry of the instantiated asset), and `DUPLICATE_GUID` from `pars
 
 `prefab_builder(registry)` builds a document without naming any C++ component type: `add_node(parentIndex, name,
 transform)`, then `add_component_json(node, componentName, value)`, `add_component_raw(node, id, bytes)` or
-`add_tag(node, id)`, and `build(name)`. The engine's model importer turns a glTF node tree into a prefab this way.
+`add_tag(node, id)`, and `build(name)`. `engine::convert_model_to_prefab` turns a model's node tree into a prefab this
+way (C++ guide: [Models as prefabs](../../engine/guides/running-the-engine.md#models-as-prefabs)).
 `BUILDER_INVALID` names a bad parent, a second root or a component the builder writes itself (`parent`, `name`,
 `local_transform`, guids, depth tags).
+
+### Prefabs made from models
+
+The editor writes a glTF model's hierarchy, meshes, materials and lights as a prefab, normally `<model>.prefab.json`
+beside the model:
+
+| What happens | The prefab |
+|---|---|
+| a `.gltf` or `.glb` is copied into the project and imported as a model | is made, if the name is free |
+| Create prefab in the model's menu, or `prefab.create {asset, path?}` | is made, beside the model or at `path`; a taken name is refused |
+| the model is dragged into the scene | is placed; it is made first when the model has none, and refused when another file has the name |
+| Reimport of the model | the one beside it is renewed, if nobody has changed it |
+
+A renewal keeps the root's guid, whatever its name, and the guid of any other node whose name is unique among its
+siblings in the old and the new prefab and whose parent kept its own. So `prefab_link` in a placed instance still names
+the same part after another part was added. Every other node, a renamed one for example, gets a new guid, and the
+overrides of placed instances do not carry over to it. The Console counts the old nodes without a match, removed ones
+included. A model that went from one root to several, or back, leaves the prefab as it was, with a warning. Instances do
+not change by themselves: `prefab::revert` rebuilds one from the new prefab.
+
+Applying an instance's changes (`prefab.apply`) edits the prefab file, so later imports leave it alone.
+
+> [!WARNING]
+> Do not delete a prefab and create it again to get a fresh one. The new file is another asset with new ids, and the
+> instances already placed keep pointing at the deleted one.
+
+Dragging a prefab or a model from the Assets panel places one instance and selects it. In the Scene view it lands under
+the pointer with the prefab's own rotation and scale. While Snap is on, x and z are rounded to the Move step and the
+height stays that of the surface (in the 2D view x and y are rounded). In the Hierarchy it keeps the prefab's local
+transform under its new parent. For a model, the prefab beside it is used, else the only other one made from it,
+wherever it lies. One undo takes everything back, a prefab made for the drag included ([The workspace
+UI](../../../editor/editor/guides/workspace-ui.md#placing-an-asset)).
 
 ### After a module change
 

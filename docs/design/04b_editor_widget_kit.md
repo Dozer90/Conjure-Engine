@@ -2435,7 +2435,15 @@ date below, and since then the approved editor, not the mockup, is the reference
   - History leads with a Start row (no entry applied), and an entry's maker is told as it is pushed (`undo_source`);
   - the AI session's request takes any length (`text_field_props::unbounded`), and a line's menu copies it whole;
   - Assets: Type and Status resize; a scene opens behind the workspace's unsaved-changes prompt; rows are not dragged
-    (no drop target yet); "Close and delete" takes no Enter (`dialog_buttons::destructive`);
+    (no drop target yet; dragged since 2026-12-25, below); "Close and delete" takes no Enter
+    (`dialog_buttons::destructive`);
+  - asset drags (2026-12-25, #275): the Assets table and grid both set `dragSource`, with the asset's uuid as payload
+    and its name on the chip; a folder has no payload. `kit::dragged_tile` reads either. A target takes the drop in the
+    frame of `kit::mouse_released`, when the payload is still there, and only where `kit::window_takes_drop` holds, so
+    no popup or dialog is dropped through. The Scene view outlines its picture in `DROP_LINE`, `OVERLINE` wide and inset
+    by as much. The Hierarchy shows the tree's own markers through `tree_view::preview_drop`: the outline of the row
+    that becomes the parent, or the line at the end for a root; without rows it outlines the empty area. The feedback
+    says where, not whether: an asset that cannot be placed gets its reason in the Console on release;
   - an empty state's line wraps into centred lines in a narrow area (the Game view's hint at 300 px);
   - the prefab banner counts again once a revision held a frame, at most every 15 simulated frames in play, and for a
     new asset version; a view's GPU time is shown only when every one of its passes was timed.

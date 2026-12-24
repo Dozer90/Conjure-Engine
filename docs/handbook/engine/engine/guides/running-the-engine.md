@@ -6,7 +6,7 @@
 |---|---|
 | Name | Running the engine |
 | Module | Engine |
-| `#include` | `conjure/engine/application.h`, `conjure/engine/application_desc.h`, `conjure/engine/command_line.h`, `conjure/engine/engine_config.h`, `conjure/engine/engine_context.h`, `conjure/engine/engine_error.h`, `conjure/engine/engine_version.h`, `conjure/engine/exit_code.h`, `conjure/engine/project.h` |
+| `#include` | `conjure/engine/application.h`, `conjure/engine/application_desc.h`, `conjure/engine/command_line.h`, `conjure/engine/engine_config.h`, `conjure/engine/engine_context.h`, `conjure/engine/engine_error.h`, `conjure/engine/engine_version.h`, `conjure/engine/exit_code.h`, `conjure/engine/model_prefab.h`, `conjure/engine/project.h` |
 | Overview | [Engine](../../engine.md) |
 
 <!-- doc-content:purpose:start -->
@@ -67,6 +67,7 @@ int run_game(std::span<const std::string_view> arguments) {
 | Render a headless run into a picture and read it | `rendering.offscreenWidth` / `offscreenHeight`, then `application::read_back_offscreen()` ([Rendering without a window](#rendering-without-a-window)) |
 | Start and stop the game's UI around a game (the editor's Play and Stop) | `application::start_game_ui(settings)`, `stop_game_ui()` ([The game UI subsystem](#the-game-ui-subsystem)) |
 | Reach the game's UI runtime | `context().ui` (a `ui::ui_runtime`; null without the UI subsystem) |
+| Turn a loaded model into a prefab | `convert_model_to_prefab(registry, model, name, options)` ([Models as prefabs](#models-as-prefabs)) |
 <!-- doc-content:at_a_glance:end -->
 
 ## Variables and Properties
@@ -390,6 +391,30 @@ game picture (a list with at least one command); the editor's Game panel shows t
 draws the game. The UI runtime itself is the UI module's (C++ guide:
 [Running game UI](../../ui/guides/running-game-ui.md)).
 
+## Models as prefabs
+
+`convert_model_to_prefab(registry, model, name, options)` (`conjure/engine/model_prefab.h`, in builds with the renderer)
+turns a `renderer::model_asset` into a `scene::prefab_document`. The editor writes a model's `.prefab.json` with it
+(C++ guide: [Prefabs](../../scene/guides/scene-files-and-prefabs.md#prefabs)).
+
+- **What a node becomes.** Its name and local transform, negative scale included, a `mesh_renderer` that names its mesh
+  and materials by uuid, and its light. The assets themselves are not loaded for it.
+- **Cameras** are left out unless `model_prefab_options::importCameras` is set. The node stays either way. The model
+  itself holds cameras only when it was imported with its `importCameras` setting on.
+- **The root.** A model with several roots gets one more above them, named `name` and with the identity transform. A
+  single root without a name takes `name` as well. A model without nodes gives one empty root. An empty `name` means the
+  model's own.
+- **Order.** A child may come before its parent in the model.
+
+> [!WARNING]
+> The archive in the returned document points at `registry`. Keep the registry alive for as long as the document.
+
+| Error | When |
+|---|---|
+| `ecs_error::UNKNOWN_COMPONENT` | the registry lacks the scene's components, or a renderer component the model needs |
+| `scene_error::BUILDER_INVALID` | a parent, mesh or material index out of range, or parents that form a cycle |
+| `scene_error::HIERARCHY_TOO_DEEP` | more than 32 levels, the added root included |
+
 ## The service table
 
 `engine_context` is a struct of non-owning pointers, stable from `initialise()` to `shutdown()`: `app`, `config`,
@@ -451,6 +476,7 @@ build.
 | `void set_simulation_mode(simulation_mode)` / `step_fixed(u32)` / `cancel_fixed_steps()` / `set_time_scale(f32)` | editor play, pause and step (`cancel_fixed_steps` drops a step the next frame has not run yet) |
 | `engine_context &context()` / `const engine_time &time()` / `const frame_stats &stats()` / `layer_stack &layers()` | what the application exposes |
 | `std::filesystem::path engine_directory() const` / `managed_directory() const` | the running executable's directory, where `shaders/`, `managed/` and the plugins are found; and the managed SDK directory the script host uses, always absolute (`scripting.managedDirectory` when set, else `engine_directory() / "managed"`). A tool that builds game scripts passes it to MSBuild as `ConjureManagedDir` |
+| `result<scene::prefab_document> convert_model_to_prefab(const component_registry &, const model_asset &, string_view name, model_prefab_options)` | a model's hierarchy, meshes, materials and lights as a prefab ([Models as prefabs](#models-as-prefabs)) |
 | `void post_to_main_thread(std::function<void()>)` | thread-safe hand-off to the main thread before the next frame |
 | `std::string_view to_string(exit_code)` / `engine_error_name(engine_error)` | names for logs |
 <!-- doc-content:functions:end -->

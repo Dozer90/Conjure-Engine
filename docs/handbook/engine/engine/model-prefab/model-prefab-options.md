@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::engine` |
 | Include File Path | `engine/include/conjure/engine/model_prefab.h` |
 | Source File Path | N/A |
-| C++ guides | N/A |
+| C++ guides | [Running the engine](../guides/running-the-engine.md) |
 
 ## Syntax
 

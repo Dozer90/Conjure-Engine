@@ -77,7 +77,7 @@ it once it is ready. Some things need files first:
 |---|---|
 | **Play** | all files, because your scripts may load any of them |
 | Open a scene | the files the scene uses |
-| Place a prefab | the files the prefab uses |
+| Place a prefab or a model | the files it uses |
 | **Export** | all files; the Export panel counts them |
 
 When only a few small files are missing, you notice nothing. Otherwise a dialog counts them, and what you asked for
@@ -152,6 +152,8 @@ What you can do here:
 - **Parent by dragging.** Drag a row onto another row to make it that entity's child. Drop it between two rows to
   place it there, among those rows' siblings. Drop it on the scene's row, or below the rows, to make it a root entity
   again. An entity cannot be dropped onto one of its own children.
+- **Place a prefab or a model.** Drag it here from the Assets panel: onto an entity to make it a child, or onto the
+  scene's row or below the rows ([Placing prefabs and models](#placing-prefabs-and-models)).
 - **Filter.** Type in **Search entities** at the top. Only the entities whose names match, and the parents that lead
   to them, stay in the tree. Letter case does not matter.
 - **Add an entity.** The **+** button in the panel's header (**Add an entity**) adds an entity named **Entity**. It
@@ -337,9 +339,10 @@ Right-click a file for its menu:
 
 | Item | What it does |
 |---|---|
-| **Reimport** | imports the asset again from its source file. What uses it picks up the new version once that has loaded, and an asset that had failed to load is tried again; prefab copies already placed in a scene stay as they are (**Revert** on one rebuilds it from the prefab) |
+| **Reimport** | imports the asset again from its source file. What uses it picks up the new version once that has loaded, and an asset that had failed to load is tried again; prefab copies already placed in a scene stay as they are (**Revert** on one rebuilds it from the prefab). For a model it also renews [its prefab](#models-and-their-prefabs) |
 | **Change to music** or **Change to sound** | changes what an audio file is ([Music and sounds](#music-and-sounds)) |
 | **Open scene** | opens it (scenes only) |
+| **Create prefab** | makes a prefab from the model, beside it (models only; [Models and their prefabs](#models-and-their-prefabs)) |
 | **Instantiate** | adds an instance of the prefab to the scene (prefabs only) |
 | **Copy UUID** | copies the asset's UUID, to paste into an asset slot in the Inspector |
 | **Delete** | deletes the asset's file; **Undo** brings it back, unless [another file has taken its place](#files-you-changed-outside-the-editor) |
@@ -355,8 +358,56 @@ scene, and Undo cannot bring it back.
 <!-- screenshot: editor-tour/assets-menu: the Assets panel's row menu open over a prefab row, pointer on Instantiate; feature_test sample project with scenes/feature_test.scene.json open, editing; Midnight theme, 100 % scale -->
 ![The Assets panel's row menu open over a prefab, with Instantiate highlighted](images/editor-tour/assets-menu.jxl)
 
-You cannot drag an asset out of the panel. To make folders, materials and scripts, use **Assets > Create** ([The
-menus](#the-menus)). New folders and materials start in the open folder.
+To make folders, materials and scripts, use **Assets > Create** ([The menus](#the-menus)). New folders and materials
+start in the open folder.
+
+#### Placing prefabs and models
+
+Drag a prefab or a model from the list or the tiles into your scene, and let go. The new entity is then selected.
+
+- **Into the Scene view,** it lands where you drop it: on the surface under the pointer, or on the ground grid when
+  there is none. Over empty sky it lands about as far away as the point the camera turns around. In 2D it keeps its own
+  depth. An outline around the whole picture shows that the view takes it. While [snapping](#snapping) is on, it follows
+  the Move tool's step, whichever tool you use: in 3D along the ground only, so the height stays.
+- **Into the Hierarchy,** drop it on an entity to make it that entity's child, or on the scene's row or below the rows
+  for a root entity. An outline or a line shows the place. It keeps the position saved in the prefab.
+
+It is one step to undo. The Game panel takes no assets.
+
+Other files, such as a texture or a sound, cannot be placed like this. Nothing happens to your scene then, and the
+Console says why. It also does when a file is missing or could not be imported, and when no scene is open.
+
+While the game plays, you can place a prefab in the running game; Stop takes it away again. A model works too if it has
+a prefab already, because the editor makes no new prefab during play.
+
+#### Models and their prefabs
+
+When you import a `.gltf` or `.glb` model, or drop one on the Assets panel, the editor puts a prefab beside it:
+`tree.glb` comes with `tree.prefab.json`. The prefab holds the model's parts as entities, with their meshes, materials
+and lights. Dragging the model into the scene places this prefab, also when you have changed it.
+
+- **A model without a prefab,** for example one you copied into the folder with your file manager, gets one when you
+  drag it into the scene. Or right-click it and choose **Create prefab**. That item is greyed while the game plays, and
+  for a model that has a problem. If the prefab is there already, nothing is made, and the Console says so.
+- **When the model changes,** right-click it and choose **Reimport** to renew the prefab beside it. Then press
+  **Revert** on the copies already in your scenes, which also drops the changes you made to them. If you only reshaped
+  parts, the new shapes show by themselves. After you added or removed parts, always do both: until then a part can show
+  the shape of another one.
+- **When you have changed the prefab,** for example with **Apply**, Reimport leaves it as it is, and the Console says
+  so. Your changes are never overwritten.
+- **When you rename parts of the model,** move them under another part or remove them, the editor no longer recognises
+  them. It knows a part by its name, so give parts next to each other different names. The Console says how many it did
+  not find again: check the changes you made to those parts in your scenes. The model's top part may change its name.
+- **When a model with one top part gets several,** or the other way round, Reimport leaves the prefab as it is, and the
+  Console says so.
+- **When another file has the prefab's name,** no prefab is made, and the Console says so. The model is imported all the
+  same. You cannot drag it into the scene then, unless exactly one other prefab was made from it: that one is placed.
+- **When you made several prefabs from one model** and none of them lies beside it under its name, drag the prefab you
+  want instead of the model.
+
+**Undo** takes back the import and its prefab together. If dragging a model made its prefab, Undo removes both the
+entity and the prefab. When you have changed one of the two files outside the editor since, Undo keeps both, and the
+Console says so.
 
 #### Tiles
 
