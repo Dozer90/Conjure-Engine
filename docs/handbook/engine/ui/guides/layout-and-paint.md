@@ -134,7 +134,9 @@ frame. Paint does that in three phases.
 | label | a `COVERAGE_TEXT` quad per glyph from the pool's pages; the tofu box (four `SOLID` quads) for a `TOFU` answer; a `FALLBACK` glyph scaled from its nearest cached size |
 
 A label with a `FIT` width shows its whole text; any other width cuts the text at the last glyph that fits.
-Rectangles snap to whole pixels. The draw writer appends four vertices and six indices per quad, drops quads with no
+Rectangles snap to whole pixels. The snapped rectangle places a label's text, but the text is laid out in the label's
+own width, before snapping and in 64ths of a pixel: snapping can take almost a pixel off, which would cut the last
+character of a text that fits, at some positions only. The draw writer appends four vertices and six indices per quad, drops quads with no
 area, and extends the last command when a quad has the same material, texture, page and clip, so adjacent quads of
 one material merge. A hidden element and its children draw nothing. An empty surface draws nothing and leaves
 nothing to hit. The painter keeps its scratch buffers, so a steady frame allocates nothing.

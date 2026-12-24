@@ -154,6 +154,9 @@ missing table) and returns `INVALID_ARGUMENT` with a sentence when:
 - `head` names a glyph location format other than 0 or 1, `loca` is shorter than the glyph count needs, a `loca`
   entry points outside `glyf` or backwards, or a glyph that is not empty is shorter than its 10-byte header (the
   glyph box stb_truetype reads for any glyph it measures);
+- a composite glyph contains itself, nests more than `MAX_COMPOSITE_DEPTH` (16) composite glyphs deep, expands to more
+  than `MAX_COMPOSITE_COMPONENTS` (65,536) components, each counted as often as it is drawn, or has a component list
+  that runs past its end;
 - the character map is cut short, has no Unicode record, or its selected subtable is not format 4 or 12 or has no
   segments;
 - for some character of `characters`, a character-map read would leave the map or the glyph id is not below the
@@ -161,9 +164,12 @@ missing table) and returns `INVALID_ARGUMENT` with a sentence when:
 - no printable ASCII character (U+0020 to U+007E) among `characters` maps to a glyph other than 0.
 
 The check shares `format4_glyph` and `format12_glyph` with the reader, so it vouches for exactly the glyphs the
-rasteriser will be handed. It does not read outlines (contours, points, composite components), so it cannot vouch for
-rasterising every glyph of a file that passes. It reads the caller's bytes in place and allocates nothing unless it
-refuses, when it formats the message.
+rasteriser will be handed. A **composite glyph** is drawn from other glyphs, its components (an accented letter from the
+letter and the accent), and a rasteriser loads each as often as it is named. Thirty glyphs that each name the next one
+twice take 2^30 loads, so the check follows the components of every composite glyph, walking each glyph once. It reads
+no other outline data (contours, points), so it cannot vouch for rasterising every glyph of a file that passes. It reads
+the caller's bytes in place. It allocates only for a font with composite glyphs, eight bytes a glyph while it runs, and
+for the message of a refusal.
 
 The following helper checks a font for printable ASCII and keeps it:
 

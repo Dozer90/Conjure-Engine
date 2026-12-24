@@ -109,7 +109,10 @@ A font file is a `.ttf` file. Conjure checks it as it imports it, and the import
 - is not a font, or is cut short;
 - is a font collection;
 - has CFF outlines, as most `.otf` files do: Conjure reads TrueType outlines only;
-- has no Unicode character map, or draws none of the printable ASCII characters.
+- has no Unicode character map, or draws none of the printable ASCII characters;
+- has characters built from other characters (such as "é" from "e" and its accent) in a way that never ends or takes far
+  too long to draw. The message speaks of a **composite glyph**. The file is damaged or was made to do harm: get the
+  font again from its maker.
 
 The font document runs the same check on the file its `faces.regular` names. The document fails to import with
 `FONT_FACE_MISSING` when it cannot read that file, and with `FONT_FACE_INVALID` when the file fails the check.
@@ -141,6 +144,9 @@ glyph for, draws as a missing-glyph box. The import does not warn about such cha
 
 Kerning, the spacing a font file gives particular pairs of letters such as "AV", is kept for the characters below
 U+3000. The sets from `CJK_SYMBOLS` on start at U+3000 or above, so they are not kerned.
+
+If the Console warns that a font "is drawn without kerning", its kerning data is too large to read for all these
+characters. The font works, but its letters are spaced evenly. Fewer sets can bring the kerning back.
 
 ## The licence
 

@@ -19,6 +19,13 @@ kind: header
 |---|---|
 | [`character_range`](font-check/character-range.md) | An inclusive range of characters. |
 
+## Constants
+
+| Name | Type | Value | Description |
+|---|---|---|---|
+| <a id="variable-MAX_COMPOSITE_COMPONENTS"></a><code>MAX_COMPOSITE_COMPONENTS</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">65536</span></code> | The most components a composite glyph may expand to, each counted as often as it is drawn, and how deep composite glyphs may nest. The fonts people use stay below ten and four. |
+| <a id="variable-MAX_COMPOSITE_DEPTH"></a><code>MAX_COMPOSITE_DEPTH</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">16</span></code> |  |
+
 ## Functions
 
 ### Public

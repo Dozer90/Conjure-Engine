@@ -106,13 +106,15 @@ missing-glyph boxes with it.
 
 `layout()` reads the text one code point at a time: each code point is one glyph, `glyph_for()` of the style's
 family. Between neighbours it adds `kerning(previous, glyph)`, then the glyph's advance. Pen positions are summed in
-font units as integers and scaled once per glyph by `sizePx / units_per_em()`, so a long run collects no rounding.
+font units as integers and scaled once per glyph, `units * sizePx / units_per_em()` in `f64`, so a long run collects no
+rounding and three ems at 16 px end at 48 px exactly.
 
 - A character the family does not map is glyph 0 at glyph 0's advance; the UI's labels draw glyph 0 as the tofu
   box without asking the glyph pool.
 - `cluster` is the byte offset of the glyph's character in `text`, so a caret or a selection maps back to the string.
-- With `maxWidthPx` above 0, the first glyph whose advance would end past it stops the run, and
-  `metrics.truncated` is true. This build neither wraps nor adds an ellipsis.
+- With `maxWidthPx` above 0, the first glyph whose advance would end more than 1/64 px past it stops the run, and
+  `metrics.truncated` is true. The slack is there because a box's width is itself a rounded sum, which can come out a
+  hair below the text it was made for. This build neither wraps nor adds an ellipsis.
 - `maxWidthPx` 0 means no limit, not no room. A caller whose box is 0 pixels wide or less lays nothing out rather
   than asking for 0, as a UI label that is not `FIT` does.
 - `metrics.size.x` ends at the last glyph's advance, `size.y` is `metrics_at(sizePx).lineHeight`, `baseline` is the

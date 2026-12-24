@@ -105,7 +105,7 @@ class CONJURE_API import_context
 <div class="function-declaration" id="function-read-side-file-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;std::vector&lt;std::byte&gt;&gt; read_side_file(
     std::string_view relativePath);</code></pre></div>
 
-<p>Reads a file next to the source (relative to the source&#x27;s directory) and records it as a side file (even when the read fails, so a missing side file is watched): hashed into the source hash and watched for changes.</p>
+<p>Reads a file next to the source (relative to the source&#x27;s directory) and records it as a side file (even when the read fails, so a missing side file is watched): hashed into the source hash and watched for changes. <code>NOT_FOUND</code> when there is no such file, <code>IO_ERROR</code> when it is there and cannot be read.</p>
 
 #### `settings` {#function-settings}
 

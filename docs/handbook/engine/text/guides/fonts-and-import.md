@@ -212,7 +212,9 @@ lookup types are skipped. `kerning(left, right)` gives the value in font units, 
 `kerning_pairs(glyphs)` gives every ordered pair of a glyph list that `kerning()` does not give 0, exactly as it gives
 it: left glyphs in list order, and for each the right glyphs in list order, as `glyph_kerning { left, right, value }`.
 It reads each subtable's coverage and classes once per glyph instead of once per pair, which is why the importer uses
-it.
+it. The work still grows with the square of the glyphs, so it answers `OUT_OF_RANGE`, with a sentence saying why, when
+the subtables times the ordered pairs come to more than `MAX_KERNING_READS` (2^28): 256 subtables for 1,024 glyphs, for
+example.
 
 ```cpp
 #include "conjure/text/opentype_font.h"
@@ -230,8 +232,14 @@ i16 kerning_of_av(const opentype_font &font) {
 ```
 
 `parse()` refuses a font whose kerning tables do not fit with `INVALID_ARGUMENT`, the message naming `'GPOS'` or
-`'kern'`. It also refuses a `kern` feature that reaches more than `MAX_KERNING_SUBTABLES` (4096) pair adjustment
-subtables, so the work of one query stays bounded whatever a hostile file's offsets alias; Inter needs a few dozen.
+`'kern'`. A file may name the same feature, lookup or subtable over and over, so the reader reads each feature once and
+notes each lookup once, skips a subtable its lookup has already named, and refuses:
+
+- `kern` features that together list more than 65,535 lookups, as many as a lookup list can hold;
+- `kern` lookups that list more than `MAX_KERNING_SUBTABLES` (4096) subtables, repeated ones and those of a format the
+  reader skips included. Inter needs a few dozen.
+
+So the parse and one query stay bounded whatever a hostile file's offsets alias.
 
 ## The asset types and importers
 
@@ -277,7 +285,8 @@ The font importer turns a document into one family payload, in this order:
    faces map, and the engine font would warn at every import.
 6. Every glyph's advance, then, when the face kerns, `kerning_pairs()` over the distinct glyphs of the characters
    below U+3000. The pair search grows with the square of the glyphs, so the CJK, kana and Hangul sets, which are set
-   on a fixed grid, are not kerned.
+   on a fixed grid, are not kerned. When `kerning_pairs()` refuses the work, the family is cooked without kerning and
+   the import warns `faces.regular '<path>' is drawn without kerning`, with the reason.
 7. The face's bytes, the font program the rasteriser reads.
 
 The import is deterministic. A DYNAMIC family draws only the characters of its sets.
@@ -349,7 +358,7 @@ Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
 | `span<const code_point_range> glyph_set_ranges(font_glyph_set)` | a set's code points, ascending and disjoint |
 | `bool opentype_font::has_kerning() const` | the font kerns through GPOS or `kern` |
 | `i16 opentype_font::kerning(u16 left, u16 right) const` | one pair, in font units |
-| `vector<glyph_kerning> opentype_font::kerning_pairs(span<const u16> glyphs) const` | every kerned pair of a list |
+| `result<vector<glyph_kerning>> opentype_font::kerning_pairs(span<const u16> glyphs) const` | every kerned pair of a list, or `OUT_OF_RANGE` past `MAX_KERNING_READS` |
 | `result<void> register_asset_types(asset_type_registry &, importer_registry &)` | the three types and importers |
 <!-- doc-content:functions:end -->
 

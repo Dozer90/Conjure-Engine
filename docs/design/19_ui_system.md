@@ -1401,7 +1401,9 @@ engine/include/conjure/text/   font_document.h  font_file.h  font_licence.h  gly
                                text_layout.h  register.h  caret.h (revision 8: the caret functions, 12.5)
                                opentype_font.h  byte_reader.h  font_check.h (moved from the kit in U0 and public:
                                the reader, its big-endian byte reader, and check_font_data with the characters as a
-                               parameter; amended 2026-12-11)  log_category.h
+                               parameter; amended 2026-12-11; it follows composite glyphs and refuses one that contains
+                               itself, nests more than 16 deep, expands to more than 65,536 components or is cut short,
+                               amended 2026-12-25)  log_category.h
 engine/src/text/               font_importer.cpp  font_file_importer.cpp  font_licence.cpp  font_check.cpp (moved)
                                opentype_font.cpp (moved; gains kern and GPOS)  glyph_pool.cpp  raster_bake.cpp
                                sdf_bake.cpp  glyph_rasteriser.cpp (the interface and its adapter to the component)
@@ -6013,7 +6015,9 @@ A `ring` places its children as a stack does: their positions are the container'
   (landscape games keeping their vertical size from 16:9 to 32:9) or `PHYSICAL` (scale is `game_screen::uiScale`, the
   OS scale, for tool-like games; `origin/main:engine/include/conjure/engine/game_screen.h:22-30`).
 - The player's `UiSettings.UiScale` multiplies the policy's scale. Final rectangles and text baselines snap to whole
-  pixels at paint, where the composed transform allows it (11.1).
+  pixels at paint, where the composed transform allows it (11.1). A label's text is laid out in the label's width before
+  snapping, in 64ths of a pixel, since the snapped width can be almost a pixel less and changes as the label moves; the
+  snapped rectangle only places it (amended 2026-12-25).
 - DPI: 9-slice images scale without re-rasterising; text follows its font's render mode (12.1.7): SDF scales freely,
   DYNAMIC rasterises the new sizes on demand, RASTER picks another bucket. Mouse positions arrive in logical
   coordinates and the seam converts them with the content scale (`docs/design/11_platform.md:31`, P9).
@@ -6363,14 +6367,18 @@ and 2, including extension lookups), reusing the kit's GSUB lookup-list, coverag
 (`main:engine/src/editor/kit/text/glyph_substitution.h:17`). About 0.4k-0.6k lines with tests (estimate). As built
 (amended 2026-12-16, D158), the kerning reader keeps its own copy of those helpers, because the kit's reader is
 editor code; it reads GPOS for the `latn` script, then `DFLT`, and the import cooks pairs only between characters
-below U+3000. Neither library can supply kerning correctly:
+below U+3000. Its work is bounded (amended 2026-12-25): the `kern` lookups list at most 4096 subtables, and a family
+whose pairs would take more than 2^28 subtable reads is cooked without kerning, with a warning. Neither library can
+supply kerning correctly:
 
 - stb_truetype's GPOS reader reads lookup type 2 only, value format 4 only (XAdvance) and no extension lookups
   (`stb_truetype.h:2496-2608` in the pinned v1.26), so a font whose kerning sits behind extension lookups gets none.
 - FreeType's `FT_Get_Kerning` reads only the `kern` table, not GPOS, and modern fonts kern in GPOS.
 
 The import cooks the character map, advances, kerning and line metrics into the payload for every mode; at run time
-no mode reads metrics from the font program. FreeType renders by glyph id (`FT_Load_Glyph`), so its own choice of
+no mode reads metrics from the font program. Font units become pixels exactly (multiplied before they are divided, in
+f64), and a line may end 1/64 px past its limit, since a box's width is itself a rounded sum (amended 2026-12-25).
+FreeType renders by glyph id (`FT_Load_Glyph`), so its own choice of
 character map never matters, and its hinted advances are ignored. `LIGHT` hinting snaps outlines vertically only
 (baselines, x-height and horizontal stems to whole pixels), so images stay consistent with unhinted advances.
 

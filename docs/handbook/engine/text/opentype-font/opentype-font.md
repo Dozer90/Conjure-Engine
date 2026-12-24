@@ -107,10 +107,10 @@ class CONJURE_API opentype_font
 
 #### `kerning_pairs` {#function-kerning-pairs}
 
-<div class="function-declaration" id="function-kerning-pairs-1"><pre><code>[[<span class="na">nodiscard</span>]] std::vector&lt;<a href="glyph-kerning.html">glyph_kerning</a>&gt; kerning_pairs(
+<div class="function-declaration" id="function-kerning-pairs-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;std::vector&lt;<a href="glyph-kerning.html">glyph_kerning</a>&gt;&gt; kerning_pairs(
     std::span&lt;<span class="k">const</span> <a href="../../core/types.html#symbol-u16">u16</a>&gt; glyphs) <span class="k">const</span>;</code></pre></div>
 
-<p>The kerning of every ordered pair of <code>glyphs</code> that <code><a href="#function-kerning-1">kerning</a>()</code> does not give 0, exactly as it gives it: left glyphs in list order, and for each the right glyphs in list order. It reads each GPOS pair adjustment subtable&#x27;s coverage and classes once per glyph, where a <code><a href="#function-kerning-1">kerning</a>()</code> call per pair reads them again for every pair, so an importer fills a whole glyph set&#x27;s kerning with it.</p>
+<p>The kerning of every ordered pair of <code>glyphs</code> that <code><a href="#function-kerning-1">kerning</a>()</code> does not give 0, exactly as it gives it: left glyphs in list order, and for each the right glyphs in list order. It reads each GPOS pair adjustment subtable&#x27;s coverage and classes once per glyph, where a <code><a href="#function-kerning-1">kerning</a>()</code> call per pair reads them again for every pair, so an importer fills a whole glyph set&#x27;s kerning with it. <code>OUT_OF_RANGE</code>, with a sentence saying why, when that would take more than <code>MAX_KERNING_READS</code>.</p>
 
 #### `metrics` {#function-metrics}
 
