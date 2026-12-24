@@ -59,6 +59,9 @@ namespace conjure::engine {
     struct ui_project_settings {
         std::string registry = {};      // "registry": the .uiregistry.json the game's UI loads; empty = no game UI
         std::string defaultFont = {};   // "default_font": a font document; empty = no implicit family
+        // "engine_font_fallback": every font's fallback chain ends with the engine font (19 12.1.16). parse() does not
+        // read it yet, so only code sets it.
+        bool engineFontFallback = false;
         ui_text_settings text = {};     // "text"
 
         [[nodiscard]] bool operator==(const ui_project_settings &) const = default;

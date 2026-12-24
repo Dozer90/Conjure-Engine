@@ -12,6 +12,7 @@
 #include "conjure/core/log.h"
 #include "conjure/ecs/scheduler.h"
 #include "conjure/ecs/system_phase.h"
+#include "conjure/text/font_document.h"
 #include "conjure/text/glyph_pool.h"
 #include "conjure/text/text_layout.h"
 #include "conjure/ui/draw_data.h"
@@ -334,6 +335,7 @@ void ui_subsystem::shutdown(engine_context &context) {
     mDocuments.clear();
     mRegistry = {};
     mDefaultFontHold = {};
+    mEngineFontHold = {};
     context.ui = nullptr;
     mRuntime.reset();
     mFonts.reset();
@@ -406,6 +408,7 @@ core::result<void> ui_subsystem::start_game(const ui_project_settings &settings)
     }
     use_default_font(settings.defaultFont);
     hold_default_font();
+    hold_engine_font(settings.engineFontFallback);
     install_router();
 
     for (const ui::registry_instance &entry : entries->instances) {
@@ -461,6 +464,7 @@ void ui_subsystem::stop_game() {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "ui_subsystem::stop_game is main-thread only");
     if (mRuntime != nullptr) {
         mRuntime->destroy_all_instances();
+        hold_engine_font(false);
     }
     mDocuments.clear();
     mRegistry = {};
@@ -555,6 +559,44 @@ void ui_subsystem::hold_default_font() {
     mDefaultFontHold = std::move(loaded).value();
 }
 
+void ui_subsystem::hold_engine_font(bool wanted) {
+    const bool held = mEngineFontHold.is_bound();
+    mEngineFontHold = {};
+    if (wanted) {
+        assets::asset_manager &assets = *mServices->assetManager;
+        const std::optional<assets::asset_id> font = assets.find(text::ENGINE_FONT_DOCUMENT);
+        if (!font.has_value()) {
+            CONJURE_LOG_ERROR(
+              LOG_ENGINE,
+              "ui: ui.engine_font_fallback is on and the engine font '{}' is not a known asset; a character no font of "
+              "a text has draws as tofu",
+              text::ENGINE_FONT_DOCUMENT
+            );
+        } else {
+            core::result<assets::asset_handle> loaded =
+              assets.load_blocking(*font, assets::blocking_load_warning::EXPECTED);
+            if (loaded.has_value()) {
+                mEngineFontHold = std::move(loaded).value();
+            } else {
+                CONJURE_LOG_ERROR(
+                  LOG_ENGINE,
+                  "ui: ui.engine_font_fallback is on and the engine font did not load ({}); a character no font of a "
+                  "text has draws as tofu",
+                  loaded.get_error().to_string()
+                );
+            }
+        }
+    }
+    if (held || mEngineFontHold.is_bound()) {
+        use_engine_font();
+    }
+}
+
+void ui_subsystem::use_engine_font() {
+    const text::font_family *family = mEngineFontHold.get<text::font_family>();
+    mRuntime->set_global_font_fallback(family != nullptr ? *family : text::font_family{});
+}
+
 void ui_subsystem::refresh_surface() noexcept {
     const game_ui_surface fallback = {};
     const game_ui_surface &surface =
@@ -606,6 +648,10 @@ void ui_subsystem::handle_asset_event(const assets::asset_event &event) {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     measured = measured || event.type == assets::asset_type_traits<renderer::texture_asset>::id();
 #endif
+    if (mEngineFontHold.is_bound() && event.id == mEngineFontHold.id()) {
+        // A reload made another family.
+        use_engine_font();
+    }
     if (measured) {
         mRuntime->invalidate_content();
     }

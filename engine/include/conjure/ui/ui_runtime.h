@@ -156,6 +156,13 @@ namespace conjure::ui {
             void set_font_provider(const font_provider *provider) noexcept;
 
             /// <summary>
+            /// Sets the family that ends every font's fallback chain, for a character no family of the chain has (19
+            /// 12.1.16); the tofu family for none. Shares the family's payload, so it need not outlive the call; every
+            /// measure is taken again. Main thread.
+            /// </summary>
+            void set_global_font_fallback(const text::font_family &family) noexcept;
+
+            /// <summary>
             /// Takes every measure again at the next step 4: a font family finished loading or reloaded, or an image
             /// changed size, so text and images may measure differently with no value written. Main thread.
             /// </summary>

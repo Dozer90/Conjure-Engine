@@ -432,6 +432,12 @@ namespace conjure::ui {
         mState->invalidate_content();
     }
 
+    void ui_runtime::set_global_font_fallback(const text::font_family &family) noexcept {
+        CONJURE_ASSERT(mState->game.is_owner_thread(), "ui_runtime::set_global_font_fallback: not the owner thread");
+        mState->layouts.set_global_fallback(family);
+        mState->invalidate_content();
+    }
+
     void ui_runtime::invalidate_content() noexcept {
         CONJURE_ASSERT(mState->game.is_owner_thread(), "ui_runtime::invalidate_content: not the owner thread");
         mState->invalidate_content();

@@ -75,6 +75,11 @@ namespace conjure::text {
     inline constexpr std::string_view FONT_DOCUMENT_EXTENSION = ".font.json";
 
     /// <summary>
+    /// The engine font (Inter), which every project can use with no import.
+    /// </summary>
+    inline constexpr std::string_view ENGINE_FONT_DOCUMENT = "engine://fonts/inter/inter.font.json";
+
+    /// <summary>
     /// The generated glyph list's "format", the newest "version" this build reads, and its file name ending: the list
     /// of `inter.font.json` is `inter.glyphs.json`, beside it.
     /// </summary>

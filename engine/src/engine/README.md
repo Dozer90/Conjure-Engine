@@ -185,7 +185,9 @@ PICTURE mode, the game picture's size over the window's size in WINDOW mode). `p
 renderer's loaded texture assets), the font provider (loaded font families, `ui.default_font` for the null id, the
 tofu fallback while a family loads), the UI event queue as the script runtime's event source, and in a runtime creates
 the registry's STARTUP instances before the startup scene, after loading the `ui.default_font` family, which it holds
-resident while they exist (a family that does not load is one ERROR, and its text draws the tofu family); the editor
+resident while they exist (a family that does not load is one ERROR, and its text draws the tofu family), and with
+`ui_project_settings::engineFontFallback` the engine font too, which the runtime then puts at the end of every font's
+fallback chain (`ui_runtime::set_global_font_fallback`; `project.json` does not carry the setting yet); the editor
 creates them at Play
 (`application::start_game_ui`, given the ui settings of the project it edits, which may have gained `ui.registry` or
 a new `ui.default_font` since startup) and destroys them at Stop (`stop_game_ui`). `engine.ui_publish` and `engine.ui_update`

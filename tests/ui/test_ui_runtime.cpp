@@ -1,14 +1,18 @@
 #include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/doctest.h"
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/truetype_builder.h"
+#include "text_test_support.h"
 #include "ui_paint_support.h"
 #include "ui_test_support.h"
 
+#include "conjure/ui/draw_data.h"
 #include "conjure/ui/ui_runtime.h"
 
 #include "conjure/core/error.h"
 #include "conjure/core/jobs/dedicated_thread.h"
 #include "conjure/core/log.h"
+#include "conjure/core/math.h"
 #include "conjure/text/text_layout.h"
 
 #include <algorithm>
@@ -305,6 +309,42 @@ TEST_SUITE("ui/ui_runtime") {
         }
         CHECK(rig.runtime.counters().layoutsRun == layouts + 5);
         CHECK(logs.count(core::log_level::WARN) == warnings);
+    }
+
+    TEST_CASE("ui_runtime - a global font fallback draws what the labels' font lacks, and every label measures again") {
+        runtime_rig rig = {};
+        rig.create_shown();
+        rig.frame();
+        const auto positions = [&rig]() {
+            const draw_data &drawn = CONJURE_REQUIRE_NOT_NULL(rig.runtime.draw_data_of(GAME_CONTEXT));
+            std::vector<math::vec2> found = {};
+            for (const draw_vertex &vertex : drawn.vertices) {
+                found.push_back(vertex.position);
+            }
+            return found;
+        };
+        const std::vector<math::vec2> without = positions();
+        const runtime_counters settled = rig.runtime.counters();
+
+        // The test font has no 'P', and in this family of the same font 'P' is its 'a' with a cell twice as wide.
+        conjure::testing::ligature_font_options options = {};
+        options.extraCharacters = {{u'P', conjure::testing::glyph_id(conjure::testing::ligature_glyph::LETTER_A)}};
+        text::testing::text_import_fixture fontFixture = {};
+        const text::font_family wide = text::testing::edited_family(
+          fontFixture.family_of(conjure::testing::make_ligature_font(options)),
+          [](text::detail::font_family_data &data) {
+              data.faces[0].unitsPerEm = 500;
+          }
+        );
+        rig.runtime.set_global_font_fallback(wide);
+        rig.frame();
+        CHECK(rig.runtime.counters().layoutsRun == settled.layoutsRun + 1);
+        CHECK(rig.runtime.counters().paintsRun == settled.paintsRun + 1);
+        CHECK(positions() != without);
+
+        rig.runtime.set_global_font_fallback(text::font_family::create_fallback());
+        rig.frame();
+        CHECK(positions() == without);
     }
 
     TEST_CASE("ui_runtime - a frame that drew stand-in glyphs paints again until every glyph is resident") {

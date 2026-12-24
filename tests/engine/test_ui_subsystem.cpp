@@ -360,6 +360,54 @@ namespace {
         return ui_subsystem_project(directory, engine_test::inline_config(), settings, UI_SUBSYSTEM_LABEL_REGISTRY);
     }
 
+    /// <summary>
+    /// An editor of a project whose default font is a RASTER one baked with the Latin letters only, and whose label
+    /// has a Cyrillic letter too.
+    /// </summary>
+    [[nodiscard]] application_desc ui_subsystem_two_script_project(const temp_directory &directory) {
+        ui_subsystem_write(
+          directory.path() / "assets" / "fonts" / "pixel.font.json",
+          R"({"format": "conjure.font", "version": 1, "faces": {"regular": "pixel.ttf"},
+            "render": {"mode": "RASTER", "raster": {"sizes": [24], "scales": [1]}},
+            "glyphs": {"sets": ["BASIC_LATIN"]}})"
+        );
+        std::error_code copyError = {};
+        std::filesystem::copy_file(
+          core::executable_directory() / "engine" / "fonts" / "inter" / "Inter-Regular.ttf",
+          directory.path() / "assets" / "fonts" / "pixel.ttf",
+          copyError
+        );
+        REQUIRE_FALSE(copyError);
+        ui_subsystem_write(
+          directory.path() / "assets" / "ui" / "label.ui.json",
+          R"({"format": "conjure.ui", "version": 1, "kind": "SCREEN",
+            "nextNodeId": 3, "nextMemberId": 1, "contract": {"name": "LabelHud", "properties": [], "events": []},
+            "root": {"id": 1, "type": "panel", "name": "Root", "colour": [0, 0, 0, 0], "children": [
+              {"id": 2, "type": "label", "name": "Player", "text": "Name \u0416", "size": 24, "layout": {
+                "pivot": [0, 0], "x": {"anchor": 0, "position": 0, "size": {"mode": "FIT"}},
+                "y": {"anchor": 0, "position": 0}}}]},
+            "bindings": [], "routes": []})"
+        );
+        engine_config config = engine_test::inline_config();
+        config.editor = true;
+        const std::string uiMember = std::format(
+          R"("ui": {{"registry": "{}", "default_font": "assets://fonts/pixel.font.json"}})",
+          UI_SUBSYSTEM_REGISTRY_PATH
+        );
+        return ui_subsystem_project(directory, config, uiMember, UI_SUBSYSTEM_LABEL_REGISTRY);
+    }
+
+    /// <summary>
+    /// How many draw commands of the GAME context take their glyphs from 'source'.
+    /// </summary>
+    [[nodiscard]] usize ui_subsystem_text_commands(application &app, ui::glyph_page_ref::source source) {
+        const ui::draw_data &drawn =
+          CONJURE_REQUIRE_NOT_NULL(CONJURE_REQUIRE_NOT_NULL(app.context().ui).draw_data_of(ui::GAME_CONTEXT));
+        return static_cast<usize>(std::ranges::count_if(drawn.commands, [source](const ui::draw_command &command) {
+            return command.material == ui::draw_material::COVERAGE_TEXT && command.glyphs.from == source;
+        }));
+    }
+
     [[nodiscard]] usize ui_subsystem_errors_naming(const log_capture &logs, std::string_view text) {
         const std::vector<std::string> errors = logs.messages(core::log_level::ERR);
         return static_cast<usize>(std::ranges::count_if(errors, [text](const std::string &error) {
@@ -1092,6 +1140,69 @@ TEST_SUITE("engine/ui_subsystem") {
         CHECK(ui_subsystem_errors_naming(logs, "import of assets://fonts/broken.font.json failed") == 1);
         CHECK(ui_subsystem_errors_naming(logs, "ui.default_font 'assets://fonts/broken.font.json' did not load") == 1);
         CHECK(ui_subsystem_errors_naming(logs, "finds no default font") == 0);
+        app.shutdown();
+    }
+
+    TEST_CASE("ui_subsystem - with the engine font fallback on, the engine font draws what a game's font lacks") {
+        const log_capture logs = {};
+        temp_directory directory("engine_ui_subsystem_engine_fallback");
+        application app(ui_subsystem_two_script_project(directory));
+        CONJURE_REQUIRE_OK(app.initialise());
+        assets::asset_manager &assets = CONJURE_REQUIRE_NOT_NULL(app.context().assets);
+        const std::optional<assets::asset_id> inter = assets.find(UI_SUBSYSTEM_INTER);
+        REQUIRE(inter.has_value());
+        CHECK(assets.state_of(*inter) == assets::asset_state::UNLOADED);
+
+        ui_project_settings settings = ui_subsystem_settings(app);
+        settings.engineFontFallback = true;
+        CONJURE_REQUIRE_OK(app.start_game_ui(settings));
+        CHECK(assets.state_of(*inter) == assets::asset_state::LOADED);
+        ui_subsystem_show_hud(app);
+        CHECK(ui_subsystem_text_commands(app, ui::glyph_page_ref::source::FONT_PAGE) == 1);
+        CHECK(ui_subsystem_text_commands(app, ui::glyph_page_ref::source::DYNAMIC_POOL) == 1);
+        CHECK_FALSE(logs.contains("TEXT_CHARACTER_MISSING"));
+        app.stop_game_ui();
+
+        // The next Play has it off: the letter is the RASTER font's own missing glyph.
+        settings.engineFontFallback = false;
+        CONJURE_REQUIRE_OK(app.start_game_ui(settings));
+        ui_subsystem_show_hud(app);
+        CHECK(ui_subsystem_text_commands(app, ui::glyph_page_ref::source::FONT_PAGE) == 1);
+        CHECK(ui_subsystem_text_commands(app, ui::glyph_page_ref::source::DYNAMIC_POOL) == 0);
+        CHECK(logs.contains("TEXT_CHARACTER_MISSING: ") == static_cast<bool>(CONJURE_DEV_TOOLS_ENABLED));
+        app.stop_game_ui();
+        app.shutdown();
+    }
+
+    TEST_CASE("ui_subsystem - a game's text draws with its fonts when the start put their imports off") {
+        const log_capture logs = {};
+        temp_directory directory("engine_ui_subsystem_deferred_fonts");
+        application_desc desc = ui_subsystem_two_script_project(directory);
+        desc.config.assets.deferStartupImports = true;
+        application app(std::move(desc));
+        CONJURE_REQUIRE_OK(app.initialise());
+        const assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(app.context().assetDatabase);
+        assets::asset_manager &assets = CONJURE_REQUIRE_NOT_NULL(app.context().assets);
+        const std::optional<assets::asset_id> pixel = assets.find("assets://fonts/pixel.font.json");
+        const std::optional<assets::asset_id> inter = assets.find(UI_SUBSYSTEM_INTER);
+        REQUIRE(pixel.has_value());
+        REQUIRE(inter.has_value());
+        CHECK(database.is_import_deferred(*pixel));
+        CHECK(database.is_import_deferred(*inter));
+
+        ui_project_settings settings = ui_subsystem_settings(app);
+        settings.engineFontFallback = true;
+        CONJURE_REQUIRE_OK(app.start_game_ui(settings));
+        CHECK_FALSE(database.is_import_deferred(*pixel));
+        CHECK_FALSE(database.is_import_deferred(*inter));
+        CHECK(assets.state_of(*pixel) == assets::asset_state::LOADED);
+        CHECK(assets.state_of(*inter) == assets::asset_state::LOADED);
+        ui_subsystem_show_hud(app);
+        CHECK(ui_subsystem_text_commands(app, ui::glyph_page_ref::source::FONT_PAGE) == 1);
+        CHECK(ui_subsystem_text_commands(app, ui::glyph_page_ref::source::DYNAMIC_POOL) == 1);
+        CHECK_FALSE(logs.contains("TEXT_CHARACTER_MISSING"));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+        app.stop_game_ui();
         app.shutdown();
     }
 
