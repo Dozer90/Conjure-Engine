@@ -319,10 +319,11 @@ A `draw_command` draws `indexCount` indices from `firstIndex` under one `clip` r
 | `SDF_TEXT` | the vertex colour, its alpha times a signed distance field page's coverage | `glyphs` and `effect` |
 | `COVERAGE_TEXT` | the vertex colour, its alpha times a coverage page | `glyphs` |
 
-The material order matches the renderer's `ui_material`. A `glyph_page_ref` names a page by `font` and `page`, `from`
-a font document (`FONT_PAGE`) or the dynamic glyph pool (`DYNAMIC_POOL`). A `text_effect` holds `softness` and
-`edgeGain`. The game UI's paint writes `SOLID`, `IMAGE` and `COVERAGE_TEXT`; see
-[Layout and paint](layout-and-paint.md).
+The material order matches the renderer's `ui_material`. A `glyph_page_ref` names a page by `font` and `page`, `from` a
+font document (`FONT_PAGE`) or the dynamic glyph pool (`DYNAMIC_POOL`). For a font document, `family` is the identity of
+the payload that holds the page, so a command painted before a reload finds no page instead of the wrong glyphs. A
+`text_effect` holds `softness` and `edgeGain`. The game UI's paint writes `SOLID`, `IMAGE`, `COVERAGE_TEXT` for DYNAMIC
+and RASTER fonts and `SDF_TEXT` for SDF fonts; see [Layout and paint](layout-and-paint.md).
 <!-- doc-content:body:end -->
 
 ## Functions

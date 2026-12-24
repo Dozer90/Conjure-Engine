@@ -149,7 +149,13 @@ class CONJURE_API ui_runtime
 
 <div class="function-declaration" id="function-invalidate-content-1"><pre><code><span class="k">void</span> invalidate_content() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Takes every measure again at the next step 4: a font family finished loading or reloaded, or an image changed size, so text and images may measure differently with no value written. Main thread.</p>
+<p>Takes every measure again at the next step 4: an image changed size, so it may measure differently with no value written. Main thread.</p>
+
+#### `invalidate_fonts` {#function-invalidate-fonts}
+
+<div class="function-declaration" id="function-invalidate-fonts-1"><pre><code><span class="k">void</span> invalidate_fonts() <span class="k">noexcept</span>;</code></pre></div>
+
+<p><code><a href="#function-invalidate-content-1">invalidate_content</a>()</code> for fonts: a family finished loading, reloaded or went, or the default font changed. The glyphs of every label are also rasterised ahead again. Main thread.</p>
 
 #### `is_alive` {#function-is-alive}
 
@@ -195,6 +201,13 @@ class CONJURE_API ui_runtime
     <span class="k">const</span> <a href="../providers/font-provider.html">font_provider</a> *provider) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Installs the font provider layout and paint ask (<code>nullptr</code> removes it: every label draws as tofu); every measure is taken again. Main thread.</p>
+
+#### `set_global_font_fallback` {#function-set-global-font-fallback}
+
+<div class="function-declaration" id="function-set-global-font-fallback-1"><pre><code><span class="k">void</span> set_global_font_fallback(
+    <span class="k">const</span> <a href="../../text/text-layout/font-family.html">text::font_family</a> &amp;family) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Sets the family that ends every font&#x27;s fallback chain, for a character no family of the chain has; the tofu family for none. Shares the family&#x27;s payload, so it need not outlive the call; every measure is taken again. Main thread.</p>
 
 #### `set_image_metrics_provider` {#function-set-image-metrics-provider}
 

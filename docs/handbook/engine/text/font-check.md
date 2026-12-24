@@ -19,6 +19,19 @@ kind: header
 |---|---|
 | [`character_range`](font-check/character-range.md) | An inclusive range of characters. |
 
+## Enumerations
+
+### `font_outlines` {#symbol-font-outlines}
+
+```cpp
+enum class font_outlines : u8 {
+    TRUE_TYPE = 0,      // 'glyf' only: stb_truetype
+    TRUE_TYPE_OR_CFF    // also the 'CFF ' table of an OpenType .otf: FreeType
+};
+```
+
+The outlines the caller&#x27;s rasteriser reads.
+
 ## Constants
 
 | Name | Type | Value | Description |
@@ -34,9 +47,11 @@ kind: header
 
 <div class="function-declaration" id="function-check-font-data-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; check_font_data(
     std::span&lt;<span class="k">const</span> std::byte&gt; data,
-    std::span&lt;<span class="k">const</span> <a href="font-check/character-range.html">character_range</a>&gt; characters);</code></pre></div>
+    std::span&lt;<span class="k">const</span> <a href="font-check/character-range.html">character_range</a>&gt; characters,
+    <a href="font-check.html#symbol-font-outlines">font_outlines</a> outlines = font_outlines::TRUE_TYPE,
+    <a href="opentype-font.html#symbol-character-map-rule">character_map_rule</a> rule = character_map_rule::STB_TRUETYPE);</code></pre></div>
 
-<p>Checks that a rasteriser can load the data and give every character of the ranges a glyph without reading outside it (see the header comment); <code>INVALID_ARGUMENT</code> with a sentence saying what is wrong otherwise. The ranges should hold some printable ASCII, which the check requires a glyph for.</p>
+<p>Checks that a rasteriser can load the data and give every character of the ranges a glyph without reading outside it (see the header comment); <code>INVALID_ARGUMENT</code> with a sentence saying what is wrong otherwise. The ranges should hold some printable ASCII, which the check requires a glyph for. <code>rule</code> is how the caller gets its characters&#x27; glyphs: the one it gives <code>opentype_font::parse</code>, or the default where the rasteriser maps them itself.</p>
 
 <!-- doc-content:notes:start -->
 

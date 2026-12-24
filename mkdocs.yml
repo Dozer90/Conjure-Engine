@@ -1637,12 +1637,19 @@ nav:
                   - "font_document": handbook/engine/text/font-document/font-document.md
                   - "font_dynamic_settings": handbook/engine/text/font-document/font-dynamic-settings.md
                   - "font_faces": handbook/engine/text/font-document/font-faces.md
+                  - "font_glyph_list": handbook/engine/text/font-document/font-glyph-list.md
                   - "font_glyphs": handbook/engine/text/font-document/font-glyphs.md
                   - "font_licence": handbook/engine/text/font-document/font-licence.md
+                  - "font_origin": handbook/engine/text/font-document/font-origin.md
+                  - "font_origin_file": handbook/engine/text/font-document/font-origin-file.md
                   - "font_raster_settings": handbook/engine/text/font-document/font-raster-settings.md
                   - "font_raster_sizes": handbook/engine/text/font-document/font-raster-sizes.md
                   - "font_render_settings": handbook/engine/text/font-document/font-render-settings.md
                   - "font_sdf_settings": handbook/engine/text/font-document/font-sdf-settings.md
+              - "glyph_atlas.h":
+                  - handbook/engine/text/glyph-atlas.md
+                  - "glyph_atlas": handbook/engine/text/glyph-atlas/glyph-atlas.md
+                  - "glyph_atlas_size": handbook/engine/text/glyph-atlas/glyph-atlas-size.md
               - "glyph_pool.h":
                   - handbook/engine/text/glyph-pool.md
                   - "glyph_key": handbook/engine/text/glyph-pool/glyph-key.md
@@ -1661,14 +1668,18 @@ nav:
               - "register.h": handbook/engine/text/register.md
               - "text_layout.h":
                   - handbook/engine/text/text-layout.md
+                  - "font_chain_glyph": handbook/engine/text/text-layout/font-chain-glyph.md
                   - "font_family": handbook/engine/text/text-layout/font-family.md
                   - "font_licence_record": handbook/engine/text/text-layout/font-licence-record.md
                   - "laid_out_text": handbook/engine/text/text-layout/laid-out-text.md
                   - "layout_cache": handbook/engine/text/text-layout/layout-cache.md
                   - "layout_cache::entry": handbook/engine/text/text-layout/layout-cache-entry.md
+                  - "layout_cache::line_end": handbook/engine/text/text-layout/layout-cache-line-end.md
+                  - "layout_cache::missing_character": handbook/engine/text/text-layout/layout-cache-missing-character.md
                   - "layout_request": handbook/engine/text/text-layout/layout-request.md
                   - "line_metrics": handbook/engine/text/text-layout/line-metrics.md
                   - "positioned_glyph": handbook/engine/text/text-layout/positioned-glyph.md
+                  - "text_line": handbook/engine/text/text-layout/text-line.md
                   - "text_metrics": handbook/engine/text/text-layout/text-metrics.md
                   - "text_style": handbook/engine/text/text-layout/text-style.md
               # END GENERATED HEADER NAV

@@ -18,7 +18,7 @@ placed and sized, the order elements are drawn in, and how the player clicks a b
 |---|---|---|
 | `panel` | A rectangle in its `colour`. It holds other elements. | `children` |
 | `image` | A picture stretched over its rectangle, or, with no picture, a rectangle in its `colour`. | `image` |
-| `label` | One line of text. | `text`, `font`, `size` |
+| `label` | Text. | `text`, `font`, `size` |
 | `button` | A rectangle in its `colour` that the player clicks. It holds other elements. | `children`, `enabled` |
 
 Every element has these members as well:
@@ -57,7 +57,7 @@ rectangle and tinted by `colour`, which defaults to white `[1, 1, 1, 1]`: white 
 
 | Member | What it holds | Default |
 |---|---|---|
-| `text` | The text to show, on one line. | `""` |
+| `text` | The text to show. Write `\n` in it to start a new line. | `""` |
 | `font` | The asset path of a font, such as `"assets://fonts/ui.font.json"`. | the project's default font |
 | `size` | The text's size in reference units ([Sizes on any screen](#sizes-on-any-screen)), above 0. | `16` |
 | `colour` | The text's colour. | white, `[1, 1, 1, 1]` |
@@ -66,9 +66,10 @@ A label with no `font` uses the default font that the project's settings name. W
 as boxes ([Text with no font](fonts.md#text-with-no-font)). [Fonts](fonts.md) explains fonts and how to add your
 own.
 
-A label draws its text on one line. If its width is not `FIT` ([Size](#size)) and the text is wider, the text is cut
-after the last character that fits. A label with no width, such as a `FIXED` width of 0 or a stretched axis whose
-`insets` meet or cross ([Stretched](#stretched)), draws no text.
+Each `\n` in the text starts a new line, and the lines begin at the label's left edge. Text does not wrap by itself: if
+the label's width is not `FIT` ([Size](#size)) and a line is wider, that line is cut after the last character that fits.
+A label with no width, such as a `FIXED` width of 0 or a stretched axis whose `insets` meet or cross
+([Stretched](#stretched)), draws no text.
 
 ### Button
 
@@ -162,9 +163,9 @@ On an axis anchored at a point, `size` sets the element's size:
 | `min` | The smallest size, 0 or more. |
 | `max` | The largest size, 0 or more. |
 
-`FIT` measures the content: a label's text on one line, at its `size`, or an image's picture at its own size, scaled
-([Sizes on any screen](#sizes-on-any-screen)). A panel, a button and an image with no picture have no content, so
-they measure 0.
+`FIT` measures the content: for a label, its widest line and the height of all its lines at its `size`; for an image,
+its picture at its own size, scaled ([Sizes on any screen](#sizes-on-any-screen)). A panel, a button and an image with
+no picture have no content, so they measure 0.
 
 `min` and `max` apply to both kinds of axis. The element grows or shrinks about its pivot.
 

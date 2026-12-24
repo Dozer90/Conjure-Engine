@@ -96,13 +96,14 @@ family is no longer the one it was measured with. What measuring reads:
 
 | Element | Content |
 |---|---|
-| label | its text laid out on one line in its family at its size times the scale; zero when it cannot be laid out |
+| label | its text in its family at its size times the scale, a line for each line end: the widest line and the height of all; zero when it cannot be laid out |
 | image | its texture's size times the scale, from the image metrics provider; zero with no image or no provider |
 | panel, button | zero: give their axes a `FIXED` size or stretch them |
 
 An image the provider does not know yet measures 0, and the tree asks again at the next layout. When a font family
 finishes loading or reloads, or an image metrics provider is installed or replaced, a measure can be stale with no
-property changed: the runtime's `invalidate_content()` then drops every measure and marks layout. The providers are
+property changed: the runtime's `invalidate_fonts()` and `invalidate_content()` then drop every measure and mark
+layout. The providers are
 described in [Running the game UI](running-game-ui.md#providers); font families and the tofu family in
 [Laying out text](../../text/guides/laying-out-text.md), font assets in
 [Fonts and import](../../text/guides/fonts-and-import.md).
@@ -118,11 +119,15 @@ Paint draws the context's shown instances, in presentation order and in tree ord
 `draw_data`, and rebuilds the hit list. A frame of text is complete: a glyph asked for this frame is drawn this
 frame. Paint does that in three phases.
 
-1. **Look up.** Every shown label of every presented tree lays out its text and looks up its glyphs in the dynamic
-   glyph pool, before anything is drawn. Glyphs outside the clip are skipped, so a 64 KiB label costs only what it
-   shows. Below the family's subpixel size a glyph is keyed by its pen's quarter pixel; above it the pen snaps to a
-   whole pixel. A missing character (glyph 0) or a family that is the tofu family answers `TOFU` without asking the
-   pool. A label that is fully transparent or has no text looks up nothing.
+1. **Look up.** Every shown label of every presented tree lays out its text and looks up its glyphs, before anything is
+   drawn: those of a DYNAMIC family in the dynamic glyph pool, those of a RASTER or SDF family in the family's baked
+   pages. One label can use both, since each glyph comes from the first font of the fallback chain that has it. Glyphs
+   outside the clip are skipped, so a 64 KiB label costs only what it shows. A DYNAMIC glyph, and a
+   RASTER one at a baked size, has its pen snapped: to a quarter pixel, which chooses the image, below the family's
+   subpixel size, else to a whole pixel. A pixel font snaps to whole pixels at every size, and an SDF glyph or another
+   scaled RASTER one stays where the pen is. A character no font has is glyph 0, the
+   font's own missing-character glyph. The tofu family answers `TOFU` without asking the pool. A label that is fully
+   transparent or has no text looks up nothing.
 2. **Rasterise.** The pool rasterises the frame's requests once, on the job system when the runtime has one, and
    each `REQUESTED` answer is replaced by the pool's result.
 3. **Draw.** The elements are drawn:
@@ -131,21 +136,34 @@ frame. Paint does that in three phases.
 |---|---|
 | panel, button | one `SOLID` quad of its colour; nothing when the colour is fully transparent |
 | image | one `IMAGE` quad of its texture in its tint, or a `SOLID` quad of the tint with no image |
-| label | a `COVERAGE_TEXT` quad per glyph from the pool's pages; the tofu box (four `SOLID` quads) for a `TOFU` answer; a `FALLBACK` glyph scaled from its nearest cached size |
+| label | a `COVERAGE_TEXT` quad per glyph from the pool's pages or a RASTER family's, an `SDF_TEXT` quad from an SDF family's, with the edge gain of its scale as its effect; a `FALLBACK` glyph scaled from its nearest cached size; the tofu box (four `SOLID` quads) for a `TOFU` answer, and for a missing-character glyph without ink |
 
-A label with a `FIT` width shows its whole text; any other width cuts the text at the last glyph that fits.
-Rectangles snap to whole pixels. The snapped rectangle places a label's text, but the text is laid out in the label's
-own width, before snapping and in 64ths of a pixel: snapping can take almost a pixel off, which would cut the last
-character of a text that fits, at some positions only. The draw writer appends four vertices and six indices per quad, drops quads with no
-area, and extends the last command when a quad has the same material, texture, page and clip, so adjacent quads of
-one material merge. A hidden element and its children draw nothing. An empty surface draws nothing and leaves
-nothing to hit. The painter keeps its scratch buffers, so a steady frame allocates nothing.
+Each line of a label starts at its left edge. A label with a `FIT` width shows its whole text; any other width cuts each
+line at the last glyph that fits. Labels do not wrap or shrink their text yet. Rectangles snap to whole pixels. The
+snapped rectangle places a label's text, but the text is laid out in the label's own width, before snapping and in 64ths
+of a pixel: snapping can take almost a pixel off, which would cut the last character of a text that fits, at some
+positions only. The draw writer appends four vertices and six indices per quad, drops quads with no area, and extends
+the last command when a quad has the same material, texture, page, clip and text effect, so adjacent quads of one
+material merge. A hidden element and its children draw nothing. An empty surface draws nothing and leaves nothing to
+hit. The painter keeps its scratch buffers, so a steady frame allocates nothing.
 
 > [!WARNING]
 > The pool's `begin_frame()` belongs to the caller, once per frame before any context paints; the runtime calls it
 > in step 4. A glyph the full pool turns away draws the tofu box, and one past the frame's rasterise budget draws
 > scaled from a cached size: the runtime paints again next frame until every glyph is resident. See
 > [The glyph pool](../../text/guides/glyph-pool.md) for the pool's answers and budgets.
+
+## Text rasterised ahead
+
+A screen's first frame would ask the pool for all its glyphs at once. So after paint the runtime queues the glyphs of
+labels that do not show yet, and the pool rasterises them with the budget the frame left
+([The glyph pool](../../text/guides/glyph-pool.md#rasterising-ahead)):
+
+- when an instance is made, and when `invalidate_fonts()` runs, the glyphs of its labels. Of the screen that shows, only
+  the hidden labels are queued, since its own paint rasterises the rest;
+- when the scale changes, those of every instance at the new scale, once it has lasted ten frames: while a window's edge
+  is dragged, every frame has another one;
+- last, the prewarm lists of the labels' families.
 
 ## The hit list
 

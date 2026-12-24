@@ -34,6 +34,7 @@ struct font_licence_record
 <tr><td>public</td><td><code class="signature">copyright</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">licenceText</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">notice</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">noticeText</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">type</code></td><td><code class="signature"><a href="../font-document.html#symbol-font-licence-type">font_licence_type</a></code></td><td><code class="signature">font_<wbr>licence_<wbr>type::<wbr>UNDECLARED</code></td><td></td></tr>
 </tbody>
 </table>

@@ -69,6 +69,7 @@ class hud_driver {
 | Hear an event or a property change | `subscribe(subscription_desc)`; deliveries come from `take_events()` |
 | Feed it input | `route_event(event)` with positions in surface pixels; `captures_pointer()` |
 | Give it image sizes and fonts | `set_image_metrics_provider()`, `set_font_provider()` |
+| End every font's fallback chain with one more font | `set_global_font_fallback(family)` |
 | Hide the UI without losing its layout | `set_surface(GAME_CONTEXT, {})` |
 | Get the frame's paint | `draw_data_of(GAME_CONTEXT)` after `update()`; `glyph_pool().dirty_pages()` to upload |
 | Prove a frame did no work | `counters()` |
@@ -170,10 +171,14 @@ The UI does work only when something changed, and only the work the change needs
 `counters()` counts the work since the runtime was created, and an idle frame moves none of them;
 `tests/ui/test_ui_runtime.cpp` proves each rule with them.
 
-Two things repaint without a write. A frame that drew stand-in glyphs (past the pool's rasterise budget, or turned
-away by a full pool) paints again until every glyph is resident, and so does a frame after the pool evicted a page.
-`invalidate_content()` drops every measure, so the next step 4 lays out and paints once: the engine calls it when a
-font family finishes loading or reloads, or an image changes size.
+Two things repaint without a write:
+
+- A frame that drew stand-in glyphs (past the pool's rasterise budget, or turned away by a full pool), or got no answer
+  for a glyph, paints again until every glyph is resident. So does a frame after the pool evicted a page.
+- `invalidate_content()` and `invalidate_fonts()` drop every measure, so the next step 4 lays out and paints once. The
+  engine calls the first when an image changes size, and the second when a font family finished loading, reloaded or
+  went, or the default font changed. `invalidate_fonts()` also has the glyphs of every label
+  [rasterised ahead](layout-and-paint.md#text-rasterised-ahead) again.
 
 ## The empty surface
 
@@ -229,10 +234,16 @@ class single_family final : public font_provider {
 
 > [!WARNING]
 > The family a provider returns must stay alive until the next step 4, so a provider that replaces a family (a font
-> reloaded) keeps the old one alive until then. The engine then calls `invalidate_content()` so labels measure again.
+> reloaded) keeps the old one alive until then. The engine then calls `invalidate_fonts()` so labels measure again.
 
-`glyph_pool()` is the dynamic glyph pool every context draws text from; after step 4 the renderer uploads its
-`dirty_pages()`, and a draw command's `glyph_page_ref` names one of its pages. The pool's settings come from
+`set_global_font_fallback(family)` gives the family that ends every font's fallback chain, for a character no font of
+the chain has ([Laying out text](../../text/guides/laying-out-text.md#fallback-fonts)). It shares the family's payload
+and takes every measure again; the tofu family means none. The UI subsystem passes the engine font while
+`ui_project_settings::engineFontFallback` is set. `project.json` does not carry that setting yet, so only code sets it.
+
+`glyph_pool()` is the dynamic glyph pool every context draws DYNAMIC text from; after step 4 the renderer uploads its
+`dirty_pages()`, and a draw command's `glyph_page_ref` names one of its pages, or a page of a RASTER or SDF font, whose
+pages the UI subsystem uploads when the font loads. The pool's settings come from
 `runtime_desc::pool`. See [The glyph pool](../../text/guides/glyph-pool.md) for its pages and budgets, and
 [Fonts and import](../../text/guides/fonts-and-import.md) for the font assets families come from.
 
@@ -265,7 +276,7 @@ main thread before paint draws.
 |---|---|
 | `explicit ui_runtime(const runtime_desc &)` | the runtime and its GAME context |
 | `ui_context &game_context()` / `ui_context *find_context(context_id)` | the contexts |
-| `void set_image_metrics_provider(const image_metrics_provider *)` / `void set_font_provider(const font_provider *)` / `void invalidate_content()` | providers and measures |
+| `void set_image_metrics_provider(const image_metrics_provider *)` / `void set_font_provider(const font_provider *)` / `void set_global_font_fallback(const text::font_family &)` / `void invalidate_content()` / `void invalidate_fonts()` | providers and measures |
 | `const text::glyph_pool &glyph_pool()` | the dynamic glyph pool |
 | `void set_surface(context_id, const math::rect &)` | the frame's surface |
 | `result<instance_handle> create_instance(context_id, const ui_document &)` / `result<void> destroy_instance(instance_handle)` / `void destroy_all_instances()` | instance lifetime |

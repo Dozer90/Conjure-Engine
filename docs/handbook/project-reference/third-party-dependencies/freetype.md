@@ -14,11 +14,11 @@ are in [Building and Configuration](../../development/building-and-configuration
 <!-- doc-content:body:start -->
 ## FreeType in the engine
 
-FreeType rasterises the glyphs of DYNAMIC text: a game font whose glyphs are drawn at the size the game draws them,
-into [the glyph pool](../../engine/text/guides/glyph-pool.md). That is its only job. Layout never asks it for
-anything: the font importer cooks the metrics, advances and kerning with the engine's own OpenType reader, and the
-cooked family hands FreeType only its font program. The editor's own interface draws through ImGui's stb_truetype, not
-FreeType.
+FreeType rasterises the glyphs of game fonts: those of DYNAMIC text while the game runs, at the size the game draws
+them, into [the glyph pool](../../engine/text/guides/glyph-pool.md), and those of RASTER and SDF fonts when they are
+imported ([Baking](../../engine/text/guides/fonts-and-import.md#baking)). Layout never asks it for anything: the font
+importer cooks the metrics, advances and kerning with the engine's own OpenType reader, and the cooked family hands
+FreeType only its font program. The editor's own interface draws through ImGui's stb_truetype, not FreeType.
 
 FreeType is linked into one shared library, `conjure_freetype`, a runtime component the engine loads at startup and
 that links no engine code. `conjure_shared` and the engine's libraries hold none of FreeType, and a game ships the

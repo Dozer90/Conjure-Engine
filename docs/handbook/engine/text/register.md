@@ -33,13 +33,19 @@ class dynamic_library;
 class importer_registry;
 ```
 
+### `jobs::job_system` {#symbol-jobs-job-system}
+
+```cpp
+class job_system;
+```
+
 ## Constants
 
 | Name | Type | Value | Description |
 |---|---|---|---|
 | <a id="variable-FONT_FILE_IMPORTER_ID"></a><code>FONT_FILE_IMPORTER_ID</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.text.font_<wbr>file_<wbr>importer"</span></code> |  |
 | <a id="variable-FONT_FILE_TYPE_NAME"></a><code>FONT_FILE_TYPE_NAME</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.text.font_file"</span></code> |  |
-| <a id="variable-FONT_IMPORTER_ID"></a><code>FONT_IMPORTER_ID</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.text.font_<wbr>importer"</span></code> | The importers&#x27; ids: .<code>font.json</code> documents, and the .ttf files and licence texts they name. |
+| <a id="variable-FONT_IMPORTER_ID"></a><code>FONT_IMPORTER_ID</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.text.font_<wbr>importer"</span></code> | The importers&#x27; ids: .<code>font.json</code> documents, and the .ttf and .otf files and licence texts they name. |
 | <a id="variable-FONT_LICENCE_IMPORTER_ID"></a><code>FONT_LICENCE_IMPORTER_ID</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.text.font_<wbr>licence_<wbr>importer"</span></code> |  |
 | <a id="variable-FONT_LICENCE_TYPE_NAME"></a><code>FONT_LICENCE_TYPE_NAME</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.text.font_<wbr>licence"</span></code> |  |
 | <a id="variable-FONT_TYPE_NAME"></a><code>FONT_TYPE_NAME</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.text.font"</span></code> | The asset types the module registers: the font document&#x27;s cooked family, the font files and the licence texts a document names. |
@@ -60,9 +66,10 @@ class importer_registry;
 
 <div class="function-declaration" id="function-register-asset-types-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; register_asset_types(
     <a href="../assets/asset-type-registry/asset-type-registry.html">assets::asset_type_registry</a> &amp;types,
-    <a href="../assets/asset-importer/importer-registry.html">assets::importer_registry</a> &amp;importers);</code></pre></div>
+    <a href="../assets/asset-importer/importer-registry.html">assets::importer_registry</a> &amp;importers,
+    <a href="../core/jobs/job-system/jobs-job-system.html">core::jobs::job_system</a> *jobs = nullptr);</code></pre></div>
 
-<p>Registers the three types and their importers. Main thread, from the assets subsystem&#x27;s startup. Errors are those of the two registries (<code>TYPE_DUPLICATE</code>, <code>ALREADY_EXISTS</code>, ...).</p>
+<p>Registers the three types and their importers. Main thread, from the assets subsystem&#x27;s startup. A <code>RASTER</code> or <code>SDF</code> font is baked on <code>jobs</code>, which must outlive the importers; without it, on the importing thread alone. Errors are those of the two registries (<code>TYPE_DUPLICATE</code>, <code>ALREADY_EXISTS</code>, ...).</p>
 
 #### `uninstall_glyph_rasteriser` {#function-uninstall-glyph-rasteriser}
 

@@ -325,8 +325,9 @@ The value survives `shutdown()`, and the next `initialise()` clears it.
 
 A runtime component is a shared library, built beside `conjure_runtime` and linking no engine code, that the engine
 loads only where a game needs it. There is one today: `freetype` (`conjure_freetype`), the rasteriser `DYNAMIC` fonts
-draw with (C++ guide: [The FreeType rasteriser](../../text/guides/freetype-rasteriser.md)). The engine loads its
-components at the end of the core startup, after the mounts and before any subsystem registers an asset type:
+draw with and the import bakes `RASTER` and `SDF` fonts with (C++ guide:
+[The FreeType rasteriser](../../text/guides/freetype-rasteriser.md)). The engine loads its components at the end of the
+core startup, after the mounts and before any subsystem registers an asset type:
 
 | Run | What loads | A component that does not load |
 |---|---|---|

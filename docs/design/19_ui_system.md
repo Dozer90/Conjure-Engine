@@ -515,17 +515,17 @@ for him are listed with their overrides in `owner_questions_4.md`, and those rev
 | D155 | The template action offers Flat copy and Keep base when the source has a base, and copies a source's UI script into `ui_scripts/` with its class renamed after the new contract. | The owner's overrides of `ui-lib-template-flat`, with his note ("make this an option when creating a new element from another"), and of `ui-lib-template-refuses-script`. | 18.10, 19.10, 20.1 |
 | D156 | Game UI with no camera (2026-12-15; the U0 exit sweep's ES1, option (a)). **The owner's ruling:** option (a), the UI-only view for the GAME target as a U1 row, and his note: UI not placed with `World Space` or `Camera Space` draws whether or not a camera exists. **Screen UI needs no camera:** an element of a GAME context placed by anchors against the context's surface (11.1), sized from the window, the headless target or the Game panel's picture and scaled by the context's scale policy, `UiScale` and, under `PHYSICAL`, the OS scale (6.5, 11.3). From U1, when no camera view of the frame renders into the game picture (the runtime swapchain, the headless runtime's off-screen target, the Game panel's target), the renderer adds one UI-only view that runs `ui_pass` with no 3D, tonemap or blit for every list naming that picture, in context order (13.4). **UI placed from a camera needs one:** world-anchored elements (13.6.1, U5), in-world panels (13.6.2, U6) and the owner's `Camera Space` (not designed yet, 13.18). **Decisions taken for the owner around the ruling** (13.18): the UI-only view clears to opaque black; it is not a camera for anything that reads view cameras (the panel redraw set, occlusion depth); only a view into the game picture counts as one; with no game UI nothing is cleared; the Game panel keeps its target while a game runs and shows the picture while `game_view_status` stays `NO_CAMERA`; a full view-slot table refuses the list as in U0. With no main camera, a world-anchored element is hidden and takes no hits, keeps its last projected position, raises no `AnchorLost` (its entity lives), and one `UI_ANCHOR_NO_CAMERA` WARN per context is logged until a frame with a camera; no world ray is cast; panels log nothing. Screen UI in the same document and context draws and routes as usual, and nothing stops a frame. 13.18 maps the owner's terms to this document's and lists those it lacks, and the screenshot service with no camera, as open items for their waves. | The owner's ruling (1.4): "UI/UX should be drawn regardless of camera if it is NOT using `World Space` or `Camera Space`". Without it a title or menu scene with no camera shows a stale picture and no UI (ES1). The view kind was already designed for preview targets in U4b (13.4); U1 builds it for the GAME target, about 0.3k-0.5k lines including tests (estimate, 28). An anchor with no camera to project through is hidden as `hideBehindCamera` hides one, and comes back with no rebuild: it re-projects as on any camera change (10.10). | 1.4, 3.3, 13.3, 13.4, 13.6.1, 13.6.6, 13.8, 13.18, 14.10, 20.2, 24.2, 27, 28 |
 | D157 | Fonts in U1 (2026-12-16; decisions taken for the owner). **The font document** accepts the `regular` face only; the members that come with U2 (`origin`, `glyphs.ranges`, `glyphs.closure`, `fallback`, `faces.bold`, `faces.italic`, `faces.boldItalic`) are refused naming the member and the wave, as `UI_NOT_YET_SUPPORTED` refuses a UI form. Its `licence` block (`type`, `file`, `copyright`, `notice`) is parsed and cooked into the payload, and the export writes `CONTENT_NOTICES.txt` for the cooked fonts (12.1.10); the licence refusals stay U2. A missing `licence.file` imports with a warning and no licence text; one that is not UTF-8 is `FONT_LICENCE_INVALID`. A USER type's notice is its `licence.notice` if any, so an empty one gives no notice. U1 writes one notice per font document, so two documents that share a licence text list it twice; merging equal notices into one entry is U2's. The export inspector refuses a payload it cannot read. Code points a face lacks raise no import warning; U2's `font.get` computes the count from the sets and the cooked character list. **The engine font:** the four Inter faces are installed and `inter.font.json` names `regular` only (a 411,640-byte payload) until U2 accepts the other faces. The engine content lives in `engine/content/fonts/inter/`, with committed `.meta` files for the document, the four faces and the licence, and two types make those files importable: the font-file type `conjure.text.font_file` (`.ttf`) and the licence type `conjure.text.font_licence` (no file extension, reached only through a committed `.meta`), both `EXCLUDE_FROM_PACK`. The `engine` mount is read-only, and its fixed uuids are claimed first. | OFL 1.1 asks for the licence with each copy, so a U1 export that ships Inter must carry it. Without the two types every engine file would be a `NO_IMPORTER` root that fails every export. The missing-character warning appeared in every game's first startup log, for content nobody can edit. | 12.1.2, 12.1.10, 12.8 |
-| D158 | Metrics and layout in U1 (2026-12-16; decisions taken for the owner). Kerning is cooked only between glyphs of characters below U+3000; CJK, kana and Hangul are not kerned. The kerning reader keeps its own copy of the GSUB lookup-list, coverage and class-definition helpers instead of reusing the kit's, which is editor code, and reads GPOS for the `latn` script, then `DFLT`. A DYNAMIC family draws only the characters of its glyph sets (the cooked character map), even where the face has more. The tofu box's advance is one em. `layout()` and `measure()` return a `core::result`. U1 lays out at `MATCH_MIN` against the 1920 x 1080 reference (11.3); the other scale policies come with U2. Node `layout` accepts `x` and `y` (a number anchor is POINT, with `position` and a `size` that is FIXED, or FIT with `min` and `max`; an anchor pair is STRETCH, with `insets`; an absent axis is STRETCH 0-1 with no insets) and `pivot`, in 0-1 on each axis (`UI_LAYOUT_INVALID` outside); `padding`, `margin`, `renderTransform`, `clip`, `aspect`, container placement and bound placement are `UI_NOT_YET_SUPPORTED`. | The pair search covers every ordered pair of the kerned glyphs, so its cost grows with the square of the glyph count; a runtime module cannot link the kit's reader; the block has schema 1's shape, so no U1 document migrates when U2 completes it. | 11.1, 11.3, 12.1.5 |
+| D158 | Metrics and layout in U1 (2026-12-16; decisions taken for the owner). Kerning is cooked only between glyphs of characters below U+3000; CJK, kana and Hangul are not kerned. The kerning reader keeps its own copy of the GSUB lookup-list, coverage and class-definition helpers instead of reusing the kit's, which is editor code, and reads GPOS for the `latn` script, then `DFLT`. A DYNAMIC family draws only the characters of its glyph sets (the cooked character map), even where the face has more (replaced in U2, amended 2026-12-25: it draws every character its faces have, and only a baked family is limited to the listed ones). The tofu box's advance is one em. `layout()` and `measure()` return a `core::result`. U1 lays out at `MATCH_MIN` against the 1920 x 1080 reference (11.3); the other scale policies come with U2. Node `layout` accepts `x` and `y` (a number anchor is POINT, with `position` and a `size` that is FIXED, or FIT with `min` and `max`; an anchor pair is STRETCH, with `insets`; an absent axis is STRETCH 0-1 with no insets) and `pivot`, in 0-1 on each axis (`UI_LAYOUT_INVALID` outside); `padding`, `margin`, `renderTransform`, `clip`, `aspect`, container placement and bound placement are `UI_NOT_YET_SUPPORTED`. | The pair search covers every ordered pair of the kerned glyphs, so its cost grows with the square of the glyph count; a runtime module cannot link the kit's reader; the block has schema 1's shape, so no U1 document migrates when U2 completes it. | 11.1, 11.3, 12.1.5 |
 | D159 | The DYNAMIC pool and FreeType in U1 (2026-12-16; decisions taken for the owner). **Keys** are snake_case like every `project.json` key: `ui.text.dynamic_pool_pages` (at most 16,383) and `ui.text.rasterise_per_frame`. **A full pool:** when every page holds a glyph drawn this frame, the glyph that finds no room draws the tofu box, is counted in the pool statistics and logs one WARN per run naming `ui.text.dynamic_pool_pages`; the next frame evicts as usual. Growth past the budget (`TEXT_POOL_OVER_BUDGET`) comes with U2. **Requests:** a request past the frame's request capacity is not queued; its glyph is not drawn that frame and is requested again the next. A request past the rasterise budget draws from the larger of two equally near cached sizes. A glyph whose image is larger than a page (510 px with its border) draws as tofu with a WARN, and a glyph the rasteriser refuses is kept as tofu, with one WARN per font payload, until another rasteriser is installed. **Faces:** a cached face holds a strong reference to its payload, and a payload's faces are released at the start of a frame once the pool is its only holder (a reload or an unload), with no retire list fed by the asset manager; prewarm stays U2. U1 draws one face and no outlines. **FreeType** is pinned as `freetype-2.15.0.tar.xz`, 2,716,928 bytes, SHA-256 `93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5`; `conjure_freetype` is 511,488 bytes in a Development MSVC x64 build. Its notice carries the FTL credit, the MIT text of `src/base/fthash.c` (compiled through `ftbase.c`) and, conservatively, the Old MIT text of the autofit files derived from HarfBuzz, whose code compiles to nothing with HarfBuzz off. | The revision-2 key spelling broke 12.8's snake_case rule; growth past the budget needs U2's statistics; a face released when nothing else holds its payload needs no hook in the asset manager. | 12.1.6, 12.1.7, 12.1.8, 12.1.15 |
 | D160 | UI documents in U1 (2026-12-16; decisions taken for the owner). **The registry** is `assets://ui/project.uiregistry.json`. U1 accepts `create: STARTUP` only (MANUAL is `UI_NOT_YET_SUPPORTED` until U2 adds `UI.Create<T>`) and has no `ui.registry.edit`: `ui.create` makes an empty registry, and fixtures commit theirs. A registration name used twice is `UI_DUPLICATE_NAME`, a C# keyword is `UI_REGISTRATION_NAME_INVALID`, and the name `instances` is allowed. A runtime whose `ui.registry` names no asset, or an asset that is not a registry, fails to start. **Cooked formats:** a document's program is `CUIP` version 1 and a registry `CUIR` version 1; the import stops at its first set of diagnostics and lists them one per line. **The contract hash** (7.5) is pinned byte for byte. A STRING holds 256 bytes by default and at most 64 KiB. **New import codes:** 24.1 lists them. A node may not share a contract property's name (`UI_DUPLICATE_NAME`). A font diagnostic carries a code and a file; a UI diagnostic carries a code and gains the file in U2. **The store:** `write_frontend` takes the frame index, and a frontend write is CHANGED for that one frame. Until UI scripts land, a frontend write to an INPUT member (`UI_WRITE_TO_INPUT`, 9.4) is refused as `READ_ONLY`. **Drawing:** an SDF_TEXT command's `effect` holds the index into `draw_data::effects` that its vertices' `params` carry. A click is the release over the button that was pressed. | The smallest set the U1 forms need, in schema 1's shape; the formats and the hash's bytes are what a second implementation, such as the C# generator or a tool, must match. | 5.1, 6.2, 7.5, 8.7, 13.1, 18.5, 24.1 |
 | D161 | The UI runtime in U1 (2026-12-16; decisions taken for the owner). `UI.Destroy` takes its screen off the presentation stack at once, not at the next step 3. A manager operation past the queue's capacity fails with `QUEUE_FULL`. A property-changed occurrence carries an empty payload. While the game is PAUSED and step 2 does not run, the event queue holds its occurrences, at most 1,024. `update` does not read the frame's delta in U1. `take_events` produces the RELEASED deliveries of a gone instance's subscriptions, and `clear_subscriptions` appends none; native never calls `clear_subscriptions`, because the managed side unsubscribes every subscription on destroy, reload and shutdown. Each record carries `call_id` 0 (U1 has no completion events), and the queue only counts the statuses managed writes back. | U1 has no exit transition, so a deferred removal would only keep a destroyed screen for one more frame; the native subscription lists stay clean without a second path. | 8.5, 8.6, 16.4 |
-| D162 | The engine side of U1 (2026-12-16; decisions taken for the owner). `ui_subsystem` starts after the renderer and before scripting (`06_engine_loop.md` 3.4). It installs the UI event router only when the project names a `ui.registry`, or at `application::start_game_ui` when the editor's Play settings name one. Its systems are `engine.ui_publish` (SYNC, main thread, also while paused, before `engine.render_sync` and `engine.audio_sync`), `engine.ui_update` (SYNC, exclusive, also while paused) and, with a renderer, `engine.ui_extract` (EXTRACT). Dirty glyph-pool pages upload in `engine.ui_extract` whether or not a list is extracted. Before its first non-empty surface the GAME context lays out against the WINDOW surface: the window's framebuffer, or the headless runtime's off-screen target. `renderer_subsystem` names the game picture's target and size (`game_picture_target`), and each host hands the context its picture's target in `game_ui_surface::pictureTarget`. **Baked font pages get no texture in U1:** no U1 paint emits a `FONT_PAGE` reference, so only `DYNAMIC_POOL` pages are uploaded; baked pages get theirs with the wave that bakes them (#284). A time scale a script requests is read back through the frame block's `pending_time_scale`. | The router and the uploads cost nothing in a project without game UI; the GAME context needs a size before a host hands it one, as in an editor with no Game panel. | 4.1, 6.5, 13.2, 17.3 |
+| D162 | The engine side of U1 (2026-12-16; decisions taken for the owner). `ui_subsystem` starts after the renderer and before scripting (`06_engine_loop.md` 3.4). It installs the UI event router only when the project names a `ui.registry`, or at `application::start_game_ui` when the editor's Play settings name one. Its systems are `engine.ui_publish` (SYNC, main thread, also while paused, before `engine.render_sync` and `engine.audio_sync`), `engine.ui_update` (SYNC, exclusive, also while paused) and, with a renderer, `engine.ui_extract` (EXTRACT). Dirty glyph-pool pages upload in `engine.ui_extract` whether or not a list is extracted. Before its first non-empty surface the GAME context lays out against the WINDOW surface: the window's framebuffer, or the headless runtime's off-screen target. `renderer_subsystem` names the game picture's target and size (`game_picture_target`), and each host hands the context its picture's target in `game_ui_surface::pictureTarget`. **Baked font pages get no texture in U1:** no U1 paint emits a `FONT_PAGE` reference, so only `DYNAMIC_POOL` pages are uploaded; baked pages get theirs with the wave that bakes them (#284; done in U2, amended 2026-12-25, 13.2). A time scale a script requests is read back through the frame block's `pending_time_scale`. | The router and the uploads cost nothing in a project without game UI; the GAME context needs a size before a host hands it one, as in an editor with no Game panel. | 4.1, 6.5, 13.2, 17.3 |
 | D163 | Drawing UI in U1 (2026-12-16; decisions taken for the owner). The renderer's UI materials gain `COVERAGE_TEXT` (DYNAMIC text: the vertex colour, its alpha times an R8 coverage page); `COVERAGE_TEXT` and `SDF_TEXT` both sample with the linear sampler in U1, and #266's sampler change moves to U2. The GAME context's list carries `ui_draw_list::gamePicture`, and `render_stats::uiOnlyViews` counts the pictures that got a UI-only view; `profiler.frame_stats` reports it, and `viewsRendered` and `views` stay camera views only. A game-picture list whose target is not display-referred still gets the UI-only view, cleared, and is refused with the `UI_TARGET_NOT_DISPLAY_REFERRED` WARN; an empty game-picture list that finds no view slot is skipped silently. The read-back works after a frame with only a UI-only view. A texture that does not resolve is drawn the same way by `ui_pass` and `soft_raster`: an IMAGE command draws its vertex colour, and an SDF_TEXT or COVERAGE_TEXT command draws nothing; `soft_raster` counts it in `unknownTextures`. The UI shader stays at `engine/shaders/ui.hlsl`. Pending, not ticketed: at 1280 x 720 a one-unit hairline is 0.667 px and snaps to nothing; whether every drawn edge keeps at least one pixel, as a border does (13.1), is decided later. | One rule in both rasterisers keeps the goldens' parity; moving the shader would churn the shader index for nothing. | 3.2, 13.1, 13.2, 13.4, 13.5, 13.18 |
 | D164 | The picture with no camera in the editor (2026-12-16; decisions taken for the owner; settles 13.18 item 5). A `game` screenshot (`view.screenshot` with camera `game`, `ui.screenshot`) of a running game with no camera, whose GAME context paints, takes the game UI's picture. With a Game panel showing it, the screenshot reads the panel's own target, which the panel hands over every frame. In a headless or offscreen editor with no Game panel, the screenshot service makes its own `RGBA8_UNORM` target at the window's size, names it as the picture for the capture, reads it back and releases it. The reply gives the size of the picture taken. A hidden Game panel answers `NOT_AVAILABLE`; a capture whose game stops, or whose picture goes, while it waits ends with `STALE_STATE`; with nothing painted, the existing `COMPONENT_NOT_FOUND` answer stands. A `game` screenshot with a camera, in a headless or offscreen editor, shows the scene without the game UI in U1 (#285). | The panel hands its surface over every frame and would overwrite a target the service named; agents need the picture the player sees on title and menu scenes. | 13.4, 13.18, 20.2 |
 | D165 | The C# boundary in U1 (2026-12-16; decisions taken for the owner). Native API version 6 appends the `ui` group's 18 entries (`ui_is_alive`, `ui_matches`, `ui_find_registered`, the get and set pairs of BOOL, INT, FLOAT, COLOUR, STRING and ASSET, `ui_subscribe`, `ui_unsubscribe`, `ui_show_screen`) and adds the frame block's `pending_time_scale`. `ui_note_subscriber` moves to U4b with its reader, the UI Inspector; `ui_lookup_status` and the facade's `Status` stay U2. The managed table's thirteenth function is `dispatch_ui_events`; its record is 48 bytes with 9 reserved; native writes PENDING for a delivery and RELEASED for a subscription whose target is gone, and managed writes DELIVERED, FAULTED, DISABLED or TARGET_GONE. `conjure_ui_change_method` names the methods, DIRECT to RESET. The bindings' statuses gain `READ_ONLY`, `INSTANCE_NOT_ALIVE`, `CONTRACT_MISMATCH` and `KIND_MISMATCH`; a value of the wrong kind throws `ConjureNativeException`. `BindingStatus` moves to `Conjure.Ui` with `ConjureNativeException`. `UiChangeMethod` is in `Conjure.Ui`; `UiEventInfo` stays in `Conjure.Managed`, because it carries a `UiInstance`, and has no `Context` member; generated event arguments carry `Info` only. `IUiContract<T>` has no static `Asset` in U1, and an ASSET property is a `global::Conjure.AssetId`. `IsValid` never throws on the main thread; off it, it throws `InvalidOperationException` like every entry. The generated global usings have no `UiLibrary` alias until U4a. Besides the facade's own members, a contract may not be named `UiInstances`, `GlobalUsings`, `UiProfiles` or `GeneratedUiInstances`, compared without regard to case, and a registration may not be named like a member of `UiInstances` (`Get`, `Equals`, `GetHashCode`, `GetType`, `ToString`); both are `UI_MEMBER_RESERVED_NAME`, and the single reserved-name table stays U2's. A root namespace that is not a C# namespace is `UI_ROOT_NAMESPACE_INVALID`, and the generated manifest's hash is a hex string. | Each is what U1's SDK calls; `UiInstance` lives in `Conjure.Managed`, so a type that carries it cannot move. | 8.2, 8.3, 8.4, 8.5, 8.7, 9.6 |
 | D166 | Export in U1 (2026-12-16; decisions taken for the owner). A cooked run loads each listed component from its listed file below the exported folder, where the runtime-loading gate admits it; in a shipped game that folder is the runtime's own. The process holds a component: a second application reuses the loaded library, and the last to stop removes the rasteriser before the library unloads. A listed component that does not load stops startup with `RUNTIME_COMPONENT_FAILED`, naming the file. An export that copies no runtime warns for each runtime component its content needs and lists none; a runtime added to that folder later draws DYNAMIC text as missing glyphs. Where the export copies a runtime, a component or a notices fragment missing from the distribution is EXPORT_FAILED. U1's export notes cover the cooked default family and each shipped runtime component, each logged once at INFO with the `export: ` prefix (no `project.export` reply field); the note for an engine font a node names directly, and the notes for settings and script uses, come with U2. The list of loaded components is the engine log's "runtime component ... loaded from" lines; there is no public list in U1. `UI_NO_FONT` and the notes name a node by its name, or by its id when it has none. The registry joins the export's always-included assets, not its roots. `ui.default_font` is checked three times: the project parser takes the path form only (`PROJECT_INVALID` naming the key), the export checks that it names a font document (failing naming the key), and a startup load that fails is one ERROR and draws tofu; step 6 writes the key only when the pack holds the family, and the startup font is held resident. An `includeAll` export cooks no engine font that nothing uses (moved from U2). The managed SDK the export ships gains `Conjure.Ui.dll`. | A missing runtime already leaves the folder unable to start, with a warning, so the component follows the runtime it belongs to; D73's "an export that would need what it left out fails" holds wherever the export ships a runtime. | D73, 12.1.10, 12.1.15, 12.8 |
 | D167 | The editor in U1 (2026-12-16; decisions taken for the owner). `ui.edit` accepts `add_node`, `remove_node`, `set`, `bind`, `unbind`, `add_member`, `set_member`, `remove_member` and `set_route`; the other ops come with U2's forms. Its reply carries `documentRevision`, `contractChanged` and `addedNodes`, and an edit generates no code. `ui.generate` writes the facades and adds the `Conjure.Ui` reference to `Game.csproj`, as one undo entry. `UI_CONTRACT_NAME_TAKEN`, for a contract name two documents share (naming both files) and for `UiLibrary` (`ui.generate`, `ui.create`), is built and tested in U1 (moved from U2); amended 2026-12-17, it also refuses `Conjure`, `System` and the public top-level non-generic type names of the Conjure SDK, whose facade would hide the type from the project's scripts, and its message names the fix (8.1). `READ_ONLY_MOUNT` and `UI_CONTRACT_NAME_TAKEN` are protocol error codes, and `READ_ONLY_MOUNT`'s message says to make a copy under `assets://`; the `template` and `extends` forms come with U2 and U4b. `prefab.create`, `prefab.apply`, `scene.save` and `scene.save_as` refuse a path in the engine's read-only content with `READ_ONLY_MOUNT`. The Assets panel lists the `assets` mount only, and the Project settings panel shows the nested `ui.text` object as one read-only row until it gains nested rows. | The ops the U1 forms need, and one rule for contract names in one wave. | 12.8, 20.1 |
-| D168 | Tests in U1 (2026-12-16; decisions taken for the owner). The export test (21.4) boots the exported folder on an in-process `application` with the renderer on the null device and rasterises the frontend's `ui::draw_data` with `soft_raster`, because a headless runtime on the null device extracts no GAME list; it checks that the renderer holds every glyph page the text uses. Its CLR-free case runs on the pull-request legs, and its `dotnet` case is `[dotnet][slow]`, run nightly. Acceptance 4 and 19 compare draw data (viewport, vertices, indices, commands and effects), and acceptance 1 gains U1's probe: the capability table admits no gameplay capability for U1's actions. The fixture's label is `ScoreLabel`. Parity row 5's editor path is `view.screenshot` with camera `game`, an editor `scene_view` target like the Game panel's, because a headless editor draws no panels, and it runs on every Windows pull-request leg where WARP exists. The UI's CPU goldens carry the label `ui_visual`, which the test presets leave out by name and the Windows pull-request legs run beside `kit_visual`. The DYNAMIC metrics case checks the cooked metrics against the reader's and that FreeType's advances are ignored; the SDF and RASTER cases join in U2. | A headless runtime on the null device has no picture to extract into, and a headless editor has no panel target. | 21.4, 21.6, 21.8 |
+| D168 | Tests in U1 (2026-12-16; decisions taken for the owner). The export test (21.4) boots the exported folder on an in-process `application` with the renderer on the null device and rasterises the frontend's `ui::draw_data` with `soft_raster`, because a headless runtime on the null device extracts no GAME list; it checks that the renderer holds every glyph page the text uses. Its CLR-free case runs on the pull-request legs, and its `dotnet` case is `[dotnet][slow]`, run nightly. Acceptance 4 and 19 compare draw data (viewport, vertices, indices, commands and effects), and acceptance 1 gains U1's probe: the capability table admits no gameplay capability for U1's actions. The fixture's label is `ScoreLabel`. Parity row 5's editor path is `view.screenshot` with camera `game`, an editor `scene_view` target like the Game panel's, because a headless editor draws no panels, and it runs on every Windows pull-request leg where WARP exists. The UI's CPU goldens carry the label `ui_visual`, which the test presets leave out by name and the Windows pull-request legs run beside `kit_visual`. The DYNAMIC metrics case checks the cooked metrics against the reader's and that FreeType's advances are ignored; the SDF and RASTER cases join in U2 (done; the export test's picture reads `SDF_TEXT` and font pages too, amended 2026-12-25). | A headless runtime on the null device has no picture to extract into, and a headless editor has no panel target. | 21.4, 21.6, 21.8 |
 | D169 | The Game panel's picture and the UI's aspect (2026-12-17; the owner's requirements from his U1 hand check). The Game panel's target, and with it the GAME surface, follows the panel's rectangle every frame, a splitter drag included: the picture is never stretched, and a resize waits for the GPU only in the frames whose size changed (13.8 item 4, 14.8). A UI with a specified size or ratio keeps it when the picture's shape changes, while a free UI, sized to the viewport, stretches: a document root may declare an aspect frame, `aspect: {"min": a, "max": b}` or `{"ratio": r, "fit": "CONTAIN"}`, which generalises `maxAspect` (the frame with a maximum only), and outside the frame the UI is letterboxed, the game picture is not (11.3). The frame is a must unit of U2 (0.15k-0.25k). Letterboxing the whole game, camera views included, would reverse 13.8's "a fixed game resolution in the Game panel is not built"; it is priced (0.4k-0.7k) and put to the owner, not built (13.18 item 2). Amended 2026-12-21: he chose it on 2026-12-17, and it is built in U2 (D170, #329). | He asked for both: the picture should follow the panel as soon as its size changes, and a 16:9 UI squashed to half its width should stay 16:9. | 11.3, 13.8, 13.18, 14.8, 16.6, 18.8, 24.1, 28 |
 | D170 | Whole-game framing (2026-12-17, the owner's answer to the check-in's Aspect question; recorded 2026-12-21). He chose "Add a whole-game framing setting" over "Let the picture fill its panel". A project may keep filling the display or choose a target ratio; with a ratio, the cameras and the game UI are fitted together inside the display, centred, with the unused space cleared as bars, alike in the Game panel and an exported game, and the choice is kept through Project settings, undo, save, reload and export (#329). It is built in U2 beside D169's root frame, which it does not replace: a root's frame lays out within the framed picture (11.3). It reverses 13.8's "a fixed game resolution in the Game panel is not built" and settles 13.18 item 2 for the game; about 0.4k-0.7k (28). The Game view's preview selector his note asked for (Free Aspect, ratios, pixel sizes, device presets and Customise...) is editor tooling that changes no project or export setting; it is tracked apart as #330 and is outside this document's waves. | His answer, and his note asking the Game view to emulate a chosen screen shape. | 6.5, 11.3, 13.8, 13.18, 14.8, 28, 30 |
 
@@ -1402,11 +1402,13 @@ engine/include/conjure/text/   font_document.h  font_file.h  font_licence.h  gly
                                opentype_font.h  byte_reader.h  font_check.h (moved from the kit in U0 and public:
                                the reader, its big-endian byte reader, and check_font_data with the characters as a
                                parameter; amended 2026-12-11; it follows composite glyphs and refuses one that contains
-                               itself, nests more than 16 deep, expands to more than 65,536 components or is cut short,
+                               itself, nests more than 16 deep, expands to more than 65,536 components or is cut short;
+                               the caller names the outlines its rasteriser reads and how a format 4 character map is
+                               read, as stb_truetype does for the kit or as OpenType defines it for the importers;
                                amended 2026-12-25)  log_category.h
 engine/src/text/               font_importer.cpp  font_file_importer.cpp  font_licence.cpp  font_check.cpp (moved)
-                               opentype_font.cpp (moved; gains kern and GPOS)  glyph_pool.cpp  raster_bake.cpp
-                               sdf_bake.cpp  glyph_rasteriser.cpp (the interface and its adapter to the component)
+                               opentype_font.cpp (moved; gains kern and GPOS)  glyph_pool.cpp  glyph_bake.cpp
+                               glyph_atlas.cpp  glyph_rasteriser.cpp (the interface and its adapter to the component)
                                fallback_chain.cpp
                                line_breaker.cpp  layout_cache.cpp
 engine/src/text/freetype/      freetype_component.h (the C interface, the one header both sides include)
@@ -6338,6 +6340,20 @@ every mode's import reads the font files and a fresh clone has no cache. Setting
 dotted path (`main:engine/src/editor/core/commands/commands_asset.cpp:928-938`), for example
 `{"path": "render.mode", "value": "SDF"}`, and through the Font view (12.8).
 
+As built in U2 (amended 2026-12-25):
+
+- A named face, licence or NOTICE file or glyph list that cannot be read is an import warning, except the regular face,
+  without which there is no family (`FONT_FACE_MISSING`). A face that is no usable font fails the import, whichever
+  style it is for. A project's document without a glyph list imports in silence.
+- `hinting: LIGHT` is refused with SDF only when the document says it; left out, it is `NONE` there.
+- `render.raster.sizes`, `render.raster.scales` and a glyph list's sizes hold 256 numbers at most. Each size times each
+  scale is rounded to a quarter pixel. `AUTO` without a glyph list bakes for 16 px, with a warning only when
+  the document takes no list.
+- A parse reports 100 failures at most, then how many more there are. A document that names itself as a fallback is
+  refused.
+- The sets, the ranges and the glyph list together are the *listed* characters. Each face is checked for them and kerned
+  between those below U+3000, 1,024 glyphs at most and the sets' first; leaving some out is a warning.
+
 #### 12.1.3 The render modes
 
 | Mode | Made when | Glyph image | The payload holds | Strengths | Weaknesses |
@@ -6353,6 +6369,22 @@ dotted path (`main:engine/src/editor/core/commands/commands_asset.cpp:928-938`),
 | Body text, HUD numbers, menus, player names, chat | DYNAMIC |
 | Titles whose scale animates, text with glows or thick outlines, SHRINK-heavy labels, text under a resting render-transform scale | SDF |
 | Pixel-art fonts at whole-number scales (`antialias: false`); a font whose licence forbids shipping the font program; a fixed-resolution game | RASTER |
+
+**The bake** (as built in U2, amended 2026-12-25). Every image is measured, packed in one fixed order
+and only then rendered on the importing worker's job system, so the bytes do not depend on the threads.
+
+- A distance field of all of an outline's edges is wrong where contours overlap, and one of each contour joined is wrong
+  where one lies in a hole of another. Each field is checked against the glyph's coverage and the better one kept; a
+  glyph neither shows right is a warning.
+- A bake fails with `FONT_BAKE_FAILED` past `maxPages`, 1 GiB of pages or a million images, for a glyph larger than a
+  page, and when its images take more than 2^35 distances together (about four minutes of one core), each time saying
+  what to change. One field takes at most 2^27 distances and 64 MiB.
+- A glyph the rasteriser refuses (one of more than 16 em, for example) is left out with a warning that names its
+  character, and leaves the family's characters, so a fallback draws it (12.1.16).
+
+**Which size a RASTER text draws from.** The smallest bucket at or above its size, scaled down, else the largest, scaled
+up. A size a quarter pixel above a bucket draws from that one, since a window's scale and the text's size round apart
+from their product.
 
 The designer's Problems pane flags a coverage-mode family drawn under a resting render-transform scale other than 1
 ("draws magnified glyphs; set the size, or use an SDF font"), because D53 draws such text from glyphs at the layout
@@ -6397,7 +6429,8 @@ the private dependency of the runtime component `conjure_freetype` (3.1, 12.1.15
 kit keeps baking its own fonts through ImGui's copy of stb_truetype; the editor chrome is unaffected
 (`main:engine/src/editor/kit/typography.h:30`). With FreeType, the moved font check stops refusing CFF outlines for
 `conjure_text` (FreeType reads them; the kit's refusal stays, `main:engine/src/editor/kit/text/font_loader.h:28-31`),
-because large CJK families such as Noto Sans CJK ship as `.otf`.
+because large CJK families such as Noto Sans CJK ship as `.otf`. A `CFF2` table is refused, also beside a `CFF ` one,
+since FreeType would read that one (amended 2026-12-25).
 
 | | stb_truetype v1.26 (pinned) | FreeType 2.15.0 |
 |---|---|---|
@@ -6500,7 +6533,8 @@ drawn from its glyphs at the layout size, transformed as quads, slightly soft on
   new project's window; amended 2026-12-25), 1920 x 1080, 2560 x 1440 and
   3840 x 2160 at the default 1920 x 1080 reference size under `MATCH_MIN` (11.3). At run time a glyph uses the
   smallest bucket at or above its effective size, drawn minified; above the largest bucket it is magnified. A miss (no
-  bucket within 1/4 px) is reported once per face and bucket in Development (`RASTER_SCALE_MISS`) and counted. The
+  bucket within 1/4 px) is reported once per family, face and bucket outside Distribution (`RASTER_SCALE_MISS`) and
+  counted in the glyph pool's statistics, the one text state every context shares (amended 2026-12-25). The
   import fails above `atlas.maxPages` (default 16 pages of 1024 x 1024 R8, 16 MB). `antialias: false` bakes 1-bit
   glyphs, sampled nearest at whole-number ratios (named use: pixel fonts); text at such a ratio is sharp, so it is
   neither reported nor counted as a miss. **Outlines.** A RASTER family bakes its
@@ -6519,9 +6553,10 @@ drawn from its glyphs at the layout size, transformed as quads, slightly soft on
   gives the extra pages back once they have been unused for 60 frames. Beyond four times a glyph draws as tofu, counted
   and reported once; that needs tens of thousands of distinct glyphs on screen at once. In U1 the pool does not grow
   (amended 2026-12-16, D159): a glyph that finds no room draws the tofu box, is counted, and logs one WARN per run
-  naming `ui.text.dynamic_pool_pages`; growth past the budget comes with U2. A glyph whose image is larger than a page
-  (510 px with its border) is rasterised at the size at which it fills one and drawn scaled up, a little soft (amended
-  2026-12-25; it drew as tofu, so a title that fits a 1080p screen showed boxes on a 4K one).
+  naming `ui.text.dynamic_pool_pages`; growth past the budget came with U2 (amended 2026-12-25). The last extra page
+  goes back first, and a screen that is not painted again still counts as using the pages it shows. A glyph whose image
+  is larger than a page (510 px with its border) is rasterised at the size at which it fills one and drawn scaled up, a
+  little soft (amended 2026-12-25; it drew as tofu, so a title that fits a 1080p screen showed boxes on a 4K one).
 - **Scale and DPI changes** (a window moved to another monitor under `PHYSICAL`, the player's `UiScale`, a resize
   under `MATCH_MIN`): DYNAMIC rasterises the new sizes on demand and the old ones age out; RASTER picks another
   bucket; SDF does nothing. A drag-resize changes the size every frame; the per-frame budget (12.1.8) bounds the cost.
@@ -6577,12 +6612,18 @@ re-upload read them).
   of two equally near), scaled, and is requested again next frame; with no cached size it is rasterised anyway, so the
   budget never leaves a glyph missing. The budget counts requests, not time, so the result is the same at any worker
   count.
-- **Prewarm.** When an instance is created, and when a context's scale changes, `ui_subsystem` queues the glyphs of
-  the instance's static texts at their sizes, plus, with `dynamic.prewarm: CLOSURE`, the family's closure characters at
-  the sizes the documents use. After the frame's in-frame requests have joined, prewarm jobs start at low priority
-  with the budget left, run across the frame boundary and join at the start of the next step 4, where they are packed
-  in request order. Their results live in persistent per-worker arenas owned by the pool, reset after packing, never
-  in `frame_memory`, which is reset at frame step 2 (`main:engine/src/engine/frame_loop.cpp:88-91`).
+- **Prewarm.** When an instance is created, and when a context's scale changes, `ui_subsystem` queues the glyphs of the
+  instance's static texts at their sizes, plus, with `dynamic.prewarm: CLOSURE`, the family's closure characters at the
+  sizes the documents use. After the frame's in-frame requests have joined, prewarm jobs start at low priority with the
+  budget left, run across the frame boundary and join at the start of the next step 4, where they are packed in request
+  order. Their results live in persistent per-worker arenas owned by the pool, reset after packing, never in
+  `frame_memory`, which is reset at frame step 2 (`main:engine/src/engine/frame_loop.cpp:88-91`). As built in U2
+  (amended 2026-12-25): the UI runtime queues the glyphs of an instance's labels when it is made, when a font loads or
+  reloads, and when a new scale has lasted ten frames; of the screen that shows, only the hidden labels. The closure
+  lists of the labels' families go after the labels of every instance. The jobs have contexts, faces and scratch of
+  their own, take free room and pages unused for 60 frames, and never grow the pool. The join uses `wait_until()`, so
+  the main thread runs no other queued job meanwhile. A lookup that got no answer in its frame (a full request list, no
+  context) is counted, and the screen paints again.
 - **Import bakes.** SDF and RASTER bakes run in the importer on a worker (05 D6), job-parallel per glyph like the IBL
   bake (02 R13, `docs/design/02_renderer.md:40`), packed in code-point order, so two cooks stay byte-identical (05
   D11).
@@ -6622,7 +6663,7 @@ re-upload read them).
 |---|---|---|
 | SDF | Pages, metrics and the licence record | No |
 | RASTER | Pages, metrics and the licence record | No |
-| DYNAMIC | The font programs, cooked metrics (character map, advances, kerning, line metrics) and the licence record | Yes, every face, inside the payload (the `.ttf` assets themselves are never packed, 12.1.14) |
+| DYNAMIC | The font programs, cooked metrics (character map, advances, kerning, line metrics), the licence record and, with `dynamic.prewarm: CLOSURE`, the glyph list's characters and sizes (amended 2026-12-25) | Yes, every face, inside the payload (the `.ttf` assets themselves are never packed, 12.1.14) |
 
 **Licence types** (D54). The engine does not interpret licences, and nothing here is legal advice. The user declares
 the type; the engine applies two mechanical rules from a table, what the export lists and whether the export may ship
@@ -6658,11 +6699,13 @@ licences commonly price embedding in an application separately from desktop use,
   entries is U2's (amended 2026-12-16, D157).
 - **Refusal.** The cook fails, listing every failure and writing nothing (05 D11, all-or-nothing,
   `docs/design/05_assets.md:34`), when a font in the export closure is `UNDECLARED`; has a type that ships nothing
-  (`COMMERCIAL_DESKTOP`); has a type that ships atlases only with a mode that ships the font program (DYNAMIC); or has
-  a TEXT type and no readable licence file. The message names the font document, every UI document or style that uses
-  it, and the fix ("declare the licence: `asset.set` on `licence.type`", or "use RASTER or SDF"). A font outside the
-  closure never blocks an export. Import, preview and editing work under every type, so a desktop-only font can still
-  be used for mock-ups in the editor.
+  (`COMMERCIAL_DESKTOP`); has a type that ships atlases only with a mode that ships the font program (DYNAMIC); or has a
+  TEXT type and no readable licence file. The message names the font document, every UI document or style that uses it,
+  and the fix ("declare the licence: `asset.set` on `licence.type`", or "use RASTER or SDF"). As built in U2 (amended
+  2026-12-25), a font document whose `fallback` names a document that is not in the project is refused too, every reason
+  of one font is given at once, and the message names the font document only. A font outside the closure never blocks an
+  export. Import, preview and editing work under every type, so a desktop-only font can still be used for mock-ups in
+  the editor.
 - **Mechanism.** `conjure_assets` knows no asset types (05 D7, `docs/design/05_assets.md:30`), so the check is a
   generic hook. `asset_type_desc` gains an optional export inspector that reads a member's cooked blob and returns
   notices or a refusal. The cooker calls it for every member before it writes the pack; refusals go into
@@ -6757,13 +6800,15 @@ and cache validity is a hash of the source, its side files and its settings (`do
 `<name>.glyphs.json`. It holds sorted code points, and the pixel sizes and outline widths with which documents and
 styles draw them in that family (for RASTER's `AUTO` sizes and its outline sets, 12.1.7).
 
-The scan resolves each character through the drawing family's fallback chain (12.1.16), using the faces' character
-maps as `conjure_text`'s reader reads them, and writes the character into the list of the family that draws it. So a
-Japanese name in a string table drawn with a Latin family lands in the Japanese fallback's list, not the Latin one's.
-A family used both as a primary and as a fallback gets the union. The editor rewrites the lists whenever a string
-table, UI document, style or font document is saved, and once more at the start of an export. The font document names
-its list as a side file (`glyphs.closure`), so a changed list re-imports the family through D8's normal path. The
-export fails if a list is still stale after that rewrite.
+The scan resolves each character through the drawing family's fallback chain (12.1.16), using the faces' character maps
+as `conjure_text`'s reader reads them, and writes the character into the list of the family that draws it. So a Japanese
+name in a string table drawn with a Latin family lands in the Japanese fallback's list, not the Latin one's. A family
+used both as a primary and as a fallback gets the union. The editor rewrites the lists whenever a string table, UI
+document, style or font document is saved, and once more at the start of an export. The file is
+`{"format": "conjure.font_glyphs", "version": 1, "characters": [...], "sizesPx": [...], "outlinesPx": [...]}`, every
+list ascending; the importer reads it, and nothing writes it yet (amended 2026-12-25). The font document names its list
+as a side file (`glyphs.closure`), so a changed list re-imports the family through D8's normal path. The export fails if
+a list is still stale after that rewrite.
 
 SDF and RASTER bake the closure plus `glyphs.sets` and `glyphs.ranges`. They always bake glyph 0 (`.notdef`) of every
 face, because glyph 0 is the tofu (12.1.16). DYNAMIC uses the closure for prewarm and for the cook's warning about
@@ -6788,6 +6833,12 @@ Importers are deterministic and stateless (05 D6):
 |---|---|---|---|
 | `.ttf`, `.otf` | `font_file_importer`, `conjure.text.font_file`, `EXCLUDE_FROM_PACK` | The file, through the font check moved from the kit | A small facts blob: family and style (name IDs 1, 2, 16, 17), version (5), copyright (0), licence description and URL (13, 14), `fsType`, weight and italic flags, glyph count, coverage per named set, the variable-font flag. The asset browser shows Type "Font file"; `asset.info` shows the facts; a refused file is IMPORT_FAILED with its reason as soon as it is added |
 | `.font.json` | `font_importer`, `conjure.text.font` | The document (strict schema; diagnostics with file, JSON pointer and line, as in 18.5); the faces, the licence file and `<name>.glyphs.json` as side files, read relative to the document (`main:engine/include/conjure/assets/asset_importer.h:140-145`) | The family payload of its mode (12.1.10): per face metrics, glyph tables and kerning; the atlas pages (raw R8, D36) or the font programs; the licence record; the fallback dependencies (05 D9) |
+
+The facts are named `family`, `style`, `version`, `copyright`, `licence`, `licenceUrl`, `fsType`, `weight`, `italic`,
+`variable`, `glyphCount`, `unitsPerEm`, `ascender`, `descender`, `kerning` and `coverage`. A RASTER or SDF import
+without an installed rasteriser fails with `FONT_RASTERISER_MISSING`, and a DYNAMIC family without one does not load,
+with one ERROR; its text draws as boxes. A fallback path with no document is watched (`import_context::watch_path()`),
+so the family is imported again when the document appears (amended 2026-12-25).
 
 The cache key (05 D8) covers the document, every face, the licence file and the closure list. Replacing a face, fixing
 the licence text, or a new character in a string table each re-imports the family. The bake's determinism keeps its
@@ -6987,6 +7038,9 @@ runtime components that a cooked member needs: the font type's inspector returns
   `<build>/bin`, `main:CMakeLists.txt:99-100`) loads every component in the table. A missing one is an ERROR naming the
   file, and the run continues. Work that needs the component fails with its own status. The test executables can
   load it because it links no engine code (above).
+- Interface version 2 (U2, amended 2026-12-25) adds `measure_sdf` and `render_sdf`, an estimate of the work an image
+  takes, and one code (`0x62`) for a glyph of more than 16 em, refused when it is measured, and for an outline whose
+  field passes 12.1.4's bounds, refused before its memory or time is spent.
 - The identity check refuses a library whose interface version, interface hash or FreeType version differs from the
   engine's, with `FONT_RASTERISER_MISMATCH`, naming both identities.
 - Without the component, a DYNAMIC family fails to load with `FONT_RASTERISER_MISSING`, and the tofu family draws in
@@ -7078,9 +7132,12 @@ appearance of each document is kept.
 - The chain has no length cap. Duplicates are dropped, so each family appears once, and no chain is longer than the
   project's list of font documents. The walk runs when a run is laid out, which is retained (11.5), so it costs
   nothing on a steady frame.
-- A cycle (a document reached again through its own fallbacks) is refused by the database's cycle check at import and
-  at load (05 D9). The font diagnostic `FONT_FALLBACK_CYCLE` lists the documents in the cycle (`a -> b -> a`).
-- A fallback family that is missing or FAILED is skipped, with the asset system's ERROR, and the walk goes on. An
+- A cycle (a document reached again through its own fallbacks) is refused by the database's cycle check at import and at
+  load (05 D9). The font diagnostic `FONT_FALLBACK_CYCLE` lists the documents in the cycle (`a -> b -> a`). As built,
+  only the database's error exists, and it names asset ids (amended 2026-12-25).
+- A fallback family that is missing or FAILED is skipped, and the walk goes on. The report is the asset system's: a
+  warning for a failed one, an ERROR where its cooked file is missing. A path without a document warns at the import
+  (amended 2026-12-25). An
   export never reaches this case, because the cook fails first.
 - `font.get` returns the effective chain. `font.coverage` already names the family that draws each character (12.8).
 - The font type registers with `asset_type_flags::RELOAD_WITH_DEPENDENCIES`
@@ -7090,15 +7147,17 @@ appearance of each document is kept.
   effective chain again. A text run records the versions of the families its chain resolved through and is laid out
   again when one changes (11.5), so within one session the editor draws what a fresh export draws (D45).
 
-**Per character.** A run drawn with family F in style s (regular, bold, italic or boldItalic) walks F's effective
-chain. In each family it takes the face for s, or `regular` when the family has no face for s (12.1.2); there is no
-synthetic bold or italic. The first family that has the code point draws it: a DYNAMIC family when its face's character map has it, an SDF
-or RASTER family only when its bake holds the glyph. A baked payload keeps the baked code points with their glyph ids
-and metrics, not the face's whole character map. The cook bakes every character the closure attributes to a family
-(12.1.13), so authored text never walks past it; a run-time character that is in the face's character map but outside
-the bake (a player name) walks on to the next family. If no face has it, F's own
-face for s draws its tofu (below). Resolution happens when the run is shaped, which maps one code point to one glyph
-(Q4 deferred), and is cached with the run's layout.
+**Per character.** A run drawn with family F in style s (regular, bold, italic or boldItalic) walks F's effective chain.
+In each family it takes the face for s, or `regular` when the family has no face for s (12.1.2); there is no synthetic
+bold or italic. The first family that has the code point draws it: a DYNAMIC family when its face's character map has
+it, an SDF or RASTER family only when its bake holds the glyph. A baked payload keeps the baked code points with their
+glyph ids and metrics, not the face's whole character map. The cook bakes every character the closure attributes to a
+family (12.1.13), so authored text never walks past it; a run-time character that is in the face's character map but
+outside the bake (a player name) walks on to the next family. If no face has it, F's own face for s draws its tofu
+(below). Resolution happens when the run is shaped, which maps one code point to one glyph (Q4 deferred), and is cached
+with the run's layout. A character no font has is counted when its run is laid out and, outside Distribution, named once
+for a font in the log, 256 at most (`TEXT_CHARACTER_MISSING`). It draws the font's own missing glyph; the box the code
+builds stays for a font whose missing glyph has no ink and for a glyph the rasteriser refuses (amended 2026-12-25).
 
 **Metrics.** The line's ascent, descent and line gap come from F's `regular` face only, on every line and whatever
 the line's characters. The baseline and the line height follow from them.
@@ -7217,13 +7276,15 @@ Fallback section's drag reorder writes one `asset.set`, covered by the designer-
 
 v1 maps one code point to one glyph and applies kerning; text runs left to right. That covers Latin, Greek, Cyrillic,
 and CJK with breaks between ideographs; ligatures, complex scripts and bidirectional text are deferred (the owner's Q4
-answer): Arabic, Hebrew, Indic and Thai cannot ship until Q4 is revisited, at the cost recorded in
-`owner_questions.md` Q4 (b) (HarfBuzz and SheenBidi, two downloads needing the owner's OK, about 3k-6k lines plus
-0.3k-0.5k for mirroring and a content review of authored documents; estimates). FreeType is built without HarfBuzz;
-nothing is scheduled. Lines break at spaces, after hyphens, between CJK ideographs and at `\n`. Overflow is `CLIP`,
-`ELLIPSIS` or `SHRINK` (down to `minScale`, default 0.75; SDF shrinks freely, DYNAMIC rasterises each quantised shrink
-size, RASTER draws the nearest bucket minified). Alignment is start, centre or end, and top, centre, bottom or
-baseline.
+answer): Arabic, Hebrew, Indic and Thai cannot ship until Q4 is revisited, at the cost recorded in `owner_questions.md`
+Q4 (b) (HarfBuzz and SheenBidi, two downloads needing the owner's OK, about 3k-6k lines plus 0.3k-0.5k for mirroring and
+a content review of authored documents; estimates). FreeType is built without HarfBuzz; nothing is scheduled. Lines
+break at spaces, after hyphens, between CJK ideographs and at `\n`. As built in U2 (amended 2026-12-25): `\r\n` and `\r`
+end a line too; a hyphen breaks inside a word only and not before a digit; no line starts with closing punctuation or a
+small kana or ends with opening punctuation; a word wider than a line breaks inside; spaces that do not fit before a
+break hang. Overflow is `CLIP`, `ELLIPSIS` or `SHRINK` (down to `minScale`, default 0.75; SDF shrinks freely, DYNAMIC
+rasterises each quantised shrink size, RASTER draws the nearest bucket minified). Alignment is start, centre or end, and
+top, centre, bottom or baseline.
 
 **`MARQUEE`** (revision 8). A single-line label whose shaped text is wider than its content box scrolls sideways
 on the UI clock: it waits `pause` seconds, moves left at `speed` units a second until its end has passed, and the
@@ -7258,6 +7319,8 @@ namespace conjure::text {
         bool truncated = false;
     };
 
+    // As built in U2 (amended 2026-12-25): a request is one run with an explicit `unbounded` flag, and a wrapWidth of 0
+    // is no room; a text_style has one font_face_style in place of weight and italic; the result has its lines.
     /// A fixed-capacity cache keyed by (faces, size, text hash, wrap width, style flags); measure and paint share it.
     class layout_cache;
     [[nodiscard]] text_metrics measure(layout_cache &cache, const layout_request &request);
@@ -8010,7 +8073,9 @@ namespace conjure::ui {
     struct glyph_page_ref {                       // SDF_TEXT and COVERAGE_TEXT only
         enum class source : u8 { FONT_PAGE, DYNAMIC_POOL };
         source from = source::FONT_PAGE;
-        assets::asset_id font = {};               // FONT_PAGE: the font document whose payload holds the page
+        assets::asset_id font = {};               // FONT_PAGE: the font document whose payload holds the page; null
+                                                  // for the default family
+        u64 family = 0;                           // FONT_PAGE: that payload's identity (U2, amended 2026-12-25)
         u16 page = 0;                             // the page in that payload, or in the pool
     };
 
@@ -8021,7 +8086,8 @@ namespace conjure::ui {
         u32 firstIndex = 0;
         u32 indexCount = 0;
         draw_material material = draw_material::SOLID;
-        u16 effect = 0;                           // SDF_TEXT: index into draw_data::effects
+        u16 effect = 0;                           // SDF_TEXT: index into draw_data::effects, 65,535 at most a frame;
+                                                  // quads merge only while their effects are equal
         u16 mask = 0;                             // index + 1 into draw_data::masks; 0 = no mask (13.10)
         u16 source = 0;                           // LAYER: index into layers or stages; BACKDROP: into backdrops
     };
@@ -8161,6 +8227,12 @@ free of renderer types. From U6, a PANEL context's draw data goes into `render_s
 that redraws it, with a quad per in-world panel among the meshes; `engine.ui_extract` is then ordered after
 `engine.render_extract` (13.6.6).
 
+As built in U2 (amended 2026-12-25, #284): the font pages are `ui_subsystem`'s, not `renderer_subsystem`'s. It uploads a
+RASTER or SDF font's pages when the font's asset event says it loaded or reloaded, releases them when the payload is
+replaced or unloaded, and finds them by the payload's identity. A reload bakes other places into other pages, so a
+command painted before it finds no texture instead of the wrong glyphs. A frame that only draws uploads nothing.
+Textures of pages the pool gave back are released.
+
 As built in U1 (amended 2026-12-16, D162): no U1 paint emits a `FONT_PAGE` reference, so only `DYNAMIC_POOL` pages get
 textures; baked font pages get theirs with the wave that bakes them (#284). Dirty pool pages upload in
 `engine.ui_extract` whether or not a list is extracted. The GAME context's list is marked `ui_draw_list::gamePicture`
@@ -8212,7 +8284,9 @@ The decision, accepted by the owner (Q2: "Runtime swapchain is correct"):
   straight blend); a scissor per command; no depth; the texel-encode flag `imgui.hlsl` uses for textures that sample
   as linear; `SDF_TEXT` coverage by the formula below,
   plus outline and shadow from the effect table; `COVERAGE_TEXT` as the vertex colour times the sampled R8 coverage,
-  with a bilinear clamped sampler (at D53's 1:1 placement a sample lands on a texel centre and returns the texel); one
+  with a bilinear clamped sampler without anisotropy (at D53's 1:1 placement a sample lands on a texel centre and
+  returns the texel); `SDF_TEXT` keeps the anisotropic one, because lavapipe rounds a sample without it to 8 bits, which
+  the edge gain of enlarged text makes visible, so the two have a binding set each (#266, amended 2026-12-25); one
   write of the vertices and one of the indices per list, every write before the view's first UI draw, so a view with
   several lists writes several times. An `SDF_TEXT` command draws nothing until its page is ready, and an `IMAGE`
   samples white until its image is. The target size and material reach the shader as push constants, never

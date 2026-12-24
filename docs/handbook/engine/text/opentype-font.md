@@ -27,6 +27,19 @@ kind: header
 |---|---|
 | [`opentype_font`](opentype-font/opentype-font.md) | A parsed font that owns its bytes. Movable, not copyable. |
 
+## Enumerations
+
+### `character_map_rule` {#symbol-character-map-rule}
+
+```cpp
+enum class character_map_rule : u8 {
+    STB_TRUETYPE = 0,   // as ImGui's rasteriser reads it, for text that ImGui draws
+    OPENTYPE            // as the specification defines it, for text whose glyph ids the engine chooses
+};
+```
+
+How a format 4 character map is read. The two agree on a map whose search fields are right and whose glyphIdArray segments have an idDelta of 0, as most fonts&#x27; are.
+
 ## Constants
 
 | Name | Type | Value | Description |
@@ -57,9 +70,10 @@ kind: header
     std::span&lt;<span class="k">const</span> std::byte&gt; table,
     <a href="../core/types.html#symbol-u64">u64</a> subtable,
     char32_t character,
-    <a href="../core/types.html#symbol-u16">u16</a> &amp;outGlyph) <span class="k">noexcept</span>;</code></pre></div>
+    <a href="../core/types.html#symbol-u16">u16</a> &amp;outGlyph,
+    <a href="opentype-font.html#symbol-character-map-rule">character_map_rule</a> rule = character_map_rule::STB_TRUETYPE) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The glyph a format 4 character map subtable (at <code>subtable</code> inside <code>table</code>, the cmap table) gives a character, computed the way <code>stb_truetype</code>&#x27;s <code>stbtt_FindGlyphIndex</code> computes it: its binary search driven by the header&#x27;s searchRange, entrySelector and rangeShift, whatever their values, then the segment it lands on, and a glyph read from glyphIdArray taken as it is (<code>stb_truetype</code> adds no idDelta to it, unlike the specification). 0 for an unmapped character. False when a read it takes would leave the table (<code>outGlyph</code> is then 0).</p>
+<p>The glyph a format 4 character map subtable (at <code>subtable</code> inside <code>table</code>, the cmap table) gives a character. <code>STB_TRUETYPE</code> computes it the way <code>stb_truetype</code>&#x27;s <code>stbtt_FindGlyphIndex</code> does: a binary search driven by the header&#x27;s searchRange, entrySelector and rangeShift, whatever their values, then the segment it lands on, and a glyph read from glyphIdArray taken as it is. <code>OPENTYPE</code> searches the segments by their count for the first that ends at or after the character, whatever those three fields say, and adds the segment&#x27;s idDelta, modulo 65536, to a glyphIdArray entry other than 0. 0 for an unmapped character. False when a read it takes would leave the table (<code>outGlyph</code> is then 0).</p>
 
 #### `read_face_metrics` {#function-read-face-metrics}
 

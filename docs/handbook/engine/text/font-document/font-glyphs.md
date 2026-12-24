@@ -31,6 +31,8 @@ struct font_glyphs
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">closure</code></td><td><code class="signature">std::optional&lt;<span class="k">bool</span>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">ranges</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr>std::<wbr>vector&lt;<wbr><a href="code-point-range.html">code_<wbr>point_<wbr>range</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">sets</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr>std::<wbr>vector&lt;<wbr><a href="../font-document.html#symbol-font-glyph-set">font_<wbr>glyph_<wbr>set</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>

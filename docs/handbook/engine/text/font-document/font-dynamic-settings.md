@@ -26,7 +26,14 @@ struct font_dynamic_settings
 
 
 
+## Variables
 
+<table class="variable-table">
+<thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td>public</td><td><code class="signature">prewarm</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../font-document.html#symbol-font-prewarm">font_<wbr>prewarm</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+</tbody>
+</table>
 
 
 

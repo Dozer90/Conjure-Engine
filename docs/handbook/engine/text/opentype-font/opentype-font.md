@@ -51,6 +51,7 @@ class CONJURE_API opentype_font
 <tbody>
 <tr><td>private</td><td><code class="signature">m<wbr>Character<wbr>Map</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Character<wbr>Map<wbr>Format</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u16">u16</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Character<wbr>Map<wbr>Rule</code></td><td><code class="signature"><a href="../opentype-font.html#symbol-character-map-rule">character_map_rule</a></code></td><td><code class="signature">character_<wbr>map_<wbr>rule::<wbr>STB_<wbr>TRUETYPE</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Character<wbr>Map<wbr>Table</code></td><td><code class="signature"><a href="font-table.html">font_table</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mData</code></td><td><code class="signature">std::vector&lt;std::byte&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mGlyphCount</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u16">u16</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -76,6 +77,12 @@ class CONJURE_API opentype_font
 
 <p>The advance width of a glyph in font units (hmtx); 0 for a glyph the font does not have.</p>
 
+#### `characters` {#function-characters}
+
+<div class="function-declaration" id="function-characters-1"><pre><code>[[<span class="na">nodiscard</span>]] std::vector&lt;std::pair&lt;char32_t, <a href="../../core/types.html#symbol-u16">u16</a>&gt;&gt; characters() <span class="k">const</span>;</code></pre></div>
+
+<p>Every character of the character map&#x27;s segments or groups that <code><a href="#function-glyph-for-1">glyph_for</a>()</code> gives a glyph other than 0, ascending, with that glyph.</p>
+
 #### `data` {#function-data}
 
 <div class="function-declaration" id="function-data-1"><pre><code>[[<span class="na">nodiscard</span>]] std::span&lt;<span class="k">const</span> std::byte&gt; data() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -89,7 +96,7 @@ class CONJURE_API opentype_font
 <div class="function-declaration" id="function-glyph-for-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u16">u16</a> glyph_for(
     char32_t character) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The glyph the character map gives a character, as <code>stb_truetype</code> computes it (see the header comment); 0 (.notdef) when it maps none, maps one the font does not have, or the lookup would leave the map.</p>
+<p>The glyph the character map gives a character, by the rule <code><a href="#function-parse-1">parse</a>()</code> was given (see the header comment); 0 (.notdef) when it maps none, maps one the font does not have, or the lookup would leave the map.</p>
 
 #### `has_kerning` {#function-has-kerning}
 
@@ -119,9 +126,10 @@ class CONJURE_API opentype_font
 #### `parse` {#function-parse}
 
 <div class="function-declaration" id="function-parse-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;<a href="opentype-font.html">opentype_font</a>&gt; parse(
-    std::vector&lt;std::byte&gt; data);</code></pre></div>
+    std::vector&lt;std::byte&gt; data,
+    <a href="../opentype-font.html#symbol-character-map-rule">character_map_rule</a> rule = character_map_rule::STB_TRUETYPE);</code></pre></div>
 
-<p>Parses font data: <code>INVALID_ARGUMENT</code> with a sentence saying what is wrong when it is not a single sfnt font (collections are refused), its directory or a table lies outside it, head, hhea, hmtx, maxp or cmap is missing or short, or it has no Unicode character map of format 4 or 12 that fits.</p>
+<p>Parses font data: <code>INVALID_ARGUMENT</code> with a sentence saying what is wrong when it is not a single sfnt font (collections are refused), its directory or a table lies outside it, head, hhea, hmtx, maxp or cmap is missing or short, or it has no Unicode character map of format 4 or 12 that fits. <code>rule</code> is how <code><a href="#function-glyph-for-1">glyph_for</a>()</code> and <code><a href="#function-characters-1">characters</a>()</code> read a format 4 map.</p>
 
 #### `table` {#function-table}
 

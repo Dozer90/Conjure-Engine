@@ -63,13 +63,19 @@ class CONJURE_API glyph_pool
 
 <div class="function-declaration" id="function-begin-frame-1"><pre><code><span class="k">void</span> begin_frame();</code></pre></div>
 
-<p>Starts a frame: clears the dirty list and the requests, picks up the installed rasteriser (unless the desc&#x27;s <code>installedRasteriser</code> is <code>false</code>), and destroys the faces of payloads that only the pool still holds (the previous frame&#x27;s <code><a href="#function-rasterise-1">rasterise</a>()</code> has joined, so no job still reads them).</p>
+<p>Starts a frame: waits for the prewarm jobs, clears the dirty list and the requests, packs the prewarmed glyphs, gives back pages past the budget that no text has needed for <code>GLYPH_POOL_IDLE_FRAMES</code>, picks up the installed rasteriser (unless the desc&#x27;s <code>installedRasteriser</code> is <code>false</code>), and destroys the faces of payloads that only the pool still holds (every job has joined, so none still reads them).</p>
 
 #### `dirty_pages` {#function-dirty-pages}
 
 <div class="function-declaration" id="function-dirty-pages-1"><pre><code>[[<span class="na">nodiscard</span>]] std::span&lt;<span class="k">const</span> <a href="../../core/types.html#symbol-u16">u16</a>&gt; dirty_pages() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The pages <code><a href="#function-rasterise-1">rasterise</a>()</code> changed this frame, in ascending order.</p>
+<p>The pages <code><a href="#function-begin-frame-1">begin_frame</a>()</code> and <code><a href="#function-rasterise-1">rasterise</a>()</code> changed this frame, in ascending order.</p>
+
+#### `forget_prewarms` {#function-forget-prewarms}
+
+<div class="function-declaration" id="function-forget-prewarms-1"><pre><code><span class="k">void</span> forget_prewarms() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Forgets the glyphs that wait for prewarming and which lists were read, for instance because the scale they were queued at is gone. Glyphs already on a job are still packed.</p>
 
 #### `lookup` {#function-lookup}
 
@@ -83,7 +89,7 @@ class CONJURE_API glyph_pool
 
 <div class="function-declaration" id="function-page-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> page_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The pages opened so far, at most the desc&#x27;s page count.</p>
+<p>The pages open now, at most <code>GLYPH_POOL_MAX_GROWTH</code> times the desc&#x27;s page count. Only <code><a href="#function-begin-frame-1">begin_frame</a>()</code> makes the number smaller, and a page keeps its number while it is open.</p>
 
 #### `page_pixels` {#function-page-pixels}
 
@@ -92,12 +98,38 @@ class CONJURE_API glyph_pool
 
 <p>A page&#x27;s 8-bit coverage values, <code>GLYPH_POOL_PAGE_SIZE</code> squared, rows top first; empty past <code><a href="#function-page-count-1">page_count</a>()</code>.</p>
 
+#### `prewarm` {#function-prewarm}
+
+<div class="function-declaration" id="function-prewarm-1"><pre><code><span class="k">void</span> prewarm(
+    <span class="k">const</span> <a href="../text-layout/font-family.html">font_family</a> &amp;family,
+    <span class="k">const</span> <a href="glyph-key.html">glyph_key</a> &amp;key);</code></pre></div>
+
+<p>Queues a glyph that text will probably need soon, in every subpixel phase the family draws it with at that size (<code>key.phase</code> is not read). A glyph the pool holds or that waits already is not queued again, and one of the tofu family or of a baked one never. A queued glyph does not keep the family&#x27;s payload alive: it is forgotten with it.</p>
+
+#### `prewarm_closure` {#function-prewarm-closure}
+
+<div class="function-declaration" id="function-prewarm-closure-1"><pre><code><span class="k">void</span> prewarm_closure(
+    <span class="k">const</span> <a href="../text-layout/font-family.html">font_family</a> &amp;family,
+    <a href="../../core/types.html#symbol-f32">f32</a> scale);</code></pre></div>
+
+<p>Queues the glyphs of the family&#x27;s prewarm list (<code>font_family::prewarm_characters()</code>, regular face, at each of <code>prewarm_sizes()</code> times <code>scale</code>), and those of every family of its chain from that family&#x27;s own list. A family&#x27;s list is read once at a scale, until <code><a href="#function-forget-prewarms-1">forget_prewarms</a>()</code>: asking again does nothing.</p>
+
 #### `rasterise` {#function-rasterise}
 
 <div class="function-declaration" id="function-rasterise-1"><pre><code><span class="k">void</span> rasterise(
     <a href="../../core/jobs/job-system/jobs-job-system.html">core::jobs::job_system</a> *jobs);</code></pre></div>
 
 <p>Rasterises the requests queued since the frame started or the last <code><a href="#function-rasterise-1">rasterise</a>()</code> across <code>jobs</code> (<code>null</code>: on this thread), each worker through its own rasteriser context, then packs them in request order on this thread, so a context that looks up after another context&#x27;s <code><a href="#function-rasterise-1">rasterise</a>()</code> calls it again. Glyphs the rasteriser refuses become <code>TOFU</code>.</p>
+
+#### `report_scale_miss` {#function-report-scale-miss}
+
+<div class="function-declaration" id="function-report-scale-miss-1"><pre><code><span class="k">void</span> report_scale_miss(
+    <span class="k">const</span> <a href="../text-layout/font-family.html">font_family</a> &amp;family,
+    <a href="../../core/types.html#symbol-u16">u16</a> bucketQuarterPx,
+    <a href="../../core/types.html#symbol-f32">f32</a> sizePx,
+    <a href="../font-document.html#symbol-font-face-style">font_face_style</a> style = font_face_style::REGULAR);</code></pre></div>
+
+<p>Counts a run of a <code>RASTER</code> family that draws scaled, since no bucket of the family is within a quarter pixel of its size (<code>glyph_atlas_size::miss</code>), and outside a Distribution build warns once per family, face and bucket (<code>RASTER_SCALE_MISS</code>). The pool draws nothing for such a run: it keeps the count beside its own because it is the one text state every context shares.</p>
 
 #### `result` {#function-result}
 
@@ -106,11 +138,18 @@ class CONJURE_API glyph_pool
 
 <p>The answer to a lookup that returned <code>REQUESTED</code>, once a <code><a href="#function-rasterise-1">rasterise</a>()</code> after it has run this frame: <code>CACHED</code>, <code>EMPTY</code> or <code>TOFU</code>, or <code>REQUESTED</code> when it was not rasterised. <code>REQUESTED</code> for <code>NO_GLYPH_REQUEST</code>.</p>
 
+#### `start_prewarm` {#function-start-prewarm}
+
+<div class="function-declaration" id="function-start-prewarm-1"><pre><code><span class="k">void</span> start_prewarm(
+    <a href="../../core/jobs/job-system/jobs-job-system.html">core::jobs::job_system</a> *jobs);</code></pre></div>
+
+<p>Starts rasterising queued glyphs on low-priority jobs (<code>null</code>, or no worker: on this thread, before it returns), as many as this frame&#x27;s requests leave of the desc&#x27;s <code>rasterisePerFrame</code>; the others wait for a later frame. Call it once a frame, after the last <code><a href="#function-rasterise-1">rasterise</a>()</code>; the next <code><a href="#function-begin-frame-1">begin_frame</a>()</code> packs the glyphs. They take free room within the budget, and pages unused for <code>GLYPH_POOL_IDLE_FRAMES</code>. When there is neither, the glyphs still waiting are forgotten and each is rasterised when it is drawn. So is one the rasteriser refuses, which is reported then.</p>
+
 #### `stats` {#function-stats}
 
 <div class="function-declaration" id="function-stats-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="glyph-pool-stats.html">glyph_pool_stats</a> &amp;stats() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The counters: <code><a href="#function-lookup-1">lookup</a>()</code> adds the budget fallbacks, <code><a href="#function-rasterise-1">rasterise</a>()</code> the rest.</p>
+<p>The counters: <code><a href="#function-lookup-1">lookup</a>()</code> adds the budget fallbacks and the requests past the capacity, <code><a href="#function-report-scale-miss-1">report_scale_miss</a>()</code> the scale misses, and <code><a href="#function-begin-frame-1">begin_frame</a>()</code> and <code><a href="#function-rasterise-1">rasterise</a>()</code> the rest.</p>
 
 ## Operator Overloads
 

@@ -1034,6 +1034,8 @@ reaches.
 | `renderer.extract_10k` | 10,000 mesh renderers, 50 % visible | extraction + culling | 1.00 ms | 3.00 ms | 0 |
 | `renderer.sprite_batch_10k` | 10,000 sprites, 10 textures over 5 layers x 20 orders | `sprite_batcher::build` | - | - | 0 |
 | `renderer.draw_list_10k` | 10,000 opaque, masked and blended parts of 40 materials and 32 meshes | `draw_list_builder` `clear` + `add` each + `build` | - | - | 0 |
+| `text.dynamic_rasterise_200_cold` | a synthetic font of 3,000 inked boxes, the real `conjure_freetype`, eight workers, a pool of two pages | 200 new 16 px glyphs looked up and rasterised | 0.60 ms | 1.80 ms | FreeType's, counted |
+| `text.dynamic_pool_cjk_scroll` | the same font and workers, the default pool of 16 pages | a page of 800 glyphs scrolls by a line of 40: 760 cached, 40 rasterised | 0.80 ms | 2.40 ms | FreeType's, counted |
 | `scripting.update_10k` `[scripting]` | 10,000 `BenchMover.cs` | batched managed update | 2.50 ms | 7.50 ms | 0 (native) |
 | `scripting.update_10k_dod` `[scripting]` | same via `Span<T>` | batched update | 0.60 ms | 1.80 ms | 0 |
 | `scripting.native_call_100k` `[scripting]` | 100,000 `Entity.IsValid` | one script | 10.0 ms | 30.0 ms | 0 |
@@ -1048,6 +1050,10 @@ sprite batcher and the draw-list builder reuse their storage, 0 allocations in a
 draw item or instance is lost, when the sprites do not form one run per texture, layer and order (1,000) with the
 textures in key order, or when no parts instance together. Each list is built once before measurement, so even
 `--warmup 0` checks the kept storage.
+
+The two `text` scenarios (added 2026-12-25) are built only with `conjure_freetype`. A box costs FreeType less than a CJK
+outline, so they measure the pool, the jobs and the packing more than the outlines. Each fails when a measured frame did
+not do the work it is named for.
 
 Budget rationale: 60 Hz is 16.67 ms. Each customer scenario (transform, physics body, script update
 on 10,000 entities) fits with headroom on `desktop`; `engine.full_frame_10k_physics` is the tightest

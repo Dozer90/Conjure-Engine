@@ -142,6 +142,25 @@ class CONJURE_API import_context
 
 <div class="function-declaration" id="function-warnings-1"><pre><code>[[<span class="na">nodiscard</span>]] std::span&lt;<span class="k">const</span> std::string&gt; warnings() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `watch_path` {#function-watch-path}
+
+<div class="function-declaration" id="function-watch-path-1"><pre><code><span class="k">void</span> watch_path(
+    std::string_view path);</code></pre></div>
+
+<p>Records the file at a path as <code><a href="#function-find-asset-by-path-1">find_asset_by_path</a>()</code> takes it as a side file, without reading it: an importer that did not find the asset it names there calls this, and the source is imported again when the file appears.</p>
+
+### Private
+
+#### `add_side_file` {#function-add-side-file}
+
+<div class="function-declaration" id="function-add-side-file-1"><pre><code><span class="k">void</span> add_side_file(
+    std::string assetPath);</code></pre></div>
+
+#### `asset_path_of` {#function-asset-path-of}
+
+<div class="function-declaration" id="function-asset-path-of-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;std::string&gt; asset_path_of(
+    std::string_view path) <span class="k">const</span>;</code></pre></div>
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->

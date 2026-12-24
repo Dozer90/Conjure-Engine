@@ -97,7 +97,7 @@ the Conjure.Ui reference could not be added to the scripts project: ...
 | `conjure_runtime.exe` (`conjure_runtime` on Linux) | the program that runs your game |
 | `conjure_shared.dll` (`libconjure_shared.so` on Linux) | the engine |
 | `nethost.dll`, and the Visual C++ runtime DLLs | on Windows: what starts .NET, and what the program needs to run |
-| `conjure_freetype.dll` (`libconjure_freetype.so` on Linux) | the FreeType component, only when your game draws text ([Runtime components](#runtime-components)) |
+| `conjure_freetype.dll` (`libconjure_freetype.so` on Linux) | the FreeType component, only when your game has a `DYNAMIC` font ([Runtime components](#runtime-components)) |
 | `cooked/content.cpak` | your game's assets in one pack |
 | `cooked/manifest.json` | the list of what the pack holds |
 | `managed/` | your scripts' assembly and Conjure's: `Conjure.Managed.dll`, `Conjure.Ui.dll` and the rest |
@@ -210,11 +210,13 @@ not read the `module.json`, the agent first sends `module.discover` for the fold
 ## Runtime components
 
 Some parts of Conjure ship with your game only when it needs them. These are runtime components. The only one so far
-is FreeType, which draws the glyphs of your fonts as the game runs. Every font draws this way, so a game whose pack
-holds a font ships FreeType: `conjure_freetype.dll` on Windows, `libconjure_freetype.so` on Linux.
+is FreeType, which draws the characters of `DYNAMIC` fonts as the game runs. A game whose pack holds such a font ships
+it: `conjure_freetype.dll` on Windows, `libconjure_freetype.so` on Linux. `RASTER` and `SDF` fonts were drawn when they
+were imported and do not need it ([Fonts](fonts.md#choosing-how-a-font-is-drawn)). The engine font is `DYNAMIC`, so it
+counts too, also as the [fallback](fonts.md#fallback-fonts) of another font.
 
 When FreeType ships, its licence goes with it. The export adds FreeType's notice to `THIRD_PARTY_NOTICES.txt`, after
-the notices of the rest of Conjure. A game without a font ships neither the library nor its notice.
+the notices of the rest of Conjure. A game without a `DYNAMIC` font ships neither the library nor its notice.
 
 The game's `project.json` lists the components it shipped. The game loads exactly those, and it does not start when
 one of them is missing from its folder or does not match. Keep the folder whole when you give it to players.
@@ -227,6 +229,10 @@ of the earlier export's files ([Getting Conjure](getting-conjure.md#exporting-ag
 Fonts carry licences that ask for their copyright and licence text to travel with every copy. The export writes those
 into `CONTENT_NOTICES.txt`: a list of what it covers, then each notice in turn. What each font adds depends on its
 licence type ([Fonts](fonts.md#the-licence)). A game whose content asks for no notice has no `CONTENT_NOTICES.txt`.
+
+Some licences do not let a game ship the font at all, or only as pictures of its characters. The export stops at a font
+of the first kind, at a `DYNAMIC` font of the second, and at one whose licence you have not declared, instead of putting
+it into your game. It checks every font the pack holds, fallback fonts included.
 
 > [!IMPORTANT]
 > Ship `THIRD_PARTY_NOTICES.txt` and `CONTENT_NOTICES.txt` with your game. They are how your game meets the licences
@@ -261,6 +267,8 @@ export failed: IO_ERROR export step 'cook_assets' failed: UI_NO_FONT: text with 
 | `NOT_AVAILABLE assets_root changed` or `NOT_AVAILABLE modules changed` | reopen the project to load the new assets folder or modules, then export again |
 | `project.json ui.registry '...' is not a known asset` or `project.json ui.default_font '...' is not a known asset` | correct or empty the setting ([What goes into the pack](#what-goes-into-the-pack)) |
 | `UI_NO_FONT: ...` | give the named labels a font, or set `ui.default_font` |
+| `...: its licence is not declared: ...`, or another reason about `its licence` | the message names the font document and what to change; [The licence](fonts.md#the-licence) explains each reason |
+| `...: its fallback '...' is not in the project: ...` | add that font document to your project, or take its path out of the font's `fallback` list ([Fallback fonts](fonts.md#fallback-fonts)) |
 | `'...' is in use, so the game in '...' cannot be replaced; ...` | close the program that uses the file, most often the exported game, and export again |
 | `'.../project.json' belongs to a project, and the export would replace it. ...` | choose another folder |
 | `export output '...' is the project directory; choose a separate folder` | choose another folder, such as `export` inside your project |
@@ -283,13 +291,13 @@ export failed: IO_ERROR export step 'cook_assets' failed: UI_NO_FONT: text with 
 | `the prebuilt SDK in '...' is framework-dependent and cannot make a self-contained export; ...` | set **Export mode** to **Framework-dependent** ([Getting Conjure](getting-conjure.md#your-scripts-in-the-exported-game)) |
 
 An editor built from source has no `player` folder. Its export packs your game and writes its `project.json`, but
-copies no program to run it, and says so in a warning. A game whose fonts need FreeType then gets a warning too:
+copies no program to run it, and says so in a warning. A game with a `DYNAMIC` font then gets a warning too:
 
 ```text
 'engine://fonts/inter/inter.font.json' needs the runtime component 'freetype', which step 5 did not copy; the exported project.json does not list it, so the game runs without it
 ```
 
-Without FreeType, the game's text draws nothing. If you build Conjure from source,
+Without FreeType, text in a `DYNAMIC` font draws as boxes. If you build Conjure from source,
 [Export and diagnostics](../handbook/engine/engine/guides/export-and-diagnostics.md) in Learn the Source explains the
 export in depth.
 <!-- doc-content:body:end -->

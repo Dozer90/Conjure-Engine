@@ -165,7 +165,8 @@ tests import fonts through the text tests' fixture with the fake glyph rasterise
 | `test_ui_document.cpp`, `test_contract.cpp`, `test_register.cpp`, `model/test_importer.cpp`, `model/test_binding_compiler.cpp` | the document reader and importers, member indices, the pinned contract hash, the cooked program surviving encoding and failing at every truncation, every form of the `data/forbidden/` corpus refused as not yet supported, the converters |
 | `test_model_includes.cpp` | `engine/src/ui/model/` includes only the standard library, core, yyjson and core-only UI headers |
 | `test_layout_axis.cpp`, `test_layout.cpp`, `test_paint.cpp`, `test_input_router.cpp` | the axis arithmetic, when layout runs and measures, the three paint phases (tofu, budget fallbacks, subpixel keys, a 64 KiB label), the hit list and the press-release click |
-| `test_providers.cpp`, `test_ui_runtime.cpp` | the providers, the frame steps, ShowScreen, subscriptions and released deliveries, `CONTRACT_MISMATCH`, the empty surface, `WRONG_THREAD`; the suite `ui/push` proves the push rule with the runtime's counters |
+| `test_label_text.cpp` | labels of RASTER and SDF fonts, effects and merging, fallback fonts in one run, missing glyphs and line ends |
+| `test_providers.cpp`, `test_ui_runtime.cpp` | the providers, the frame steps, ShowScreen, subscriptions and released deliveries, `CONTRACT_MISMATCH`, the empty surface, `WRONG_THREAD`, glyphs rasterised ahead, the global fallback font; the suite `ui/push` proves the push rule with the runtime's counters |
 | `test_capabilities.cpp`, the suite `ui/boundary` | the capability table matches `data/capabilities.approved.json` and names nothing of gameplay; a click changes no value and only raises its declared event |
 | `test_log_category.cpp` | `LOG_UI` is registered as `ui` and its messages reach the sinks under that name |
 

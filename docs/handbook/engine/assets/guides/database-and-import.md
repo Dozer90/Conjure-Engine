@@ -450,10 +450,12 @@ ignoring case), optional `default_settings()` (written into new `.meta` files) a
 `imported_asset` has a `type`, a `displayName`, a sorted `dependencies` list and the `payload` bytes.
 
 The context offers `source_path()`, `source_bytes()`, `settings()`, `platform()`, `primary_id()`,
-`read_side_file(relativePath)` (a file next to the source; it becomes part of the source hash and is watched,
-even when it is missing, so its appearance re-imports a source whose import failed for want of it),
-`sub_asset_id(subPath)` (a uuid that stays the same on every import), `find_asset_by_path(path)` (the uuid of
-another source, by asset path or relative to this source) and `add_warning(message)`.
+`read_side_file(relativePath)` (a file next to the source; it becomes part of the source hash and is watched, even when
+it is missing, so its appearance re-imports a source whose import failed for want of it; the error is `NOT_FOUND` for a
+missing file and `IO_ERROR` for one that is there and cannot be read), `sub_asset_id(subPath)` (a uuid that stays the
+same on every import), `find_asset_by_path(path)` (the uuid of another source, by asset path or relative to this
+source), `watch_path(path)` (for an importer that found no asset there: the source is imported again when the file
+appears) and `add_warning(message)`.
 
 `importer_registry`: `register_importer(unique_ptr)`, `unregister_importer(id)` (refused while imports run),
 `find(id)`, `find_for_extension(ext)`, `importers()`.
@@ -632,7 +634,7 @@ that takes several frames. The editor asks it before it unloads unused assets. M
 | `struct asset_mount { name, rootPath, fileSystem, readOnly }`, `add_mount(name, rootPath, fileSystem, readOnly)` | a mount over another file system, optionally never written ([Mounts](#mounts)) |
 | `struct asset_meta`, `read_asset_meta`, `write_asset_meta`, `canonical_settings_hash` | the sidecar |
 | `class asset_importer`: `id`, `version`, `extensions`, `default_settings`, `import(import_context &)` | source to cooked payload |
-| `class import_context`: `source_bytes`, `settings`, `read_side_file`, `sub_asset_id`, `find_asset_by_path`, `add_warning` | what an importer may touch |
+| `class import_context`: `source_bytes`, `settings`, `read_side_file`, `sub_asset_id`, `find_asset_by_path`, `watch_path`, `add_warning` | what an importer may touch |
 | `class importer_registry`: `register_importer`, `unregister_importer`, `find`, `find_for_extension` | importers by id and extension |
 | `class asset_loader` / `typed_asset_loader<T, Intermediate>`: `load_cpu[_typed]`, `finalise[_typed]`, `create_fallback[_typed]` | cooked payload to published value |
 | `bool asset_loader::release_component_values(asset_payload &, asset_payload_stage, span<const u16>) const` | destroy a module's component values inside a payload before its binary closes; default `false` |

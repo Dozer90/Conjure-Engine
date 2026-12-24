@@ -120,6 +120,10 @@ RASTER_SCALE_MISS: font Pixel Hero (regular) has no glyphs baked for 24 px, so t
 > In the editor's Game panel the interface is scaled to the panel, whatever size that has. A `RASTER` font usually looks
 > soft there, and the Console says so. Judge it in the exported game, and do not add sizes for the panel.
 
+A few characters of a font may not be possible to bake, such as one drawn more than sixteen times as large as the text
+size. The import warns, names the first of them, and a [fallback font](#fallback-fonts) draws them. A `DYNAMIC` font
+shows such a character as a box.
+
 A font whose characters do not fit its pages fails to import with `FONT_BAKE_FAILED`, and the message says what to
 change: fewer glyph sets, sizes or scales, a smaller `bakeEmPx`, or `DYNAMIC`. Chinese, Japanese and Korean fonts have so
 many characters that `DYNAMIC` is nearly always the right mode for them.

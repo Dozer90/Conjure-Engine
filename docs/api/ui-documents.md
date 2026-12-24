@@ -243,7 +243,7 @@ it ([Routes](#routes)), and your scripts subscribe to it
 |---|---|---|
 | `panel` | a rectangle in its colour; it holds other elements | `children` |
 | `image` | a picture, or a rectangle in its colour | `image` |
-| `label` | one line of text | `text`, `font`, `size` |
+| `label` | text | `text`, `font`, `size` |
 | `button` | a rectangle in its colour that the player clicks | `children`, `enabled` |
 
 Every element also has `id` (required), `type` (required), `name`, `notes`, `layout`, `visible` and `colour`. A member

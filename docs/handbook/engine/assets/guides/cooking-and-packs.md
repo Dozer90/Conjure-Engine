@@ -280,7 +280,8 @@ member of the type, on the main thread. It reads cooked data only, so its answer
 | `runtimeComponents` | the ids of the runtime-loaded components the member needs at run time, added to `cook_report::runtimeComponents`. Name only a component the engine ships: today that is `freetype`, which the font type names for a `DYNAMIC` family; the engine's export refuses an id it does not know |
 
 An empty inspection says nothing, and a type without an inspector ships unexamined. The font type's inspector credits
-each cooked family's licence and asks for `freetype` when the family is `DYNAMIC`.
+each cooked family's licence, refuses a font its licence does not let a game ship, and asks for `freetype` when the
+family is `DYNAMIC`.
 
 ```cpp
 #include "conjure/assets/asset_type_registry.h"
