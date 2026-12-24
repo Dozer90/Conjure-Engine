@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace conjure::ui::detail {
 
@@ -29,17 +30,24 @@ namespace conjure::ui::detail {
       u32 colour,
       draw_material material,
       assets::asset_id texture,
-      glyph_page_ref glyphs
+      glyph_page_ref glyphs,
+      const text_effect *effect
     ) {
         if (rect.is_empty()) {
             return;
         }
         draw_data &out = *mOut;
+        const u16 effectIndex = effect == nullptr ? u16{0} : effect_index(*effect);
+        const u32 params = draw_vertex_params(effectIndex);
         const u32 base = static_cast<u32>(out.vertices.size());
-        out.vertices.push_back({.position = rect.min, .uv = uv.min, .colour = colour});
-        out.vertices.push_back({.position = {rect.max.x, rect.min.y}, .uv = {uv.max.x, uv.min.y}, .colour = colour});
-        out.vertices.push_back({.position = rect.max, .uv = uv.max, .colour = colour});
-        out.vertices.push_back({.position = {rect.min.x, rect.max.y}, .uv = {uv.min.x, uv.max.y}, .colour = colour});
+        const math::vec2 topRight = {rect.max.x, rect.min.y};
+        const math::vec2 bottomLeft = {rect.min.x, rect.max.y};
+        const math::vec2 uvTopRight = {uv.max.x, uv.min.y};
+        const math::vec2 uvBottomLeft = {uv.min.x, uv.max.y};
+        out.vertices.push_back({.position = rect.min, .uv = uv.min, .colour = colour, .params = params});
+        out.vertices.push_back({.position = topRight, .uv = uvTopRight, .colour = colour, .params = params});
+        out.vertices.push_back({.position = rect.max, .uv = uv.max, .colour = colour, .params = params});
+        out.vertices.push_back({.position = bottomLeft, .uv = uvBottomLeft, .colour = colour, .params = params});
 
         const u32 firstIndex = static_cast<u32>(out.indices.size());
         out.indices.insert(out.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
@@ -47,7 +55,7 @@ namespace conjure::ui::detail {
         if (!out.commands.empty()) {
             draw_command &last = out.commands.back();
             if (last.material == material && last.texture == texture && last.glyphs == glyphs && last.clip == mClip &&
-                last.firstIndex + last.indexCount == firstIndex) {
+                last.effect == effectIndex && last.firstIndex + last.indexCount == firstIndex) {
                 last.indexCount += 6;
                 return;
             }
@@ -59,7 +67,22 @@ namespace conjure::ui::detail {
           .firstIndex = firstIndex,
           .indexCount = 6,
           .material = material,
+          .effect = effectIndex,
         });
+    }
+
+    u16 draw_writer::effect_index(const text_effect &effect) {
+        // A frame has an effect for each size of SDF text it shows, a handful; past MAX_TEXT_EFFECTS the last one
+        // stands in.
+        std::vector<text_effect> &effects = mOut->effects;
+        const auto found = std::ranges::find(effects, effect);
+        if (found != effects.end()) {
+            return static_cast<u16>(found - effects.begin());
+        }
+        if (effects.size() < MAX_TEXT_EFFECTS) {
+            effects.push_back(effect);
+        }
+        return static_cast<u16>(effects.size() - 1);
     }
 
     math::rect snap_rect(const math::rect &rect) noexcept {

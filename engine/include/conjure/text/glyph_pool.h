@@ -138,6 +138,7 @@ namespace conjure::text {
         u64 pageEvictions = 0;
         u64 fullPoolTofu = 0;           // glyphs drawn as tofu because every page held a glyph drawn this frame
         u64 budgetFallbacks = 0;        // FALLBACK answers: a glyph drawn five times in a frame counts five
+        u64 rasterScaleMisses = 0;      // runs of RASTER families painted at a size their import did not bake
 
         [[nodiscard]] bool operator==(const glyph_pool_stats &) const noexcept = default;
     };
@@ -208,7 +209,21 @@ namespace conjure::text {
             [[nodiscard]] std::span<const u16> dirty_pages() const noexcept;
 
             /// <summary>
-            /// The counters: lookup() adds the budget fallbacks, rasterise() the rest.
+            /// Counts a run of a RASTER family that draws scaled, since no bucket of the family is within a quarter
+            /// pixel of its size (glyph_atlas_size::miss), and outside a Distribution build warns once per family, face
+            /// and bucket (RASTER_SCALE_MISS). The pool draws nothing for such a run: it keeps the count beside its
+            /// own because it is the one text state every context shares.
+            /// </summary>
+            void report_scale_miss(
+              const font_family &family,
+              u16 bucketQuarterPx,
+              f32 sizePx,
+              font_face_style style = font_face_style::REGULAR
+            );
+
+            /// <summary>
+            /// The counters: lookup() adds the budget fallbacks, report_scale_miss() the scale misses and rasterise()
+            /// the rest.
             /// </summary>
             [[nodiscard]] const glyph_pool_stats &stats() const noexcept;
     };

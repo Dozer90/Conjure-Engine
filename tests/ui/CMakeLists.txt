@@ -13,6 +13,7 @@ conjure_add_test_module(ui
         test_handles.cpp
         test_input_router.cpp
         test_instance.cpp
+        test_label_text.cpp
         test_layout.cpp
         test_layout_axis.cpp
         test_log_category.cpp

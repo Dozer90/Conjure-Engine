@@ -127,6 +127,15 @@ namespace conjure::text {
             std::string refusal = {};
         };
 
+        // A bucket of a RASTER family's face that text was scaled from, and the warning said so.
+        struct scale_miss {
+            u64 family = 0;
+            u16 bucketQuarterPx = 0;
+            font_face_style style = font_face_style::REGULAR;
+
+            [[nodiscard]] bool operator==(const scale_miss &) const noexcept = default;
+        };
+
         // One slot's rasteriser state. Faces are declared after the context, so they are destroyed before it.
         struct worker {
             std::unique_ptr<detail::glyph_rasteriser_context> context = {};
@@ -149,6 +158,7 @@ namespace conjure::text {
         std::vector<request> requests = {};
         std::vector<u32> order = {};
         std::vector<u64> refusedFamilies = {};
+        std::vector<scale_miss> scaleMisses = {};
         glyph_pool_stats stats = {};
         u64 frame = 0;
         u32 packedRequests = 0;     // this frame's requests rasterise() has answered
@@ -784,6 +794,37 @@ namespace conjure::text {
 
     std::span<const u16> glyph_pool::dirty_pages() const noexcept {
         return mState->dirty;
+    }
+
+    void glyph_pool::report_scale_miss(
+      const font_family &family,
+      u16 bucketQuarterPx,
+      f32 sizePx,
+      font_face_style style
+    ) {
+        state &pool = *mState;
+        ++pool.stats.rasterScaleMisses;
+        if constexpr (CONJURE_DEV_TOOLS_ENABLED) {
+            const state::scale_miss miss = {
+              .family = family.identity(),
+              .bucketQuarterPx = bucketQuarterPx,
+              .style = family.has_face(style) ? style : font_face_style::REGULAR,
+            };
+            if (std::ranges::find(pool.scaleMisses, miss) != pool.scaleMisses.end()) {
+                return;
+            }
+            pool.scaleMisses.push_back(miss);
+            CONJURE_LOG_WARN(
+              LOG_TEXT,
+              "RASTER_SCALE_MISS: font {} ({}) has no glyphs baked for {} px, so that text is scaled from its {} px "
+              "ones and looks soft; add the size to 'render.raster.sizes' or the scale to 'render.raster.scales' of "
+              "the font document",
+              family.data() == nullptr ? std::string_view() : std::string_view(family.data()->head.familyName),
+              to_string(miss.style),
+              sizePx,
+              static_cast<f32>(bucketQuarterPx) * 0.25f
+            );
+        }
     }
 
     const glyph_pool_stats &glyph_pool::stats() const noexcept {

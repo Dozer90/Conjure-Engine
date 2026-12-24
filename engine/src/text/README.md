@@ -35,15 +35,17 @@ the `font_face_style` parameter of `font_family`'s accessors.
 | `font_document.h` | `font_document` and its parts (`font_faces`, `font_licence`, `font_origin`, `font_render_settings`, `font_glyphs`, `font_atlas`), `parse_font_document`, `write_font_document`, `is_engine_font_document`, `font_glyph_list`, `parse_font_glyph_list`, `font_diagnostic`, `format_diagnostic`, the `font_error` category (`text.font`), `font_render_mode`, `font_hinting`, `font_face_style`, `font_glyph_set`, `glyph_set_ranges`, `font_licence_type`, `display_name` |
 | `text_layout.h` | `font_family` (the cooked payload of `conjure.text.font`, shared; `create_fallback()` is the tofu family; `identity()`, `has_face`, `metrics_at`, `glyph_for`, `advance`, `kerning`, `font_program`, `licence`), `font_ref`, `text_style`, `layout_request`, `positioned_glyph`, `text_metrics`, `laid_out_text`, `layout_cache` (`layout`, `measure`), the free `layout()`/`measure()` |
 | `register.h` | `register_asset_types`, the type names (`FONT_TYPE_NAME`, `FONT_FILE_TYPE_NAME`, `FONT_LICENCE_TYPE_NAME`), the importer ids, `FREETYPE_COMPONENT`, `install_freetype_component`, `uninstall_glyph_rasteriser` |
-| `glyph_pool.h` | `glyph_pool` (`begin_frame`, `lookup`, `rasterise`, `result`, `page_pixels`, `dirty_pages`, `stats`), `glyph_key`, `glyph_placement`, `glyph_lookup`, `glyph_lookup_status`, `glyph_pool_desc`, `glyph_pool_stats`, `GLYPH_POOL_PAGE_SIZE`, `DEFAULT_GLYPH_POOL_PAGES`, `DEFAULT_RASTERISE_PER_FRAME`, `GLYPH_SUBPIXEL_PHASES`, `GLYPH_POOL_MAX_PAGES`, `NO_GLYPH_REQUEST` |
+| `glyph_atlas.h` | `glyph_atlas` (the baked pages of a RASTER or SDF family: `page_size`, `page_count`, `page_pixels`, `size_at`, `find`), `glyph_atlas_size` |
+| `glyph_pool.h` | `glyph_pool` (`begin_frame`, `lookup`, `rasterise`, `result`, `page_pixels`, `dirty_pages`, `report_scale_miss`, `stats`), `glyph_key`, `glyph_placement`, `glyph_lookup`, `glyph_lookup_status`, `glyph_pool_desc`, `glyph_pool_stats`, `GLYPH_POOL_PAGE_SIZE`, `DEFAULT_GLYPH_POOL_PAGES`, `DEFAULT_RASTERISE_PER_FRAME`, `GLYPH_SUBPIXEL_PHASES`, `GLYPH_POOL_MAX_PAGES`, `NO_GLYPH_REQUEST` |
 | `font_check.h` | `check_font_data(data, characters, outlines, rule)`, `character_range`, `font_outlines` (TrueType only by default, as the editor kit's rasteriser reads; the font importers also accept CFF, which FreeType reads): the check a file passes before a rasteriser reads it, computing the glyph of every named character by the caller's `character_map_rule` and refusing composite glyphs that contain themselves, nest too deep or expand to too many components |
 
 Private files: `opentype_font.cpp`, `font_check.cpp`, `font_document.cpp`, `log_category.cpp`; `font_family.cpp` and
 `font_family_data.h` (the family and its little-endian payload), `font_importers.h` with `font_importer.cpp` (the
 document importer and the family loader), `font_file_importer.cpp` (the `.ttf` and `.otf` importer and the `name` table
-reader), `font_licence.cpp`, `register.cpp`, `layout_cache.cpp`; `glyph_pool.cpp` (the pool); `glyph_bake.h` and
-`glyph_bake.cpp` (the bake of RASTER and SDF families: measure, pack in one order, render on the job system, and check
-each distance field against the glyph's coverage); `glyph_rasteriser.h` with `glyph_rasteriser.cpp`
+reader), `font_licence.cpp`, `register.cpp`, `layout_cache.cpp`; `glyph_pool.cpp` (the pool);
+`glyph_atlas.cpp` (the baked pages' view); `glyph_bake.h` and `glyph_bake.cpp` (the bake of RASTER and SDF families:
+measure, pack in one order, render on the job system, and check each distance field against the glyph's coverage);
+`glyph_rasteriser.h` with `glyph_rasteriser.cpp`
 (`detail::glyph_rasteriser`, its per-slot contexts and faces, the process's installation point, and the component's
 install and uninstall, with the adapter from the component's C table: the identity check, the services that route the
 component's memory to `core::memory` and its log to `LOG_TEXT`).

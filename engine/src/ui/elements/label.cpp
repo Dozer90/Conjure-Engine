@@ -1,11 +1,13 @@
 #include "ui/elements/elements.h"
 #include "ui/paint.h"
 
+#include "conjure/text/glyph_atlas.h"
 #include "conjure/text/glyph_pool.h"
 #include "conjure/text/text_layout.h"
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -54,23 +56,47 @@ namespace conjure::ui::detail {
 
         void label_draw_glyph(const text_run &run, const glyph_slot &slot, draw_writer &out) {
             const text::glyph_placement &placement = slot.lookup.placement;
-            const f32 scale = slot.lookup.status == text::glyph_lookup_status::FALLBACK ? slot.lookup.scale : 1.0f;
+            const f32 scale = slot.lookup.scale;
             const math::vec2 origin = {
               slot.x + static_cast<f32>(placement.bearingX) * scale,
               run.baseline - static_cast<f32>(placement.bearingY) * scale
             };
             const math::vec2 extent =
               math::vec2(static_cast<f32>(placement.width), static_cast<f32>(placement.height)) * scale;
-            constexpr f32 PAGE = static_cast<f32>(text::GLYPH_POOL_PAGE_SIZE);
+            const f32 pageSize = static_cast<f32>(run.pageSize);
             const math::rect uv = {
-              .min = {static_cast<f32>(placement.x) / PAGE, static_cast<f32>(placement.y) / PAGE},
+              .min = {static_cast<f32>(placement.x) / pageSize, static_cast<f32>(placement.y) / pageSize},
               .max = {
-                static_cast<f32>(placement.x + placement.width) / PAGE,
-                static_cast<f32>(placement.y + placement.height) / PAGE
+                static_cast<f32>(placement.x + placement.width) / pageSize,
+                static_cast<f32>(placement.y + placement.height) / pageSize
               },
             };
-            const glyph_page_ref page = {.page = placement.page, .from = glyph_page_ref::source::DYNAMIC_POOL};
-            out.quad({origin, origin + extent}, uv, run.colour, draw_material::COVERAGE_TEXT, {}, page);
+            glyph_page_ref page = run.pages;
+            page.page = placement.page;
+            const text_effect *effect = run.material == draw_material::SDF_TEXT ? &run.effect : nullptr;
+            out.quad({origin, origin + extent}, uv, run.colour, run.material, {}, page, effect);
+        }
+
+        // A baked glyph's answer: its image in the family's pages, nothing for a glyph without ink, and the tofu box
+        // for one the bake does not hold.
+        text::glyph_lookup label_baked_glyph(
+          const text::glyph_atlas &atlas,
+          const text::glyph_atlas_size &size,
+          u16 glyph,
+          u8 phase
+        ) {
+            const std::optional<text::glyph_placement> placement = atlas.find(size, glyph, phase);
+            if (!placement.has_value()) {
+                return {.status = text::glyph_lookup_status::TOFU};
+            }
+            if (placement->width == 0) {
+                return {.status = text::glyph_lookup_status::EMPTY};
+            }
+            return {
+              .status = text::glyph_lookup_status::CACHED,
+              .placement = *placement,
+              .scale = size.scale,
+            };
         }
     }
 
@@ -141,8 +167,20 @@ namespace conjure::ui::detail {
             return run;
         }
 
+        // A baked family draws from its own pages (12.1.7), any other from the DYNAMIC pool.
         const u16 sizeQuarterPx = static_cast<u16>(std::lround(sizePx * 4.0f));
-        const bool subpixel = static_cast<u32>(sizeQuarterPx) < family.subpixel_below_px() * 4;
+        bool subpixel = static_cast<u32>(sizeQuarterPx) < family.subpixel_below_px() * 4;
+        const text::glyph_atlas atlas(family);
+        const text::glyph_atlas_size baked = atlas.size_at(sizePx);
+        if (!atlas.empty()) {
+            subpixel = baked.phases > 1;
+            run.pages = {.font = label.font, .from = glyph_page_ref::source::FONT_PAGE};
+            run.pageSize = atlas.page_size();
+            if (family.mode() == text::font_render_mode::SDF) {
+                run.material = draw_material::SDF_TEXT;
+                run.effect.edgeGain = baked.edgeGain / run.effect.softness;
+            }
+        }
         const std::span<const text::positioned_glyph> laidGlyphs = laid.value().glyphs;
         for (usize index = 0; index < laidGlyphs.size(); ++index) {
             const text::positioned_glyph &glyph = laidGlyphs[index];
@@ -161,7 +199,9 @@ namespace conjure::ui::detail {
 
             glyph_slot slot = {.advance = advance};
             u8 phase = 0;
-            if (subpixel) {
+            if (!baked.snapsPen) {
+                slot.x = penX;
+            } else if (subpixel) {
                 slot.x = std::floor(penX);
                 const i32 quarters = static_cast<i32>(std::lround((penX - slot.x) * 4.0f));
                 slot.x += quarters == 4 ? 1.0f : 0.0f;
@@ -172,6 +212,8 @@ namespace conjure::ui::detail {
 
             if (glyph.glyph == 0 || family.is_tofu()) {
                 slot.lookup = {.status = text::glyph_lookup_status::TOFU};
+            } else if (!atlas.empty()) {
+                slot.lookup = label_baked_glyph(atlas, baked, glyph.glyph, phase);
             } else if (services.pool != nullptr) {
                 const text::glyph_key key = {
                   .family = family.identity(),
@@ -184,6 +226,9 @@ namespace conjure::ui::detail {
             glyphs.push_back(slot);
         }
         run.glyphCount = static_cast<u32>(glyphs.size()) - run.firstGlyph;
+        if (baked.miss && run.glyphCount != 0 && services.pool != nullptr) {
+            services.pool->report_scale_miss(family, baked.bucketQuarterPx, sizePx);
+        }
         return run;
     }
 

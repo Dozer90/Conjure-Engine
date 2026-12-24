@@ -38,6 +38,7 @@ conjure_add_test_module(text
         test_font_importer.cpp
         test_freetype_component.cpp
         test_freetype_includes.cpp
+        test_glyph_atlas.cpp
         test_glyph_bake.cpp
         test_glyph_pool.cpp
         test_log_category.cpp

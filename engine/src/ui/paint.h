@@ -29,8 +29,14 @@ namespace conjure::ui::detail {
     class hit_list;
 
     /// <summary>
+    /// The most effects a frame's paint holds: draw_vertex::params and draw_command::effect have 16 bits for the index.
+    /// </summary>
+    inline constexpr u32 MAX_TEXT_EFFECTS = 0xFFFF;
+
+    /// <summary>
     /// Appends quads to a draw_data: four vertices and six indices each, a quad of the same material, texture, page
-    /// and clip as the last command extending it (13.1's merge rule). Quads with no area are dropped.
+    /// and clip as the last command extending it (13.1's merge rule), and for SDF text of the same effect. Quads with
+    /// no area are dropped.
     /// </summary>
     class draw_writer {
         private:
@@ -47,16 +53,21 @@ namespace conjure::ui::detail {
               u32 colour,
               draw_material material,
               assets::asset_id texture = {},
-              glyph_page_ref glyphs = {}
+              glyph_page_ref glyphs = {},
+              const text_effect *effect = nullptr
             );
 
             void solid(const math::rect &rect, u32 colour) {
                 quad(rect, {}, colour, draw_material::SOLID);
             }
+
+        private:
+            [[nodiscard]] u16 effect_index(const text_effect &effect);
     };
 
     /// <summary>
-    /// One glyph of a label: where its pen sits (snapped, surface pixels) and what the pool answered.
+    /// One glyph of a label: where its pen sits (surface pixels; snapped, except for a scaled baked image) and what
+    /// the pool or the family's baked pages answered.
     /// </summary>
     struct glyph_slot {
         text::glyph_lookup lookup = {};
@@ -75,11 +86,15 @@ namespace conjure::ui::detail {
         f32 descender = 0.0f;
         f32 tofuStroke = 1.0f;                  // the tofu box's line width in pixels
         u32 colour = 0;
+        glyph_page_ref pages = {.from = glyph_page_ref::source::DYNAMIC_POOL};      // each glyph sets its page
+        u32 pageSize = text::GLYPH_POOL_PAGE_SIZE;
+        draw_material material = draw_material::COVERAGE_TEXT;
+        text_effect effect = {};                // SDF_TEXT only
     };
 
     /// <summary>
-    /// What paint reads: the layout cache measure shares, the DYNAMIC pool (null: no text is drawn), the jobs the pool
-    /// rasterises on (null: this thread) and the font provider.
+    /// What paint reads: the layout cache measure shares, the DYNAMIC pool (null: only baked text is drawn), the
+    /// jobs it rasterises on (null: this thread) and the font provider.
     /// </summary>
     struct paint_services {
         text::layout_cache *layouts = nullptr;
@@ -128,7 +143,8 @@ namespace conjure::ui::detail {
     );
 
     /// <summary>
-    /// Draws a run whose lookups are final: COVERAGE_TEXT quads from the pool's pages, the tofu box as SOLID quads.
+    /// Draws a run whose lookups are final: COVERAGE_TEXT quads from the pool's pages or a RASTER family's own,
+    /// SDF_TEXT quads from an SDF family's, the tofu box as SOLID quads.
     /// </summary>
     void draw_label(const text_run &run, std::span<const glyph_slot> glyphs, draw_writer &out);
 

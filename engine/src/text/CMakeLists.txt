@@ -16,6 +16,7 @@ conjure_add_module(text
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/text/byte_reader.h
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/text/font_check.h
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/text/font_document.h
+        ${PROJECT_SOURCE_DIR}/engine/include/conjure/text/glyph_atlas.h
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/text/glyph_pool.h
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/text/log_category.h
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/text/opentype_font.h
@@ -30,6 +31,7 @@ conjure_add_module(text
         font_importer.cpp
         font_importers.h
         font_licence.cpp
+        glyph_atlas.cpp
         glyph_bake.cpp
         glyph_bake.h
         glyph_pool.cpp
