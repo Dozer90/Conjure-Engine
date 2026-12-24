@@ -747,13 +747,17 @@ TEST_SUITE("renderer/ui_pass") {
         CHECK(binding_sets_of_frame() == 0);
         CHECK(fixture->stats().uiListsDrawn == 1);
 
-        // The same texture as a text page binds the LINEAR/CLAMP sampler, so the set is a new one (with the
-        // texture's own POINT/REPEAT sampler the image's set would be reused).
+        // The same texture as a text page binds a bilinear clamped sampler, so the set is a new one (with the
+        // texture's own POINT/REPEAT sampler the image's set would be reused). Each text material has its own: a
+        // COVERAGE_TEXT sample takes no anisotropy (#266).
         list.commands[0].material = ui_material::COVERAGE_TEXT;
         CHECK(binding_sets_of_frame() == 1);
         CHECK(binding_sets_of_frame() == 0);
         list.commands[0].material = ui_material::SDF_TEXT;
-        CHECK(binding_sets_of_frame() == 0);     // SDF_TEXT shares COVERAGE_TEXT's set: the same page and sampler
+        CHECK(binding_sets_of_frame() == 1);
+        CHECK(binding_sets_of_frame() == 0);
+        list.commands[0].material = ui_material::COVERAGE_TEXT;
+        CHECK(binding_sets_of_frame() == 0);
         CHECK(fixture->stats().uiListsDrawn == 1);
         CHECK(fixture->stats().uiCommandsRefused == 0);
     }

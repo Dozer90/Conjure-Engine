@@ -159,11 +159,18 @@ void ui_pass::draw_list(pass_context &context, nvrhi::IFramebuffer &framebuffer,
         if (text && &texture == &white) {
             continue;
         }
-        // Glyph pages are sampled bilinearly with clamped edges whatever their entry says, so a page's coverage
-        // between texels is the one the CPU rasteriser of the goldens computes.
-        nvrhi::ISampler *sampler = text
-          ? mShared.resources->sampler(sampler_filter::LINEAR, texture_wrap::CLAMP)
-          : mShared.resources->sampler(texture.filter, texture.wrap);
+        // Glyph pages are sampled bilinearly with clamped edges whatever their entry says, so a page's value between
+        // texels is the one the CPU rasteriser of the goldens computes. Each text material needs its own sampler for
+        // that on lavapipe (#266): anisotropy blurs coverage drawn smaller or between pixels, and without it a sample
+        // is rounded to 8 bits, which the edge gain of enlarged SDF text turns into visible steps.
+        nvrhi::ISampler *sampler = nullptr;
+        if (command.material == ui_material::COVERAGE_TEXT) {
+            sampler = mShared.linearClampSampler;
+        } else if (text) {
+            sampler = mShared.resources->sampler(sampler_filter::LINEAR, texture_wrap::CLAMP);
+        } else {
+            sampler = mShared.resources->sampler(texture.filter, texture.wrap);
+        }
         nvrhi::BindingSetDesc &desc = mShared.binding_desc();
         desc.addItem(nvrhi::BindingSetItem::PushConstants(1, gpu::UI_CONSTANTS_SIZE));
         desc.addItem(nvrhi::BindingSetItem::Texture_SRV(0, texture.texture));

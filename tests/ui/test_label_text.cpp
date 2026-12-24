@@ -118,6 +118,7 @@ TEST_SUITE("ui/label_text") {
         CHECK(command.indexCount == 3 * 6);
         CHECK(command.glyphs.from == glyph_page_ref::source::FONT_PAGE);
         CHECK(command.glyphs.font == FONT_ID);
+        CHECK(command.glyphs.family == rig.fonts.family.identity());
         CHECK(command.glyphs.page == 0);
 
         // 20 px from an em of 40 px: half size, and a spread of 4 target pixels over 128 steps.
@@ -421,6 +422,7 @@ TEST_SUITE("ui/label_text") {
         CHECK(rig.out.commands[1].material == draw_material::SDF_TEXT);
         CHECK(rig.out.commands[1].glyphs.from == glyph_page_ref::source::FONT_PAGE);
         CHECK(rig.out.commands[1].glyphs.font == LABEL_TEST_FALLBACK_ID);
+        CHECK(rig.out.commands[1].glyphs.family == fallback.identity());
         rig.frame();
         CONJURE_CHECK_NO_ALLOCATIONS(rig.frame());
     }

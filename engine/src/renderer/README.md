@@ -322,8 +322,9 @@ samples linear, edge gain) and draws. A command with an index range past its lis
 unknown material or an SDF edge gain that is negative, not finite or `UI_MAX_EDGE_GAIN` or more is refused and counted
 (`uiCommandsRefused`), as `soft_raster` refuses it, so both draw the rest of the list. An `SDF_TEXT` or `COVERAGE_TEXT`
 command whose page is not ready (its texture resolves to the white fallback) draws nothing until it is. Both text
-materials sample their page through the cache's bilinear, clamped sampler, whatever the page's entry says, the sampling
-`soft_raster` reproduces.
+materials sample their page bilinearly with clamped edges, whatever the page's entry says, the sampling `soft_raster`
+reproduces: `COVERAGE_TEXT` through `pass_shared::linearClampSampler`, `SDF_TEXT` through the cache's sampler, whose
+anisotropy keeps lavapipe from rounding a distance to 8 bits (#266).
 `ui.hlsl` outputs premultiplied colour for the `ONE, ONE_MINUS_SRC_ALPHA` blend of `pipeline_cache::ui` (one pipeline
 per display-referred format, built with the blit at `create` and `create_render_target`); `SDF_TEXT` multiplies the
 vertex alpha by `ui_sdf_coverage` of `shared/ui_coverage.hlsli` and `COVERAGE_TEXT` (DYNAMIC text) by `ui_r8_coverage`,

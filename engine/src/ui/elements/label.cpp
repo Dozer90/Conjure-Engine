@@ -62,7 +62,11 @@ namespace conjure::ui::detail {
                 return source;
             }
             source.subpixel = source.baked.phases > 1;
-            source.slot.pages = {.font = document, .from = glyph_page_ref::source::FONT_PAGE};
+            source.slot.pages = {
+              .font = document,
+              .family = family.identity(),
+              .from = glyph_page_ref::source::FONT_PAGE,
+            };
             source.slot.pageSize = source.atlas.page_size();
             if (family.mode() == text::font_render_mode::SDF) {
                 source.slot.material = draw_material::SDF_TEXT;

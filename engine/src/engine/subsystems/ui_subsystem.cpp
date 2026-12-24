@@ -25,10 +25,13 @@
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "engine/subsystems/renderer_subsystem.h"
 
+    #include "conjure/renderer/renderer.h"
     #include "conjure/renderer/texture_asset.h"
     #include "conjure/renderer/ui_draw_list.h"
+    #include "conjure/text/glyph_atlas.h"
 #endif
 
+#include <algorithm>
 #include <cstddef>
 #include <format>
 #include <string>
@@ -327,6 +330,12 @@ void ui_subsystem::shutdown(engine_context &context) {
         mServices->assetManager->unsubscribe(mSubscription);
     }
     mSubscription = {};
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    while (!mFontTextures.empty()) {
+        release_font_pages(mFontTextures.back().font);
+    }
+    mFontTextures.shrink_to_fit();
+#endif
     if (mRuntime != nullptr) {
         mRuntime->destroy_all_instances();
         mRuntime->set_font_provider(nullptr);
@@ -473,6 +482,18 @@ void ui_subsystem::stop_game() {
     // Each Play is a new game: its instances lay out before their first picture. The clearing list still goes out.
     mHadSurface = false;
 }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+
+renderer::gpu_texture_id ui_subsystem::font_page(u64 family, u16 page) const noexcept {
+    const auto loaded = std::ranges::find(mFontTextures, family, &font_textures::family);
+    if (loaded == mFontTextures.end() || page >= loaded->pages.size()) {
+        return renderer::gpu_texture_id();
+    }
+    return loaded->pages[page];
+}
+
+#endif
 
 ui_event_counters ui_subsystem::event_counters() const noexcept {
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
@@ -647,6 +668,11 @@ void ui_subsystem::handle_asset_event(const assets::asset_event &event) {
     const bool font = event.type == assets::asset_type_traits<text::font_family>::id();
     bool measured = false;
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    if (font && event.kind == assets::asset_event_kind::UNLOADED) {
+        release_font_pages(event.id);
+    } else if (font) {
+        upload_font_pages(event.id);
+    }
     measured = event.type == assets::asset_type_traits<renderer::texture_asset>::id();
 #endif
     if (mEngineFontHold.is_bound() && event.id == mEngineFontHold.id()) {
@@ -674,6 +700,54 @@ void ui_subsystem::update(ecs::system_context &systemContext) {
 }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+
+void ui_subsystem::upload_font_pages(assets::asset_id font) {
+    if (mServices->renderer == nullptr) {
+        return;
+    }
+    // A font that is gone again draws as the tofu family, which has no pages.
+    const text::font_family *family = mFonts->find_family(font);
+    const auto held = std::ranges::find(mFontTextures, font, &font_textures::font);
+    if (family != nullptr && held != mFontTextures.end() && held->family == family->identity()) {
+        return;
+    }
+    release_font_pages(font);
+    if (family == nullptr) {
+        return;
+    }
+    // A DYNAMIC family has no pages: its glyphs are in the pool's.
+    const text::glyph_atlas atlas(*family);
+    if (atlas.page_count() == 0) {
+        return;
+    }
+    font_textures uploaded = {.font = font, .family = family->identity()};
+    uploaded.pages.reserve(atlas.page_count());
+    for (u32 page = 0; page < atlas.page_count(); ++page) {
+        // Under no asset id: a reload's pages are other textures, and the old ones go with the old payload.
+        uploaded.pages.push_back(
+          mServices->renderer->upload_glyph_page(
+            assets::asset_id{},
+            atlas.page_size(),
+            atlas.page_size(),
+            std::as_bytes(atlas.page_pixels(static_cast<u16>(page)))
+          )
+        );
+    }
+    mFontTextures.push_back(std::move(uploaded));
+}
+
+void ui_subsystem::release_font_pages(assets::asset_id font) {
+    const auto held = std::ranges::find(mFontTextures, font, &font_textures::font);
+    if (held == mFontTextures.end()) {
+        return;
+    }
+    if (mServices->renderer != nullptr) {
+        for (const renderer::gpu_texture_id page : held->pages) {
+            mServices->renderer->release_texture(page);
+        }
+    }
+    mFontTextures.erase(held);
+}
 
 void ui_subsystem::extract(renderer::render_scene &target) {
     const text::glyph_pool &pool = mRuntime->glyph_pool();
@@ -741,8 +815,9 @@ void ui_subsystem::extract(renderer::render_scene &target) {
                 break;
             case ui::draw_material::SDF_TEXT:
             case ui::draw_material::COVERAGE_TEXT:
-                // A FONT_PAGE command has no texture: only DYNAMIC_POOL pages are uploaded.
-                if (source.glyphs.from == ui::glyph_page_ref::source::DYNAMIC_POOL && mRenderer != nullptr) {
+                if (source.glyphs.from == ui::glyph_page_ref::source::FONT_PAGE) {
+                    command.texture = font_page(source.glyphs.family, source.glyphs.page);
+                } else if (mRenderer != nullptr) {
                     command.texture = mRenderer->ui_glyph_page(source.glyphs.page);
                 }
                 if (source.material == ui::draw_material::SDF_TEXT && source.effect < paint->effects.size()) {

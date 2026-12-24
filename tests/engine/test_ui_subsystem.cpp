@@ -41,6 +41,7 @@
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/text/glyph_pool.h"
+#include "conjure/text/text_layout.h"
 #include "conjure/ui/contract.h"
 #include "conjure/ui/draw_data.h"
 #include "conjure/ui/handles.h"
@@ -86,7 +87,8 @@
 // consumed, moves and keys never are), the GAME list goes onto the game's picture (a host's target, the headless
 // runtime's off-screen target) and clears it once the UI paints nothing, a hidden surface still gets a layout, a
 // steady frame allocates nothing, the UI leaves the world_hash alone, with scripting the event queue hands managed
-// RELEASED records for a gone instance, and ui.default_font is resident before the first instance (12.8).
+// RELEASED records for a gone instance, ui.default_font is resident before the first instance (12.8), and a baked
+// font's pages are textures from its load to its unload.
 
 using namespace conjure;
 using namespace conjure::engine;
@@ -263,6 +265,43 @@ namespace {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    // A label "Score 120" of 480 units, in the project's default font and nothing else.
+    constexpr std::string_view UI_SUBSYSTEM_BAKED_HUD = R"({"format": "conjure.ui", "version": 1, "kind": "SCREEN",
+      "nextNodeId": 3, "nextMemberId": 1, "contract": {"name": "BakedHud", "properties": [], "events": []},
+      "root": {"id": 1, "type": "panel", "name": "Root", "colour": [0, 0, 0, 0], "children": [
+        {"id": 2, "type": "label", "name": "Points", "text": "Score 120", "size": 480, "layout": {"pivot": [0, 0],
+          "x": {"anchor": 0, "position": 0, "size": {"mode": "FIT"}}, "y": {"anchor": 0, "position": 0}}}]},
+      "bindings": [], "routes": []})";
+
+    constexpr std::string_view UI_SUBSYSTEM_BAKED_FONT = "assets://fonts/baked.font.json";
+    constexpr std::string_view UI_SUBSYSTEM_BAKED_SETTINGS = R"("ui": {"registry": "assets://ui/game.uiregistry.json",
+      "default_font": "assets://fonts/baked.font.json"})";
+    constexpr std::string_view UI_SUBSYSTEM_SDF = R"("mode": "SDF", "sdf": {"bakeEmPx": 32, "spreadPx": 6})";
+    constexpr std::string_view UI_SUBSYSTEM_RASTER = R"("mode": "RASTER", "raster": {"sizes": [32], "scales": [1]})";
+
+    /// <summary>
+    /// Writes a copy of the engine font as the project's font "baked", baked with these members of "render".
+    /// </summary>
+    void ui_subsystem_write_baked_font(const temp_directory &directory, std::string_view render) {
+        const std::filesystem::path fonts = directory.path() / "assets" / "fonts";
+        ui_subsystem_write(
+          fonts / "baked.font.json",
+          std::format(
+            R"({{"format": "conjure.font", "version": 1, "faces": {{"regular": "baked.ttf"}},
+              "render": {{{}}}, "glyphs": {{"sets": ["BASIC_LATIN"]}}}})",
+            render
+          )
+        );
+        std::error_code copyError = {};
+        std::filesystem::copy_file(
+          core::executable_directory() / "engine" / "fonts" / "inter" / "Inter-Regular.ttf",
+          fonts / "baked.ttf",
+          std::filesystem::copy_options::overwrite_existing,
+          copyError
+        );
+        REQUIRE_FALSE(copyError);
+    }
+
     /// <summary>
     /// An editor on the null device, with a 64 x 64 display-referred target standing in for its Game panel's picture.
     /// </summary>
@@ -279,15 +318,16 @@ namespace {
         /// <summary>
         /// An editor whose project.json "ui" member is 'settings', its picture 'size' pixels square, with 'overlay'
         /// (when given) attached at initialise over the game's layers, as the editor's ImGui layer is, and 'hud' as
-        /// the document the registry starts.
+        /// the document the registry starts; with 'render' the project has the font "baked" with those members.
         /// </summary>
         ui_subsystem_editor(
           std::string_view settings,
           u32 size,
           std::unique_ptr<layer> overlay = nullptr,
-          std::string_view hud = UI_SUBSYSTEM_HUD
+          std::string_view hud = UI_SUBSYSTEM_HUD,
+          std::string_view render = {}
         ) :
-            app(ui_subsystem_project(directory, editor_config(), settings, UI_SUBSYSTEM_REGISTRY, hud)),
+            app(editor_project(directory, settings, hud, render)),
             pictureSize(static_cast<f32>(size)) {
             if (overlay != nullptr) {
                 REQUIRE(app.layers().push_overlay(std::move(overlay)) != nullptr);
@@ -315,6 +355,18 @@ namespace {
             engine_test::enable_null_rendering(config);
             config.editor = true;
             return config;
+        }
+
+        [[nodiscard]] static application_desc editor_project(
+          const temp_directory &directory,
+          std::string_view settings,
+          std::string_view hud,
+          std::string_view render
+        ) {
+            if (!render.empty()) {
+                ui_subsystem_write_baked_font(directory, render);
+            }
+            return ui_subsystem_project(directory, editor_config(), settings, UI_SUBSYSTEM_REGISTRY, hud);
         }
 
         /// <summary>
@@ -1004,6 +1056,124 @@ TEST_SUITE("engine/ui_subsystem") {
         CHECK(readBack.value().pixel(82, 60) == black);
         CHECK(readBack.value().pixel(0, 0) == black);
         CHECK(readBack.value().pixel(100, 63) == black);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+        app.shutdown();
+    }
+
+    TEST_CASE("regression - #284 a baked font's pages upload once at load, are drawn from, and go at its unload") {
+        std::string_view render = {};
+        SUBCASE("SDF") {
+            render = UI_SUBSYSTEM_SDF;
+        }
+        SUBCASE("RASTER") {
+            render = UI_SUBSYSTEM_RASTER;
+        }
+        const log_capture logs = {};
+        ui_subsystem_editor editor(UI_SUBSYSTEM_BAKED_SETTINGS, 256, nullptr, UI_SUBSYSTEM_BAKED_HUD, render);
+        application &app = editor.app;
+        const ui_subsystem &subsystem = ui_subsystem_of(app);
+        assets::asset_manager &assets = CONJURE_REQUIRE_NOT_NULL(app.context().assets);
+        const std::optional<assets::asset_id> font = assets.find(UI_SUBSYSTEM_BAKED_FONT);
+        REQUIRE(font.has_value());
+        const auto identity = [&assets, &font]() {
+            return CONJURE_REQUIRE_NOT_NULL(assets.bind<text::font_family>(*font).get()).identity();
+        };
+        editor.show_picture();
+        CONJURE_REQUIRE_OK(app.start_game_ui(ui_subsystem_settings(app)));
+        ui_subsystem_show_hud(app);
+
+        // The frame the label shows in draws it: one command, from the texture its page got when the font loaded.
+        const u64 loaded = identity();
+        const renderer::gpu_texture_id page = subsystem.font_page(loaded, 0);
+        REQUIRE(page.is_valid());
+        CHECK_FALSE(subsystem.font_page(loaded, 0xFFFF).is_valid());
+        CHECK_FALSE(subsystem.font_page(0, 0).is_valid());
+        CHECK(editor.stats().uploadsCompleted >= 1);
+        CHECK(editor.stats().uiListsDrawn == 1);
+        CHECK(editor.stats().drawCalls == 1);
+        CHECK(app.context().ui->glyph_pool().page_count() == 0);
+        const ui::draw_data &drawn = CONJURE_REQUIRE_NOT_NULL(app.context().ui->draw_data_of(ui::GAME_CONTEXT));
+        REQUIRE(drawn.commands.size() == 1);
+        CHECK(drawn.commands[0].glyphs.from == ui::glyph_page_ref::source::FONT_PAGE);
+        CHECK(drawn.commands[0].glyphs.family == loaded);
+
+        // Nothing is uploaded again, and a frame with the text on it allocates nothing.
+        for (u32 frame = 0; frame < 4; ++frame) {
+            CONJURE_REQUIRE_OK(app.step_frame());
+        }
+        for (u32 frame = 0; frame < 3; ++frame) {
+            allocation_scope scope = {};
+            CONJURE_REQUIRE_OK(app.step_frame());
+            const u64 allocations = scope.allocation_count();
+            CHECK(allocations <= EMPTY_FRAME_ALLOCATION_BUDGET);
+            CHECK(editor.stats().uploadsCompleted == 0);
+            CHECK(editor.stats().drawCalls == 1);
+        }
+        CHECK(subsystem.font_page(loaded, 0) == page);
+
+        // A saved font is another payload: its pages come, the old ones go, and the text is drawn from the new.
+        ui_subsystem_write_baked_font(
+          editor.directory,
+          render == UI_SUBSYSTEM_SDF ? R"("mode": "SDF", "sdf": {"bakeEmPx": 40, "spreadPx": 8})"
+                                     : R"("mode": "RASTER", "raster": {"sizes": [40], "scales": [1]})"
+        );
+        assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(app.context().assetDatabase);
+        CONJURE_REQUIRE_OK(database.scan());
+        CONJURE_REQUIRE_OK(database.import_stale(CONJURE_REQUIRE_NOT_NULL(app.context().jobs)));
+        assets.reload(*font);
+        CONJURE_REQUIRE_OK(engine_test::step_until(app, [&identity, loaded]() {
+            return identity() != loaded;
+        }));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        const u64 reloaded = identity();
+        CHECK_FALSE(subsystem.font_page(loaded, 0).is_valid());
+        CHECK(subsystem.font_page(reloaded, 0).is_valid());
+        CHECK(subsystem.font_page(reloaded, 0) != page);
+        CHECK(editor.stats().drawCalls == 1);
+
+        // Stop lets go of the font; once it is unloaded its textures are gone.
+        app.stop_game_ui();
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(subsystem.font_page(reloaded, 0).is_valid());
+        CHECK(assets.collect() >= 1);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(assets.state_of(*font) == assets::asset_state::UNLOADED);
+        CHECK_FALSE(subsystem.font_page(reloaded, 0).is_valid());
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("ui_subsystem - a headless runtime draws text of an SDF font from its baked page [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        const log_capture logs = {};
+        temp_directory directory("engine_ui_subsystem_sdf_offscreen");
+        ui_subsystem_write_baked_font(directory, UI_SUBSYSTEM_SDF);
+        application app(
+          ui_subsystem_project(
+            directory,
+            engine_test::software_offscreen_config(256, 144),
+            UI_SUBSYSTEM_BAKED_SETTINGS,
+            UI_SUBSYSTEM_REGISTRY,
+            UI_SUBSYSTEM_BAKED_HUD
+          )
+        );
+        CONJURE_REQUIRE_OK(app.initialise());
+        ui_subsystem_show_hud(app);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        const core::result<core::image> readBack = app.read_back_offscreen();
+        CONJURE_REQUIRE_OK(readBack);
+        // White text, 64 pixels high, over the black picture: some pixels are inside a letter, more are outside.
+        u32 inside = 0;
+        u32 outside = 0;
+        for (u32 y = 0; y < readBack.value().height(); ++y) {
+            for (u32 x = 0; x < readBack.value().width(); ++x) {
+                const u8 red = readBack.value().pixel(x, y).r;
+                inside += red == 255 ? 1u : 0u;
+                outside += red == 0 ? 1u : 0u;
+            }
+        }
+        CHECK(inside > 500);
+        CHECK(outside > inside);
         CHECK(logs.count(core::log_level::ERR) == 0);
         app.shutdown();
     }

@@ -54,8 +54,11 @@
     #include "conjure/testing/golden_image.h"
     #include "conjure/testing/raster_draw_list.h"
     #include "conjure/testing/soft_raster.h"
+    #include "conjure/text/glyph_atlas.h"
     #include "conjure/text/glyph_pool.h"
+    #include "conjure/text/text_layout.h"
     #include "engine/subsystems/renderer_subsystem.h"
+    #include "engine/subsystems/ui_subsystem.h"
 #endif
 #if CONJURE_ENGINE_TEST_HAS_DOTNET && defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/bindings/bindings_subsystem.h"
@@ -4797,16 +4800,19 @@ namespace {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-    // The size the exported game's HUD is drawn at, and soft_raster's id of the glyph pool's first page.
+    // The size the exported game's HUD is drawn at, and soft_raster's ids of the first page of the glyph pool and of
+    // the default font.
     constexpr u32 EXPORT_HUD_WIDTH = 960;
     constexpr u32 EXPORT_HUD_HEIGHT = 540;
     constexpr u64 EXPORT_HUD_PAGE_BASE = 0x100;
+    constexpr u64 EXPORT_HUD_FONT_PAGE_BASE = 0x10000;
 
     /// <summary>
     /// Shows the registered HUD of a booted export, steps until a frame paints nothing new (every glyph is in the
-    /// pool) and draws the GAME context's draw data with soft_raster.
+    /// pool) and draws the GAME context's draw data with soft_raster. The HUD's text is in 'textMaterial': of a
+    /// DYNAMIC font from the pool, or of an SDF font from the font's own pages.
     /// </summary>
-    [[nodiscard]] core::image export_hud_picture(application &cooked) {
+    [[nodiscard]] core::image export_hud_picture(application &cooked, ui::draw_material textMaterial) {
         ui::ui_runtime &runtime = CONJURE_REQUIRE_NOT_NULL(cooked.context().ui);
         const ui::instance_handle hud = runtime.find_registered(ui::GAME_CONTEXT, "Hud");
         REQUIRE(hud.is_valid());
@@ -4825,10 +4831,24 @@ namespace {
         // the renderer every glyph page the text draws from, and the list would be a copy of these draw data.
         const renderer_subsystem &rendering = CONJURE_REQUIRE_NOT_NULL(renderer_subsystem::find(cooked.subsystems()));
         const text::glyph_pool &pool = runtime.glyph_pool();
-        REQUIRE(pool.page_count() > 0);
+        const bool dynamic = textMaterial == ui::draw_material::COVERAGE_TEXT;
+        REQUIRE((pool.page_count() > 0) == dynamic);
         for (u32 page = 0; page < pool.page_count(); ++page) {
             CAPTURE(page);
             CHECK(rendering.ui_glyph_page(static_cast<u16>(page)).is_valid());
+        }
+        assets::asset_manager &assets = CONJURE_REQUIRE_NOT_NULL(cooked.context().assets);
+        const std::optional<assets::asset_id> defaultFont =
+          assets.find(CONJURE_REQUIRE_NOT_NULL(cooked.context().project).description().ui.defaultFont);
+        REQUIRE(defaultFont.has_value());
+        const text::font_family &font =
+          CONJURE_REQUIRE_NOT_NULL(assets.bind<text::font_family>(*defaultFont).get());
+        const text::glyph_atlas atlas(font);
+        const ui_subsystem &gameUi = CONJURE_REQUIRE_NOT_NULL(ui_subsystem::find(cooked.subsystems()));
+        REQUIRE((atlas.page_count() > 0) == !dynamic);
+        for (u32 page = 0; page < atlas.page_count(); ++page) {
+            CAPTURE(page);
+            CHECK(gameUi.font_page(font.identity(), static_cast<u16>(page)).is_valid());
         }
 
         const ui::draw_data &painted = CONJURE_REQUIRE_NOT_NULL(runtime.draw_data_of(ui::GAME_CONTEXT));
@@ -4837,6 +4857,7 @@ namespace {
             list.vertices.push_back({vertex.position.x, vertex.position.y, vertex.uv.x, vertex.uv.y, vertex.colour});
         }
         list.indices = painted.indices;
+        conjure::testing::raster_draw_list withoutText = {};
         u32 textCommands = 0;
         for (const ui::draw_command &command : painted.commands) {
             conjure::testing::raster_command converted = {
@@ -4854,14 +4875,29 @@ namespace {
                     CHECK(command.glyphs.from == ui::glyph_page_ref::source::DYNAMIC_POOL);
                     ++textCommands;
                     break;
-                case ui::draw_material::IMAGE:
                 case ui::draw_material::SDF_TEXT:
-                    FAIL_CHECK("the HUD draws no texture and its family is DYNAMIC");
+                    converted.material = conjure::testing::raster_material::SDF;
+                    converted.texture = EXPORT_HUD_FONT_PAGE_BASE + command.glyphs.page;
+                    REQUIRE(command.effect < painted.effects.size());
+                    converted.edgeGain = painted.effects[command.effect].edgeGain;
+                    CHECK(command.glyphs.from == ui::glyph_page_ref::source::FONT_PAGE);
+                    CHECK(command.glyphs.family == font.identity());
+                    ++textCommands;
+                    break;
+                case ui::draw_material::IMAGE:
+                    FAIL_CHECK("the HUD draws no texture");
                     break;
             }
             list.commands.push_back(converted);
+            if (command.material == textMaterial) {
+                continue;
+            }
+            CHECK(command.material == ui::draw_material::SOLID);
+            withoutText.commands.push_back(converted);
         }
         CHECK(textCommands > 0);
+        withoutText.vertices = list.vertices;
+        withoutText.indices = list.indices;
 
         conjure::testing::soft_raster raster(EXPORT_HUD_WIDTH, EXPORT_HUD_HEIGHT);
         for (u32 page = 0; page < pool.page_count(); ++page) {
@@ -4873,12 +4909,35 @@ namespace {
               conjure::testing::raster_texture_format::R8,
             });
         }
+        for (u32 page = 0; page < atlas.page_count(); ++page) {
+            raster.add_texture({
+              EXPORT_HUD_FONT_PAGE_BASE + page,
+              atlas.page_size(),
+              atlas.page_size(),
+              atlas.page_pixels(static_cast<u16>(page)).data(),
+              conjure::testing::raster_texture_format::R8,
+            });
+        }
         raster.clear({0, 0, 0, 255});
         const conjure::testing::raster_stats drawn = raster.draw(list);
         CHECK(drawn.unknownTextures == 0);
         CHECK(drawn.outOfRangeTriangles == 0);
         CHECK(drawn.rejectedCommands == 0);
-        return raster.to_image();
+        core::image picture = raster.to_image();
+
+        // The text put ink on the picture: "Score 120" is 20 pixels high in it.
+        conjure::testing::soft_raster plain(EXPORT_HUD_WIDTH, EXPORT_HUD_HEIGHT);
+        plain.clear({0, 0, 0, 255});
+        CHECK(plain.draw(withoutText).rejectedCommands == 0);
+        const core::image background = plain.to_image();
+        u32 inked = 0;
+        for (u32 y = 0; y < EXPORT_HUD_HEIGHT; ++y) {
+            for (u32 x = 0; x < EXPORT_HUD_WIDTH; ++x) {
+                inked += picture.pixel(x, y) == background.pixel(x, y) ? 0u : 1u;
+            }
+        }
+        CHECK(inked > 200);
+        return picture;
     }
 
     // The UI goldens' limits (docs/design/19_ui_system.md 21.4): a channel difference of 3, at most 64 pixels past
@@ -4985,13 +5044,12 @@ namespace {
     /// <summary>
     /// Boots the exported folder in process at the HUD's size with the renderer on the null device ('scripting'
     /// configures the script runtime and the scripting bindings are added as the runtime adds them, so the script's
-    /// ui_* entries are filled; the default runs no script), draws the HUD and checks it against the reference
-    /// picture of "Score 120" under the UI goldens' limits: golden_image's three, then the colour and alpha mean errors
-    /// and the cluster limit against the reference it read.
+    /// ui_* entries are filled; null runs no script) and draws the HUD (export_hud_picture).
     /// </summary>
-    void export_hud_check_picture(
+    [[nodiscard]] core::image export_hud_boot(
       const std::filesystem::path &outputDir,
-      void (*scripting)(engine_config &config) = nullptr
+      ui::draw_material textMaterial,
+      void (*scripting)(engine_config &config)
     ) {
         core::result<project> exported = project::load(outputDir);
         CONJURE_REQUIRE_OK(exported);
@@ -5009,9 +5067,21 @@ namespace {
         }
 #endif
         CONJURE_REQUIRE_OK(cooked.initialise());
-        const core::image picture = export_hud_picture(cooked);
+        core::image picture = export_hud_picture(cooked, textMaterial);
         cooked.shutdown();
+        return picture;
+    }
 
+    /// <summary>
+    /// Checks the HUD the exported folder draws (export_hud_boot) against the reference picture of "Score 120" under
+    /// the UI goldens' limits: golden_image's three, then the colour and alpha mean errors and the cluster limit
+    /// against the reference it read.
+    /// </summary>
+    void export_hud_check_picture(
+      const std::filesystem::path &outputDir,
+      void (*scripting)(engine_config &config) = nullptr
+    ) {
+        const core::image picture = export_hud_boot(outputDir, ui::draw_material::COVERAGE_TEXT, scripting);
         conjure::testing::golden_options options = {};
         options.referenceRoot = std::filesystem::path(CONJURE_ENGINE_TEST_DATA_DIR);
         options.backendName = "score_120";
@@ -5069,6 +5139,41 @@ TEST_SUITE("engine/export") {
 #endif
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("export_pipeline - the HUD fixture in an SDF font exports a game that draws from the pages in its pack") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_hud_sdf");
+        const std::filesystem::path projectDir = export_hud_copy(directory, 120);
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/assets/fonts/hud.font.json",
+          R"({"format": "conjure.font", "version": 1, "faces": {"regular": "hud.ttf"},
+          "licence": {"type": "OFL-1.1", "file": "OFL.txt"},
+          "render": {"mode": "SDF", "sdf": {"bakeEmPx": 32, "spreadPx": 6}}, "glyphs": {"sets": ["BASIC_LATIN"]}})"
+        ));
+        const std::filesystem::path inter = core::executable_directory() / "engine" / "fonts" / "inter";
+        const std::filesystem::path fonts = projectDir / "assets" / "fonts";
+        std::error_code copyError = {};
+        std::filesystem::copy_file(inter / "Inter-Regular.ttf", fonts / "hud.ttf", copyError);
+        REQUIRE_FALSE(copyError);
+        std::filesystem::copy_file(inter / "LICENSE.txt", fonts / "OFL.txt", copyError);
+        REQUIRE_FALSE(copyError);
+        std::string settings = file_text(projectDir / "project.json");
+        const usize at = settings.find(EXPORT_UI_INTER);
+        REQUIRE(at != std::string::npos);
+        settings.replace(at, EXPORT_UI_INTER.size(), "assets://fonts/hud.font.json");
+        CONJURE_REQUIRE_OK(directory.write_text("project/project.json", settings));
+
+        core::result<project> loaded = project::load(projectDir);
+        CONJURE_REQUIRE_OK(loaded);
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const std::filesystem::path distribution = export_hud_distribution(directory);
+        std::string interId = {};
+        CONJURE_REQUIRE_OK(export_ui_run(loaded.value(), outputDir, interId, distribution));
+        static_cast<void>(export_hud_boot(outputDir, ui::draw_material::SDF_TEXT, nullptr));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+#endif
 
 #if CONJURE_ENGINE_TEST_HAS_DOTNET && defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     TEST_CASE(

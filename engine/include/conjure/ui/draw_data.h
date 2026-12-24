@@ -72,6 +72,9 @@ namespace conjure::ui {
         };
 
         assets::asset_id font = {};                 // FONT_PAGE: the font document whose payload holds the page
+        // FONT_PAGE: that payload's font_family::identity(). A reloaded font's pages hold other places, so a command
+        // painted before the reload must not sample them.
+        u64 family = 0;
         u16 page = 0;                               // the page in that payload, or in the pool
         source from = source::FONT_PAGE;
 

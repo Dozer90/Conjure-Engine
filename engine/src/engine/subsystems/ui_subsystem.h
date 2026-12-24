@@ -16,6 +16,7 @@
 #include "conjure/ui/ui_runtime.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/gpu_ids.h"
     #include "conjure/renderer/render_scene.h"
 #endif
 
@@ -46,6 +47,9 @@
 //   engine.ui_extract   EXTRACT  MAIN_THREAD | RUNS_WHILE_PAUSED, only with a renderer: uploads the glyph pool's
 //                                dirty pages and copies the GAME context's draw data into render_scene::uiLists, on
 //                                the game picture's target
+//
+// The baked pages of a RASTER or SDF font become textures when the font loads or reloads and go when its payload does,
+// on the asset events; a draw command names them by the payload's identity (font_page).
 //
 // The surface (application::current_game_ui_surface) decides where the GAME context lays out and draws: WINDOW is
 // the game's whole picture (the window's framebuffer, or a headless runtime's off-screen target, without the bars of
@@ -163,6 +167,17 @@ namespace conjure::engine {
                     }
             };
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            /// <summary>
+            /// The textures of one loaded RASTER or SDF font: a texture for each page of its payload.
+            /// </summary>
+            struct font_textures {
+                assets::asset_id font = {};
+                u64 family = 0;                                     // font_family::identity() of the payload
+                std::vector<renderer::gpu_texture_id> pages = {};
+            };
+#endif
+
         private:
             engine_services *mServices = nullptr;
             engine_context *mContext = nullptr;             // set at startup, cleared at shutdown
@@ -190,6 +205,9 @@ namespace conjure::engine {
             bool mInstalledRouter = false;
             bool mGameStarted = false;                      // the registry's STARTUP instances exist
             bool mGameListExtracted = false;                // the last extraction wrote a non-empty GAME list
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            std::vector<font_textures> mFontTextures = {};  // the loaded fonts with baked pages; a handful at most
+#endif
 
         public:
             explicit ui_subsystem(engine_services &services);
@@ -235,6 +253,14 @@ namespace conjure::engine {
                 return mGameListExtracted;
             }
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            /// <summary>
+            /// The texture of a baked page of a loaded RASTER or SDF font (19 13.2), by the identity of its payload; an
+            /// invalid id once that payload was replaced or unloaded, and for a font without pages. Main thread.
+            /// </summary>
+            [[nodiscard]] renderer::gpu_texture_id font_page(u64 family, u16 page) const noexcept;
+#endif
+
             /// <summary>
             /// The UI event queue's counts; all zero without scripting.
             /// </summary>
@@ -260,6 +286,8 @@ namespace conjure::engine {
             void publish(ecs::system_context &systemContext);
             void update(ecs::system_context &systemContext);
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            void upload_font_pages(assets::asset_id font);
+            void release_font_pages(assets::asset_id font);
             void extract(renderer::render_scene &target);
 #endif
     };
