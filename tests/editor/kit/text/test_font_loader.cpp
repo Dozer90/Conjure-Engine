@@ -2,6 +2,7 @@
 
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
+#include "conjure/testing/truetype_builder.h"
 
 #include "editor_test_support.h"
 
@@ -576,6 +577,30 @@ TEST_SUITE("editor/kit/text/font_loader") {
         CHECK(usable_font_file(folders, "Inter").has_value());
         CHECK_FALSE(usable_font_file(folders, "Fira Code").has_value());
         CHECK(font_path_text(fonts / "Inter-Regular.ttf").ends_with("fonts/Inter-Regular.ttf"));
+    }
+
+    TEST_CASE("usable_font_file - a theme's .otf with CFF outlines is refused with a warning") {
+        // conjure_text reads such a file for a game's text, through FreeType; ImGui's rasteriser must never see it. The
+        // font maps every character the kit bakes, so its outlines are the only thing wrong with it.
+        testing::ligature_font_options options = {};
+        options.extraCharacters = {
+            {u'\u2026', testing::glyph_id(testing::ligature_glyph::LETTER_A)},
+            {u'\u2192', testing::glyph_id(testing::ligature_glyph::LETTER_A)}
+        };
+        testing::log_capture log = {};
+        testing::temp_directory directory = {};
+        const std::filesystem::path fonts = directory.path() / "fonts";
+        const std::array<std::filesystem::path, 1> folders = {fonts};
+        editor_test::write_bytes(fonts / "Inter-Regular.otf", testing::make_ligature_font(options));
+        CHECK(usable_font_file(folders, "Inter").has_value());
+        CHECK(log.count(core::log_level::WARN) == 0);
+
+        options.cffOutlines = true;
+        editor_test::write_bytes(fonts / "Inter-Regular.otf", testing::make_ligature_font(options));
+        CHECK_FALSE(usable_font_file(folders, "Inter").has_value());
+        CHECK(log.count(core::log_level::WARN) == 1);
+        CHECK(log.contains(core::log_level::WARN, "Inter-Regular.otf"));
+        CHECK(log.contains(core::log_level::WARN, "CFF outlines"));
     }
 
     TEST_CASE("check_font_data - the ellipsis and the arrow the kit bakes must map to glyphs of the font") {

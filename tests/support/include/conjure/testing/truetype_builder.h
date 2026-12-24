@@ -16,13 +16,14 @@
 // GSUB: a few characters, each a box one cell (600 units of 1000) wide, a spacer, three ligature glyphs that keep the
 // cell advance but reach one cell to the left (a negative bearing), a glyph two cells wide and a combining mark.
 //
-// Six additions are opt-in, so the default font keeps its bytes: outline glyphs
+// Seven additions are opt-in, so the default font keeps its bytes: outline glyphs
 // (ligature_font_options::outlineGlyphs: 'o', a ring of two contours with quadratic off-curve points whose inner
 // contour is a hole, and 'v', a triangle), a 'kern' table (ligature_font_options::kernPairs, version 0 with one
 // format 0 subtable), a GPOS table (ligature_font_options::gpos, built by build_gpos from pair adjustment
 // subtables, pair_format1 and pair_format2), more mapped characters (ligature_font_options::extraCharacters), a
-// 'name' table (ligature_font_options::nameRecords, format 0) and any other table a test writes itself
-// (ligature_font_options::extraTables).
+// 'name' table (ligature_font_options::nameRecords, format 0), any other table a test writes itself
+// (ligature_font_options::extraTables), and CFF outlines in place of the TrueType ones (an OpenType .otf,
+// ligature_font_options::cffOutlines), CID-keyed if asked (ligature_font_options::cffCidKeyed).
 //
 // The standard calt (make_standard_calt) replays the spike's cases: "->" through a format 3 rule and an extension
 // lookup, "-->" blocked by a format 1 ignore rule, "!=" through format 2 classes, "==" through a range coverage while
@@ -330,6 +331,13 @@ namespace conjure::testing {
         std::vector<test_name_record> nameRecords = {};
         // More tables, each a four-character tag the font does not have already and its bytes.
         std::vector<std::pair<std::string, std::vector<std::byte>>> extraTables = {};
+        // The font is an OpenType .otf: a 'CFF ' table with the same boxes in place of 'glyf' and 'loca'. Not with
+        // outlineGlyphs, and for 229 glyphs at most (the predefined charset it names has no more).
+        bool cffOutlines = false;
+        // With cffOutlines: the 'CFF ' table is CID-keyed, as those of large CJK families are. Its top dictionary has
+        // the registry first and numbers of every form, two font dictionaries share the glyphs, and the second half of
+        // the glyphs draw through subroutines that only the second dictionary has.
+        bool cffCidKeyed = false;
     };
 
     /// <summary>

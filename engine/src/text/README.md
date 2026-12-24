@@ -11,16 +11,17 @@ else the legacy `kern` table; 12.1.5) and the font document (`.font.json`, 12.1.
 JSON pointer and line of every failure, and its canonical writer; the font importers (12.1.14): a `.font.json`
 document cooks its faces' character maps (whole for a DYNAMIC family), advances and kerning (between the characters of
 its glyph sets, its ranges and the generated glyph list beside it, `<name>.glyphs.json`), the regular face's line
-metrics, the font programs and the licence record into a `font_family`, a `.ttf` keeps its facts, a licence text is
-checked to be UTF-8; the asset registration (`conjure.text.font` cooked only when referenced, with the tofu family as
-its pinned fallback and an export inspector naming `freetype` and the licence notice); and single-line layout with
-kerning and `measure()` through a fixed-capacity cache (12.2, 12.4); and the DYNAMIC glyph pool (12.1.7, 12.1.8): R8
-pages filled on demand through the internal rasteriser interface, rasterised across the job system and packed in
-request order, with page eviction, the per-frame budget and the face lifetime rule across a font reload; and the
-`conjure_freetype` component behind that interface (12.1.6, 12.1.15). The other render modes, fallback chains and line
-breaking follow (27): the document's `fallback` list and `render.dynamic.prewarm` are read, checked and kept, and
-nothing draws with them yet. Layout sets every run in the regular face; a family's bold and italic faces are cooked
-and answer through the `font_face_style` parameter of `font_family`'s accessors.
+metrics, the font programs and the licence record into a `font_family`, a `.ttf` or `.otf` keeps its facts (names,
+licence, embedding, weight, slant, coverage), a licence text is checked to be UTF-8; the asset registration
+(`conjure.text.font` cooked only when referenced, with the tofu family as its pinned fallback and an export inspector
+naming `freetype` and the licence notice); and single-line layout with kerning and `measure()` through a
+fixed-capacity cache (12.2, 12.4); and the DYNAMIC glyph pool (12.1.7, 12.1.8): R8 pages filled on demand through the
+internal rasteriser interface, rasterised across the job system and packed in request order, with page eviction, the
+per-frame budget and the face lifetime rule across a font reload; and the `conjure_freetype` component behind that
+interface (12.1.6, 12.1.15). The other render modes, fallback chains and line breaking follow (27): the document's
+`fallback` list and `render.dynamic.prewarm` are read, checked and kept, and nothing draws with them yet. Layout sets
+every run in the regular face; a family's bold and italic faces are cooked and answer through the `font_face_style`
+parameter of `font_family`'s accessors.
 
 ## Public headers (`conjure/text/`)
 
@@ -33,15 +34,16 @@ and answer through the `font_face_style` parameter of `font_family`'s accessors.
 | `text_layout.h` | `font_family` (the cooked payload of `conjure.text.font`, shared; `create_fallback()` is the tofu family; `identity()`, `has_face`, `metrics_at`, `glyph_for`, `advance`, `kerning`, `font_program`, `licence`), `font_ref`, `text_style`, `layout_request`, `positioned_glyph`, `text_metrics`, `laid_out_text`, `layout_cache` (`layout`, `measure`), the free `layout()`/`measure()` |
 | `register.h` | `register_asset_types`, the type names (`FONT_TYPE_NAME`, `FONT_FILE_TYPE_NAME`, `FONT_LICENCE_TYPE_NAME`), the importer ids, `FREETYPE_COMPONENT`, `install_freetype_component`, `uninstall_glyph_rasteriser` |
 | `glyph_pool.h` | `glyph_pool` (`begin_frame`, `lookup`, `rasterise`, `result`, `page_pixels`, `dirty_pages`, `stats`), `glyph_key`, `glyph_placement`, `glyph_lookup`, `glyph_lookup_status`, `glyph_pool_desc`, `glyph_pool_stats`, `GLYPH_POOL_PAGE_SIZE`, `DEFAULT_GLYPH_POOL_PAGES`, `DEFAULT_RASTERISE_PER_FRAME`, `GLYPH_SUBPIXEL_PHASES`, `GLYPH_POOL_MAX_PAGES`, `NO_GLYPH_REQUEST` |
-| `font_check.h` | `check_font_data(data, characters)`, `character_range`: the check a file passes before a rasteriser reads it, computing the glyph of every named character as stb_truetype does and refusing composite glyphs that contain themselves, nest too deep or expand to too many components |
+| `font_check.h` | `check_font_data(data, characters, outlines)`, `character_range`, `font_outlines` (TrueType only by default, as the editor kit's rasteriser reads; the font importers also accept CFF, which FreeType reads): the check a file passes before a rasteriser reads it, computing the glyph of every named character as stb_truetype does and refusing composite glyphs that contain themselves, nest too deep or expand to too many components |
 
 Private files: `opentype_font.cpp`, `font_check.cpp`, `font_document.cpp`, `log_category.cpp`; `font_family.cpp` and
 `font_family_data.h` (the family and its little-endian payload), `font_importers.h` with `font_importer.cpp` (the
-document importer and the family loader), `font_file_importer.cpp` (the `.ttf` importer and the `name` table reader),
-`font_licence.cpp`, `register.cpp`, `layout_cache.cpp`; `glyph_pool.cpp` (the pool); `glyph_rasteriser.h` with
-`glyph_rasteriser.cpp` (`detail::glyph_rasteriser`, its per-slot contexts and faces, the process's installation
-point, and the component's install and uninstall, with the adapter from the component's C table: the identity
-check, the services that route the component's memory to `core::memory` and its log to `LOG_TEXT`).
+document importer and the family loader), `font_file_importer.cpp` (the `.ttf` and `.otf` importer and the `name`
+table reader), `font_licence.cpp`, `register.cpp`, `layout_cache.cpp`; `glyph_pool.cpp` (the pool);
+`glyph_rasteriser.h` with `glyph_rasteriser.cpp` (`detail::glyph_rasteriser`, its per-slot contexts and faces, the
+process's installation point, and the component's install and uninstall, with the adapter from the component's C
+table: the identity check, the services that route the component's memory to `core::memory` and its log to
+`LOG_TEXT`).
 
 ## The `conjure_freetype` component (`freetype/`)
 

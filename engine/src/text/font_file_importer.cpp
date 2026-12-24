@@ -13,31 +13,55 @@
 #include "conjure/core/vfs/path_utils.h"
 
 #include <array>
+#include <cstddef>
 #include <cstring>
+#include <span>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
-// The font file's importer (font_importers.h; docs/design/19_ui_system.md 12.1.14) and the 'name' table reader the
-// font document's importer shares. A font file is never packed: the documents that name it read it as a side file. Its
-// import runs the font check (font_check.h), so a file no rasteriser may read is refused as soon as it is added, and
-// keeps a few facts as canonical JSON: the family name, the glyph count, the em and vertical metrics, whether it kerns,
-// and per glyph set how many of its characters have a glyph.
+// The font file's importer (font_importers.h; docs/design/19_ui_system.md 12.1.14) and the 'name' table reader the font
+// document's importer shares. A font file is never packed: the documents that name it read it as a side file. Its
+// import runs the font check (font_check.h), so a file FreeType would not draw is refused as soon as it is added, and
+// keeps its facts as canonical JSON: what its names say (family, style, version, copyright, licence), what it says
+// about embedding, its weight and slant, whether it is a variable font, the glyph count, the em and vertical metrics,
+// whether it kerns, and per glyph set how many of its characters have a glyph. The facts help a person declare the
+// font's licence and faces; no rule reads them.
 
 namespace conjure::text::detail {
 
     namespace {
 
-        constexpr std::array<std::string_view, 1> FONT_FILE_IMPORTER_EXTENSIONS = {".ttf"};
+        constexpr std::array<std::string_view, 2> FONT_FILE_IMPORTER_EXTENSIONS = {".ttf", ".otf"};
 
-        constexpr u16 FONT_FILE_NAME_TYPOGRAPHIC_FAMILY = 16;
+        constexpr u16 FONT_FILE_NAME_COPYRIGHT = 0;
         constexpr u16 FONT_FILE_NAME_FAMILY = 1;
+        constexpr u16 FONT_FILE_NAME_STYLE = 2;
+        constexpr u16 FONT_FILE_NAME_VERSION = 5;
+        constexpr u16 FONT_FILE_NAME_LICENCE = 13;
+        constexpr u16 FONT_FILE_NAME_LICENCE_URL = 14;
+        constexpr u16 FONT_FILE_NAME_TYPOGRAPHIC_FAMILY = 16;
+        constexpr u16 FONT_FILE_NAME_TYPOGRAPHIC_STYLE = 17;
         constexpr u16 FONT_FILE_NAME_PLATFORM_UNICODE = 0;
         constexpr u16 FONT_FILE_NAME_PLATFORM_MACINTOSH = 1;
         constexpr u16 FONT_FILE_NAME_PLATFORM_WINDOWS = 3;
         constexpr u16 FONT_FILE_NAME_WINDOWS_US_ENGLISH = 0x0409;
         constexpr usize FONT_FILE_NAME_RECORD_SIZE = 12;
 
-        // How good a name record is for the family name; 0 for one the reader cannot decode.
+        // Where 'head' and 'OS/2' keep the fields read below (OpenType 1.9), and the bits in them.
+        constexpr u64 FONT_FILE_HEAD_MAC_STYLE = 44;
+        constexpr u32 FONT_FILE_MAC_STYLE_BOLD = 1u << 0u;
+        constexpr u32 FONT_FILE_MAC_STYLE_ITALIC = 1u << 1u;
+        constexpr u64 FONT_FILE_OS2_WEIGHT = 4;
+        constexpr u64 FONT_FILE_OS2_FS_TYPE = 8;
+        constexpr u64 FONT_FILE_OS2_FS_SELECTION = 62;
+        constexpr u32 FONT_FILE_FS_SELECTION_ITALIC = 1u << 0u;
+        constexpr u32 FONT_FILE_FS_SELECTION_OBLIQUE = 1u << 9u;
+        constexpr u32 FONT_FILE_WEIGHT_REGULAR = 400;
+        constexpr u32 FONT_FILE_WEIGHT_BOLD = 700;
+
+        // How good a name record is; 0 for one the reader cannot decode.
         [[nodiscard]] u32 font_file_name_rank(u16 platform, u16 encoding, u16 language) noexcept {
             if (platform == FONT_FILE_NAME_PLATFORM_WINDOWS && (encoding == 1 || encoding == 10)) {
                 return language == FONT_FILE_NAME_WINDOWS_US_ENGLISH ? 4 : 3;
@@ -54,10 +78,21 @@ namespace conjure::text::detail {
         [[nodiscard]] std::string font_file_name_decode(std::span<const std::byte> bytes, u16 platform) {
             std::string decoded = {};
             if (platform == FONT_FILE_NAME_PLATFORM_MACINTOSH) {
-                // Macintosh Roman: ASCII is itself; the rest has no use in a family name worth a table.
+                // Macintosh Roman: ASCII is itself; the signs of a copyright line are read, and the rest is not worth
+                // a table.
                 for (const std::byte value : bytes) {
                     const u8 character = static_cast<u8>(value);
-                    decoded.push_back(character < 0x80u ? static_cast<char>(character) : '?');
+                    if (character < 0x80u) {
+                        decoded.push_back(static_cast<char>(character));
+                    } else if (character == 0xA8u) {
+                        decoded += "\xC2\xAE";         // registered sign
+                    } else if (character == 0xA9u) {
+                        decoded += "\xC2\xA9";         // copyright sign
+                    } else if (character == 0xAAu) {
+                        decoded += "\xE2\x84\xA2";     // trade mark sign
+                    } else {
+                        decoded.push_back('?');
+                    }
                 }
             } else {
                 std::u16string utf16 = {};
@@ -103,14 +138,47 @@ namespace conjure::text::detail {
             }
             return best;
         }
+
+        // The name 'preferred', else 'other'; "" when the table has neither.
+        [[nodiscard]] std::string font_file_name_of(
+          std::span<const std::byte> table,
+          u16 preferred,
+          u16 other
+        ) {
+            std::string name = font_file_name_find(table, preferred);
+            return name.empty() ? font_file_name_find(table, other) : name;
+        }
+
+        // What a file says about its embedding, weight and slant.
+        struct font_file_traits {
+            u32 fsType = 0;     // 0, installable, also for a file without an 'OS/2' table
+            u32 weight = FONT_FILE_WEIGHT_REGULAR;
+            bool italic = false;
+        };
+
+        // The 'OS/2' table's fields; without them, 'head' knows bold and italic only.
+        [[nodiscard]] font_file_traits font_file_read_traits(const opentype_font &font) noexcept {
+            const u32 macStyle = read_u16(font.table(opentype_tag("head")), FONT_FILE_HEAD_MAC_STYLE);
+            font_file_traits traits = {};
+            if ((macStyle & FONT_FILE_MAC_STYLE_BOLD) != 0) {
+                traits.weight = FONT_FILE_WEIGHT_BOLD;
+            }
+            traits.italic = (macStyle & FONT_FILE_MAC_STYLE_ITALIC) != 0;
+            const std::span<const std::byte> os2 = font.table(opentype_tag("OS/2"));
+            if (!in_range(os2, FONT_FILE_OS2_FS_SELECTION, 2)) {
+                return traits;
+            }
+            traits.fsType = read_u16(os2, FONT_FILE_OS2_FS_TYPE);
+            const u32 weight = read_u16(os2, FONT_FILE_OS2_WEIGHT);
+            traits.weight = weight != 0 ? weight : traits.weight;
+            const u32 slanted = FONT_FILE_FS_SELECTION_ITALIC | FONT_FILE_FS_SELECTION_OBLIQUE;
+            traits.italic = (read_u16(os2, FONT_FILE_OS2_FS_SELECTION) & slanted) != 0;
+            return traits;
+        }
     }
 
     std::string read_font_family_name(std::span<const std::byte> nameTable) {
-        std::string name = font_file_name_find(nameTable, FONT_FILE_NAME_TYPOGRAPHIC_FAMILY);
-        if (name.empty()) {
-            name = font_file_name_find(nameTable, FONT_FILE_NAME_FAMILY);
-        }
-        return name;
+        return font_file_name_of(nameTable, FONT_FILE_NAME_TYPOGRAPHIC_FAMILY, FONT_FILE_NAME_FAMILY);
     }
 
     /*=======================================================================*/
@@ -132,7 +200,11 @@ namespace conjure::text::detail {
     core::result<assets::import_output> font_file_importer::import(assets::import_context &context) const {
         const std::string_view sourcePath = context.source_path();
         constexpr std::array<character_range, 1> printable = {character_range{U'\x20', U'\x7E'}};
-        const core::result<void> checked = check_font_data(context.source_bytes(), printable);
+        const core::result<void> checked = check_font_data(
+          context.source_bytes(),
+          printable,
+          font_outlines::TRUE_TYPE_OR_CFF
+        );
         if (!checked.has_value()) {
             return core::make_error(
               font_error::FONT_FACE_INVALID,
@@ -154,8 +226,19 @@ namespace conjure::text::detail {
         }
         const opentype_font &font = parsed.value();
 
+        const std::span<const std::byte> names = font.table(opentype_tag("name"));
+        const font_file_traits traits = font_file_read_traits(font);
         core::json::document facts = core::json::document::object();
-        facts.set("family", read_font_family_name(font.table(opentype_tag("name"))));
+        facts.set("family", read_font_family_name(names));
+        facts.set("style", font_file_name_of(names, FONT_FILE_NAME_TYPOGRAPHIC_STYLE, FONT_FILE_NAME_STYLE));
+        facts.set("version", font_file_name_find(names, FONT_FILE_NAME_VERSION));
+        facts.set("copyright", font_file_name_find(names, FONT_FILE_NAME_COPYRIGHT));
+        facts.set("licence", font_file_name_find(names, FONT_FILE_NAME_LICENCE));
+        facts.set("licenceUrl", font_file_name_find(names, FONT_FILE_NAME_LICENCE_URL));
+        facts.set("fsType", traits.fsType);
+        facts.set("weight", traits.weight);
+        facts.set("italic", traits.italic);
+        facts.set("variable", !font.table(opentype_tag("fvar")).empty());
         facts.set("glyphCount", static_cast<u32>(font.glyph_count()));
         facts.set("unitsPerEm", static_cast<u32>(font.metrics().unitsPerEm));
         facts.set("ascender", static_cast<i32>(font.metrics().ascender));

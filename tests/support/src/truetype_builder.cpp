@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <initializer_list>
 #include <string>
 #include <tuple>
 
@@ -28,6 +29,10 @@ namespace {
 
             [[nodiscard]] std::vector<std::byte> take() {
                 return std::move(mBytes);
+            }
+
+            void byte(u32 value) {
+                mBytes.push_back(static_cast<std::byte>(value & 0xFFu));
             }
 
             usize u16(u32 value) {
@@ -310,6 +315,103 @@ namespace {
         return glyph_shape{100, 0, 500, 600, testing::LIGATURE_FONT_CELL, false};
     }
 
+    /// <summary>
+    /// A CFF index: the item count, then, with items, four-byte offsets counted from 1 and the items.
+    /// </summary>
+    void put_cff_index(byte_writer &out, const std::vector<std::vector<std::byte>> &items) {
+        (void) out.u16(static_cast<u32>(items.size()));
+        if (items.empty()) {
+            return;
+        }
+        out.byte(4);                    // offSize
+        u32 offset = 1;
+        (void) out.u32v(offset);
+        for (const std::vector<std::byte> &item : items) {
+            offset += static_cast<u32>(item.size());
+            (void) out.u32v(offset);
+        }
+        for (const std::vector<std::byte> &item : items) {
+            out.bytes(item);
+        }
+    }
+
+    /// <summary>
+    /// The outline of a glyph as a Type 2 charstring: a box from its lower left corner, or nothing.
+    /// </summary>
+    [[nodiscard]] std::vector<std::byte> cff_outline(const glyph_shape &shape) {
+        constexpr u32 NUMBER = 28;      // the next two bytes are a number
+        constexpr u32 LINES_TO = 5;
+        constexpr u32 END = 14;
+        constexpr u32 MOVE_TO = 21;
+        byte_writer out = {};
+        const auto numbers = [&out](std::initializer_list<i32> values) {
+            for (const i32 value : values) {
+                out.byte(NUMBER);
+                (void) out.i16(value);
+            }
+        };
+        if (!shape.empty) {
+            const i32 width = shape.right - shape.left;
+            const i32 height = shape.top - shape.bottom;
+            numbers({shape.left, shape.bottom});
+            out.byte(MOVE_TO);
+            numbers({0, height, width, 0, 0, -height});
+            out.byte(LINES_TO);
+        }
+        out.byte(END);
+        return out.take();
+    }
+
+    /// <summary>
+    /// A 'CFF ' table (Adobe Technical Note 5176) with one font of these outlines: the header, the indexes of names,
+    /// top dictionaries, strings and subroutines, the outlines, and a private dictionary that gives every glyph width 0
+    /// ('hmtx' has the widths).
+    /// </summary>
+    [[nodiscard]] std::vector<std::byte> cff_table(const std::vector<std::vector<std::byte>> &outlines) {
+        constexpr u32 NUMBER = 29;      // the next four bytes are a number
+        constexpr u32 CHAR_STRINGS = 17;
+        constexpr u32 PRIVATE = 18;
+        constexpr u32 DEFAULT_WIDTH = 20;
+        constexpr u32 ZERO = 139;
+        constexpr usize DICTIONARY_SIZE = 17;
+
+        byte_writer name = {};
+        name.tag("ConjureTest");
+        byte_writer privateDictionary = {};
+        privateDictionary.byte(ZERO);
+        privateDictionary.byte(DEFAULT_WIDTH);
+        const std::vector<std::byte> privateBytes = privateDictionary.take();
+        byte_writer outlineIndex = {};
+        put_cff_index(outlineIndex, outlines);
+
+        byte_writer table = {};
+        table.byte(1);                  // major
+        table.byte(0);                  // minor
+        table.byte(4);                  // hdrSize
+        table.byte(4);                  // offSize
+        put_cff_index(table, {name.take()});
+        // After it: the top dictionary's index (a count, an offSize, two offsets and the dictionary), then the empty
+        // indexes of strings and subroutines (two bytes each).
+        const usize outlinesStart = table.size() + 2 + 1 + 2 * 4 + DICTIONARY_SIZE + 2 + 2;
+        byte_writer dictionary = {};
+        dictionary.byte(NUMBER);
+        (void) dictionary.u32v(static_cast<u32>(outlinesStart));
+        dictionary.byte(CHAR_STRINGS);
+        dictionary.byte(NUMBER);
+        (void) dictionary.u32v(static_cast<u32>(privateBytes.size()));
+        dictionary.byte(NUMBER);
+        (void) dictionary.u32v(static_cast<u32>(outlinesStart + outlineIndex.size()));
+        dictionary.byte(PRIVATE);
+        REQUIRE(dictionary.size() == DICTIONARY_SIZE);
+        put_cff_index(table, {dictionary.take()});
+        put_cff_index(table, {});
+        put_cff_index(table, {});
+        REQUIRE(table.size() == outlinesStart);
+        table.bytes(outlineIndex.take());
+        table.bytes(privateBytes);
+        return table.take();
+    }
+
     [[nodiscard]] u32 checksum(const std::vector<std::byte> &data) {
         u32 sum = 0;
         for (usize offset = 0; offset < data.size(); offset += 4) {
@@ -321,6 +423,186 @@ namespace {
             sum += word;
         }
         return sum;
+    }
+
+    /// <summary>
+    /// Puts a number into a CFF dictionary in the shortest form that holds it.
+    /// </summary>
+    void put_cff_number(byte_writer &out, i32 value) {
+        if (value >= -107 && value <= 107) {
+            out.byte(static_cast<u32>(value + 139));
+        } else if (value >= 108 && value <= 1131) {
+            (void) out.u16(static_cast<u32>(247 * 256 + value - 108));
+        } else if (value >= -1131 && value <= -108) {
+            (void) out.u16(static_cast<u32>(251 * 256 - value - 108));
+        } else if (value >= -32768 && value <= 32767) {
+            out.byte(28);
+            (void) out.i16(value);
+        } else {
+            out.byte(29);
+            (void) out.u32v(static_cast<u32>(value));
+        }
+    }
+
+    /// <summary>
+    /// Puts a place or a size into a CFF dictionary as a five-byte number, so it does not change the dictionary's size.
+    /// </summary>
+    void put_cff_place(byte_writer &out, usize value) {
+        out.byte(29);
+        (void) out.u32v(static_cast<u32>(value));
+    }
+
+    /// <summary>
+    /// Puts a CFF real number, whose digits are given two a byte.
+    /// </summary>
+    void put_cff_real(byte_writer &out, std::initializer_list<u32> digits) {
+        out.byte(30);
+        for (const u32 pair : digits) {
+            out.byte(pair);
+        }
+    }
+
+    /// <summary>
+    /// Where the parts of a CID-keyed 'CFF ' table lie, from its start.
+    /// </summary>
+    struct cid_places {
+        usize charset = 0;
+        usize select = 0;
+        usize outlines = 0;
+        usize dictionaries = 0;
+    };
+
+    /// <summary>
+    /// The top dictionary of a CID-keyed font: the registry and ordering (the font's own strings 391 and 392) and the
+    /// supplement, a font box, a matrix of 1/1000 given as .001 and as 1E-3, the number of glyphs, and the places.
+    /// </summary>
+    [[nodiscard]] std::vector<std::byte> cid_top_dictionary(const cid_places &places, u32 glyphCount) {
+        byte_writer out = {};
+        for (const i32 value : {391, 392, 0}) {
+            put_cff_number(out, value);
+        }
+        (void) out.u16(12 * 256 + 30);      // ROS
+        for (const i32 value : {-500, -200, 1100, 800}) {
+            put_cff_number(out, value);
+        }
+        out.byte(5);                        // FontBBox
+        put_cff_real(out, {0xA0, 0x01, 0xFF});
+        put_cff_number(out, 0);
+        put_cff_number(out, 0);
+        put_cff_real(out, {0x1C, 0x3F});
+        put_cff_number(out, 0);
+        put_cff_number(out, 0);
+        (void) out.u16(12 * 256 + 7);       // FontMatrix
+        out.byte(28);
+        (void) out.u16(glyphCount);
+        (void) out.u16(12 * 256 + 34);      // CIDCount
+        put_cff_place(out, places.charset);
+        out.byte(15);                       // charset
+        put_cff_place(out, places.outlines);
+        out.byte(17);                       // CharStrings
+        put_cff_place(out, places.dictionaries);
+        (void) out.u16(12 * 256 + 36);      // FDArray
+        put_cff_place(out, places.select);
+        (void) out.u16(12 * 256 + 37);      // FDSelect
+        return out.take();
+    }
+
+    /// <summary>
+    /// A CID-keyed 'CFF ' table of these outlines (ligature_font_options::cffCidKeyed): the header, the indexes of
+    /// names, top dictionaries, strings and subroutines, the charset, the choice of font dictionary for each glyph, the
+    /// outlines, the two font dictionaries, their private dictionaries and the second one's subroutines.
+    /// </summary>
+    [[nodiscard]] std::vector<std::byte> cid_table(const std::vector<std::vector<std::byte>> &outlines) {
+        const usize half = outlines.size() / 2;
+        const auto middle = outlines.begin() + static_cast<std::ptrdiff_t>(half);
+        const std::vector<std::vector<std::byte>> subroutines(middle, outlines.end());
+        std::vector<std::vector<std::byte>> glyphs(outlines.begin(), middle);
+        for (usize index = 0; index < subroutines.size(); ++index) {
+            // Subroutine numbers count from -107 in a font with fewer than 1240 of them.
+            byte_writer call = {};
+            put_cff_number(call, static_cast<i32>(index) - 107);
+            call.byte(10);                  // callsubr
+            glyphs.push_back(call.take());
+        }
+
+        byte_writer charset = {};
+        charset.byte(2);                    // ranges with 16-bit counts: glyph 1 on are the characters 1 on
+        (void) charset.u16(1);
+        (void) charset.u16(static_cast<u32>(outlines.size() - 2));
+        byte_writer select = {};
+        select.byte(3);                     // ranges: a first glyph and its dictionary, then the glyph after the last
+        (void) select.u16(2);
+        (void) select.u16(0);
+        select.byte(0);
+        (void) select.u16(static_cast<u32>(half));
+        select.byte(1);
+        (void) select.u16(static_cast<u32>(outlines.size()));
+        byte_writer outlineIndex = {};
+        put_cff_index(outlineIndex, glyphs);
+        byte_writer firstPrivate = {};
+        put_cff_number(firstPrivate, 0);
+        firstPrivate.byte(20);              // defaultWidthX
+        byte_writer secondPrivate = {};
+        put_cff_number(secondPrivate, 0);
+        secondPrivate.byte(20);
+        put_cff_number(secondPrivate, 4);   // its subroutines follow its four bytes
+        secondPrivate.byte(19);             // Subrs
+        const usize secondPrivateSize = secondPrivate.size();
+        put_cff_index(secondPrivate, subroutines);
+
+        byte_writer table = {};
+        table.byte(1);                      // major
+        table.byte(0);                      // minor
+        table.byte(4);                      // hdrSize
+        table.byte(4);                      // offSize
+        byte_writer name = {};
+        name.tag("ConjureTest");
+        put_cff_index(table, {name.take()});
+        byte_writer strings = {};
+        byte_writer adobe = {};
+        adobe.tag("Adobe");
+        byte_writer identity = {};
+        identity.tag("Identity");
+        put_cff_index(strings, {adobe.take(), identity.take()});
+        put_cff_index(strings, {});         // and the subroutines every dictionary shares: none
+
+        // The top dictionary's index is a count, an offSize, two offsets and the dictionary, whose size the places do
+        // not change; each font dictionary is two five-byte numbers and an operator.
+        constexpr usize ONE_ITEM_INDEX = 2 + 1 + 2 * 4;
+        constexpr usize TWO_ITEM_INDEX = 2 + 1 + 3 * 4;
+        constexpr usize FONT_DICTIONARY = 11;
+        const u32 glyphCount = static_cast<u32>(outlines.size());
+        cid_places places = {};
+        places.charset =
+          table.size() + ONE_ITEM_INDEX + cid_top_dictionary(places, glyphCount).size() + strings.size();
+        places.select = places.charset + charset.size();
+        places.outlines = places.select + select.size();
+        places.dictionaries = places.outlines + outlineIndex.size();
+        const usize firstPlace = places.dictionaries + TWO_ITEM_INDEX + 2 * FONT_DICTIONARY;
+        const usize secondPlace = firstPlace + firstPrivate.size();
+        const auto font_dictionary = [](usize size, usize place) {
+            byte_writer out = {};
+            put_cff_place(out, size);
+            put_cff_place(out, place);
+            out.byte(18);                   // Private
+            return out.take();
+        };
+
+        put_cff_index(table, {cid_top_dictionary(places, glyphCount)});
+        table.bytes(strings.take());
+        REQUIRE(table.size() == places.charset);
+        table.bytes(charset.take());
+        table.bytes(select.take());
+        table.bytes(outlineIndex.take());
+        REQUIRE(table.size() == places.dictionaries);
+        put_cff_index(
+          table,
+          {font_dictionary(firstPrivate.size(), firstPlace), font_dictionary(secondPrivateSize, secondPlace)}
+        );
+        REQUIRE(table.size() == firstPlace);
+        table.bytes(firstPrivate.take());
+        table.bytes(secondPrivate.take());
+        return table.take();
     }
 
     // A 'name' table of format 0: the records in the order given, their strings stored one after another.
@@ -1031,14 +1313,25 @@ namespace conjure::testing {
             tables.emplace_back("GSUB", std::move(gsub));
         }
         tables.emplace_back("cmap", cmap.take());
-        tables.emplace_back("glyf", glyf.take());
+        if (options.cffOutlines) {
+            constexpr u32 LARGEST_PREDEFINED_CHARSET = 229;
+            REQUIRE_FALSE(options.outlineGlyphs);
+            REQUIRE(glyphCount <= LARGEST_PREDEFINED_CHARSET);
+            std::vector<std::vector<std::byte>> outlines = {};
+            for (u32 glyph = 0; glyph < glyphCount; ++glyph) {
+                outlines.push_back(cff_outline(shape_of(static_cast<u16>(glyph), options.extraGlyphsInked)));
+            }
+            tables.emplace_back("CFF ", options.cffCidKeyed ? cid_table(outlines) : cff_table(outlines));
+        } else {
+            tables.emplace_back("glyf", glyf.take());
+            tables.emplace_back("loca", loca.take());
+        }
         tables.emplace_back("head", head.take());
         tables.emplace_back("hhea", hhea.take());
         tables.emplace_back("hmtx", hmtx.take());
         if (!options.kernPairs.empty()) {
             tables.emplace_back("kern", build_kern(options.kernPairs));
         }
-        tables.emplace_back("loca", loca.take());
         tables.emplace_back("maxp", maxp.take());
         if (!options.nameRecords.empty()) {
             tables.emplace_back("name", name_table(options.nameRecords));
@@ -1051,7 +1344,7 @@ namespace conjure::testing {
         });
 
         byte_writer font = {};
-        (void) font.u32v(0x00010000u);  // sfnt version: TrueType outlines
+        (void) font.u32v(options.cffOutlines ? 0x4F54544Fu : 0x00010000u);  // sfnt version: "OTTO", or TrueType
         (void) font.u16(static_cast<u32>(tables.size()));
         (void) font.u16(0);             // searchRange, entrySelector, rangeShift: unused by the readers
         (void) font.u16(0);

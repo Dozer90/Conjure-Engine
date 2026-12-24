@@ -86,6 +86,33 @@ namespace {
         return std::string(facts.value().root()["family"].as_string());
     }
 
+    // The facts the font file importer keeps of a font.
+    [[nodiscard]] core::json::document file_facts(std::span<const std::byte> font) {
+        text_import_fixture fixture = {};
+        fixture.write("assets/fonts/facts.ttf", font);
+        const core::result<assets::import_output> imported = fixture.import(FONT_FILE_IMPORTER_ID, "fonts/facts.ttf");
+        CONJURE_REQUIRE_OK(imported);
+        const std::vector<std::byte> &payload = imported.value().assets[0].payload;
+        core::result<core::json::document> facts = core::json::document::parse(
+          std::string_view(reinterpret_cast<const char *>(payload.data()), payload.size())
+        );
+        CONJURE_REQUIRE_OK(facts);
+        return std::move(facts).value();
+    }
+
+    // An 'OS/2' table of version 0 (78 bytes), zero but for usWeightClass, fsType and fsSelection.
+    [[nodiscard]] std::vector<std::byte> os2_table(u16 weight, u16 fsType, u16 selection) {
+        std::vector<std::byte> table(78);
+        const auto put = [&table](usize offset, u16 value) {
+            table.at(offset) = static_cast<std::byte>(static_cast<u32>(value) >> 8u);
+            table.at(offset + 1) = static_cast<std::byte>(static_cast<u32>(value) & 0xFFu);
+        };
+        put(4, weight);
+        put(8, fsType);
+        put(62, selection);
+        return table;
+    }
+
     // The copies each mutation loop tries, and the characters and glyphs it reads back from a copy that loads.
     constexpr u32 MUTATED_COPIES = 10000;
     constexpr std::array<char32_t, 8> MUTATION_CHARACTERS = {U' ', U'-', U'.', U'0', U'a', U'x', U'~', U'\u00E9'};
@@ -840,6 +867,16 @@ TEST_SUITE("text/font_importer") {
         CHECK(root["descender"].as_i64() == -200);
         CHECK(root["kerning"].as_bool());
         CHECK(root["family"].as_string().empty());
+        // Without a 'name' or an 'OS/2' table the names are empty, and the font is a regular, installable one.
+        for (const std::string_view name : {"style", "version", "copyright", "licence", "licenceUrl"}) {
+            CAPTURE(name);
+            CHECK(root[name].is_string());
+            CHECK(root[name].as_string().empty());
+        }
+        CHECK(root["fsType"].as_u64() == 0);
+        CHECK(root["weight"].as_u64() == 400);
+        CHECK_FALSE(root["italic"].as_bool());
+        CHECK_FALSE(root["variable"].as_bool());
         CHECK(root["coverage"]["BASIC_LATIN"].as_u64() == 12);
         CHECK(root["coverage"]["CJK_UNIFIED"].as_u64() == 0);
 
@@ -847,6 +884,166 @@ TEST_SUITE("text/font_importer") {
         core::result<assets::import_output> bad = fixture.import(FONT_FILE_IMPORTER_ID, "fonts/bad.ttf");
         CONJURE_CHECK_ERROR(bad, font_error::FONT_FACE_INVALID);
         CHECK(contains(bad.get_error().message(), "assets://fonts/bad.ttf"));
+    }
+
+    TEST_CASE("font_file_importer - the names, the licence, the embedding bits, the weight and the slant are facts") {
+        ligature_font_options options = {};
+        options.nameRecords = {
+            {.nameId = 0, .text = u"Copyright \u00A9 2020 A"},
+            {.nameId = 1, .text = u"Test Semi"},
+            {.nameId = 2, .text = u"Italic"},
+            {.nameId = 5, .text = u"Version 1.002"},
+            {.nameId = 13, .text = u"This Font Software is licensed under the SIL Open Font License, Version 1.1."},
+            {.nameId = 14, .text = u"https://openfontlicense.org"},
+        };
+        options.extraTables = {{"OS/2", os2_table(600, 0x0002, 0x0001)}, {"fvar", std::vector<std::byte>(16)}};
+        const core::json::document facts = file_facts(make_ligature_font(options));
+        const core::json::value root = facts.root();
+        CHECK(root["copyright"].as_string() == "Copyright \xC2\xA9 2020 A");
+        CHECK(root["family"].as_string() == "Test Semi");
+        CHECK(root["style"].as_string() == "Italic");
+        CHECK(root["version"].as_string() == "Version 1.002");
+        CHECK(contains(root["licence"].as_string(), "SIL Open Font License"));
+        CHECK(root["licenceUrl"].as_string() == "https://openfontlicense.org");
+        CHECK(root["fsType"].as_u64() == 2);
+        CHECK(root["weight"].as_u64() == 600);
+        CHECK(root["italic"].as_bool());
+        CHECK(root["variable"].as_bool());
+
+        // The typographic family and style, IDs 16 and 17, win over 1 and 2, wherever they stand.
+        options.nameRecords.insert(
+          options.nameRecords.begin(),
+          test_name_record{.nameId = 17, .text = u"SemiBold Italic"}
+        );
+        options.nameRecords.push_back(test_name_record{.nameId = 16, .text = u"Test"});
+        const core::json::document typographic = file_facts(make_ligature_font(options));
+        CHECK(typographic.root()["family"].as_string() == "Test");
+        CHECK(typographic.root()["style"].as_string() == "SemiBold Italic");
+
+        // A font with Macintosh names only keeps the signs of its copyright line.
+        options.nameRecords = {
+            {.platform = 1, .encoding = 0, .language = 0, .nameId = 0, .text = u"\u00A9 A\u00A8 B\u00AA \u00E9"}
+        };
+        const core::json::document macintosh = file_facts(make_ligature_font(options));
+        CHECK(macintosh.root()["copyright"].as_string() == "\xC2\xA9 A\xC2\xAE B\xE2\x84\xA2 ?");
+    }
+
+    TEST_CASE("font_file_importer - a name keeps a character of two units, and a damaged one what can be read of it") {
+        // A 'name' table of one Windows family record: its header, the record, then 'text' as UTF-16.
+        const auto family_of_record = [](std::u16string_view text, u32 length, u32 offset) {
+            std::vector<u32> units = {0, 1, 18, 3, 1, 0x0409, 1, length, offset};
+            units.insert(units.end(), text.begin(), text.end());
+            std::vector<std::byte> table = {};
+            for (const u32 unit : units) {
+                table.push_back(static_cast<std::byte>((unit >> 8u) & 0xFFu));
+                table.push_back(static_cast<std::byte>(unit & 0xFFu));
+            }
+            ligature_font_options options = {};
+            options.extraTables = {{"name", std::move(table)}};
+            return std::string(file_facts(make_ligature_font(options)).root()["family"].as_string());
+        };
+        CHECK(family_of_record(u"A\U0001F600B", 8, 0) == "A\xF0\x9F\x98\x80""B");
+        constexpr std::array<char16_t, 3> LONE = {u'A', static_cast<char16_t>(0xD83D), u'B'};
+        CHECK(family_of_record(std::u16string_view(LONE.data(), LONE.size()), 6, 0) == "A\xEF\xBF\xBD""B");
+        // Five bytes: two characters and half of a third.
+        CHECK(family_of_record(u"ABC", 5, 0) == "AB");
+        // A text that would end past the table is none.
+        CHECK(family_of_record(u"ABC", 6, 2).empty());
+    }
+
+    TEST_CASE("font_file_importer - weight and slant come from OS/2, and from 'head' without it") {
+        struct expected_traits {
+            u16 weight = 0;
+            u16 selection = 0;
+            u64 weightFact = 0;
+            bool italic = false;
+        };
+        for (const expected_traits &expected : {
+               expected_traits{.weight = 700, .selection = 0x0020, .weightFact = 700, .italic = false},
+               expected_traits{.weight = 400, .selection = 0x0200, .weightFact = 400, .italic = true},      // oblique
+               expected_traits{.weight = 0, .selection = 0x0001, .weightFact = 400, .italic = true},
+             }) {
+            CAPTURE(expected.weight);
+            CAPTURE(expected.selection);
+            ligature_font_options options = {};
+            options.extraTables = {{"OS/2", os2_table(expected.weight, 0, expected.selection)}};
+            const core::json::document facts = file_facts(make_ligature_font(options));
+            CHECK(facts.root()["weight"].as_u64() == expected.weightFact);
+            CHECK(facts.root()["italic"].as_bool() == expected.italic);
+        }
+
+        // 'head' says bold and italic in macStyle, 44 bytes in; a table too short for its fields is as none.
+        ligature_font_options options = {};
+        options.extraTables = {{"OS/2", std::vector<std::byte>(20)}};
+        std::vector<std::byte> font = make_ligature_font(options);
+        const core::result<opentype_font> parsed = opentype_font::parse(font);
+        CONJURE_REQUIRE_OK(parsed);
+        const std::span<const std::byte> head = parsed.value().table(opentype_tag("head"));
+        const usize macStyle = static_cast<usize>(head.data() - parsed.value().data().data()) + 44;
+        REQUIRE(macStyle + 2 <= font.size());
+        font[macStyle + 1] = std::byte{3};
+        const core::json::document facts = file_facts(font);
+        CHECK(facts.root()["weight"].as_u64() == 700);
+        CHECK(facts.root()["italic"].as_bool());
+        CHECK(facts.root()["fsType"].as_u64() == 0);
+    }
+
+    TEST_CASE("font importers - an .otf with CFF outlines is a font file and a face, and a damaged one is refused") {
+        ligature_font_options options = {};
+        options.cffOutlines = true;
+        options.kernPairs = standard_kern_pairs(options);
+        const std::vector<std::byte> font = make_ligature_font(options);
+        text_import_fixture fixture = {};
+        fixture.write("assets/fonts/face.otf", font);
+        const core::result<assets::import_output> file = fixture.import(FONT_FILE_IMPORTER_ID, "fonts/face.otf");
+        CONJURE_REQUIRE_OK(file);
+        CHECK(file.value().assets[0].displayName == "face");
+
+        // The family cooks the metrics its .ttf twin has, and carries the .otf's own bytes for FreeType.
+        fixture.write("assets/fonts/test.font.json", font_document_text("face.otf"));
+        const font_family family = import_family(fixture);
+        CHECK(fixture.warnings.empty());
+        CHECK(std::ranges::equal(family.font_program(), font));
+        options.cffOutlines = false;
+        const font_family twin = fixture.family_of(make_ligature_font(options));
+        for (const char32_t character : MUTATION_CHARACTERS) {
+            CHECK(family.glyph_for(character) == twin.glyph_for(character));
+            CHECK(family.advance(family.glyph_for(character)) == twin.advance(twin.glyph_for(character)));
+        }
+        const u16 letterA = glyph_id(ligature_glyph::LETTER_A);
+        const u16 letterX = glyph_id(ligature_glyph::LETTER_X);
+        CHECK(family.kerning(letterA, letterX) == -80);
+
+        // A CID-keyed font, as large CJK families are, is a font file and a face too.
+        options.cffOutlines = true;
+        options.cffCidKeyed = true;
+        const std::vector<std::byte> cidKeyed = make_ligature_font(options);
+        fixture.write("assets/fonts/face.otf", cidKeyed);
+        CONJURE_CHECK_OK(fixture.import(FONT_FILE_IMPORTER_ID, "fonts/face.otf"));
+        fixture.write("assets/fonts/test.font.json", font_document_text("face.otf"));
+        const font_family cidFamily = import_family(fixture);
+        CHECK(std::ranges::equal(cidFamily.font_program(), cidKeyed));
+        CHECK(cidFamily.glyph_for(U'a') == letterA);
+
+        // The CFF table's record gives it a length of 40 bytes, inside the file and short of the outlines.
+        std::vector<std::byte> truncated = font;
+        const std::string_view text(reinterpret_cast<const char *>(truncated.data()), truncated.size());
+        const usize record = text.find("CFF ");
+        REQUIRE(record != std::string_view::npos);
+        REQUIRE(record + 16 <= truncated.size());
+        truncated[record + 12] = std::byte{0};
+        truncated[record + 13] = std::byte{0};
+        truncated[record + 14] = std::byte{0};
+        truncated[record + 15] = std::byte{40};
+        fixture.write("assets/fonts/face.otf", truncated);
+        const core::result<assets::import_output> badFile = fixture.import(FONT_FILE_IMPORTER_ID, "fonts/face.otf");
+        CONJURE_CHECK_ERROR(badFile, font_error::FONT_FACE_INVALID);
+        CHECK(contains(badFile.get_error().message(), "assets://fonts/face.otf"));
+        CHECK(contains(badFile.get_error().message(), "'CFF ' table is cut short"));
+        fixture.write("assets/fonts/test.font.json", font_document_text("face.otf"));
+        const core::result<assets::import_output> badFace = fixture.import(FONT_IMPORTER_ID, "fonts/test.font.json");
+        CONJURE_CHECK_ERROR(badFace, font_error::FONT_FACE_INVALID);
+        CHECK(contains(badFace.get_error().message(), "faces.regular 'face.otf'"));
     }
 
     TEST_CASE("font_licence_importer - a UTF-8 text is kept as it is and any other bytes fail") {

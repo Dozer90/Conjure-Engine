@@ -188,6 +188,45 @@ namespace {
         glyphs.emplace_back();
         return glyphs;
     }
+
+    /// <summary>
+    /// The hand-built font as an OpenType .otf with CFF outlines.
+    /// </summary>
+    std::vector<std::byte> cff_font(bool cidKeyed = false) {
+        testing::ligature_font_options options = {};
+        options.cffOutlines = true;
+        options.cffCidKeyed = cidKeyed;
+        return testing::make_ligature_font(options);
+    }
+
+    /// <summary>
+    /// The error message of a check that also reads CFF outlines, as the font importers check.
+    /// </summary>
+    std::string cff_refusal(std::span<const std::byte> data) {
+        const core::result<void> checked = check_font_data(data, ASCII, font_outlines::TRUE_TYPE_OR_CFF);
+        REQUIRE_FALSE(checked.has_value());
+        CHECK(checked.get_error().is(core::error_code::INVALID_ARGUMENT));
+        return std::string(checked.get_error().message());
+    }
+
+    /// <summary>
+    /// Rewrites the length of a table in the font's directory.
+    /// </summary>
+    void set_table_length(std::vector<std::byte> &font, std::string_view tag, u32 length) {
+        REQUIRE(font.size() >= FONT_HEADER_SIZE);
+        const std::size_t count = (static_cast<std::size_t>(font[4]) << 8) | static_cast<std::size_t>(font[5]);
+        for (std::size_t index = 0; index < count; ++index) {
+            const std::size_t record = FONT_HEADER_SIZE + index * TABLE_RECORD_SIZE;
+            REQUIRE(record + TABLE_RECORD_SIZE <= font.size());
+            if (std::string_view(reinterpret_cast<const char *>(font.data() + record), 4) == tag) {
+                for (std::size_t byte = 0; byte < 4; ++byte) {
+                    font[record + 12 + byte] = static_cast<std::byte>((length >> (24 - 8 * byte)) & 0xFFu);
+                }
+                return;
+            }
+        }
+        FAIL("the test font has no table ", tag);
+    }
 }
 
 TEST_SUITE("text/font_check") {
@@ -334,7 +373,7 @@ TEST_SUITE("text/font_check") {
         rename_table(cff, "glyf", "CFF ");
         CHECK(
           refusal(cff, ASCII)
-          == "it has CFF outlines (OpenType .otf), which Conjure does not read; use the family's .ttf file"
+          == "it has CFF outlines (OpenType .otf), which are not read here; use the family's .ttf file"
         );
 
         // A character map of a format outside 4 and 12 names the formats it reads.
@@ -350,5 +389,206 @@ TEST_SUITE("text/font_check") {
 
         std::vector<std::byte> cut(font.begin(), font.begin() + static_cast<std::ptrdiff_t>(font.size() / 2));
         CHECK_FALSE(check_font_data(cut, ASCII).has_value());
+    }
+
+    TEST_CASE("check_font_data - CFF outlines pass only for a caller whose rasteriser reads them") {
+        const std::vector<std::byte> font = cff_font();
+        CHECK(check_font_data(font, ASCII, font_outlines::TRUE_TYPE_OR_CFF).has_value());
+        CHECK(
+          refusal(font, ASCII)
+          == "it has CFF outlines (OpenType .otf), which are not read here; use the family's .ttf file"
+        );
+        // TrueType outlines pass for both.
+        CHECK(check_font_data(testing::make_ligature_font(), ASCII, font_outlines::TRUE_TYPE_OR_CFF).has_value());
+
+        // The passing check allocates nothing here either.
+        testing::allocation_scope allocations = {};
+        const core::result<void> checked = check_font_data(font, ASCII, font_outlines::TRUE_TYPE_OR_CFF);
+        const u64 allocated = allocations.allocation_count();
+        CHECK(checked.has_value());
+        CHECK(allocated == 0);
+    }
+
+    TEST_CASE("check_font_data - the first four bytes say which outlines a file has, as FreeType reads them") {
+        std::vector<std::byte> noTable = cff_font();
+        rename_table(noTable, "CFF ", "XFF ");
+        CHECK(cff_refusal(noTable) == "it has no 'CFF ' table, though it says its outlines are CFF");
+
+        // "OTTO" before TrueType outlines: FreeType's CFF driver finds no table, and its TrueType driver does not look.
+        std::vector<std::byte> trueType = testing::make_ligature_font();
+        write_tag(trueType, 0, "OTTO");
+        CHECK(cff_refusal(trueType) == "it has no 'CFF ' table, though it says its outlines are CFF");
+
+        std::vector<std::byte> newer = cff_font();
+        rename_table(newer, "CFF ", "CFF2");
+        CHECK(cff_refusal(newer) == "it has CFF2 outlines, which Conjure does not read; use the family's .ttf file");
+        // Beside a good 'CFF ' table too: FreeType reads the CFF2 one, which the check has not.
+        testing::ligature_font_options options = {};
+        options.cffOutlines = true;
+        options.extraTables = {{"CFF2", std::vector<std::byte>(16)}};
+        const std::vector<std::byte> both = testing::make_ligature_font(options);
+        CHECK(cff_refusal(both) == "it has CFF2 outlines, which Conjure does not read; use the family's .ttf file");
+
+        // CFF outlines behind TrueType's version number, which neither driver reads.
+        std::vector<std::byte> mislabelled = cff_font();
+        write_tag(mislabelled, 0, std::string_view("\0\1\0\0", 4));
+        CHECK(cff_refusal(mislabelled) == "it has no 'glyf' table (no TrueType outlines)");
+    }
+
+    TEST_CASE("check_font_data - reads past every kind of number in the top dictionary of a CID-keyed font") {
+        const std::vector<std::byte> font = cff_font(true);
+        CHECK(check_font_data(font, ASCII, font_outlines::TRUE_TYPE_OR_CFF).has_value());
+
+        // The dictionary is 37 bytes into the table; the font box's operator, 15 bytes in, made a reserved byte.
+        const std::size_t dictionary = table_offset(font, "CFF ") + 37;
+        REQUIRE(dictionary + 16 <= font.size());
+        REQUIRE(font[dictionary + 15] == std::byte{5});
+        std::vector<std::byte> reserved = font;
+        reserved[dictionary + 15] = std::byte{22};
+        CHECK(cff_refusal(reserved) == "its 'CFF ' table is cut short or damaged: its outlines cannot be found");
+    }
+
+    TEST_CASE("check_font_data - a CFF table that is cut short or damaged is refused") {
+        const std::vector<std::byte> font = cff_font();
+        const std::size_t table = table_offset(font, "CFF ");
+
+        // Cut anywhere before the last outline ends, the table is refused; the private dictionary after the outlines
+        // (two bytes) is FreeType's to read.
+        std::size_t length = 0;
+        for (u32 candidate = 1; candidate < font.size() - table; ++candidate) {
+            std::vector<std::byte> cut = font;
+            set_table_length(cut, "CFF ", candidate);
+            if (check_font_data(cut, ASCII, font_outlines::TRUE_TYPE_OR_CFF).has_value()) {
+                length = candidate;
+                break;
+            }
+            CHECK(cff_refusal(cut).starts_with("its 'CFF ' table is cut short"));
+        }
+        CHECK(length > 100);
+
+        std::vector<std::byte> version = font;
+        version[table] = std::byte{2};
+        CHECK(cff_refusal(version) == "its 'CFF ' table has version 2; Conjure reads version 1");
+
+        std::vector<std::byte> header = font;
+        header[table + 2] = std::byte{3};
+        CHECK(cff_refusal(header) == "its 'CFF ' table is cut short or damaged");
+
+        // The name index follows the four-byte header: its count, then the size of its offsets, then the first one.
+        std::vector<std::byte> offsetSize = font;
+        offsetSize[table + 6] = std::byte{5};
+        CHECK(cff_refusal(offsetSize) == "its 'CFF ' table is cut short or damaged");
+        std::vector<std::byte> firstOffset = font;
+        firstOffset[table + 10] = std::byte{2};
+        CHECK(cff_refusal(firstOffset) == "its 'CFF ' table is cut short or damaged");
+
+        // After the 11 letters of the name comes the top dictionaries' index, whose dictionary starts 11 bytes in with
+        // the place of the outlines: a number (29 and four bytes) and the operator 17.
+        const std::size_t dictionaries = table + 4 + 11 + 11;
+        const std::size_t dictionary = dictionaries + 11;
+        REQUIRE(dictionary + 6 <= font.size());
+        REQUIRE(font[dictionary] == std::byte{29});
+        REQUIRE(font[dictionary + 5] == std::byte{17});
+        std::vector<std::byte> noOutlines = font;
+        noOutlines[dictionary + 5] = std::byte{16};
+        CHECK(
+          cff_refusal(noOutlines) == "its 'CFF ' table is cut short or damaged: its outlines cannot be found"
+        );
+        std::vector<std::byte> outside = font;
+        outside[dictionary + 1] = std::byte{0x7F};
+        CHECK(cff_refusal(outside) == "its 'CFF ' table is cut short or damaged: its outlines cannot be found");
+        std::vector<std::byte> negative = font;
+        negative[dictionary + 1] = std::byte{0xFF};
+        CHECK(cff_refusal(negative) == "its 'CFF ' table is cut short or damaged: its outlines cannot be found");
+
+        // The place of the outlines given twice, or as the second of two numbers: readers do not agree which counts.
+        // The dictionary goes on with two more numbers of five bytes and the operator 18.
+        REQUIRE(dictionary + 17 <= font.size());
+        REQUIRE(font[dictionary + 16] == std::byte{18});
+        std::vector<std::byte> twice = font;
+        for (std::size_t byte = 0; byte < 5; ++byte) {
+            twice[dictionary + 6 + byte] = std::byte{0};
+            twice[dictionary + 11 + byte] = font[dictionary + byte];
+        }
+        twice[dictionary + 16] = std::byte{17};
+        CHECK(cff_refusal(twice) == "its 'CFF ' table is cut short or damaged: its outlines cannot be found");
+        std::vector<std::byte> twoNumbers = font;
+        for (std::size_t byte = 0; byte < 5; ++byte) {
+            twoNumbers[dictionary + byte] = font[dictionary + 6 + byte];
+            twoNumbers[dictionary + 5 + byte] = font[dictionary + byte];
+        }
+        twoNumbers[dictionary + 10] = std::byte{17};
+        CHECK(cff_refusal(twoNumbers) == "its 'CFF ' table is cut short or damaged: its outlines cannot be found");
+
+        // Two top dictionaries: three offsets of two bytes take the place of two of four, so the items start two bytes
+        // earlier and end where they did, an empty one and the rest.
+        std::vector<std::byte> twoFonts = font;
+        const std::array<std::byte, 9> twoItems = {
+            std::byte{0}, std::byte{2}, std::byte{2}, std::byte{0}, std::byte{1}, std::byte{0}, std::byte{1},
+            std::byte{0}, std::byte{20}
+        };
+        for (std::size_t byte = 0; byte < twoItems.size(); ++byte) {
+            twoFonts[dictionaries + byte] = twoItems[byte];
+        }
+        CHECK(cff_refusal(twoFonts) == "its 'CFF ' table holds 2 fonts, where an OpenType font holds one");
+
+        // One outline fewer than the font has glyphs: the index's count is the last number before its offsets.
+        std::size_t outlines = 0;
+        for (std::size_t byte = 1; byte < 5; ++byte) {
+            outlines = (outlines << 8) | static_cast<std::size_t>(font[dictionary + byte]);
+        }
+        const std::size_t count = table + outlines + 1;
+        REQUIRE(count < font.size());
+        const u32 glyphs = static_cast<u32>(font[count]);
+        REQUIRE(glyphs > 1);
+        // The third outline starts before the second: four-byte offsets follow the count and their size.
+        std::vector<std::byte> falling = font;
+        REQUIRE(count + 14 <= font.size());
+        falling[count + 13] = std::byte{1};
+        CHECK(cff_refusal(falling) == "its 'CFF ' table is cut short or damaged: its outlines cannot be found");
+
+        std::vector<std::byte> fewer = font;
+        fewer[count] = static_cast<std::byte>(glyphs - 1);
+        CHECK(
+          cff_refusal(fewer)
+          == "its 'CFF ' table holds " + std::to_string(glyphs - 1) + " outlines, but it has " + std::to_string(glyphs)
+          + " glyphs"
+        );
+    }
+
+    TEST_CASE("check_font_data - 10,000 mutated copies of a CFF font pass or are refused [slow]") {
+        // Every read stays inside the file, whatever the bytes say; the sanitizer build sees one that does not. Half of
+        // the copies change the CFF table only, and half of each are of a CID-keyed font.
+        const std::array<std::vector<std::byte>, 2> fonts = {cff_font(), cff_font(true)};
+        u64 state = 0x9E3779B97F4A7C15ull;
+        const auto next_random = [&state]() noexcept {
+            state ^= state << 13u;
+            state ^= state >> 7u;
+            state ^= state << 17u;
+            return state;
+        };
+        u32 passed = 0;
+        u32 refused = 0;
+        for (u32 copy = 0; copy < 10000; ++copy) {
+            const std::vector<std::byte> &font = fonts[(copy / 2) % 2];
+            const std::size_t table = table_offset(font, "CFF ");
+            const std::size_t tableEnd = table_offset(font, "GDEF");
+            std::vector<std::byte> mutated = font;
+            const std::size_t first = copy % 2 == 0 ? table : 0;
+            const std::size_t end = copy % 2 == 0 ? tableEnd : font.size();
+            const u64 changes = 1 + next_random() % 8;
+            for (u64 change = 0; change < changes; ++change) {
+                const std::size_t at = first + static_cast<std::size_t>(next_random() % (end - first));
+                mutated[at] = static_cast<std::byte>(next_random() & 0xFFu);
+            }
+            if (check_font_data(mutated, ASCII, font_outlines::TRUE_TYPE_OR_CFF).has_value()) {
+                ++passed;
+            } else {
+                ++refused;
+            }
+        }
+        MESSAGE("passed " << passed << " and refused " << refused << " of 10000 mutated copies");
+        CHECK(passed > 0);
+        CHECK(refused > 0);
     }
 }

@@ -34,6 +34,9 @@
 using namespace conjure;
 using namespace conjure::text;
 using namespace conjure::text::testing;
+using conjure::testing::glyph_id;
+using conjure::testing::ligature_font_options;
+using conjure::testing::ligature_glyph;
 using conjure::testing::make_ligature_font;
 
 namespace {
@@ -352,6 +355,96 @@ TEST_SUITE("text/freetype_component") {
         CHECK(detail::installed_glyph_rasteriser() == before);
     }
 
+    TEST_CASE("text_freetype - a font with CFF outlines draws the pixels its TrueType twin draws") {
+        const core::dynamic_library library = load_component(CONJURE_TEST_FREETYPE_COMPONENT);
+        counting_services services = {};
+        const conjure_freetype_api *api = create_component(library, services, identity_of(library));
+        REQUIRE(api != nullptr);
+        conjure_freetype_context *context = nullptr;
+        REQUIRE(api->create_context(api->instance, &context) == 0);
+
+        ligature_font_options options = {};
+        const std::vector<std::byte> trueType = make_ligature_font(options);
+        options.cffOutlines = true;
+        const std::vector<std::byte> cff = make_ligature_font(options);
+        conjure_freetype_face *trueTypeFace = nullptr;
+        conjure_freetype_face *cffFace = nullptr;
+        REQUIRE(api->create_face(context, trueType.data(), trueType.size(), &trueTypeFace) == 0);
+        REQUIRE(api->create_face(context, cff.data(), cff.size(), &cffFace) == 0);
+
+        // Unhinted at 20 px, where the boxes' edges (hundreds of 1000 units) fall on whole pixels, both kinds of
+        // outline are the same shape.
+        for (const ligature_glyph drawn : {ligature_glyph::NOTDEF, ligature_glyph::LETTER_A, ligature_glyph::BAD_WIDE,
+               ligature_glyph::EQUAL_EQUAL_LIGA, ligature_glyph::MARK, ligature_glyph::SPACE}) {
+            CAPTURE(glyph_id(drawn));
+            conjure_freetype_glyph_request request = request_of(glyph_id(drawn), 20.0f);
+            request.hinting = CONJURE_FREETYPE_HINTING_NONE;
+            conjure_freetype_glyph_image expected = {};
+            conjure_freetype_glyph_image image = {};
+            REQUIRE(api->measure_glyph(trueTypeFace, &request, &expected) == 0);
+            REQUIRE(api->measure_glyph(cffFace, &request, &image) == 0);
+            CHECK(image.width == expected.width);
+            CHECK(image.height == expected.height);
+            CHECK(image.bearing_x == expected.bearing_x);
+            CHECK(image.bearing_y == expected.bearing_y);
+            std::vector<u8> expectedPixels = {};
+            std::vector<u8> pixels = {};
+            REQUIRE(rasterise(*api, trueTypeFace, request, expectedPixels) == 0);
+            REQUIRE(rasterise(*api, cffFace, request, pixels) == 0);
+            CHECK(pixels == expectedPixels);
+            CHECK(pixels.empty() == (drawn == ligature_glyph::SPACE));
+        }
+
+        api->destroy_face(cffFace);
+        api->destroy_face(trueTypeFace);
+        api->destroy_context(context);
+        api->destroy_instance(api->instance);
+        CHECK(services.live.empty());
+    }
+
+    TEST_CASE("text_freetype - a CID-keyed font draws each glyph through its own font dictionary, hinted too") {
+        const core::dynamic_library library = load_component(CONJURE_TEST_FREETYPE_COMPONENT);
+        counting_services services = {};
+        const conjure_freetype_api *api = create_component(library, services, identity_of(library));
+        REQUIRE(api != nullptr);
+        conjure_freetype_context *context = nullptr;
+        REQUIRE(api->create_context(api->instance, &context) == 0);
+
+        ligature_font_options options = {};
+        options.cffOutlines = true;
+        const std::vector<std::byte> plain = make_ligature_font(options);
+        options.cffCidKeyed = true;
+        const std::vector<std::byte> cidKeyed = make_ligature_font(options);
+        conjure_freetype_face *plainFace = nullptr;
+        conjure_freetype_face *cidFace = nullptr;
+        REQUIRE(api->create_face(context, plain.data(), plain.size(), &plainFace) == 0);
+        REQUIRE(api->create_face(context, cidKeyed.data(), cidKeyed.size(), &cidFace) == 0);
+
+        // Every glyph, so both halves: the second one's outlines are subroutines the first dictionary does not have.
+        for (const std::uint32_t hinting : {CONJURE_FREETYPE_HINTING_LIGHT, CONJURE_FREETYPE_HINTING_NONE}) {
+            for (u16 glyph = 0; glyph < glyph_id(ligature_glyph::COUNT); ++glyph) {
+                CAPTURE(hinting);
+                CAPTURE(glyph);
+                conjure_freetype_glyph_request request = request_of(glyph, 23.0f);
+                request.hinting = hinting;
+                std::vector<u8> expected = {};
+                std::vector<u8> pixels = {};
+                REQUIRE(rasterise(*api, plainFace, request, expected) == 0);
+                REQUIRE(rasterise(*api, cidFace, request, pixels) == 0);
+                CHECK(pixels == expected);
+                if (glyph == glyph_id(ligature_glyph::LETTER_A)) {
+                    CHECK(std::ranges::count(pixels, u8{255}) > 0);
+                }
+            }
+        }
+
+        api->destroy_face(cidFace);
+        api->destroy_face(plainFace);
+        api->destroy_context(context);
+        api->destroy_instance(api->instance);
+        CHECK(services.frees == services.allocations);
+    }
+
     TEST_CASE("text_freetype - the refusal corpus returns FreeType errors and leaks nothing") {
         const core::dynamic_library library = load_component(CONJURE_TEST_FREETYPE_COMPONENT);
         counting_services services = {};
@@ -423,7 +516,21 @@ TEST_SUITE("text/freetype_component") {
         conjure_freetype_context *context = nullptr;
         REQUIRE(api->create_context(api->instance, &context) == 0);
 
-        const std::vector<std::byte> original = make_ligature_font();
+        std::vector<std::byte> original = {};
+        SUBCASE("TrueType outlines") {
+            original = make_ligature_font();
+        }
+        SUBCASE("CFF outlines") {
+            ligature_font_options options = {};
+            options.cffOutlines = true;
+            original = make_ligature_font(options);
+        }
+        SUBCASE("CID-keyed CFF outlines") {
+            ligature_font_options options = {};
+            options.cffOutlines = true;
+            options.cffCidKeyed = true;
+            original = make_ligature_font(options);
+        }
         std::vector<std::byte> mutated = original;
         std::vector<u8> pixels = {};
         u64 state = 0x9E3779B97F4A7C15ull;

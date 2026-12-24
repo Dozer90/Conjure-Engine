@@ -94,13 +94,13 @@ TEST_SUITE("text/register") {
         REQUIRE(assets::payload_as<font_family>(fallback.value()) != nullptr);
         CHECK(assets::payload_as<font_family>(fallback.value())->is_tofu());
 
-        // Importers by extension: a document and a .ttf; a licence text's importer claims nothing, so a .txt finds
-        // none and reaches it only through a .meta naming it.
+        // Importers by extension: a document, a .ttf and an .otf; a licence text's importer claims nothing, so a .txt
+        // finds none and reaches it only through a .meta naming it.
         CHECK(fixture.importers.importers().size() == 3);
         CHECK(fixture.importers.find_for_path("fonts/inter.font.json")->id() == FONT_IMPORTER_ID);
         CHECK(fixture.importers.find_for_path("fonts/Inter-Regular.TTF")->id() == FONT_FILE_IMPORTER_ID);
         CHECK(fixture.importers.find_for_path("fonts/LICENSE.txt") == nullptr);
-        CHECK(fixture.importers.find_for_path("fonts/face.otf") == nullptr);
+        CHECK(fixture.importers.find_for_path("fonts/face.otf")->id() == FONT_FILE_IMPORTER_ID);
         const assets::asset_importer *licenceImporter = fixture.importers.find(FONT_LICENCE_IMPORTER_ID);
         REQUIRE(licenceImporter != nullptr);
         CHECK(licenceImporter->extensions().empty());

@@ -21,7 +21,7 @@
 namespace conjure::text::detail {
 
     inline constexpr u32 FONT_IMPORTER_VERSION = 2;
-    inline constexpr u32 FONT_FILE_IMPORTER_VERSION = 1;
+    inline constexpr u32 FONT_FILE_IMPORTER_VERSION = 2;
     inline constexpr u32 FONT_LICENCE_IMPORTER_VERSION = 1;
 
     /// <summary>
@@ -49,7 +49,11 @@ namespace conjure::text::detail {
     };
 
     /// <summary>
-    /// `.ttf`: the font check, and the facts a game maker reads about the file (canonical JSON).
+    /// `.ttf` and `.otf`: the font check, and the facts a game maker reads about the file, as canonical JSON:
+    /// "family", "style", "version", "copyright", "licence" and "licenceUrl" from its names ("" when it has none);
+    /// "fsType" (what the file says about embedding), "weight" (400 is regular, 700 bold) and "italic"; "variable";
+    /// "glyphCount", "unitsPerEm", "ascender", "descender" and "kerning"; and "coverage", per glyph set how many of
+    /// its characters have a glyph.
     /// </summary>
     class font_file_importer final : public assets::asset_importer {
         public:

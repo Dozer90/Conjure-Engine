@@ -395,9 +395,190 @@ namespace conjure::text {
                     return (flags & COMPONENT_HAS_MATRIX) != 0 ? size + 8 : size;
                 }
         };
+
+        /*-------------------------------------------------------------------*/
+        // CFF outlines (Adobe Technical Note 5176)
+
+        constexpr u64 CFF_HEADER_SIZE = 4;
+
+        // The operands and the operators of a CFF dictionary the check tells apart. Operators end at 21; the bytes that
+        // are neither they nor an operand are reserved.
+        constexpr u32 CFF_OPERATOR_ESCAPE = 12;
+        constexpr u32 CFF_OPERATOR_CHAR_STRINGS = 17;
+        constexpr u32 CFF_OPERATOR_LAST = 21;
+        constexpr u32 CFF_OPERAND_I16 = 28;
+        constexpr u32 CFF_OPERAND_I32 = 29;
+        constexpr u32 CFF_OPERAND_REAL = 30;
+        constexpr u32 CFF_OPERAND_FIRST_ONE_BYTE = 32;
+        constexpr u32 CFF_OPERAND_FIRST_POSITIVE = 247;
+        constexpr u32 CFF_OPERAND_FIRST_NEGATIVE = 251;
+        constexpr u32 CFF_OPERAND_RESERVED = 255;
+
+        /// <summary>
+        /// A CFF index: how many items it has, where the first one starts and where the index ends.
+        /// </summary>
+        struct cff_index {
+            u64 count = 0;
+            u64 data = 0;
+            u64 firstEnd = 0;
+            u64 end = 0;
+        };
+
+        /// <summary>
+        /// Reads the index at 'start'; false when it does not lie inside the table or its items are out of order.
+        /// </summary>
+        [[nodiscard]] bool read_cff_index(std::span<const std::byte> table, u64 start, cff_index &outIndex) noexcept {
+            outIndex = {};
+            if (!in_range(table, start, 2)) {
+                return false;
+            }
+            outIndex.count = read_u16(table, start);
+            if (outIndex.count == 0) {
+                outIndex.data = start + 2;
+                outIndex.firstEnd = outIndex.data;
+                outIndex.end = outIndex.data;
+                return true;
+            }
+            const u64 offsetSize = read_u8(table, start + 2);
+            const u64 offsets = start + 3;
+            if (offsetSize < 1 || offsetSize > 4 || !in_range(table, offsets, (outIndex.count + 1) * offsetSize)) {
+                return false;
+            }
+            const auto offset_at = [table, offsets, offsetSize](u64 item) noexcept {
+                u64 offset = 0;
+                for (u64 index = 0; index < offsetSize; ++index) {
+                    offset = (offset << 8) | static_cast<u64>(read_u8(table, offsets + item * offsetSize + index));
+                }
+                return offset;
+            };
+            // Offsets count from the byte before the items, so the first one is 1.
+            u64 previous = offset_at(0);
+            if (previous != 1) {
+                return false;
+            }
+            const u64 base = offsets + (outIndex.count + 1) * offsetSize - 1;
+            for (u64 item = 1; item <= outIndex.count; ++item) {
+                const u64 offset = offset_at(item);
+                if (offset < previous) {
+                    return false;
+                }
+                if (item == 1) {
+                    outIndex.firstEnd = base + offset;
+                }
+                previous = offset;
+            }
+            outIndex.data = base + 1;
+            outIndex.end = base + previous;
+            return in_range(table, 0, outIndex.end);
+        }
+
+        /// <summary>
+        /// Where a top dictionary says the index of outlines starts, from the start of the table; 0 when it does not,
+        /// or not in one way only. Readers differ about an operator that has two numbers or appears twice (FreeType
+        /// takes the first number of the last one), so such a dictionary is refused, and so is a reserved byte.
+        /// </summary>
+        [[nodiscard]] u64 find_cff_char_strings(std::span<const std::byte> table, u64 begin, u64 end) noexcept {
+            u64 place = 0;
+            i64 operand = 0;
+            u32 operands = 0;       // since the last operator
+            u64 position = begin;
+            while (position < end) {
+                const u32 lead = read_u8(table, position);
+                const u32 next = read_u8(table, position + 1);
+                ++position;
+                if (lead <= CFF_OPERATOR_LAST) {
+                    if (lead == CFF_OPERATOR_CHAR_STRINGS) {
+                        if (place != 0 || operands != 1 || operand <= 0) {
+                            return 0;
+                        }
+                        place = static_cast<u64>(operand);
+                    }
+                    operands = 0;
+                    position += lead == CFF_OPERATOR_ESCAPE ? 1u : 0u;
+                    continue;
+                }
+                ++operands;
+                if (lead == CFF_OPERAND_I16) {
+                    operand = read_i16(table, position);
+                    position += 2;
+                } else if (lead == CFF_OPERAND_I32) {
+                    operand = static_cast<i32>(read_u32(table, position));
+                    position += 4;
+                } else if (lead == CFF_OPERAND_REAL) {
+                    // Two digits a byte, up to the byte with a digit of 15. No offset is a real number.
+                    operand = 0;
+                    bool more = true;
+                    while (more && position < end) {
+                        const u32 digits = read_u8(table, position);
+                        more = (digits >> 4u) != 0xFu && (digits & 0xFu) != 0xFu;
+                        ++position;
+                    }
+                } else if (lead >= CFF_OPERAND_FIRST_ONE_BYTE && lead < CFF_OPERAND_FIRST_POSITIVE) {
+                    operand = static_cast<i64>(lead) - 139;
+                } else if (lead >= CFF_OPERAND_FIRST_POSITIVE && lead < CFF_OPERAND_FIRST_NEGATIVE) {
+                    operand = (static_cast<i64>(lead) - 247) * 256 + static_cast<i64>(next) + 108;
+                    ++position;
+                } else if (lead >= CFF_OPERAND_FIRST_NEGATIVE && lead < CFF_OPERAND_RESERVED) {
+                    operand = (251 - static_cast<i64>(lead)) * 256 - static_cast<i64>(next) - 108;
+                    ++position;
+                } else {
+                    return 0;
+                }
+            }
+            return place;
+        }
+
+        /// <summary>
+        /// Checks a 'CFF ' table up to its outlines: the header, the indexes of names, top dictionaries, strings and
+        /// subroutines, and an index of outlines with one for every glyph. FreeType reads each outline within the
+        /// table, so they are not checked.
+        /// </summary>
+        [[nodiscard]] core::result<void> check_cff_table(std::span<const std::byte> table, u16 glyphCount) {
+            if (table.size() < CFF_HEADER_SIZE) {
+                return unusable("its 'CFF ' table is cut short");
+            }
+            const u32 major = read_u8(table, 0);
+            if (major != 1) {
+                return unusable(std::format("its 'CFF ' table has version {}; Conjure reads version 1", major));
+            }
+            const u64 headerSize = read_u8(table, 2);
+            cff_index names = {};
+            cff_index dictionaries = {};
+            cff_index strings = {};
+            cff_index subroutines = {};
+            const bool readable = headerSize >= CFF_HEADER_SIZE && read_cff_index(table, headerSize, names) &&
+              read_cff_index(table, names.end, dictionaries) && read_cff_index(table, dictionaries.end, strings) &&
+              read_cff_index(table, strings.end, subroutines);
+            if (!readable) {
+                return unusable("its 'CFF ' table is cut short or damaged");
+            }
+            if (dictionaries.count != 1) {
+                return unusable(std::format(
+                  "its 'CFF ' table holds {} fonts, where an OpenType font holds one",
+                  dictionaries.count
+                ));
+            }
+            const u64 charStrings = find_cff_char_strings(table, dictionaries.data, dictionaries.firstEnd);
+            cff_index outlines = {};
+            if (charStrings == 0 || !read_cff_index(table, charStrings, outlines)) {
+                return unusable("its 'CFF ' table is cut short or damaged: its outlines cannot be found");
+            }
+            if (outlines.count < glyphCount) {
+                return unusable(std::format(
+                  "its 'CFF ' table holds {} outlines, but it has {} glyphs",
+                  outlines.count,
+                  glyphCount
+                ));
+            }
+            return core::result<void>::success();
+        }
     }
 
-    core::result<void> check_font_data(std::span<const std::byte> data, std::span<const character_range> characters) {
+    core::result<void> check_font_data(
+      std::span<const std::byte> data,
+      std::span<const character_range> characters,
+      font_outlines outlines
+    ) {
         if (data.size() < TABLE_DIRECTORY_OFFSET) {
             return unusable("it is too short to be a font");
         }
@@ -438,18 +619,30 @@ namespace conjure::text {
                 return unusable(std::format("it has no '{}' table", name));
             }
         }
-        // The rasteriser reads TrueType outlines when a 'glyf' table exists and CFF outlines otherwise; it walks CFF
+        // FreeType takes the outlines an "OTTO" file has from its 'CFF ' table and any other file's from 'glyf',
+        // whatever other tables there are (its two drivers each refuse the other's files).
+        const bool readsCff = outlines == font_outlines::TRUE_TYPE_OR_CFF && version == SFNT_OPEN_TYPE_CFF;
+        if (readsCff) {
+            // FreeType looks for 'CFF2' first, so a 'CFF ' table beside it is not the one it would draw.
+            if (find_table(data, tableCount, opentype_tag("CFF2")).found) {
+                return unusable("it has CFF2 outlines, which Conjure does not read; use the family's .ttf file");
+            }
+            if (!cff.found) {
+                return unusable("it has no 'CFF ' table, though it says its outlines are CFF");
+            }
+        }
+        // stb_truetype reads TrueType outlines when a 'glyf' table exists and CFF outlines otherwise; it walks CFF
         // data in a buffer it sizes at 512 MiB rather than the table, so nothing short of the whole CFF structure
-        // could be vouched for. Conjure reads TrueType outlines only.
-        if (!glyf.found) {
-            if (cff.found) {
+        // could be vouched for. For it, only TrueType outlines pass.
+        if (!readsCff && !glyf.found) {
+            if (cff.found && outlines == font_outlines::TRUE_TYPE) {
                 return unusable(
-                  "it has CFF outlines (OpenType .otf), which Conjure does not read; use the family's .ttf file"
+                  "it has CFF outlines (OpenType .otf), which are not read here; use the family's .ttf file"
                 );
             }
             return unusable("it has no 'glyf' table (no TrueType outlines)");
         }
-        if (!loca.found) {
+        if (!readsCff && !loca.found) {
             return unusable("it has no 'loca' table");
         }
 
@@ -484,8 +677,12 @@ namespace conjure::text {
             return unusable("its 'hmtx' table is shorter than its glyph count");
         }
 
-        CONJURE_TRY(check_glyph_locations(data, head, loca, glyf, glyphCount));
-        CONJURE_TRY(composite_walk(data, head, loca, glyf, glyphCount).check());
+        if (readsCff) {
+            CONJURE_TRY(check_cff_table(data.subspan(cff.offset, cff.length), glyphCount));
+        } else {
+            CONJURE_TRY(check_glyph_locations(data, head, loca, glyf, glyphCount));
+            CONJURE_TRY(composite_walk(data, head, loca, glyf, glyphCount).check());
+        }
         return check_character_map(data.subspan(cmap.offset, cmap.length), glyphCount, characters);
     }
 }

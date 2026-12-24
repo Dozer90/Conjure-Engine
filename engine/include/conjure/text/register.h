@@ -50,7 +50,7 @@ namespace conjure::text {
     inline constexpr std::string_view FONT_LICENCE_TYPE_NAME = "conjure.text.font_licence";
 
     /// <summary>
-    /// The importers' ids: .font.json documents, and the .ttf files and licence texts they name.
+    /// The importers' ids: .font.json documents, and the .ttf and .otf files and licence texts they name.
     /// </summary>
     inline constexpr std::string_view FONT_IMPORTER_ID = "conjure.text.font_importer";
     inline constexpr std::string_view FONT_FILE_IMPORTER_ID = "conjure.text.font_file_importer";

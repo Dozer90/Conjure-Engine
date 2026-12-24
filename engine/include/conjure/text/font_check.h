@@ -13,6 +13,12 @@
 // truncated, is a collection, has CFF outlines (stb_truetype walks CFF data without bounds, so only TrueType outlines
 // are read), or has no Unicode character map of format 4 or 12.
 //
+// The font importers pass font_outlines::TRUE_TYPE_OR_CFF: FreeType, which draws a game's text, reads CFF outlines
+// within their table (12.1.6). It takes the kind of outlines from the file's first four bytes, so an "OTTO" file is
+// checked for a 'CFF ' table and any other for 'glyf'. Of the CFF table the check reads the header, the four indexes
+// after it and the top dictionary, up to the index of outlines, which must hold one for every glyph. A file with a
+// 'CFF2' table is refused, also beside a 'CFF ' one: FreeType would read the CFF2 outlines.
+//
 // The check reads tables as the rasteriser finds them (a directory record at offset 0 is a missing table), covers the
 // table directory, the tables the rasteriser reads at load (the em within the 16 to 16384 units OpenType allows), and
 // the glyph locations of every glyph: each lies inside the glyph table, in order, and each glyph that is not empty
@@ -47,12 +53,21 @@ namespace conjure::text {
     };
 
     /// <summary>
+    /// The outlines the caller's rasteriser reads.
+    /// </summary>
+    enum class font_outlines : u8 {
+        TRUE_TYPE = 0,      // 'glyf' only: stb_truetype
+        TRUE_TYPE_OR_CFF    // also the 'CFF ' table of an OpenType .otf: FreeType
+    };
+
+    /// <summary>
     /// Checks that a rasteriser can load the data and give every character of the ranges a glyph without reading
     /// outside it (see the header comment); INVALID_ARGUMENT with a sentence saying what is wrong otherwise. The ranges
     /// should hold some printable ASCII, which the check requires a glyph for.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<void> check_font_data(
       std::span<const std::byte> data,
-      std::span<const character_range> characters
+      std::span<const character_range> characters,
+      font_outlines outlines = font_outlines::TRUE_TYPE
     );
 }

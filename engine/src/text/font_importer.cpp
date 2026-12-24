@@ -335,7 +335,7 @@ namespace conjure::text::detail {
             for (const code_point_range &range : ranges) {
                 checkRanges.push_back({range.first, range.last});
             }
-            const core::result<void> checked = check_font_data(bytes, checkRanges);
+            const core::result<void> checked = check_font_data(bytes, checkRanges, font_outlines::TRUE_TYPE_OR_CFF);
             if (!checked.has_value()) {
                 return refused(checked.get_error().message());
             }

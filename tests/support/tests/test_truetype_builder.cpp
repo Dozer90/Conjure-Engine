@@ -282,6 +282,86 @@ TEST_SUITE("testing/truetype_builder") {
         }
     }
 
+    TEST_CASE("make_ligature_font - cffOutlines makes an OTTO font whose 'CFF ' table replaces 'glyf' and 'loca'") {
+        ligature_font_options options = {};
+        options.cffOutlines = true;
+        const std::vector<std::byte> plain = make_ligature_font();
+        const std::vector<std::byte> font = make_ligature_font(options);
+        CHECK(tag_at(font, 0) == "OTTO");
+        CHECK(find_table(font, "glyf").length == 0);
+        CHECK(find_table(font, "loca").length == 0);
+        CHECK(table_bytes(font, "cmap") == table_bytes(plain, "cmap"));
+        CHECK(table_bytes(font, "hmtx") == table_bytes(plain, "hmtx"));
+        CHECK(table_bytes(font, "maxp") == table_bytes(plain, "maxp"));
+
+        // The header, then the index of one name: a count, the size of its offsets, two offsets and 11 letters.
+        const std::vector<std::byte> cff = table_bytes(font, "CFF ");
+        REQUIRE(cff.size() > 64);
+        CHECK(read_u32(cff, 0) == 0x01000404u);
+        CHECK(read_u16(cff, 4) == 1);
+        CHECK(read_u32(cff, 7) == 1);
+        CHECK(read_u32(cff, 11) == 12);
+        CHECK(tag_at(cff, 15) == "Conj");
+        // The top dictionary: the place of the outlines (29, four bytes, 17), then the private dictionary's.
+        REQUIRE(cff[37] == std::byte{29});
+        CHECK(cff[42] == std::byte{17});
+        CHECK(cff[53] == std::byte{18});
+        const usize outlines = read_u32(cff, 38);
+        const u32 glyphs = read_u16(plain, find_table(plain, "maxp").offset + 4);
+        CHECK(read_u16(cff, outlines) == glyphs);
+        // The first outline (the missing glyph's box): move to (100, 0), then three lines, then the end.
+        const usize first = outlines + 3 + (static_cast<usize>(glyphs) + 1) * 4;
+        CHECK(cff[first] == std::byte{28});
+        CHECK(read_u16(cff, first + 1) == 100);
+        CHECK(read_u16(cff, first + 4) == 0);
+        CHECK(cff[first + 6] == std::byte{21});
+        CHECK(cff[first + 25] == std::byte{5});
+        CHECK(cff[first + 26] == std::byte{14});
+        CHECK(read_u32(cff, outlines + 7) == 28);
+    }
+
+    TEST_CASE("make_ligature_font - cffCidKeyed gives the 'CFF ' table two font dictionaries, chosen by glyph") {
+        ligature_font_options options = {};
+        options.cffOutlines = true;
+        options.cffCidKeyed = true;
+        const std::vector<std::byte> font = make_ligature_font(options);
+        CHECK(tag_at(font, 0) == "OTTO");
+        const std::vector<std::byte> cff = table_bytes(font, "CFF ");
+        REQUIRE(cff.size() > 150);
+        // The top dictionary: strings 391 and 392 and 0, then the operator 12 30.
+        CHECK(read_u16(cff, 37) == 0xF81Bu);
+        CHECK(read_u16(cff, 39) == 0xF81Cu);
+        CHECK(cff[41] == std::byte{139});
+        CHECK(read_u16(cff, 42) == 0x0C1Eu);
+        // The font box: -500 and -200, 1100 and 800, then its operator.
+        CHECK(read_u16(cff, 44) == 0xFC88u);
+        CHECK(read_u16(cff, 46) == 0xFB5Cu);
+        CHECK(read_u16(cff, 48) == 0xFAE0u);
+        CHECK(read_u16(cff, 50) == 0xF9B4u);
+        CHECK(cff[52] == std::byte{5});
+
+        // The dictionary's last operators place the outlines, the font dictionaries and the choice between them.
+        const usize end = 37 + read_u32(cff, 33) - 1;
+        REQUIRE(end > 30);
+        REQUIRE(end < cff.size());
+        CHECK(read_u16(cff, end - 2) == 0x0C25u);
+        const usize select = read_u32(cff, end - 6);
+        CHECK(read_u16(cff, end - 9) == 0x0C24u);
+        const usize dictionaries = read_u32(cff, end - 13);
+        CHECK(cff[end - 15] == std::byte{17});
+        const usize outlines = read_u32(cff, end - 19);
+        const u32 glyphs = read_u16(font, find_table(font, "maxp").offset + 4);
+        CHECK(read_u16(cff, outlines) == glyphs);
+        CHECK(read_u16(cff, dictionaries) == 2);
+        CHECK(cff[select] == std::byte{3});
+        CHECK(read_u16(cff, select + 6) == glyphs / 2);
+        CHECK(cff[select + 8] == std::byte{1});
+        CHECK(read_u16(cff, select + 9) == glyphs);
+        // The last outline calls the second dictionary's last subroutine: a number and the operator 10.
+        CHECK(cff[select + 11 + 3 + (static_cast<usize>(glyphs) + 1) * 4] == std::byte{28});
+        CHECK(cff[dictionaries - 1] == std::byte{10});
+    }
+
     TEST_CASE("pair_format1 - one pair set per left glyph, the value in the first record's XAdvance") {
         const std::vector<std::byte> subtable = pair_format1({{9, 7, -40}, {7, 9, -80}, {7, 8, 20}});
         CHECK(read_u16(subtable, 0) == 1);                  // format
