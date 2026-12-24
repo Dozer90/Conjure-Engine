@@ -528,7 +528,6 @@ M:Conjure.Input.Inject.GamepadAxis(System.Int32,Conjure.GamepadAxis,System.Singl
 M:Conjure.Input.Inject.GamepadButton(System.Int32,Conjure.GamepadButton,Conjure.ButtonAction)
 M:Conjure.Input.Inject.Key(Conjure.Key,Conjure.ButtonAction)
 M:Conjure.Input.Inject.MouseButton(Conjure.MouseButton,Conjure.ButtonAction)
-M:Conjure.Input.Inject.MouseMove(System.Single,System.Single)
 M:Conjure.Interop.AssetNotLoadedException.#ctor(System.String)
 M:Conjure.Interop.ConjureNativeException.#ctor(Conjure.Interop.BindingStatus,System.String)
 M:Conjure.Interop.EntityNotAliveException.#ctor(System.String)

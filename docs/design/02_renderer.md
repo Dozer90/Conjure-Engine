@@ -395,8 +395,8 @@ Every texture of the view's graph has the view's own size, not the target's, and
 of them; the pass that writes the target (`blit`, or `tonemap` and `screen_sprites` into an `RGBA8_SRGB` target)
 places the result at `render_view::viewport`. A view smaller than its target (split screen, a framed picture) so
 shows exactly what it shows alone in a target of that size, and its light tiles, SSAO, bloom and screen sprites never
-read beyond it (amended 2026-12-24, code sweep F047). Such a view with FXAA goes through `ldr` and `blit` on an
-`RGBA8_SRGB` target too, and renders with a depth of its own: the target's depth is then cleared to the far plane.
+read beyond it (amended 2026-12-24, code sweep F047). Every such view renders with a depth of its own, and the
+target's depth is cleared to the far plane. With FXAA it also goes through `ldr` and `blit` on an `RGBA8_SRGB` target.
 
 A pure-2D scene (no meshes, no lights, no environment) allocates only `hdr`, `ldr` and the sprite
 buffer; everything else is culled. With `NO_POST_PROCESS`, `hdr` is still used (sprites may exceed

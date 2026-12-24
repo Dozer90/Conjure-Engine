@@ -443,8 +443,7 @@ modules as they are: each is validated and attached in load order, and none is u
 
 ### Open items
 
-The game reads mouse positions relative to the editor window, not to the Game panel, because platform input has no
-viewport offset. A public `importer_registry` accessor on `asset_database` would replace the importer
+A public `importer_registry` accessor on `asset_database` would replace the importer
 inference of `reflection.asset_types`; `scene::root_index_of` and an id-independent `ecs::world_hash` would
 simplify `entity.restore` and the restore comparisons.
 

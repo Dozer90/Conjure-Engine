@@ -286,7 +286,8 @@ only when nothing draws at all. [UI without a camera](ui-without-a-camera.md) ex
 To check how your game looks at different sizes, drag an edge of the Game panel. The picture resizes as you
 drag. While playing or paused, you can see how your game's UI fits before you release the mouse button. When your
 project has an [aspect ratio](project-settings.md#aspect-ratio), the picture keeps that shape and black bars fill the
-rest of the panel, as in the exported game's window.
+rest of the panel, as in the exported game's window. A click or a turn of the wheel over a bar does nothing in the
+game, unless the game holds the pointer.
 
 Play does not bring the Game tab forward: click it after you press Play. While the game plays, the Game panel
 hands the game its input. The game gets the mouse while the pointer is over the picture or the bars beside it,
@@ -299,9 +300,9 @@ move it once you have clicked inside the panel. To get the pointer back, press *
 While you play, the Game panel's picture is your game's screen. `Screen.Width`, `Screen.Height` and
 `Input.MousePosition` describe the picture, not the editor window, so a script that finds what is under the pointer
 works as it does in the finished game. Resizing the Game panel is to your game what resizing the window is to the
-finished one: the next frame has the new size, and a size a script read once and kept does not change. Until the Game
-panel has been open once since you started the editor, the screen is the whole editor window, so open the panel before
-you play.
+finished one: the next frame has the new size, and a size a script read once and kept does not change. The Game tab
+may be behind another tab: the screen then has the size the picture will show at. If the Game panel has stayed closed
+since you started the editor, the screen is the whole editor window, so open the panel before you play.
 
 > [!NOTE]
 > This is a change. In earlier versions, `Screen` and `Input.MousePosition` described the whole editor window while

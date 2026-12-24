@@ -1312,8 +1312,9 @@ and `targetOrigin` are the picture's. In an editor the Game panel frames the pic
   passes, and a position reported in `DISABLED` mode is forgotten, so the first press after it passes too. The rule
   is held against the screen taken once per pump: a runtime's, or the picture of a host that gives the game the
   mouse over its bars (`game_picture::framed`, the Game panel while playing). A UI element takes the pointer only
-  where its surface shows it, so a click let go over a bar does not count.
-- With `"fill"` nothing changes: no view has a viewport or the flag, and no event is looked at.
+  where its surface shows it, so a click let go over a bar does not count. A headless editor's picture is
+  framed, but the rule does not run there: a press over its bars reaches the game, at a position outside the screen.
+- With `"fill"` nothing changes: no view has a viewport or the flag, and no press or scroll is dropped.
 
 `runtime/main.cpp` is: `application_desc::from_command_line(arguments, engine_config::defaults())` (on error
 return `BAD_ARGUMENTS`; on `showHelp` print `command_line_help()`), construct `application`, `add_subsystem(

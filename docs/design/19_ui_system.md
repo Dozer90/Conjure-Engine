@@ -2187,9 +2187,10 @@ window's framebuffer in a headless or offscreen editor with no Game panel. PICTU
 panel's rectangle (14.8). The engine applies the frame from the project's framing setting each frame, when it
 resolves the surface and gives the camera views their viewport, so a runtime still never sets the surface, and the
 pointer mapping leaves out the bars. Without a project ratio every surface is as listed above. As built 2026-12-24:
-`framed_picture` (`aspect_ratio.h`) computes the rectangle for all of them, `application::current_game_screen()` applies
-it, and the UI's vertices and clips are moved to the picture's corner as they are extracted, so layout, hit testing and
-`ui.locate` stay in the picture's own pixels (`06_engine_loop.md` 4.2, `04_editor.md` 3.14).
+`framed_picture` (`aspect_ratio.h`) computes the rectangle for all of them. `application::current_game_screen()` applies
+it for WINDOW, the Game panel for PICTURE, before it hands the picture over. Layout, hit testing and `ui.locate` stay in
+the picture's own pixels: only a WINDOW list's vertices and clips are moved to the picture's corner as they are
+extracted, since the Game panel's target is the picture alone (`06_engine_loop.md` 4.2, `04_editor.md` 3.14).
 
 Each in-world panel component creates one PANEL context (13.6.2, U6): its surface is the panel's pixel size, its
 reference size equals it, `UiScale` does not apply, its accessibility inputs (palette, text scale, reduced motion,

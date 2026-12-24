@@ -84,7 +84,7 @@ combination once (`INVALID_CONFIG` names the field). The merge order is fixed: d
 
 | Section | Fields you set most |
 |---|---|
-| `window` | `title`, `width`, `height`, `fullscreen`, `resizable`, `vsync`, `aspect_ratio` |
+| `window` | `title`, `width`, `height`, `fullscreen`, `resizable`, `vsync`, `aspectRatio` (`project.json`: `aspect_ratio`) |
 | `time` | `fixedDeltaSeconds` (1/60), `maxFrameDeltaSeconds`, `maxFixedStepsPerFrame`, `timeScale`, `forcedFrameDeltaSeconds` (> 0 replaces the clock; at most `maxFrameDeltaSeconds`), `interpolatePhysics` |
 | `pacing` | `targetHz` (0 = unpaced), `sleepWhenUnfocused`, `paceForcedDelta` (set in code only: a run with a forced frame delta, otherwise unpaced, is paced to `targetHz` or else to the delta's own rate, at which game time is at most real time; a frame that comes late is not made up) |
 | `rendering` | `enabled`, `backend` (`AUTO`, `D3D12`, `VULKAN`, `NULL_DEVICE`), `gpuValidation`, `shaderDirectory`, `preferSoftwareAdapter` (`--software-adapter` or code; no `project.json` key), `offscreenWidth` / `offscreenHeight` (headless runtime only, set in code; 0 x 0 = no target), `offscreenDebugView` (`NONE` or `AMBIENT_OCCLUSION`; needs an off-screen size) |

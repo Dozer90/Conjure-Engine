@@ -168,7 +168,7 @@ scripting subsystem writes it once per frame, before `FRAME_BEGIN`; each phase r
 | 32, 40 | `frame_index` (`uint64_t`), `fixed_step_index` (`uint32_t`) | the frame and the fixed step |
 | 44, 45 | `current_phase`, `in_play_mode` (`uint8_t`) | the running script phase (`script_phase::COUNT` outside one), and 1 in `PLAY` mode |
 | 48 | `input` (`conjure_input_block`, 392 bytes) | the input snapshot |
-| 440 to 456 | `screen_width`, `screen_height`, `content_scale_x`, `content_scale_y`, `ui_scale` | the game screen, `engine::game_screen_of(window)` |
+| 440 to 456 | `screen_width`, `screen_height`, `content_scale_x`, `content_scale_y`, `ui_scale` | the game screen, `engine::application::current_game_screen()` |
 | 460 | `window_state` (`uint8_t`) | the `FRAME_WINDOW_*` bits |
 | 461 | `ui_capture` (`uint8_t`) | what the game UI holds this frame, `engine::application::ui_capture()`: `FRAME_UI_CAPTURES_POINTER` (1), `FRAME_UI_CAPTURES_KEYBOARD` (2), `FRAME_UI_CAPTURES_GAMEPAD` (4); 0 without a UI router |
 | 462 | `reserved[2]` | always 0: the gap before `unscaled_delta_time` made explicit, so the layout hash lists it |

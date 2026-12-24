@@ -2277,9 +2277,10 @@ date below, and since then the approved editor, not the mockup, is the reference
   - the view-axes disc: balls 14 px, 20 px out, an axis seen end on an 8 px dot, a 1 px `line` edge (High contrast's
     black on black); a ball's click turns the 3D camera to look along its axis (`view.set_camera`), never in 2D; where
     balls overlap, the one drawn on top takes the click;
-  - the camera frame is drawn for an orthographic game camera at the project window's shape, labelled with its camera's
-    name, "Camera, orthographic 10 units" (`resolve_camera`; its short guid when unnamed); a perspective camera's view is
-    a frustum and is not drawn. Since 2026-12-09 (owner) the label is the camera's name alone;
+  - the camera frame is drawn for an orthographic game camera at the project's aspect ratio, or at its window's shape
+    with `"fill"` (#329), labelled with its camera's name, "Camera, orthographic 10 units" (`resolve_camera`; its short
+    guid when unnamed); a perspective camera's view is a frustum and is not drawn. Since
+    2026-12-09 (owner) the label is the camera's name alone;
   - a frame the projection turns is labelled above the corner of the rectangle around it, a long name cut with an
     ellipsis; a camera whose planes or height make no box (far at or before near) draws no frame;
   - the selection outline takes the bounds a click picks with (`pick_bounds`: `scene::world_bounds` of the

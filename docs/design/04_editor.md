@@ -1350,8 +1350,8 @@ As built (2026-11-17), the Scene, Game and Project settings panels:
 - **Game UI surface (as built, U0, LD4 as amended; 19_ui_system.md 6.5, 14.8).** While a game runs, PLAYING or
   PAUSED, every frame the panel draws it hands the application the game UI's GAME surface
   (`application::set_game_ui_surface`, `06_engine_loop.md` 4.2): PICTURE, the picture's rectangle in window
-  coordinates mapped onto the pixels of the target drawn this frame (`make_game_ui_surface`), which has the panel's
-  size every frame, a splitter drag included (amended 2026-12-17). Paused, the game UI still draws and protocol input still
+  coordinates mapped onto the pixels of the target drawn this frame (`make_game_ui_surface`), which has the
+  picture's size every frame, a splitter drag included (amended 2026-12-17). Paused, the game UI still draws and protocol input still
   reaches it; a person's input reaches the game only while PLAYING (Input, above). Otherwise the surface is HIDDEN
   (`game_ui_surface::hidden()`, empty): `update()` sets it while editing and when the panel was not drawn since the
   last update (hidden or closed, so one frame later), and a panel with no area hands it over at once. A headless

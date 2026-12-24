@@ -377,25 +377,30 @@ pick ray and the gizmo use the same camera and rectangle, so what is clicked is 
 
 **Game panel** (`game_panel`, registry name `game`). It draws the camera the engine shows first, `view.screenshot`'s
 `"game"` (the camera `engine::find_main_camera` picks, as the runtime does: a main camera first, then the highest
-priority), as the runtime presents it: with that camera's post-processing, its `post_process` overrides included,
-and the debug lines the game draws. It has no gizmo, no picking and no editor
-overlays. Where the game draws nothing it shows black, as a game window does; game pixels never take the theme's
-colours. Playing or paused, the picture has the play border. `status()` reports `game_view_status::NO_SCENE`,
-`NO_CAMERA`, or `CAMERA`. With no camera, a running game's UI can still draw over black. The panel shows a notice
-when it has neither a camera view nor game UI to display.
+priority), as the runtime presents it: with that camera's post-processing, its `post_process` overrides included, and
+the debug lines the game draws. It has no gizmo, no picking and no editor overlays. Where the game draws nothing it
+shows black, as a game window does; game pixels never take the theme's colours. When the project has an aspect ratio,
+the picture is the largest of that shape in the panel, centred between black bars (`engine::framed_picture`). Playing
+or paused, the panel has the play border at its edge. `status()` reports `game_view_status::NO_SCENE`, `NO_CAMERA`, or
+`CAMERA`. With no camera, a running game's UI can still draw over black. The panel shows a notice when it has neither
+a camera view nor game UI to display.
 
-While playing, the panel hands input to the game: the mouse while the cursor is over the picture (or a press that
-began there is held), and the keyboard while the panel has focus. ImGui is told to leave those events to the engine
-from the next frame on; `routes_mouse_to_game()` and `routes_keyboard_to_game()` report the last frame. The game
-shares the editor's window, so a cursor mode it sets (hidden, captured or disabled) holds for the editor too. The
-panel gives the cursor back (mode `NORMAL`) when play stops or pauses, and when the game stops getting the panel's
-input (another panel takes the focus while the cursor is off the picture, or the panel is hidden), each time that
-happens and not every frame.
+While playing, the panel hands input to the game: the mouse while the cursor is over the picture or the bars beside it
+(or a press that began there is held), and the keyboard while the panel has focus. ImGui is told to leave those events
+to the engine from the next frame on; `routes_mouse_to_game()` and `routes_keyboard_to_game()` report the last frame.
+The game shares the editor's window, so a cursor mode it sets (hidden, captured or disabled) holds for the editor too.
+The panel gives the cursor back (mode `NORMAL`) when play stops or pauses, and when the game stops getting the panel's
+input (another panel takes the focus while the game holds the cursor or the cursor is off the picture, or the panel is
+hidden), each time that happens and not every frame.
 
-> [!WARNING]
-> Mouse positions reach the game in window coordinates, not relative to the Game panel: platform input knows
-> nothing of where the panel sits in the editor window. Mouse positions a game reads in the editor therefore differ
-> from the same game in the runtime unless the panel fills the window.
+While the game holds the cursor (`DISABLED` or `CAPTURED`) and the panel has focus, the mouse is the game's wherever
+the cursor is. A hidden, held cursor (`DISABLED`) reaches no other panel; a visible one (`CAPTURED`) still does.
+
+**The game's screen.** Every frame the panel is open, also while editing and behind another tab, it hands the
+application the picture's rectangle in the window and its size in pixels (`engine::application::set_game_picture`).
+Scripts read mouse positions from the picture's top left corner, as in the runtime, and camera picking and the game UI
+measure in the same picture. Over a bar the game gets moves and releases, but the frame loop drops presses and scrolls
+unless the game holds the cursor (`game_picture::framed`). A press in a bar still focuses the panel.
 
 **The game UI's surface.** While a game runs, playing or paused, every frame the panel draws it gives the application
 its picture as the surface the game UI lays out against and maps pointer events into

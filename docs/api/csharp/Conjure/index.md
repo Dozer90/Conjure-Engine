@@ -37,7 +37,7 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`Rendering`](Rendering.md) | The renderer's run-time settings: one value for every view, which a game's options menu sets above the project's and the scene's. |
 | [`RenderSettings`](RenderSettings.md) | The rendering settings the renderer applies, resolved now through <code>render_resolve_settings</code>: the project defaults, then per group the scene's winning <code><a href="../Conjure.Components/RenderSettingsData.html">RenderSettingsData</a></code> (the highest Priority among the enabled ones that override the group, a tie going to the lowest scene guid), then for Resolve(camera) the camera's <code><a href="../Conjure.Components/PostProcessData.html">PostProcessData</a></code> groups and its <code><a href="../Conjure.Components/CameraSettings.html#field-postprocess">CameraSettings.PostProcess</a></code> switch. |
 | [`Scene`](Scene.md) | Scene loading and the loaded set through the <code>scene_*</code> entries. |
-| [`Screen`](Screen.md) | The game screen, the surface the game draws to, read straight from the shared frame block (no native call): the window framebuffer in pixels, written by the engine before every frame. |
+| [`Screen`](Screen.md) | The game screen, the picture the player sees, read straight from the shared frame block (no native call): its size in pixels, written by the engine before every frame. |
 | [`ScriptBehaviour`](ScriptBehaviour.md) | Base class of every script. |
 | [`SerializeFieldAttribute`](SerializeFieldAttribute.md) | Serialises a private field of a <code><a href="ScriptBehaviour.html">ScriptBehaviour</a></code> (public fields are serialised by default). |
 | [`Time`](Time.md) | Frame timing, read from the shared frame block. |

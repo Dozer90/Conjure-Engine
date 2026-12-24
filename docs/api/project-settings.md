@@ -95,18 +95,25 @@ shows more at the sides than a narrow one.
 Choose a ratio, such as **16:9**, when every player should see the same part of your game. The picture is then the
 largest one of that shape that fits, in the middle of the window, with black bars beside it or above and below it.
 **9:16** and **3:4** are upright, taller than they are wide. The Game panel shows the same picture with the same
-bars, and changes as soon as you choose another ratio, also while the game runs.
+bars, and changes as soon as you choose another ratio, also while the game runs. In the **Scene** view, the dashed
+frame of a 2D game camera takes the ratio's shape too.
+
+Choosing a ratio does not change **Width** and **Height**. With **4:3** in a window of 1600 x 900, the game starts with
+bars at the sides; set a size of the same shape, such as 1200 x 900, to start without them.
 
 Your scripts and your game's UI know only the picture:
 
 - `Screen.Width` and `Screen.Height` are the size of the picture without the bars.
-- `Input.MousePosition` is measured from the picture's top left corner. Over a bar it lies outside the screen: below 0,
-  or past the screen's width or height.
+- `Input.MousePosition` is measured from the picture's top left corner. `Input.MouseScreenPosition` is the same
+  point in pixels. Over a bar it lies outside the screen: below 0, or at or past `Screen.Width` or `Screen.Height`.
 - A click or a turn of the wheel over a bar does nothing in the game. While your game hides and holds the pointer, as
   a game you look around in with the mouse does, every click counts.
 
 For a ratio that is not in the list, set `aspect_ratio` in the `window` section of `project.json` to two whole numbers
 from 1 to 10000 with a colon between them, such as `"5:4"`. The row then shows that ratio.
+
+A project whose `aspect_ratio` cannot be read does not open, and the error names the setting. While the project is
+open, the `project.set_settings` command checks the value first and refuses a wrong one.
 
 ## Time
 

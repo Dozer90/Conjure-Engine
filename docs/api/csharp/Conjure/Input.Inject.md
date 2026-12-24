@@ -60,3 +60,5 @@ public static class Inject
 <div class="function-declaration" id="function-mousemove-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">void</span> MouseMove(
     <span class="k">float</span> x,
     <span class="k">float</span> y)</code></pre></div>
+
+<p>Moves the mouse to a point in the coordinates of MousePosition, which reads the same point in the next frame: logical units from the top left corner of the game screen.</p>
