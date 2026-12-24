@@ -88,6 +88,9 @@ namespace conjure::engine {
             /// message pump) is held back from ImGui, with every event behind it in order, until a frame opens
             /// with that jump applied: ImGui hovers the item under the pointer for one frame before the press,
             /// as items that allow overlap need. The engine's own input still gets every event at once.
+            /// While the window's cursor mode is DISABLED and ImGui does not want the mouse, ImGui gets no move, press
+            /// or scroll: the hidden pointer's position is no place on the screen, and stays for ImGui where the game
+            /// took it.
             /// </summary>
             [[nodiscard]] bool on_event(engine_context &context, const platform::event &event) override;
 

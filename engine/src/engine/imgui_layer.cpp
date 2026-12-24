@@ -416,6 +416,11 @@ bool imgui_layer::on_event(engine_context &context, const platform::event &event
     bool consumed = false;
     bool forwarded = true;
     bool holds = false;
+    // DISABLED hides the pointer and reports places that are nowhere on the screen. While the mouse is the game's,
+    // ImGui keeps the pointer where the game took it, which is where the window shows it again: a click of the game
+    // must not land in whatever panel its hidden pointer is said to be over. Releases always pass.
+    const bool gameHoldsMouse = !io.WantCaptureMouse && mWindow != nullptr
+      && mWindow->current_cursor_mode() == platform::cursor_mode::DISABLED;
 
     if (const platform::key_event *key = platform::event_as<platform::key_event>(event); key != nullptr) {
         // A release always reaches the input state so a key pressed before ImGui took capture cannot stay
@@ -425,19 +430,25 @@ bool imgui_layer::on_event(engine_context &context, const platform::event &event
         consumed = io.WantCaptureKeyboard;
     } else if (const platform::mouse_move_event *move = platform::event_as<platform::mouse_move_event>(event);
                move != nullptr) {
-        mPointerMoved = mPointerMoved || !mHasPointer || move->position.x != mPointerX || move->position.y != mPointerY;
-        mHasPointer = true;
-        mPointerX = move->position.x;
-        mPointerY = move->position.y;
+        forwarded = !gameHoldsMouse;
+        if (forwarded) {
+            mPointerMoved = mPointerMoved || !mHasPointer || move->position.x != mPointerX
+              || move->position.y != mPointerY;
+            mHasPointer = true;
+            mPointerX = move->position.x;
+            mPointerY = move->position.y;
+        }
         consumed = io.WantCaptureMouse;
     } else if (const platform::mouse_button_event *button = platform::event_as<platform::mouse_button_event>(event);
                button != nullptr) {
         const bool pressed = button->action != platform::button_action::RELEASE;
+        forwarded = !pressed || !gameHoldsMouse;
         // A press behind a jump ImGui has not applied yet waits for the frame that applies it.
-        holds = pressed && mPointerMoved && to_imgui_mouse_button(button->button) >= 0;
+        holds = pressed && forwarded && mPointerMoved && to_imgui_mouse_button(button->button) >= 0;
         // As for keys: a release is never consumed, so a button cannot stay down in the input state.
         consumed = pressed && io.WantCaptureMouse;
     } else if (platform::event_as<platform::mouse_scroll_event>(event) != nullptr) {
+        forwarded = !gameHoldsMouse;
         consumed = io.WantCaptureMouse;
     } else if (const platform::cursor_enter_event *enter = platform::event_as<platform::cursor_enter_event>(event);
                enter != nullptr) {

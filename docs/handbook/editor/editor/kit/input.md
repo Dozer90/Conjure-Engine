@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/kit/input.h` |
 | C++ guides | [The editor](../guides/index.md), [The widget kit](../guides/widget-kit.md) |
 
-<p>The pointer and the keyboard as the current ImGui frame sees them, for the surfaces that read more than a <code><a href="widget/kit-widget-scope.html">widget_scope</a></code> reports: a picture that orbits, pans and zooms a camera under a drag or the wheel, picks with a modifier held, and takes single-key tools while the pointer is over it (the Scene view). A <code><a href="widget/kit-widget-scope.html">widget_scope</a></code> still decides who has the pointer (hovered, held, pressed); these say what the pointer and the keys did. Read-only but for <code>leave_input_to_engine()</code>, which gives the next frame&#x27;s events to the engine: nothing here claims a key, an item or a route (<code>kit::shortcut</code> does that).</p>
+<p>The pointer and the keyboard as the current ImGui frame sees them, for the surfaces that read more than a <code><a href="widget/kit-widget-scope.html">widget_scope</a></code> reports: a picture that orbits, pans and zooms a camera under a drag or the wheel, picks with a modifier held, and takes single-key tools while the pointer is over it (the Scene view). A <code><a href="widget/kit-widget-scope.html">widget_scope</a></code> still decides who has the pointer (hovered, held, pressed); these say what the pointer and the keys did. Read-only but for <code>focus_window()</code> and <code>leave_input_to_engine()</code>, which gives the next frame&#x27;s events to the engine: nothing here claims a key, an item or a route (<code>kit::shortcut</code> does that).</p>
 
 ## Enumerations
 
@@ -30,6 +30,12 @@ A mouse button.
 ## Functions
 
 ### Public
+
+#### `kit::focus_window` {#function-kit-focus-window}
+
+<div class="function-declaration" id="function-kit-focus-window-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> focus_window() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Gives the current window the keyboard focus, as a press in it does, for a press ImGui does not see (<code><a href="../../../engine/engine/imgui-layer/imgui-layer.html">engine::imgui_layer</a></code> keeps a hidden, held cursor&#x27;s from it). Nothing outside a window.</p>
 
 #### `kit::frame_is_open` {#function-kit-frame-is-open}
 

@@ -12,8 +12,8 @@
 // the surfaces that read more than a widget_scope reports: a picture that orbits, pans and zooms a camera under a drag
 // or the wheel, picks with a modifier held, and takes single-key tools while the pointer is over it (the Scene view).
 // A widget_scope still decides who has the pointer (hovered, held, pressed); these say what the pointer and the keys
-// did. Read-only but for leave_input_to_engine(), which gives the next frame's events to the engine: nothing here
-// claims a key, an item or a route (kit::shortcut does that).
+// did. Read-only but for focus_window() and leave_input_to_engine(), which gives the next frame's events to the engine:
+// nothing here claims a key, an item or a route (kit::shortcut does that).
 //
 // Every function answers for the current ImGui context and window, and gives the neutral answer (nothing held,
 // nothing moved, no window hovered) without a context, so code that runs before a frame begins (a picture sizing its
@@ -109,6 +109,12 @@ namespace conjure::editor::kit {
     /// True while the current window, or a window inside it, has the keyboard focus; false outside a window.
     /// </summary>
     [[nodiscard]] CONJURE_API bool window_focused() noexcept;
+
+    /// <summary>
+    /// Gives the current window the keyboard focus, as a press in it does, for a press ImGui does not see
+    /// (engine::imgui_layer keeps a hidden, held cursor's from it). Nothing outside a window.
+    /// </summary>
+    CONJURE_API void focus_window() noexcept;
 
     /// <summary>
     /// True while the pointer is over the current window, or a window inside it, and nothing (a popup, a drag of

@@ -387,6 +387,77 @@ TEST_SUITE("editor/ui/panels/game_panel") {
         }
     }
 
+    TEST_CASE("regression - issue 329 game_panel a game that holds the cursor keeps the mouse off the picture") {
+        // Mouse look stopped turning where the hidden cursor's position left the panel.
+        editor_test::headless_editor editor = {};
+        platform::window *window = editor.context().engine_context().window;
+        REQUIRE(window != nullptr);
+        game_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const math::vec2 other(600.0f, 300.0f);
+        const auto frames = [&](const math::vec2 &position, bool down) {
+            scope.set_mouse(position, down);
+            draw_pinned(editor.context(), panel, scope, math::vec2(400.0f, 600.0f), true);
+            draw_pinned(editor.context(), panel, scope, math::vec2(400.0f, 600.0f), true);
+            return panel.routes_mouse_to_game();
+        };
+        (void) frames(math::vec2(200.0f, 300.0f), false);
+        const math::vec2 centre = panel.rect_min() + panel.rect_size() * 0.5f;
+        (void) editor.ok("play.start");
+        CHECK(frames(centre, true));
+        CHECK(frames(centre, false));
+        REQUIRE(panel.routes_keyboard_to_game());
+
+        SUBCASE("a cursor the game does not hold is the other panel's there") {
+            for (const platform::cursor_mode mode : {platform::cursor_mode::NORMAL, platform::cursor_mode::HIDDEN}) {
+                CONJURE_REQUIRE_OK(window->set_cursor_mode(mode));
+                CHECK_FALSE(frames(other, false));
+                CHECK(ImGui::GetIO().WantCaptureMouse);
+                CHECK(frames(centre, false));
+            }
+        }
+        SUBCASE("held, it is the game's wherever it is, until another panel takes the focus") {
+            using platform::cursor_mode;
+            for (const cursor_mode mode : {cursor_mode::DISABLED, cursor_mode::CAPTURED}) {
+                CAPTURE(static_cast<u32>(mode));
+                CONJURE_REQUIRE_OK(window->set_cursor_mode(mode));
+                CHECK(frames(other, false));
+                CHECK(frames(math::vec2(-900.0f, 5000.0f), false));
+                CHECK_FALSE(ImGui::GetIO().WantCaptureMouse);
+                CHECK(window->current_cursor_mode() == mode);
+                // Over the picture too: the focus is what counts now.
+                CHECK(frames(centre, false));
+                ImGui::SetWindowFocus("Other");
+                (void) frames(centre, false);
+                CHECK_FALSE(panel.routes_keyboard_to_game());
+                CHECK(window->current_cursor_mode() == platform::cursor_mode::NORMAL);
+                // The next click is the panel's it lands in.
+                CHECK_FALSE(frames(other, false));
+                CHECK_FALSE(frames(other, true));
+                CHECK(ImGui::GetIO().WantCaptureMouse);
+                CHECK_FALSE(frames(other, false));
+                CHECK(frames(centre, false));
+                CHECK(frames(centre, true));
+                CHECK(frames(centre, false));
+                CHECK(panel.routes_keyboard_to_game());
+            }
+        }
+        SUBCASE("a game that sets its mode in every update gets it taken once, not every frame") {
+            u32 taken = 0;
+            CONJURE_REQUIRE_OK(window->set_cursor_mode(platform::cursor_mode::DISABLED));
+            draw_pinned(editor.context(), panel, scope, math::vec2(400.0f, 600.0f), true);
+            ImGui::SetWindowFocus("Other");
+            for (u32 round = 0; round < 8; ++round) {
+                CONJURE_REQUIRE_OK(window->set_cursor_mode(platform::cursor_mode::DISABLED));
+                draw_pinned(editor.context(), panel, scope, math::vec2(400.0f, 600.0f), true);
+                taken += window->current_cursor_mode() == platform::cursor_mode::NORMAL ? 1u : 0u;
+            }
+            CHECK(taken == 1);
+        }
+        (void) editor.ok("play.stop");
+    }
+
     TEST_CASE("game_panel - while playing the GAME surface is the picture, from window coordinates to its pixels") {
         editor_test::headless_editor editor = {};
         editor_context &context = editor.context();

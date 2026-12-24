@@ -20,16 +20,19 @@
 // border. Without a scene or an enabled camera the panel shows an empty state that says why, on the panel's own
 // background.
 //
-// While playing, the game gets the input the panel receives: the mouse while the cursor is over the picture (or a
-// press that began there is held) and the keyboard while the panel has focus. ImGui is told to leave those events
-// to the engine from the next frame on (one frame later). The picture is the game's screen
+// While playing, the game gets the input the panel receives: the mouse while the cursor is over the picture (or a press
+// that began there is held) and the keyboard while the panel has focus. ImGui is told to leave those events to the
+// engine from the next frame on (one frame later). While the game holds the cursor (DISABLED or CAPTURED) and the panel
+// has focus, the mouse is the game's wherever the cursor is said to be; a hidden, held cursor (DISABLED) then reaches
+// no other panel (engine::imgui_layer), a visible one (CAPTURED) still does. The picture is the game's screen
 // (engine::application::set_game_picture): the panel hands over its place in the window and its size in pixels every
 // frame it is open, also while editing and behind another tab, so scripts, camera picking and the game UI measure in
 // the picture's pixels from the first frame of a game on, and a resized panel is to them a resized window, seen in the
 // next frame. A closed panel's last picture stays the game's screen. A game shares the editor's window, so a cursor
-// mode it sets (input_set_cursor_mode: hidden, captured, disabled) applies to the editor too: the panel puts the
-// cursor back to NORMAL when play stops or pauses and when the game stops getting the panel's input (another panel
-// takes the focus while the cursor is off the picture, or the panel is hidden), each time that happens.
+// mode it sets (input_set_cursor_mode: hidden, captured, disabled) applies to the editor too: the panel puts the cursor
+// back to NORMAL when play stops or pauses and when the game stops getting the panel's input (another panel takes the
+// focus while the game holds the cursor or the cursor is off the picture, or the panel is hidden), each time that
+// happens.
 //
 // Playing or paused, the picture is the game UI's GAME surface (docs/design/19_ui_system.md 14.8, 6.5): every frame
 // the panel draws, it gives the application (engine::application::set_game_ui_surface) the picture's rectangle in
@@ -75,6 +78,7 @@ namespace conjure::editor::ui {
             game_view_status mStatus = game_view_status::NO_SCENE;
             bool mMouseToGame = false;      // the last frame asked ImGui to leave the mouse to the engine
             bool mKeyboardToGame = false;   // the last frame asked ImGui to leave the keyboard to the engine
+            bool mFocusTaken = false;       // the last frame lost the focus while the game held the cursor
             bool mDrawnSinceUpdate = false; // draw_contents ran since the last update()
             bool mGameHadInput = false;     // update() found that the game had the panel's input
             bool mWasPlaying = false;       // update() found the play state PLAYING
@@ -145,7 +149,7 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// True when the last frame left the mouse to the game (playing, cursor over the picture or a press
-            /// that began there still held).
+            /// that began there still held; wherever the cursor is while the game holds it and the panel has focus).
             /// </summary>
             [[nodiscard]] bool routes_mouse_to_game() const noexcept {
                 return mMouseToGame;

@@ -291,6 +291,9 @@ the game its input. The game gets the mouse while the pointer is over the pictur
 panel has the focus, so click inside it before you press keys. When play stops or pauses, or you move to another
 panel, the mouse pointer is the editor's again.
 
+A game that hides and holds the pointer, as one you look around in with the mouse does, has the mouse wherever you
+move it once you have clicked inside the panel. To get the pointer back, press **Shift+F5** to stop.
+
 While you play, the Game panel's picture is your game's screen. `Screen.Width`, `Screen.Height` and
 `Input.MousePosition` describe the picture, not the editor window, so a script that finds what is under the pointer
 works as it does in the finished game. Resizing the Game panel is to your game what resizing the window is to the

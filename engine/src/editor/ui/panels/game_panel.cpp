@@ -13,6 +13,8 @@
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/ui_event_router.h"
 #include "conjure/platform/input.h"
+#include "conjure/platform/input_state.h"
+#include "conjure/platform/mouse_button.h"
 #include "conjure/platform/window.h"
 
 #include <algorithm>
@@ -137,9 +139,10 @@ namespace conjure::editor::ui {
         // (another panel took the focus, the tab was hidden): a game's "click to capture the mouse" would otherwise
         // leave the editor without a usable cursor. Only on that change, never every frame: a game that sets its
         // mode in every update would otherwise have it switched back and forth each frame.
-        if ((mGameHadInput && !gameHasInput) || (mWasPlaying && !playing)) {
+        if ((mGameHadInput && !gameHasInput) || (mWasPlaying && !playing) || mFocusTaken) {
             restore_editor_cursor(context);
         }
+        mFocusTaken = false;
         mGameHadInput = gameHasInput;
         mWasPlaying = playing;
     }
@@ -224,8 +227,22 @@ namespace conjure::editor::ui {
         // While playing, the events the panel receives belong to the game: ImGui keeps seeing them (the editor's
         // shortcuts still work) but stops consuming them, so they also reach the engine's input.
         const bool playing = context.play().state() == play_state::PLAYING;
-        mMouseToGame = playing && (reply.hovered || reply.held);
-        mKeyboardToGame = playing && kit::window_focused();
+        const engine::engine_context &engineContext = context.engine_context();
+        const platform::cursor_mode mode =
+          engineContext.window != nullptr ? engineContext.window->current_cursor_mode() : EDITOR_CURSOR_MODE;
+        const bool holdsCursor = mode == platform::cursor_mode::DISABLED || mode == platform::cursor_mode::CAPTURED;
+        // ImGui sees no press of a hidden, held cursor (engine::imgui_layer), so the panel takes the focus for it.
+        const bool pressed = engineContext.input != nullptr
+          && engineContext.input->snapshot().is_mouse_button_pressed(platform::mouse_button::LEFT);
+        if (playing && mode == platform::cursor_mode::DISABLED && pressed && mMouseToGame && !mKeyboardToGame) {
+            kit::focus_window();
+        }
+        const bool focused = kit::window_focused();
+        // A game that holds the cursor keeps the mouse wherever the pointer is said to be, until another panel takes
+        // the focus from this one: update() then gives the cursor back.
+        mFocusTaken = playing && holdsCursor && !focused && mKeyboardToGame;
+        mMouseToGame = playing && (reply.hovered || reply.held || (holdsCursor && focused));
+        mKeyboardToGame = playing && focused;
         kit::leave_input_to_engine(mMouseToGame, mKeyboardToGame);
     }
 

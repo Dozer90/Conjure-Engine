@@ -49,6 +49,7 @@ class CONJURE_API game_panel final : public editor_panel
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>private</td><td><code class="signature">m<wbr>Drawn<wbr>Since<wbr>Update</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mFocusTaken</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Game<wbr>Had<wbr>Input</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Keyboard<wbr>To<wbr>Game</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMouseToGame</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -105,7 +106,7 @@ class CONJURE_API game_panel final : public editor_panel
 
 <div class="function-declaration" id="function-routes-mouse-to-game-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> routes_mouse_to_game() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True when the last frame left the mouse to the game (playing, cursor over the picture or a press that began there still held).</p>
+<p>True when the last frame left the mouse to the game (playing, cursor over the picture or a press that began there still held; wherever the cursor is while the game holds it and the panel has focus).</p>
 
 #### `shown_texture` {#function-shown-texture}
 

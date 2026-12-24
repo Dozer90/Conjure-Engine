@@ -256,6 +256,7 @@ TEST_SUITE("editor/kit/input") {
         };
         frame.set_mouse(math::vec2(200.0f, 200.0f), false);
         (void) state();
+        focus_window();     // outside a window: nothing
         ImGui::SetWindowFocus("Kit");
         CHECK(state() == std::array<bool, 2>{true, true});
         // Off the display: still focused, no longer hovered.

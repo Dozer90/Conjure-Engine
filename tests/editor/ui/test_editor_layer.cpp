@@ -8,6 +8,7 @@
 #include "ui/module_test_support.h"
 
 #include "conjure/core/log.h"
+#include "conjure/core/math.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/editor/editor_application.h"
 #include "conjure/editor/editor_error.h"
@@ -15,6 +16,7 @@
 #include "conjure/editor/editor_options.h"
 #include "conjure/editor/editor_ui_host.h"
 #include "conjure/editor/kit/icons.h"
+#include "conjure/editor/play_controller.h"
 #include "conjure/editor/theme.h"
 #include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/editor_layer.h"
@@ -32,7 +34,12 @@
 #include "conjure/modules/module_manager.h"
 #include "conjure/modules/module_registry.h"
 #include "conjure/modules/module_types.h"
+#include "conjure/platform/button_action.h"
 #include "conjure/platform/event.h"
+#include "conjure/platform/input.h"
+#include "conjure/platform/input_state.h"
+#include "conjure/platform/key.h"
+#include "conjure/platform/mouse_button.h"
 #include "conjure/platform/null_backend.h"
 #include "conjure/platform/window.h"
 
@@ -410,6 +417,136 @@ TEST_SUITE("editor/ui/editor_layer") {
         // The pointer reached this boot's ImGui through the engine's own dispatch, and nothing reached A.
         CHECK(imgui->stats().eventsForwarded > forwarded);
         CHECK_FALSE(holds_file_named(parent.path() / "ProjectA", "dropped here.png"));
+        application.shutdown();
+    }
+
+    TEST_CASE("editor_layer - a game that holds the cursor has the mouse everywhere, until a pause or a stop") {
+        // The windowed editor on the null platform, as above: the events go in through the window and take the engine's
+        // own way through ImGui's layer, the panels and the input state.
+        testing::log_capture logs = {};
+        const testing::temp_directory userConfig = {};
+        const testing::temp_directory parent = {};
+        editor_options options = editor_test::scratch_editor_options(userConfig.path());
+        options.headless = false;
+        options.noScripting = true;
+        options.engineArguments.emplace_back("--headless");
+        editor_application application = {};
+        CONJURE_REQUIRE_OK(application.initialise(options, [](editor_context &context) {
+            return create_editor_layer(context);
+        }));
+        pump_frames(application, 2);
+        create_and_open(application, parent.path(), "MouseLook");
+        editor_context &context = application.context();
+        // A new project has no scene, and Play needs one.
+        command_request scene = {};
+        scene.name = "scene.new";
+        scene.args = core::json::object({{"name", "MouseLook"}});
+        CONJURE_REQUIRE_OK(context.dispatcher().execute(scene));
+        editor_layer *ui = live_layer<editor_layer>(application);
+        REQUIRE(ui != nullptr);
+        REQUIRE(context.has_scene());
+        REQUIRE(ui->workspace()->show_panel("game"));
+        pump_frames(application, 4);
+        platform::null_backend *window = context.engine_context().window->as_null();
+        REQUIRE(window != nullptr);
+        const platform::input &input = *context.engine_context().input;
+        const auto centre_of = [](std::string_view panel) {
+            const ImGuiWindow *found = ImGui::FindWindowByName(editor_panel::window_name_for("", panel).c_str());
+            REQUIRE(found != nullptr);
+            const ImVec2 centre = found->Rect().GetCenter();
+            return math::vec2(centre.x, centre.y);
+        };
+        const auto focused = [](std::string_view panel) {
+            const ImGuiWindow *found = ImGui::FindWindowByName(editor_panel::window_name_for("", panel).c_str());
+            const ImGuiWindow *now = ImGui::GetCurrentContext()->NavWindow;
+            return found != nullptr && now != nullptr && now->RootWindow == found;
+        };
+        const auto move = [&](const math::vec2 &position) {
+            window->push_event(platform::mouse_move_event{.position = position});
+            pump_frames(application, 3);
+        };
+        // A click; true when the engine's input, the game's, got its press.
+        const auto click = [&]() {
+            platform::mouse_button_event button = {};
+            button.button = platform::mouse_button::LEFT;
+            button.action = platform::button_action::PRESS;
+            window->push_event(button);
+            pump_frames(application, 1);
+            const bool pressed = input.snapshot().is_mouse_button_pressed(platform::mouse_button::LEFT);
+            pump_frames(application, 2);
+            button.action = platform::button_action::RELEASE;
+            window->push_event(button);
+            pump_frames(application, 3);
+            return pressed;
+        };
+        const auto press_f5 = [&](platform::key_modifier_flags modifiers) {
+            platform::key_event key = {};
+            key.keyCode = platform::key::F5;
+            key.modifiers = modifiers;
+            key.action = platform::button_action::PRESS;
+            window->push_event(key);
+            pump_frames(application, 2);
+            key.action = platform::button_action::RELEASE;
+            window->push_event(key);
+            pump_frames(application, 3);
+        };
+        const math::vec2 picture = centre_of("game");
+        const math::vec2 assets = centre_of("assets");
+
+        press_f5(platform::key_modifier_flags::NONE);
+        REQUIRE(context.play().state() == play_state::PLAYING);
+        // The game takes the cursor while another panel has the focus: its first click gives the Game panel the focus,
+        // though ImGui does not see that click.
+        REQUIRE(ui->workspace()->show_panel("assets"));
+        pump_frames(application, 4);
+        move(picture);
+        CONJURE_REQUIRE_OK(window->set_cursor_mode(platform::cursor_mode::DISABLED));
+        CHECK_FALSE(focused("game"));
+        CHECK(click());
+        REQUIRE(focused("game"));
+        // Over another panel, and far outside the window: the game turns and shoots, and none of it is a click there.
+        for (const math::vec2 &position : {assets, math::vec2(-4000.0f, 9000.0f)}) {
+            move(position);
+            CHECK(input.snapshot().mousePosition == position);
+            CHECK(click());
+            CHECK(focused("game"));
+        }
+        CHECK(window->current_cursor_mode() == platform::cursor_mode::DISABLED);
+
+        SUBCASE("a captured cursor clicks another panel") {
+            // This cursor shows, so the click is the editor's as well: it is a way out.
+            CONJURE_REQUIRE_OK(window->set_cursor_mode(platform::cursor_mode::CAPTURED));
+            move(picture);
+            move(assets);
+            CHECK(input.snapshot().mousePosition == assets);
+            CHECK(focused("game"));
+            CHECK(click());
+            CHECK(context.play().state() == play_state::PLAYING);
+        }
+        SUBCASE("the game is paused") {
+            // The toolbar's Pause sends this; F5 does nothing while a game plays.
+            press_f5(platform::key_modifier_flags::NONE);
+            CHECK(context.play().state() == play_state::PLAYING);
+            command_request pause = {};
+            pause.name = "play.pause";
+            CONJURE_REQUIRE_OK(context.dispatcher().execute(pause));
+            pump_frames(application, 2);
+            CHECK(context.play().state() == play_state::PAUSED);
+        }
+        SUBCASE("Shift+F5 stops") {
+            press_f5(platform::key_modifier_flags::SHIFT);
+            CHECK(context.play().state() == play_state::EDITING);
+        }
+        SUBCASE("another panel takes the focus") {
+            REQUIRE(ui->workspace()->show_panel("assets"));
+            pump_frames(application, 4);
+            CHECK(context.play().state() == play_state::PLAYING);
+        }
+        CHECK(window->current_cursor_mode() == platform::cursor_mode::NORMAL);
+        // The first click after it is the editor's.
+        move(assets);
+        CHECK_FALSE(click());
+        CHECK(focused("assets"));
         application.shutdown();
     }
 

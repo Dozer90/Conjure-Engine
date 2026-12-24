@@ -162,6 +162,12 @@ namespace conjure::editor::kit {
         return ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
     }
 
+    void focus_window() noexcept {
+        if (ImGui::GetCurrentContext() != nullptr && ImGui::GetCurrentWindowRead() != nullptr) {
+            ImGui::SetWindowFocus();
+        }
+    }
+
     bool window_hovered() noexcept {
         if (ImGui::GetCurrentContext() == nullptr || ImGui::GetCurrentWindowRead() == nullptr) {
             return false;

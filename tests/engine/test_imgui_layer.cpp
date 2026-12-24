@@ -684,6 +684,85 @@ TEST_SUITE("engine/imgui_layer") {
         app.shutdown();
     }
 
+    TEST_CASE("imgui_layer - a hidden, held pointer of the game stays where the game took it") {
+        // DISABLED reports positions that are nowhere on the screen: a click of the game would land in the panel they
+        // happen to be over.
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        platform::window &window = CONJURE_REQUIRE_NOT_NULL(app.context().window);
+        imgui_layer layer = {};
+        CONJURE_REQUIRE_OK(layer.on_attach(app.context()));
+        const ImGuiIO &io = ImGui::GetIO();
+        const auto frame = [&](bool wantsMouse) {
+            layer.on_frame_begin(app.context());
+            layer.on_imgui_end(app.context());
+            ImGui::GetIO().WantCaptureMouse = wantsMouse;
+        };
+        const auto move = [&](f32 x) {
+            return layer.on_event(app.context(), platform::mouse_move_event{.position = math::vec2(x, 20.0f)});
+        };
+        const auto button = [&](platform::button_action action) {
+            platform::mouse_button_event event = {};
+            event.button = platform::mouse_button::LEFT;
+            event.action = action;
+            return layer.on_event(app.context(), event);
+        };
+        const auto scroll = [&]() {
+            return layer.on_event(app.context(), platform::mouse_scroll_event{.offset = math::vec2(0.0f, 1.0f)});
+        };
+        frame(false);
+        CHECK_FALSE(move(10.0f));
+        CHECK_FALSE(button(platform::button_action::PRESS));
+        frame(false);
+        frame(false);
+        REQUIRE(io.MousePos.x == 10.0f);
+        REQUIRE(io.MouseDown[0]);
+
+        // The game takes the pointer on that press: nothing of the mouse but the release reaches ImGui, all of it the
+        // engine.
+        CONJURE_REQUIRE_OK(window.set_cursor_mode(platform::cursor_mode::DISABLED));
+        const u64 forwarded = layer.stats().eventsForwarded;
+        CHECK_FALSE(move(900.0f));
+        CHECK_FALSE(button(platform::button_action::RELEASE));
+        frame(false);
+        CHECK_FALSE(button(platform::button_action::PRESS));
+        CHECK_FALSE(scroll());
+        frame(false);
+        CHECK(io.MousePos.x == 10.0f);
+        CHECK_FALSE(io.MouseDown[0]);
+        CHECK(layer.stats().eventsForwarded == forwarded + 1);
+        // Its keys still do: the shortcuts are the way out.
+        platform::key_event key = {};
+        key.keyCode = platform::key::F5;
+        key.action = platform::button_action::PRESS;
+        CHECK_FALSE(layer.on_event(app.context(), key));
+        frame(false);
+        CHECK(ImGui::IsKeyDown(ImGuiKey_F5));
+
+        // Where the mouse is not the game's, and once the pointer is let go, ImGui gets everything again.
+        SUBCASE("ImGui wants the mouse") {
+            frame(true);
+            CHECK(move(300.0f));
+            CHECK(button(platform::button_action::PRESS));
+        }
+        SUBCASE("the pointer shows again") {
+            CONJURE_REQUIRE_OK(window.set_cursor_mode(platform::cursor_mode::NORMAL));
+            CHECK_FALSE(move(300.0f));
+            CHECK_FALSE(button(platform::button_action::PRESS));
+        }
+        SUBCASE("a captured pointer is on the screen") {
+            CONJURE_REQUIRE_OK(window.set_cursor_mode(platform::cursor_mode::CAPTURED));
+            CHECK_FALSE(move(300.0f));
+            CHECK_FALSE(button(platform::button_action::PRESS));
+        }
+        frame(false);
+        frame(false);
+        CHECK(io.MousePos.x == 300.0f);
+        CHECK(io.MouseDown[0]);
+        layer.on_detach(app.context());
+        app.shutdown();
+    }
+
     TEST_CASE("imgui_layer - a game that captures the pointer after Play gets the arrow, not the editor's hand") {
         using platform::cursor_mode;
         using platform::cursor_shape;
