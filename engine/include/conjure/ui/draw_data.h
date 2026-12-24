@@ -60,7 +60,7 @@ namespace conjure::ui {
 
     /// <summary>
     /// The glyph page a text command samples (19 13.1): a page of a font document's cooked payload, or a page of the
-    /// DYNAMIC pool.
+    /// DYNAMIC pool; and how it samples it.
     /// </summary>
     struct glyph_page_ref {
         /// <summary>
@@ -77,6 +77,7 @@ namespace conjure::ui {
         u64 family = 0;
         u16 page = 0;                               // the page in that payload, or in the pool
         source from = source::FONT_PAGE;
+        bool nearest = false;                       // COVERAGE_TEXT: sampled nearest, not bilinearly (a pixel font)
 
         [[nodiscard]] bool operator==(const glyph_page_ref &) const noexcept = default;
     };

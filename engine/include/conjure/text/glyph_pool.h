@@ -161,7 +161,7 @@ namespace conjure::text {
         u64 pageEvictions = 0;          // pages cleared or given back
         u64 fullPoolTofu = 0;           // glyphs drawn as tofu because every page held a glyph drawn this frame
         u64 budgetFallbacks = 0;        // FALLBACK answers: a glyph drawn five times in a frame counts five
-        u64 rasterScaleMisses = 0;      // runs of RASTER families painted at a size their import did not bake
+        u64 rasterScaleMisses = 0;      // runs of RASTER families drawn scaled and soft (glyph_atlas_size::miss)
         // Lookups that got no answer in their frame though the pool has a rasteriser: the request list was full, or no
         // context could be made. Such a glyph is not drawn, so a caller that keeps its picture looks it up again.
         u64 unansweredRequests = 0;

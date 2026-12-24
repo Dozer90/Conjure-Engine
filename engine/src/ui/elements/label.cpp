@@ -66,6 +66,7 @@ namespace conjure::ui::detail {
               .font = document,
               .family = family.identity(),
               .from = glyph_page_ref::source::FONT_PAGE,
+              .nearest = source.baked.nearest,
             };
             source.slot.pageSize = source.atlas.page_size();
             if (family.mode() == text::font_render_mode::SDF) {

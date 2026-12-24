@@ -68,8 +68,13 @@ namespace conjure::text {
         }
         size.bucket = static_cast<u16>(chosen - buckets.begin());
         size.bucketQuarterPx = *chosen;
+        // The size and the bucket were each rounded to a quarter pixel, by half of one at most, and the ratio
+        // multiplies the bucket's part: at a scale of 4/3, text of 32 px is 171 quarters and a bake of 16 px 85, still
+        // twice.
+        const i32 ratio = std::max((2 * asked + size.bucketQuarterPx) / (2 * size.bucketQuarterPx), 1);
+        size.nearest = !atlas.antialias && 2 * std::abs(asked - ratio * size.bucketQuarterPx) <= ratio + 1;
         const i32 distance = std::abs(i32{size.bucketQuarterPx} - asked);
-        size.miss = distance > 1;
+        size.miss = distance > 1 && !size.nearest;
         if (distance == 0) {
             size.phases = static_cast<u8>(detail::font_atlas_phases(
               mData->head.mode,
@@ -80,7 +85,7 @@ namespace conjure::text {
             return size;
         }
         // A pixel font keeps to the grid at every scale, so its whole-number ratios stay sharp.
-        size.scale = sizePx * 4.0f / static_cast<f32>(size.bucketQuarterPx);
+        size.scale = size.nearest ? static_cast<f32>(ratio) : sizePx * 4.0f / static_cast<f32>(size.bucketQuarterPx);
         size.snapsPen = !atlas.antialias;
         return size;
     }

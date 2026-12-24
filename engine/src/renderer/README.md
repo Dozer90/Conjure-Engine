@@ -324,7 +324,8 @@ unknown material or an SDF edge gain that is negative, not finite or `UI_MAX_EDG
 command whose page is not ready (its texture resolves to the white fallback) draws nothing until it is. Both text
 materials sample their page bilinearly with clamped edges, whatever the page's entry says, the sampling `soft_raster`
 reproduces: `COVERAGE_TEXT` through `pass_shared::linearClampSampler`, `SDF_TEXT` through the cache's sampler, whose
-anisotropy keeps lavapipe from rounding a distance to 8 bits (#266).
+anisotropy keeps lavapipe from rounding a distance to 8 bits (#266). A `COVERAGE_TEXT` command with `nearest` set (a
+pixel font at a whole-number ratio to its baked size) samples through `pass_shared::pointClampSampler` instead.
 `ui.hlsl` outputs premultiplied colour for the `ONE, ONE_MINUS_SRC_ALPHA` blend of `pipeline_cache::ui` (one pipeline
 per display-referred format, built with the blit at `create` and `create_render_target`); `SDF_TEXT` multiplies the
 vertex alpha by `ui_sdf_coverage` of `shared/ui_coverage.hlsli` and `COVERAGE_TEXT` (DYNAMIC text) by `ui_r8_coverage`,

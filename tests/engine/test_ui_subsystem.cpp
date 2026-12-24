@@ -278,6 +278,8 @@ namespace {
       "default_font": "assets://fonts/baked.font.json"})";
     constexpr std::string_view UI_SUBSYSTEM_SDF = R"("mode": "SDF", "sdf": {"bakeEmPx": 32, "spreadPx": 6})";
     constexpr std::string_view UI_SUBSYSTEM_RASTER = R"("mode": "RASTER", "raster": {"sizes": [32], "scales": [1]})";
+    constexpr std::string_view UI_SUBSYSTEM_PIXELS =
+      R"("mode": "RASTER", "raster": {"sizes": [32], "scales": [1], "antialias": false})";
 
     /// <summary>
     /// Writes a copy of the engine font as the project's font "baked", baked with these members of "render".
@@ -1174,6 +1176,43 @@ TEST_SUITE("engine/ui_subsystem") {
         }
         CHECK(inside > 500);
         CHECK(outside > inside);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+        app.shutdown();
+    }
+
+    TEST_CASE("ui_subsystem - a pixel font at twice its baked size draws full and empty pixels only [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        const log_capture logs = {};
+        temp_directory directory("engine_ui_subsystem_pixels_offscreen");
+        ui_subsystem_write_baked_font(directory, UI_SUBSYSTEM_PIXELS);
+        application app(
+          ui_subsystem_project(
+            directory,
+            engine_test::software_offscreen_config(256, 144),
+            UI_SUBSYSTEM_BAKED_SETTINGS,
+            UI_SUBSYSTEM_REGISTRY,
+            UI_SUBSYSTEM_BAKED_HUD
+          )
+        );
+        CONJURE_REQUIRE_OK(app.initialise());
+        ui_subsystem_show_hud(app);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        const core::result<core::image> readBack = app.read_back_offscreen();
+        CONJURE_REQUIRE_OK(readBack);
+        // White text, 64 pixels high, over the black picture, from images of 32: a bilinear sample would be grey at
+        // every edge.
+        u32 inside = 0;
+        u32 between = 0;
+        for (u32 y = 0; y < readBack.value().height(); ++y) {
+            for (u32 x = 0; x < readBack.value().width(); ++x) {
+                const u8 red = readBack.value().pixel(x, y).r;
+                inside += red == 255 ? 1u : 0u;
+                between += red != 0 && red != 255 ? 1u : 0u;
+            }
+        }
+        CHECK(inside > 500);
+        CHECK(between == 0);
         CHECK(logs.count(core::log_level::ERR) == 0);
         app.shutdown();
     }

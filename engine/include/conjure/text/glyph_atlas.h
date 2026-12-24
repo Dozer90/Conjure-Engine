@@ -24,7 +24,9 @@
 // A RASTER family has buckets, the sizes it was baked at. Text draws from the smallest bucket at or above its size,
 // scaled down, and past the largest from that one, scaled up; at a bucket's own size it draws the image unscaled, as a
 // DYNAMIC family does. A size a quarter pixel above a bucket draws from that one, since a size and its scale round
-// apart from their product. An SDF family has one bake for every size and the edge gain that keeps its edges sharp.
+// apart from their product. A family baked without antialiasing (a pixel font) is sampled nearest at whole-number
+// ratios to its bucket, so its pixels stay sharp at two, three or more times its size. An SDF family has one bake for
+// every size and the edge gain that keeps its edges sharp.
 
 namespace conjure::text {
 
@@ -41,7 +43,13 @@ namespace conjure::text {
         // True when a glyph's pen snaps to the pixel grid: to its phase's quarter pixel, or to a whole pixel with one
         // phase. False when the image is scaled, and so is drawn where the pen is.
         bool snapsPen = true;
-        bool miss = false;              // RASTER: the bucket is more than a quarter pixel from the size asked for
+        // RASTER: the bucket is more than a quarter pixel from the size asked for, so the text looks soft. Never with
+        // 'nearest', which keeps it sharp.
+        bool miss = false;
+        // True when the pages are sampled nearest, not bilinearly: a RASTER family baked without antialiasing, at a
+        // whole-number ratio to its bucket, as near as two sizes rounded to quarter pixels tell. 'scale' is then
+        // exactly that whole number.
+        bool nearest = false;
 
         [[nodiscard]] bool operator==(const glyph_atlas_size &) const noexcept = default;
     };

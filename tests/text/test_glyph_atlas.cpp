@@ -169,6 +169,62 @@ TEST_SUITE("text/glyph_atlas") {
         }
     }
 
+    TEST_CASE("glyph_atlas - a pixel font is sampled nearest at whole-number ratios, and nothing else is") {
+        const scoped_fake_rasteriser fake = {};
+        text_import_fixture fixture = {};
+        const glyph_atlas pixels(fixture.family_of(
+          make_ligature_font(),
+          R"("render": {"mode": "RASTER", "raster": {"sizes": [6, 8], "scales": [1], "antialias": false}})"
+        ));
+        CHECK(pixels.size_at(8.0f).nearest);
+        // To within what the quarter pixels round away: the scale is then the whole number itself.
+        for (const f32 sizePx : {24.0f, 23.9f, 24.25f, 18.0f * (1440.0f / 1080.0f)}) {
+            CAPTURE(sizePx);
+            const glyph_atlas_size size = pixels.size_at(sizePx);
+            CHECK(size.nearest);
+            CHECK_FALSE(size.miss);                 // sharp, so there is nothing to report
+            CHECK(size.scale == 3.0f);
+            CHECK(size.bucketQuarterPx == 32);
+        }
+        // Between whole numbers, on either side of one, and smaller than the image: bilinear. 12 px is twice the
+        // smaller bucket, but text past the largest draws from the largest.
+        for (const f32 sizePx : {12.0f, 15.5f, 16.5f, 20.0f, 7.0f, 4.0f}) {
+            CAPTURE(sizePx);
+            const glyph_atlas_size size = pixels.size_at(sizePx);
+            CHECK_FALSE(size.nearest);
+            CHECK(size.miss);
+            CHECK(size.scale == doctest::Approx(sizePx / (static_cast<f32>(size.bucketQuarterPx) * 0.25f)));
+        }
+
+        // A bucket baked at a window's scale is itself rounded: 16 px at 1.333 is 85 quarters, and text of 32, 48 and
+        // 64 px in a window of 2560 x 1440 is 171, 256 and 341.
+        const glyph_atlas scaled(fixture.family_of(
+          make_ligature_font(),
+          R"("render": {"mode": "RASTER", "raster": {"sizes": [16], "scales": [1, 1.333], "antialias": false}})"
+        ));
+        for (const u32 multiple : {1u, 2u, 3u, 4u}) {
+            CAPTURE(multiple);
+            const glyph_atlas_size size = scaled.size_at(static_cast<f32>(16 * multiple) * (1440.0f / 1080.0f));
+            CHECK(size.bucketQuarterPx == 85);
+            CHECK(size.nearest);
+            CHECK_FALSE(size.miss);
+            CHECK(size.scale == static_cast<f32>(multiple));
+        }
+        // A quarter pixel off the bucket the ratio is 1, and so is the scale.
+        const glyph_atlas_size offByOne = scaled.size_at(21.5f);
+        CHECK(offByOne.bucketQuarterPx == 85);
+        CHECK(offByOne.nearest);
+        CHECK(offByOne.scale == 1.0f);
+
+        const glyph_atlas smooth(fixture.family_of(make_ligature_font(), ATLAS_RASTER));
+        const glyph_atlas field(fixture.family_of(make_ligature_font(), ATLAS_SDF));
+        for (const f32 sizePx : {32.0f, 40.0f, 64.0f, 80.0f}) {
+            CAPTURE(sizePx);
+            CHECK_FALSE(smooth.size_at(sizePx).nearest);
+            CHECK_FALSE(field.size_at(sizePx).nearest);
+        }
+    }
+
     TEST_CASE("glyph_atlas - an SDF family draws every size from its one bake with the edge gain of its scale") {
         const scoped_fake_rasteriser fake = {};
         text_import_fixture fixture = {};

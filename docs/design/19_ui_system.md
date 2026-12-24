@@ -6501,7 +6501,8 @@ drawn from its glyphs at the layout size, transformed as quads, slightly soft on
   smallest bucket at or above its effective size, drawn minified; above the largest bucket it is magnified. A miss (no
   bucket within 1/4 px) is reported once per face and bucket in Development (`RASTER_SCALE_MISS`) and counted. The
   import fails above `atlas.maxPages` (default 16 pages of 1024 x 1024 R8, 16 MB). `antialias: false` bakes 1-bit
-  glyphs, sampled nearest at whole-number ratios (named use: pixel fonts). **Outlines.** A RASTER family bakes its
+  glyphs, sampled nearest at whole-number ratios (named use: pixel fonts); text at such a ratio is sharp, so it is
+  neither reported nor counted as a miss. **Outlines.** A RASTER family bakes its
   stroked glyphs at import: one set per (size, scale bucket, subpixel phase, outline width) for the outline widths its
   closure file lists (12.1.13), counted by `atlas.maxPages`. A width with no baked set draws the glyph without its
   outline, and the cook warns once, naming the style and the family, as 13.1 does for a glow on a coverage family.

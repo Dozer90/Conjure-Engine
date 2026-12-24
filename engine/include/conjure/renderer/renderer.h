@@ -226,12 +226,13 @@ namespace conjure::renderer {
 
             /// <summary>
             /// Queues a page of the game UI's glyphs (docs/design/19_ui_system.md 13.2): width x height bytes, rows
-            /// top to bottom, as an R8_UNORM texture with one mip, sampled bilinearly with clamped edges; a UI
-            /// command names it as its texture, and an SDF_TEXT or COVERAGE_TEXT command draws nothing until the page
-            /// is ready. The page goes up whole, like upload_texture. A page uploaded again under the same asset id
-            /// keeps the id: one of the same size is rewritten in place, a new size replaces the texture. A size of 0,
-            /// past texture_asset::MAX_DIMENSION or not matching the bytes is refused with a WARN and an invalid id.
-            /// Safe from any thread, like the other upload_* calls.
+            /// top to bottom, as an R8_UNORM texture with one mip, sampled with clamped edges, bilinearly unless the
+            /// command sets ui_draw_command::nearest; a UI command names it as its texture, and an SDF_TEXT or
+            /// COVERAGE_TEXT command draws nothing until the page is ready. The page goes up whole, like
+            /// upload_texture. A page uploaded again under the same asset id keeps the id: one of the same size is
+            /// rewritten in place, a new size replaces the texture. A size of 0, past texture_asset::MAX_DIMENSION or
+            /// not matching the bytes is refused with a WARN and an invalid id. Safe from any thread, like the other
+            /// upload_* calls.
             /// </summary>
             [[nodiscard]] gpu_texture_id upload_glyph_page(
               const assets::asset_id &id,

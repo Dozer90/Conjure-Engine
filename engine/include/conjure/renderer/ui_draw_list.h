@@ -62,8 +62,8 @@ namespace conjure::renderer {
         // of it and the list's bounds; a command whose scissor is empty draws nothing.
         math::rect clip = {};
         // IMAGE: the image, white while it is not ready (or the id is invalid); SDF_TEXT and COVERAGE_TEXT: the
-        // one-channel page (renderer::upload_glyph_page), sampled bilinearly, the command drawing nothing while the
-        // page is not ready; SOLID reads none.
+        // one-channel page (renderer::upload_glyph_page), sampled bilinearly unless 'nearest' is set, the command
+        // drawing nothing while the page is not ready; SOLID reads none.
         gpu_texture_id texture = {};
         u32 firstIndex = 0;
         u32 indexCount = 0;                         // triangles three by three; a remainder of one or two is ignored
@@ -71,6 +71,8 @@ namespace conjure::renderer {
         // at paint (19_ui_system.md 13.3). A value that is negative, not finite or 2^20 or more refuses the command.
         f32 edgeGain = 0.0f;
         ui_material material = ui_material::SOLID;
+        // COVERAGE_TEXT: the page is sampled nearest, for a pixel font at a whole-number ratio to its baked size.
+        bool nearest = false;
     };
 
     /// <summary>

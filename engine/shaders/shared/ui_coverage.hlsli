@@ -8,8 +8,9 @@
 // computes 'edgeGain' once per text effect at paint, spreadPx * pxPerBakePx / (128 * softness), so the coverage is a
 // linear ramp 'softness' target pixels wide centred on the edge, with no derivative and no smoothstep.
 //
-// A texel of a coverage page (DYNAMIC text, COVERAGE_TEXT) stores the glyph's coverage of that pixel as the rasteriser
-// wrote it, 0 outside and 255 inside; 'coverageSample' is the page sampled bilinearly (0 to 1).
+// A texel of a coverage page (DYNAMIC and RASTER text, COVERAGE_TEXT) stores the glyph's coverage of that pixel as the
+// rasteriser wrote it, 0 outside and 255 inside; 'coverageSample' is the page sampled bilinearly, or nearest for a
+// command that asks for it (0 to 1).
 
 #ifndef CONJURE_UI_COVERAGE_HLSLI
 #define CONJURE_UI_COVERAGE_HLSLI

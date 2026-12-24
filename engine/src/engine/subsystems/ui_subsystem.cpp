@@ -820,6 +820,7 @@ void ui_subsystem::extract(renderer::render_scene &target) {
                 } else if (mRenderer != nullptr) {
                     command.texture = mRenderer->ui_glyph_page(source.glyphs.page);
                 }
+                command.nearest = source.glyphs.nearest;
                 if (source.material == ui::draw_material::SDF_TEXT && source.effect < paint->effects.size()) {
                     command.edgeGain = paint->effects[source.effect].edgeGain;
                 }

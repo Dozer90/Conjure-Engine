@@ -288,6 +288,35 @@ TEST_SUITE("ui/label_text") {
         CHECK(logs.count(core::log_level::WARN) == 0);
     }
 
+    TEST_CASE("label - a pixel font at twice its baked size samples nearest on the pixel grid, and between sizes not") {
+        paint_rig rig = {};
+        label_test_family(
+          rig,
+          R"("render": {"mode": "RASTER", "raster": {"sizes": [10], "scales": [1], "antialias": false}})"
+        );
+        // The labels stand at a fraction of a pixel, and the second is one and a half times the baked size.
+        static_cast<void>(rig.show(screen_json(
+          label_test_node(2, "a0", 20.0f, 10.4f) + ", " + label_test_node(3, "a0", 15.0f, 100.4f)
+        )));
+        rig.frame();
+
+        // The two do not merge into one command, which has one sampler.
+        const std::vector<draw_command> commands = rig.commands_of(draw_material::COVERAGE_TEXT);
+        REQUIRE(commands.size() == 2);
+        CHECK(commands[0].glyphs.nearest);
+        CHECK_FALSE(commands[1].glyphs.nearest);
+        const text::glyph_placement image = label_test_image(rig, U'a', 20.0f);
+        label_test_check_uv(rig, commands[0].firstIndex, image);
+        for (const u32 firstIndex : {commands[0].firstIndex, commands[0].firstIndex + 6}) {
+            const math::rect quad = rig.quad_rect(firstIndex);
+            CHECK(quad.min.x == std::round(quad.min.x));
+            CHECK(quad.min.y == std::round(quad.min.y));
+        }
+        const math::rect quad = rig.quad_rect(commands[0].firstIndex);
+        CHECK(quad.width() == 2.0f * static_cast<f32>(image.width));
+        CHECK(quad.height() == 2.0f * static_cast<f32>(image.height));
+    }
+
     TEST_CASE("label - RASTER text below the subpixel size draws the phase of its pen's quarter pixel") {
         paint_rig rig = {};
         label_test_family(rig, LABEL_TEST_RASTER);

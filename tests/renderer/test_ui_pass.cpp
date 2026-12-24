@@ -762,6 +762,36 @@ TEST_SUITE("renderer/ui_pass") {
         CHECK(fixture->stats().uiCommandsRefused == 0);
     }
 
+    TEST_CASE("ui_pass - a COVERAGE_TEXT command that asks for nearest has a sampler of its own, an SDF_TEXT one not") {
+        headless_renderer fixture = make_headless_renderer();
+        const render_target_id target = make_target(*fixture, TARGET_SIZE, false, rhi::texture_format::RGBA8_UNORM);
+        const std::vector<std::byte> pixels(4 * 4, std::byte{128});
+        const gpu_texture_id page = fixture->upload_glyph_page(test_asset_id(49), 4, 4, pixels);
+        render_scene scene = {};
+        scene.views.push_back(ui_view(target));
+        add_quads(scene, target, 1);
+        ui_draw_command &command = scene.uiLists[0].commands[0];
+        command.texture = page;
+        const auto binding_sets_of_frame = [&fixture, &scene]() {
+            static_cast<void>(graphics_states_of_frame(fixture, scene));
+            const std::optional<rhi::null_device_stats> stats = fixture.device->null_stats();
+            REQUIRE(stats.has_value());
+            return stats->bindingSetsCreated;
+        };
+        for (const ui_material material : {ui_material::COVERAGE_TEXT, ui_material::SDF_TEXT}) {
+            CAPTURE(static_cast<u32>(material));
+            command.material = material;
+            command.nearest = false;
+            static_cast<void>(binding_sets_of_frame());
+            CHECK(binding_sets_of_frame() == 0);
+            command.nearest = true;
+            CHECK(binding_sets_of_frame() == (material == ui_material::COVERAGE_TEXT ? 1u : 0u));
+            CHECK(binding_sets_of_frame() == 0);
+        }
+        CHECK(fixture->stats().uiListsDrawn == 1);
+        CHECK(fixture->stats().uiCommandsRefused == 0);
+    }
+
     TEST_CASE("ui_pass - commands with a bad range, material or edge gain are refused and the rest draw") {
         log_capture logs = {};
         headless_renderer fixture = make_headless_renderer();
