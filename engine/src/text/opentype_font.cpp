@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstddef>
 #include <format>
 #include <string>
 #include <utility>
@@ -57,6 +58,9 @@ namespace conjure::text {
         constexpr u16 OPENTYPE_FONT_KERN_CROSS_STREAM = 0x0004;
         constexpr u64 OPENTYPE_FONT_KERN_PAIR_SIZE = 6;
         constexpr u64 OPENTYPE_FONT_KERN_SUBTABLE_HEADER = 14;
+
+        // The most lookup indices the 'kern' features list together: as many as a lookup list can hold.
+        constexpr u64 OPENTYPE_FONT_MAX_FEATURE_LOOKUPS = 65535;
 
         [[nodiscard]] core::error opentype_font_damaged_kerning(std::string_view table, std::string_view what) {
             return opentype_font_unusable(std::format("its '{}' kerning is damaged: {}", table, what));
@@ -715,11 +719,22 @@ namespace conjure::text {
         return 0;
     }
 
-    std::vector<glyph_kerning> opentype_font::kerning_pairs(std::span<const u16> glyphs) const {
-        if (!has_kerning()) {
-            return {};
-        }
+    core::result<std::vector<glyph_kerning>> opentype_font::kerning_pairs(std::span<const u16> glyphs) const {
         std::vector<glyph_kerning> pairs = {};
+        if (!has_kerning() || glyphs.empty()) {
+            return pairs;
+        }
+        // Divided rather than multiplied, so no count can overflow the comparison.
+        const u64 subtables = std::max<u64>(mKerningSubtables.size(), 1);
+        const u64 mostPairs = MAX_KERNING_READS / subtables;
+        if (glyphs.size() > mostPairs / glyphs.size()) {
+            return core::make_error(
+              core::error_code::OUT_OF_RANGE,
+              "its kerning has {} subtables, too many to read for every pair of {} glyphs",
+              subtables,
+              glyphs.size()
+            );
+        }
         if (!mGposKerning) {
             for (const u16 left : glyphs) {
                 for (const u16 right : glyphs) {
@@ -833,9 +848,15 @@ namespace conjure::text {
             return opentype_font_damaged_kerning("GPOS", "its script, feature or lookup list is cut short");
         }
 
+        // Which features have been read and which lookups they list: a file may repeat either index 65,535 times, so
+        // each feature is read once and each lookup noted once. Features may share one list of lookups, so what they
+        // list together is bounded too.
+        std::vector<bool> featureRead(featureCount, false);
+        std::vector<bool> lookupListed(lookupCount, false);
+        u64 listed = 0;
+
         // The script: latn (the text this build sets is Latin), else DFLT, as a shaping engine picks the text's own
         // script first; the first of them whose default language system lists 'kern' lookups.
-        std::vector<u16> lookups = {};
         for (const std::string_view wanted : {std::string_view("latn"), std::string_view("DFLT")}) {
             u64 script = 0;
             for (u64 record = 0; record < scriptCount && script == 0; ++record) {
@@ -856,9 +877,10 @@ namespace conjure::text {
             const u16 required = read_u16(gpos, language + 2);
             for (u64 index = 0; index <= featureIndices; ++index) {
                 const u16 feature = index < featureIndices ? read_u16(gpos, language + 6 + index * 2) : required;
-                if (feature >= featureCount) {
+                if (feature >= featureCount || featureRead[feature]) {
                     continue;
                 }
+                featureRead[feature] = true;
                 const u64 record = featureList + 2 + static_cast<u64>(feature) * 6;
                 if (read_u32(gpos, record) != opentype_tag("kern")) {
                     continue;
@@ -868,25 +890,34 @@ namespace conjure::text {
                 if (!in_range(gpos, featureTable, 4 + indexCount * 2)) {
                     return opentype_font_damaged_kerning("GPOS", "its 'kern' feature is cut short");
                 }
+                listed += indexCount;
+                if (listed > OPENTYPE_FONT_MAX_FEATURE_LOOKUPS) {
+                    return opentype_font_damaged_kerning(
+                      "GPOS",
+                      std::format("its 'kern' features list more than {} lookups", OPENTYPE_FONT_MAX_FEATURE_LOOKUPS)
+                    );
+                }
                 for (u64 entry = 0; entry < indexCount; ++entry) {
                     const u16 lookup = read_u16(gpos, featureTable + 4 + entry * 2);
                     if (lookup < lookupCount) {
-                        lookups.push_back(lookup);
+                        lookupListed[lookup] = true;
+                        mGposKerning = true;
                     }
                 }
             }
-            if (!lookups.empty()) {
+            if (mGposKerning) {
                 break;
             }
         }
 
-        // Those lookups in lookup-list order, each once.
-        std::sort(lookups.begin(), lookups.end());
-        lookups.erase(std::unique(lookups.begin(), lookups.end()), lookups.end());
-        mGposKerning = !lookups.empty();
-
-        for (const u16 lookup : lookups) {
-            const u64 lookupTable = lookupList + read_u16(gpos, lookupList + 2 + static_cast<u64>(lookup) * 2);
+        // Those lookups in lookup-list order.
+        u64 subtablesListed = 0;
+        for (u64 index = 0; index < lookupCount; ++index) {
+            if (!lookupListed[index]) {
+                continue;
+            }
+            const u16 lookup = static_cast<u16>(index);
+            const u64 lookupTable = lookupList + read_u16(gpos, lookupList + 2 + index * 2);
             const u16 type = read_u16(gpos, lookupTable);
             const u64 subtableCount = read_u16(gpos, lookupTable + 4);
             if (!in_range(gpos, lookupTable, 6 + subtableCount * 2)) {
@@ -895,6 +926,14 @@ namespace conjure::text {
             if (type != OPENTYPE_FONT_GPOS_PAIR_ADJUSTMENT && type != OPENTYPE_FONT_GPOS_EXTENSION) {
                 continue;
             }
+            subtablesListed += subtableCount;
+            if (subtablesListed > MAX_KERNING_SUBTABLES) {
+                return opentype_font_damaged_kerning(
+                  "GPOS",
+                  std::format("its 'kern' feature reaches more than {} subtables", MAX_KERNING_SUBTABLES)
+                );
+            }
+            const usize lookupStart = mKerningSubtables.size();
             for (u64 entry = 0; entry < subtableCount; ++entry) {
                 u64 subtable = lookupTable + read_u16(gpos, lookupTable + 6 + entry * 2);
                 if (type == OPENTYPE_FONT_GPOS_EXTENSION) {
@@ -916,6 +955,12 @@ namespace conjure::text {
                       std::format("lookup {} has a subtable outside the table", lookup)
                     );
                 }
+                // A subtable the lookup has already named never applies: where it would, its first naming has.
+                const std::pair<u32, u16> named(static_cast<u32>(found->offset + subtable), lookup);
+                const auto lookupBegin = mKerningSubtables.begin() + static_cast<std::ptrdiff_t>(lookupStart);
+                if (std::find(lookupBegin, mKerningSubtables.end(), named) != mKerningSubtables.end()) {
+                    continue;
+                }
                 core::result<bool> checked = opentype_font_check_pair_subtable(gpos, subtable, lookup);
                 if (!checked.has_value()) {
                     return std::move(checked).get_error();
@@ -923,13 +968,7 @@ namespace conjure::text {
                 if (!checked.value()) {
                     continue;
                 }
-                if (mKerningSubtables.size() >= MAX_KERNING_SUBTABLES) {
-                    return opentype_font_damaged_kerning(
-                      "GPOS",
-                      std::format("its 'kern' feature reaches more than {} subtables", MAX_KERNING_SUBTABLES)
-                    );
-                }
-                mKerningSubtables.emplace_back(static_cast<u32>(found->offset + subtable), lookup);
+                mKerningSubtables.push_back(named);
             }
         }
         return {};

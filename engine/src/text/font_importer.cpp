@@ -29,7 +29,8 @@
 //
 // Kerning is cooked between the glyphs of characters below U+3000 (Latin, Greek, Cyrillic, punctuation, currency): the
 // reader fills every ordered pair in one pass (opentype_font::kerning_pairs), and the work still grows with the square
-// of the glyphs. The CJK, kana and Hangul sets, which are set on a fixed grid, are not kerned.
+// of the glyphs. A face whose kerning would take too long to read (MAX_KERNING_READS) draws without it, with a warning.
+// The CJK, kana and Hangul sets, which are set on a fixed grid, are not kerned.
 
 namespace conjure::text::detail {
 
@@ -212,10 +213,20 @@ namespace conjure::text::detail {
         if (font.has_kerning()) {
             std::sort(kernedGlyphs.begin(), kernedGlyphs.end());
             kernedGlyphs.erase(std::unique(kernedGlyphs.begin(), kernedGlyphs.end()), kernedGlyphs.end());
-            const std::vector<glyph_kerning> pairs = font.kerning_pairs(kernedGlyphs);
-            data.kerning.reserve(pairs.size());
-            for (const glyph_kerning &pair : pairs) {
-                data.kerning.push_back({pair.left, pair.right, pair.value});
+            const core::result<std::vector<glyph_kerning>> pairs = font.kerning_pairs(kernedGlyphs);
+            if (pairs.has_value()) {
+                data.kerning.reserve(pairs.value().size());
+                for (const glyph_kerning &pair : pairs.value()) {
+                    data.kerning.push_back({pair.left, pair.right, pair.value});
+                }
+            } else {
+                context.add_warning(
+                  std::format(
+                    "faces.regular '{}' is drawn without kerning: {}",
+                    facePath,
+                    pairs.get_error().message()
+                  )
+                );
             }
         }
         data.program.assign(font.data().begin(), font.data().end());

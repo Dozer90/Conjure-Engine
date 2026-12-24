@@ -74,10 +74,18 @@ namespace conjure::text {
     ) noexcept;
 
     /// <summary>
-    /// The most GPOS pair adjustment subtables the 'kern' feature may reach. A font needing more is refused, so the
-    /// work of a kerning query stays bounded whatever a hostile file's offsets alias (Inter 4.1 needs a few dozen).
+    /// The most subtables the lookups of the GPOS 'kern' feature may list, those the reader skips included. A font
+    /// listing more is refused, so the work of the parse and of a kerning query stays bounded whatever a hostile file's
+    /// offsets alias (Inter 4.1 needs a few dozen).
     /// </summary>
     inline constexpr u32 MAX_KERNING_SUBTABLES = 4096;
+
+    /// <summary>
+    /// The most subtable reads opentype_font::kerning_pairs makes: the pair adjustment subtables times the ordered
+    /// pairs of the glyphs it is given. That is 256 subtables for 1024 glyphs, several times what a large family needs
+    /// and a few seconds at worst.
+    /// </summary>
+    inline constexpr u64 MAX_KERNING_READS = u64{1} << 28;
 
     /// <summary>
     /// The kerning of one ordered glyph pair, in font units: what opentype_font::kerning gives 'left' then 'right'.
@@ -203,9 +211,10 @@ namespace conjure::text {
             /// The kerning of every ordered pair of 'glyphs' that kerning() does not give 0, exactly as it gives it:
             /// left glyphs in list order, and for each the right glyphs in list order. It reads each GPOS pair
             /// adjustment subtable's coverage and classes once per glyph, where a kerning() call per pair reads them
-            /// again for every pair, so an importer fills a whole glyph set's kerning with it.
+            /// again for every pair, so an importer fills a whole glyph set's kerning with it. OUT_OF_RANGE, with a
+            /// sentence saying why, when that would take more than MAX_KERNING_READS.
             /// </summary>
-            [[nodiscard]] std::vector<glyph_kerning> kerning_pairs(std::span<const u16> glyphs) const;
+            [[nodiscard]] core::result<std::vector<glyph_kerning>> kerning_pairs(std::span<const u16> glyphs) const;
 
         private:
             [[nodiscard]] core::result<void> parse_gpos_kerning();

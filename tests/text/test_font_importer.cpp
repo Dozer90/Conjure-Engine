@@ -183,6 +183,41 @@ TEST_SUITE("text/font_importer") {
         CHECK(family.glyph_for(U'́') == 0);
     }
 
+    TEST_CASE("font_importer - a face whose kerning would take too long to read draws without it, with a warning") {
+        // 400 Greek and Cyrillic glyphs and 1700 subtables, which kern no pair but the first subtable's.
+        const u16 letterA = glyph_id(ligature_glyph::LETTER_A);
+        const u16 letterX = glyph_id(ligature_glyph::LETTER_X);
+        ligature_font_options options = {};
+        options.extraGlyphs = 400;
+        for (u16 extra = 0; extra < 400; ++extra) {
+            options.extraCharacters.emplace_back(
+              static_cast<char16_t>(0x0370 + extra),
+              static_cast<u16>(glyph_id(ligature_glyph::COUNT) + extra)
+            );
+        }
+        const auto face_of = [&](usize subtables) {
+            std::vector<std::vector<std::byte>> pairs(subtables, conjure::testing::pair_format1({}));
+            pairs.front() = conjure::testing::pair_format1({{letterA, letterX, -40}});
+            conjure::testing::test_gsub gpos = {};
+            gpos.lookups = {conjure::testing::test_lookup{.type = 2, .subtables = std::move(pairs)}};
+            gpos.featureLookups = {0};
+            gpos.feature = "kern";
+            options.gpos = conjure::testing::build_gpos(gpos);
+            return make_ligature_font(options);
+        };
+        constexpr std::string_view SETS = R"("glyphs": {"sets": ["BASIC_LATIN", "GREEK", "CYRILLIC"]})";
+        text_import_fixture fixture = {};
+        CHECK(fixture.family_of(face_of(2), SETS).kerning(letterA, letterX) == -40);
+        CHECK(fixture.warnings.empty());
+
+        const font_family family = fixture.family_of(face_of(1700), SETS);
+        CHECK(family.kerning(letterA, letterX) == 0);
+        CHECK(family.glyph_for(U'\u0416') != 0);
+        REQUIRE(fixture.warnings.size() == 1);
+        CHECK(contains(fixture.warnings[0], "faces.regular 'face.ttf' is drawn without kerning"));
+        CHECK(contains(fixture.warnings[0], "1700 subtables"));
+    }
+
     TEST_CASE("font_importer - characters of every set are cooked and kerning stops below U+3000") {
         // Three extra glyphs: U+00E9 (LATIN_1), U+2014 (GENERAL_PUNCTUATION) and U+3042 (HIRAGANA), each its own.
         ligature_font_options options = {};
@@ -446,7 +481,8 @@ TEST_SUITE("text/font_importer") {
                     checksum += static_cast<u64>(static_cast<u16>(font.value().kerning(left, right)));
                 }
             }
-            checksum += static_cast<u64>(font.value().kerning_pairs(glyphs).size());
+            const core::result<std::vector<glyph_kerning>> pairs = font.value().kerning_pairs(glyphs);
+            checksum += pairs.has_value() ? static_cast<u64>(pairs.value().size()) : u64{0};
             checksum += font.value().has_kerning() ? u64{1} : u64{0};
         }
         MESSAGE(

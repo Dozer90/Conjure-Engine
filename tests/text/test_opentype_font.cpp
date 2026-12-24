@@ -8,6 +8,7 @@
 #include "conjure/core/vfs/native_file_system.h"
 
 #include <algorithm>
+#include <array>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -102,6 +103,82 @@ namespace {
         core::result<opentype_font> parsed = opentype_font::parse(std::move(bytes));
         CONJURE_REQUIRE_OK(parsed);
         return std::move(parsed).value();
+    }
+
+    [[nodiscard]] std::vector<glyph_kerning> pairs_of(const opentype_font &font, const std::vector<u16> &glyphs) {
+        core::result<std::vector<glyph_kerning>> pairs = font.kerning_pairs(glyphs);
+        CONJURE_REQUIRE_OK(pairs);
+        return std::move(pairs).value();
+    }
+
+    /// <summary>
+    /// 'count' empty format 1 pair subtables: each kerns nothing, and each has its own offset.
+    /// </summary>
+    [[nodiscard]] std::vector<std::vector<std::byte>> empty_pair_subtables(usize count) {
+        return std::vector<std::vector<std::byte>>(count, testing::pair_format1({}));
+    }
+
+    // Offset 10 of the two GPOS tables below: a lookup list of one lookup, a pair adjustment of 'a' before 'x' by -30.
+    constexpr std::array<u16, 18> SHARED_LOOKUP = {
+        1, 4,                                               // 10, lookup list: one lookup, at 14
+        2, 0, 1, 8,                                         // 14, lookup: pair adjustment, one subtable, at 22
+        1, 12, testing::VALUE_X_ADVANCE, 0, 1, 18,          // 22, format 1: coverage at 34, one pair set, at 40
+        1, 1, GLYPH_A,                                      // 34, coverage
+        1, GLYPH_X, static_cast<u16>(-30),                  // 40, pair set
+    };
+
+    /// <summary>
+    /// The bytes of a GPOS table: 'head' (its first 10 bytes), SHARED_LOOKUP, 'tail' (offset 46 on) and 'zeros' more
+    /// words of 0.
+    /// </summary>
+    [[nodiscard]] std::vector<std::byte> gpos_of_words(
+      const std::vector<u16> &head,
+      const std::vector<u16> &tail,
+      usize zeros
+    ) {
+        std::vector<u16> words = head;
+        words.insert(words.end(), SHARED_LOOKUP.begin(), SHARED_LOOKUP.end());
+        words.insert(words.end(), tail.begin(), tail.end());
+        words.resize(words.size() + zeros, 0);
+        std::vector<std::byte> gpos(words.size() * 2);
+        for (usize word = 0; word < words.size(); ++word) {
+            write_u16(gpos, word * 2, words[word]);
+        }
+        return gpos;
+    }
+
+    /// <summary>
+    /// A GPOS table whose latn script names 65,535 features and whose 'kern' feature lists 65,535 lookups, both lists
+    /// the same zeros, so each names feature 0 and lookup 0: 131 KB that spell 4.3 billion lookup indices.
+    /// </summary>
+    [[nodiscard]] std::vector<std::byte> repeating_gpos() {
+        return gpos_of_words(
+          {1, 0, 54, 46, 10},
+          {
+              1, 0x6B65, 0x726E, 22,                        // 46, feature list: 'kern', at 68
+              1, 0x6C61, 0x746E, 8,                         // 54, script list: latn, at 62
+              4, 0,                                         // 62, script: its default language system, at 66
+              0, 0, 0xFFFF,                                 // 66, feature 0 required and 65,535 more, from 72 on
+          },
+          65535
+        );
+    }
+
+    /// <summary>
+    /// A GPOS table with two 'kern' features that share one list of 'lookups' lookups.
+    /// </summary>
+    [[nodiscard]] std::vector<std::byte> sharing_gpos(u16 lookups) {
+        return gpos_of_words(
+          {1, 0, 60, 46, 10},
+          {
+              2, 0x6B65, 0x726E, 36, 0x6B65, 0x726E, 36,    // 46, feature list: 'kern' twice, at 82
+              1, 0x6C61, 0x746E, 8,                         // 60, script list: latn, at 68
+              4, 0,                                         // 68, script: its default language system, at 72
+              0, 0xFFFF, 2, 0, 1,                           // 72, none required; features 0 and 1
+              0, lookups,                                   // 82, the feature
+          },
+          lookups
+        );
     }
 }
 
@@ -595,8 +672,8 @@ TEST_SUITE("text/opentype_font") {
             }
         }
         CHECK(expected.size() > 8);
-        CHECK(font.kerning_pairs(glyphs) == expected);
-        CHECK(font.kerning_pairs({}).empty());
+        CHECK(pairs_of(font, glyphs) == expected);
+        CHECK(pairs_of(font, {}).empty());
     }
 
     TEST_CASE("opentype_font - kerning_pairs reads a 'kern' table pair by pair") {
@@ -604,8 +681,8 @@ TEST_SUITE("text/opentype_font") {
         const opentype_font font = parsed_font(kerned_font({}, legacy));
         const std::vector<u16> glyphs = {GLYPH_X, GLYPH_ZERO, GLYPH_A};
         const std::vector<glyph_kerning> expected = {{GLYPH_X, GLYPH_A, -40}, {GLYPH_A, GLYPH_X, -80}};
-        CHECK(font.kerning_pairs(glyphs) == expected);
-        CHECK(parsed_font(kerned_font({})).kerning_pairs(glyphs).empty());
+        CHECK(pairs_of(font, glyphs) == expected);
+        CHECK(pairs_of(parsed_font(kerned_font({})), glyphs).empty());
     }
 
     TEST_CASE("opentype_font - kerning_pairs applies a subtable two lookups share in each, as kerning() does") {
@@ -657,7 +734,75 @@ TEST_SUITE("text/opentype_font") {
             }
         }
         CHECK(expected.size() == 8);
-        CHECK(font.kerning_pairs(glyphs) == expected);
+        CHECK(pairs_of(font, glyphs) == expected);
+    }
+
+    TEST_CASE("opentype_font - a GPOS table that repeats its feature and its lookup 65,535 times is read once") {
+        // Noting each repeat would take 8.6 GB. The feature is the language system's required one as well.
+        const opentype_font font = parsed_font(kerned_font(repeating_gpos()));
+        CHECK(font.has_kerning());
+        CHECK(font.kerning(GLYPH_A, GLYPH_X) == -30);
+        CHECK(pairs_of(font, {GLYPH_A, GLYPH_X}) == std::vector<glyph_kerning>{{GLYPH_A, GLYPH_X, -30}});
+    }
+
+    TEST_CASE("opentype_font - refuses 'kern' features that list more lookups together than a lookup list holds") {
+        const opentype_font most = parsed_font(kerned_font(sharing_gpos(32767)));
+        CHECK(most.kerning(GLYPH_A, GLYPH_X) == -30);
+        CHECK(refusal(kerned_font(sharing_gpos(32768))).find("list more than 65535 lookups") != std::string::npos);
+    }
+
+    TEST_CASE("opentype_font - the 'kern' feature reaches 4096 subtables at most, those it skips included") {
+        // Two lookups, since one lookup's 16-bit offsets do not reach over this many subtables.
+        const auto listing = [](usize second) {
+            return kerned_font(kern_gpos(
+              {pair_lookup(empty_pair_subtables(2048)), pair_lookup(empty_pair_subtables(second))},
+              {0, 1}
+            ));
+        };
+        CHECK(parsed_font(listing(2048)).has_kerning());
+        CHECK(refusal(listing(2049)).find("more than 4096 subtables") != std::string::npos);
+
+        // Subtables of a format the specification does not define.
+        const auto unknown = [](usize count) {
+            const std::vector<std::byte> subtable = {std::byte{0}, std::byte{9}};
+            return kerned_font(kern_gpos({pair_lookup(std::vector<std::vector<std::byte>>(count, subtable))}, {0}));
+        };
+        CHECK(parsed_font(unknown(4096)).has_kerning());
+        CHECK(refusal(unknown(4097)).find("more than 4096 subtables") != std::string::npos);
+    }
+
+    TEST_CASE("opentype_font - kerning_pairs reads a subtable its lookup repeats once, and refuses too much work") {
+        std::vector<u16> glyphs = {};
+        for (u16 glyph = 0; glyph < 1024; ++glyph) {
+            glyphs.push_back(glyph);
+        }
+        REQUIRE(u64{256} * 1024 * 1024 == MAX_KERNING_READS);
+        const opentype_font most =
+          parsed_font(kerned_font(kern_gpos({pair_lookup(empty_pair_subtables(256))}, {0})));
+        CHECK(pairs_of(most, glyphs).empty());
+        const opentype_font tooMany =
+          parsed_font(kerned_font(kern_gpos({pair_lookup(empty_pair_subtables(257))}, {0})));
+        const core::result<std::vector<glyph_kerning>> refused = tooMany.kerning_pairs(glyphs);
+        CONJURE_CHECK_ERROR(refused, core::error_code::OUT_OF_RANGE);
+        CHECK(refused.get_error().message().find("257 subtables") != std::string_view::npos);
+        glyphs.pop_back();
+        glyphs.pop_back();
+        CHECK(pairs_of(tooMany, glyphs).empty());
+
+        // 2048 offsets that all name one subtable, which kerns 'a' before 'x'.
+        std::vector<std::byte> gpos = kern_gpos(
+          {pair_lookup(std::vector<std::vector<std::byte>>(2048, testing::pair_format1({{GLYPH_A, GLYPH_X, -30}})))},
+          {0}
+        );
+        const usize lookupList = read_u16(gpos, 8);
+        const usize lookup = lookupList + read_u16(gpos, lookupList + 2);
+        REQUIRE(read_u16(gpos, lookup + 4) == 2048);
+        for (usize entry = 1; entry < 2048; ++entry) {
+            write_u16(gpos, lookup + 6 + entry * 2, read_u16(gpos, lookup + 6));
+        }
+        const opentype_font repeated = parsed_font(kerned_font(std::move(gpos)));
+        CHECK(pairs_of(repeated, glyphs) == std::vector<glyph_kerning>{{GLYPH_A, GLYPH_X, -30}});
+        CHECK(repeated.kerning(GLYPH_A, GLYPH_X) == -30);
     }
 
     TEST_CASE("opentype_font - skips pair adjustment formats the specification does not define") {
@@ -781,6 +926,6 @@ TEST_SUITE("text/opentype_font") {
             }
         }
         CHECK(expected.size() > 1000);
-        CHECK(inter.kerning_pairs(glyphs) == expected);
+        CHECK(pairs_of(inter, glyphs) == expected);
     }
 }
