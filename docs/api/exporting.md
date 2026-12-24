@@ -33,6 +33,10 @@ project. Changes you make meanwhile may miss this export, so export again to be 
 your assets first and builds your scripts after that, so a script you change in between can end up in a game with the
 older scenes. The panel then says "Scripts changed while the export ran. Export again to be sure they match."
 
+If you export just after you opened the project, the editor may still be [importing your
+files](editor-tour.md#while-your-files-are-imported). The export waits for them, and the line counts them:
+"Importing the assets: 1220 / 3400".
+
 **Cancel**, beside **Export**, stops the export and leaves the folder as it was before. If you open another project
 or close the editor while an export runs, the editor asks first: **Keep going** leaves the export alone, **Stop
 export** ends it as the editor closes or the other project opens.

@@ -146,6 +146,7 @@ lists the pins.
 | Segment (`status_segment`) | Shows |
 |---|---|
 | `AI_PORT` | leads from the left, after the green dot, only while an AI transport is open: `AI port 47820` while the TCP port listens, then `, 1 client` or `, 3 clients` with agents; `AI stdio, 1 client` for a stdio agent while the TCP port is off. Empty, and not drawn, while no agent can reach the editor |
+| `IMPORTS` | after the AI port, only while files wait for the import that the project's start put off: `Importing 1220 of 3400`, and `Importing 1220 of 3400: city.fbx (240 MB)` before a file of 16 MB or more, whose import holds the window up |
 | `BUILD` | from the right: the build configuration, the graphics backend when one is known, and the GPU: `Debug · D3D12 · <adapter>`, or `Debug · no GPU` without an adapter |
 | `FPS` | at the right edge: the frame rate and time over the last 60 frames (`60 fps · 16.7 ms`) in the code font; `-- fps` before the first frame was measured |
 
@@ -181,7 +182,7 @@ editor, so there is nothing to report. The same count is the `agents` member of 
 | `static f32 toolbar_panel::height()` | the toolbar's height at the kit's scale, its line included |
 | `void status_bar::draw(editor_context &context)` | refreshes the texts and paints the bar |
 | `void status_bar::refresh(editor_context &context)` | rebuilds the texts only |
-| `std::string_view status_bar::segment(status_segment which) const` | what a segment shows: `AI_PORT`, `BUILD`, or `FPS` |
+| `std::string_view status_bar::segment(status_segment which) const` | what a segment shows: `AI_PORT`, `IMPORTS`, `BUILD`, or `FPS` |
 | `bool status_bar::listening() const` | the TCP port listens |
 | `usize status_bar::agents() const` | the agents connected |
 | `bool status_bar::online() const` | an AI transport is open, so the AI port segment and its dot show |

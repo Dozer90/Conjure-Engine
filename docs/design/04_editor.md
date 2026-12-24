@@ -306,6 +306,8 @@ editor_application::initialise(options):
     one ERROR per module that failed to load                    (its own was logged before the console sink existed;
                                                                  the first engine only)
     if options.project: dispatch project.open                   failure -> exit 2 (windowed: start screen, 3.14)
+    (a window that a person runs: config.assets.deferStartupImports, so the start above imports the startup scene and
+     what it uses, and 3.2 the rest; amended 2026-12-24, code sweep F732)
     if !headless: mEngine->push_layer(ui::create_editor_layer(*mContext))   (ui lib, injected by main)
     protocol_server::start(options)  (tcp unless --ai-port 0; stdio when --ai-stdio)
 editor_application::run():
@@ -322,6 +324,9 @@ editor_layer::on_update(frameTime)      (headless: editor_application::headless_
                                               split lines -> protocol_requests (PARSE_ERROR replies inline)
     2. dispatcher.resolve_completed()         async jobs that finished since last frame -> responses
     3. for request in inbound (max 256/frame): response = dispatcher.dispatch(request); queue it
+                                              held instead: nearly all while the start's imports run, and an
+                                              editor.quit or project.open while an export does
+    3a. imports.tick(); scene_assets.look_again()   the files whose import the start put off (below)
     4. play_controller.tick(frameTime)        decides simulation mask / single steps for the engine
     5. screenshot_service.tick()              completes readbacks that became ready
     6. hierarchy_cache.refresh_if_dirty()     (ui only)
@@ -335,6 +340,44 @@ leaves a `project.open` pending, the requests polled after it are held, in order
 frame, after the restart, within the same cap; the held requests of a client that left are dropped. `editor.exec_file`
 stops dispatching its file while an open is pending, so nothing after the open runs on the project about to close
 (amended 2026-12-15).
+
+**Imports the start puts off (amended 2026-12-24, code sweep F732).** A project with many new or changed files kept the
+window closed until all of them were imported. The window opens now once the startup scene and what it uses are imported
+(05 3.6), and `background_imports` (`editor_context::imports()`) imports the rest on the main thread, a batch of one
+source per job thread at a time, for 8 ms a frame and one batch at least, the smallest files first. Only a window that a
+person runs does so, also for a project it opens later: `--headless`, `--exec` and `--export` start with everything
+imported, since a script's first command must find every asset. A file of 16 MB or more is named in the status bar two
+frames before its import, because the window does not answer during it. When the database refuses a whole batch, the
+list ends with an ERROR and the next start goes on with it.
+
+- **An edit does not wait.** An asset it brings into the scene moves to the head of the list, and `scene_assets` loads
+  it after its import.
+- **Requests of clients wait** in `mHeldRequests` until the list is done, each client's in their order: a file that was
+  never imported has no type, and an answer without it would look complete. `session.hello`, `session.ping`,
+  `session.subscribe`, `project.trust`, `project.trust_state`, `editor.quit` and `project.open` run at once unless the
+  client has an earlier request waiting, and `project.cancel_export` always does. When a client leaves, its waiting
+  requests are dropped, but for a `project.export`, what it sent before that, and an `editor.quit` or `project.open`
+  behind it.
+- **A request that waited is meant for the scene and the play session it was sent to** (`protocol_request::heldSince`, a
+  `scene_moment`). When another scene was opened or play changed meanwhile, a scene edit, `scene.save`, `scene.save_as`,
+  `scene.close`, `play.start`, `history.undo`, `history.redo` and `history.clear`, and an `editor.batch` that holds a
+  scene edit or a save, answer `STALE_STATE`, unless a request of the same client made that change. When another project
+  is opened, what waited for the old one's imports answers `CANCELLED`.
+- **What a person asks for waits only for what it needs** (`wait_for`): Play for every file, since a script may load any
+  asset (`play_controller::start()` is `BUSY` until then), opening a scene and placing a prefab for the files they use.
+  Those go first, for up to 100 ms a frame. Five files or fewer, none of 16 MB, are imported in the next frame without a
+  word. Otherwise a dialog counts them, with Cancel, which drops the action and leaves the imports running; so does the
+  next thing the person asks for that goes through the workspace's `guard_action`. F5 does nothing while a dialog is
+  open.
+- **An action that has to wait comes after the requests that were sent before it could run** and act on the scene or on
+  play, for Play after all of them, or a client's edit would land in the game or in the other scene. While there are
+  such requests it waits for the whole list, and 30 frames of waiting for them alone (half a second at 60 frames a
+  second) show the dialog too. A scene or a prefab whose files are all imported does not wait: it happens at once, and
+  scene edits still held when another scene opened answer `STALE_STATE`. If the scene got unsaved changes meanwhile,
+  opening another one asks its question again. A prefab is not placed when another scene was opened or play changed, and
+  a message says so, as it does when a scene does not open.
+- **An export** checks its folder at once, then waits for the list as a step of its own, `import`, before the pipeline's
+  first.
 
 ### 3.3 Dispatch
 
@@ -490,7 +533,8 @@ undo entry is made.
 (editing)    the engine runs in simulation_mode::PAUSED while EDITING: TRANSFORM/SYNC/EXTRACT still run, the
              fixed loop (physics) and UPDATE systems without RUNS_WHILE_PAUSED do not; script_runtime is in
              script_mode::EDIT (no managed instances)                                            (R13)
-play.start   require EDITING, and no pending project.open (BUSY: its restart would carry the session over)
+play.start   require EDITING, no pending project.open (BUSY: its restart would carry the session over), and no import
+             that the start put off (BUSY; the editor's own Play waits for them first, 3.2; F732)
              persist_list.clear(); mSnapshot = scene_serializer::capture(scene); mSelection = selection.guids()
              mRecords = scene_manager.capture_records(); mDirtyBeforePlay = scene_dirty   (F043; D12)
              mFileEdits.clear(); undo.set_frozen(true)
@@ -1338,9 +1382,11 @@ As built (2026-12-09, editor UX round 2, #249), the shell and the Scene view now
   from code only. There is no state text, no undo or redo button and no Persist control.
 - **Status bar** (`status_bar`). The AI port segment leads, with its dot, only while a transport is open: "AI port
   47820" while the TCP port listens, "AI stdio" for a stdio agent without it, then ", 1 client" or ", N clients"
-  (`protocol_server::agent_count`). The build segment (configuration, backend and GPU adapter) and the fps segment
-  (fps and frame time over the last 60 frames, monospace) trail. There is no AI state ("Ready", "Connected"), no scene
-  or unsaved text and no pins.
+  (`protocol_server::agent_count`). While files wait for the import that the start put off, their count follows:
+  "Importing 1220 of 3400", and ": city.fbx (240 MB)" before a large one (added 2026-12-24, code sweep F732). The Assets
+  panel gives such a file the status "Waiting to import" and dims its tile. The build segment (configuration, backend
+  and GPU adapter) and the fps segment (fps and frame time over the last 60 frames, monospace) trail. There is no AI
+  state ("Ready", "Connected"), no scene or unsaved text and no pins.
 - **Scene view** (`viewport_panel`). The options strip is icon controls, each named in its tooltip, but the first, which
   says 2D or 3D, the view it is in (amended 2026-12-23, #350): the 2D and Orthographic toggles (`view.set_mode`;
   `view.set_camera` for the 3D camera's projection), the Shaded button with its dropdown arrow, whose menu chooses Lit
@@ -1757,6 +1803,7 @@ All headers under `engine/include/conjure/editor/`. None includes ImGui, ImGuizm
 | `console_buffer.h` | `struct console_entry`, `class console_buffer` |
 | `event_broadcaster.h` | `enum class editor_event`, `class event_broadcaster` |
 | `editor_context.h` | `class editor_context` |
+| `background_imports.h` | `class background_imports`, `struct import_wait_status` (3.2; added 2026-12-24, code sweep F732) |
 | `project_trust.h` | `enum class trust_state` (`UNTRUSTED`, `SESSION`, `REMEMBERED`), `struct trusted_project`, `class project_trust` (`project_key()`, `state_of()`, `trust()`, `revoke()`, `remembered()`), `default_trust_store_file()` (D27) |
 | `persist_list.h` | `enum class persist_scope`, `struct persist_entry`, `struct persist_capture`, `class persist_list` (3.13) |
 | `theme.h` | `struct theme_colour`, `struct theme_colours` (+ `theme_colour_roles()`), `struct theme_fill` (flat, linear or radial; the design's `theme_gradient`, renamed because a flat fill is no gradient), `struct theme_chrome`, `theme_fonts`, `theme_metrics`, `struct theme`, `theme_problem` / `theme_rule`, `parse_theme_colour()`, `parse_theme()`, `theme_to_json()`, `serialise_theme()`, `validate_theme()`, `builtin_themes()`, `find_builtin_theme()`, `builtin_theme_files()`, `theme_file_name()`, `resolve_theme_fonts()` (3.15; no ImGui, so the protocol and tests use it) |
@@ -2042,8 +2089,8 @@ other command. Required args in **bold**. Every mutating result includes `revisi
 | `project.trust_state` | | `{path?}` -> `{path, state, trusted}` (`untrusted`, `session` or `remembered`; without `path` the open project, `INVALID_ARGS` when none is open; reads no folder and asks nobody) |
 | `project.save` / `project.info` / `project.list_scenes` | M P / P / P | |
 | `project.set_settings` | M P D | `{settings, replace?, text?}` -> `project.info` (`settings` is a JSON merge patch of `project.json` (`startup_scene`, `window`, `time`, ...), or with `replace` the whole document; the engine's parser validates the result (`INVALID_ARGS`), the save replaces the file in one step (`IO_ERROR` with the cause), and the inverse is a `replace` with the previous document. Amended 2026-12-17: undo restores the exact bytes, as `asset.set`'s does. While `project.json`'s bytes mean what the editor's copy holds (a hand edit made while the project is open does not, nor does a file holding a legacy `rendering.anti_aliasing`), the inverse also carries them as `text`; a `replace` with `text` (a string, only with `replace`) parses it, refuses it with `INVALID_ARGS` unless it matches `settings` and omits legacy `rendering.anti_aliasing`, and writes it verbatim in one step. Without `text` the undo writes `project::to_json()`. `ui.create`'s change of `ui.registry` and `ui.default_font` has the same inverse. A request that brings a legacy `rendering.anti_aliasing` while the resulting document also holds `rendering.defaults.anti_aliasing`, so that the parse would drop it, is `INVALID_ARGS` naming the new key, in every build; without that key the parse moves it there. With the renderer, while the engine has published its rendering defaults, a changed `rendering.defaults` never fails worse: it is read with `renderer::read_render_settings`, and the first problem the edit may not keep is `INVALID_ARGS` (`<slash path>: <reason>`, nothing saved). A merge may keep a problem only at a path the current defaults already have one at, and only when no member the patch sets (a leaf, a group or `defaults` itself) is that path, lies beneath it or holds it. A replace (an undo, an atomic `editor.batch` rollback) may keep a problem at a path the current defaults or `editor_context::opened_render_defaults()` have one at; since every accepted edit keeps its problem paths among the opened file's, every inverse passes. The live defaults then take the result as editor startup reads it, a kept problem's leaf at the engine default. Without the renderer `rendering.defaults` is saved unchecked. Amended 2026-12-22: the inverse carries `text`, and so restores the exact bytes, only while the file still matched the editor's settings at the change; otherwise it writes the editor's earlier settings. Either way an undo overwrites any hand edit made to `project.json` after the change. A malformed `text` answers `INVALID_ARGS` `args.text: <parse error>`, apart from the refusals above. A request with `text` parses quietly (`project_parse_warnings::QUIET`, `06_engine_loop.md` 2.10): opening the project already logged that file's WARNs. Amended 2026-12-22, code sweep F651: a request that changes `startup_scene` to a path that is no asset the editor knows is still saved, because the scene may be about to be created, but never without a word: it emits `warning {code: "STARTUP_SCENE_UNKNOWN", message, path}` with the asset path as the engine resolves it at startup. A path that names an asset of another type than a scene (a prefab, a data file) is saved with the same warning, whose message names the type: the next start would refuse it in the same way (amended 2026-12-23; an asset whose type is not known yet, because it was never imported, raises none). An undo or a redo that puts such a path back warns again; an empty `startup_scene` and one that names the same asset as before, however it is spelt, never do. The lookup is the one the engine makes at startup, asked of the assets the editor knows at that moment: a scene file written outside a headless editor since its scan is still unknown to it. The file a merge saves is the whole document as `project::to_json()` writes it, every section with its values, defaults included: that expanded form is the canonical one and is kept on purpose, so the first edit of a short hand-written `project.json` expands it, and its undo puts the earlier bytes back) |
-| `project.export` | A P | `{directory, distributionDirectory?, copyRuntime?, buildNativeModule?, publishManaged?, overwrite?}` -> `{directory, runtimePath, bytes, durationMs, assetCount, steps, warnings}` (uses the current editor project and managed publish options (amended 2026-12-17). It runs over many frames, one piece of `export_run::advance(POLL)` in each, answers when it ends and is exempt from the timeout; `progress` names each step, from the second on in the frame before its work, and `waitingFor` in it what the person has to close; a second export answers `BUSY`; it ends `CANCELLED`, with the directory as it was, on `project.cancel_export` and when the person at the window stops it (as the project switches; a quit closes the connection unanswered); a client's `editor.quit` or `project.open`, and what that client sends after it, is held until the export has ended (`editor_context::hold_for_export`), also when the client has left meanwhile; its audit line is written then, as accepted, and a WARN tells of a later refusal; `discard: true` in it does not count when `scene_edits()` moved while it was held (`command_invocation::mayDiscard`, `INVALID_ARGS`), nor in what follows a `project.export` in an `editor.exec_file`; the export goes on when its client leaves, with the result in the log; a file in use at the end is waited for only while somebody can close the program (a window, or a client that still listens and whose standard input has not ended, for a command file the client that sent `editor.exec_file`; not `--exec` or `--export`, `editor_context::is_unattended`, which also wait for the tools with `advance(BLOCK)` when headless), else it fails after about two seconds (amended 2026-12-24, code sweep F490: it ran inside its handler, and the window stood still until it ended). Changing `assets_root` or `modules` requires a reopen to reload those services before exporting (`NOT_AVAILABLE`, amended 2026-12-22: `INVALID_ARGS` before; the request is valid, the services cannot serve it until the reopen); another spelling of the same asset folder needs no reopen (a trailing separator, another letter case on a volume that ignores case, or a link to it; a missing folder is compared by spelling); always a Distribution export, D19: no `config`; relative directories are relative to the project root and the answer names the absolute one, D24; a `distributionDirectory` the runtime is to be copied from answers `PATH_NOT_FOUND` when it is not there and `IO_ERROR` when it is not a folder, before anything is cooked, D20; without one, the editor's own `player/` folder, refused with `PATH_NOT_FOUND` when it lacks a file, D19; a directory that holds an exported game is refused with `INVALID_ARGS` unless `overwrite` is true, amended 2026-12-23: a client asks its person first, and the earlier game stays whole until the new one is complete, 06 3.6; `<project>/.conjure/export.json` names the directory while the export runs, so that the next opening of the project puts the earlier game back when the editor was killed during the move) |
-| `project.cancel_export` | P | `{}` -> `{cancelling}` (sets `editor_context::export_cancel_flag()`; the export's task ends the export at its next tick; `false` when none runs; added 2026-12-24, code sweep F490) |
+| `project.export` | A P | `{directory, distributionDirectory?, copyRuntime?, buildNativeModule?, publishManaged?, overwrite?}` -> `{directory, runtimePath, bytes, durationMs, assetCount, steps, warnings}` (uses the current editor project and managed publish options (amended 2026-12-17). It runs over many frames, one piece of `export_run::advance(POLL)` in each, answers when it ends and is exempt from the timeout; `progress` names each step, from the second on in the frame before its work, and `waitingFor` in it what the person has to close; a second export answers `BUSY`; while imports that the start put off are left, a client's request is held (3.2), and one from the window tells the step `import` first (F732); it ends `CANCELLED`, with the directory as it was, on `project.cancel_export` and when the person at the window stops it (as the project switches; a quit closes the connection unanswered); a client's `editor.quit` or `project.open`, and what that client sends after it, is held until the export has ended (`editor_context::hold_request`), also when the client has left meanwhile; its audit line is written then, as accepted, and a WARN tells of a later refusal; `discard: true` in it does not count when `scene_edits()` moved while it was held (`command_invocation::mayDiscard`, `INVALID_ARGS`), nor in what follows a `project.export` in an `editor.exec_file`; the export goes on when its client leaves, with the result in the log; a file in use at the end is waited for only while somebody can close the program (a window, or a client that still listens and whose standard input has not ended, for a command file the client that sent `editor.exec_file`; not `--exec` or `--export`, `editor_context::is_unattended`, which also wait for the tools with `advance(BLOCK)` when headless), else it fails after about two seconds (amended 2026-12-24, code sweep F490: it ran inside its handler, and the window stood still until it ended). Changing `assets_root` or `modules` requires a reopen to reload those services before exporting (`NOT_AVAILABLE`, amended 2026-12-22: `INVALID_ARGS` before; the request is valid, the services cannot serve it until the reopen); another spelling of the same asset folder needs no reopen (a trailing separator, another letter case on a volume that ignores case, or a link to it; a missing folder is compared by spelling); always a Distribution export, D19: no `config`; relative directories are relative to the project root and the answer names the absolute one, D24; a `distributionDirectory` the runtime is to be copied from answers `PATH_NOT_FOUND` when it is not there and `IO_ERROR` when it is not a folder, before anything is cooked, D20; without one, the editor's own `player/` folder, refused with `PATH_NOT_FOUND` when it lacks a file, D19; a directory that holds an exported game is refused with `INVALID_ARGS` unless `overwrite` is true, amended 2026-12-23: a client asks its person first, and the earlier game stays whole until the new one is complete, 06 3.6; `<project>/.conjure/export.json` names the directory while the export runs, so that the next opening of the project puts the earlier game back when the editor was killed during the move) |
+| `project.cancel_export` | P | `{}` -> `{cancelling}` (sets `editor_context::export_cancel_flag()`; the export's task ends the export at its next tick; `false` when none runs and none of the client's own was waiting; a `project.export` of the same client that still waits for the start's imports is dropped with `CANCELLED` instead; added 2026-12-24, code sweep F490, F732) |
 | `scene.new` | M P E | `{name, path?, discard?}` -> `{path}` (a scene with unsaved changes is refused, `INVALID_ARGS` "the scene has unsaved changes: save it or pass discard: true", unless `discard` is true, which drops them; a scene without unsaved changes, a fresh untitled one included, needs nothing. `scene.open` and `scene.close` follow the same rule; amended 2026-12-11, code sweep F103) |
 | `scene.open` / `scene.save` / `scene.save_as` / `scene.close` | E / M E / M E / E | `{path, discard?}` / `{}` / `{path}` / `{discard?}` (`scene.open`: `PATH_NOT_FOUND` when no file is at the path, checked before the unsaved changes, which are refused unless `discard` is true, as for `scene.new`; `IO_ERROR` when the file cannot be loaded; the saves are editing-only since D21: the playing scene is not the one to keep) |
 | `scene.info` | S | -> `{path, entityCount, structureVersion, dirty}` |
@@ -2108,7 +2155,8 @@ other command. Required args in **bold**. Every mutating result includes `revisi
 | `profiler.frame_stats` | | `{frames?}` -> `{cpuMs, gpuMs, systems:[{name, phase, ms}], phases, drawCalls, entityCount, managedAllocatedBytes, managedHeapBytes, managedCollections, managedFullCollections, renderer?, simulationTime, fixedStepIndex, ...}` (`cpuMs`, `averageCpuMs` and `history` are a frame's time less the frame pacer's sleep, which `pacerSleepMs` gives for the latest frame, as the Scene panel and the debug overlay count it: in a paced session the sleep is most of a frame (amended 2026-12-23, code sweep F726); `simulationTime` and `fixedStepIndex` are the engine's clocks since the engine started (`project.open` restarts them), not the play session's, 3.7; `renderer`, in a session with a renderer, holds the last frame's counters, among them `msaaSampleCount`, the MSAA sample count the frame's views rendered with after the device's fallback, 1 when no view rendered; `editor.schema` lists every field) |
 
 Events: `log`, `selection.changed`, `play.state`, `scene.changed {revision, label}`, `scene.loaded {path}`,
-`progress {operation, fraction, message, waitingFor?}` (export, imports, module builds), `script.compiled`, `script.reloaded`,
+`progress {operation, fraction, message, waitingFor?}` (export, module builds, and `assets.import` for the
+imports the start put off, 3.2), `script.compiled`, `script.reloaded`,
 `asset.imported`, `module.state {name, state, error?}`, `command.executed {clientId, cmd, ok}`,
 `client.connected`, `client.disconnected`, `events.dropped {count}`, `warning {code, message}` (R15; codes
 `UNRECORDED_PLAY_EDIT`, `PLAY_FILE_EDIT` with `cmd` (D21), `STARTUP_SCENE_DELETED` with `path`,
@@ -2193,6 +2241,8 @@ Listed in 3.16.1 ([`04b_editor_widget_kit.md`](04b_editor_widget_kit.md)): `kit.
 | `prefab.create`, `prefab.apply`, `scene.save` or `scene.save_as` whose path, or whose prefab, is in the engine's read-only content or a module's | `READ_ONLY_MOUNT`; nothing written (amended 2026-12-16; `19_ui_system.md` 20.1, D167; `modules://` since 2026-12-24, code sweep F034) |
 | Async never completes | `TIMEOUT` after 120 s (`--timeout-seconds`), slot freed; not for a request its handler exempted (`async_reply::exempt_from_timeout`: `project.export`, and an `editor.exec_file` while it waits for one), whose frame task answers in every case |
 | Client disconnects | open transaction committed; pending async replies dropped (`CANCELLED` logged) |
+| A scene edit, `play.start` or history step waited for the start's imports, and another scene was opened or play changed | `STALE_STATE`; nothing changed (3.2) |
+| Another project is opened while requests wait for the start's imports | they answer `CANCELLED` (3.2) |
 | 9th pending async for a client | `BUSY` |
 | Undo of an inverse fails | `INTERNAL` and an ERROR log, entry removed, revision bumped, scene marked changed. A metadata-only `asset.restore` that fails first in its step with `details.unchanged`: its own code, the entry kept for one retry, then skipped (3.3). Amended 2026-12-22 (#341; before, this row named a Debug assert the code does not have) |
 | Snapshot restore fails | ERROR log, empty scene, state `EDITING`, never a crash; the session's file edits still become their undo entry (D21) |
@@ -2374,6 +2424,9 @@ libraries; `tools/check_distribution_symbols.py` fails CI if the Distribution `c
   save and remove), `test_theme_colour_math.cpp` (WCAG examples, CIELAB references, the 34 CIEDE2000 pairs of
   Sharma, Wu and Dalal) and `test_commands_theme.cpp` (`editor.theme.*`, `theme.changed`, the settings file, the
   watch through `tick()`, `project.open`).
+- `test_background_imports.cpp` (F732): the batches, the time in a frame, the named large file, a failing file, an
+  action that waits and its Cancel, Play's `BUSY`; the held requests are in `protocol/test_protocol_server.cpp`, the
+  dialog in `ui/test_editor_workspace.cpp`.
 - `test_selection_set.cpp`: `set_add_remove_clear`, `duplicates_ignored`, `changed_event_once`.
 - `test_picker.cpp`: `nearest_aabb_wins`, `miss`, `tie_smaller_volume`, `ray_inside_box`,
   `triangle_narrow_phase_beats_bounds`, `sprite_quad`, `physics_mode_delegates`.

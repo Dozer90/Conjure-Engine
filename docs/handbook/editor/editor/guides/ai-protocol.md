@@ -113,6 +113,8 @@ path in one) reaches the client with U+FFFD in place of each bad byte, so every 
   within the same per-frame cap (256 by default). When the open does not happen, they run on the project that is
   open then, and a `PROJECT_OPEN_FAILED` warning says so ([Warnings](#warnings)). The held requests of a client
   that disconnects meanwhile are dropped, as the server drops its backlog.
+- In a window, requests wait until the project's files are imported ([Requests while a project is
+  imported](#requests-while-a-project-is-imported)).
 - `editor.exec_file` stops dispatching while a `project.open` is pending, its own file's or another client's, so the
   rest of the file never runs on the project about to close: the restart cancels it (`CANCELLED`). An open dropped
   before its restart lets the file go on.
@@ -135,11 +137,50 @@ path in one) reaches the client with U+FFFD in place of each bad byte, so every 
 | `PATH_NOT_FOUND` | a reflection path does not resolve, or a file or folder a command needs does not exist: the `asset.import` source, the `scene.open` file, the `project.open` directory or its `project.json`, the `editor.exec_file` file, a script, the `module.discover` directory, the `distributionDirectory` of a `project.export` that copies the runtime, or the editor's own `player/` folder when it lacks a file and no `distributionDirectory` is given, the source file of a registered asset (`asset.set`, `asset.delete`, `asset.reimport`, `prefab.apply`, and `asset.restore` with `metaBase64` alone, the undo of an importer change) |
 | `PROJECT_NOT_OPEN`, `SCENE_NOT_OPEN`, `WRONG_PLAY_STATE` (`details.state`), `PROJECT_NOT_TRUSTED` (`details {path, state, prompt}`) | a precondition; the last one is `project.open` of a project nobody answered for on this machine: send `project.trust` first (`prompt` says whether the editor window asks its user as well) |
 | `NOT_AVAILABLE`, `IO_ERROR`, `COMPILE_FAILED` (`details.diagnostics`) | the environment: a null backend, a file, a build, or a request that waits for a project reopen (`project.export` after an `assets_root` or `modules` change). `IO_ERROR` is a file or folder that exists but cannot be read (a directory where a file is expected or a file where a folder is, a denied access, a scene file that does not load) or a write that failed, never a missing one (`script.reload` answers `PATH_NOT_FOUND` when no assembly was built yet and `IO_ERROR` when the runtime cannot load the one that exists) |
-| `BUSY`, `TIMEOUT`, `CANCELLED` | the asynchronous queue (also `BUSY`: a second `script.compile` or `project.export` while one runs, and `play.start` while a `project.open` waits for its restart; also `CANCELLED`: an export that `project.cancel_export` stopped) |
-| `STALE_STATE` | an asynchronous command found that the scene, the play state or its target changed between its dispatch and its completion; it changed nothing (the [prefab commands](#prefabs), `view.screenshot`); also a `ui.edit` whose `expectedRevision` is not the document's (`details.revision`) |
+| `BUSY`, `TIMEOUT`, `CANCELLED` | the asynchronous queue (also `BUSY`: a second `script.compile` or `project.export` while one runs, and `play.start` while a `project.open` waits for its restart; also `CANCELLED`: an export that `project.cancel_export` stopped, and a request that waited for the imports of a project that was replaced) |
+| `STALE_STATE` | an asynchronous command found that the scene, the play state or its target changed between its dispatch and its completion; it changed nothing (the [prefab commands](#prefabs), `view.screenshot`); also a `ui.edit` whose `expectedRevision` is not the document's (`details.revision`), and a request that [waited for the imports](#requests-while-a-project-is-imported) while another scene was opened or the play state changed |
 | `READ_ONLY_MOUNT` | the command would write into the engine's content (`engine://`) or a module's (`modules://`); it changed nothing ([Importing and editing assets](#importing-and-editing-assets)) |
 | `UI_CONTRACT_NAME_TAKEN` | a UI contract name another document of the project, the generated code or the UI library takes; the message names both files, and `ui.edit` and `ui.generate` list every problem in `details.diagnostics` ([Game UI documents](#game-ui-documents)) |
 | `UNAUTHORISED`, `INTERNAL` | the handshake (a first request without a token where one is required: answered once, then the client is disconnected; a later `session.hello` with a wrong token: answered, the client stays), a command the client's token does not open (`details {required, granted}`; the client stays), an invariant |
+
+### Requests while a project is imported
+
+An editor window opens before every new or changed file of the project is imported, and imports the rest while it runs.
+A file that was never imported has no type yet, and what it uses is unknown, so an answer about it would be wrong. The
+requests of every client therefore wait until all of them are imported, and are then carried out, each client's in the
+order they were sent. A client need not do anything but wait: no timeout runs for a request that is held. An editor
+started with `--headless`, `--exec` or `--export` has every file imported before its first request.
+
+- **Not held:** `session.hello`, `session.ping`, `session.subscribe`, `project.trust`, `project.trust_state`,
+  `editor.quit` and `project.open`, unless the client has an earlier request waiting: then they keep their place behind
+  it. `project.cancel_export` never waits.
+- **How far it is:** a `progress` event with the `operation` `assets.import` for each new percent, with the `fraction`
+  and a `message` such as `Importing 1220 / 3400`. The fraction 1 says that the list has ended, not that every file was
+  imported: a file that failed counts as done, and the log has its error.
+- **Another scene or play session:** a request is meant for the scene and the play state it was sent to. When either
+  changed while it waited, a command that edits the scene, `scene.save`, `scene.save_as`, `scene.close`, `play.start`,
+  `history.undo`, `history.redo` and `history.clear` answer `STALE_STATE` and change nothing, and so does an
+  `editor.batch` that holds a scene edit or a save. A change that the client's own earlier request made does not count,
+  so `scene.open` and the edits behind it work as always. The commands of an `editor.exec_file` that waited are treated
+  the same.
+- **Every other request runs on what is open now:** the `asset.*`, `selection.*` and `view.*` commands, `play.stop`,
+  `scene.open` and `scene.new` among them. An `ok` is therefore no proof that the scene is still the one you knew: ask
+  `editor.state` when it matters.
+- **Unsaved changes:** `discard: true` in a request that waited does not cover changes made to the scene meanwhile; it
+  answers `INVALID_ARGS`.
+- **Another project:** when one is opened, the requests that waited for the old project's files answer `CANCELLED`.
+- **A client that disconnects** loses its waiting requests, except a `project.export`, what it sent before that, and an
+  `editor.quit` or `project.open` behind it: those are still carried out. `project.cancel_export` drops the client's own
+  export that still waits; its request answers `CANCELLED`.
+
+When the person at the window asks for something that has to wait for files as well, the waiting requests go first:
+before Play all of them, before a scene opens or a prefab is placed those that can change the scene or the play state.
+Play always has to wait while files are left. A scene or a prefab whose files are all imported does not: it opens or is
+placed at once, and the scene edits that were still waiting when another scene opened answer `STALE_STATE`.
+
+```
+<- {"event":"progress","seq":57,"frame":412,"data":{"operation":"assets.import","fraction":0.35,"message":"Importing 1220 / 3400","clientId":0}}
+```
 
 ### Piping a command list
 
@@ -966,9 +1007,12 @@ nobody would close it: the export then fails after about two seconds with `IO_ER
 The scripts are built after the assets were packed. When a script file was saved, added or deleted in between,
 `warnings` says to export again.
 
+An export that the person at the window starts while the project's files are still imported has a step before the
+others, `import`, and begins its work when they are done.
+
 One export runs at a time: another one answers `BUSY`. `project.cancel_export` stops the running one, whoever started
-it, and answers `{cancelling}`, `false` when none runs. The export's request then answers `CANCELLED`, and the folder is
-as it was before.
+it, and answers `{cancelling}`, `false` when none runs and no export of the client's own was waiting for the imports.
+The export's request then answers `CANCELLED`, and the folder is as it was before.
 
 An `editor.quit` or `project.open` that a client sends while an export runs is held until the export has ended, and so
 is everything the client sends after it, except `project.cancel_export`: a script may send the export and the quit at

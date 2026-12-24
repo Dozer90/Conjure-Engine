@@ -467,7 +467,8 @@ asset_database::scan()                                                      [mai
             other source DUPLICATE_UUID; a taken sub-asset uuid gets no record for the other source
         if (size, mtime) unchanged vs snapshot: keep hashes; else hash source + side files on a job
     stale = blob header missing, or any of sourceHash/settingsHash/importerVersion/typeVersion/
-            formatVersion mismatched (kept on each record, checked for every source here)
+            formatVersion mismatched, or the header's payload hash or number of dependencies is not the
+            record's (kept on each record, checked for every source here)
     delete leftover *.tmp in the cache; save db.bin unless a source was marked for an import
 
 asset_database::import(ids, jobs)                                           [parallel_for, one job per source]
@@ -541,6 +542,34 @@ source once and asks the load again; until the slot has loaded or its source cha
 time. A cook reads the cached files of its members when the closure is complete, imports the source of each that is
 missing or damaged, once, with a WARN, and builds the closure again. Without hot reload (a headless run) the next cook
 repairs it.
+
+Amended 2026-12-24 (#83). An import replaces the cached files at once and the snapshot is saved later. When the process
+ended in between, the next start had a cached file that matched its source beside a record with the dependency list of
+the import before, and an export left out what the new version uses. The stale check therefore compares the header's
+payload hash and number of dependencies with the record too, and such a source is imported again.
+
+Amended 2026-12-24 (code sweep F732, #83): imports that a start puts off. `defer_stale_imports()` takes the place of
+`import_stale()` for a host that shows its window first. It lists the stale sources, the smallest file first, and they
+stay stale until their turn:
+
+- **`import_deferred(limits, jobs)`** imports the next batch. The limits are a number of sources and 128 MiB of source
+  bytes, because a batch is held in memory whole; one source at least is taken, whatever its size.
+- **`import_deferred_for(ids, jobs)`** imports the listed ones among some ids now, **`import_deferred_closure(root)`**
+  an asset and all it uses, round by round, since what a new source uses is known only after its import.
+  `advance_deferred(ids)` moves sources to the head, and `deferred_used_by(root)` names one round for a host that
+  imports it between its frames.
+- **The load hook.** `asset_manager::set_load_hook()` sets one function that runs before every load and before the loads
+  of an asset's dependencies. The engine calls `import_deferred_for()` there, so no native load finds an asset missing
+  because its import was put off. A script's `AssetRef.Load()` refuses an asset without a type before the manager hears
+  of it, so no script may run while sources are listed.
+- **Leaving the list.** A source leaves it when its import is tried, also when that fails, and when it is deleted. A
+  file saved while it waits is imported by hot reload at once, and so is one whose `.meta` on disk names another
+  importer or other settings now; the `.meta` that the scan itself wrote leaves the source to its turn. A `write_meta()`
+  with another importer or other settings takes it off without an import, which is its caller's or hot reload's to do. A
+  dependency cycle with a listed source in it is judged after that source's import.
+- **What is saved.** The import log is written once, at the end. The snapshot is saved at the end and every 25 imports,
+  and not while a listed source has yet to be told that it lost a sub-asset. `stop_deferring_imports()` ends the list
+  early, as the engine does when it shuts down, and the next start finds the rest stale.
 
 Also amended 2026-12-23 (#83). The size and write time in a record are those the source had when its hash was taken, and
 an import takes them before it reads the bytes. A source without a `.meta` that has a name which is not portable in its
@@ -980,6 +1009,7 @@ namespace conjure::assets {
             [[nodiscard]] const core::error *last_error(const asset_id &id) const noexcept;
             [[nodiscard]] asset_state state_of(const asset_id &id) const noexcept;
 
+            void set_load_hook(asset_load_hook hook);           // Runs before every load (3.6).
             void begin_frame(uint64_t frameIndex);
             void update();                                      // Dispatch, completions, finalise, retire, events.
             void end_frame();
@@ -1068,7 +1098,8 @@ Further `asset_database` members: `create_asset(assetPath, importerId, initialBy
 `read_meta(id)`, `write_meta(id, meta)`, `is_stale(id)` (3.6), `hold_snapshot()` / `release_snapshot()`,
 `hold_cycle_check()` / `release_cycle_check()`, `remember_taken_uuid()`, `was_uuid_taken_from()` and
 `forget_left_out()` (3.7), `revision()` (a number that is new after every change to the records; staleness and the
-type registry are not part of it) and `is_cache_path(filePath)` (2.9). `asset_cache(fileSystem, cacheRoot, platform)`:
+type registry are not part of it) and `is_cache_path(filePath)` (2.9), and the deferred
+imports of 3.6. `asset_cache(fileSystem, cacheRoot, platform)`:
 `read_header(id)`, `read(id)` (validates every field), `write(blob)` (tmp + rename), `write_staged(blob)` /
 `commit_staged(id)` / `discard_staged(id)` (3.6), `is_valid(header, cache_expectation)`, `remove(id)`,
 `remove_temporaries()`, `clear()`. `pack_writer`: `add(blob, assetPath)`,
@@ -1274,7 +1305,8 @@ or `pack_asset_source` (runtime, from `project.json`); `begin_frame` / `update` 
 `assets_subsystem::begin_frame` (step 5 of `06_engine_loop.md` 3.1, before FRAME_BEGIN) and `end_frame` in
 `assets_subsystem::end_frame` (step 13); `hot_reload_controller::update` right after `update` in editor
 builds (R23); `asset_database::scan()` + `import_stale()` in `post_startup`, after every importer is registered
-(R33); `asset_cooker` as step 2 of the engine's `export_pipeline` (R21).
+(R33), or `defer_stale_imports()` and the load hook in the editor's window (3.6); `asset_cooker` as
+step 2 of the engine's `export_pipeline` (R21).
 
 **Offers to `editor`.** `asset_database` queries for the asset browser; `records()`, `last_error`,
 `reload`, `create_asset` / `move_asset` / `delete_asset` / `delete_assets`, `write_meta` as undoable commands
@@ -1337,6 +1369,7 @@ in parallel after step 5 (6-8 independent; 9 needs 6-8; 10 needs 9; 11 needs 3-4
 | `test_importer_registry.cpp` | register; extension lookup case-insensitive; duplicate id fails; unregister refused in flight |
 | `test_asset_cache.cpp` | write/read round trip; `is_valid` fails on each of source hash, settings hash, importer version, type version, format version; truncated; flipped payload byte; `remove_temporaries`; `clear()`; a staged blob committed, discarded, and kept after a failed commit; a failed staged write leaves nothing (A9-5) (amended 2026-12-23) |
 | `test_asset_database.cpp` | scan creates metas and uuids; rescan stable; path and sub-path lookup; duplicate uuid policy; moved file keeps uuid; removed -> `MISSING_SOURCE`; uuid change in meta refused; CSR deps/dependents; `collect_dependents` order and dedup; `dependency_closure`; cycle detection; side-file owners; snapshot save/load equals in-memory; lookups during scan are TSan-clean; an edit opens the cached files of its own source only and a changed registration checks every source (F301); who keeps a sub-asset uuid: a copy named `robot - Copy.ta`, a restored meta, an owner moved while closed, a source that comes back, a read-only mount, a fresh clone, an unreadable meta, the same entry twice (A9-4); cache files under a mount root are never sources; the snapshot hold (amended 2026-12-23) |
+| `test_deferred_imports.cpp` | the list a start puts off (3.6): batches and their limits, order, what takes a source off the list, the closure, saves on the way, closing early (added 2026-12-24, code sweep F732) |
 | `test_import_cache.cpp` | stale on source / settings / importer version / type version / platform change; unchanged input imports nothing; failed import keeps previous blob and flags record; `sub_asset_id` stable across two imports; parallel import of 1,000 sources equals serial byte for byte; a copied meta refused with `DUPLICATE_UUID` and never written over the owner; each failed write of an import (first, second, a rename) leaves every previous file or says how many were replaced (A9-4, A9-5) (amended 2026-12-23) |
 | `test_file_watcher.cpp` | baseline emits nothing; add/modify/remove detected via `scan_now()`; a file written in two steps is reported once, after it is stable; nested directories; unreadable directory returns error; a main-thread wait leaves the stat pass to the workers (F134) (amended 2026-12-11) |
 | `test_hot_reload.cpp` | texture -> material -> consumer fixture: modify leaf -> leaf RELOADED with version+1 and new pointer, material (flagged) reloaded once after the leaf, consumer (unflagged) untouched but sees new version; settings change in meta -> reimport; side-file change reloads owner; removal keeps payload; failed reload keeps old payload and fires RELOAD_FAILED; `a -> b -> c` each reloaded exactly once in order; `CACHE_MISS` self-heals; a restored source retries its missing owner and surviving sub-assets exactly once with unchanged hashes, and a dropped sub-asset stays failed (A9-3) (amended 2026-12-22); one frame with several changes writes the snapshot once; the cache files of a mount whose root holds the cache are never imported (amended 2026-12-23) |

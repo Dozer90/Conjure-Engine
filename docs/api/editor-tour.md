@@ -40,9 +40,10 @@ The first time you open a project, the editor arranges its panels like this:
   and arrange your scene. **Game** shows what the player will see.
 - **The right column** holds the **Inspector**, in front, and **Project settings** behind it.
 - **The bottom row** holds **Assets** and **Persist** on the left, and the **Console** on the right.
-- **The status bar** runs along the bottom. From the left it shows whether an AI agent can reach the editor and how
-  many are connected, then from the right the build, the graphics backend and your GPU, and the frame rate with the
-  time a frame takes.
+- **The status bar** runs along the bottom. From the left it shows whether an AI agent can reach the editor and how many
+  are connected. While the editor imports your project's files, a count follows ([While your files are
+  imported](#while-your-files-are-imported)). From the right come the build, the graphics backend and your GPU, and the
+  frame rate with the time a frame takes.
 
 The toolbar and the status bar are fixed: you cannot close or move them. Every other part is a panel you can move,
 close and reopen ([Moving panels](#moving-panels)).
@@ -52,6 +53,48 @@ from the **Window** menu. **Export**, **Themes** and **Widget gallery** open as 
 
 A new project has no scene yet, so most panels say so: the Scene panel shows **No scene is open** and the Hierarchy
 shows **No scene open**. Choose **File > New scene** to make one, then save it ([Saving a scene](#saving-a-scene)).
+
+### While your files are imported
+
+Before the editor can use a file, it imports it: it makes a version of the file that the engine reads quickly. It does
+this once for each file, and again when you change the file or its import settings. After an update of Conjure it may
+import some files again too. When you open a project with many new or changed files, for example one you just
+downloaded, the window opens as soon as the startup scene and the files it uses are ready. The editor imports the rest
+while you work.
+
+- **The status bar** counts them: **Importing 1220 of 3400**. The count goes away when all are done.
+- **In the Assets panel,** a file that is not imported yet has the status **Waiting to import**. As a tile it is dimmed,
+  and its tooltip says the same.
+- **A large file,** of 16 MB or more, is named in the status bar just before its turn. The window does not answer while
+  such a file is imported, so give it a moment.
+- **A file that cannot be imported** counts as done, and the Console names it and says why. Play and the scene go on
+  without it. An export stops if your game uses that file ([When an export fails](exporting.md#when-an-export-fails)).
+
+You can edit your scene meanwhile. If you use a file that still waits, the editor imports it next, and you see or hear
+it once it is ready. Some things need files first:
+
+| What you do | What it waits for |
+|---|---|
+| **Play** | all files, because your scripts may load any of them |
+| Open a scene | the files the scene uses |
+| Place a prefab | the files the prefab uses |
+| **Export** | all files; the Export panel counts them |
+
+When only a few small files are missing, you notice nothing. Otherwise a dialog counts them, and what you asked for
+follows. **Cancel** in it drops what you asked for, not the imports. An export stops with **Cancel** in the [Export
+panel](exporting.md#exporting-your-game).
+
+Sometimes things have changed by the time the files are ready, for example because an AI agent worked in the editor:
+
+- **The open scene has new unsaved changes.** The editor asks you about them before it opens the other scene.
+- **Another scene was opened, or Play began or ended.** Your prefab is not placed, and a message says so. Place it again
+  if you want it in what is open now.
+- **The scene cannot be opened.** A message says why.
+
+An AI agent that is connected to the editor gets its answers when all files are imported. What it asked for before you
+pressed **Play** is done first, so Play can take a little longer.
+
+You can close the editor at any time. The next time you open the project, it imports what was left.
 
 ## The panels
 
@@ -658,7 +701,8 @@ The play controls show what the game is doing, so no text beside them repeats it
 | **Stop** (Shift+F5) | greyed | ends play and returns to your edited scene | the same |
 | **Step** | greyed | pauses the game, then runs one fixed update | runs one fixed update |
 
-The same commands are in the **Play** menu. Play is greyed while no scene is open.
+The same commands are in the **Play** menu. Play is greyed while no scene is open. Just after you open a project, Play
+may have to wait [until your files are imported](#while-your-files-are-imported).
 
 While the game plays or is paused, the Scene view and the Game panel are framed in the play colour.
 

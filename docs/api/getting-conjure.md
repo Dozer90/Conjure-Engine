@@ -149,6 +149,10 @@ without it: you can make scenes, import assets and play them. You need the SDK o
 The editor opens on its start screen, with the version at the top. [Start here](start-here.md) takes you from there
 to your first project.
 
+A project with many files, such as one you got from somebody else, takes a while to import the first time you open it.
+You can start to work before that is done: [While your files are imported](editor-tour.md#while-your-files-are-imported)
+says what waits and how to see how far it is.
+
 Your preferences, themes and fonts are kept in your user configuration folder, and each project keeps its own panel
 layout. Neither is in the folder you installed Conjure into, so both stay when you update or uninstall the editor.
 [What follows you and what follows the project](make-it-yours.md#what-follows-you-and-what-follows-the-project) has

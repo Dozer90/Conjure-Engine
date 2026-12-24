@@ -231,7 +231,8 @@ Two fixed bars frame the dockspace. They are not panels, so they cannot be close
   tools (Select, Move, Rotate, Scale), the space toggle (global or local axes), Snap and its step, the play controls
   (Play/Pause, Stop, Step), and Layout with Reset layout.
 - The status bar (`status_bar`, `conjure/editor/ui/status_bar.h`), along the bottom, shows the AI port with its
-  clients while an agent can reach the editor, the build, backend and GPU, and the frame rate.
+  clients while an agent can reach the editor, how many files are imported while some still wait after a start, the
+  build, backend and GPU, and the frame rate.
 
 Both are drawn with the widget kit. The status bar is drawn on the start screen too; the toolbar only while a
 project is open. Every control, segment and key is on
