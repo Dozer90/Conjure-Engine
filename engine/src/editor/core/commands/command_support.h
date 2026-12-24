@@ -21,6 +21,7 @@
 #include "conjure/ecs/entity.h"
 #include "conjure/scene/scene.h"
 
+#include <cstddef>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -407,6 +408,58 @@ namespace conjure::editor::support {
     };
 
     /// <summary>
+    /// A copy may create its sibling. In place only a verified sibling can change. A request for a
+    /// new prefab must always find a free name, even if the model already has a generated prefab.
+    /// </summary>
+    enum class model_prefab_action : u8 {
+        COPY,
+        RENEW,
+        CREATE
+    };
+
+    /// <summary>
+    /// A staged replacement. The previous bytes let the writer reject a change during conversion.
+    /// </summary>
+    struct model_prefab_write {
+        std::string path = "";
+        std::string text = "";
+        std::string meta = "";
+        std::optional<std::vector<std::byte>> previous = std::nullopt;
+        std::optional<std::vector<std::byte>> previousMeta = std::nullopt;
+        usize unmatched = 0;
+    };
+
+    /// <summary>
+    /// Only regular files and free names are safe. Refuse dangling links and special entries before reading.
+    /// </summary>
+    [[nodiscard]] core::result<bool> model_path_blocked(editor_context &context, std::string_view path);
+
+    [[nodiscard]] std::string model_prefab_path(std::string_view modelPath);
+
+    /// <summary>
+    /// Return no write when a renewal has no generated sibling or nothing changed. An error leaves
+    /// the model intact and gives the caller a reason to display alongside the destination path.
+    /// </summary>
+    [[nodiscard]] core::result<std::optional<model_prefab_write>> prepare_model_prefab(
+      editor_context &context,
+      assets::asset_database &database,
+      const assets::asset_record &model,
+      std::string_view modelPath,
+      std::string path,
+      model_prefab_action action
+    );
+
+    /// <summary>
+    /// Returns an ordinary step for other batches, a verified guard for a model child, or no step when
+    /// an earlier deletion has already removed that child and its record.
+    /// </summary>
+    [[nodiscard]] core::result<std::optional<file_history_step>> model_history_member(
+      editor_context &context,
+      file_history_step files,
+      usize index
+    );
+
+    /// <summary>
     /// Record both versions of a file. A command that writes several files checks all of them together.
     /// </summary>
     void guard_asset_write(
@@ -440,6 +493,17 @@ namespace conjure::editor::support {
     struct history_step {
         bool applied = false;
         bool outsideSettings = false;
+        bool modelGone = false;
+        bool prefabGone = false;
+
+        /// <summary>
+        /// A failed model import can be retried if both files and records are still as they were before replay.
+        /// </summary>
+        [[nodiscard]] bool model_files_unchanged(
+          editor_context &context,
+          const std::shared_ptr<asset_edit> &edit,
+          bool undo
+        ) const;
 
         [[nodiscard]] core::result<bool> prepare(
           editor_context &context,

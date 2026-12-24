@@ -1,0 +1,449 @@
+#include "editor/core/commands/command_support.h"
+
+#include "conjure/assets/asset_cache.h"
+#include "conjure/assets/asset_importer.h"
+#include "conjure/assets/asset_meta.h"
+#include "conjure/core/hash.h"
+#include "conjure/core/json/writer.h"
+#include "conjure/core/string_id.h"
+#include "conjure/core/string_utils.h"
+#include "conjure/core/vfs/path_utils.h"
+#include "conjure/ecs/entity_archive.h"
+#include "conjure/engine/model_prefab.h"
+#include "conjure/renderer/components.h"
+#include "conjure/renderer/gltf_importer.h"
+#include "conjure/renderer/model_asset.h"
+#include "conjure/scene/components.h"
+#include "conjure/scene/register.h"
+#include "conjure/scene/scene_serializer.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstring>
+#include <format>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <span>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+namespace conjure::editor::support {
+
+    namespace {
+
+        struct model_prefab_node {
+            core::uuid id = {};
+            core::string_id name = {};
+            core::uuid mesh = {};
+            std::vector<u32> children = {};
+        };
+
+        [[nodiscard]] core::result<std::vector<model_prefab_node>> model_prefab_tree(
+          const scene::prefab_document &document
+        ) {
+            if (document.archive == nullptr || document.archive->entity_count() == 0) {
+                return invalid_args("The model prefab has no root");
+            }
+            const auto &archive = *document.archive;
+            const auto ids = scene::scene_component_ids::resolve(archive.registry());
+            const auto meshId = archive.registry().find(core::string_id(renderer::MESH_RENDERER_COMPONENT_TYPE_NAME));
+            std::vector<model_prefab_node> nodes(archive.entity_count());
+            for (u32 index = 0; index < archive.entity_count(); ++index) {
+                const auto read = [&](ecs::component_id id, auto &value) {
+                    static_assert(std::is_trivially_copyable_v<std::remove_reference_t<decltype(value)>>);
+                    const auto bytes = archive.component_bytes(index, id);
+                    if (bytes.size() != sizeof(value)) {
+                        return false;
+                    }
+                    std::memcpy(&value, bytes.data(), sizeof(value));
+                    return true;
+                };
+                scene::guid guid = {};
+                scene::prefab_link link = {};
+                scene::name name = {};
+                if (!read(ids.guid, guid) || !read(ids.prefabLink, link) || !read(ids.name, name) ||
+                  guid.value.is_null() || guid.value != link.assetGuid) {
+                    return invalid_args("The model prefab has an invalid node identity");
+                }
+                nodes[index].id = guid.value;
+                nodes[index].name = name.value.view().empty() ? core::string_id::null() : name.value;
+                renderer::mesh_renderer_component mesh = {};
+                if (read(meshId, mesh)) {
+                    nodes[index].mesh = mesh.mesh.id();
+                }
+                scene::parent parent = {};
+                const bool hasParent = read(ids.parent, parent);
+                if (index == 0 && !hasParent) {
+                    continue;
+                }
+                // Both the saved prefab and the conversion are in prefab_builder's hierarchy order.
+                if (!hasParent || !parent.value.is_archive_local() || parent.value.index >= index) {
+                    return invalid_args("The model prefab has an invalid parent");
+                }
+                nodes[parent.value.index].children.push_back(index);
+            }
+            return nodes;
+        }
+
+        // Keep duplicate keys ambiguous even after a sibling has matched by its other key.
+        template <typename Key>
+        [[nodiscard]] std::map<Key, std::optional<u32>> unique_model_children(
+          const std::vector<model_prefab_node> &nodes,
+          u32 parent,
+          Key model_prefab_node::*field
+        ) {
+            std::map<Key, std::optional<u32>> indexed = {};
+            for (const u32 child : nodes[parent].children) {
+                const Key key = nodes[child].*field;
+                if (!key.is_null()) {
+                    const auto [found, inserted] = indexed.try_emplace(key, child);
+                    if (!inserted) {
+                        found->second.reset();
+                    }
+                }
+            }
+            return indexed;
+        }
+
+        /// <summary>
+        /// Retains the identities that placed instances reference. Returns the number of old nodes
+        /// without a safe match. New parts alone do not orphan any overrides.
+        /// </summary>
+        [[nodiscard]] core::result<usize> retain_model_nodes(
+          const scene::prefab_document &previous,
+          scene::prefab_document &next,
+          bool bothUnnamed
+        ) {
+            CONJURE_TRY_ASSIGN(auto before, model_prefab_tree(previous));
+            CONJURE_TRY_ASSIGN(const auto after, model_prefab_tree(next));
+            const bool sameName = !before[0].name.is_null() && before[0].name == after[0].name;
+            const bool sameMesh = !before[0].mesh.is_null() && before[0].mesh == after[0].mesh;
+            if (!sameName && !sameMesh && !bothUnnamed) {
+                return invalid_args("The model root changed and cannot be matched safely");
+            }
+
+            std::set<core::uuid> reserved = {};
+            for (const auto &node : before) {
+                if (!reserved.insert(node.id).second) {
+                    return invalid_args("The model prefab repeats a node identity");
+                }
+            }
+            std::vector<core::uuid> retained(after.size());
+            retained[0] = before[0].id;
+            std::vector<std::pair<u32, u32>> parents = {{0, 0}};
+            for (usize index = 0; index < parents.size(); ++index) {
+                const auto [oldParent, newParent] = parents[index];
+                if (before[oldParent].children.empty() || after[newParent].children.empty()) {
+                    continue;
+                }
+                const auto match = [&](auto field) {
+                    const auto oldKeys = unique_model_children(before, oldParent, field);
+                    const auto newKeys = unique_model_children(after, newParent, field);
+                    for (const auto &[key, child] : newKeys) {
+                        const auto found = oldKeys.find(key);
+                        if (!child.has_value() || !retained[*child].is_null() ||
+                          found == oldKeys.end() || !found->second.has_value()) {
+                            continue;
+                        }
+                        const u32 prior = *found->second;
+                        if (!before[prior].id.is_null()) {
+                            retained[*child] = before[prior].id;
+                            before[prior].id = {};   // already used, even if another child has this mesh
+                            parents.emplace_back(prior, *child);
+                        }
+                    }
+                };
+                match(&model_prefab_node::name);
+                match(&model_prefab_node::mesh);
+            }
+
+            // A generated archive is immutable and carries only plain components. Check that contract
+            // before copying their object images, then change the two identity fields together.
+            const auto &archive = *next.archive;
+            const auto ids = scene::scene_component_ids::resolve(archive.registry());
+            auto result = std::make_shared<ecs::entity_archive>(archive.registry());
+            for (u32 index = 0; index < archive.entity_count(); ++index) {
+                const auto &entry = archive.entries()[index];
+                for (const auto &component : entry.components) {
+                    if (!archive.registry().info(component.id).is_trivial()) {
+                        return invalid_args("The generated model has a component that cannot be copied by value");
+                    }
+                }
+                core::uuid id = retained[index];
+                if (id.is_null()) {
+                    // Do not recycle even an unmatched id. An instance may still refer to it.
+                    id = after[index].id;
+                    while (!reserved.insert(id).second) {
+                        id = core::uuid::generate();
+                    }
+                }
+                result->push_entry(entry);
+                const scene::guid guid{id};
+                const scene::prefab_link link{id};
+                std::memcpy(result->mutable_component_bytes(index, ids.guid).data(), &guid, sizeof(guid));
+                std::memcpy(result->mutable_component_bytes(index, ids.prefabLink).data(), &link, sizeof(link));
+            }
+            next.archive = std::move(result);
+            return before.size() - parents.size();
+        }
+
+        constexpr std::string_view GENERATOR = "modelPrefab";
+
+        [[nodiscard]] std::string_view text_of(std::span<const std::byte> bytes) {
+            return bytes.empty() ? std::string_view{} :
+              std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+        }
+
+        /// <summary>
+        /// Hash the entire JSON value, including members that the scene reader might not understand.
+        /// A checkout that changed line endings or the order of object members remains the same asset.
+        /// </summary>
+        [[nodiscard]] core::result<core::json::document> parse_source(std::string_view text) {
+            // Like the prefab importer, parse the source bytes without discarding an invalid prefix.
+            auto result = core::json::document::parse(text);
+            if (!result.has_value()) {
+                return invalid_args("the prefab is not a valid JSON document");
+            }
+            return result;
+        }
+
+        [[nodiscard]] std::string signature(std::string_view canonical) {
+            return std::format("{}-{:016x}", canonical.size(), core::hash::fnv1a64(canonical));
+        }
+
+        [[nodiscard]] bool generated_for(
+          const assets::asset_meta &meta,
+          const assets::asset_id &model,
+          const assets::asset_id &prefab
+        ) {
+            const auto stamp = meta.unknown.root()[GENERATOR];
+            return meta.id == prefab && meta.importerId == scene::PREFAB_IMPORTER_ID &&
+              stamp["version"].as_u64() == 1 && stamp["model"].as_string() == model.to_string() &&
+              stamp["prefab"].as_string() == prefab.to_string();
+        }
+
+        [[nodiscard]] core::result<assets::asset_meta> read_owned_prefab(
+          editor_context &context,
+          const assets::asset_id &model,
+          const assets::asset_id &prefab,
+          model_prefab_write &write,
+          core::json::document &previous
+        ) {
+            auto &files = context.filesystem();
+            const auto path = assets::meta_path_of(write.path);
+            const auto sidecar = files.read_file(path);
+            if (!sidecar.has_value()) {
+                return read_failure(path, sidecar.get_error());
+            }
+            auto metaText = text_of(sidecar.value());
+            if (metaText.starts_with("\xEF\xBB\xBF")) {
+                metaText.remove_prefix(3);
+            }
+            auto parsed = assets::parse_asset_meta(metaText);
+            if (!parsed.has_value() || parsed.value().id != prefab ||
+              parsed.value().importerId != scene::PREFAB_IMPORTER_ID) {
+                return invalid_args("the sidecar no longer identifies this prefab");
+            }
+            const auto stamp = parsed.value().unknown.root()[GENERATOR];
+            // Renaming a folder can move both files together. Only their identities and the prefab's
+            // content determine whether this sibling still belongs to the generator.
+            if (!generated_for(parsed.value(), model, prefab)) {
+                return invalid_args("the existing prefab is not the sibling generated for this model");
+            }
+            auto source = files.read_file(write.path);
+            if (!source.has_value()) {
+                return read_failure(write.path, source.get_error());
+            }
+            CONJURE_TRY_ASSIGN(previous, parse_source(text_of(source.value())));
+            if (stamp["content"].as_string() != signature(previous.to_canonical_string())) {
+                return invalid_args("the prefab was edited since it was generated");
+            }
+            write.previous = std::move(source).value();
+            write.previousMeta = sidecar.value();
+            return std::move(parsed).value();
+        }
+
+        /// <summary>
+        /// The manager can still be displaying the previous version while a reload is in flight.
+        /// Use the just-committed blob, checking that it still belongs to this successful import.
+        /// </summary>
+        [[nodiscard]] core::result<scene::prefab_document> convert_current_model(
+          editor_context &context,
+          assets::asset_database &database,
+          const assets::asset_record &record,
+          std::string_view path,
+          bool &syntheticRoot,
+          bool &unnamedRoot
+        ) {
+            const auto *cache = database.cache();
+            // The watcher may not yet have seen an export over the model. Never present the previous
+            // cook as the result of that edit. Use the same size and time as the database's scan.
+            CONJURE_TRY_ASSIGN(const auto file, file_path_for(database, path));
+            const auto info = source_files(database, record.id).stat(file);
+            if (!info.has_value()) {
+                return read_failure(path, info.get_error());
+            }
+            if (!info.value().isRegular || info.value().size != record.sourceSize ||
+              static_cast<i64>(info.value().writeTimeNanoseconds) != record.sourceWriteTime ||
+              database.is_stale(record.id)) {
+                return invalid_args("the model or a sub-asset needs a fresh cook. Reimport the model first");
+            }
+            if (cache == nullptr || record.status != assets::asset_record_status::OK ||
+              record.is_sub_asset() || record.importerId != renderer::GLTF_IMPORTER_ID) {
+                return invalid_args("expected an imported glTF model");
+            }
+            const auto blob = cache->read(record.id);
+            if (!blob.has_value()) {
+                return wrap(blob.get_error());
+            }
+            const auto &header = blob.value().header;
+            if (header.payloadHash != record.payloadHash || header.type != record.type ||
+              header.sourceHash != record.sourceHash || header.settingsHash != record.settingsHash) {
+                return invalid_args("the cached model is out of date. Reimport the model first");
+            }
+            const auto settings = database.read_meta(record.id);
+            if (!settings.has_value() || settings.value().id != record.id ||
+              settings.value().importerId != record.importerId ||
+              assets::canonical_settings_hash(settings.value().settings.root()) != record.settingsHash) {
+                return invalid_args("the model sidecar does not match the asset");
+            }
+            const auto options = renderer::gltf_import_options_from_json(settings.value().settings.root());
+            if (!options.has_value()) {
+                return wrap(options.get_error());
+            }
+            const auto model = renderer::model_asset::parse_blob(blob.value().payload);
+            if (!model.has_value()) {
+                return wrap(model.get_error());
+            }
+            // A checkout can replace the sub-asset table without touching the source or settings.
+            // An index avoids a linear search through the whole sidecar for every mesh and material.
+            std::map<std::string_view, assets::asset_id> ids = {};
+            for (const auto &entry : settings.value().subAssets) {
+                ids.emplace(entry.subPath, entry.id);
+            }
+            const auto current = [&](std::string_view kind, std::span<const assets::asset_id> cooked) {
+                for (usize index = 0; index < cooked.size(); ++index) {
+                    const auto found = ids.find(std::format("{}/{}", kind, index));
+                    if (found == ids.end() || found->second != cooked[index]) {
+                        return false;
+                    }
+                }
+                return true;
+            };
+            if (!current("mesh", model.value().meshes()) || !current("material", model.value().materials())) {
+                return invalid_args("the model's sub-asset ids changed. Reimport the model first");
+            }
+            const auto nodes = model.value().nodes();
+            syntheticRoot = nodes.empty() ||
+              std::ranges::count(nodes, renderer::INVALID_INDEX, &renderer::model_node::parent) > 1;
+            unnamedRoot = !syntheticRoot && std::ranges::any_of(nodes, [](const renderer::model_node &node) {
+                return node.parent == renderer::INVALID_INDEX && node.name.empty();
+            });
+            return engine::convert_model_to_prefab(
+              context.components(), model.value(), core::vfs::path_utils::stem(path),
+              {.importCameras = options.value().importCameras}
+            );
+        }
+
+    }
+
+    std::string model_prefab_path(std::string_view modelPath) {
+        const auto leaf = core::vfs::path_utils::filename(modelPath);
+        const auto parent = modelPath.substr(0, modelPath.size() - leaf.size());
+        return std::format("{}{}.prefab.json", parent, core::vfs::path_utils::stem(leaf));
+    }
+
+    core::result<std::optional<model_prefab_write>> prepare_model_prefab(
+      editor_context &context,
+      assets::asset_database &database,
+      const assets::asset_record &model,
+      std::string_view modelPath,
+      std::string path,
+      model_prefab_action action
+    ) {
+        // Reimport can cook a read-only mount. With no sibling there is nothing to write or warn about.
+        if (action == model_prefab_action::RENEW && !context.filesystem().exists(path) &&
+          !context.filesystem().exists(assets::meta_path_of(path))) {
+            return std::optional<model_prefab_write>{};
+        }
+        // A registered but missing source may come back under its old id. Check actual occupants below
+        // after resolving the disk spelling, including an orphaned sidecar or a dangling link.
+        CONJURE_TRY(prepare_asset_write(context, path));
+        CONJURE_TRY_ASSIGN(const bool blocked, model_path_blocked(context, path));
+        if (blocked) {
+            return invalid_args("a link, directory or special file occupies the prefab or its sidecar");
+        }
+        model_prefab_write write = {};
+        write.path = path;
+        assets::asset_meta meta = {};
+        core::json::document previous = {};
+        const auto owner = database.find_by_path(path);
+        const bool present = context.filesystem().exists(path);
+        const bool hasMeta = context.filesystem().exists(assets::meta_path_of(path));
+        if (!present && !hasMeta && action == model_prefab_action::RENEW) {
+            return std::optional<model_prefab_write>{};
+        }
+        if (present || hasMeta) {
+            if (action == model_prefab_action::CREATE || !present || !owner.has_value()) {
+                return invalid_args(std::format("a source or sidecar already occupies '{}'", path));
+            }
+            CONJURE_TRY_ASSIGN(meta, read_owned_prefab(context, model.id, *owner, write, previous));
+            if (meta.unknown.root()[GENERATOR]["payload"].as_string() == std::format("{:016x}", model.payloadHash)) {
+                return std::optional<model_prefab_write>{};
+            }
+        } else {
+            if (owner.has_value() && database.status_of(*owner) != assets::asset_record_status::MISSING_SOURCE) {
+                return invalid_args("another asset is registered at this path");
+            }
+            meta.id = owner.has_value() ? *owner : assets::asset_id::generate();
+            const auto *importer = database.importers().find(scene::PREFAB_IMPORTER_ID);
+            if (importer == nullptr) {
+                return not_available("the prefab importer is unavailable");
+            }
+            meta.importerId = std::string(importer->id());
+            meta.importerVersion = importer->version();
+            meta.settings = importer->default_settings();
+        }
+        bool syntheticRoot = false;
+        bool unnamedRoot = false;
+        auto converted = convert_current_model(context, database, model, modelPath, syntheticRoot, unnamedRoot);
+        if (!converted.has_value()) {
+            return wrap(converted.get_error());
+        }
+        if (write.previous.has_value()) {
+            if (meta.unknown.root()[GENERATOR]["syntheticRoot"].as_bool() != syntheticRoot) {
+                return invalid_args("the model root changed between a real node and a generated parent");
+            }
+            const auto before = scene::scene_serializer::parse_prefab(previous.root(), context.components());
+            if (!before.has_value()) {
+                return wrap(before.get_error());
+            }
+            const bool bothUnnamed = unnamedRoot && meta.unknown.root()[GENERATOR]["unnamedRoot"].as_bool();
+            CONJURE_TRY_ASSIGN(write.unmatched, retain_model_nodes(before.value(), converted.value(), bothUnnamed));
+        }
+        core::json::writer out = {};
+        const auto serialized = scene::scene_serializer::write_prefab(converted.value(), out);
+        if (!serialized.has_value()) {
+            return wrap(serialized.get_error());
+        }
+        write.text = out.finish();
+        CONJURE_TRY_ASSIGN(const auto document, parse_source(write.text));
+        const std::string canonical = document.to_canonical_string();
+        if (write.previous.has_value() && canonical == previous.to_canonical_string()) {
+            return std::optional<model_prefab_write>{};
+        }
+        meta.unknown.set(GENERATOR, core::json::object({
+          {"version", 1}, {"model", model.id.to_string()}, {"prefab", meta.id.to_string()},
+          {"content", signature(canonical)}, {"unnamedRoot", unnamedRoot},
+          {"payload", std::format("{:016x}", model.payloadHash)}, {"syntheticRoot", syntheticRoot},
+        }));
+        write.meta = assets::serialize_asset_meta(meta);
+        return std::optional<model_prefab_write>(std::move(write));
+    }
+
+}

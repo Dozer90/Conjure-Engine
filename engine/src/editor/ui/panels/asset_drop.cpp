@@ -180,6 +180,16 @@ namespace conjure::editor::ui {
         /// </summary>
         [[nodiscard]] usize replay_bytes(const command_request &replay) {
             const core::json::value args = replay.args.root();
+            if (replay.name == "editor.batch") {
+                // A model and its generated prefab are one step. Both restore payloads count.
+                usize bytes = replay.name.size();
+                for (const auto child : args["commands"]) {
+                    const auto files = child["args"];
+                    bytes += child["cmd"].as_string().size() + files["path"].as_string().size() +
+                      files["contentBase64"].as_string().size() + files["metaBase64"].as_string().size();
+                }
+                return bytes;
+            }
             return replay.name.size() + args["path"].as_string().size() + args["contentBase64"].as_string().size() +
               args["metaBase64"].as_string().size();
         }

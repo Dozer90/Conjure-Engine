@@ -440,6 +440,85 @@ TEST_SUITE("editor/ui/panels/asset_drop") {
         }
     }
 
+    TEST_CASE("drop_import_task - each model prefab follows its source through a grouped drop or Cancel") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const testing::temp_directory outside("drop");
+        REQUIRE(outside.write_text("a.gltf", TRIANGLE_GLTF).has_value());
+        REQUIRE(outside.write_text("b.gltf", TRIANGLE_GLTF).has_value());
+        const std::array<std::string, 2> paths = {
+          dropped_path(outside.path() / "a.gltf"), dropped_path(outside.path() / "b.gltf")
+        };
+        const usize steps = context.undo().size();
+        auto progress = std::make_shared<drop_progress>();
+        core::manual_clock clock = {};
+        drop_import_task task(progress, plan_drop(context, paths, 100), 0.0, clock);
+        REQUIRE(progress->total == 2);
+        REQUIRE_FALSE(task.tick(context));
+        REQUIRE_FALSE(task.tick(context));
+        REQUIRE(progress->done == 1);
+        REQUIRE(record_of(editor, "assets://a.prefab.json").has_value());
+        CHECK(context.undo().size() == steps);
+        const auto check = [&](bool present) {
+            for (const auto *name : {"a.gltf", "a.prefab.json", "b.gltf", "b.prefab.json"}) {
+                CAPTURE(name);
+                const auto path = std::format("assets://{}", name);
+                CHECK(context.filesystem().exists(path) == present);
+                CHECK(context.filesystem().exists(path + ".meta") == present);
+                CHECK(record_of(editor, path).has_value() == present);
+            }
+        };
+        SUBCASE("cancel after the first model") {
+            progress->cancelRequested = true;
+            (void) tick_out(task, context);
+            CHECK(progress->phase == drop_phase::CANCELLED);
+            CHECK(context.undo().size() == steps);
+            check(false);
+        }
+        SUBCASE("finish both as one step") {
+            REQUIRE(task.tick(context));
+            REQUIRE(progress->phase == drop_phase::DONE);
+            CHECK(progress->copied == 2);
+            REQUIRE(context.undo().size() == steps + 1);
+            CHECK(context.undo().entries().back()->label == "Import 2 files");
+            check(true);
+            (void) editor.ok("history.undo");
+            check(false);
+            (void) editor.ok("history.redo");
+            check(true);
+        }
+    }
+
+    TEST_CASE("import_single - the model prefab counts towards the drop's replay budget") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const testing::temp_directory outside("drop");
+        REQUIRE(outside.write_text("a.gltf", TRIANGLE_GLTF).has_value());
+        const std::array<std::string, 1> paths = {dropped_path(outside.path() / "a.gltf")};
+        const auto plan = plan_drop(context, paths, 100);
+        REQUIRE(plan.single);
+        import_single(context, plan.files.front());
+        REQUIRE(context.undo().size() == 1);
+        REQUIRE(context.undo().entries().back()->redoable);
+        const auto meta = context.filesystem().read_file("assets://a.gltf.meta");
+        CONJURE_REQUIRE_OK(meta);
+        (void) editor.ok("history.undo");
+        context.undo().clear();
+
+        // A quarter of the budget covers the source and its sidecar in base64 plus ample room for the
+        // command and path. Only the additional prefab payload takes the drop over the limit.
+        const auto encoded = [](usize bytes) { return 4 * ((bytes + 2) / 3); };
+        context.undo().set_byte_budget(4 * (encoded(TRIANGLE_GLTF.size()) + encoded(meta.value().size()) + 256));
+        import_single(context, plan.files.front());
+        REQUIRE(context.undo().size() == 1);
+        CHECK_FALSE(context.undo().entries().back()->redoable);
+        REQUIRE(record_of(editor, "assets://a.prefab.json").has_value());
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(context.filesystem().exists("assets://a.gltf"));
+        CHECK_FALSE(context.filesystem().exists("assets://a.prefab.json"));
+        CHECK_FALSE(context.undo().can_redo());
+    }
+
     TEST_CASE("drop_import_task - a budget of time imports several files a tick, at least one") {
         editor_test::headless_editor editor = {};
         const testing::temp_directory outside("drop");

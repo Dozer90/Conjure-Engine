@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `4b9f0e841c4ee729`
+- schemaHash: `4cd4e15bbdda6d65`
 - commands: 129
 
 ## `asset.create_folder`
@@ -109,7 +109,8 @@ separates a sub-asset's name. Undo removes a copied file (a .meta that was there
 writes back the file it replaced. Assigning or changing an importer or its settings in place records undo only if
 the .meta changes. Undo and redo use the current source and sub-asset ids. The saved importer and settings overwrite
 changes made outside the editor. Refreshes the asset and changed sub-assets, retrying failed loads. Switching
-importers can change the slot's type.
+importers can change the slot's type. A copied glTF model also creates a sibling prefab when the name is free.
+Importing in place can renew an unchanged generated sibling. A skipped prefab leaves the model imported.
 
 Arguments:
 
@@ -169,7 +170,8 @@ Cooks the asset again. Refreshes it and changed sub-assets, retrying failed load
 registered importer first. A switch keeps the uuid, resets the settings to the new importer's defaults and can
 change the slot's type. If the switch changes the .meta, undo and redo keep current sub-asset ids but restore the
 saved importer and settings, overwriting external changes to those settings. They cook the current source when an
-importer is assigned. A sub-asset shares its primary's importer. An unchanged reimport records nothing.
+importer is assigned. A sub-asset shares its primary's importer. Reimport renews a model's unchanged generated
+sibling prefab. An unchanged reimport records nothing.
 
 Arguments:
 

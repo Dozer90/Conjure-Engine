@@ -142,6 +142,11 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    sends it too, because its callers settled the scene first.
    `asset.import` refuses a destination that exists unless `overwrite: true` (D10); the replace keeps the uuid,
    and its undo, like that of an `asset.restore` over an existing file, writes the old bytes and `.meta` back.
+   Copying a glTF or GLB into the project creates a sibling prefab. Its sidecar identifies the model,
+   paths and prefab, and records the canonical JSON hash. Reimport and in-place import renew only
+   the original, unchanged sibling. A watcher never generates files. Matching keeps unique sibling
+   names first and unique mesh identities second. Ambiguous nodes get fresh ids. A failed generation
+   warns and leaves the model available. The two files share one guarded history step.
    A full restore merges live sub-asset ids for the same primary just like a metadata restore.
    File history compares the destination, byte count and content hashes before undo and redo.
    Whole-file asset changes also check the uuid, importer and settings. Recooked sub-asset ids can change.

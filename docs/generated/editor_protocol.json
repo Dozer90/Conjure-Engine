@@ -161,7 +161,7 @@
         },
         {
             "name": "asset.import",
-            "summary": "Imports a source file (copied under assets:// when outside) and cooks it; options merge into the .meta settings. source is an asset path or a file on disk; a relative one that is no asset is looked up under the project root. A file that comes back for an asset whose source is missing is that asset again, with its uuid. importer names the importer to use instead of the one chosen by extension (a .glb as \"conjure.physics.collision_mesh_importer\"); switching resets the settings to that importer's defaults. A copy onto a file that is already there is refused unless overwrite is true (result.replaced); a copy whose import fails leaves the destination as it was. With keepUnclaimed, a copied file no importer reads is kept as a record with no importer (status NO_IMPORTER) instead of being refused: the caller gets a file no importer reads (a glTF's .bin, a text file); in place, such a file is registered with no importer, and left so when its record already names none. A name with '#' is refused: it separates a sub-asset's name. Undo removes a copied file (a .meta that was there without its file is put back), or writes back the file it replaced. Assigning or changing an importer or its settings in place records undo only if the .meta changes. Undo and redo use the current source and sub-asset ids. The saved importer and settings overwrite changes made outside the editor. Refreshes the asset and changed sub-assets, retrying failed loads. Switching importers can change the slot's type.",
+            "summary": "Imports a source file (copied under assets:// when outside) and cooks it; options merge into the .meta settings. source is an asset path or a file on disk; a relative one that is no asset is looked up under the project root. A file that comes back for an asset whose source is missing is that asset again, with its uuid. importer names the importer to use instead of the one chosen by extension (a .glb as \"conjure.physics.collision_mesh_importer\"); switching resets the settings to that importer's defaults. A copy onto a file that is already there is refused unless overwrite is true (result.replaced); a copy whose import fails leaves the destination as it was. With keepUnclaimed, a copied file no importer reads is kept as a record with no importer (status NO_IMPORTER) instead of being refused: the caller gets a file no importer reads (a glTF's .bin, a text file); in place, such a file is registered with no importer, and left so when its record already names none. A name with '#' is refused: it separates a sub-asset's name. Undo removes a copied file (a .meta that was there without its file is put back), or writes back the file it replaced. Assigning or changing an importer or its settings in place records undo only if the .meta changes. Undo and redo use the current source and sub-asset ids. The saved importer and settings overwrite changes made outside the editor. Refreshes the asset and changed sub-assets, retrying failed loads. Switching importers can change the slot's type. A copied glTF model also creates a sibling prefab when the name is free. Importing in place can renew an unchanged generated sibling. A skipped prefab leaves the model imported.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -260,7 +260,7 @@
         },
         {
             "name": "asset.reimport",
-            "summary": "Cooks the asset again. Refreshes it and changed sub-assets, retrying failed loads. The importer argument assigns a registered importer first. A switch keeps the uuid, resets the settings to the new importer's defaults and can change the slot's type. If the switch changes the .meta, undo and redo keep current sub-asset ids but restore the saved importer and settings, overwriting external changes to those settings. They cook the current source when an importer is assigned. A sub-asset shares its primary's importer. An unchanged reimport records nothing.",
+            "summary": "Cooks the asset again. Refreshes it and changed sub-assets, retrying failed loads. The importer argument assigns a registered importer first. A switch keeps the uuid, resets the settings to the new importer's defaults and can change the slot's type. If the switch changes the .meta, undo and redo keep current sub-asset ids but restore the saved importer and settings, overwriting external changes to those settings. They cook the current source when an importer is assigned. A sub-asset shares its primary's importer. Reimport renews a model's unchanged generated sibling prefab. An unchanged reimport records nothing.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -5356,5 +5356,5 @@
         "UI_CONTRACT_NAME_TAKEN",
         "INTERNAL"
     ],
-    "schemaHash": "4b9f0e841c4ee729"
+    "schemaHash": "4cd4e15bbdda6d65"
 }

@@ -31,6 +31,7 @@
 #include "conjure/scene/scene_snapshot.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/gltf_importer.h"
     #include "conjure/renderer/material_asset.h"
 #endif
 
@@ -78,6 +79,7 @@ namespace conjure::editor {
     struct import_stamp {
         std::string importer = "";
         u64 settingsHash = 0;
+        u64 generatorHash = 0;
 
         [[nodiscard]] bool operator==(const import_stamp &) const = default;
     };
@@ -96,6 +98,7 @@ namespace conjure::editor {
         std::string command = "";
         bool folder = false;
         bool sourceOnly = false;
+        bool generated = false;
         bool settingsOnly = false;
         bool blockedRestore = false;
         bool registered = false;
@@ -124,6 +127,19 @@ namespace conjure::editor::support {
             return result;
         }
 
+        [[nodiscard]] bool model_pair(const asset_edit &edit) {
+            return edit.together.size() == 1 && edit.together.front().generated;
+        }
+
+        [[nodiscard]] file_stamp prefab_stamp(std::string_view text) {
+            const auto document = core::json::document::parse(text);
+            if (!document.has_value()) {
+                return {};
+            }
+            const auto canonical = document.value().to_canonical_string();
+            return stamp(std::as_bytes(std::span(canonical)));
+        }
+
         [[nodiscard]] bool absent(core::vfs::file_system &files, std::string_view path) {
             const auto status = files.stat(path);
             return !status.has_value() && status.get_error().generic_code() == core::error_code::NOT_FOUND;
@@ -132,7 +148,9 @@ namespace conjure::editor::support {
         [[nodiscard]] core::result<assets::asset_meta> parse_metadata(std::span<const std::byte> bytes);
 
         [[nodiscard]] import_stamp settings_of(const assets::asset_meta &meta) {
-            return {meta.importerId, assets::canonical_settings_hash(meta.settings.root())};
+            const auto stamp = meta.unknown.root()["modelPrefab"];
+            const u64 hash = stamp.is_valid() ? assets::canonical_settings_hash(stamp) : 0;
+            return {meta.importerId, assets::canonical_settings_hash(meta.settings.root()), hash};
         }
 
         [[nodiscard]] std::optional<import_stamp> settings_of(std::span<const std::byte> bytes) {
@@ -350,6 +368,12 @@ namespace conjure::editor::support {
             if (database == nullptr) {
                 return false;
             }
+            if (edit.generated || model_pair(edit)) {
+                CONJURE_TRY_ASSIGN(const bool blocked, model_path_blocked(context, edit.path));
+                if (blocked) {
+                    return false;
+                }
+            }
             const auto owner = database->asset_path_of(edit.id);
             if (owner.has_value() && *owner != edit.path) {
                 check.moved = *owner;
@@ -433,7 +457,26 @@ namespace conjure::editor::support {
                 return true;
             }
             check.sidecar = false;
-            return matches_file(context, edit.path, expectWritten ? edit.written : *edit.previous);
+            if (edit.settingsOnly) {
+                if (missing) {
+                    return path_not_found(std::format("the model source is missing at '{}'", edit.path));
+                }
+                return true;
+            }
+            const auto &expected = expectWritten ? edit.written : *edit.previous;
+            if (edit.generated) {
+                const auto text = files.read_file(edit.path);
+                if (!text.has_value()) {
+                    if (text.get_error().generic_code() == core::error_code::NOT_FOUND) {
+                        return false;
+                    }
+                    return cannot_verify(edit.path);
+                }
+                const auto &bytes = text.value();
+                return !bytes.empty() &&
+                  expected == prefab_stamp({reinterpret_cast<const char *>(bytes.data()), bytes.size()});
+            }
+            return matches_file(context, edit.path, expected);
         }
 
         /// <summary>
@@ -525,8 +568,12 @@ namespace conjure::editor::support {
         /// Parse without normalising the original bytes kept for undo.
         /// </summary>
         [[nodiscard]] core::result<assets::asset_meta> parse_metadata(std::span<const std::byte> bytes) {
-            const std::string_view text = bytes.empty() ? std::string_view{} :
+            std::string_view text = bytes.empty() ? std::string_view{} :
               std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+            // Match read_asset_meta, retaining any marker in the exact undo payload.
+            if (text.starts_with("\xEF\xBB\xBF")) {
+                text.remove_prefix(3);
+            }
             return assets::parse_asset_meta(text);
         }
 
@@ -1436,6 +1483,17 @@ namespace conjure::editor::support {
             return std::move(imported).value();
         }
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        void update_model_prefab(
+          command_invocation &invocation,
+          assets::asset_database &database,
+          const assets::asset_record &record,
+          std::string_view path,
+          bool copied,
+          command_outcome &outcome
+        );
+#endif
+
         core::result<command_outcome> asset_import(command_invocation &invocation) {
             editor_context &context = invocation.context;
             CONJURE_TRY_ASSIGN(assets::asset_database *database, require_database(context));
@@ -1531,6 +1589,9 @@ namespace conjure::editor::support {
             outcome.result = std::move(result);
             outcome.result.set("copied", copiedIn);
             outcome.result.set("replaced", replaced);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            update_model_prefab(invocation, *database, record, assetPath, copiedIn, outcome);
+#endif
             return outcome;
         }
 
@@ -2231,6 +2292,13 @@ namespace conjure::editor::support {
                 }
             } else {
                 CONJURE_TRY(remove_asset(invocation, *database, ids.front()));
+                const auto *original = invocation.files.edit;
+                if (restore.fileEdit && original != nullptr && (original->generated || model_pair(*original))) {
+                    // Undo of a re-dropped folder leaves the old missing record and any former sidecar.
+                    // Rollback of this child must recognize exactly what remove_asset put back.
+                    restore.fileEdit->registered = original->registered;
+                    restore.fileEdit->previousMeta = original->previousMeta;
+                }
             }
             if (context.assets() != nullptr) {
                 for (const auto &removed : removedIds) {
@@ -2292,6 +2360,11 @@ namespace conjure::editor::support {
             outcome.skipRecording = !outcome.inverse.has_value();
             outcome.label = std::format("Reimport '{}'", path.has_value() ? std::string_view(*path) : reference);
             outcome.result = record.has_value() ? describe_record(*database, *record) : core::json::document::object();
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            if (record.has_value() && path.has_value()) {
+                update_model_prefab(invocation, *database, *record, *path, false, outcome);
+            }
+#endif
             return outcome;
         }
 
@@ -2601,7 +2674,11 @@ namespace conjure::editor::support {
             return outcome;
         }
 
-        [[nodiscard]] core::result<command_outcome> restore_files(command_invocation &invocation, bool &unchanged) {
+        [[nodiscard]] core::result<command_outcome> restore_files(
+          command_invocation &invocation,
+          bool &unchanged,
+          const model_prefab_write *generated = nullptr
+        ) {
             editor_context &context = invocation.context;
             CONJURE_TRY_ASSIGN(assets::asset_database *database, require_database(context));
             CONJURE_TRY_ASSIGN(const std::string_view pathText, require_string(invocation.args, "path"));
@@ -2628,6 +2705,9 @@ namespace conjure::editor::support {
                 };
                 return outcome;
             }
+            const auto *history = invocation.files.edit;
+            const bool rollBackNew = generated != nullptr ||
+              (history != nullptr && (history->generated || model_pair(*history)));
             const bool deferImport = bool_or(invocation.args, "deferImport", false);
             if (deferImport && (!invocation.takingBack || !context.dispatcher().in_batch())) {
                 return invalid_args("only a history batch may defer import");
@@ -2648,7 +2728,17 @@ namespace conjure::editor::support {
             // What the asset and its .meta hold now: should the .meta be refused once the asset was replaced, or the
             // import fail after both were written over a file that was there, they get these bytes back (D4, code
             // sweep F090; failed_restore).
+            if (rollBackNew) {
+                CONJURE_TRY_ASSIGN(const bool blocked, model_path_blocked(context, assetPath));
+                if (blocked) {
+                    return invalid_args("the destination or its sidecar is no longer a regular file or a free name");
+                }
+            }
             CONJURE_TRY_ASSIGN(source_backup backup, back_up_source(*database, filePath));
+            if (generated != nullptr && (assetPath != generated->path || backup.content != generated->previous ||
+              backup.meta != generated->previousMeta)) {
+                return invalid_args("the prefab or its sidecar changed during conversion");
+            }
             // A lost .meta can leave the former owner waiting at this path. Restore the saved uuid
             // beside it. A batch rollback must remove the new record, not mark that one missing too.
             bool registerBesideMissing = false;
@@ -2712,7 +2802,8 @@ namespace conjure::editor::support {
             }
             const auto imported = register_and_import(context, *database, assetPath, registerBesideMissing);
             if (!imported.has_value()) {
-                return failed_restore(context, *database, backup, imported.get_error());
+                return rollBackNew ? roll_back_source(context, *database, backup, imported.get_error()) :
+                  failed_restore(context, *database, backup, imported.get_error());
             }
             const assets::asset_id id = imported.value();
             command_outcome outcome = {};
@@ -2721,7 +2812,8 @@ namespace conjure::editor::support {
                 // The replay carries the .meta the import wrote, so a redo keeps the uuid.
                 auto replay = restore_inverse_for(*database, id);
                 if (!replay.has_value()) {
-                    return failed_restore(context, *database, backup, replay.get_error());
+                    return rollBackNew ? roll_back_source(context, *database, backup, replay.get_error()) :
+                      failed_restore(context, *database, backup, replay.get_error());
                 }
                 outcome.inverse = backup.content.has_value() ? restore_request_of(backup, assetPath) :
                   removal_of(backup, id);
@@ -2736,6 +2828,103 @@ namespace conjure::editor::support {
             outcome.result = core::json::object({{"uuid", id.to_string()}, {"path", assetPath}});
             return outcome;
         }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        /// <summary>
+        /// Use the same atomic replacement, cook, history and notification path as a full restore.
+        /// A failed generated file can be removed because the imported model is still available.
+        /// </summary>
+        [[nodiscard]] core::result<command_outcome> write_model_prefab(
+          command_invocation &invocation,
+          const model_prefab_write &write
+        ) {
+            const auto args = core::json::object({
+              {"path", write.path},
+              {"contentBase64", base64_encode(std::as_bytes(std::span(write.text)))},
+              {"metaBase64", base64_encode(std::as_bytes(std::span(write.meta)))},
+            });
+            const auto root = args.root();
+            command_invocation restore{invocation.context, root, invocation.clientId};
+            bool unchanged = false;
+            CONJURE_TRY_ASSIGN(auto saved, restore_files(restore, unchanged, &write));
+            auto &edit = *saved.inverse->fileEdit;
+            edit.generated = true;
+            edit.written = prefab_stamp(write.text);
+            if (write.previous.has_value()) {
+                const auto &bytes = *write.previous;
+                edit.previous = prefab_stamp({reinterpret_cast<const char *>(bytes.data()), bytes.size()});
+            }
+            if (write.unmatched != 0) {
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR,
+                  "'{}' could not match {} node(s) from the previous prefab. Check their instance overrides.",
+                  write.path,
+                  write.unmatched
+                );
+            }
+            return saved;
+        }
+
+        /// <summary>
+        /// One atomic command pair per model, including inside a drop or transaction. Check both files
+        /// before the first child. Undo the prefab first and restore the model first when replaying.
+        /// </summary>
+        void pair_model_prefab(command_outcome &model, command_outcome prefab) {
+            model.skipRecording = false;
+            if (!model.inverse.has_value()) {
+                model.inverse = std::move(prefab.inverse);
+                model.replay = std::move(prefab.replay);
+                return;
+            }
+            auto guard = std::move(model.inverse->fileEdit);
+            guard->together.push_back(std::move(*prefab.inverse->fileEdit));
+            const std::array undo = {std::move(*prefab.inverse), std::move(*model.inverse)};
+            const std::array redo = {
+              command_inverse{std::move(model.replay->name), std::move(model.replay->args)},
+              command_inverse{std::move(prefab.replay->name), std::move(prefab.replay->args)}
+            };
+            model.inverse = command_inverse{"editor.batch", batch_args(undo, "Undo model import"), std::move(guard)};
+            model.replay = command_request{"editor.batch", batch_args(redo, model.label)};
+        }
+
+        void update_model_prefab(
+          command_invocation &invocation,
+          assets::asset_database &database,
+          const assets::asset_record &record,
+          std::string_view path,
+          bool copied,
+          command_outcome &outcome
+        ) {
+            if (invocation.takingBack || record.is_sub_asset() || record.importerId != renderer::GLTF_IMPORTER_ID ||
+              record.status != assets::asset_record_status::OK ||
+              (!core::str::iends_with(path, ".gltf") && !core::str::iends_with(path, ".glb"))) {
+                return;
+            }
+            const std::string sibling = model_prefab_path(path);
+            const auto warn = [&](const core::error &error) {
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR, "Imported '{}' but left '{}' alone. {}", path, sibling, error.message()
+                );
+            };
+            const auto plan = prepare_model_prefab(
+              invocation.context, database, record, path, sibling,
+              copied ? model_prefab_action::COPY : model_prefab_action::RENEW
+            );
+            if (!plan.has_value()) {
+                warn(plan.get_error());
+                return;
+            }
+            if (!plan.value().has_value()) {
+                return;
+            }
+            auto saved = write_model_prefab(invocation, *plan.value());
+            if (!saved.has_value()) {
+                warn(saved.get_error());
+                return;
+            }
+            pair_model_prefab(outcome, std::move(saved).value());
+        }
+#endif
 
         /// <summary>
         /// The shared guard checked every destination before dispatch. Run the restores as an atomic batch
@@ -2825,6 +3014,71 @@ namespace conjure::editor::support {
             }
             return restored;
         }
+    }
+
+    core::result<bool> model_path_blocked(editor_context &context, std::string_view path) {
+        const auto parts = assets::split_asset_path(path);
+        if (!parts.has_value() || parts->mount != "assets" || context.project() == nullptr) {
+            return false;
+        }
+        const core::vfs::native_file_system files(context.project()->assets_directory(), true);
+        const auto blocked = [&](std::string_view relative) -> core::result<bool> {
+            const auto file = files.to_native(relative);
+            if (!file.has_value()) {
+                return cannot_verify(path);
+            }
+            const auto kind = core::vfs::native_kind_of(file.value());
+            if (!kind.has_value()) {
+                if (kind.get_error().generic_code() == core::error_code::NOT_FOUND) {
+                    return false;
+                }
+                return cannot_verify(path);
+            }
+            return kind.value() != core::vfs::native_entry_kind::REGULAR_FILE;
+        };
+        CONJURE_TRY_ASSIGN(const bool source, blocked(parts->relativePath));
+        if (source) {
+            return true;
+        }
+        return blocked(assets::meta_path_of(parts->relativePath));
+    }
+
+    core::result<std::optional<file_history_step>> model_history_member(
+      editor_context &context,
+      file_history_step files,
+      usize index
+    ) {
+        if (files.edit == nullptr || !model_pair(*files.edit)) {
+            return std::optional<file_history_step>(file_history_step{});
+        }
+        const bool prefab = files.undo ? index == 0 : index == 1;
+        const auto &member = prefab ? files.edit->together.front() : *files.edit;
+        file_check check = {};
+        CONJURE_TRY_ASSIGN(const bool same, matches_edit(context, member, files.undo, check));
+        if (!same) {
+            return io_error(std::format("Kept '{}'. It changed during the model history step.", member.path));
+        }
+        if (check.gone) {
+            return std::optional<file_history_step>{};
+        }
+        return std::optional<file_history_step>(file_history_step{&member, files.undo});
+    }
+
+    bool history_step::model_files_unchanged(
+      editor_context &context,
+      const std::shared_ptr<asset_edit> &edit,
+      bool undo
+    ) const {
+        if (!edit || (!model_pair(*edit) && !edit->generated)) {
+            return false;
+        }
+        const auto unchanged = [&](const asset_edit &member, bool wasGone) {
+            file_check check = {};
+            const auto matches = matches_edit(context, member, undo, check);
+            return matches.has_value() && matches.value() && check.gone == wasGone;
+        };
+        return edit->generated ? unchanged(*edit, false) :
+          unchanged(*edit, modelGone) && unchanged(edit->together.front(), prefabGone);
     }
 
     void guard_asset_write(
@@ -2971,7 +3225,7 @@ namespace conjure::editor::support {
             if (edit->kept || (!undo && edit->blockedRestore)) {
                 return restore_kept_prefab(step, context, *edit, undo);
             }
-            if (edit->settingsOnly) {
+            if (edit->settingsOnly && !model_pair(*edit)) {
                 // #341 restores saved settings over a checkout. Report only a settings or importer change,
                 // and only after the restore succeeded. Recooking can update sub-asset ids independently.
                 const auto metaPath = assets::meta_path_of(edit->path);
@@ -3004,7 +3258,7 @@ namespace conjure::editor::support {
             if (matches) {
                 for (const auto &member : edit->together) {
                     CONJURE_TRY_ASSIGN(const bool same, matches_edit(context, member, undo, check));
-                    if (!same || check.gone) {
+                    if (!same || (check.gone && !model_pair(*edit))) {
                         conflict = &member;
                         break;
                     }
@@ -3012,6 +3266,11 @@ namespace conjure::editor::support {
             }
             if (conflict == nullptr) {
                 edit->blockedRestore = false;
+                if (model_pair(*edit)) {
+                    // The last check was the sibling's. A previously absent member stays absent on rollback.
+                    step.modelGone = gone;
+                    step.prefabGone = check.gone;
+                }
                 if (undo && edit->sourceOnly && request.args.root().contains("metaBase64")) {
                     // asset.set only edited the source. Its saved sidecar is a fallback for a lost uuid.
                     const auto metaPath = assets::meta_path_of(edit->path);
@@ -3022,7 +3281,7 @@ namespace conjure::editor::support {
                         });
                     }
                 }
-                if (gone) {
+                if (gone && !model_pair(*edit)) {
                     return restore_kept_prefab(step, context, *edit, undo);
                 }
                 if (!undo && edit->prefab && !edit->prefab->create && !edit->prefab->duringPlay) {
@@ -3134,7 +3393,8 @@ namespace conjure::editor::support {
             "in place records undo only if the .meta changes. Undo and redo use the current source and sub-asset ids. "
             "The saved importer and settings overwrite changes made outside the editor. "
             "Refreshes the asset and changed sub-assets, retrying failed loads. Switching importers can change "
-            "the slot's type.",
+            "the slot's type. A copied glTF model also creates a sibling prefab when the name is free. "
+            "Importing in place can renew an unchanged generated sibling. A skipped prefab leaves the model imported.",
             R"({"type":"object","properties":{"source":{"type":"string"},"destination":{"type":"string"},)"
             R"("importer":{"type":"string"},"overwrite":{"type":"boolean"},"keepUnclaimed":{"type":"boolean"},)"
             R"("options":{"type":"object","additionalProperties":true}},"required":["source"]})",
@@ -3223,7 +3483,8 @@ namespace conjure::editor::support {
             "new importer's defaults and can change the slot's type. If the switch changes the .meta, undo and "
             "redo keep current sub-asset ids but restore the saved importer and settings, overwriting external "
             "changes to those settings. They cook the current source when an importer is assigned. A sub-asset "
-            "shares its primary's importer. An unchanged reimport records nothing.",
+            "shares its primary's importer. Reimport renews a model's unchanged generated sibling prefab. "
+            "An unchanged reimport records nothing.",
             R"({"type":"object","properties":{"asset":{"type":"string"},"importer":{"type":"string"}},)"
             R"("required":["asset"]})",
             ANY_OBJECT_SCHEMA.data(),

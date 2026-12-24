@@ -28,11 +28,12 @@ namespace conjure::editor {
         [[nodiscard]] protocol_error_code history_error(
           const protocol_request &request,
           const protocol_response &response,
+          bool pairUnchanged,
           bool first,
           bool *outUnchanged
         ) {
             const bool retryable = request.command == "asset.restore" || request.command == "prefab.apply";
-            if (first && retryable && response.errorDetails.root()["unchanged"].as_bool()) {
+            if (first && (pairUnchanged || (retryable && response.errorDetails.root()["unchanged"].as_bool()))) {
                 if (outUnchanged != nullptr) {
                     *outUnchanged = true;
                 }
@@ -358,7 +359,8 @@ namespace conjure::editor {
       std::string_view label,
       bool atomic,
       u32 clientId,
-      core::json::document &outDetails
+      core::json::document &outDetails,
+      file_history_step files
     ) {
         if (mBatch != nullptr) {
             return core::make_error(protocol_error_code::INVALID_ARGS, "editor.batch cannot be nested");
@@ -409,7 +411,20 @@ namespace conjure::editor {
             const core::json::value args = child["args"];
             request.args = args.is_object() ? core::json::document::from_value(args) : core::json::document::object();
             request.clientId = clientId;
-            std::optional<protocol_response> response = dispatch_internal(request);
+            // A synchronous event from the first child can change the second destination. Repeat
+            // the ownership check just before that child, with the batch still able to roll back.
+            const auto member = support::model_history_member(*mContext, files, index);
+            if (!member.has_value()) {
+                failure = core::error(member.get_error());
+                outDetails.set("failedIndex", index);
+                break;
+            }
+            if (!member.value().has_value()) {
+                // A file and its record were both removed before undo. Nothing is left for this child.
+                ++index;
+                continue;
+            }
+            std::optional<protocol_response> response = dispatch_internal(request, *member.value());
             if (!response.has_value()) {
                 // Cannot happen: NOT_IN_BATCH covers ASYNC, and dispatch_internal answers a SYNC_IN_BATCH child that
                 // did not complete inside its handler with INTERNAL; keep the batch consistent anyway.
@@ -449,7 +464,7 @@ namespace conjure::editor {
                 if (!prepared.value()) {
                     continue;
                 }
-                const std::optional<protocol_response> rolledBack = dispatch_internal(request);
+                const auto rolledBack = dispatch_internal(request, {inverse.fileEdit.get(), true});
                 if (rolledBack.has_value() && !rolledBack->ok) {
                     CONJURE_LOG_ERROR(
                       LOG_EDITOR,
@@ -542,7 +557,7 @@ namespace conjure::editor {
             if (!prepared.value()) {
                 continue;
             }
-            const std::optional<protocol_response> rolledBack = dispatch_internal(request);
+            const auto rolledBack = dispatch_internal(request, {inverse.fileEdit.get(), true});
             // An asset that is gone already (a client deleted it meanwhile) leaves nothing to take back.
             const bool gone = rolledBack.has_value() && !rolledBack->ok && inverse.name == "asset.delete" &&
               rolledBack->errorCode == protocol_error_code::ASSET_NOT_FOUND;
@@ -587,10 +602,12 @@ namespace conjure::editor {
             if (!prepared.value()) {
                 continue;
             }
-            const std::optional<protocol_response> response = dispatch_internal(request);
+            const auto response = dispatch_internal(request, {inverse.fileEdit.get(), true});
             if (response.has_value() && !response->ok) {
+                const bool pairUnchanged = !step.applied &&
+                  step.model_files_unchanged(*mContext, inverse.fileEdit, true);
                 outcome = core::make_error(
-                  history_error(request, *response, !step.applied, outUnchanged),
+                  history_error(request, *response, pairUnchanged, !step.applied, outUnchanged),
                   std::format("undo of '{}' failed: {}", inverse.name, response->errorMessage)
                 );
                 break;
@@ -627,7 +644,7 @@ namespace conjure::editor {
             if (!prepared.value()) {
                 continue;
             }
-            const std::optional<protocol_response> response = dispatch_internal(request);
+            const auto response = dispatch_internal(request, {inverse.fileEdit.get(), true});
             // An asset or a folder that is gone already leaves nothing behind.
             if (response.has_value() && !response->ok && response->errorCode != protocol_error_code::ASSET_NOT_FOUND) {
                 stayed.push_back(response->errorMessage);
@@ -669,10 +686,12 @@ namespace conjure::editor {
             if (!prepared.value()) {
                 continue;
             }
-            const std::optional<protocol_response> response = dispatch_internal(request);
+            const auto response = dispatch_internal(request, {replay.fileEdit.get(), false});
             if (response.has_value() && !response->ok) {
+                const bool pairUnchanged = !step.applied &&
+                  step.model_files_unchanged(*mContext, replay.fileEdit, false);
                 outcome = core::make_error(
-                  history_error(request, *response, !step.applied, outUnchanged),
+                  history_error(request, *response, pairUnchanged, !step.applied, outUnchanged),
                   std::format("redo of '{}' failed: {}", replay.name, response->errorMessage)
                 );
                 break;
@@ -688,7 +707,10 @@ namespace conjure::editor {
     /*===========================================================================*/
     // Internals
 
-    std::optional<protocol_response> command_dispatcher::dispatch_internal(const protocol_request &request) {
+    std::optional<protocol_response> command_dispatcher::dispatch_internal(
+      const protocol_request &request,
+      file_history_step files
+    ) {
         const core::json::value id = request.id.root();
         const command_descriptor *descriptor = mRegistry->find(request.command);
         if (descriptor == nullptr) {
@@ -774,6 +796,7 @@ namespace conjure::editor {
         const core::json::document emptyArgs = core::json::document::object();
         command_invocation invocation{*mContext, args.is_valid() ? args : emptyArgs.root(), request.clientId, {}, {}};
         invocation.takingBack = mSuppressRecording > 0;
+        invocation.files = files;
         invocation.mayDiscard = request.changedScene != mContext->scene_generation();
         invocation.heldSince = request.heldSince;
 

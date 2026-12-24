@@ -120,6 +120,15 @@ namespace conjure::editor {
     };
 
     /// <summary>
+    /// File ownership recorded for a synchronous history step. The undo entry owns the edit.
+    /// Only the dispatcher supplies this information. It is never read from a client's arguments.
+    /// </summary>
+    struct file_history_step {
+        const asset_edit *edit = nullptr;
+        bool undo = false;
+    };
+
+    /// <summary>
     /// What a handler receives. A handler that fails with a detailed error (candidates, failedIndex) fills
     /// errorDetails before returning the error; the dispatcher copies it into the response.
     /// </summary>
@@ -134,6 +143,7 @@ namespace conjure::editor {
         // those changes. require_clean_or_discard asks it.
         bool mayDiscard = true;
         std::optional<scene_moment> heldSince = std::nullopt;       // see protocol_request::heldSince
+        file_history_step files = {};
     };
 
     using command_handler = std::function<core::result<command_outcome>(command_invocation &invocation)>;

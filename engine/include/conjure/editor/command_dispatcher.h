@@ -200,14 +200,16 @@ namespace conjure::editor {
             /// <summary>
             /// Runs the children of editor.batch (docs 3.4): one undo entry, atomic rollback through the
             /// recorded inverses on a failure. Returns the children's responses; the error of the failing
-            /// child with details.failedIndex when atomic.
+            /// child with details.failedIndex when atomic. For a paired file step each child gets
+            /// its own guard so events from the first write cannot invalidate the second check.
             /// </summary>
             [[nodiscard]] core::result<std::vector<protocol_response>> run_batch(
               const core::json::value &commands,
               std::string_view label,
               bool atomic,
               u32 clientId,
-              core::json::document &outDetails
+              core::json::document &outDetails,
+              file_history_step files = {}
             );
 
             /// <summary>
@@ -333,7 +335,11 @@ namespace conjure::editor {
             }
 
         private:
-            [[nodiscard]] std::optional<protocol_response> dispatch_internal(const protocol_request &request);
+            [[nodiscard]] std::optional<protocol_response> dispatch_internal(
+              const protocol_request &request,
+              file_history_step files = {}
+            );
+
             /// <summary>
             /// The audit log's line of an answered or parked request; the log's, for one that was recorded when it
             /// began to wait and is refused now.

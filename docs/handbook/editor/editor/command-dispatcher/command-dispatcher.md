@@ -270,9 +270,10 @@ class CONJURE_API command_dispatcher
     std::string_view label,
     <span class="k">bool</span> atomic,
     <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId,
-    <a href="../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;outDetails);</code></pre></div>
+    <a href="../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;outDetails,
+    <a href="../editor-command/file-history-step.html">file_history_step</a> files = {});</code></pre></div>
 
-<p>Runs the children of <code>editor.batch</code> (docs 3.4): one undo entry, atomic rollback through the recorded inverses on a failure. Returns the children&#x27;s responses; the error of the failing child with <code>details.failedIndex</code> when atomic.</p>
+<p>Runs the children of <code>editor.batch</code> (docs 3.4): one undo entry, atomic rollback through the recorded inverses on a failure. Returns the children&#x27;s responses; the error of the failing child with <code>details.failedIndex</code> when atomic. For a paired file step each child gets its own guard so events from the first write cannot invalidate the second check.</p>
 
 #### `run_step` {#function-run-step}
 
@@ -339,7 +340,8 @@ class CONJURE_API command_dispatcher
 #### `dispatch_internal` {#function-dispatch-internal}
 
 <div class="function-declaration" id="function-dispatch-internal-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../protocol/protocol-message/protocol-response.html">protocol_response</a>&gt; dispatch_internal(
-    <span class="k">const</span> <a href="../protocol/protocol-message/protocol-request.html">protocol_request</a> &amp;request);</code></pre></div>
+    <span class="k">const</span> <a href="../protocol/protocol-message/protocol-request.html">protocol_request</a> &amp;request,
+    <a href="../editor-command/file-history-step.html">file_history_step</a> files = {});</code></pre></div>
 
 #### `keep_play_edits` {#function-keep-play-edits}
 

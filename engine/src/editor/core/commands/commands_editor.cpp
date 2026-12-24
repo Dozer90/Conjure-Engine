@@ -251,7 +251,8 @@ namespace conjure::editor::support {
               label,
               atomic,
               invocation.clientId,
-              invocation.errorDetails
+              invocation.errorDetails,
+              invocation.files
             );
             if (!responses.has_value()) {
                 return core::error(responses.get_error());

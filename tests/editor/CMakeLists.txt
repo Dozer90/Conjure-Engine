@@ -230,6 +230,8 @@ if(TARGET conjure::renderer)
     # The [gpu] screenshot case of test_scene_view creates its WARP renderer through the renderer tests' support
     # (the software device, the shader index, the probe of precondition::SOFTWARE_GPU_ADAPTER) instead of a copy.
     target_sources(conjure_editor_tests PRIVATE
+        "${PROJECT_SOURCE_DIR}/tests/renderer/gltf_test_builder.cpp"
+        "${PROJECT_SOURCE_DIR}/tests/renderer/gltf_test_builder.h"
         "${PROJECT_SOURCE_DIR}/tests/renderer/renderer_test_support.cpp"
         "${PROJECT_SOURCE_DIR}/tests/renderer/renderer_test_support.h"
     )

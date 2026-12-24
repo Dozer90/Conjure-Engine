@@ -22,6 +22,7 @@ kind: header
 | [`command_invocation`](editor-command/command-invocation.md) | What a handler receives. A handler that fails with a detailed error (candidates, failedIndex) fills <code>errorDetails</code> before returning the error; the dispatcher copies it into the response. |
 | [`command_outcome`](editor-command/command-outcome.md) |  |
 | [`command_request`](editor-command/command-request.md) |  |
+| [`file_history_step`](editor-command/file-history-step.md) | File ownership recorded for a synchronous history step. The undo entry owns the edit. Only the dispatcher supplies this information. It is never read from a client&#x27;s arguments. |
 
 ## Classes
 
