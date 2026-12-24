@@ -418,10 +418,10 @@ TEST_SUITE("text/glyph_bake") {
         const scoped_fake_rasteriser fake = {};
         text_import_fixture fixture = {};
         const std::vector<std::byte> face = make_ligature_font();
-        // 6.67, 10, 13.33 and 20 px; 20 px again gives 13.34, 26.66 and 40 px.
+        // 6.67, 8.33, 10, 13.33 and 20 px; 20 px gives 13.34, 16.66, 20 again, 26.66 and 40 px.
         const font_family defaults =
           fixture.family_of(face, R"("render": {"mode": "RASTER", "raster": {"sizes": [10, 20]}})");
-        CHECK(atlas_of(defaults).bucketsQuarterPx == std::vector<u16>{27, 40, 53, 80, 107, 160});
+        CHECK(atlas_of(defaults).bucketsQuarterPx == std::vector<u16>{27, 33, 40, 53, 67, 80, 107, 160});
 
         const font_family kept = fixture.family_of(
           face,

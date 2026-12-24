@@ -6291,7 +6291,7 @@ assets/fonts/inter/
     "hinting": "LIGHT",
     "subpixelBelowPx": 24,
     "dynamic": { "prewarm": "CLOSURE" },
-    "raster": { "sizes": "AUTO", "scales": [0.667, 1.0, 1.333, 2.0], "antialias": true },
+    "raster": { "sizes": "AUTO", "scales": [0.667, 0.833, 1.0, 1.333, 2.0], "antialias": true },
     "sdf": { "bakeEmPx": 48, "spreadPx": 6 }
   },
   "glyphs": { "sets": ["LATIN_1", "GENERAL_PUNCTUATION"], "ranges": [[8364, 8364]], "closure": true },
@@ -6496,7 +6496,8 @@ drawn from its glyphs at the layout size, transformed as quads, slightly soft on
 - **SDF.** One bake serves every size. A change of scale or DPI costs nothing.
 - **RASTER.** The import bakes every (size, scale) bucket. `raster.sizes` is a list of pixel sizes at scale 1, or
   `AUTO`: the sizes the project's documents and styles use for this family, which the closure scan writes into the
-  closure file (12.1.13). `raster.scales` defaults to 0.667, 1, 1.333 and 2: 1280 x 720, 1920 x 1080, 2560 x 1440 and
+  closure file (12.1.13). `raster.scales` defaults to 0.667, 0.833, 1, 1.333 and 2: 1280 x 720, 1600 x 900 (a
+  new project's window; amended 2026-12-25), 1920 x 1080, 2560 x 1440 and
   3840 x 2160 at the default 1920 x 1080 reference size under `MATCH_MIN` (11.3). At run time a glyph uses the
   smallest bucket at or above its effective size, drawn minified; above the largest bucket it is magnified. A miss (no
   bucket within 1/4 px) is reported once per face and bucket in Development (`RASTER_SCALE_MISS`) and counted. The

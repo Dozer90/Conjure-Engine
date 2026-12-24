@@ -96,7 +96,9 @@ namespace conjure::text {
     inline constexpr u32 DEFAULT_ATLAS_PAGE_SIZE = 1024;
     inline constexpr u32 DEFAULT_ATLAS_PADDING_PX = 1;
     inline constexpr u32 DEFAULT_ATLAS_MAX_PAGES = 16;
-    inline constexpr std::array<f64, 4> DEFAULT_RASTER_SCALES = {0.667, 1.0, 1.333, 2.0};
+    // The scales of windows 720, 900, 1080, 1440 and 2160 pixels high, over the reference height of 1080. A new
+    // project's window is 900 high.
+    inline constexpr std::array<f64, 5> DEFAULT_RASTER_SCALES = {0.667, 0.833, 1.0, 1.333, 2.0};
 
     /// <summary>
     /// The ranges the schema allows for the numeric settings (doc 19 12.1.2; the spread is the range FreeType's sdf

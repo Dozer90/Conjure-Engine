@@ -153,6 +153,23 @@ TEST_SUITE("text/glyph_atlas") {
         CHECK(atlas.size_at(256.0f).bucket == 1);
     }
 
+    TEST_CASE("glyph_atlas - the default scales hold every size a common window draws text at") {
+        const scoped_fake_rasteriser fake = {};
+        text_import_fixture fixture = {};
+        const glyph_atlas atlas(fixture.family_of(
+          make_ligature_font(),
+          R"("render": {"mode": "RASTER", "raster": {"sizes": [18, 40]}})"
+        ));
+        // A new project's window is 1600 x 900.
+        for (const f32 windowHeight : {720.0f, 900.0f, 1080.0f, 1440.0f, 2160.0f}) {
+            for (const f32 sizePx : {18.0f, 40.0f}) {
+                CAPTURE(windowHeight);
+                CAPTURE(sizePx);
+                CHECK_FALSE(atlas.size_at(sizePx * (windowHeight / 1080.0f)).miss);
+            }
+        }
+    }
+
     TEST_CASE("glyph_atlas - a pixel font keeps to whole pixels at every scale") {
         const scoped_fake_rasteriser fake = {};
         text_import_fixture fixture = {};

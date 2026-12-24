@@ -277,7 +277,7 @@ TEST_SUITE("text/font_document") {
         CONJURE_REQUIRE_OK(minimal);
         const font_document &plain = minimal.value();
         CHECK(plain.effective_raster_sizes().automatic);
-        CHECK(plain.effective_raster_scales() == std::vector<f64>{0.667, 1.0, 1.333, 2.0});
+        CHECK(plain.effective_raster_scales() == std::vector<f64>{0.667, 0.833, 1.0, 1.333, 2.0});
         CHECK(plain.effective_antialias());
         CHECK(plain.effective_bake_em_px() == 48);
         CHECK(plain.effective_spread_px() == 6);
