@@ -30,7 +30,8 @@ A DYNAMIC family loads only while a rasteriser is installed.
 
 The glyph pool holds `ui.text.dynamic_pool_pages` pages. While the text of one frame needs more it grows, to four times
 that count, says so once (`TEXT_POOL_OVER_BUDGET`), and gives each extra page back when no text has needed it for 60
-frames. Glyphs can be rasterised before they show (`prewarm`, `start_prewarm`): low-priority jobs draw them with what
+frames. A glyph larger than a page is rasterised at the size at which it fills one and drawn scaled up. Glyphs can be
+rasterised before they show (`prewarm`, `start_prewarm`): low-priority jobs draw them with what
 the frame's own requests leave of `ui.text.rasterise_per_frame`, and the next `begin_frame()` joins the jobs and packs
 their glyphs. A document with `render.dynamic.prewarm` set to `CLOSURE` cooks its glyph list's characters and sizes into
 the family, and `prewarm_closure` queues those, once at a scale until `forget_prewarms`.

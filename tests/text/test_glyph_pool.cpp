@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <format>
 #include <memory>
 #include <set>
@@ -1298,17 +1299,70 @@ TEST_SUITE("text/glyph_pool") {
         CHECK(limited.stats().glyphsRasterised == 5);
     }
 
-    TEST_CASE("glyph_pool - a glyph too large for a page draws the tofu box") {
+    TEST_CASE("glyph_pool - a glyph too large for a page is drawn from the size that fills one, scaled up") {
         const scoped_fake_rasteriser fake = {};
         text_import_fixture fixture = {};
         const font_family family = fixture.family_of(make_ligature_font());
         glyph_pool pool = {};
         conjure::testing::log_capture logs = {};
 
+        // The fake's image is three quarters of the size high: 600 px at 800, and the 510 a page holds at 680.
         const std::vector<glyph_key> keys = {key_of(family, 5, 800.0f)};
-        CHECK(run_frame(pool, family, keys)[0].status == glyph_lookup_status::TOFU);
-        CHECK(logs.contains(core::log_level::WARN, "does not fit a pool page"));
-        CHECK(pool.page_count() == 0);
+        const glyph_lookup drawn = run_frame(pool, family, keys)[0];
+        REQUIRE(drawn.status == glyph_lookup_status::CACHED);
+        CHECK(drawn.placement.height == 510);
+        CHECK(drawn.scale == doctest::Approx(800.0f / 680.0f));
+        CHECK(pixels_at(pool, drawn.placement) ==
+              fake_glyph_pixels(family.font_program(), raster_of(family, key_of(family, 5, 680.0f))));
+        CHECK(pool.page_count() == 1);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+
+        // The next frame finds it, and one that has no budget left for a larger size scales it further.
+        const glyph_lookup found = run_frame(pool, family, keys)[0];
+        CHECK(found.status == glyph_lookup_status::CACHED);
+        CHECK(found.placement == drawn.placement);
+        CHECK(found.scale == drawn.scale);
+        CHECK(pool.stats().glyphsRasterised == 1);
+        glyph_pool limited(glyph_pool_desc{.rasterisePerFrame = 1});
+        static_cast<void>(run_frame(limited, family, keys));
+        const std::vector<glyph_key> larger = {key_of(family, 6, 20.0f), key_of(family, 5, 1600.0f)};
+        const glyph_lookup scaled = run_frame(limited, family, larger)[1];
+        REQUIRE(scaled.status == glyph_lookup_status::FALLBACK);
+        CHECK(scaled.scale == doctest::Approx(1600.0f / 680.0f));
+
+        // Rasterised ahead, it comes out the same.
+        glyph_pool ahead = {};
+        ahead.begin_frame();
+        ahead.prewarm(family, keys[0]);
+        ahead.start_prewarm(nullptr);
+        ahead.begin_frame();
+        const glyph_lookup warmed = ahead.lookup(family, keys[0]);
+        CHECK(warmed.status == glyph_lookup_status::CACHED);
+        CHECK(warmed.placement == drawn.placement);
+        CHECK(warmed.scale == drawn.scale);
+    }
+
+    TEST_CASE("glyph_pool - FreeType's glyphs keep their place and size when they are too large for a page") {
+        const scoped_freetype_component component = {};
+        text_import_fixture fixture = {};
+        const font_family family = fixture.family_of(engine_font_regular());
+        glyph_pool pool = {};
+        // At 2,000 px the letter is almost three times as high as a page. Enlarged, it covers what it does at 400 px.
+        const u16 letter = family.glyph_for(U'A');
+        const std::vector<glyph_key> keys = {key_of(family, letter, 2000.0f), key_of(family, letter, 400.0f)};
+        const std::vector<glyph_lookup> answers = run_frame(pool, family, keys);
+        REQUIRE(answers[0].status == glyph_lookup_status::CACHED);
+        REQUIRE(answers[1].status == glyph_lookup_status::CACHED);
+        CHECK(answers[1].scale == 1.0f);
+        CHECK(std::max(answers[0].placement.width, answers[0].placement.height) <= GLYPH_POOL_PAGE_SIZE - 2);
+        const auto check_member = [&answers](auto member) {
+            const f32 enlarged = static_cast<f32>(answers[0].placement.*member) * answers[0].scale;
+            const f32 expected = static_cast<f32>(answers[1].placement.*member) * 5.0f;
+            CHECK(std::abs(enlarged - expected) <= 20.0f);
+        };
+        check_member(&glyph_placement::width);
+        check_member(&glyph_placement::height);
+        check_member(&glyph_placement::bearingY);
     }
 
     TEST_CASE("glyph_pool - a second rasterise() in a frame answers only the lookups made since the first") {

@@ -296,6 +296,19 @@ TEST_SUITE("ui/paint") {
         paint_test_check_glyph_quads(rig);
     }
 
+    TEST_CASE("paint - a title whose letters are larger than a glyph page draws them, not tofu boxes") {
+        paint_rig rig = {};
+        // 400 px, twice as large in a window of 3840 x 2160: the fake's image of such a glyph is 600 px high.
+        static_cast<void>(rig.show(screen_json(paint_test_label(2, "a0", 400.0f, {0.0f, 0.0f}))));
+        rig.frame(3840.0f, 2160.0f);
+
+        CHECK(rig.quads_of(draw_material::SOLID) == 0);
+        REQUIRE(rig.quads_of(draw_material::COVERAGE_TEXT) == 2);
+        for (const paint_test_glyph_quad &quad : paint_test_glyph_quads(rig)) {
+            CHECK(quad.rect.height() == doctest::Approx(600.0f));
+        }
+    }
+
     TEST_CASE("paint - past the frame's rasterise budget a glyph draws scaled from its nearest cached size") {
         text::glyph_pool_desc desc = {};
         desc.rasterisePerFrame = 1;

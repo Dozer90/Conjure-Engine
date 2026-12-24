@@ -6520,7 +6520,8 @@ drawn from its glyphs at the layout size, transformed as quads, slightly soft on
   and reported once; that needs tens of thousands of distinct glyphs on screen at once. In U1 the pool does not grow
   (amended 2026-12-16, D159): a glyph that finds no room draws the tofu box, is counted, and logs one WARN per run
   naming `ui.text.dynamic_pool_pages`; growth past the budget comes with U2. A glyph whose image is larger than a page
-  (510 px with its border) draws as tofu with a WARN.
+  (510 px with its border) is rasterised at the size at which it fills one and drawn scaled up, a little soft (amended
+  2026-12-25; it drew as tofu, so a title that fits a 1080p screen showed boxes on a 4K one).
 - **Scale and DPI changes** (a window moved to another monitor under `PHYSICAL`, the player's `UiScale`, a resize
   under `MATCH_MIN`): DYNAMIC rasterises the new sizes on demand and the old ones age out; RASTER picks another
   bucket; SDF does nothing. A drag-resize changes the size every frame; the per-frame budget (12.1.8) bounds the cost.

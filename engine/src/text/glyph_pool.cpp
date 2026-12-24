@@ -91,6 +91,7 @@ namespace conjure::text {
         struct entry {
             glyph_key key = {};
             glyph_placement placement = {};
+            f32 scale = 1.0f;                           // CACHED: the key's size over the image's
             glyph_pool_entry_state status = glyph_pool_entry_state::FREE;
             u32 request = NO_GLYPH_REQUEST;             // PENDING: this frame's request
             u32 nextSameGlyph = GLYPH_POOL_NO_ENTRY;    // the next cached size of this glyph
@@ -130,6 +131,7 @@ namespace conjure::text {
             // Written by the thread that rasterises the request, read after the join.
             glyph_pool_outcome outcome = glyph_pool_outcome::NOT_RASTERISED;
             detail::glyph_image_info image = {};
+            f32 scale = 1.0f;                           // the size asked for over the image's
             u32 workerIndex = 0;
             usize scratchOffset = 0;
             std::string refusal = {};
@@ -427,17 +429,33 @@ namespace conjure::text {
                 asked.refusal = measured.get_error().message();
                 return;
             }
+            // An image larger than a page is drawn at the size at which it fills one, and scaled up. An image does not
+            // grow quite evenly with its size, so the size found is measured again.
+            constexpr u32 LARGEST = GLYPH_POOL_PAGE_SIZE - 2 * GLYPH_POOL_PADDING;
+            u32 quarters = asked.key.sizeQuarterPx;
+            u32 longest = std::max<u32>(measured.value().width, measured.value().height);
+            while (longest > LARGEST && quarters > 1) {
+                quarters = std::clamp(quarters * LARGEST / longest, 1u, quarters - 1);
+                raster.sizePx = static_cast<f32>(quarters) * 0.25f;
+                measured = face->measure(raster);
+                if (!measured.has_value()) {
+                    asked.outcome = glyph_pool_outcome::REFUSED;
+                    asked.refusal = measured.get_error().message();
+                    return;
+                }
+                longest = std::max<u32>(measured.value().width, measured.value().height);
+            }
             const detail::glyph_image_info image = measured.value();
             if (image.width == 0 || image.height == 0) {
                 asked.outcome = glyph_pool_outcome::EMPTY;
                 return;
             }
-            const u32 largest = GLYPH_POOL_PAGE_SIZE - 2 * GLYPH_POOL_PADDING;
-            if (image.width > largest || image.height > largest) {
+            if (longest > LARGEST) {
                 asked.outcome = glyph_pool_outcome::REFUSED;
                 asked.refusal = std::format("its {}x{} image does not fit a pool page", image.width, image.height);
                 return;
             }
+            asked.scale = static_cast<f32>(asked.key.sizeQuarterPx) / static_cast<f32>(quarters);
 
             const usize offset = thread.scratch.size();
             const usize byteCount = static_cast<usize>(image.width) * image.height;
@@ -718,6 +736,7 @@ namespace conjure::text {
             kept.status = glyph_pool_entry_state::CACHED;
             kept.request = NO_GLYPH_REQUEST;
             kept.placement = placement;
+            kept.scale = packed.scale;
             link_size(entryIndex);
             ++stats.glyphsCached;
             return true;
@@ -756,7 +775,11 @@ namespace conjure::text {
                             report_full();
                             break;
                         }
-                        packed.result = {.status = glyph_lookup_status::CACHED, .placement = placement};
+                        packed.result = {
+                          .status = glyph_lookup_status::CACHED,
+                          .placement = placement,
+                          .scale = packed.scale,
+                        };
                         break;
                     }
                 }
@@ -942,7 +965,11 @@ namespace conjure::text {
             switch (known.status) {
                 case glyph_pool_entry_state::CACHED:
                     pool.pages[known.placement.page].lastDrawnFrame = pool.frame;
-                    return {.status = glyph_lookup_status::CACHED, .placement = known.placement};
+                    return {
+                      .status = glyph_lookup_status::CACHED,
+                      .placement = known.placement,
+                      .scale = known.scale,
+                    };
                 case glyph_pool_entry_state::EMPTY:
                     return {.status = glyph_lookup_status::EMPTY};
                 case glyph_pool_entry_state::TOFU:
@@ -965,8 +992,12 @@ namespace conjure::text {
                 const state::entry &cached = pool.entries[nearest];
                 pool.pages[cached.placement.page].lastDrawnFrame = pool.frame;
                 ++pool.stats.budgetFallbacks;
-                const f32 scale = static_cast<f32>(normal.sizeQuarterPx) / static_cast<f32>(cached.key.sizeQuarterPx);
-                return {.status = glyph_lookup_status::FALLBACK, .placement = cached.placement, .scale = scale};
+                const f32 sizes = static_cast<f32>(normal.sizeQuarterPx) / static_cast<f32>(cached.key.sizeQuarterPx);
+                return {
+                  .status = glyph_lookup_status::FALLBACK,
+                  .placement = cached.placement,
+                  .scale = sizes * cached.scale,
+                };
             }
         }
         if (pool.requests.size() >= pool.desc.requestCapacity) {

@@ -23,7 +23,8 @@
 // recently drawn page (never one drawn this frame). When every page holds a glyph drawn this frame, the pool grows past
 // its budget, to GLYPH_POOL_MAX_GROWTH times it, with one WARN (TEXT_POOL_OVER_BUDGET) naming the setting
 // ui.text.dynamic_pool_pages, and gives the extra pages back once no text needs them. Past that a glyph draws as the
-// tofu box, counted in the stats, with one WARN.
+// tofu box, counted in the stats, with one WARN. A glyph larger than a page is rasterised at the size at which it fills
+// one and drawn scaled up, a little soft.
 //
 // Text that will show soon can be rasterised ahead, with what a frame leaves of its budget:
 //
@@ -132,7 +133,9 @@ namespace conjure::text {
     struct glyph_lookup {
         glyph_lookup_status status = glyph_lookup_status::REQUESTED;
         glyph_placement placement = {};
-        f32 scale = 1.0f;               // FALLBACK: the requested size over the cached one
+        // CACHED and FALLBACK: the requested size over the image's. 1 for a CACHED glyph, unless it is too large for a
+        // page and so rasterised smaller.
+        f32 scale = 1.0f;
         u32 request = NO_GLYPH_REQUEST;
     };
 
