@@ -59,8 +59,9 @@ Dynamic and kinematic bodies and characters get a `scene::interpolated_transform
 last two fixed steps. Physics adds it (starting at the pose the entity has when its body component arrives), keeps it
 current and removes it again; a static body never has one, and a body that falls asleep holds still in it. An entity
 whose components make no body (below), or that waits for an asset or for room under the body limit, loses it until it
-has a body, so it is drawn where it is. A script's `Transform.Interpolated` gives such an entity, and one with a static
-`rigid_body`, its world transform; an entity with colliders alone has no `rigid_body`, and there it throws.
+has a body, so it is drawn where it is. A script's `Transform.Interpolated` gives the pose that is drawn: the blend for
+an entity with the component and for what hangs on it, and the world transform for every other entity, one with a static
+`rigid_body` or with colliders alone included.
 <!-- doc-content:syntax:end -->
 
 ## At a glance

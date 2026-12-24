@@ -47,9 +47,8 @@ Types, fields, and state are described in the reference sections below.
 
 `scripting_bindings_subsystem` is an `engine_subsystem` the runtime and the editor add before `initialise()`. Its
 `startup` (step 16) builds a `binding_context` from the `engine_context` (world, components, scenes, physics, audio,
-assets, input, window, checks, stats, the game UI runtime) and fills every bindings-owned slot of the runtime's table
-(`debugDraw` stays null: the engine does not publish its `renderer::debug_draw` yet, so `Diagnostics.Draw.*` is a silent
-success), wraps the filled slots in counting thunks (outside Distribution) and asks the scripting runtime to wrap its
+assets, input, window, checks, stats, the debug drawer, the game UI runtime) and fills every bindings-owned slot of the
+runtime's table, wraps the filled slots in counting thunks (outside Distribution) and asks the scripting runtime to wrap its
 own 21 core entries the moment `script_runtime::initialise` fills them, before the table is validated and before the
 game assembly loads, so every call the load makes is counted. `begin_frame` re-wraps only if something refilled the core
 entries behind the runtime's back, and applies the deferred scene fix-ups; `shutdown` stops the wrapping and releases
@@ -91,7 +90,7 @@ and compiled, `stubs::stub_thunk` otherwise, so the table is always complete and
 | `query_end` | once the scope has closed and the runtime flushed its deferred commands, applies the scene fix-ups the locked entries queued |
 | `component_add` | checks a `LocalTransform` payload first (below); then, for the active scene's `Parent` component on an entity without one, marks the entity with `scene::expect_reported_parent_edit` before forwarding, then reports the write |
 | `component_remove` | the same for removing the `Parent` component of an entity that has one |
-| `component_set` | checks a `LocalTransform` payload first (below); then forwards, and reports a `Parent` write; a set fires no scene observer, so there is nothing to mark |
+| `component_set` | checks a `LocalTransform` payload first (below); then forwards; a set of a live `Parent` fires no scene observer, so the hook reads the old link first and, when the write succeeded, calls `scene::repair_reported_parent_write` and reports the write |
 
 Before anything else, `component_add` and `component_set` check a `LocalTransform` payload, also for an entity reserved
 in the open query scope, before the core entry applies or queues it. Position and scale must be finite and the rotation
@@ -107,14 +106,15 @@ The `Parent` handling of the three component hooks acts only on the main thread,
 only for that scene's `Parent` component; every other write that passes the pose check is forwarded untouched. An
 unlocked world fires the scene's observer inside the forwarded call, a locked one at the flush, and the mark makes the
 scene repair the edit without its own C++-worded WARN ([raw parent
-edits](../../scene/guides/scenes-and-hierarchy.md#raw-parent-edits)). A successful write is reported once per frame, in
-the script's own words:
+edits](../../scene/guides/scenes-and-hierarchy.md#raw-parent-edits)). A set takes the
+entity off the old parent's list at once and leaves the new link to the same repair, also in an open query scope and
+after a deferred move.
 
-```text
-a script wrote the Parent component of entity 5:1; use Transform.SetParent(parent, keepWorld, index) to parent entities (reported once per frame)
-```
+With the .NET host the managed side reports a successful write, because it knows which script's callback is running: one
+warning for each script type of a loaded assembly. A caller of the table without that host gets the hook's own warning,
+once per frame.
 
-The entity is printed as `index:generation`. The call is idempotent: a slot that already points at its thunk is left
+The call is idempotent: a slot that already points at its thunk is left
 alone, and each interposer is re-installed over whatever it already covered, so a second call neither double-counts
 nor chains a hook behind itself. In Distribution only the four interposers are installed.
 `is_scope_hook_installed(api)` tells whether the `query_end` interposer is in place; it turns false when the core
@@ -124,6 +124,13 @@ slots were refilled without a wrap, the signal to call `wrap_with_counters` agai
 > Fill the table before `script_runtime::initialise`: the subsystem's startup refuses a table with a null
 > bindings-owned slot (`TABLE_INCOMPLETE`), the handshake validates size, version, hash and the core entries, and
 > the managed side caches the pointers. Re-filling later only takes effect after a runtime re-initialisation.
+
+**Debug drawing.** `diagnostics_draw_line`, `_box`, `_sphere` and `_text` check their arguments before they look for a
+drawer, so a mistake is `INVALID_ARGUMENT` in every build: a vector or duration that is not finite, a negative duration
+or radius, or a box rotation that the pose rule above refuses. A usable box rotation that is not of unit length is
+normalised, and a null one is the identity. A valid call without a drawer (rendering disabled or compiled out, or a
+Distribution build) succeeds and draws nothing. Colours arrive packed, so `Diagnostics.Draw.Pack` checks the channels in
+C#.
 
 ## The status protocol
 

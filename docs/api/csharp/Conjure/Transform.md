@@ -23,17 +23,16 @@ public readonly struct Transform
 <!-- doc-content:notes:start -->
 Parent an entity with [`SetParent`](#function-setparent). A script can also write the
 [`Parent`](../Conjure.Components/Parent.md) component itself, with `Entity.AddComponent`, `Entity.SetComponent` or
-`Entity.RemoveComponent`, but that is not the way to parent. Each such write makes the Console show a warning under
-the category `bindings`, at most once a frame, naming the entity by its index and generation:
+`Entity.RemoveComponent`, but that is not the way to parent. The first such write of each script type makes the Console
+show a warning that names the script and the entity and points to `SetParent`.
 
-```text
-a script wrote the Parent component of entity <index:generation>; use Transform.SetParent(parent, keepWorld, index) to parent entities (reported once per frame)
-```
+The engine repairs the hierarchy after such a write, before the frame is drawn. The entity keeps its local pose, so its
+place in the world changes with the parent. A parent that does not exist, that lies below the entity, or that would make
+the hierarchy too deep turns the entity into a root. `SetParent` does all of this at once, keeps the world pose
+unless you tell it not to, and places the entity among its siblings.
 
-Adding or removing the component is repaired: the engine updates the parent's list of children and the entity's depth
-in the hierarchy. Setting a new value on an existing `Parent` component changes the link without that repair, so the
-children of the old and new parents, and the entity's depth, can be wrong. `SetParent` does all of this at once, keeps
-the world pose when you ask it to, and places the entity among its siblings.
+To let a camera follow a moving body smoothly, read [`Interpolated`](#property-interpolated) of the body in
+`OnLateUpdate`.
 <!-- doc-content:notes:end -->
 
 ## Constructors

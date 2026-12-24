@@ -27,7 +27,7 @@ the asset pipeline. It owns exactly one per-frame hot path, `scene.propagate_tra
 | S4 | **Propagation recomputes an entity when its chunk's `local_transform` changed, its chunk carries `transform_dirty`, or its parent recomputed this run.** The last fact is a per-entity `transform_state::lastUpdateRun` stamp written by the parent's level pass and read after the level join; the parent's visit also sets the child's `transform_state::pending` mark, so the child's level finds the row without a parent lookup per row (3.4). `render_world_transform` is written in the same pass (R3, `06_engine_loop.md` 3.2). | Chunk-granular change detection has no false negatives; the stamp carries dirtiness down the tree with O(1) random access and no allocation. |
 | S5 | **Transform companions are a unit.** Every entity with `local_transform` also has `world_transform`, `render_world_transform` and `transform_state`; `scene` adds them together, and an observer repairs raw adds. An ancestor without `local_transform` contributes identity (its children are positioned in world space). | One rule, no "optional world transform" branches in the hot pass. |
 | S6 | **Cascaded destroy is observer-driven through the ECS deferred buffer; the scene never recurses.** `observe_destroyed` enqueues `destroy_entity(child)` per child; the ECS drains until empty. `scene::destroy()` queues for `scene.destroy_pending` (FRAME_END); `scene::destroy_now()` is the editor/test path. | Binding per `ARCHITECTURE.md` 4.4 and `01_ecs.md` D9; depth is bounded by the drain loop, not the C++ stack. |
-| S7 | **All hierarchy mutation goes through `scene` (`set_parent`, `create_entity`, instantiate, destroy).** Raw `world.add/remove<parent>` is tolerated: observers queue a repair that `scene.apply_hierarchy_changes` (TRANSFORM, EXCLUSIVE, before propagation) applies in the same frame with one WARN per frame. Amended 2026-12-16: a script's raw add, remove or set of `parent` goes through the bindings' component interposers (beside the query-end interposer) and logs one WARN per frame worded for C#; an add or a remove is marked before it is forwarded, so its repair does not log the C++ WARN as well. A raw `set` changes the link without the repair; that is left for later (#283). | Scripts can reach the raw ECS (`03_scripting.md`); a stale tree may never be the result. |
+| S7 | **All hierarchy mutation goes through `scene` (`set_parent`, `create_entity`, instantiate, destroy).** Raw `world.add/remove<parent>` is tolerated: observers queue a repair that `scene.apply_hierarchy_changes` (TRANSFORM, EXCLUSIVE, before propagation) applies in the same frame with one WARN per frame. Amended 2026-12-16: a script's raw add, remove or set of `parent` goes through the bindings' component interposers (beside the query-end interposer) and logs one WARN per frame worded for C#; an add or a remove is marked before it is forwarded, so its repair does not log the C++ WARN as well. Amended 2026-12-25 (#283): a raw `set` of a live `parent` fires no observer, so the bindings report it to the scene (`repair_reported_parent_write`), which repairs it like an add; the WARN names the calling script, once per script type. | Scripts can reach the raw ECS (`03_scripting.md`); a stale tree may never be the result. |
 | S8 | **Scene and prefab files are JSON: a small header plus `ecs::write_archive_json` output.** Entities are written in hierarchy order (roots by root order, children by sibling order) and each entity's component keys in name order (`01_ecs.md` D14; code sweep 2026-11-12, F606); unknown components round-trip verbatim (`unresolved_components`) in the same order. Save -> load -> save is byte-identical unless the load repaired a rotation (2.3). | One archive pipeline (`01_ecs.md` D10); diffable files that do not depend on the registration order of the build that saved them; plugin data survives. |
 | S9 | **Prefab instances are fully materialised.** The instance root carries `prefab_instance { asset_ref<prefab_asset> }`, every entity of the instance carries `prefab_link { uuid assetGuid }`. Nested prefabs are baked into the outer prefab's archive with their markers. Overrides are computed by `prefab::diff`, not stored. | Scenes load without resolving prefabs; no override-record format in v1; `apply`/`revert`/`unpack` are simple archive operations. |
 | S10 | **`scene_snapshot` is an in-memory `entity_archive` plus roots order, settings and structure version.** No file form. | Play/stop needs 10k entities captured and restored under 50 ms; `ops.copy` on typed bytes is a memcpy per column. |
@@ -363,8 +363,12 @@ component out and draws every entity from its `world_transform`: a row that hold
 drawn from them still has its `INTERPOLATED_SUBTREE` flag, so the first run after the switch rewrites its render pose
 from its world pose, and its children's. Until 2026-12-23 "disabled" drew the component's current pose (alpha 1),
 which is the entity's place only while fixed steps keep the component current. The engine sets the switch once from
-`time.interpolatePhysics` (8); the editor's play controller sets it every frame, off while editing, while play is
-paused and before the first fixed step after play starts or resumes (`04_editor.md` 3.7). A game with
+`time.interpolatePhysics` (8); the editor's play controller sets it when play changes state, off while editing, while
+play is paused and before the first fixed step after play starts or resumes (`04_editor.md` 3.7). For that first step it
+calls `enable_interpolation_after(completedSteps)` at Play and Resume (amended 2026-12-25, #372): interpolation is then
+on from the first frame whose `fixedStepIndex` is past that count. `interpolation_enabled(completedSteps)` answers for
+the frame's count before the pass has run, so a script that asks for the drawn pose in `Update` gets the answer the pass
+gives later in the frame. A game with
 `time.interpolatePhysics` off draws an entity with a body that a script moves between two fixed steps at its new place
 at once.
 
@@ -413,6 +417,20 @@ parent), `set<local_transform>` computed now when `keepWorld` (reads are legal w
 and increments `mExpectedRepairs`. The `parent` observers decrement that counter before warning, so repairs that
 originate here are silent; everything else in this section applies unchanged, and the tree is correct by the end
 of the same frame's TRANSFORM phase.
+
+**Writes over a live `parent` (amended 2026-12-25, #283).** A write into an existing component is no structural change,
+so no observer sees it. The bindings read the old link before they forward a script's `component_set` of `parent` and
+then call `repair_reported_parent_write(target, previous)` (4.3):
+
+- Under a new parent, the child leaves the old parent's `children` at once, so destroying the old parent before the
+  repair does not take the child with it. The rest waits for this pass, as for a raw add, and keeps the local transform.
+- Under the same parent, a new `siblingIndex` moves the child in the list at once, so a later `set_parent` wins.
+- A write after a `deferred_set_parent` whose commands were flushed takes over its repair, the unlink from the original
+  parent included; otherwise that repair would wait for an intent that no longer exists.
+- A dead or null parent, a cycle or a hierarchy that would be too deep makes the child a root of the scene it was in, with
+  a WARN.
+
+A write through the span of a query scope is seen by nobody and is not repaired.
 
 **Adopting raw entities (amended 2026-12-15).** A loose entity (a raw ECS entity: alive, without `parent` and not a
 root) that gains a scene component joins the tree as the last authored root (`SCENE_ID_AUTHORED`), so `roots()`,
@@ -840,7 +858,9 @@ namespace conjure::scene {
         public:
             void run(ecs::system_context &context);                 // body of scene.propagate_transforms
             void set_interpolation_enabled(bool enabled) noexcept; // time.interpolatePhysics; off: render = world
+            void enable_interpolation_after(u64 completedSteps) noexcept;   // off until a step past that count (#372)
             [[nodiscard]] bool interpolation_enabled() const noexcept;
+            [[nodiscard]] bool interpolation_enabled(u64 completedSteps) const noexcept;   // for a frame's step count
             [[nodiscard]] const propagation_stats &last_stats() const noexcept;
             [[nodiscard]] ecs::system_desc describe();            // name, phase, flags, reads/writes
     };
@@ -1065,8 +1085,8 @@ dependencies; `asset_type_registry::register_type`, `importer_registry::register
 
 **Offers to `engine` (06_engine_loop.md 3.1, 3.4, 8):** `scene_manager(world, assets)`, `register_components` and
 `register_asset_types` at startup step 10 (before `scan()` at 17, R33), `register_systems` (step 18), synchronous `load`
-at step 20, `unload_all` at shutdown step 2, `set_interpolation_enabled(config. interpolatePhysics)` (the editor sets it
-each frame instead, 3.4), `layer_table` from `project.json`, `propagation_stats` for `frame_stats`. The
+at step 20, `unload_all` at shutdown step 2, `set_interpolation_enabled(config. interpolatePhysics)` (the editor's play
+controller sets it at each change of the play state instead, 3.4; `transform_get_interpolated` reads it, 15 3.2), `layer_table` from `project.json`, `propagation_stats` for `frame_stats`. The
 `renderer_subsystem` owns `engine.render_bounds` (SYNC, `MAIN_THREAD | RUNS_WHILE_PAUSED`), added with or without a
 renderer (the bounds come from the mesh asset, not the GPU: the null device and rendering disabled have it, a build
 without the renderer has none): it adds or rewrites `local_bounds` from the loaded mesh asset's bounds on every

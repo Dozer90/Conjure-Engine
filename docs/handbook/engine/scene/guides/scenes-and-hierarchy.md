@@ -124,13 +124,9 @@ counts them in one WARN per pass:
 ```
 
 That wording suits C++ code. A script writes the `Parent` mirror (`AddComponent`, `RemoveComponent` or
-`SetComponent`) through the core component entries, and the bindings' interposers over those entries
-([The native table](../../bindings/guides/native-table.md#filling-a-table-by-hand)) report the write in the
-script's own words instead, once per frame, naming the entity as `index:generation`:
-
-```text
-a script wrote the Parent component of entity 5:1; use Transform.SetParent(parent, keepWorld, index) to parent entities (reported once per frame)
-```
+`SetComponent`) through the core component entries. The bindings
+([The native table](../../bindings/guides/native-table.md#filling-a-table-by-hand)) report that in the script's own
+words instead, once for each script type, with the name of the script and `Transform.SetParent` as the way to go.
 
 So that the scene's WARN does not count the same edit again, the interposer calls
 `expect_reported_parent_edit(target)` before it forwards an add or a removal: the next parent ADDED or REMOVED event
@@ -145,10 +141,19 @@ fixture.step();
 CHECK(logs.contains(core::log_level::WARN, "1 raw parent edit(s)"));
 ```
 
+**Writing over a `parent` that is there** fires no observer. Code that does so reports it with
+`repair_reported_parent_write(target, previous)` after the write, handing over the old component, as the bindings do for
+a script's `SetComponent`. The local transform stays, and:
+
+- under a new parent, the entity leaves the old parent's `children` at once, so destroying the old parent does not
+  destroy it. The next hierarchy pass adds it to the new parent and corrects depth and activity;
+- under the same parent, a new `siblingIndex` moves it among its siblings at once;
+- a null or dead parent, a cycle or a hierarchy that would be too deep makes it a root of the scene it was in, with a
+  WARN.
+
 > [!WARNING]
-> A script's `SetComponent` of `Parent` on an entity that already has one fires no scene observer: the bindings
-> report it, but the scene does not repair it, so the `children` cache and the depth tags keep the old link. Scripts
-> parent with `Transform.SetParent(parent, keepWorld, index)`.
+> A write nobody reports leaves the `children` cache and the depth tags on the old link: `parent` through a query's
+> column, or a script's `ComponentQuery` span. Use `set_parent`, or `Transform.SetParent` in a script.
 
 ## Creating, moving and destroying
 
@@ -262,7 +267,10 @@ a moved root touches its subtree and nothing else, and a steady scene costs a fe
 `sceneManager.transforms().last_stats()` reports what the last run did (`propagation_stats`:
 `entitiesVisited`, `worldRecomputed`, `renderRecomputed`, `chunksVisited`, `chunksSkipped`, `levels`);
 `set_interpolation_enabled(bool)` switches the physics interpolation of `render_world_transform` (the engine
-forwards its `interpolatePhysics` setting). `compute_world_transform(scene, entity)` is the same maths for one
+forwards its `interpolatePhysics` setting). Only fixed steps write the poses it blends, so after a pause they are old:
+`enable_interpolation_after(completedSteps)` draws world poses until the frame's `fixedStepIndex` is past that count. The
+editor calls it at Play and Resume, and turns interpolation off at Pause and Stop. `interpolation_enabled(completedSteps)`
+answers for a frame before its propagation has run. `compute_world_transform(scene, entity)` is the same maths for one
 entity, computed now.
 
 > [!WARNING]
@@ -285,6 +293,7 @@ entity, computed now.
 | `result<void> set_parent(entity child, entity parent, bool keepWorld = true, u32 index = APPEND_CHILD)` | reparent |
 | `result<void> deferred_set_parent(ecs::command_buffer &, entity child, entity parent, bool keepWorld = true, u32 index = APPEND_CHILD)` | reparent from a locked world |
 | `void expect_reported_parent_edit(entity target)` | the next parent ADDED or REMOVED event on `target` was reported by its caller: repaired, left out of the raw-edit WARN |
+| `void repair_reported_parent_write(entity target, parent previous)` | after a live `parent` was written over and reported: repairs the hierarchy and keeps the local transform |
 | `result<void> set_sibling_index(entity, u32)`, `set_root_order(span<const entity>)` | ordering |
 | `result<void> add_transform(entity, const local_transform & = {})` | gives an entity a transform and its companions |
 | `result<void> set_local_transform(entity, const local_transform &)`, `set_local_transform(entity, const math::transform &)`, `set_world_transform(entity, const math::transform &)` | pose edits; the `math::transform` overload takes what `local_transform_of` returns, and a bare `{}` must name its type |

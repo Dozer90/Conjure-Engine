@@ -30,7 +30,7 @@ call counters, marshalling rules and the subsystem that installs it all before `
 | B11 | **C# exceptions carry the status and the native message.** `NativeCheck.ThrowIfFailed(status)` reads `diagnostics_last_error` and throws `ConjureNativeException` or a subclass (`EntityNotAliveException`, `AssetNotLoadedException`, `NotSupportedException`, `InvalidOperationException` for `WRONG_THREAD`/`NOT_IN_PHASE`/`STRUCTURE_LOCKED`). Predicates (`IsAlive`, `IsPlaying`, `HasComponent`) never throw for dead entities; they return false. Since U1 (amended 2026-12-16; `19_ui_system.md` 8.7) `NativeCheck` asks `Conjure.Ui`'s `UiStatusMapping` first (`READ_ONLY` -> `UiReadOnlyException`), maps `INSTANCE_NOT_ALIVE` and `CONTRACT_MISMATCH` to `UiInstanceNotAliveException` and `UiContractMismatchException`, and leaves `KIND_MISMATCH` to `ConjureNativeException`. | Unity-like ergonomics; the D11 guard turns unhandled exceptions into logged faults, never crashes. |
 | B12 | **`Conjure.Modules.Registry` is read-only and index-based.** Four entries (`count`, `find`, `info`, `name`) over `modules::module_registry`; no load/unload from scripts. | Loading modules is an editor command with undo semantics (R14); scripts only need "is feature X present". |
 | B13 | **A `modules_*` group exists.** ARCHITECTURE 4.6 listed eight non-core prefixes; the registry needs a ninth, named for what it is rather than hidden under `diagnostics_`. With the hierarchy half of `entity_*` (2.3) bindings owns ten groups (R64 amends R26). As built it owns fifteen (`BINDINGS_GROUP_COUNT`): wave 3 added `camera`, `render` and `rendering`, U0 `time` and U1 `ui` (2.3; amended 2026-12-16). | Prefix = C# static class; `Diagnostics.Modules` would mislead. |
-| B14 | **Debug drawing is `diagnostics_draw_*`.** Lines/boxes/spheres go to `renderer::debug_draw` through `engine_context::renderer` (no-op success when null); text goes to the engine's `debug_overlay_layer` and is a no-op in Distribution. | The `feature_test` `DebugDrawProbe` needs it; debug draw is a diagnostic facility, not gameplay rendering. |
+| B14 | **Debug drawing is `diagnostics_draw_*`.** Lines, boxes, spheres and text go to `renderer::debug_draw`, which `engine_context::debugDraw` publishes outside Distribution (no-op success when null). Arguments are checked either way (amended 2026-12-25, #367; 3.2). | The `feature_test` `DebugDrawProbe` needs it; debug draw is a diagnostic facility, not gameplay rendering. |
 
 Rejected: a second generated table for bindings (two hashes, two handshakes); source-generated C# wrappers (03 11);
 per-entry `std::function` thunks (allocation and an indirect call per binding); exceptions as the status channel
@@ -121,7 +121,7 @@ CONJURE_NATIVE_FN(transform, set_parent,           int32_t,  (uint64_t entity, u
 CONJURE_NATIVE_FN(transform, get_world,            int32_t,  (uint64_t entity, conjure_transform *out))
 CONJURE_NATIVE_FN(transform, set_world,            int32_t,  (uint64_t entity, const conjure_transform *value))  // local = inverse(parentWorld) * value
 CONJURE_NATIVE_FN(transform, set_parent_ex,        int32_t,  (uint64_t entity, uint64_t parent, int32_t keepWorld, int32_t index))  // struct.
-CONJURE_NATIVE_FN(transform, get_interpolated,     int32_t,  (uint64_t entity, conjure_transform *out))          // physics-written; without it a physics entity's world pose, else COMPONENT_MISSING (3.2)
+CONJURE_NATIVE_FN(transform, get_interpolated,     int32_t,  (uint64_t entity, conjure_transform *out))          // the world pose drawn this frame; the simulation's in a fixed step (3.2)
 
 // entity_* beyond core (hierarchy, tag, layer, guid, enabled: need scene::scene)
 CONJURE_NATIVE_FN(entity,    set_name,             int32_t,  (uint64_t entity, const char *utf8, int32_t length))   // scene::name (interned); see the names paragraph below
@@ -572,13 +572,27 @@ to the physics world, whose command queue refuses a non-finite value with `INVAL
 shape-cast and overlap entries check their own floats and rotation; only writes through a `ComponentQuery` span bypass
 every check.
 
-`transform_get_interpolated` reads `interpolated_transform`, which physics gives an entity only while it has a body that
-moves (`14_physics.md` 3.3 step 6). An entity with a `rigid_body` or a `character_controller` and no
-`interpolated_transform`, one that waits for its body (its collider asset still loading, no collider yet, the body
-limit) or one whose body is STATIC, gets its world transform instead, which is where the scene draws it, so a script
-that follows it reads that pose and not an error in every frame. An entity with neither component is
-`COMPONENT_MISSING`, as before (amended 2026-12-23, #349). Built without the physics module, the entry knows neither
-component and answers `COMPONENT_MISSING` for every entity without `interpolated_transform`.
+`transform_get_interpolated` gives the world pose the scene draws in this frame (amended 2026-12-25, #372; until then it
+gave `interpolated_transform.current`, the last step's pose, so a camera that followed a body moved in steps). Propagation
+runs after `Update` and `LateUpdate`, so the entry cannot read `render_world_transform`, which still holds the last
+frame. It walks up to the nearest entity, itself included, that holds `interpolated_transform`, blends that component's
+two poses with the frame's `interpolationAlpha`, and carries the result down through the local transforms:
+
+- The position comes from the composed matrices, as the picture does, so it is right below a rotated and scaled parent
+  too. Rotation and signed scale compose as in `World`, since a matrix loses the axis of a mirrored scale and the
+  rotation of an axis scaled to 0. A pose cannot express shear.
+- It equals `World` when no entity in the chain holds the component, in a fixed step, and while interpolation is off for
+  the frame (`13_scene.md` 3.4), so in the editor too before the first step after Play or Resume.
+- `COMPONENT_MISSING` means no `local_transform`, as for `World`. An entity physics does not move is no error any more.
+
+The walk allocates nothing. `physics` is not asked, so a build without that module answers the same way.
+
+**Debug drawing checks its arguments** (amended 2026-12-25, #367). A vector or a duration that is not finite is
+`INVALID_ARGUMENT` naming the argument, and so are a negative duration or radius, and a box rotation that
+`scene::storable_rotation` refuses, the rule of the transform writes above; a usable rotation outside tolerance is
+normalised, so it no longer stretches the box. The entries check before they look for a drawer, so a mistake shows in a
+Distribution build and without a renderer too. Colours are packed in C#: `Diagnostics.Draw.Pack` refuses a channel that
+is not finite, which the packing would have turned into 0, and clamps the rest to 0 to 1.
 
 ### 3.3 Structural routing while a query scope is open (R5)
 
@@ -619,6 +633,14 @@ fails: an earlier refusal is never given as the reason for a later failure. It c
 the resolved component id, not the C# type, so a script's own mirror of `LocalTransform` gets the same
 `InvalidOperationException`, "... rejected <T>: <reason>", and on a reserved entity the hint that the entity will exist
 when the query closes and needs a valid pose.
+
+A script's write of `Parent` keeps the hierarchy right (amended 2026-12-25, #283). An add and a remove fire the scene's
+observers. A set of a live component fires none, so the interposer reads the old link, forwards the call, and on success
+hands both to `scene::repair_reported_parent_write` (`13_scene.md` 3.7): the lists are repaired before the frame's
+transforms, also inside a query scope, and the local transform stays. The WARN names the calling script and comes once
+per script type and loaded assembly: `ScriptCall` notes the class whose callback runs, nested callbacks and UI handlers
+included, and `Entity.AddComponent`, `SetComponent` and `RemoveComponent` report through it. The native hook keeps its
+WARN of once per frame only for a caller without the .NET host.
 
 `entity_spawn` checks every supplied local transform, with the caller's stride or a broadcast, before it binds an asset,
 reserves an id or creates an entity; a bad one is `-INVALID_ARGUMENT` "components[i]: ..." and nothing is created.
@@ -1008,7 +1030,7 @@ One file per public header plus the topic files of `08_testing.md` 5.2 (`test_bi
 | `test_call_counters.cpp` | `count_matches_inl_line_count`, `descriptor_order_is_inl_order`, `thunk_increments_and_forwards_return`, `thunk_forwards_every_argument_kind`, `wrap_is_idempotent`, `reset_zeroes_all`, `function_name_matches_descriptor`, `distribution_span_is_empty`; one offline case over `tests/binding_exclusions.json`, which needs no downloaded assets and no scene run: "binding_exclusions.json names existing entries, each once, with a one-line reason" (the committed file, read through `testing::load_binding_exclusions`: `schema` 1, an `exclusions` array, every `function` names a native entry and appears once, every `reason` is non-empty and on one line). The rules themselves are `tests/support/tests/engine/test_binding_exclusions.cpp` (inline documents: a schema other than 1, no array, a stale name, a repeat, a missing, empty or multi-line reason, each refused with its own message; a missing or broken file) |
 | `test_native_api_entries.cpp` | `test_native_table_complete` (null context: every slot non-null, every stub returns `-NOT_SUPPORTED` naming the entry; full headless context: no stub for a compiled-in group), `native_api_entries - owned groups are exactly the documented fourteen`, `core_slots_untouched_by_fill`, `test_generated_manifest_matches` (count, order, names, groups, signatures, hash against `docs/generated/native_api_manifest.json`), `override_of_filled_owned_slot_warns`, `plugin_fill_kept_for_compiled_out_group` |
 | `test_bindings_subsystem.cpp` | `startup_before_scripting_post_startup`, `startup_without_scripting_is_noop`, `table_incomplete_fails_startup_and_unwinds`, "a scene unload clears the residency" (one additive scene holds the world's only entities, so its unload leaves nothing alive), "an additive unload keeps the residency of the others" (the holds outlive an additive unload and end with the last scene's; an entity of no scene record keeps them past the last record's unload until `unload_all`; an entity spawned under the last scene's root dies with it and ends them; `unload_all` ends them), "the game assembly load at startup is counted" (the hook wraps before the load, a hot reload counts each call once, a runtime initialised again is wrapped before its load, `shutdown` unbinds the hook), "a core refill outside initialise gets the hook and the counters back at begin_frame", `shutdown_safe_after_failed_startup`, `begin_frame_clears_rate_limit_bits` |
-| `test_transform_bindings.cpp` | `get_set_local_roundtrip`, `set_local_stamps_change_detection`, `world_matrix_composes_parent_chain_depth_8`, `set_world_computes_local_against_parent`, `set_parent_keeps_world_by_default`, `set_parent_ex_index_and_no_keep`, `interpolated_missing_is_component_missing`, `dead_entity_status_and_single_debug_log`, `10k_set_local_allocation_free` |
+| `test_transform_bindings.cpp` | `get_set_local_roundtrip`, `set_local_stamps_change_detection`, `world_matrix_composes_parent_chain_depth_8`, `set_world_computes_local_against_parent`, `set_parent_keeps_world_by_default`, `set_parent_ex_index_and_no_keep`, "transform - interpolated gives World without physics and blends the two physics poses", the "regression - #372 ..." cases (fixed updates and stale poses, mirrored and flat children, a deep child against the drawn matrix without allocating), `dead_entity_status_and_single_debug_log`, `10k_set_local_allocation_free` |
 | `test_entity_bindings.cpp` | "Entity.Find and Name answer a scene's authored names" (2.3), `set_name_find_roundtrip`, `parent_root_children_protocol_with_small_buffer`, `enabled_toggles_disabled_tag`, `tag_hash_equals_fnv1a64`, `layer_set_get_find`, `guid_get_find`, `find_by_tag_counts_without_buffer`, `duplicate_copies_subtree_and_scripts_deep`, `create_many_parents_all` |
 | `test_prefab_scene_bindings.cpp` | `request_load_applies_at_frame_begin_not_immediately`, `additive_keeps_existing_entities`, `is_load_pending_until_batch_complete`, `unknown_path_scene_not_found`, `loaded_paths_and_roots_protocol`, `prefab_instantiate_requires_loaded`, `instantiate_with_local_and_parent`, `instantiate_many_roots_distinct`, `source_of_and_is_instance_root`, `payload_not_archive_is_prefab_invalid` |
 | `test_span_scope_routing.cpp` | `structural_requests_inside_scope_land_in_deferred_commands` (prefab, create_many, set_parent, set_enabled: `command_count` grows, world unchanged; duplicate is refused with `STRUCTURE_LOCKED` and records nothing), `span_over_1000_transforms_stays_valid_until_query_end` (column pointer identity before/after the requests, 08 5.2), `query_end_flushes_in_request_order`, `non_structural_writes_apply_immediately_inside_scope`, `instantiate_inside_scope_returns_alive_id`, `dead_at_flush_is_skipped`, `phase_end_force_close_flushes` |
@@ -1016,7 +1038,7 @@ One file per public header plus the topic files of `08_testing.md` 5.2 (`test_bi
 | `test_audio_bindings.cpp` | `play_sets_request_and_sync_starts_voice` (`null_backend_stats`), `stop_pause_resume_states`, `is_playing_reflects_previous_sync`, `play_on_playing_restarts`, `one_shot_requires_loaded_clip`, `group_and_master_gain_roundtrip`, `clip_duration_from_payload`, `no_source_is_component_missing` |
 | `test_input_bindings.cpp` | `inject_key_visible_next_frame_block` (pressed one frame, then held), `inject_mouse_and_gamepad`, `cursor_mode_roundtrip_on_null_window`, `cursor_mode_bad_value_is_invalid_argument`, `gamepad_name_protocol` (connected slot named, disconnected slot empty), `clipboard_roundtrip_on_null_window` (R57), "an empty clipboard reads as zero bytes, not NOT_FOUND", "without a window the clipboard read fails NOT_SUPPORTED" |
 | `test_asset_bindings.cpp` | `ref_get_state_version_without_loading`, `load_holds_handle_release_drops_it`, `load_twice_is_noop`, `type_mismatch_rejected`, `find_and_path_of_roundtrip`, `load_blocking_warns_once_per_frame`, `ref_bind_returns_stable_slot`, `type_id_matches_make_asset_type_id`, `unload_event_releases_everything` |
-| `test_diagnostics_bindings.cpp` | `check_reports_into_registry_with_frame`, `last_error_code_and_message_protocol`, `draw_without_renderer_is_silent_success`, `draw_with_null_device_appends_expected_vertex_counts`, `frame_stats_block_matches_latest_sample`, `call_count_entry_matches_span` |
+| `test_diagnostics_bindings.cpp` | `check_reports_into_registry_with_frame`, `last_error_code_and_message_protocol`, `draw_without_renderer_is_silent_success`, the "regression - #367 ..." cases (bad arguments named without a drawer, a box rotation normalised, 10k lines without an allocation), `draw_with_null_device_appends_expected_vertex_counts`, `frame_stats_block_matches_latest_sample`, `call_count_entry_matches_span` |
 | `test_modules_bindings.cpp` | `count_and_load_order`, `find_known_unknown`, `info_record_fields`, `name_protocol`, `manifest_only_static_modules_listed` (R18) |
 | `test_bindings_managed.cpp` `[dotnet]` | `facade_calls_increment_counters`, `exception_type_per_status`, `dead_entity_predicates_false_setters_throw`, `assetref_find_load_isloaded`, component lookups and nested layout hashes (2.6, including five unresolved component ids without the renderer), `setcomponent_with_assetref_binds_slot`, `modules_registry_lists_sample_plugin`, `input_inject_seen_next_frame` |
 | `tests/downloaded/test_feature_test_scene.cpp` (08 6.1; `[downloaded][scripting]`) | "feature_test_scene - 600 frames: every component type present, every binding called, every check passed": after 600 headless frames with the real CLR, every `native_function_id` not listed in `tests/binding_exclusions.json` has `call_count > 0`, and every listed one has `call_count == 0` (an excluded entry that is called fails: it is reachable, so its exclusion is removed; Distribution keeps no counters and skips this part); no ERROR logged; `checks().all_passed()` with at least 120 checks. It reads the file through the shared `testing::binding_exclusions` helper, so a broken rule fails it too |

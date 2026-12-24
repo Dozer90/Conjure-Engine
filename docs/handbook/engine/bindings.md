@@ -200,9 +200,7 @@ probes the `[dotnet]` tests drive, among them `BindingRecordSizeProbe` (every AB
 
 ### Open items
 
-`renderer::debug_draw` is not exposed through
-`engine_context`, so `Diagnostics.Draw.*` is a silent success in applications; a command-buffer prefab adoption
-path with expected-repair accounting would remove the bindings-owned fix-up queue; `script_component` has no
+A command-buffer prefab adoption path with expected-repair accounting would remove the bindings-owned fix-up queue; `script_component` has no
 reflection description, so the `ScriptComponentHandle` mirror cannot resolve. `entity_duplicate` inside a query
 scope answers `STRUCTURE_LOCKED` because `entity_archive::capture` refuses a locked world; a deferred form
 (reserve the copy at once, copy the subtree onto it when the scope ends) would also need prefab-guid repair.

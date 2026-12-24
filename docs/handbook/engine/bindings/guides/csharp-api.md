@@ -131,10 +131,23 @@ hierarchy or the scene file's order; give entities you look up a unique name. Wi
 returns any one of the live entities a script named.
 `Transform` reads and writes `LocalTransform` and the world pose: `Position`, `Rotation`, `Scale` and `Local`
 (one call each way), `World` and `WorldMatrix`, `Forward`, `Right`, `Up`, `Translate`, `Rotate`, `LookAt`,
-`Interpolated` (the pose of the last fixed step physics wrote; the world pose for an entity with a rigid body or a
-character that physics does not move). The hierarchy half: `Parent`,
+`Interpolated` (the pose drawn this frame, [below](#the-drawn-pose)). The hierarchy half: `Parent`,
 `SetParent(parent, keepWorld = true, index = -1)`, `ChildCount`, `GetChildren(Span<Entity>)`, `Entity.Root`,
 `Enabled`, `Tag`, `HasTag`, `Layer`, `Guid`, `Duplicate()`, `Entity.CreateMany(count, span, parent)`.
+
+<a id="the-drawn-pose"></a>
+**The drawn pose.** `Interpolated` is where the entity is drawn in this frame, so a camera that follows a moving body
+reads it in `OnUpdate` or `OnLateUpdate`: `World` moves only with a fixed step, and a camera on it stutters. A moving
+body blends between its last two physics poses, and a child follows its nearest moving ancestor. The position is the
+drawn one below rotated and scaled parents too; rotation and signed scale compose as in `World`, and shear, which a
+`TransformData` cannot hold, is left out. Without a moving body in the chain, in `OnFixedUpdate`, and with the project's
+`interpolatePhysics` off it gives `World`. So it does in the editor until the first fixed step after Play or Resume.
+
+**Writing `Parent`.** Parent with `SetParent`, which moves the entity at once and can keep its world pose. A script that
+adds, sets or removes the `Parent` component itself keeps the local pose, and the engine repairs the lists of children
+and the depth before the frame's transforms are computed. A dead parent, a cycle or a hierarchy that would be too deep
+makes the entity a root, with a warning. A warning also names the script, once for each script type. A write through a
+`ComponentQuery` span has no warning and no repair, so never move entities that way.
 
 Every pose a script hands over is checked before anything changes: `Transform`'s `Local`, `World`, `Position`,
 `Rotation` and `Scale`, `Rigidbody.Teleport` and `MoveKinematic`, `Prefab.Instantiate(parent, local)` and `Entity.Spawn`
@@ -328,11 +341,14 @@ order `FrameBegin` to `FrameEnd`); `Diagnostics.LastError(out status)` reads the
 `Modules.Registry` lists every discovered module as `ModuleInfo { Name, Version, State, Kind, FeatureFlags, IsLoaded }`;
 it is read-only, loading is the editor's and the project's business.
 
-> [!NOTE]
-> `Diagnostics.Draw.Line`, `Box` and `Sphere` validate their arguments and are counted, but draw nothing in an
-> application yet: the engine does not publish its `renderer::debug_draw` to the bindings. A hand-built
-> `binding_context` with `debugDraw` set does
-> draw. `Diagnostics.Draw.Text` draws nothing in any configuration (no world-space text renderer in v1).
+`Diagnostics.Draw.Line`, `Box`, `Sphere` and `Text` draw in world space for one frame, or for `seconds`. They draw in
+Debug and Development builds, the editor included, when a renderer runs, and do nothing in Distribution. Their arguments
+are checked everywhere, also where nothing is drawn, and `ArgumentException` names the bad one:
+
+- every vector and duration must be finite, and a duration or a radius at least 0;
+- a box's rotation follows the rule of `Transform`: finite and longer than 1e-6, normalised when it is not of unit
+  length. `default(Quaternion)` is refused; pass `Quaternion.Identity` for a box along the axes;
+- every channel of a colour must be finite; values outside 0 to 1 are clamped.
 
 ## Data-oriented scopes
 

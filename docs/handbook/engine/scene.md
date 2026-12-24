@@ -131,8 +131,8 @@ parent's level and read after the join), or when an interpolated pose is involve
 unstamped (`chunksSkipped`). Both matrices are written in one visit: `render` is the lerp of `interpolated_transform`
 for the entity itself, `parentRender * local` below one, and the world matrix elsewhere; the `INTERPOLATED_SUBTREE` bit
 carries the mode down the tree. With interpolation disabled (`set_interpolation_enabled(false)`, which the editor uses
-while editing, while play is paused and before the first fixed step after play starts or resumes) the poses are left out
-and every row is drawn from its world matrix. A transformless ancestor contributes the identity but does not cut the
+while editing and while play is paused, and `enable_interpolation_after`, which it uses at Play and Resume to wait for
+the first fixed step) the poses are left out and every row is drawn from its world matrix. A transformless ancestor contributes the identity but does not cut the
 chain. Dirty tags are removed through the grain command buffers, so the second frame after a structural change
 recomputes the moved rows once more and the pass is allocation-free from the third; the ECS scheduler keeps its stage
 scratch in the phase state, so the whole TRANSFORM phase is gated with `CONJURE_CHECK_NO_ALLOCATIONS` in the tests.
