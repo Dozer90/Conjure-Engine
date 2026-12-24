@@ -493,6 +493,7 @@ TEST_SUITE("editor/scene_assets") {
         (void) editor.ok("component.add", core::json::object({
           {"entity", entity},
           {"type", "conjure.renderer.mesh_renderer"},
+          {"value", core::json::object({{"castsShadows", false}})},     // without a value nothing is written
         }));
         editor.pump(5);
         CHECK(state_of(editor, texture) == asset_state::UNLOADED);
