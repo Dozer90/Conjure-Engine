@@ -37,6 +37,7 @@ set(CONJURE_ENGINE_PUBLIC_HEADERS
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/engine/layer_stack.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/engine/log_category.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/engine/main_camera.h
+    ${PROJECT_SOURCE_DIR}/engine/include/conjure/engine/model_prefab.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/engine/project.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/engine/ui_event_router.h
 )

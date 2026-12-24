@@ -30,6 +30,7 @@
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/engine_error.h"
+#include "conjure/engine/model_prefab.h"
 #include "conjure/engine/project.h"
 #include "conjure/renderer/components.h"
 #include "conjure/renderer/debug_draw.h"
@@ -50,6 +51,7 @@
 #include "conjure/scene/prefab.h"
 #include "conjure/scene/register.h"
 #include "conjure/scene/scene.h"
+#include "conjure/scene/scene_error.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/text/glyph_pool.h"
 #include "engine/engine_services.h"
@@ -2007,6 +2009,152 @@ TEST_SUITE("engine/renderer_subsystem") {
         // that reads its world.
     }
 
+    TEST_CASE("model_prefab_converter - the hierarchy keeps every parent, name and signed local transform") {
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        renderer::model_asset model = {};
+        model.set_name("Forest");
+        renderer::model_node tree = {};
+        tree.name = "Pine";
+        tree.localTransform.position = math::vec3(1.0f, 2.0f, 3.0f);
+        tree.localTransform.scale = math::vec3(2.0f, -3.0f, 4.0f);
+        renderer::model_node leaf = {};
+        leaf.name = "Needles";
+        leaf.localTransform.position = math::vec3(0.0f, 1.0f, 0.0f);
+        leaf.localTransform.rotation = math::quat(0.0f, 1.0f, 0.0f, 0.0f);
+        leaf.localTransform.scale = math::vec3(-1.0f, 0.5f, 1.0f);
+        bool several = false;
+        SUBCASE("the two roots become siblings under a named identity root") {
+            several = true;
+            leaf.parent = model.add_node(tree);
+            model.add_node(leaf);
+            renderer::model_node rock = {};
+            rock.name = "Rock";
+            model.add_node(rock);
+        }
+        SUBCASE("a child precedes its parent") {
+            model.add_node(leaf);
+            model.add_node(tree);
+            // Parsing and add_node enforce parent-first order. Exercise the converter directly by changing
+            // the test's own mutable model after construction. Only its public view is const.
+            const_cast<renderer::model_node &>(model.nodes().front()).parent = 1;
+        }
+
+        model_prefab_converter converter(*app.context().components);
+        const auto document = converter.convert(model);
+        CONJURE_REQUIRE_OK(document);
+        CHECK(converter.stats().nodes == (several ? 4u : 2u));
+        scene::prefab_asset asset = {};
+        asset.archive = document.value().archive;
+        asset.name = document.value().name;
+        asset.id = core::uuid::generate();
+        scene::scene &target = app.context().scenes->active();
+        const auto instance = scene::prefab::instantiate(target, asset);
+        CONJURE_REQUIRE_OK(instance);
+        ecs::entity pine = instance.value();
+        if (several) {
+            CHECK(target.name_of(pine).view() == "Forest");
+            CHECK(target.local_transform_of(pine) == math::transform{});
+            const auto roots = target.tree().children_of(pine);
+            REQUIRE(roots.size() == 2);
+            CHECK(target.name_of(roots[1]).view() == "Rock");
+            pine = roots[0];
+        }
+        CHECK(target.name_of(pine).view() == tree.name);
+        CHECK(target.local_transform_of(pine) == tree.localTransform);
+        const auto children = target.tree().children_of(pine);
+        REQUIRE(children.size() == 1);
+        CHECK(target.name_of(children[0]).view() == leaf.name);
+        CHECK(target.local_transform_of(children[0]) == leaf.localTransform);
+    }
+
+    TEST_CASE("model_prefab_converter - a single unnamed root takes the model name") {
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        renderer::model_asset model = {};
+        model.set_name("Cedar");
+        model.add_node(renderer::model_node{});
+        model_prefab_converter converter(*app.context().components);
+        const auto document = converter.convert(model);
+        CONJURE_REQUIRE_OK(document);
+        scene::prefab_asset asset = {};
+        asset.archive = document.value().archive;
+        asset.id = core::uuid::generate();
+        auto &target = app.context().scenes->active();
+        const auto instance = scene::prefab::instantiate(target, asset);
+        CONJURE_REQUIRE_OK(instance);
+        CHECK(target.name_of(instance.value()).view() == "Cedar");
+    }
+
+    TEST_CASE("model_prefab_converter - an unnamed node stays distinct from a sibling named node_1") {
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        renderer::model_asset model = {};
+        renderer::model_node root = {};
+        root.name = "Tree";
+        renderer::model_node child = {};
+        child.parent = model.add_node(root);
+        model.add_node(child);
+        child.name = "node_1";
+        model.add_node(child);
+
+        model_prefab_converter converter(*app.context().components);
+        const auto document = converter.convert(model);
+        CONJURE_REQUIRE_OK(document);
+        scene::prefab_asset asset = {};
+        asset.archive = document.value().archive;
+        asset.id = core::uuid::generate();
+        scene::scene &target = app.context().scenes->active();
+        const auto instance = scene::prefab::instantiate(target, asset);
+        CONJURE_REQUIRE_OK(instance);
+        const auto children = target.tree().children_of(instance.value());
+        REQUIRE(children.size() == 2);
+        CHECK(target.name_of(children[0]) == core::string_id(""));
+        CHECK(target.name_of(children[1]).view() == "node_1");
+    }
+
+    TEST_CASE("model_prefab_converter - the common root counts towards the scene depth limit") {
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        renderer::model_asset model = {};
+        renderer::model_node node = {};
+        for (u32 index = 0; index < scene::MAX_HIERARCHY_DEPTH; ++index) {
+            node.parent = model.add_node(node);
+        }
+        model_prefab_converter converter(*app.context().components);
+        CONJURE_REQUIRE_OK(converter.convert(model));
+        model.add_node(renderer::model_node{});
+        CONJURE_CHECK_ERROR(converter.convert(model), scene::scene_error::HIERARCHY_TOO_DEEP);
+    }
+
+    TEST_CASE("model_prefab_converter - cycles and invalid indices fail before producing a prefab") {
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        renderer::model_asset model = {};
+        renderer::model_node node = {};
+        SUBCASE("a parent cycle") {
+            node.parent = model.add_node(node);
+            model.add_node(node);
+            // As in the forward-parent case, the underlying nodes belong to a mutable local model.
+            const_cast<renderer::model_node &>(model.nodes().front()).parent = 1;
+        }
+        SUBCASE("a missing parent") {
+            model.add_node(node);
+            const_cast<renderer::model_node &>(model.nodes().front()).parent = 7;
+        }
+        SUBCASE("a missing mesh") {
+            node.mesh = 0;
+            model.add_node(node);
+        }
+        SUBCASE("a missing material") {
+            node.mesh = model.add_mesh(core::uuid::generate());
+            node.materials[0] = 0;
+            model.add_node(node);
+        }
+        model_prefab_converter converter(*app.context().components);
+        CONJURE_CHECK_ERROR(converter.convert(model), scene::scene_error::BUILDER_INVALID);
+    }
+
     TEST_CASE("model_prefab_converter - nodes become prefab nodes with renderer components") {
         application app(engine_test::make_desc(engine_test::inline_config()));
         CONJURE_REQUIRE_OK(app.initialise());
@@ -2043,6 +2191,11 @@ TEST_SUITE("engine/renderer_subsystem") {
             CHECK(converter.stats().nodes == 3);
             CHECK(converter.stats().meshRenderers == 1);
             CHECK(converter.stats().lights == 1);
+            CHECK(converter.stats().cameras == 0);
+
+            model_prefab_options options = {};
+            options.importCameras = true;
+            CONJURE_REQUIRE_OK(converter.convert(model, {}, options));
             CHECK(converter.stats().cameras == 1);
 
             // An empty model still yields a usable one-node prefab.

@@ -1028,6 +1028,9 @@ nav:
                   - "layer_stack": handbook/engine/engine/layer-stack/layer-stack.md
               - "log_category.h": handbook/engine/engine/log-category.md
               - "main_camera.h": handbook/engine/engine/main-camera.md
+              - "model_prefab.h":
+                  - handbook/engine/engine/model-prefab.md
+                  - "model_prefab_options": handbook/engine/engine/model-prefab/model-prefab-options.md
               - "project.h":
                   - handbook/engine/engine/project.md
                   - "project": handbook/engine/engine/project/project.md

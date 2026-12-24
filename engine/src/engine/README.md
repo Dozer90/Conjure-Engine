@@ -170,6 +170,13 @@ Disabled and inactive entities are kept up to date; a steady state changes nothi
 nothing beyond the growth of that set.
 `test_renderer_subsystem.cpp` runs the cases on the null device and with rendering disabled.
 
+`convert_model_to_prefab` in `conjure/engine/model_prefab.h` turns a model into a scene prefab with the
+game's component registry. The archive borrows the registry. Each node keeps its name, including an empty
+name, its local transform with signed scale, its mesh and material ids and its light.
+Set `model_prefab_options::importCameras` to include cameras.
+Several roots share one identity root named after the model. The builder orders children after parents
+and rejects cycles. An empty model keeps a single placeholder root. See `docs/design/13_scene.md` 3.13.
+
 `ui_subsystem` (`docs/design/19_ui_system.md` 4.1, 17.3) owns the game's `ui::ui_runtime`, published as
 `engine_context::ui`. Its startup registers the UI asset types before the asset scan and, in a project with
 `ui.registry` and no router a host installed first, installs the subsystem as the application's `ui_event_router`:
