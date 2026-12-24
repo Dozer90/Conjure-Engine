@@ -5,21 +5,21 @@
 
 <!-- doc-content:purpose:start -->
 Text in your game's UI is drawn with a font. Every project can use the engine font, Inter, without importing anything.
-For a font of your own, you add its font file and a font document that describes it. This page covers both, the two
-settings that size the text renderer, and what happens when text has no font.
+For a font of your own, you add its font file and a font document that describes it. This page covers both, the ways a
+font can be drawn, fallback fonts, licences, and what to do when text shows as boxes.
 <!-- doc-content:purpose:end -->
 
 <!-- doc-content:body:start -->
 ## The engine font
 
-Conjure comes with one font, Inter, in its regular face. Its font document is at this path:
+Conjure comes with one font, Inter. Its font document is at this path:
 
 ```text
 engine://fonts/inter/inter.font.json
 ```
 
-It draws the characters of the `LATIN_1` and `GENERAL_PUNCTUATION` glyph sets ([Glyph sets](#glyph-sets)), and its
-licence is the SIL Open Font License 1.1.
+It draws every character Inter has, among them Latin, Greek and Cyrillic letters and the euro sign, but no Chinese,
+Japanese or Korean ones. Its licence is the SIL Open Font License 1.1.
 
 The engine font is part of Conjure, not of your project:
 
@@ -37,7 +37,8 @@ was empty ([Authoring UI with an agent](authoring-ui-with-an-agent.md)).
 
 ## Adding a font of your own
 
-1. Put the font file in your project's `assets` folder, for example `assets/fonts/PixelHero-Regular.ttf`.
+1. Put the font file, a `.ttf` or an `.otf`, in your project's `assets` folder, for example
+   `assets/fonts/PixelHero-Regular.ttf`.
 2. Put its licence text beside it, for example `assets/fonts/OFL.txt`.
 3. Beside them, save a font document, a text file whose name ends in `.font.json`, such as
    `assets/fonts/pixel-hero.font.json`.
@@ -58,19 +59,75 @@ was empty ([Authoring UI with an agent](authoring-ui-with-an-agent.md)).
   "render": {
     "mode": "DYNAMIC"
   },
-  "glyphs": {
-    "sets": ["LATIN_1", "GENERAL_PUNCTUATION", "CURRENCY"]
-  }
+  "fallback": ["engine://fonts/inter/inter.font.json"]
 }
 ```
 
 The editor imports the document as a **Font** and the font file as a **Font file**. A label names the font by the
-document's path, `assets://fonts/pixel-hero.font.json`.
+document's path, `assets://fonts/pixel-hero.font.json`. A character Pixel Hero lacks is drawn with Inter, its
+[fallback](#fallback-fonts).
+
+## Choosing how a font is drawn
+
+`render.mode` says how the font's characters become pictures:
+
+| Mode | Good for | What to know |
+|---|---|---|
+| `DYNAMIC`, the default | body text, numbers, chat, player names | Sharp at every size, and every character of the font file works. The game draws characters as it runs, so it ships the font file's contents and FreeType, the library that draws them. |
+| `SDF` | titles that grow and shrink, large text | One picture of each character serves all sizes. Small text looks softer, and sharp corners get a little round. |
+| `RASTER` | pixel fonts, games with a fixed resolution | Sharp at the sizes you list, softer between them. |
+
+If you are not sure, keep `DYNAMIC`.
+
+`SDF` and `RASTER` fonts are **baked**: the import draws their characters once and stores them in pages. The game then
+ships neither the font file nor FreeType for them, which some licences ask for. In return, they draw only the characters
+you list ([Which characters a font draws](#which-characters-a-font-draws)).
+
+**An SDF font** needs only `"render": { "mode": "SDF" }`. If the edges of very large text look rough or round, raise
+`render.sdf.bakeEmPx`.
+
+**A RASTER font** needs its sizes. List the `size` of every label that uses the font:
+
+```json
+"render": {
+  "mode": "RASTER",
+  "raster": { "sizes": [16, 32], "scales": [0.667, 0.833, 1, 1.333, 2] }
+}
+```
+
+The interface grows and shrinks with the window ([Sizes on any screen](ui-elements.md#sizes-on-any-screen)), so each size
+is baked at each scale. A window's scale is its height divided by 1080, or its width divided by 1920 when that is
+smaller: a window of 1600 by 900 has the scale 0.833. The scales above are the ones you get when you leave `scales` out.
+They fit windows 1280 by 720, 1600 by 900 (a new project's), 1920 by 1080, 2560 by 1440 and 3840 by 2160.
+
+**A pixel font** has one size it was drawn for. Bake only that one, at the scale 1, without smoothing:
+
+```json
+"raster": { "sizes": [16], "scales": [1], "antialias": false }
+```
+
+Each pixel is then fully on or off.
+
+Without `sizes`, the font is baked for text of 16 pixels only. The import does not mention it. Text at a size that was
+not baked is scaled from the next larger one, or from the largest when there is none, and looks soft. While you work,
+the Console says so, once for each baked size it had to scale:
+
+```text
+RASTER_SCALE_MISS: font Pixel Hero (regular) has no glyphs baked for 24 px, so that text is scaled from its 26.75 px ones and looks soft; add the size to 'render.raster.sizes' or the scale to 'render.raster.scales' of the font document
+```
+
+> [!NOTE]
+> In the editor's Game panel the interface is scaled to the panel, whatever size that has. A `RASTER` font usually looks
+> soft there, and the Console says so. Judge it in the exported game, and do not add sizes for the panel.
+
+A font whose characters do not fit its pages fails to import with `FONT_BAKE_FAILED`, and the message says what to
+change: fewer glyph sets, sizes or scales, a smaller `bakeEmPx`, or `DYNAMIC`. Chinese, Japanese and Korean fonts have so
+many characters that `DYNAMIC` is nearly always the right mode for them.
 
 ## The font document
 
-The document is the font's settings: which file to read, which characters to draw, and its licence. Conjure reads it
-strictly:
+The document is the font's settings: which files to read, how to draw them, and the licence. Only `format`, `version`
+and `faces.regular` are required:
 
 | Member | What it holds | When you leave it out |
 |---|---|---|
@@ -78,23 +135,32 @@ strictly:
 | `version` | always `1` | the import fails |
 | `name` | the family's name, which the export's notices show | the family name inside the font file, else the document's file name without `.font.json` |
 | `faces.regular` | the font file, as a path relative to the document | the import fails |
-| `licence` | the licence: `type`, `file`, `copyright` and `notice` ([The licence](#the-licence)) | the licence is **Not declared** |
-| `render.mode` | how glyphs are drawn: `DYNAMIC` | `DYNAMIC` |
-| `render.hinting` | `LIGHT` snaps outlines to whole pixels vertically only; `NONE` leaves them as they are | `LIGHT` |
-| `render.subpixelBelowPx` | below this size in pixels, each glyph is drawn at four positions within a pixel, so small text spaces evenly; `0` turns it off (up to 4096) | `24` |
-| `glyphs.sets` | the glyph sets the font draws, each named once | `LATIN_1` and `GENERAL_PUNCTUATION` |
+| `faces.bold`, `faces.italic`, `faces.boldItalic` | the font files of the other styles. Labels draw the regular face in this version, so these only make your game larger for now | that style draws with the regular face |
+| `licence` | the licence ([The licence](#the-licence)) | the licence is **Not declared**, and the font cannot ship |
+| `render.mode` | `DYNAMIC`, `RASTER` or `SDF` ([Choosing how a font is drawn](#choosing-how-a-font-is-drawn)) | `DYNAMIC` |
+| `render.hinting` | `LIGHT` snaps outlines to whole pixels vertically only; `NONE` leaves them as they are. An `SDF` font takes only `NONE` | `LIGHT`, or `NONE` for `SDF` |
+| `render.subpixelBelowPx` | below this size in pixels, each character is drawn at four positions within a pixel, so small text spaces evenly; `0` turns it off (up to 4096) | `24` |
+| `render.raster.sizes` | `RASTER`: up to 256 text sizes to bake | 16 pixels |
+| `render.raster.scales` | `RASTER`: up to 256 scales to bake each size at | `[0.667, 0.833, 1, 1.333, 2]` |
+| `render.raster.antialias` | `RASTER`: `false` for hard edges without grey pixels | `true` |
+| `render.sdf.bakeEmPx` | `SDF`: the size in pixels the characters are baked at, up to 4096. Larger keeps more detail and takes more room | `48` |
+| `render.sdf.spreadPx` | `SDF`: how many baked pixels the picture reaches past the edge of a character, 2 to 32 | `6` |
+| `glyphs.sets`, `glyphs.ranges` | the characters you expect to draw ([Which characters a font draws](#which-characters-a-font-draws)) | `LATIN_1` and `GENERAL_PUNCTUATION` |
+| `atlas.pageSize`, `atlas.maxPages`, `atlas.paddingPx` | the pages of a baked font: their width in pixels (a power of two, 256 to 4096), how many it may fill, and the gap between characters (0 to 8) | `1024`, `16` and `1` |
+| `fallback` | fonts to ask for characters this one lacks ([Fallback fonts](#fallback-fonts)) | none |
 | `notes` | your own text; Conjure ignores it | |
 
-`render.raster`, `render.sdf` and `atlas` hold the settings of render modes that later versions of Conjure add. They
-are checked and kept, but a `DYNAMIC` font does not use them.
+You can keep the settings of a mode you do not use, such as `render.sdf` in a `DYNAMIC` font. They wait there until you
+switch.
 
-What the strict reading refuses:
+A document can also hold `render.dynamic.prewarm`, `glyphs.closure` and `origin`. They are for lists and records that
+tools write beside a font, so you can leave them out.
+
+Conjure reads the document strictly, so a typing mistake never goes unnoticed. It refuses:
 
 - a member the document does not define (`FONT_MEMBER_UNKNOWN`), or one written twice (`FONT_MEMBER_DUPLICATE`);
-- a member that a later version adds, such as `faces.bold`, `faces.italic` or `glyphs.ranges`
-  (`FONT_NOT_YET_SUPPORTED`);
-- `render.mode` `RASTER` or `SDF`, which this version does not draw (`FONT_MODE_NOT_SUPPORTED`): use `DYNAMIC`;
 - a value of the wrong kind or outside its range (`FONT_VALUE_INVALID`);
+- the mode `MSDF`, a name kept for later (`FONT_MODE_NOT_SUPPORTED`);
 - a file path with an empty, `.` or `..` part between its `/` separators, or one that holds `\`, `:` or a control
   character (`FONT_PATH_INVALID`). A path may go down into a folder below the document, never up out of it.
 
@@ -104,25 +170,46 @@ file. Fix the document, save it, and the editor imports it again.
 
 ## Font files
 
-A font file is a `.ttf` file. Conjure checks it as it imports it, and the import fails, saying why, when the file:
+A font file is a `.ttf` or an `.otf` file. Conjure checks it as it imports it, and the import fails, saying why, when
+the file:
 
 - is not a font, or is cut short;
 - is a font collection;
-- has CFF outlines, as most `.otf` files do: Conjure reads TrueType outlines only;
+- stores its outlines in the newer CFF2 form, which some variable `.otf` fonts use. Get the static `.ttf` or `.otf` files
+  of the font instead;
 - has no Unicode character map, or draws none of the printable ASCII characters;
 - has characters built from other characters (such as "é" from "e" and its accent) in a way that never ends or takes far
   too long to draw. The message speaks of a **composite glyph**. The file is damaged or was made to do harm: get the
   font again from its maker.
 
-The font document runs the same check on the file its `faces.regular` names. The document fails to import with
-`FONT_FACE_MISSING` when it cannot read that file, and with `FONT_FACE_INVALID` when the file fails the check.
+The font document runs the same check on every file its `faces` name, and fails to import with `FONT_FACE_INVALID` when
+one fails. When it cannot read the regular file, it fails with `FONT_FACE_MISSING`. When it cannot read another one, it
+warns, and that style draws with the regular face.
+
+A **variable font** holds many weights in one file. Conjure draws its default one only and says so in a warning, so use
+the font's static files for the weight you want.
 
 A font file never ships on its own. It goes into your game inside the font document that names it, so a font file that
 no document names takes no room in your export.
 
-## Glyph sets
+## Which characters a font draws
 
-`glyphs.sets` lists the blocks of characters the font draws:
+It depends on the mode:
+
+- **A `DYNAMIC` font** draws every character its files have. You need no list.
+- **A baked font** (`RASTER` or `SDF`) draws only the characters you list, and only those its files have.
+
+You list characters by set, by range, or both:
+
+```json
+"glyphs": {
+  "sets": ["LATIN_1", "GENERAL_PUNCTUATION"],
+  "ranges": [[8364, 8364], [9824, 9831]]
+}
+```
+
+A range is the number of its first and its last character: 8364 is the euro sign, and 9824 to 9831 are the card suits.
+The sets are:
 
 | Set | Characters |
 |---|---|
@@ -139,14 +226,49 @@ no document names takes no room in your export.
 | `CJK_UNIFIED` | U+4E00 to U+9FFF |
 | `HANGUL` | U+AC00 to U+D7AF |
 
-The font draws only the characters of its sets. A character outside them, or one of them that the font file has no
-glyph for, draws as a missing-glyph box. The import does not warn about such characters.
+A character the font lacks is drawn with a [fallback font](#fallback-fonts). When none has it either, it shows as the
+font's missing-character sign, usually a box. While you work, the Console names it, once for each font and character:
 
-Kerning, the spacing a font file gives particular pairs of letters such as "AV", is kept for the characters below
-U+3000. The sets from `CJK_SYMBOLS` on start at U+3000 or above, so they are not kerned.
+```text
+TEXT_CHARACTER_MISSING: neither font Pixel Hero nor its fallbacks have U+20AC (€), so it draws as the missing-character box; add a font that has it to the font document's 'fallback' list
+```
+
+The import does not warn when a set or a range holds characters the font file lacks.
+
+**Kerning** is the space a font adds or takes away between two letters, such as "AV". Conjure keeps it for the characters
+you list, in a `DYNAMIC` font too, so list the ones your texts use most. It covers characters below U+3000, up to 1024
+of them; past that, the import warns and spaces the rest evenly.
 
 If the Console warns that a font "is drawn without kerning", its kerning data is too large to read for all these
 characters. The font works, but its letters are spaced evenly. Fewer sets can bring the kerning back.
+
+## Fallback fonts
+
+A font rarely has every character your game may need: a pixel font has no Japanese, and a player can type anything into
+a name. List other font documents in `fallback`, and Conjure asks them for what this font lacks:
+
+```json
+"fallback": [
+  "assets://fonts/noto-sans-jp.font.json",
+  "engine://fonts/inter/inter.font.json"
+]
+```
+
+- They are asked in order, and the first one that has the character draws it. A fallback can have fallbacks of its own,
+  which are asked right after it.
+- Each font keeps its own mode. A `RASTER` pixel font with a `DYNAMIC` fallback works well: the game's own texts look
+  right, and a player's name shows boxes only for characters that no font in the list has. Inter has no Chinese,
+  Japanese or Korean ones, so add a font that does if your players may type them.
+- The line keeps the height of the label's own font, so a fallback with much taller letters can reach past it.
+- Every font in the list ships with your game, and so does its licence.
+
+A path that names no font document in the project is a warning at the import. The font still works, but it cannot be
+exported until you add the document or take the path out. A font cannot name itself, or the same font twice.
+
+> [!WARNING]
+> Two fonts must not list each other, directly or through a third font. Neither of them loads then, and all their text
+> draws as boxes. The **Assets** panel shows **Cyclic dependency** as their status. Take one of them out of the other's
+> list. If each needs the other's characters, give both the same third font as a fallback instead.
 
 ## The licence
 
@@ -158,17 +280,33 @@ The `licence` member says what your game's export lists for the font:
 | `file` | the licence text, a path like `faces.regular`'s |
 | `copyright` | one line, such as `Copyright (c) 2026 The Pixel Hero Authors` |
 | `notice` | any text that must travel with the font |
+| `noticeFile` | a NOTICE file that must travel with the font, as Apache-2.0 asks when the font has one; a path like `file`'s |
 
-The type decides what the export writes for the font into `CONTENT_NOTICES.txt` ([Exporting](exporting.md)):
+The type decides whether an export may ship the font, and what it writes for it into `CONTENT_NOTICES.txt`
+([Exporting](exporting.md)):
 
-| `type` | What the export lists |
+| `type` | Can it ship? | What the export lists |
+|---|---|---|
+| `OFL-1.1`, `Apache-2.0`, `MIT`, `Ubuntu-font-1.0` | yes, with the text of its licence | the family and its path, the licence's name, the copyright line, the text of the licence and of the NOTICE file, and the notice |
+| `CC0-1.0` | yes | the family and its path, the licence's name and the notice |
+| `COMMERCIAL_EMBED`, for a licence that lets a game hold the font file | yes | the family and its path, the licence's name and the notice, only when there is a notice |
+| `COMMERCIAL_BAKED`, for a licence that allows pictures of the characters only | as `RASTER` or `SDF`, not as `DYNAMIC` | the same |
+| `COMMERCIAL_DESKTOP`, for a licence that covers no games | no | |
+| `UNDECLARED` | no | |
+
+You can import, edit and play with a font under every type. Only an export that includes the font checks the licence, and
+it stops with one of these reasons:
+
+| The export says | What to do |
 |---|---|
-| `OFL-1.1`, `Apache-2.0`, `MIT`, `Ubuntu-font-1.0` | the family and its path, the licence's name, the copyright line, the licence file's text and the notice |
-| `CC0-1.0` | the family and its path, the licence's name and the notice |
-| `COMMERCIAL_EMBED`, `COMMERCIAL_BAKED`, `COMMERCIAL_DESKTOP`, `UNDECLARED` | the family and its path, the licence's name and the notice, only when there is a notice |
+| `its licence is not declared` | set `licence.type` |
+| `does not let a game ship the font` | use another font, or set the type of the licence you have bought for the game |
+| `does not let a game ship the font file, which a DYNAMIC font does` | set `render.mode` to `RASTER` or `SDF` |
+| `goes with the game, and the export has no text of it` | save the licence as a text file and name it in `licence.file` |
+| `the NOTICE file its licence names cannot be read` | put the file back, or correct `licence.noticeFile` |
 
-When the licence file cannot be read, the font still imports, with a warning, and carries no licence text. A licence
-file that is not UTF-8 text fails the import (`FONT_LICENCE_INVALID`).
+A licence or NOTICE file that cannot be read is a warning at the import. One that is not UTF-8 text fails the import
+(`FONT_LICENCE_INVALID`).
 
 > [!IMPORTANT]
 > Conjure does not read your licence: it lists what the type asks for. Make sure the font's licence lets you ship it
@@ -176,27 +314,38 @@ file that is not UTF-8 text fails the import (`FONT_LICENCE_INVALID`).
 
 ## Text settings
 
-Conjure draws each glyph at the size it is shown, the first time it is needed, and keeps the image in a shared pool of
-pages. Two settings in the `ui.text` section of `project.json` size that work:
+A `DYNAMIC` font draws each character at the size it is shown and keeps the picture in a pool of pages that all such
+fonts share. Baked fonts have pages of their own and need no settings here. Two settings in the `ui.text` section of
+`project.json` size that work:
 
 | Setting | Default | What it does |
 |---|---|---|
-| `ui.text.dynamic_pool_pages` | `16` | how many pages the pool holds, from 1 to 16383. Each page is 512 by 512 pixels of one byte each, a quarter of a megabyte, shared by every font. |
-| `ui.text.rasterise_per_frame` | `256` | how many new glyph images Conjure draws in one frame, at least 1. Past it, a glyph the pool holds at another size is drawn from the nearest size, scaled, until a later frame draws it at its own size. |
+| `ui.text.dynamic_pool_pages` | `16` | how many pages the pool normally holds, from 1 to 16383. Each page is 512 by 512 pixels, a quarter of a megabyte. |
+| `ui.text.rasterise_per_frame` | `256` | how many new pictures Conjure draws in one frame, at least 1. Past it, a character the pool holds at another size is drawn from the nearest size, scaled, until a later frame draws it at its own size. |
 
 Conjure reads both when the project opens, so a change takes effect the next time it opens. The Project settings
 panel shows them but does not edit them ([Project settings](project-settings.md#ui)).
 
-When every page is full, the page drawn least recently is cleared for new glyphs. When every page holds a glyph drawn
-in this very frame, there is no room: a new glyph draws as a missing-glyph box, and the Console shows one warning,
-under the category `text`, with your page count in it:
+Conjure draws the texts of your screens ahead of time, with what each frame leaves of that second number, so a menu that
+opens for the first time does not hold up the game.
+
+When every page is full, the page used least recently is cleared for new characters. When one frame needs more than the
+pool holds, the pool grows, up to four times its size, and the Console says so once:
 
 ```text
-every one of the glyph pool's 16 pages holds a glyph drawn this frame: glyphs that find no room draw as missing-glyph boxes; raise ui.text.dynamic_pool_pages
+TEXT_POOL_OVER_BUDGET: the text of one frame needs more than the glyph pool's 16 pages, so the pool grows, to 64 pages at most, until that text is gone; raise ui.text.dynamic_pool_pages
 ```
 
-Raise `ui.text.dynamic_pool_pages` until the boxes go. Each size of a glyph is an image of its own, so text shown at
-many sizes, and large text, needs the most room.
+Nothing looks wrong then, and an extra page goes away once no text has needed it for 60 frames. Raise the setting
+if your game shows that much text often. Only when even four times the pages are too few do new characters draw as boxes,
+with one more warning:
+
+```text
+each of the 64 pages the glyph pool can grow to holds a glyph drawn this frame: glyphs that find no room draw as missing-glyph boxes; raise ui.text.dynamic_pool_pages
+```
+
+Each size of a character is a picture of its own, so text shown at many sizes, and large text, needs the most room. An
+`SDF` font suits such text better.
 
 ## Text with no font
 
@@ -228,8 +377,9 @@ the game starts, and the text of labels without a font draws as missing-glyph bo
 An export puts a font into your game only when the game uses it:
 
 - A font that a label names ships because the label's document needs it.
+- A font in the `fallback` list of a font that ships also ships.
 - The `ui.default_font` font ships only when at least one label has no font of its own. A game whose labels all name
-  their fonts does not carry the default font, even when it is set.
+  their fonts does not carry the default font, even when it is set, unless one of those fonts lists it as a fallback.
 
 The Console then says why the default font is in the pack, in a line of the category `engine` such as this one, where
 `<size>` is the cooked font's size:
@@ -241,8 +391,8 @@ export: 'engine://fonts/inter/inter.font.json' (<size> bytes cooked) is in the p
 The exported game's `project.json` keeps `ui.default_font` only when the pack holds that font. Otherwise the setting
 is empty there, so the game never asks for a font it does not have.
 
-Every font of this version draws its glyphs as the game runs, which takes the FreeType component: a game that ships a
-font ships FreeType too ([Exporting](exporting.md#runtime-components)).
+A `DYNAMIC` font needs FreeType to draw its characters, so a game that ships one ships FreeType too
+([Exporting](exporting.md#runtime-components)). A game whose fonts are all `RASTER` or `SDF` does not.
 
 If you build Conjure from source, [Fonts and import](../handbook/engine/text/guides/fonts-and-import.md) in Learn the
 Source explains how fonts are read and drawn inside the engine.
