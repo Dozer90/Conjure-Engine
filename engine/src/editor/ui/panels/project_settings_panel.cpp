@@ -651,8 +651,8 @@ namespace conjure::editor::ui {
         {
             // No pins in project settings: the section headers show none. The labels are sentences ("Max fixed steps
             // per frame"): the slot is as wide as the widest, as long as the values keep 3.16.3's 198 px, which a
-            // vector's three fields need; a label the slot cuts then wraps onto lines of its own (the default 340 px
-            // dock cut "Max frame delta seconds"), so every label reads whole.
+            // vector's three fields need; a label the slot cuts (at the default 340 px dock "Max frame delta seconds")
+            // ends after a whole word and shows whole while the pointer rests on it.
             const kit::kit_context &kit = kit::require_kit();
             const f32 room = kit::property_label_room(std::max(0.0f, kit::available_width()), kit.tokens());
             const f32 labelWidth = std::min(widest_label(file.root(), kit), room);
@@ -692,7 +692,7 @@ namespace conjure::editor::ui {
         support::section_note(section, APPLY_NOTE, kit::colour_token::FAINT);
         {
             const std::string label = display::field_title(FOLDER_KEY);
-            const kit::property_row row(section, field_pointer({}, FOLDER_KEY), {.label = label, .wrapLabel = true});
+            const kit::property_row row(section, field_pointer({}, FOLDER_KEY), {.label = label});
             draw_read_only(row, support::utf8_from_path(project->root_directory()));
             ++mFieldsDrawn;
         }
@@ -727,7 +727,7 @@ namespace conjure::editor::ui {
             // engine numbers them.
             for (usize index = 0; index < members.size(); ++index) {
                 const std::string label = std::to_string(index);
-                const kit::property_row row(body, field_pointer(section, label), {.label = label, .wrapLabel = true});
+                const kit::property_row row(body, field_pointer(section, label), {.label = label});
                 draw_read_only(row, display_text(members[index]));
                 ++mFieldsDrawn;
             }
@@ -758,11 +758,11 @@ namespace conjure::editor::ui {
     ) {
         const std::string pointer = field_pointer(sectionKey, key);
         {
-            // The label in sentence words ("Max fixed steps per frame"), wrapped where the slot would cut it; the row's
-            // tooltip names the member in the file ("time.max_fixed_steps_per_frame in project.json").
+            // The label in sentence words ("Max fixed steps per frame"); the row's tooltip names the member in the file
+            // ("time.max_fixed_steps_per_frame in project.json").
             const std::string label = display::field_title(key);
             const std::string hint = std::format("{} in project.json", file_key(sectionKey, key));
-            kit::property_row row(section, pointer, {.label = label, .hint = hint, .wrapLabel = true});
+            kit::property_row row(section, pointer, {.label = label, .hint = hint});
             if (editable) {
                 draw_field(context, row, sectionKey, key, label, stored);
             } else {
@@ -955,7 +955,7 @@ namespace conjure::editor::ui {
             if (!row.inFile) {
                 hint += std::format(" (engine default {})", row.engineDefault);
             }
-            const kit::property_row_props props = {.label = row.label, .hint = hint, .wrapLabel = true};
+            const kit::property_row_props props = {.label = row.label, .hint = hint};
             const kit::property_row propertyRow(section, row.pointer, props);
             draw_default_field(context, row, propertyRow);
             ++mFieldsDrawn;

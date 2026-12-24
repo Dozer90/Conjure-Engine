@@ -9,6 +9,7 @@
 #include "ui/draw_test_support.h"
 #include "ui/panel_test_support.h"
 
+#include "editor/kit/widget_look.h"
 #include "editor/ui/ui_common.h"
 
 #include "conjure/core/error.h"
@@ -2138,10 +2139,11 @@ TEST_SUITE("editor/ui/panels/theme_editor_panel") {
         CHECK(name_at() == start);
     }
 
-    TEST_CASE("theme_editor_panel - a dragged Chrome section cuts its own labels: their tooltips lead with the words, "
-      "the Colours section's do not") {
+    TEST_CASE("theme_editor_panel - a dragged Chrome section cuts its own labels, which show whole under the pointer, "
+      "the Colours section's are not cut") {
         // C1 round 5: each section keeps its own label width (the owner: "so you can then resize individual
-        // components rather than the whole inspector"), so a file row's tooltip follows its own section's slot.
+        // components rather than the whole inspector"), so a file row's label follows its own section's slot. A cut
+        // one led its row's tooltip until 2026-12-25; since then it shows whole in place (#399).
         editor_test::headless_editor editor = {};
         imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
         editor_test::ui_kit uiKit;
@@ -2193,9 +2195,13 @@ TEST_SUITE("editor/ui/panels/theme_editor_panel") {
         editor_ui_test::drag_with_mouse(from, from - math::vec2(1000.0f, 0.0f), frame);
         settle(2);
         rest_on("viewportBackdrop");
-        CHECK(tooltip_shows("Viewport backdrop: chrome.viewportBackdrop in the theme file"));
+        CHECK(tooltip_shows("chrome.viewportBackdrop in the theme file"));
+        const kit::record_item *revealed = record().find(kit::detail::LABEL_REVEAL_KEY);
+        REQUIRE(revealed != nullptr);
+        CHECK(record().text_of(*revealed) == "Viewport backdrop");
         rest_on("accentSoft");
         CHECK(tooltip_shows("colours.accentSoft in the theme file"));
+        CHECK(record().find(kit::detail::LABEL_REVEAL_KEY) == nullptr);
         scope.set_mouse(math::vec2(-100.0f, -100.0f), false);
         settle(2);
     }
@@ -2361,10 +2367,14 @@ TEST_SUITE("editor/ui/panels/theme_editor_panel") {
         CHECK(tooltip_shows("chrome.status.text in the theme file"));
         rest_on("viewportBackdrop", ImVec2(600.0f, 3800.0f));
         CHECK(tooltip_shows("chrome.viewportBackdrop in the theme file"));
-        // Where the slot cuts a label (a narrow panel), the tooltip leads with the label's words.
+        // Where the slot cuts a label (a narrow panel), the label shows whole in place (#399) and the tooltip still
+        // names its key alone.
         settle(ImVec2(220.0f, 3800.0f), 3);
         rest_on("viewportBackdrop", ImVec2(220.0f, 3800.0f));
-        CHECK(tooltip_shows("Viewport backdrop: chrome.viewportBackdrop in the theme file"));
+        CHECK(tooltip_shows("chrome.viewportBackdrop in the theme file"));
+        const kit::record_item *revealed = record().find(kit::detail::LABEL_REVEAL_KEY);
+        REQUIRE(revealed != nullptr);
+        CHECK(record().text_of(*revealed) == "Viewport backdrop");
         scope.set_mouse(math::vec2(-100.0f, -100.0f), false);
         settle(ImVec2(600.0f, 3800.0f), 2);
     }

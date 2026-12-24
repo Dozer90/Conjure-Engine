@@ -20,9 +20,8 @@
 // name, version, engine version, startup scene, asset and cooked roots, under a note, wrapped to the panel's width,
 // that says when a change applies), then one section per settings object of the file (window, time, physics,
 // rendering, audio, assets, scripting, modules, extensions) and one for the scene's layer names. Sections and rows read
-// as people read them, in sentence words (display_text.h: "Window", "Max fixed steps per frame"), a label its slot
-// would cut wrapped onto lines of its own (kit::property_row_props::wrapLabel), and a row's tooltip names its member
-// in the file ("time.max_fixed_steps_per_frame in project.json"). A section without a member (no
+// as people read them, in sentence words (display_text.h: "Window", "Max fixed steps per frame"), and a row's tooltip
+// names its member in the file ("time.max_fixed_steps_per_frame in project.json"). A section without a member (no
 // layer named, no module's extension) says "None", as an empty list does. The body runs from edge to edge
 // (kit::panel_shell::set_flush), as the Inspector's in the same dock node.
 //

@@ -656,7 +656,7 @@ namespace conjure::editor::kit {
             {"pinned", "The header's pin pressed."},
         }};
 
-        constexpr std::array<prop_desc, 9> PROPERTY_ROW_PROPS = {{
+        constexpr std::array<prop_desc, 8> PROPERTY_ROW_PROPS = {{
             {"label", STRING, "", {}, BOUND, "The label slot's text."},
             {"hint", STRING, "", {}, BOUND, "The row's tooltip."},
             {"marks", RECORD, "{}", {}, BOUND,
@@ -666,7 +666,6 @@ namespace conjure::editor::kit {
             {"lines", INTEGER, "1", {}, FIXED, "Value lines (a matrix's four)."},
             {"readOnly", BOOL, "false", {}, BOUND, "The values take the read-only mark."},
             {"mixed", BOOL, "false", {}, BOUND, "The values take the mixed mark."},
-            {"wrapLabel", BOOL, "false", {}, FIXED, "A label its slot cuts wraps onto more lines, read whole."},
         }};
 
         constexpr std::array<event_desc, 1> PINNED = {{

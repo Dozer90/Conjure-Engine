@@ -10,6 +10,7 @@
 #include "ui/panel_test_support.h"
 
 #include "editor/kit/typography.h"
+#include "editor/kit/widget_look.h"
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/math.h"
@@ -583,21 +584,26 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK_FALSE(label_holds("Max fixed steps per frame: time.max_fixed_steps_per_frame in project.json"));
         hover("/startup_scene");
         CHECK(label_holds("startup_scene in project.json"));
-        // In a narrow panel the slot would cut it: the label wraps and reads whole in the row, so the tooltip still
-        // names the member alone.
+        // In a narrow panel the slot cuts it: the label shows whole in place under the pointer (#399), so the tooltip
+        // still names the member alone.
         frames_at(editor, panel, scope, 300.0f, 2);
         CHECK(label_of("/time/max_fixed_steps_per_frame") == "Max fixed steps per frame");
-        const kit::rect wrappedRow = record().items()[row_index("/time/max_fixed_steps_per_frame")].bounds;
-        scope.set_mouse(math::vec2(wrappedRow.min.x + 30.0f, wrappedRow.min.y + 4.0f), false);
+        const kit::rect cutRow = record().items()[row_index("/time/max_fixed_steps_per_frame")].bounds;
+        CHECK(cutRow.height() == uiKit.kit().tokens().px(kit::metric::ROW));
+        scope.set_mouse(math::vec2(cutRow.min.x + 30.0f, cutRow.min.y + 4.0f), false);
         frames_at(editor, panel, scope, 300.0f, 40);
+        const kit::record_item *revealed = record().find(kit::detail::LABEL_REVEAL_KEY);
+        REQUIRE(revealed != nullptr);
+        CHECK(record().text_of(*revealed) == "Max fixed steps per frame");
         CHECK(label_holds("time.max_fixed_steps_per_frame in project.json"));
         CHECK_FALSE(label_holds("Max fixed steps per frame: time.max_fixed_steps_per_frame in project.json"));
     }
 
-    TEST_CASE("regression - real-window v13-5: at the 340 px dock every label reads whole, wrapped where it is long") {
+    TEST_CASE("regression - real-window v13-5: at the 340 px dock every label is one line, whole under the pointer") {
         // The real window: at the default layout's 340 px the label slot (what leaves the values their 198 px) cut
-        // "Max frame delta seconds", "Forced frame delta seconds" and "Interpolate physics". A label the slot would cut
-        // wraps between words onto lines of its own, the row as tall as they need, its value on the first line.
+        // "Max frame delta seconds", "Forced frame delta seconds" and "Interpolate physics" with nothing to read them
+        // whole. They wrapped onto more lines until 2026-12-25; since then every label is one line, and a cut one shows
+        // whole in place while the pointer rests on it (#399).
         editor_test::headless_editor editor = {};
         project_settings_panel panel = {};
         imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
@@ -606,7 +612,6 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         const kit::text_metrics &metrics = uiKit.kit().metrics();
         frames_at(editor, panel, scope, 340.0f, 2);
         const f32 line = tokens.px(kit::metric::ROW);
-        const f32 step = line + tokens.px(kit::metric::GAP_SECTION_ROW);
         constexpr std::array<std::pair<std::string_view, std::string_view>, 3> LONG = {{
             {"/time/max_frame_delta_seconds", "Max frame delta seconds"},
             {"/time/forced_frame_delta_seconds", "Forced frame delta seconds"},
@@ -614,39 +619,37 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         }};
         for (const auto &[pointer, label] : LONG) {
             CAPTURE(pointer);
-            const kit::record_item &row = record().items()[row_index(pointer)];
-            // Whole in the row (its lines recorded in order), on two lines or more.
+            const kit::record_item row = record().items()[row_index(pointer)];
+            // The record keeps it whole, on one line, and so does the pointer on it.
             CHECK(record().text_of(row) == label);
-            CHECK(row.bounds.height() >= line + step - 0.5f);
-            // The value on the first line.
-            const kit::record_item *field = field_in(pointer);
-            REQUIRE(field != nullptr);
-            CHECK(field->bounds.max.y <= row.bounds.min.y + line + 0.5f);
+            CHECK(row.bounds.height() == doctest::Approx(line));
+            scope.set_mouse(math::vec2(row.bounds.min.x + 30.0f, row.bounds.centre().y), false);
+            frames_at(editor, panel, scope, 340.0f, 2);
+            const kit::record_item *revealed = record().find(kit::detail::LABEL_REVEAL_KEY);
+            REQUIRE(revealed != nullptr);
+            CHECK(record().text_of(*revealed) == label);
+            CHECK(revealed->bounds.min.y == doctest::Approx(row.bounds.min.y));
         }
-        // A label the slot holds keeps one line; the values keep their 198 px.
+        scope.set_mouse(math::vec2(-1000.0f, -1000.0f), false);
+        frames_at(editor, panel, scope, 340.0f, 2);
+        CHECK(record().find(kit::detail::LABEL_REVEAL_KEY) == nullptr);
+        // The values keep their 198 px.
         const kit::record_item &width = record().items()[row_index("/window/width")];
         CHECK(record().text_of(width) == "Width");
         CHECK(width.bounds.height() == doctest::Approx(line));
         const kit::record_item *widthField = field_in("/window/width");
         REQUIRE(widthField != nullptr);
         CHECK(widthField->bounds.width() >= kit::PROPERTY_VALUES_WIDTH);
-        // Only a label the slot cannot hold wraps: a row is taller than a line exactly when its label is wider. A row
-        // inside groups (the rendering Defaults' rows, two groups deep) has its label indented by a chevron and its gap
-        // per group, so its slot is that much narrower. (editor UX round 2, item 14: the label follows the 11 px status
-        // column, ICON_STATUS, where it followed the 6 px change dot.)
         const f32 slot = widthField->bounds.min.x - tokens.px(kit::metric::GAP_ROW) -
           (width.bounds.min.x + tokens.px(kit::metric::ICON_STATUS) + tokens.px(kit::metric::GAP_ROW));
-        const f32 groupIndent = tokens.px(kit::metric::ICON_TINY) + tokens.px(kit::metric::GAP_ICON_TEXT);
         CHECK(metrics.measure(kit::type_role::BODY, "Max frame delta seconds").x > slot);
+        // No row grows with its label.
         for (const kit::record_item &item : record().items()) {
             if (item.kind != kit::widget_kind::PROPERTY_ROW || record().text_of(item).empty()) {
                 continue;
             }
             CAPTURE(record().text_of(item));
-            const bool nested = record().key_of(item).starts_with("/rendering/defaults/");
-            const f32 rowSlot = nested ? slot - 2.0f * groupIndent : slot;
-            const bool fits = metrics.measure(kit::type_role::BODY, record().text_of(item)).x <= rowSlot;
-            CHECK((item.bounds.height() > line + 0.5f) == !fits);
+            CHECK(item.bounds.height() == doctest::Approx(line));
         }
     }
 

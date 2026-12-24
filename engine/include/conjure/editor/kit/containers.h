@@ -1318,7 +1318,7 @@ namespace conjure::editor::kit {
 
             /// <summary>
             /// The rows' label slot in pixels at the kit's scale of a section not dragged (a section's own is its
-            /// label_width()). A label wider than this is cut with an ellipsis.
+            /// label_width()). A label wider than this is cut after a whole word (property_row).
             /// </summary>
             [[nodiscard]] f32 label_width() const noexcept;
 
@@ -1519,7 +1519,7 @@ namespace conjure::editor::kit {
             /// <summary>
             /// The rows' label slot in pixels at the kit's scale: in a resizable grid this section's own (its width
             /// key's) as dragged, the grid's label_width() until it is; the grid's otherwise. A label wider than this
-            /// is cut with an ellipsis.
+            /// is cut after a whole word (property_row).
             /// </summary>
             [[nodiscard]] f32 label_width() const noexcept {
                 return mLabelWidth;
@@ -1557,30 +1557,34 @@ namespace conjure::editor::kit {
     struct property_row_props {
         std::string_view label = {};
         std::string_view hint = {};             // the row's tooltip (a field's tooltip attribute), shown over its
-                                                // label and its values; empty: the label where its slot cuts it
-                                                // (cuts_text), otherwise none
+                                                // label and its values; empty: none
         row_marks marks = {};                   // the status column's pin or change dot, the persisted mark
         std::string_view pinLabel = {};         // the status pin's accessible name and tooltip
         std::string_view changeLabel = {};      // the change dot's tooltip
         u32 lines = 1;                          // value lines (a matrix's four), ROW each, GAP_SECTION_ROW apart
         bool readOnly = false;                  // the values take READ_ONLY (field_marks())
         bool mixed = false;                     // the values take MIXED (field_marks())
-        bool wrapLabel = false;                 // a label its slot cuts wraps between words onto lines of its own
-                                                // instead, as many as it needs (more value lines when it needs
-                                                // more), so it reads whole in the row
     };
 
     /// <summary>
     /// One property of a section: its slots (arrange_property_row) on the body's next line, ROW tall per value line:
-    /// the status column, the label in BODY muted (indented under the groups around it, ellipsised, or wrapped onto
-    /// lines of its own with wrapLabel, the row as tall as they need), and the values (the caller's widgets: given
-    /// values() or line(), or placed by the row, which is the layout host while it lives, left to right in what is
-    /// left of the values, a widget of width 0 taking the rest). The status column shows, by the first line: while
-    /// marks.pin is not OFF, the pin (ICON_STATUS in persist: the filled persist.pin PINNED or COVERED, the outline
-    /// persist.pin.outline PARTIAL; recorded as a PIN_TOGGLE keyed "pin", named and tipped by pinLabel), which a click
+    /// the status column, the label in BODY muted (indented under the groups around it, always one line), and the
+    /// values (the caller's widgets: given values() or line(), or placed by the row, which is the layout host while it
+    /// lives, left to right in what is left of the values, a widget of width 0 taking the rest). The status column
+    /// shows, by the first line: while marks.pin is not OFF, the pin (ICON_STATUS in persist: the filled persist.pin
+    /// PINNED or COVERED, the outline persist.pin.outline PARTIAL; recorded as a PIN_TOGGLE keyed "pin", named and
+    /// tipped by pinLabel), which a click
     /// or the keyboard presses (pin_pressed()) unless COVERED, where it is passive, and the label then takes persist;
     /// otherwise the play change dot (DOT, centred) when marks.changedByPlay; otherwise nothing. The label starts at
     /// the same x whatever the column shows.
+    ///
+    /// A label its slot cuts (cuts_text) ends in an ellipsis after its last whole word that fits (text_cut::WORDS),
+    /// and shows whole while the pointer rests on the slot: in place, on the same line from the same x, over the
+    /// values, on a popup's surface with its edge and shadow, past the panel's edge where it needs to but never past
+    /// the display's. It shows at once and is gone once the pointer leaves the slot, never takes the pointer, and does
+    /// not show while a mouse button is down, a popup is open, something is dragged or it would cover the field being
+    /// typed in. Where the slot is too narrow for even the ellipsis, the row's whole label column is where the pointer
+    /// rests. The row's tooltip keeps clear of it.
     ///
     /// Alt + left click on a row whose marks.pinnable is set (play) pins it: the row claims the left button in its
     /// constructor, before its values are submitted (ImGui's key ownership, held until the button is released), so its
@@ -1692,8 +1696,7 @@ namespace conjure::editor::kit {
     struct property_group_props {
         std::string_view label = {};
         std::string_view detail = {};           // a summary in the values, BODY muted ("3 items"); empty: none
-        std::string_view hint = {};             // the row's tooltip; empty: the label where its slot (after the
-                                                // chevron) cuts it, otherwise none
+        std::string_view hint = {};             // the row's tooltip; empty: none
         row_marks marks = {};                   // the status column's pin or change dot of the whole
         std::string_view pinLabel = {};         // the status pin's accessible name and tooltip
         std::string_view changeLabel = {};      // the change dot's tooltip
@@ -1702,10 +1705,11 @@ namespace conjure::editor::kit {
 
     /// <summary>
     /// A nested struct, list or JSON object of a section: a row whose label slot holds a chevron (ICON_TINY, a quarter
-    /// turn while collapsed) and the label after GAP_ICON_TEXT, and while open, the rows submitted after it (until it
-    /// closes) one depth further in, their labels indented by the chevron and its gap so they line up with the group's
-    /// label. Its status column shows the pin or the change dot as a property_row's does (the label in persist while
-    /// the pin shows), and an Alt + left click on it while marks.pinnable pins the whole (pin_pressed(), alt_pin_at())
+    /// turn while collapsed) and the label after GAP_ICON_TEXT (cut and shown whole as a property_row's), and while
+    /// open, the rows submitted after it (until it closes) one depth further in, their labels indented by the chevron
+    /// and its gap so they line up with the group's label. Its status column shows the pin or the change dot as a
+    /// property_row's does (the label in persist while the pin shows), and an Alt + left click on it while
+    /// marks.pinnable pins the whole (pin_pressed(), alt_pin_at())
     /// without toggling it, as on a row. A click, Enter or Space toggles it, Left closes and Right opens it; its open
     /// state is kept per id. A pending reveal of a row inside opens it. Its key scopes the ids of what is inside.
     /// Recorded as a PROPERTY_GROUP (interactive) keyed by 'key', its label as text. Cannot be copied or moved.

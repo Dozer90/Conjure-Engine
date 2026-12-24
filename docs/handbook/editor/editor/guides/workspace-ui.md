@@ -455,7 +455,8 @@ physics, rendering, audio, assets, scripting, modules, extensions) and one for t
 
 - Rows read as people read them, in sentence words ("Max fixed steps per frame"). A unit symbol keeps its case:
   `time.fixed_hz` reads "Fixed Hz", never "Fixed hz".
-- A label too long for its slot wraps between words onto lines of its own, and the row grows to fit it.
+- A label is one line. One too long for its slot ends in an ellipsis after a whole word, and shows whole in place
+  while the pointer rests on it.
 - A row's tooltip names its member in the file ("time.max_fixed_steps_per_frame in project.json").
 
 Each edit sends one `project.set_settings` request. It merges the changed member, validates the result, and

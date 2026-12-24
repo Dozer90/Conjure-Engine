@@ -823,6 +823,24 @@ namespace conjure::editor::kit {
         return static_cast<usize>(cursor - start);
     }
 
+    usize whole_words_length(std::string_view text, usize fitting) noexcept {
+        if (fitting >= text.size()) {
+            return text.size();
+        }
+        usize end = fitting;
+        if (text[end] != ' ') {
+            const usize space = text.substr(0, end).rfind(' ');
+            if (space == std::string_view::npos) {
+                return fitting;
+            }
+            end = space;
+        }
+        while (end > 0 && text[end - 1] == ' ') {
+            --end;
+        }
+        return end > 0 ? end : fitting;
+    }
+
     bool typography::shapes(type_role role) const noexcept {
         const usize index = static_cast<usize>(role);
         return mCodeLigatures && index < TYPE_ROLE_COUNT && mRoles[index].shaped && mLigatures != nullptr;
@@ -866,7 +884,8 @@ namespace conjure::editor::kit {
       math::vec2 pos,
       u32 colour,
       std::string_view text,
-      f32 clipWidth
+      f32 clipWidth,
+      text_cut cut
     ) const {
         ImFont *roleFont = font(role);
         if (drawList == nullptr || roleFont == nullptr || text.empty()) {
@@ -883,9 +902,11 @@ namespace conjure::editor::kit {
               ? ELLIPSIS_TEXT
               : THREE_DOTS;
             const f32 ellipsisWidth = measure(role, ellipsis).x;
-            drawn = ellipsisWidth <= clipWidth ? text.substr(0, fitting_length(role, text, clipWidth - ellipsisWidth))
-                                               : std::string_view();
-            if (ellipsisWidth > clipWidth) {
+            if (ellipsisWidth <= clipWidth) {
+                const usize fitting = fitting_length(role, text, clipWidth - ellipsisWidth);
+                drawn = text.substr(0, cut == text_cut::WORDS ? whole_words_length(text, fitting) : fitting);
+            } else {
+                drawn = {};
                 ellipsis = {};
             }
         }

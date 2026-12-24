@@ -87,8 +87,7 @@ namespace conjure::editor::kit {
 
     /// <summary>
     /// True when painter::text_in cuts a text 'textWidth' wide in a rectangle 'width' wide: the rectangle has no width,
-    /// or the text is wider than it by more than the rounding of a rectangle measured for it. A label it cuts reads
-    /// whole only in a tooltip. Pure.
+    /// or the text is wider than it by more than the rounding of a rectangle measured for it. Pure.
     /// </summary>
     [[nodiscard]] CONJURE_API bool cuts_text(f32 textWidth, f32 width) noexcept;
 
@@ -146,6 +145,16 @@ namespace conjure::editor::kit {
         LEFT = 0,
         CENTRE,
         RIGHT
+    };
+
+    /// <summary>
+    /// Where text_in ends a text it cuts, before the ellipsis: after the last character that fits, or after the last
+    /// whole word that does (a property's label: "Max fixed steps..."), inside a word only where not even the first
+    /// one fits.
+    /// </summary>
+    enum class text_cut : u8 {
+        CHARACTERS = 0,
+        WORDS
     };
 
     /// <summary>
@@ -365,15 +374,16 @@ namespace conjure::editor::kit {
             /// <summary>
             /// A text in a role inside a rectangle: centred vertically, placed along it by 'align', and cut with an
             /// ellipsis when it is more than 1/16 px wider than the rectangle (a rectangle measured for the text can
-            /// come out a few ulps narrower); a rectangle without width (0 or less) shows none of it. The full text is
-            /// still logged and recorded.
+            /// come out a few ulps narrower), where 'cut' says; a rectangle without width (0 or less) shows none of it.
+            /// The full text is still logged and recorded.
             /// </summary>
             void text_in(
               type_role role,
               const rect &area,
               colour_token colour,
               std::string_view text,
-              text_align align = text_align::LEFT
+              text_align align = text_align::LEFT,
+              text_cut cut = text_cut::CHARACTERS
             ) const;
 
             /// <summary>

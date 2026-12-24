@@ -71,6 +71,16 @@ namespace conjure::editor::kit {
         constexpr ImGuiWindowFlags DIALOG_FLAGS = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
           ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_Modal;
 
+        // A revealed label (detail::reveal_label): a tooltip's window, so it lies over every panel and never under the
+        // pointer, without its delay, sized and painted by the kit.
+        constexpr const char *REVEAL_WINDOW = "##kit_label_reveal";
+        constexpr ImGuiWindowFlags REVEAL_FLAGS = ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_NoInputs |
+          ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove |
+          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoFocusOnAppearing;
+
+        // Where a tooltip's corner lies from the pointer, in pixels: as ImGui places its own (BeginTooltip).
+        constexpr math::vec2 TOOLTIP_OFFSET = math::vec2(16.0f, 10.0f);
+
         // The flags ImGui's menus give their Selectables: a title presses when the button goes down and holds no
         // active id (so the pointer can move to another title, or down the menu, with the button held); an item
         // presses when the button is released over it, wherever it went down. Neither takes the mouse button's
@@ -2073,11 +2083,10 @@ namespace conjure::editor::kit {
 
     namespace {
         /// <summary>
-        /// A tooltip's text in lines of at most 'width' pixels: one passive LABEL as wide as its widest line and a line
-        /// height per line, recording the whole text, its lines drawn one under the other.
+        /// The size of a tooltip's text in lines of at most 'width' pixels: as wide as its widest line, a line height
+        /// per line.
         /// </summary>
-        void wrapped_tooltip_text(kit_context &kit, std::string_view text, f32 width) {
-            const text_metrics &metrics = kit.metrics();
+        [[nodiscard]] math::vec2 wrapped_text_size(const text_metrics &metrics, std::string_view text, f32 width) {
             usize lines = 0;
             f32 widest = 0.0f;
             detail::for_each_wrapped_line(text, width, metrics, type_role::CAPTION, [&](std::string_view line) {
@@ -2085,7 +2094,17 @@ namespace conjure::editor::kit {
                 widest = std::max(widest, std::min(metrics.measure(type_role::CAPTION, line).x, width));
             });
             const f32 lineHeight = metrics.measure(type_role::CAPTION, std::string_view()).y;
-            const math::vec2 size(std::ceil(widest), lineHeight * static_cast<f32>(std::max<usize>(lines, 1)));
+            return math::vec2(std::ceil(widest), lineHeight * static_cast<f32>(std::max<usize>(lines, 1)));
+        }
+
+        /// <summary>
+        /// A tooltip's text in lines of at most 'width' pixels: one passive LABEL of wrapped_text_size, recording the
+        /// whole text, its lines drawn one under the other.
+        /// </summary>
+        void wrapped_tooltip_text(kit_context &kit, std::string_view text, f32 width) {
+            const text_metrics &metrics = kit.metrics();
+            const f32 lineHeight = metrics.measure(type_role::CAPTION, std::string_view()).y;
+            const math::vec2 size = wrapped_text_size(metrics, text, width);
             const widget_options options = detail::options_of(widget_kind::LABEL, true);
             detail::with_scope("", std::nullopt, size, options, [&](widget_scope &scope) {
                 scope.describe(colour_token::CLEAR, colour_token::CLEAR, colour_token::BODY_TEXT, type_role::CAPTION);
@@ -2104,9 +2123,114 @@ namespace conjure::editor::kit {
                 });
             });
         }
+
+        /// <summary>
+        /// Places the next window, a tooltip of 'size', at the pointer but clear of 'area': under it, or above it where
+        /// the display ends before the tooltip does.
+        /// </summary>
+        void place_tooltip_clear(const rect &area, const math::vec2 &size, const token_set &tokens) {
+            const ImGuiViewport &viewport = *ImGui::GetMainViewport();
+            const math::vec2 low(viewport.WorkPos.x, viewport.WorkPos.y);
+            const math::vec2 high = low + math::vec2(viewport.WorkSize.x, viewport.WorkSize.y);
+            const math::vec2 offset = TOOLTIP_OFFSET * ImGui::GetStyle().MouseCursorScale;
+            const ImVec2 pointer = ImGui::GetIO().MousePos;
+            const f32 gap = tokens.px(metric::GAP_ICON_TEXT);
+            const f32 left = std::max(low.x, std::min(pointer.x + offset.x, high.x - size.x));
+            const f32 under = std::max(pointer.y + offset.y, area.max.y + gap);
+            const f32 over = area.min.y - gap;
+            const bool above = under + size.y > high.y && over - size.y >= low.y;
+            // By its lower edge where it lies above: whatever height ImGui gives it, it ends there.
+            const ImVec2 pivot(0.0f, above ? 1.0f : 0.0f);
+            ImGui::SetNextWindowPos(ImVec2(left, above ? over : under), ImGuiCond_Always, pivot);
+        }
+    }
+
+    std::optional<rect> detail::reveal_label(
+      std::string_view label,
+      const rect &slot,
+      const rect &target,
+      colour_token ink
+    ) {
+        kit_context *kit = current();
+        const ImGuiContext *context = ImGui::GetCurrentContext();
+        const ImGuiWindow *window = context != nullptr ? ImGui::GetCurrentWindowRead() : nullptr;
+        if (kit == nullptr || window == nullptr || label.empty()) {
+            return std::nullopt;
+        }
+        const math::vec2 pointer(context->IO.MousePos.x, context->IO.MousePos.y);
+        const f32 textWidth = kit->metrics().measure(type_role::BODY, label).x;
+        if (!target.contains(pointer) || !cuts_text(textWidth, slot.width())) {
+            return std::nullopt;
+        }
+        // The pointer itself has to rest on the item, never the keyboard's focus instead of it; a field being typed in
+        // elsewhere (below) or a disabled row keeps no label from being read.
+        constexpr ImGuiHoveredFlags RESTS = ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_NoNavOverride |
+          ImGuiHoveredFlags_AllowWhenOverlappedByItem | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem;
+        if (ImGui::IsAnyMouseDown() || context->DragDropActive ||
+            ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) || !ImGui::IsItemHovered(RESTS)) {
+            return std::nullopt;
+        }
+
+        const token_set &tokens = kit->tokens();
+        const ImGuiViewport &viewport = window->Viewport != nullptr ? *window->Viewport : *ImGui::GetMainViewport();
+        const f32 displayLeft = viewport.Pos.x;
+        const f32 displayRight = viewport.Pos.x + viewport.Size.x;
+        const f32 displayBottom = viewport.Pos.y + viewport.Size.y;
+        // The text starts where the slot's does; the padding reaches no further than the gap before it.
+        const f32 padding = tokens.px(metric::GAP_ICON_TEXT);
+        const f32 width = std::ceil(textWidth) + padding * 2.0f;
+        const f32 left = std::max(displayLeft, std::min(std::round(slot.min.x) - padding, displayRight - width));
+        const f32 height = std::round(slot.height());
+        const f32 slotTop = std::round(slot.min.y);
+        const f32 top = std::max(viewport.Pos.y, std::min(slotTop, displayBottom - height));
+        const rect area{
+          math::vec2(left, top),
+          math::vec2(std::min(left + width, displayRight), top + height),
+        };
+        // What a person types stays in sight, wherever the pointer was left.
+        const std::optional<rect> typing = kit->edits().typing_area();
+        if (typing.has_value() && typing->min.x < area.max.x && typing->max.x > area.min.x &&
+            typing->min.y < area.max.y && typing->max.y > area.min.y) {
+            return std::nullopt;
+        }
+        const bool reads =
+          theme_contrast_ratio(tokens.colour(ink), tokens.colour(colour_token::POPUP)) >= MIN_TEXT_CONTRAST;
+        const colour_token shown = reads ? ink : colour_token::BODY_TEXT;
+
+        ImGui::SetNextWindowPos(ImVec2(area.min.x, area.min.y));
+        ImGui::SetNextWindowSize(ImVec2(area.width(), area.height()));
+        {
+            const popup_begin_style style(tokens, math::vec2(0.0f, 0.0f), 0.0f);
+            (void) ImGui::Begin(REVEAL_WINDOW, nullptr, REVEAL_FLAGS);
+        }
+        paint_popup_chrome(*kit, colour_token::POPUP);
+        // By the slot's own height, so the baseline is the cut label's; moved only with the area at the display's edge.
+        const f32 moved = top - slotTop;
+        const rect line{
+          math::vec2(area.min.x + padding, slot.min.y + moved),
+          math::vec2(area.max.x - padding, slot.max.y + moved),
+        };
+        const painter paint(*ImGui::GetCurrentWindowRead()->DrawList, *kit);
+        paint.text_in(type_role::BODY, line, shown, label, text_align::LEFT, text_cut::WORDS);
+        ImGui::End();
+
+        record_item item = {};
+        item.kind = widget_kind::OVERLAY;
+        item.bounds = area;
+        item.state = item_state_flags::VISIBLE;
+        item.fill = colour_token::POPUP;
+        item.line = colour_token::POPUP_LINE;
+        item.text = shown;
+        item.role = type_role::BODY;
+        kit->record().append_text(kit->record().add(item, LABEL_REVEAL_KEY), label);
+        return area;
     }
 
     void show_tooltip(std::string_view text) {
+        detail::show_tooltip_clear_of(text, std::nullopt);
+    }
+
+    void detail::show_tooltip_clear_of(std::string_view text, const std::optional<rect> &clearOf) {
         kit_context *kit = current();
         if (text.empty() || kit == nullptr || ImGui::GetCurrentContext() == nullptr) {
             return;
@@ -2118,6 +2242,16 @@ namespace conjure::editor::kit {
         // sets are pushed, so it never depends on which one ImGui reads.
         const f32 radius = tokens.px(metric::RADIUS_CONTROL);
         const f32 line = tokens.px(metric::LINE_WIDTH);
+        // A text wider than a tooltip runs, or of several lines, wraps, so it always shows whole on the display.
+        const text_metrics &metrics = kit->metrics();
+        const f32 display = ImGui::GetMainViewport()->WorkSize.x - across * 2.0f;
+        const f32 width = std::max(1.0f, std::min(popup_px(TOOLTIP_MAX_WIDTH, tokens), display));
+        const math::vec2 oneLine = metrics.measure(type_role::CAPTION, text);
+        const bool wraps = text.find('\n') != std::string_view::npos || oneLine.x > width;
+        if (clearOf.has_value()) {
+            const math::vec2 textSize = wraps ? wrapped_text_size(metrics, text, width) : oneLine;
+            place_tooltip_clear(*clearOf, tooltip_size(textSize, tokens), tokens);
+        }
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(across, down));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, radius);
         ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, radius);
@@ -2138,14 +2272,14 @@ namespace conjure::editor::kit {
             // A drag's chip reads over any row it is carried across.
             paint_opaque_tooltip(*kit, radius);
         }
-        // Outside any container: the text goes at the tooltip window's cursor, which sizes the window around it. A text
-        // wider than a tooltip runs, or of several lines, wraps, so it always shows whole on the display.
+        if (clearOf.has_value()) {
+            // Over the revealed label's window, whose shadow reaches under the tooltip.
+            ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindowRead());
+        }
+        // Outside any container: the text goes at the tooltip window's cursor, which sizes the window around it.
         layout_host *host = kit->host();
         kit->set_host(nullptr);
-        const f32 display = ImGui::GetMainViewport()->WorkSize.x - across * 2.0f;
-        const f32 width = std::max(1.0f, std::min(popup_px(TOOLTIP_MAX_WIDTH, tokens), display));
-        const bool lines = text.find('\n') != std::string_view::npos;
-        if (!lines && kit->metrics().measure(type_role::CAPTION, text).x <= width) {
+        if (!wraps) {
             label({.text = text, .role = type_role::CAPTION, .colour = colour_token::BODY_TEXT});
         } else {
             wrapped_tooltip_text(*kit, text, width);

@@ -908,7 +908,8 @@ namespace conjure::editor::kit {
       const rect &area,
       colour_token colour,
       std::string_view text,
-      text_align align
+      text_align align,
+      text_cut cut
     ) const {
         if (!usable()) {
             return;
@@ -932,7 +933,7 @@ namespace conjure::editor::kit {
             clipWidth = width;
         }
         const math::vec2 origin(std::round(x), centre_in(area.min.y, area.height(), size.y));
-        mKit->type().draw(mDrawList, role, origin, packed(colour), text, clipWidth);
+        mKit->type().draw(mDrawList, role, origin, packed(colour), text, clipWidth, cut);
         record_text(text);
     }
 

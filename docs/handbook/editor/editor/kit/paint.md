@@ -69,6 +69,17 @@ enum class text_align : u8 {
 
 Where <code>text_in</code> places a text along its rectangle.
 
+### `kit::text_cut` {#symbol-kit-text-cut}
+
+```cpp
+enum class text_cut : u8 {
+    CHARACTERS = 0,
+    WORDS
+};
+```
+
+Where <code>text_in</code> ends a text it cuts, before the ellipsis: after the last character that fits, or after the last whole word that does (a property&#x27;s label: &quot;Max fixed steps...&quot;), inside a word only where not even the first one fits.
+
 ## Forward Declarations
 
 ### `ImDrawList` {#symbol-imdrawlist}
@@ -112,7 +123,7 @@ CONJURE_ENUM_FLAGS(corner_flags)
 
 <div class="function-declaration" id="function-kit-cuts-text-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> cuts_text(<a href="../../../engine/core/types.html#symbol-f32">f32</a> textWidth, <a href="../../../engine/core/types.html#symbol-f32">f32</a> width) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True when <code>painter::text_in</code> cuts a text <code>textWidth</code> wide in a rectangle <code>width</code> wide: the rectangle has no width, or the text is wider than it by more than the rounding of a rectangle measured for it. A label it cuts reads whole only in a tooltip. Pure.</p>
+<p>True when <code>painter::text_in</code> cuts a text <code>textWidth</code> wide in a rectangle <code>width</code> wide: the rectangle has no width, or the text is wider than it by more than the rounding of a rectangle measured for it. Pure.</p>
 
 #### `kit::measure_text` {#function-kit-measure-text}
 

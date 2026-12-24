@@ -202,7 +202,8 @@ made without a kit context or a window draws nothing.
   writes only those inside the clip rectangle the draw list's next command takes (`_CmdHeader.ClipRect`), at most
   `MAX_DASHES_PER_EDGE` (32768) per edge, so a pathological dash or rectangle cannot write millions of vertices.
 - **Fitted text.** `text_in` cuts a text with an ellipsis only when it measures more than `TEXT_FIT_TOLERANCE` (1/16 px)
-  wider than its rectangle, because a rectangle measured for a text comes out a few ulps narrower at most UI scales. A
+  wider than its rectangle, because a rectangle measured for a text comes out a few ulps narrower at most UI scales. It
+  cuts after the last character that fits, or with `text_cut::WORDS` after the last whole word (`whole_words_length`). A
   rectangle without width shows none of the text. `rect::empty()` is also true for a rectangle with an edge that is not
   finite.
 - **Text.** Every text goes through the typography, which hands the source text to ImGui's log
@@ -548,9 +549,12 @@ keyboard focused.
   `pin_pressed()` reports the click with `alt_pin_at()` giving its point (a vector's component is found from it). A
   `property_group` does the same for a whole struct or list without toggling. A section's header shows its pin at its
   right edge while the grid has `property_grid_props::pinColumn` (pins exist: play). `property_row_props` holds
-  `label`, `hint`, `marks`, `pinLabel`, `changeLabel`, `lines`, `readOnly`, `mixed` and `wrapLabel`. With
-  `wrapLabel`, a label its slot would cut wraps between words onto lines of its own, as many as it needs, so it reads
-  whole; the row grows to fit and its value stays on the first line.
+  `label`, `hint`, `marks`, `pinLabel`, `changeLabel`, `lines`, `readOnly` and `mixed`.
+- **A cut property label.** A row's or a group's label is one line, cut after a whole word. While the pointer rests on
+  the slot of a cut one, the private `detail::reveal_label` shows it whole in place. It draws in a window of its own with
+  ImGui's tooltip flag and no inputs, so the window lies over every panel, no panel's clip cuts it, and it never takes
+  the pointer. The frame record holds it as an `OVERLAY` keyed `LABEL_REVEAL_KEY`. The row's hint goes through
+  `detail::show_tooltip_clear_of`, which places the tooltip under that window, or above it at the display's bottom.
 - **Popups** (`conjure/editor/kit/popups.h`, `popups.cpp`): the menu bar, menus and submenus, menu items, context
   menus, popup menus, the popup list, modal dialogs, and the tooltip. They live on ImGui's popup stack and keep its
   keyboard navigation, menu-bar hopping, aim triangle, and Escape handling, while the kit alone draws them. Keys hash

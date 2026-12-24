@@ -91,8 +91,7 @@ namespace conjure::editor::ui {
 
         /// <summary>
         /// How a row named by a member of the theme file reads (3.16.12): its key's words as its label (key_title), and
-        /// a tooltip naming the member in the file ("colours.accentSoft in the theme file"), after the label where the
-        /// label slot cuts the label.
+        /// a tooltip naming the member in the file ("colours.accentSoft in the theme file").
         /// </summary>
         struct file_row {
             std::string label = {};
@@ -100,16 +99,13 @@ namespace conjure::editor::ui {
         };
 
         /// <summary>
-        /// The file_row of the member at 'path' ("chrome.viewportBackdrop") whose key is 'key', for a label slot of
-        /// 'slot' pixels (a group's: the slot less its chevron and gap).
+        /// The file_row of the member at 'path' ("chrome.viewportBackdrop") whose key is 'key'.
         /// </summary>
-        [[nodiscard]] file_row file_row_of(std::string_view key, std::string_view path, f32 slot) {
-            file_row row = {};
-            row.label = theme_editor_panel::key_title(key);
-            const f32 width = kit::require_kit().metrics().measure(kit::type_role::BODY, row.label).x;
-            row.hint = kit::cuts_text(width, slot) ? std::format("{}: {} in the theme file", row.label, path) :
-              std::format("{} in the theme file", path);
-            return row;
+        [[nodiscard]] file_row file_row_of(std::string_view key, std::string_view path) {
+            return file_row{
+              .label = theme_editor_panel::key_title(key),
+              .hint = std::format("{} in the theme file", path),
+            };
         }
 
         [[nodiscard]] core::error invalid_argument(std::string message) {
@@ -202,10 +198,11 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// A colour row labelled 'label', its tooltip 'hint' (none: the label where its slot cuts it): the kit's swatch
-        /// keyed 'swatchKey' in the row's values, which opens the kit's colour picker (the hex, the channels, and the
-        /// alpha only when 'alpha' allows; Escape puts back the colour it opened on). True when the colour changed; a
-        /// colour that may not be translucent is made opaque by an edit, as the readability rules read it.
+        /// A colour row labelled 'label', its tooltip 'hint' (none when empty; a cut label shows whole in place): the
+        /// kit's swatch keyed 'swatchKey' in the row's values, which opens the kit's colour picker (the hex, the
+        /// channels, and the alpha only when 'alpha' allows; Escape puts back the colour it opened on). True when the
+        /// colour changed; a colour that may not be translucent is made opaque by an edit, as the readability rules
+        /// read it.
         /// </summary>
         bool colour_row(
           kit::property_section &section,
@@ -1195,22 +1192,16 @@ namespace conjure::editor::ui {
         if (!shows) {
             return;
         }
-        // The colour roles and the chrome's members read as words, their file keys in their tooltips (3.16.12); a
-        // fill's group label sits after its chevron and gap. Each section has its own label slot (a drag of its
-        // divider changes its own), so each cuts its labels by its own.
-        const kit::kit_context &kit = kit::require_kit();
-        const kit::token_set &tokens = kit.tokens();
-        const f32 chevron = tokens.px(kit::metric::ICON_TINY) + tokens.px(kit::metric::GAP_ICON_TEXT);
+        // The colour roles and the chrome's members read as words, their file keys in their tooltips (3.16.12).
         {
             // A read-only entry's sections still open and close; their fields are disabled.
             kit::property_section section(grid, COLOURS_SECTION, {.title = "Colours"});
-            const f32 slot = section.label_width();
             if (section.open()) {
                 const kit::disabled_scope off(readOnly);
                 for (const theme_colour_role &role : theme_colour_roles()) {
                     const std::string path = std::format("colours.{}", role.name);
                     const bool alpha = role_may_be_translucent(role.name);
-                    const file_row naming = file_row_of(role.name, path, slot);
+                    const file_row naming = file_row_of(role.name, path);
                     changed = colour_row(
                       section,
                       role.name,
@@ -1226,8 +1217,6 @@ namespace conjure::editor::ui {
         }
         {
             kit::property_section section(grid, CHROME_SECTION, {.title = "Chrome"});
-            const f32 slot = section.label_width();
-            const f32 groupSlot = slot - chevron;
             if (section.open()) {
                 const kit::disabled_scope off(readOnly);
                 const std::array<std::pair<std::string_view, theme_fill *>, 4> fills = {
@@ -1240,10 +1229,10 @@ namespace conjure::editor::ui {
                     const std::string path = std::format("chrome.{}", name);
                     // The status colours are read by the contrast rule against the status text: they stay opaque.
                     const bool status = name == "status";
-                    const file_row naming = file_row_of(name, path, groupSlot);
+                    const file_row naming = file_row_of(name, path);
                     changed = fill_rows(section, name, naming, path, *fill, !status, problems) || changed;
                     if (status) {
-                        const file_row text = file_row_of("statusText", "chrome.status.text", slot);
+                        const file_row text = file_row_of("statusText", "chrome.status.text");
                         changed = colour_row(
                           section,
                           "status_text",
@@ -1256,7 +1245,7 @@ namespace conjure::editor::ui {
                         ) || changed;
                     }
                 }
-                const file_row gridNaming = file_row_of("grid", "chrome.grid", slot);
+                const file_row gridNaming = file_row_of("grid", "chrome.grid");
                 changed = colour_row(
                   section,
                   "grid",
@@ -1267,7 +1256,7 @@ namespace conjure::editor::ui {
                   true,
                   marks_of(problems, "chrome.grid")
                 ) || changed;
-                const file_row majorNaming = file_row_of("gridMajor", "chrome.gridMajor", slot);
+                const file_row majorNaming = file_row_of("gridMajor", "chrome.gridMajor");
                 changed = colour_row(
                   section,
                   "grid_major",

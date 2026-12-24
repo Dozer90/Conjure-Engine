@@ -9,6 +9,7 @@
 
 #include "editor/kit/typography.h"
 #include "editor/kit/view_frame.h"
+#include "editor/kit/widget_look.h"
 
 #include "conjure/core/math.h"
 #include "conjure/core/string_utils.h"
@@ -4019,8 +4020,10 @@ TEST_SUITE("editor/kit/containers") {
 }
 
 TEST_SUITE("editor/kit/containers") {
-    TEST_CASE("regression - phase4b tools-8 a label its slot cuts reads whole in the row's or group's tooltip") {
-        // A row or a group without a hint showed its cut label ("viewport...") with nothing to read it whole.
+    TEST_CASE("regression - phase4b tools-8 a row's or group's label its slot cuts reads whole under the pointer") {
+        // A row or a group without a hint showed its cut label ("viewport...") with nothing to read it whole. It read
+        // whole in the tooltip until 2026-12-25; since then it shows whole in place (#399), and a row without a hint
+        // has no tooltip.
         kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
         const fixed_text_metrics metrics;
         frame.kit().set_metrics(&metrics);
@@ -4028,6 +4031,7 @@ TEST_SUITE("editor/kit/containers") {
         constexpr std::string_view LONG_GROUP = "orthographicHeight";
         constexpr std::string_view HINT = "Its own hint";
         REQUIRE(metrics.measure(type_role::BODY, LONG_LABEL).x > frame.kit().tokens().px(metric::LABEL_WIDTH));
+        f32 slotStart = 0.0f;
         const std::function<void()> body = [&] {
             property_grid grid("inspector");
             property_section section(grid, "fills", {.title = "Fills"});
@@ -4039,6 +4043,7 @@ TEST_SUITE("editor/kit/containers") {
             }
             {
                 const property_row row(section, "short", {.label = "Speed"});
+                slotStart = row.slots().label.min.x;
             }
             {
                 const property_row row(section, "hinted", {.label = LONG_LABEL, .hint = HINT});
@@ -4053,9 +4058,16 @@ TEST_SUITE("editor/kit/containers") {
             }
             return false;
         };
+        const auto revealed = [&]() -> std::string {
+            const record_item *item = frame.kit().record().find(detail::LABEL_REVEAL_KEY);
+            return item != nullptr ? std::string(frame.kit().record().text_of(*item)) : std::string();
+        };
+        // In the label's slot, which a group's chevron and its gap come before.
         const auto rest_on = [&](std::string_view key) {
-            const record_item row = recorded(frame, key);
-            frame.set_mouse(math::vec2(row.bounds.min.x + 30.0f, row.bounds.centre().y), false);
+            const token_set &tokens = frame.kit().tokens();
+            const f32 chevron = tokens.px(metric::ICON_TINY) + tokens.px(metric::GAP_ICON_TEXT);
+            const f32 start = slotStart + (key == "group" ? chevron : 0.0f);
+            frame.set_mouse(math::vec2(start + 10.0f, recorded(frame, key).bounds.centre().y), false);
             for (i32 index = 0; index < 40; ++index) {
                 (void) frame.frame(body);
             }
@@ -4063,76 +4075,21 @@ TEST_SUITE("editor/kit/containers") {
         (void) frame.frame(body);
         (void) frame.frame(body);
         rest_on("long");
-        CHECK(shown(LONG_LABEL));
-        // A label that fits has no tooltip.
+        CHECK(revealed() == LONG_LABEL);
+        CHECK_FALSE(shown(LONG_LABEL));
+        // A label that fits has no tooltip, and nothing to reveal.
         rest_on("short");
         CHECK_FALSE(shown("Speed"));
+        CHECK(revealed().empty());
         // A hint of its own is the row's tooltip, the label not added.
         rest_on("hinted");
         CHECK(shown(HINT));
         CHECK_FALSE(shown(LONG_LABEL));
+        CHECK(revealed() == LONG_LABEL);
         // A group's label after its chevron.
         rest_on("group");
-        CHECK(shown(LONG_GROUP));
-        frame.kit().set_metrics(nullptr);
-    }
-
-    TEST_CASE("property_row - wrapLabel wraps a label its slot would cut onto lines of its own, the row as tall") {
-        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
-        const fixed_text_metrics metrics;
-        frame.kit().set_metrics(&metrics);
-        const token_set &tokens = frame.kit().tokens();
-        constexpr std::string_view LONG_LABEL = "Max frame delta seconds";
-        REQUIRE(metrics.measure(type_role::BODY, LONG_LABEL).x > tokens.px(metric::LABEL_WIDTH));
-        rect firstValue = {};
-        const std::function<void()> body = [&] {
-            property_grid grid("settings");
-            property_section section(grid, "time", {.title = "Time"});
-            if (!section.open()) {
-                return;
-            }
-            {
-                property_row row(section, "wrapped", {.label = LONG_LABEL, .hint = "Its member", .wrapLabel = true});
-                firstValue = row.place(math::vec2(0.0f, tokens.px(metric::ROW)));
-            }
-            {
-                const property_row row(section, "cut", {.label = LONG_LABEL});
-            }
-            {
-                const property_row row(section, "fits", {.label = "Speed", .wrapLabel = true});
-            }
-        };
-        (void) frame.frame(body);
-        (void) frame.frame(body);
-        const f32 line = tokens.px(metric::ROW);
-        const f32 step = line + tokens.px(metric::GAP_SECTION_ROW);
-        const record_item wrapped = recorded(frame, "wrapped");
-        const record_item cut = recorded(frame, "cut");
-        const record_item fits = recorded(frame, "fits");
-        // Wrapped, the label is whole in the row, its lines recorded in order; the row is a line taller for each.
-        CHECK(frame.kit().record().text_of(wrapped) == LONG_LABEL);
-        CHECK(wrapped.bounds.height() >= line + step - 0.5f);
-        // Its value goes on the first line.
-        CHECK(firstValue.max.y <= wrapped.bounds.min.y + line + 0.5f);
-        // Without wrapLabel the same label is cut on one line; a label that fits never wraps.
-        CHECK(cut.bounds.height() == doctest::Approx(line));
-        CHECK(fits.bounds.height() == doctest::Approx(line));
-        // Resting on the wrapped label's last line shows the row's own hint, never the label (it is whole).
-        frame.set_mouse(math::vec2(wrapped.bounds.min.x + 30.0f, wrapped.bounds.max.y - 4.0f), false);
-        for (i32 index = 0; index < 40; ++index) {
-            (void) frame.frame(body);
-        }
-        bool hintShown = false;
-        bool labelShown = false;
-        for (const record_item &item : frame.kit().record().items()) {
-            if (item.kind != widget_kind::LABEL) {
-                continue;
-            }
-            hintShown = hintShown || frame.kit().record().text_of(item) == "Its member";
-            labelShown = labelShown || frame.kit().record().text_of(item) == LONG_LABEL;
-        }
-        CHECK(hintShown);
-        CHECK_FALSE(labelShown);
+        CHECK(revealed() == LONG_GROUP);
+        CHECK_FALSE(shown(LONG_GROUP));
         frame.kit().set_metrics(nullptr);
     }
 
@@ -4192,6 +4149,584 @@ namespace {
         return rect{math::vec2(slot.min.x, row.bounds.min.y), math::vec2(slot.max.x, row.bounds.min.y + 22.0f)};
     }
 }
+
+/*---------------------------------------------------------------------------*/
+// A property's label is one line (#399, 2026-12-25): cut after a whole word, and whole in place under the pointer
+
+namespace {
+    constexpr std::string_view LABEL_ELLIPSIS = "\xE2\x80\xA6";
+
+    /// <summary>
+    /// A panel (a child window, so it clips) on the display, holding a resizable grid of one row and one group with the
+    /// bundled fonts; what the pointer does is given frame by frame.
+    /// </summary>
+    struct label_bench {
+        kit_test::kit_test_frame frame;
+        f32 scale = 1.0f;
+        rect panel = {};
+        std::string label = "Max fixed steps per frame";
+        std::string group = "Near clip plane distance";
+        std::string hint = {};
+        std::string value = "8";
+        row_marks marks = {};
+        bool nested = false;                    // four open groups in one another, and a row in the last
+        bool popup = false;                     // opens a popup in the next frame
+        bool started = false;                   // the value's field started an edit
+        bool pinned = false;                    // the row reported a pin press
+        bool groupOpen = false;
+        rect labelSlot = {};
+        rect valueSlot = {};
+        rect deepSlot = {};
+        const ImGuiWindow *window = nullptr;    // the panel's, as last drawn
+
+        explicit label_bench(f32 uiScale = 1.0f) :
+            frame(math::vec2(900.0f, 500.0f)),
+            scale(uiScale),
+            panel(rect::at(math::vec2(40.0f, 30.0f), math::vec2(INSPECTOR * uiScale, 300.0f))) {
+            const theme &midnight = kit_test::builtin("Midnight");
+            const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+            frame.kit().apply_theme(midnight, uiScale);
+            CONJURE_REQUIRE_OK(frame.kit().type().try_rebuild(midnight, uiScale, folders));
+            draw(2);
+        }
+
+        void draw(i32 frames = 1) {
+            for (i32 index = 0; index < frames; ++index) {
+                (void) frame.frame([this] { body(); });
+            }
+        }
+
+        void body() {
+            ImGui::SetCursorScreenPos(ImVec2(panel.min.x, panel.min.y));
+            ImGui::BeginChild("panel", ImVec2(panel.width(), panel.height()));
+            window = ImGui::GetCurrentWindowRead();
+            {
+                property_grid grid("settings", {.width = panel.width(), .resizable = true});
+                property_section section(grid, "time", {.title = "Time"});
+                {
+                    property_row row(section, "row", {.label = label, .hint = hint, .marks = marks});
+                    labelSlot = row.slots().label;
+                    valueSlot = row.slots().values;
+                    started = text_field("value", value).started || started;
+                    pinned = pinned || row.pin_pressed();
+                }
+                {
+                    const property_group folded(section, "group", {.label = group, .detail = "2 fields", .hint = hint});
+                    groupOpen = folded.open();
+                }
+                if (nested) {
+                    const property_group first(section, "first", {.label = "First", .defaultOpen = true});
+                    const property_group second(section, "second", {.label = "Second", .defaultOpen = true});
+                    const property_group third(section, "third", {.label = "Third", .defaultOpen = true});
+                    const property_group fourth(section, "fourth", {.label = "Fourth group", .defaultOpen = true});
+                    const property_row deep(section, "deep", {.label = "Deepest value"});
+                    deepSlot = deep.slots().label;
+                }
+            }
+            if (popup) {
+                ImGui::OpenPopup("menu");
+                popup = false;
+            }
+            if (ImGui::BeginPopup("menu")) {
+                ImGui::Dummy(ImVec2(20.0f, 20.0f));
+                ImGui::EndPopup();
+            }
+            ImGui::EndChild();
+        }
+
+        /// <summary>
+        /// Moves the pointer to 'at', the left button up or 'held', and draws 'frames' frames.
+        /// </summary>
+        void rest(const math::vec2 &at, i32 frames = 3, bool held = false) {
+            frame.set_mouse(at, held);
+            draw(frames);
+        }
+
+        [[nodiscard]] math::vec2 on_label() const {
+            return math::vec2(labelSlot.min.x + 20.0f * scale, labelSlot.centre().y);
+        }
+
+        [[nodiscard]] math::vec2 on_group() {
+            return math::vec2(labelSlot.min.x + 30.0f * scale, recorded(frame, "group").bounds.centre().y);
+        }
+
+        /// <summary>
+        /// The revealed label as the last frame recorded it; nullptr without one.
+        /// </summary>
+        [[nodiscard]] const record_item *revealed() {
+            return frame.kit().record().find(detail::LABEL_REVEAL_KEY);
+        }
+
+        /// <summary>
+        /// The revealed label's window while it is on the screen; nullptr otherwise.
+        /// </summary>
+        [[nodiscard]] static const ImGuiWindow *reveal_window() {
+            const ImGuiWindow *found = ImGui::FindWindowByName("##kit_label_reveal");
+            return found != nullptr && found->Active && !found->Hidden ? found : nullptr;
+        }
+
+        /// <summary>
+        /// True while a tooltip shows 'text'.
+        /// </summary>
+        [[nodiscard]] bool tooltip_shows(std::string_view text) {
+            const frame_record &record = frame.kit().record();
+            return std::any_of(record.items().begin(), record.items().end(), [&](const record_item &item) {
+                return item.kind == widget_kind::LABEL && record.text_of(item) == text;
+            });
+        }
+
+        [[nodiscard]] const typography &type() {
+            return frame.kit().type();
+        }
+
+        /// <summary>
+        /// The width a label has in BODY with the ellipsis after it.
+        /// </summary>
+        [[nodiscard]] f32 cut_width(std::string_view text) {
+            return type().measure(type_role::BODY, std::string(text) + std::string(LABEL_ELLIPSIS)).x;
+        }
+
+        /// <summary>
+        /// The start of 'text' of as many whole words as fit 'width' with the ellipsis after them; "" when not even
+        /// the first does.
+        /// </summary>
+        [[nodiscard]] std::string words_that_fit(std::string_view text, f32 width) {
+            std::string kept = {};
+            for (usize end = text.find(' '); end != std::string_view::npos; end = text.find(' ', end + 1)) {
+                if (cut_width(text.substr(0, end)) > width) {
+                    break;
+                }
+                kept = std::string(text.substr(0, end));
+            }
+            return kept;
+        }
+    };
+
+    /// <summary>
+    /// The characters of 'text' ImGui draws a quad for: every one but the spaces.
+    /// </summary>
+    [[nodiscard]] usize inked_characters(std::string_view text) {
+        return count_code_points(text) - static_cast<usize>(std::count(text.begin(), text.end(), ' '));
+    }
+
+    /// <summary>
+    /// 'area' with room for the pixels a glyph reaches past its advance.
+    /// </summary>
+    [[nodiscard]] rect with_overhang(const rect &area) {
+        return rect{area.min - math::vec2(2.0f, 2.0f), area.max + math::vec2(2.0f, 2.0f)};
+    }
+
+    /// <summary>
+    /// The glyphs drawn in 'colour' in 'area'.
+    /// </summary>
+    [[nodiscard]] usize glyphs_in(const ImDrawList &list, const theme_colour &colour, const rect &area) {
+        return vertices_in(list, colour, with_overhang(area)) / 4;
+    }
+
+    /// <summary>
+    /// The top-left corner of the first glyph drawn in 'colour' in 'area'; REQUIREd to be there.
+    /// </summary>
+    [[nodiscard]] math::vec2 first_glyph(const ImDrawList &list, const theme_colour &colour, const rect &area) {
+        const ImU32 packed = IM_COL32(colour.r, colour.g, colour.b, colour.a);
+        const rect around = with_overhang(area);
+        for (const ImDrawVert &vertex : list.VtxBuffer) {
+            const math::vec2 at(vertex.pos.x, vertex.pos.y);
+            if (vertex.col == packed && around.contains(at)) {
+                return at;
+            }
+        }
+        FAIL("no glyph in the area");
+        return math::vec2(0.0f, 0.0f);
+    }
+}
+
+TEST_SUITE("editor/kit/containers") {
+    TEST_CASE("property_row - a label its slot cuts ends after its last whole word that fits, on one line") {
+        for (const f32 uiScale : {1.0f, 1.25f, 1.5f}) {
+            CAPTURE(uiScale);
+            label_bench bench(uiScale);
+            const theme_colour muted = colour_of(bench.frame, colour_token::MUTED);
+            const f32 slot = bench.labelSlot.width();
+            const std::string kept = bench.words_that_fit(bench.label, slot);
+            REQUIRE_FALSE(kept.empty());
+            // A cut between characters would show some of the next word.
+            const f32 room = slot - bench.cut_width("");
+            REQUIRE(bench.type().fitting_length(type_role::BODY, bench.label, room) > kept.size() + 1);
+            const ImDrawList &list = kit_test::window_draw_list(bench.window);
+            CHECK(glyphs_in(list, muted, bench.labelSlot) == inked_characters(kept) + 1);
+            const f32 end = bench.labelSlot.min.x + bench.cut_width(kept);
+            const rect ink = bounds_in(list, muted, with_overhang(bench.labelSlot));
+            CHECK(ink.max.x <= end + 1.0f);
+            CHECK(ink.max.x > end - 4.0f * uiScale);
+            // One line, whatever the label; the record keeps it whole.
+            const record_item &row = recorded(bench.frame, "row");
+            CHECK(row.bounds.height() == bench.frame.kit().tokens().px(metric::ROW));
+            CHECK(bench.frame.kit().record().text_of(row) == bench.label);
+        }
+    }
+
+    TEST_CASE("property_row - a label whose first word does not fit is cut inside it") {
+        label_bench bench;
+        bench.label = "Counterproductively long";
+        bench.draw(2);
+        const f32 room = bench.labelSlot.width() - bench.cut_width("");
+        const usize kept = bench.type().fitting_length(type_role::BODY, bench.label, room);
+        REQUIRE(kept > 0);
+        REQUIRE(kept < bench.label.find(' '));
+        const theme_colour muted = colour_of(bench.frame, colour_token::MUTED);
+        CHECK(glyphs_in(kit_test::window_draw_list(bench.window), muted, bench.labelSlot) == kept + 1);
+    }
+
+    TEST_CASE("property_row - the pointer on a cut label shows it whole in place, at once, and never keeps the value") {
+        for (const f32 uiScale : {1.0f, 1.25f, 1.5f}) {
+            CAPTURE(uiScale);
+            label_bench bench(uiScale);
+            const token_set &tokens = bench.frame.kit().tokens();
+            const theme_colour muted = colour_of(bench.frame, colour_token::MUTED);
+            const math::vec2 cut = first_glyph(kit_test::window_draw_list(bench.window), muted, bench.labelSlot);
+            CHECK(bench.revealed() == nullptr);
+            // At once: no delay past the frame ImGui hides a new window for.
+            bench.rest(bench.on_label(), 1);
+            CHECK(bench.revealed() != nullptr);
+            bench.draw(2);
+            REQUIRE(bench.revealed() != nullptr);
+            const record_item shown = *bench.revealed();
+            CHECK(bench.frame.kit().record().text_of(shown) == bench.label);
+            CHECK(shown.role == type_role::BODY);
+            CHECK(shown.fill == colour_token::POPUP);
+            CHECK(shown.line == colour_token::POPUP_LINE);
+            // On the row's line, as wide as the label and its padding, over the value.
+            const f32 padding = tokens.px(metric::GAP_ICON_TEXT);
+            const f32 text = std::ceil(bench.type().measure(type_role::BODY, bench.label).x);
+            CHECK(shown.bounds.min.x == bench.labelSlot.min.x - padding);
+            CHECK(shown.bounds.width() == doctest::Approx(text + 2.0f * padding));
+            CHECK(shown.bounds.min.y == bench.labelSlot.min.y);
+            CHECK(shown.bounds.height() == tokens.px(metric::ROW));
+            CHECK(shown.bounds.max.x > bench.valueSlot.min.x);
+            const ImGuiWindow *window = label_bench::reveal_window();
+            REQUIRE(window != nullptr);
+            // Every glyph, the first where the cut label has it: the same x and the same baseline.
+            const ImDrawList &list = *window->DrawList;
+            CHECK(first_glyph(list, muted, shown.bounds) == cut);
+            CHECK(glyphs_in(list, muted, shown.bounds) == inked_characters(bench.label));
+            // Raised: the popup's surface and edge.
+            CHECK(kit_test::count_vertices(list, tokens.colour(colour_token::POPUP)) > 0);
+            CHECK(kit_test::count_vertices(list, tokens.colour(colour_token::POPUP_LINE)) > 0);
+            // The value under it is one press away: the pointer goes there and presses at once.
+            const math::vec2 value(bench.valueSlot.min.x + 8.0f * uiScale, bench.valueSlot.centre().y);
+            REQUIRE(shown.bounds.contains(value));
+            bench.rest(value, 1);
+            CHECK(bench.revealed() == nullptr);
+            CHECK(label_bench::reveal_window() == nullptr);
+            CHECK_FALSE(bench.started);
+            bench.rest(value, 1, true);
+            bench.rest(value, 1);
+            CHECK(bench.started);
+        }
+    }
+
+    TEST_CASE("property_row - a label that fits shows nothing more under the pointer") {
+        label_bench bench;
+        bench.label = "Width";
+        bench.group = "Axis";
+        bench.draw(2);
+        bench.rest(bench.on_label(), 60);
+        CHECK(bench.revealed() == nullptr);
+        CHECK_FALSE(bench.tooltip_shows("Width"));
+        bench.rest(bench.on_group(), 60);
+        CHECK(bench.revealed() == nullptr);
+        CHECK_FALSE(bench.tooltip_shows("Axis"));
+    }
+
+    TEST_CASE("property_row - a revealed label reaches past its panel and stays on the display") {
+        label_bench bench;
+        const theme_colour muted = colour_of(bench.frame, colour_token::MUTED);
+        bench.label = "Forced frame delta seconds for the recording of every walkthrough";
+        bench.draw(2);
+        // No clip of the panel's ends it.
+        bench.rest(bench.on_label());
+        REQUIRE(bench.revealed() != nullptr);
+        CHECK(bench.revealed()->bounds.max.x > bench.panel.max.x);
+        const ImGuiWindow *window = label_bench::reveal_window();
+        REQUIRE(window != nullptr);
+        for (const ImDrawCmd &command : window->DrawList->CmdBuffer) {
+            CHECK((command.ElemCount == 0 || command.ClipRect.z >= bench.revealed()->bounds.max.x));
+        }
+        // A panel at the display's right edge: the label moves left, whole.
+        bench.panel = rect::at(math::vec2(900.0f - INSPECTOR, 30.0f), math::vec2(INSPECTOR, 300.0f));
+        bench.draw(2);
+        bench.rest(bench.on_label());
+        REQUIRE(bench.revealed() != nullptr);
+        const rect moved = bench.revealed()->bounds;
+        CHECK(moved.max.x == 900.0f);
+        CHECK(moved.min.x < bench.labelSlot.min.x);
+        window = label_bench::reveal_window();
+        REQUIRE(window != nullptr);
+        CHECK(glyphs_in(*window->DrawList, muted, moved) == inked_characters(bench.label));
+        // One wider than the display takes all of it and is cut at its edge.
+        while (bench.type().measure(type_role::BODY, bench.label).x <= 900.0f) {
+            bench.label += " and one more";
+        }
+        bench.draw(3);
+        REQUIRE(bench.revealed() != nullptr);
+        CHECK(bench.revealed()->bounds.min.x == 0.0f);
+        CHECK(bench.revealed()->bounds.max.x == 900.0f);
+        CHECK(bench.frame.kit().record().text_of(*bench.revealed()) == bench.label);
+    }
+
+    TEST_CASE("property_row - the hint shows as well, under the revealed label or above it, never over it") {
+        const auto drawn_at = [](const ImGuiWindow *window) {
+            const ImVector<ImGuiWindow *> &windows = ImGui::GetCurrentContext()->Windows;
+            return std::find(windows.begin(), windows.end(), window) - windows.begin();
+        };
+        for (const bool atBottom : {false, true}) {
+            CAPTURE(atBottom);
+            label_bench bench;
+            bench.hint = "time.max_fixed_steps_per_frame in project.json";
+            if (atBottom) {
+                // The row is the last thing on the display.
+                bench.panel = rect::at(math::vec2(40.0f, 434.0f), math::vec2(INSPECTOR, 66.0f));
+            }
+            bench.draw(2);
+            // At the row's top, where a tooltip at the pointer would lie over the label.
+            const math::vec2 at(bench.labelSlot.min.x + 20.0f, bench.labelSlot.min.y + 2.0f);
+            bench.rest(at, 1);
+            CHECK(bench.revealed() != nullptr);
+            CHECK_FALSE(bench.tooltip_shows(bench.hint));
+            bench.draw(60);
+            REQUIRE(bench.revealed() != nullptr);
+            REQUIRE(bench.tooltip_shows(bench.hint));
+            const rect label = bench.revealed()->bounds;
+            const ImGuiWindow *tip = ImGui::FindWindowByName("##Tooltip_00");
+            REQUIRE(tip != nullptr);
+            const rect box = rect::at(math::vec2(tip->Pos.x, tip->Pos.y), math::vec2(tip->Size.x, tip->Size.y));
+            CHECK((atBottom ? box.max.y < label.min.y : box.min.y > label.max.y));
+            CHECK(box.min.x == at.x + 16.0f);
+            CHECK(box.min.y >= 0.0f);
+            CHECK(box.max.y <= 500.0f);
+            // Over the label's window, whose shadow reaches under it.
+            const ImGuiWindow *window = label_bench::reveal_window();
+            REQUIRE(window != nullptr);
+            CHECK(drawn_at(tip) > drawn_at(window));
+            // Without a hint there is no tooltip.
+            bench.hint.clear();
+            bench.draw(60);
+            CHECK(bench.revealed() != nullptr);
+            CHECK_FALSE(bench.tooltip_shows(bench.label));
+        }
+    }
+
+    TEST_CASE("property_row - no label is revealed under a held button, an open popup or away from its slot") {
+        label_bench bench;
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;       // Escape closes a popup only with it
+        const math::vec2 at = bench.on_label();
+        bench.rest(at);
+        REQUIRE(bench.revealed() != nullptr);
+        bench.rest(at, 1, true);
+        CHECK(bench.revealed() == nullptr);
+        bench.rest(at, 2);
+        CHECK(bench.revealed() != nullptr);
+        // The right button, before the menu it opens.
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        bench.draw();
+        CHECK(bench.revealed() == nullptr);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        bench.draw(2);
+        CHECK(bench.revealed() != nullptr);
+        bench.popup = true;
+        bench.draw(2);
+        REQUIRE(ImGui::GetCurrentContext()->OpenPopupStack.Size == 1);
+        CHECK(bench.revealed() == nullptr);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+        bench.draw();
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+        bench.draw(2);
+        REQUIRE(ImGui::GetCurrentContext()->OpenPopupStack.Size == 0);
+        REQUIRE(bench.revealed() != nullptr);
+        // The status column and the gap beside the slot are not the label.
+        bench.rest(math::vec2(bench.labelSlot.min.x - 8.0f, at.y));
+        CHECK(bench.revealed() == nullptr);
+        bench.rest(math::vec2(bench.labelSlot.max.x + 3.0f, at.y));
+        CHECK(bench.revealed() == nullptr);
+    }
+
+    TEST_CASE("property_row - a label is not revealed over the field being typed in, and is over any other") {
+        label_bench bench;
+        const math::vec2 value(bench.valueSlot.min.x + 8.0f, bench.valueSlot.centre().y);
+        bench.rest(value, 1);
+        bench.rest(value, 1, true);
+        bench.rest(value, 1);
+        REQUIRE(bench.started);
+        // The pointer is moved out of the way, onto the label, and the person types.
+        bench.rest(bench.on_label());
+        REQUIRE(ImGui::GetActiveID() != 0);
+        CHECK(bench.revealed() == nullptr);
+        kit_test::type_text("42");
+        bench.draw(2);
+        CHECK(bench.revealed() == nullptr);
+        // Another row's label covers nothing of the field.
+        bench.rest(bench.on_group());
+        REQUIRE(ImGui::GetActiveID() != 0);
+        CHECK(bench.revealed() != nullptr);
+        // Once the edit ends the label shows again.
+        bench.rest(bench.on_label());
+        CHECK(bench.revealed() == nullptr);
+        kit_test::key(ImGuiKey_Enter, true);
+        bench.draw();
+        kit_test::key(ImGuiKey_Enter, false);
+        bench.draw(2);
+        CHECK(bench.value.find("42") != std::string::npos);
+        CHECK(bench.revealed() != nullptr);
+    }
+
+    TEST_CASE("property_group - a label with no room for its ellipsis reads whole from anywhere in its label column") {
+        label_bench bench;
+        bench.nested = true;
+        bench.draw(2);
+        // The divider dragged to the least label width.
+        const math::vec2 divider(bench.labelSlot.max.x + 3.0f, bench.labelSlot.centre().y);
+        bench.rest(divider);
+        bench.rest(divider, 1, true);
+        bench.rest(divider - math::vec2(200.0f, 0.0f), 2, true);
+        bench.rest(divider - math::vec2(200.0f, 0.0f), 2);
+        REQUIRE(bench.labelSlot.width() == 48.0f);
+        REQUIRE(bench.deepSlot.width() < bench.cut_width(""));
+        const f32 padding = bench.frame.kit().tokens().px(metric::GAP_ICON_TEXT);
+        for (const auto &[key, label] : {
+               std::pair<std::string_view, std::string_view>("fourth", "Fourth group"),
+               std::pair<std::string_view, std::string_view>("deep", "Deepest value"),
+             }) {
+            CAPTURE(key);
+            const f32 line = recorded(bench.frame, key).bounds.centre().y;
+            for (const f32 x : {bench.labelSlot.min.x + 1.0f, bench.labelSlot.max.x - 1.0f}) {
+                CAPTURE(x);
+                bench.rest(math::vec2(x, line));
+                REQUIRE(bench.revealed() != nullptr);
+                CHECK(bench.frame.kit().record().text_of(*bench.revealed()) == label);
+                // Where its text would start: neither has room left, so at the column's end.
+                CHECK(bench.revealed()->bounds.min.x == bench.labelSlot.max.x - padding);
+            }
+            bench.rest(math::vec2(bench.valueSlot.min.x + 20.0f, line));
+            CHECK(bench.revealed() == nullptr);
+        }
+        // A slot with room for some of the label is the only place, as before.
+        const f32 outer = recorded(bench.frame, "group").bounds.centre().y;
+        bench.rest(math::vec2(bench.labelSlot.min.x + 1.0f, outer));
+        CHECK(bench.revealed() == nullptr);
+    }
+
+    TEST_CASE("property_row - a revealed label moves up, its text with it, where the display ends in its row") {
+        label_bench bench;
+        const theme_colour muted = colour_of(bench.frame, colour_token::MUTED);
+        const f32 inRow =
+          first_glyph(kit_test::window_draw_list(bench.window), muted, bench.labelSlot).y - bench.labelSlot.min.y;
+        // The panel hangs out of the display: ten of the row's pixels are left.
+        bench.panel = rect::at(math::vec2(40.0f, 30.0f + 490.0f - bench.labelSlot.min.y), bench.panel.size());
+        bench.draw(2);
+        REQUIRE(bench.labelSlot.min.y == 490.0f);
+        bench.rest(math::vec2(bench.labelSlot.min.x + 20.0f, 495.0f));
+        REQUIRE(bench.revealed() != nullptr);
+        const rect shown = bench.revealed()->bounds;
+        CHECK(shown.max.y == 500.0f);
+        CHECK(shown.height() == bench.frame.kit().tokens().px(metric::ROW));
+        const ImGuiWindow *window = label_bench::reveal_window();
+        REQUIRE(window != nullptr);
+        CHECK(first_glyph(*window->DrawList, muted, shown).y == shown.min.y + inRow);
+        CHECK(glyphs_in(*window->DrawList, muted, shown) == inked_characters(bench.label));
+    }
+
+    TEST_CASE("property_row - Alt + click on a revealed label pins its row, and the divider beside it still drags") {
+        label_bench bench;
+        bench.marks.pinnable = true;
+        bench.rest(bench.on_label());
+        REQUIRE(bench.revealed() != nullptr);
+        alt_click(bench.frame, bench.on_label(), [&bench] { bench.body(); });
+        CHECK(bench.pinned);
+        CHECK_FALSE(bench.started);
+        const f32 before = bench.labelSlot.width();
+        const math::vec2 divider(bench.labelSlot.max.x + 3.0f, bench.labelSlot.centre().y);
+        bench.rest(bench.on_label());
+        CHECK(bench.revealed() != nullptr);
+        bench.rest(divider);
+        bench.rest(divider, 1, true);
+        bench.rest(divider + math::vec2(30.0f, 0.0f), 2, true);
+        bench.rest(divider + math::vec2(30.0f, 0.0f), 2);
+        CHECK(bench.labelSlot.width() == doctest::Approx(before + 30.0f));
+    }
+
+    TEST_CASE("property_group - a label is cut and revealed as a row's, after its chevron, and a click toggles it") {
+        label_bench bench;
+        const token_set &tokens = bench.frame.kit().tokens();
+        const f32 start = bench.labelSlot.min.x + tokens.px(metric::ICON_TINY) + tokens.px(metric::GAP_ICON_TEXT);
+        const rect row = recorded(bench.frame, "group").bounds;
+        const rect slot{math::vec2(start, row.min.y), math::vec2(bench.labelSlot.max.x, row.max.y)};
+        const std::string kept = bench.words_that_fit(bench.group, slot.width());
+        REQUIRE_FALSE(kept.empty());
+        const theme_colour muted = colour_of(bench.frame, colour_token::MUTED);
+        CHECK(glyphs_in(kit_test::window_draw_list(bench.window), muted, slot) == inked_characters(kept) + 1);
+        bench.rest(bench.on_group());
+        REQUIRE(bench.revealed() != nullptr);
+        CHECK(bench.frame.kit().record().text_of(*bench.revealed()) == bench.group);
+        CHECK(bench.revealed()->bounds.min.x == start - tokens.px(metric::GAP_ICON_TEXT));
+        CHECK(bench.revealed()->bounds.min.y == row.min.y);
+        // The press is the group's.
+        REQUIRE_FALSE(bench.groupOpen);
+        bench.rest(bench.on_group(), 1, true);
+        bench.rest(bench.on_group(), 1);
+        CHECK(bench.groupOpen);
+    }
+
+    TEST_CASE("property_row - a revealed label reads on its surface in every built-in theme: plain, pinned, lit, "
+      "disabled") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        property_reveal reveal;
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector", {.reveal = &reveal});
+            property_section section(grid, "time", {.title = "Time"});
+            {
+                const property_row row(section, "plain", {.label = "Max fixed steps per frame"});
+            }
+            {
+                const row_marks marks = {.pinnable = true, .pin = pin_state::PINNED};
+                const property_row row(section, "pinned", {.label = "Forced frame delta seconds", .marks = marks});
+            }
+            {
+                const property_row row(section, "lit", {.label = "Max frame delta seconds"});
+            }
+            const disabled_scope off(true);
+            const property_row row(section, "disabled", {.label = "Interpolate physics always"});
+        };
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
+            CAPTURE(name);
+            frame.kit().apply_theme(kit_test::builtin(name));
+            reveal.cancel();
+            (void) frame.frame(body);
+            reveal.request("time", "lit");
+            (void) frame.frame(body);
+            const token_set &tokens = frame.kit().tokens();
+            const theme_colour surface = tokens.colour(colour_token::POPUP);
+            for (const std::string_view key : {"plain", "pinned", "lit", "disabled"}) {
+                CAPTURE(key);
+                const rect row = recorded(frame, key).bounds;
+                frame.set_mouse(math::vec2(row.min.x + 30.0f, row.centre().y), false);
+                (void) frame.frame(body);
+                const record_item *shown = frame.kit().record().find(detail::LABEL_REVEAL_KEY);
+                REQUIRE(shown != nullptr);
+                CHECK(theme_contrast_ratio(tokens.colour(shown->text), surface) >= MIN_TEXT_CONTRAST);
+                // The label's own ink where that reads.
+                const colour_token ink = recorded(frame, key).text;
+                const bool reads = theme_contrast_ratio(tokens.colour(ink), surface) >= MIN_TEXT_CONTRAST;
+                CHECK(shown->text == (reads ? ink : colour_token::BODY_TEXT));
+            }
+        }
+        frame.kit().set_metrics(nullptr);
+    }
+}
+
+/*---------------------------------------------------------------------------*/
+// Editor UX round 2, item 14, continued: the status column, the pinned label, Alt + left click pins
 
 TEST_SUITE("editor/kit/containers") {
     TEST_CASE("property_row - the label starts at the same x with a pin, a dot or nothing (100 and 150 %)") {

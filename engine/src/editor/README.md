@@ -459,7 +459,9 @@ and TrueType rasteriser as ImGui does and silences GCC's `-Wold-style-cast` arou
 reported at this file's macro definitions). Icons honour `fill-rule` (`icon_fill_rule`, NONZERO or EVENODD, inherited as
 SVG inherits it): an element with one ring, or with several rings and no hole, is drawn through ImGui's concave fill as
 before; rings with holes are bridged and ear-clipped by the private `kit/icon_fill`, under one work budget per icon mesh
-(`ICON_FILL_WORK_BUDGET`), and crossing rings fall back to the per-subpath union. The kit's tests are
+(`ICON_FILL_WORK_BUDGET`), and crossing rings fall back to the per-subpath union. A property row's or group's label is
+one line: its slot cuts it after a whole word (`text_cut::WORDS`), and `detail::reveal_label` (`kit/popups.cpp`) shows it
+whole in place while the pointer rests on it. The kit's tests are
 `tests/editor/kit/` (goldens labelled `kit_visual`, the conformance suite `kit_conformance`). Handbook:
 `docs/handbook/editor/widget-kit.md` ("Typography", "Icons").
 

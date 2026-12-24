@@ -207,7 +207,7 @@ current window; `widget_scope::paint()` also records the texts it draws to that 
 | `line`, `dashed_line`, `polyline`, `dot`, `circle` | crisp lines, dashed lines, open lines, and filled and outlined circles |
 | `icon(name, position, size, token)` | an icon of the registry; `currentColor` takes the token |
 | `image(texture, rect, uvMin, uvMax)` | a texture of the ImGui renderer, such as a scene picture |
-| `text(role, position, token, text)`, `text_in(role, rect, token, text, align)` | text in a type role; `text_in` centres it vertically and ends it in an ellipsis where it does not fit |
+| `text(role, position, token, text)`, `text_in(role, rect, token, text, align, cut)` | text in a type role; `text_in` centres it vertically and ends it in an ellipsis where it does not fit, after a character or, with `text_cut::WORDS`, after a whole word |
 | `shadow(rect, radius, size)` | the soft shadow under popups and menus |
 
 `text_metrics` is what `measure()` reads: `kit_context::metrics()` gives the typography's, `set_metrics()` injects
@@ -305,16 +305,18 @@ row's persisted, read-only, and mixed marks.
 | `property_row_props` member | Purpose |
 |---|---|
 | `label` | the row's label, in `BODY` muted |
-| `hint` | the row's tooltip over its label and values; empty: the label where its slot cuts it |
+| `hint` | the row's tooltip over its label and values; empty: none |
 | `marks` | a `row_marks`: the status column's pin or change dot, and the persisted mark, during play |
 | `pinLabel`, `changeLabel` | the status pin's accessible name and tooltip, the change dot's tooltip |
 | `lines` | how many value lines the row has (a matrix's four) |
 | `readOnly`, `mixed` | the values take `READ_ONLY` or `MIXED` (`field_marks()`) |
-| `wrapLabel` | a label its slot would cut wraps between words onto lines of its own, and the row grows as tall as it needs, so the label reads whole |
 
-Without `wrapLabel`, a label wider than its slot ends in an ellipsis. `property_grid_props::labelWidth` sets
-the starting label width for all rows in pixels at 100 % scale. `property_label_width` applies a minimum of 78 px.
-For long labels, pass the smaller of the widest label and `property_label_room(gridWidth, tokens)` to leave
+A label is always one line. One wider than its slot ends in an ellipsis after its last whole word that fits, and
+shows whole while the pointer rests on it: in place, over the values, on a popup's surface. It takes no input, so the
+field under it is one click away, and the row's tooltip keeps clear of it. A `property_group`'s label works the same way.
+
+`property_grid_props::labelWidth` sets the starting label width for all rows in pixels at 100 % scale.
+`property_label_width` applies a minimum of 78 px. For long labels, pass the smaller of the widest label and `property_label_room(gridWidth, tokens)` to leave
 198 px for values where space permits (`PROPERTY_VALUES_WIDTH`).
 
 Set `property_grid_props::resizable` to `true` to let the user resize the labels, as the Inspector, Project

@@ -62,6 +62,7 @@ namespace conjure::editor::kit {
             std::string mPendingInitialText = {};
             ImGuiContext *mContext = nullptr;   // the context the session follows (nullptr: none yet, or destroyed)
             u32 mContextHook = 0;               // the shutdown hook on mContext
+            rect mFrame = {};                   // where the owner's edit last ran
             u32 mOwner = 0;
             u32 mPendingOwner = 0;
             u32 mDragOwner = 0;
@@ -169,6 +170,12 @@ namespace conjure::editor::kit {
             [[nodiscard]] u32 owner() const noexcept {
                 return mOwner;
             }
+
+            /// <summary>
+            /// The rectangle of the field being typed in, as its edit last ran (before the field is drawn, the last
+            /// frame's); nullopt when none is.
+            /// </summary>
+            [[nodiscard]] std::optional<rect> typing_area() const;
 
             /// <summary>
             /// The id of the displaced field whose final text waits in the pending slot for collect(); 0 when none.

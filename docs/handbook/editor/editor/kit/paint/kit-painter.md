@@ -250,9 +250,10 @@ class CONJURE_API painter final
     <span class="k">const</span> <a href="../layout/kit-rect.html">rect</a> &amp;area,
     <a href="../tokens.html#symbol-kit-colour-token">colour_token</a> colour,
     std::string_view text,
-    <a href="../paint.html#symbol-kit-text-align">text_align</a> align = text_align::LEFT) <span class="k">const</span>;</code></pre></div>
+    <a href="../paint.html#symbol-kit-text-align">text_align</a> align = text_align::LEFT,
+    <a href="../paint.html#symbol-kit-text-cut">text_cut</a> cut = text_cut::CHARACTERS) <span class="k">const</span>;</code></pre></div>
 
-<p>A text in a role inside a rectangle: centred vertically, placed along it by <code>align</code>, and cut with an ellipsis when it is more than 1/16 px wider than the rectangle (a rectangle measured for the text can come out a few ulps narrower); a rectangle without width (0 or less) shows none of it. The full text is still logged and recorded.</p>
+<p>A text in a role inside a rectangle: centred vertically, placed along it by <code>align</code>, and cut with an ellipsis when it is more than 1/16 px wider than the rectangle (a rectangle measured for the text can come out a few ulps narrower), where <code>cut</code> says; a rectangle without width (0 or less) shows none of it. The full text is still logged and recorded.</p>
 
 #### `tokens` {#function-tokens}
 

@@ -123,14 +123,15 @@ namespace {
       const typography &type,
       type_role role,
       std::string_view text,
-      f32 clipWidth = 0.0f
+      f32 clipWidth = 0.0f,
+      text_cut ending = text_cut::CHARACTERS
     ) {
         // The foreground list clips to the whole display, so no window clip rectangle culls a glyph.
         scope.begin_frame();
         ImGui::Begin("typography probe");
         ImDrawList *list = ImGui::GetForegroundDrawList();
         const int first = list->VtxBuffer.Size;
-        type.draw(list, role, math::vec2(40.0f, 60.0f), INK, text, clipWidth);
+        type.draw(list, role, math::vec2(40.0f, 60.0f), INK, text, clipWidth, ending);
         std::vector<drawn_quad> quads = quads_of(*list, first);
         ImGui::End();
         scope.end_frame();
@@ -1439,6 +1440,41 @@ TEST_SUITE("editor/kit/typography") {
         CHECK(draw_quads(scope, type, type_role::MONO, "a==x", 4.0f * cell).size() == 3);
         CHECK(draw_quads(scope, type, type_role::MONO, "a====x", 2.0f * cell).empty());
         CHECK(draw_quads(scope, type, type_role::MONO, "a====x", 3.0f * cell).size() == 3);
+    }
+
+    TEST_CASE("typography - a text cut at words ends after the last whole one that fits, or inside the first") {
+        CHECK(whole_words_length("Max fixed steps per frame", 17) == 15);
+        CHECK(whole_words_length("Max fixed steps per frame", 16) == 15);
+        // What fits ends with a word: all of it.
+        CHECK(whole_words_length("Max fixed steps per frame", 15) == 15);
+        CHECK(whole_words_length("Max fixed steps per frame", 14) == 9);
+        CHECK(whole_words_length("Max fixed steps per frame", 25) == 25);
+        CHECK(whole_words_length("Max  fixed", 7) == 3);
+        // Not even the first word fits.
+        CHECK(whole_words_length("Interpolation mode", 5) == 5);
+        CHECK(whole_words_length(" Interpolation", 5) == 5);
+        CHECK(whole_words_length("", 0) == 0);
+
+        testing::temp_directory directory = {};
+        const std::filesystem::path fonts = directory.path() / "fonts";
+        write_inter(fonts);
+        write_ligature_fira(fonts);
+        imgui_frame_scope scope{};
+        typography type = {};
+        const std::array<std::filesystem::path, 1> folders = {fonts};
+        CONJURE_REQUIRE_OK(type.try_rebuild(midnight(), 1.0f, folders));
+        const f32 cell = type.cell_width(type_role::MONO);
+        // Seven cells hold "a xx" and three dots (the test font has no U+2026): the only whole word is "a".
+        const std::vector<drawn_quad> words =
+          draw_quads(scope, type, type_role::MONO, "a xxxx a", 7.0f * cell, text_cut::WORDS);
+        const std::vector<drawn_quad> plain = draw_quads(scope, type, type_role::MONO, "a...");
+        REQUIRE(words.size() == plain.size());
+        for (usize index = 0; index < words.size(); ++index) {
+            CHECK(words[index].left == plain[index].left);
+            CHECK(words[index].uv.x == plain[index].uv.x);
+        }
+        CHECK(draw_quads(scope, type, type_role::MONO, "a xxxx a", 7.0f * cell).size() == plain.size() + 2);
+        CHECK(draw_quads(scope, type, type_role::MONO, "xxxxxxxx a", 5.0f * cell, text_cut::WORDS).size() == 5);
     }
 
     TEST_CASE("typography - an ellipsis in the bundled fonts is the U+2026 glyph") {

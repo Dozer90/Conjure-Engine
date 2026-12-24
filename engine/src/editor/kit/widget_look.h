@@ -317,6 +317,36 @@ namespace conjure::editor::kit::detail {
     [[nodiscard]] bool tooltip_due(i32 hoveredFlags);
 
     /// <summary>
+    /// The key a revealed label (reveal_label) is recorded under.
+    /// </summary>
+    inline constexpr std::string_view LABEL_REVEAL_KEY = "#label_reveal";
+
+    /// <summary>
+    /// Shows a property's label whole while the pointer rests in 'target' and 'slot', its label slot, cuts it
+    /// (cuts_text): in place, on the slot's line from the slot's left edge, in BODY, over what lies beside the slot, on
+    /// the POPUP surface with a popup's edge and shadow. At once, without a tooltip's delay, in a window of its own
+    /// that never takes the pointer: no panel's clip cuts it, and it stays on the display (moved left or up at its
+    /// edges, cut where the display is narrower). 'target' is the slot, or more of the row where the slot is too narrow
+    /// to rest on. In 'ink' where that reads on POPUP at MIN_TEXT_CONTRAST, else in
+    /// BODY_TEXT. Asked right after the row's or the group's own item, which has to be under the pointer. Nothing while
+    /// a mouse button is down, something is dragged, a popup is open over the row or the field being typed in would lie
+    /// under it. Returns where it lies, recorded as
+    /// an OVERLAY keyed LABEL_REVEAL_KEY; nullopt when it does not show. Defined in popups.cpp.
+    /// </summary>
+    std::optional<rect> reveal_label(
+      std::string_view label,
+      const rect &slot,
+      const rect &target,
+      colour_token ink
+    );
+
+    /// <summary>
+    /// kit::show_tooltip, kept off 'clearOf' (a revealed label) when given: at the pointer, but under that rectangle,
+    /// or above it where the display ends. Defined in popups.cpp.
+    /// </summary>
+    void show_tooltip_clear_of(std::string_view text, const std::optional<rect> &clearOf);
+
+    /// <summary>
     /// Asks for the pointer a button-like widget shows under the pointer: the pointing hand while a click on it acts
     /// ('clickable'), the forbidden sign while it is disabled, nothing while it is neither (a read-only checkbox, a
     /// covered pin keep the arrow). It asks nothing where an item drawn earlier in the frame asked for another shape (a

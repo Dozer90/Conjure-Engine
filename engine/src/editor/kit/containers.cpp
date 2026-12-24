@@ -1820,21 +1820,6 @@ namespace conjure::editor::kit {
         }
 
         /// <summary>
-        /// How many lines a property row's label takes wrapped between words at 'width' pixels of BODY (one where it
-        /// fits); one for a slot without width, where it cannot wrap.
-        /// </summary>
-        [[nodiscard]] u32 wrapped_label_lines(std::string_view label, f32 width, const text_metrics &metrics) {
-            if (!(width > 0.0f)) {
-                return 1;
-            }
-            u32 lines = 0;
-            detail::for_each_wrapped_line(label, width, metrics, type_role::BODY, [&lines](std::string_view) {
-                ++lines;
-            });
-            return lines;
-        }
-
-        /// <summary>
         /// Pushes a container's key on ImGui's id stack, as id_scope does: an empty key pushes what ImGui's empty label
         /// does, the current seed (ImGui would read an empty range as a zero-terminated string). Paired with PopID.
         /// </summary>
@@ -2097,6 +2082,22 @@ namespace conjure::editor::kit {
                 return lit && onBand < MIN_TEXT_CONTRAST ? colour_token::BODY_TEXT : colour_token::PERSIST;
             }
             return lit ? colour_token::BODY_TEXT : colour_token::MUTED;
+        }
+
+        /// <summary>
+        /// A property's label in its slot: one line, cut after a whole word where the slot is too narrow (3.16.12).
+        /// </summary>
+        void paint_property_label(const painter &paint, const rect &slot, colour_token ink, std::string_view text) {
+            paint.text_in(type_role::BODY, slot, ink, text, text_align::LEFT, text_cut::WORDS);
+        }
+
+        /// <summary>
+        /// Where the pointer rests to read a label its slot cuts: the slot; or 'column', the row's whole label column
+        /// with the indent and a group's chevron, where the slot is too narrow for even the ellipsis (deep groups in a
+        /// narrow column), as nothing of the label shows to point at.
+        /// </summary>
+        [[nodiscard]] rect property_label_target(const rect &slot, const rect &column, const text_metrics &metrics) {
+            return slot.width() < metrics.measure(type_role::BODY, detail::LOG_ELLIPSIS).x ? column : slot;
         }
 
         /// <summary>
@@ -2819,15 +2820,7 @@ namespace conjure::editor::kit {
         mLineHeight = tokens.px(metric::ROW);
         // The row spans the body from its left edge: only its label moves in under the groups around it.
         const f32 indent = section.indent();
-        // A label that wraps (wrapLabel) takes a line of the row for each of its lines: its slot is the one the body's
-        // width gives it, less the indent.
-        u32 labelLines = 1;
-        if (props.wrapLabel) {
-            const rect bodyRow{math::vec2(section.mBodyLeft, 0.0f), math::vec2(section.mBodyRight, mLineHeight)};
-            const f32 slot = row_slots(bodyRow, tokens, section.mLabelWidth).label.width();
-            labelLines = std::max(1u, wrapped_label_lines(props.label, slot - indent, kit.metrics()));
-        }
-        const u32 lines = std::max({1u, props.lines, labelLines});
+        const u32 lines = std::max(1u, props.lines);
         const f32 height = static_cast<f32>(lines) * mLineHeight + static_cast<f32>(lines - 1) * gap;
         rect area = section.take_line(height);
         area.min.x = section.mBodyLeft;
@@ -2835,6 +2828,7 @@ namespace conjure::editor::kit {
         const rect first{area.min, math::vec2(area.max.x, area.min.y + mLineHeight)};
         mSlots = row_slots(first, tokens, section.mLabelWidth);
         mSlots.values.max.y = area.max.y;
+        const rect labelColumn = mSlots.label;
         mSlots.label.min.x = std::min(mSlots.label.min.x + indent, mSlots.label.max.x);
         if (props.marks.persisted) {
             mFieldMarks |= field_mark_flags::PERSISTED;
@@ -2868,57 +2862,35 @@ namespace conjure::editor::kit {
         const bool lit = grid.lit(id);
 
         section.note_row();
-        // The row's own item, under its values and status pin (they take the hover over it), for its tooltip and
-        // record; a pinned row's label in persist (editor UX round 2, item 14b).
+        // The row's own item, under its values and status pin (they take the hover over it), for its label's reveal,
+        // its tooltip and its record; a pinned row's label in persist (editor UX round 2, item 14b).
+        colour_token ink = colour_token::MUTED;
         {
             widget_options options = detail::options_of(widget_kind::PROPERTY_ROW, true);
             options.allowOverlap = true;
             widget_scope scope(key, area, options);
-            const colour_token ink = row_label_ink(props.marks, lit, scope.disabled(), tokens);
+            ink = row_label_ink(props.marks, lit, scope.disabled(), tokens);
             scope.describe(colour_token::CLEAR, colour_token::CLEAR, ink, type_role::BODY);
-            if (scope.visible() && labelLines > 1) {
-                // Each line of the wrapped label on a line of the row, the slot's width each.
-                const painter paint = scope.paint();
-                f32 top = mSlots.label.min.y;
-                detail::for_each_wrapped_line(
-                  props.label,
-                  mSlots.label.width(),
-                  kit.metrics(),
-                  type_role::BODY,
-                  [&](std::string_view shown) {
-                      const rect lineArea{
-                        math::vec2(mSlots.label.min.x, top),
-                        math::vec2(mSlots.label.max.x, top + mLineHeight),
-                      };
-                      paint.text_in(type_role::BODY, lineArea, ink, shown);
-                      top += mLineHeight + gap;
-                  }
-                );
-            } else if (scope.visible()) {
-                scope.paint().text_in(type_role::BODY, mSlots.label, ink, props.label);
+            if (scope.visible()) {
+                paint_property_label(scope.paint(), mSlots.label, ink, props.label);
             } else {
                 kit.record().append_text(scope.record_index(), props.label);
             }
         }
-        // A label its slot cuts reads whole in the row's tooltip, unless the row has a hint of its own (3.16.12); a
-        // wrapped one is whole in the row.
-        const bool labelCut = labelLines == 1 &&
-          cuts_text(kit.metrics().measure(type_role::BODY, props.label).x, mSlots.label.width());
-        const std::string_view hint = !props.hint.empty() || !labelCut ? props.hint : props.label;
-        if (!hint.empty()) {
-            // The hint shows over the label and over the values, which are submitted after the row and take the hover
-            // over it: the row's own item is asked whether the pointer rests in it whoever has the hover there. Over
-            // the marks it does not, as they show their own tooltips.
-            const ImVec2 pointer = ImGui::GetIO().MousePos;
-            const math::vec2 at(pointer.x, pointer.y);
-            const f32 labelBottom = mSlots.label.max.y + static_cast<f32>(labelLines - 1) * (mLineHeight + gap);
-            const rect labelArea{mSlots.label.min, math::vec2(mSlots.label.max.x, labelBottom)};
-            const bool overSlots = labelArea.contains(at) || mSlots.values.contains(at);
-            constexpr ImGuiHoveredFlags OVER_VALUES = ImGuiHoveredFlags_AllowWhenDisabled |
-              ImGuiHoveredFlags_AllowWhenOverlappedByItem;
-            if (overSlots && detail::tooltip_due(OVER_VALUES)) {
-                show_tooltip(hint);
-            }
+        // The hint shows over the label and over the values, which are submitted after the row and take the hover over
+        // it: the row's own item is asked whether the pointer rests in it whoever has the hover there. Over the marks
+        // it does not, as they show their own tooltips. A label its slot cuts shows whole in place (3.16.12), and the
+        // hint keeps clear of it.
+        const ImVec2 pointer = ImGui::GetIO().MousePos;
+        const math::vec2 at(pointer.x, pointer.y);
+        constexpr ImGuiHoveredFlags OVER_VALUES = ImGuiHoveredFlags_AllowWhenDisabled |
+          ImGuiHoveredFlags_AllowWhenOverlappedByItem;
+        const rect target = property_label_target(mSlots.label, labelColumn, kit.metrics());
+        const bool hinted = !props.hint.empty() && (target.contains(at) || mSlots.values.contains(at)) &&
+          detail::tooltip_due(OVER_VALUES);
+        const std::optional<rect> revealed = detail::reveal_label(props.label, mSlots.label, target, ink);
+        if (hinted) {
+            detail::show_tooltip_clear_of(props.hint, revealed);
         }
 
         push_key(key);
@@ -2989,6 +2961,7 @@ namespace conjure::editor::kit {
         rect area = section.take_line(tokens.px(metric::ROW));
         area.min.x = section.mBodyLeft;
         property_row_slots slots = row_slots(area, tokens, section.mLabelWidth);
+        const rect labelColumn = slots.label;
         slots.label.min.x = std::min(slots.label.min.x + indent, slots.label.max.x);
 
         const u32 id = widget_id(key);
@@ -3017,6 +2990,7 @@ namespace conjure::editor::kit {
         const rect labelArea{math::vec2(after, area.min.y), slots.label.max};
 
         section.note_row();
+        colour_token ink = colour_token::MUTED;
         {
             widget_options options = detail::options_of(widget_kind::PROPERTY_GROUP);
             options.allowOverlap = true;
@@ -3030,7 +3004,7 @@ namespace conjure::editor::kit {
             const colour_token rest = lit ? colour_token::BODY_TEXT : colour_token::MUTED;
             const colour_token chevron = disabled ? colour_token::DISABLED_TEXT : rest;
             // A pinned group's label in persist (editor UX round 2, item 14b); chevron and detail keep the row's ink.
-            const colour_token ink = row_label_ink(props.marks, lit, disabled, tokens);
+            ink = row_label_ink(props.marks, lit, disabled, tokens);
             scope.describe(fill, colour_token::CLEAR, ink, type_role::BODY);
             if (scope.visible()) {
                 const painter paint = scope.paint();
@@ -3038,17 +3012,18 @@ namespace conjure::editor::kit {
                 const icon_turn turn = mOpen ? icon_turn::NONE : icon_turn::QUARTER;
                 const math::vec2 corner(slots.label.min.x, centre_in(area.min.y, area.height(), tiny));
                 paint.icon("chevron.down", corner, tiny, chevron, turn);
-                paint.text_in(type_role::BODY, labelArea, ink, props.label);
+                paint_property_label(paint, labelArea, ink, props.label);
                 if (!props.detail.empty()) {
                     paint.text_in(type_role::BODY, slots.values, chevron, props.detail);
                 }
             }
         }
-        // A label its slot cuts reads whole in the group's tooltip, unless the group has a hint of its own (3.16.12).
-        const bool labelCut = cuts_text(kit.metrics().measure(type_role::BODY, props.label).x, labelArea.width());
-        const std::string_view hint = !props.hint.empty() || !labelCut ? props.hint : props.label;
-        if (!hint.empty()) {
-            (void) tooltip(hint);
+        // As a row's: a label its slot cuts shows whole in place, and the group's hint keeps clear of it.
+        const bool hinted = !props.hint.empty() && detail::tooltip_due(ImGuiHoveredFlags_AllowWhenDisabled);
+        const rect target = property_label_target(labelArea, labelColumn, kit.metrics());
+        const std::optional<rect> revealed = detail::reveal_label(props.label, labelArea, target, ink);
+        if (hinted) {
+            detail::show_tooltip_clear_of(props.hint, revealed);
         }
         push_key(key);
         {

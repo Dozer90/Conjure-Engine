@@ -1004,7 +1004,7 @@ All containers are RAII scope objects and cannot be copied.
 |---|---|
 | `panel_shell` | the body of every panel. Publishes the tab decoration (icon, badge, status dot, unsaved), adds header actions, wraps the content below its strips in a scrolling child, and offers `footer(start, end)`: 24 px, `CAPTION` in `faint` |
 | `toolbar_strip`, `toolbar_group` | strip sizes MAIN 40, SUB 32, TOOL 30. Groups are PLAIN or SEGMENTED (`sunken`, padding 2, gap 2, radius 1.2r). `spacer()` is flexible; `separator()` |
-| `property_grid`, `property_section`, `property_row` | section header 28: chevron, icon, title, then a trailing pin, checkbox or mono tag; the header's pin shows only while pins can exist (`property_grid_props::pinColumn`, play; since 2026-12-09 it reserves no row slot). Body padding 8 10 10, row gap 5. Row slots `[status 11][label 78][values...]`, gap 6, since 2026-12-09 (`property_row_slots {status, label, values}`; they were `[change 6][label 78][values...][pin 20]`): the status column shows the row's pin while anything in it is pinned, else its play change dot, so a label starts at the same x on every row; a pinnable row is pinned by an Alt + left click, which its values never see, and its label then takes `persist`. `row_marks {changedByPlay, persisted, pinnable, pinned}` replaces `property_field_hooks`; `note()` adds an inline `CAPTION` note. As built, `property_row_props` holds `label`, `hint` (the row's tooltip), `marks`, `pinLabel`, `changeLabel`, `lines`, `readOnly`, `mixed` and `wrapLabel`: a label its slot would cut wraps between words onto lines of its own, the row as tall as its lines need (3.16.12, Project settings). Since 2026-12-22 (#327) each open section of a resizable grid has its own label width, kept by `property_section_props::widthKey`, and its own `line2` divider (3.16.12) |
+| `property_grid`, `property_section`, `property_row` | section header 28: chevron, icon, title, then a trailing pin, checkbox or mono tag; the header's pin shows only while pins can exist (`property_grid_props::pinColumn`, play; since 2026-12-09 it reserves no row slot). Body padding 8 10 10, row gap 5. Row slots `[status 11][label 78][values...]`, gap 6, since 2026-12-09 (`property_row_slots {status, label, values}`; they were `[change 6][label 78][values...][pin 20]`): the status column shows the row's pin while anything in it is pinned, else its play change dot, so a label starts at the same x on every row; a pinnable row is pinned by an Alt + left click, which its values never see, and its label then takes `persist`. `row_marks {changedByPlay, persisted, pinnable, pinned}` replaces `property_field_hooks`; `note()` adds an inline `CAPTION` note. As built, `property_row_props` holds `label`, `hint` (the row's tooltip), `marks`, `pinLabel`, `changeLabel`, `lines`, `readOnly` and `mixed`. A row's or a group's label is always one line: one its slot cuts ends after its last whole word that fits, and shows whole in place while the pointer rests on it (since 2026-12-25, #399, 3.16.12; Project settings wrapped it before, with `wrapLabel`, which is gone). Since 2026-12-22 (#327) each open section of a resizable grid has its own label width, kept by `property_section_props::widthKey`, and its own `line2` divider (3.16.12) |
 | `tree_view` | `ImGuiListClipper`, 22 px rows, indent 6 + 16 per depth, chevron, type icon, name, trailing badge, count or dot (since 2026-12-09 a pin and a dot in marker columns of their own, `tree_row::pinned` and `tree_row::markers`, placed at `tree_row_parts::pin` and `dot`); selected row `accentSoft` with radius 4; drag and drop with an insert line; inline rename |
 | `list_view` | log rows (time, level, category, message columns) and history rows. Since 2026-12-22 (#327) a `LOG` list with `list_view_props::resizable` drags its time, level and category columns, one unbroken 1 px `line2` line down each gap (3.16.12) |
 | `split_view` | since 2026-12-23 (code sweep F531): two panes and the divider between them. A drag resizes the first pane, a double click gives it its width back, and the width is kept per user; when both do not fit, the first gives way, down to nothing. The Assets panel's tree and table |
@@ -2455,10 +2455,10 @@ date below, and since then the approved editor, not the mockup, is the reference
   - a count reads as people read it, "1 agent, 2 connections", "1 undo command" (`display::noun_for`), never "(s)";
   - Project settings: rows and sections in sentence words (`display::field_title`: "Max fixed steps per frame"), the
     row's tooltip naming the member ("time.max_fixed_steps_per_frame in project.json"); a unit symbol in a member's
-    name keeps its case ("Fixed Hz": `display::UNIT_SYMBOLS`, Hz, kHz, MHz and GHz); a label its slot would cut wraps
-    between words onto lines of its own (`kit::property_row_props::wrapLabel`, 3.16.5), the row as tall as it needs,
-    and the row's tooltip then names the member alone (before, it led with the cut label); the apply note and a refused
-    edit's error wrap into whole lines; an empty section or list says "None" (Layers said "(none)", Extensions nothing);
+    name keeps its case ("Fixed Hz": `display::UNIT_SYMBOLS`, Hz, kHz, MHz and GHz); a label its slot would cut wrapped
+    between words onto lines of its own until 2026-12-25 (#399, below: one line, whole under the pointer), and the row's
+    tooltip names the member alone (before, it led with the cut label); the apply note and a refused edit's error wrap
+    into whole lines; an empty section or list says "None" (Layers said "(none)", Extensions nothing);
   - Assets: Type and Status as names ("Material", "Audio clip", "Missing source"), not ids;
   - a colour swatch is HDR (no hex, unclamped) only where its field's limits reach past 0 to 1 or its value already does;
   - the 2D view's cursor chip ends in its zoom, muted ("zoom 100%"; none in 3D): 100 % is
@@ -2518,8 +2518,8 @@ date below, and since then the approved editor, not the mockup, is the reference
   - the global stock style is the canary in Debug builds and tests (`kit::DEFAULT_STOCK_STYLE`), COMPAT in Release; the
     reverse pass found five PRIMITIVE colours nothing reads, now HIDDEN: `TitleBgCollapsed`, both tab overlines,
     `DockingEmptyBg` (the central node passes through) and `NavWindowingDimBg` (Ctrl+Tab is off);
-  - a property row's or group's label its slot cuts reads whole in its tooltip when it has no hint (`kit::cuts_text`);
-    the Profiler's slot is its widest label up to `property_label_room`, as Project settings';
+  - a property row's or group's label its slot cuts read whole in its tooltip when it had no hint (`kit::cuts_text`),
+    until 2026-12-25 (#399, below); the Profiler's slot is its widest label up to `property_label_room`, as Project settings';
   - Theme editor: its list ends `PAD_CONTROL` short of the body's right edge, off the body's overlay scrollbar; its
     Theme section's lines wrap (`support::section_note`, a cut word whole in a tooltip, Project settings' notes too);
   - Theme editor: a typed number counts once it commits a new value; a problem marks the field it is about (the stop
@@ -2679,6 +2679,23 @@ date below, and since then the approved editor, not the mockup, is the reference
   in that mode, and `view.screenshot` takes its own `debugView`. Since 2026-12-09 (owner) it is an icon with its
   chevron, `view.shading` while Lit and `view.shading.occlusion` while Ambient occlusion, in the accent tone then, its
   name ("Shading: Lit", "Shading: Ambient occlusion") its tooltip; the menu's items are unchanged.
+
+- **Property labels are one line (2026-12-25, the owner's ruling, #399).** "text should not wrap. It should be shortened
+  with `...` and, on hover, show the whole text". It replaces phase 4b's rule that Project settings wraps its labels, and
+  the tooltip that repeated a cut label:
+  - a label of a property row or group its slot cuts ends in the ellipsis after its last whole word that fits
+    ("Max fixed steps...", `kit::text_cut::WORDS`), inside a word only where not even the first one fits. File names,
+    tree rows, tabs and every other text keep the cut after a character;
+  - while the pointer rests on the slot the whole label shows in place, on the same baseline from the same x, over the
+    values, on `POPUP` with a popup's edge and shadow: at once, and gone once the pointer leaves the slot. It never takes
+    the pointer, so the field under it is one click away. It reaches past the panel where it needs to and moves left or
+    up at the display's edges. Its ink is the label's where that reads on `POPUP` at 4.5:1, else `text`. It does not show
+    while a mouse button is down, a popup is open or something is dragged, nor over the field being typed in;
+  - where a slot is too narrow for even the ellipsis (deep groups in a narrow column), the pointer reads the label from
+    anywhere in the row's label column, its indent and chevron included;
+  - the row's own hint is the only tooltip. It shows after its delay, under the revealed label, or above it at the
+    display's bottom;
+  - sentences wrap as before: notes, errors, dialogs, empty states and tooltips.
 
 ## 3.16.13 Risks
 

@@ -4,6 +4,7 @@
 #include "editor/kit/text/shaped_run_cache.h"
 
 #include "conjure/editor/kit/layout.h"
+#include "conjure/editor/kit/paint.h"
 #include "conjure/editor/kit/tokens.h"
 #include "conjure/editor/theme.h"
 
@@ -132,6 +133,14 @@ namespace conjure::editor::kit {
     inline constexpr u32 CHROME_SPACER_COUNT = 8;
 
     /// <summary>
+    /// The bytes of 'text' that end after its last whole word within the first 'fitting' bytes (the start that fits a
+    /// width, fitting_length), without the spaces after it: "Max fixed steps per frame" at 17 gives "Max fixed steps".
+    /// 'fitting' itself where not even the first word ends within it; the whole text where all of it fits. Words end at
+    /// spaces. Pure.
+    /// </summary>
+    [[nodiscard]] usize whole_words_length(std::string_view text, usize fitting) noexcept;
+
+    /// <summary>
     /// The chrome font's fallback and ellipsis glyph: no ink and no advance, so a character the font lacks and the
     /// ellipsis of a shrunk tab draw nothing.
     /// </summary>
@@ -253,8 +262,9 @@ namespace conjure::editor::kit {
             /// <summary>
             /// Draws a text in a role at 'pos' (snapped to whole pixels) in 'colour' (a packed ImGui colour). The mono
             /// roles draw their shaped glyphs. With 'clipWidth' above 0, a text wider than it is cut at a character
-            /// boundary and ends in an ellipsis inside the width (the cut happens before shaping, so a sequence cut in
-            /// two loses its ligature and half a ligature is never drawn). Nothing without the role's font.
+            /// boundary, or after a whole word (whole_words_length) with 'cut' WORDS, and ends in an ellipsis inside
+            /// the width (the cut happens before shaping, so a sequence cut in two loses its ligature and half a
+            /// ligature is never drawn). Nothing without the role's font.
             /// </summary>
             void draw(
               ImDrawList *drawList,
@@ -262,7 +272,8 @@ namespace conjure::editor::kit {
               math::vec2 pos,
               u32 colour,
               std::string_view text,
-              f32 clipWidth = 0.0f
+              f32 clipWidth = 0.0f,
+              text_cut cut = text_cut::CHARACTERS
             ) const;
 
             /// <summary>

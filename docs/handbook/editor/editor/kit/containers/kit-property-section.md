@@ -119,7 +119,7 @@ class CONJURE_API property_section final : public layout_host
 
 <div class="function-declaration" id="function-label-width-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-f32">f32</a> label_width() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The rows&#x27; label slot in pixels at the kit&#x27;s scale: in a resizable grid this section&#x27;s own (its width key&#x27;s) as dragged, the grid&#x27;s <code><a href="#function-label-width-1">label_width</a>()</code> until it is; the grid&#x27;s otherwise. A label wider than this is cut with an ellipsis.</p>
+<p>The rows&#x27; label slot in pixels at the kit&#x27;s scale: in a resizable grid this section&#x27;s own (its width key&#x27;s) as dragged, the grid&#x27;s <code><a href="#function-label-width-1">label_width</a>()</code> until it is; the grid&#x27;s otherwise. A label wider than this is cut after a whole word (<code><a href="kit-property-row.html">property_row</a></code>).</p>
 
 #### `menu_at` {#function-menu-at}
 

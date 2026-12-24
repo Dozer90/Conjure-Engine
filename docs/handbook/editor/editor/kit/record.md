@@ -80,7 +80,7 @@ enum class widget_kind : u8 {
     SECTION,                // a property_section, recorded as its header
     PROPERTY_ROW,           // a property_row, recorded with its label
     PROPERTY_GROUP,         // a property_group, recorded as its row
-    OVERLAY,                // an overlay_card or a banner
+    OVERLAY,                // an overlay_card, a banner or a cut property label shown whole over its row
     PICTURE,                // a picture
     GRID_TILE,              // a tile of a grid_view
     PROGRESS,               // a progress bar, recorded with its label

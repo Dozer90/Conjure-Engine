@@ -206,6 +206,14 @@ namespace conjure::editor::kit {
         return result;
     }
 
+    std::optional<rect> edit_session::typing_area() const {
+        if (mOwner == 0 || mFrame.empty() || ImGui::GetCurrentContext() == nullptr ||
+            ImGui::GetActiveID() != mOwner) {
+            return std::nullopt;
+        }
+        return mFrame;
+    }
+
     edit_result edit_session::run(
       const rect &frame,
       u32 id,
@@ -232,6 +240,7 @@ namespace conjure::editor::kit {
             finish(result);
             return result;
         }
+        mFrame = frame;
         i32 flags = inputFlags;
         if (mCut) {
             flags |= ImGuiInputTextFlags_ReadOnly;
