@@ -18,9 +18,10 @@
 // A target created with depth keeps the scene depth of the frame (code sweep F384): the first view of a
 // frame that renders into the target uses the target's depth texture as its depth buffer instead of a
 // transient one and clears all of it, so renderer::read_back_depth reads what that view drew and the far
-// plane everywhere else, outside its viewport included. Further views of the same frame into the same
-// target (split screen, an overlay viewport) render with a transient depth buffer of their own and leave
-// the target's depth as the first view wrote it; a frame without a view into the target leaves it as the
+// plane everywhere else. Such a view whose viewport is smaller than the target renders with a depth buffer of
+// its own size instead, and the target's depth reads the far plane everywhere. Further views of the same frame
+// into the same target (split screen, an overlay viewport) render with a transient depth buffer of their own and
+// leave the target's depth as the first view wrote it; a frame without a view into the target leaves it as the
 // last such frame did.
 
 namespace conjure::renderer {
@@ -93,7 +94,8 @@ namespace conjure::renderer {
 
             /// <summary>
             /// True when the target was created with render_target_desc::withDepth and so keeps the scene
-            /// depth of the first view of each frame that renders into it (renderer::read_back_depth).
+            /// depth of the first view of each frame that renders into it (renderer::read_back_depth), the far
+            /// plane when that view's viewport is smaller than the target.
             /// </summary>
             [[nodiscard]] bool has_depth() const noexcept;
 

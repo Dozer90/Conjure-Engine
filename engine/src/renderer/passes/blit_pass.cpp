@@ -1,7 +1,8 @@
 #include "renderer/passes/passes.h"
 
 // Blit (docs/design/02_renderer.md 3.3): the transient LDR into the view's target when the target's
-// format differs from the LDR format; not added when the tonemap wrote the target directly.
+// format differs from the LDR format; not added when the tonemap wrote the target directly. It draws the whole
+// LDR into the view's place in the target.
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -38,7 +39,7 @@ void blit_pass::execute(pass_context &context) {
     nvrhi::GraphicsState state = {};
     state.pipeline = mPipeline;
     state.framebuffer = framebuffer;
-    state.viewport = mShared.viewport_state();
+    state.viewport = mShared.placed_viewport_state();
     state.addBindingSet(set);
     context.command_list().setGraphicsState(state);
     gpu::draw_constants constants = {};

@@ -462,7 +462,8 @@ namespace conjure::renderer {
 
             /// <summary>
             /// Synchronous readback of a render target's depth (waits for the GPU): the scene depth the first
-            /// view of the last frame with a view into the target drew (render_target.h), reverse-Z. A target
+            /// view of the last frame with a view into the target drew (render_target.h), reverse-Z; all zeros
+            /// (the far plane) when that view's viewport was smaller than the target. A target
             /// no view has rendered into since its creation or last resize reads as all zeros (the far plane)
             /// without a GPU copy, and on the null device every value is zero. Fails with NOT_FOUND
             /// for an unknown target, INVALID_ARGUMENT for a target created without depth,

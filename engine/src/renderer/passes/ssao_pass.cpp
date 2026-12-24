@@ -75,7 +75,7 @@ namespace {
         gpu::draw_constants constants = {};
         constants.flags = flags;
         context.command_list().setPushConstants(&constants, sizeof(constants));
-        const math::uvec2 half = half_size(shared.view->targetSize);
+        const math::uvec2 half = half_size(shared.view->size());
         context.command_list().dispatch((half.x + 7) / 8, (half.y + 7) / 8, 1);
         ++context.stats().dispatches;
     }
@@ -95,7 +95,7 @@ const char *ssao_gtao_pass::name() const noexcept {
 }
 
 void ssao_gtao_pass::setup(pass_builder &builder) {
-    const math::uvec2 half = half_size(mShared.view->targetSize);
+    const math::uvec2 half = half_size(mShared.view->size());
     mShared.graph.aoHalf = builder.create_texture(ao_desc(half, rhi::texture_format::R16_FLOAT, "ao_half"));
     mShared.graph.aoDepthHalf = builder.create_texture(ao_depth_desc(half));
     builder.read(mShared.graph.depth);
@@ -132,7 +132,7 @@ const char *ssao_blur_pass::name() const noexcept {
 }
 
 void ssao_blur_pass::setup(pass_builder &builder) {
-    const math::uvec2 half = half_size(mShared.view->targetSize);
+    const math::uvec2 half = half_size(mShared.view->size());
     if (mVertical) {
         mShared.graph.aoBlurred = builder.create_texture(ao_desc(half, rhi::texture_format::R8_UNORM, "ao_blurred"));
         builder.read(mShared.graph.aoBlurredH);

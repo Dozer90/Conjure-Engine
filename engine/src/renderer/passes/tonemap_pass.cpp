@@ -73,7 +73,8 @@ void tonemap_pass::execute(pass_context &context) {
     nvrhi::GraphicsState state = {};
     state.pipeline = mShared.pipelines->graphics(graphics_variant::TONEMAP);
     state.framebuffer = framebuffer;
-    state.viewport = mShared.viewport_state();
+    // With FXAA it draws into ldr_scene, which has the view's size, else into the LDR image.
+    state.viewport = mShared.view->fxaa ? mShared.viewport_state() : mShared.ldr_viewport_state();
     state.addBindingSet(set);
     context.command_list().setGraphicsState(state);
     gpu::draw_constants constants = {};

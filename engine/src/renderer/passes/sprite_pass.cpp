@@ -46,7 +46,8 @@ void sprite_pass::execute(pass_context &context) {
     if (pipeline == nullptr) {
         return;
     }
-    const nvrhi::ViewportState viewport = mShared.viewport_state();
+    const nvrhi::ViewportState viewport = mSpace == sprite_space::WORLD ? mShared.viewport_state()
+      : mShared.ldr_viewport_state();
     for (const sprite_run &run : mShared.spriteRuns) {
         if (run.space != mSpace || run.indexCount == 0) {
             continue;

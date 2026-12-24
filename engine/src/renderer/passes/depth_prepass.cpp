@@ -4,7 +4,7 @@
 
 // Depth + normal prepass (docs/design/02_renderer.md R1, 3.3): creates the view's depth buffer unless
 // the view imported its render target's depth (render_target.h) or an earlier pass (the skybox of a
-// blended-only view) already created one, and the octahedral view-space normals, both at the target size.
+// blended-only view) already created one, and the octahedral view-space normals, both at the view's size.
 // Under MSAA both are the multisampled msaa_depth and msaa_normals (pass_shared::scene_depth_attachment,
 // normals_attachment), which msaa_depth_resolve turns into the single-sample depth and view_normals.
 

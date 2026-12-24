@@ -13,24 +13,38 @@
 using namespace conjure;
 using namespace conjure::renderer;
 
+namespace {
+    [[nodiscard]] nvrhi::ViewportState viewport_state_of(const math::urect &rect) noexcept {
+        nvrhi::ViewportState state = {};
+        state.addViewport(nvrhi::Viewport(
+          static_cast<f32>(rect.x),
+          static_cast<f32>(rect.x + rect.width),
+          static_cast<f32>(rect.y),
+          static_cast<f32>(rect.y + rect.height),
+          0.0f,
+          1.0f
+        ));
+        state.addScissorRect(nvrhi::Rect(
+          static_cast<int>(rect.x),
+          static_cast<int>(rect.x + rect.width),
+          static_cast<int>(rect.y),
+          static_cast<int>(rect.y + rect.height)
+        ));
+        return state;
+    }
+}
+
 nvrhi::ViewportState pass_shared::viewport_state() const noexcept {
-    const math::urect &rect = view->viewport;
-    nvrhi::ViewportState state = {};
-    state.addViewport(nvrhi::Viewport(
-      static_cast<f32>(rect.x),
-      static_cast<f32>(rect.x + rect.width),
-      static_cast<f32>(rect.y),
-      static_cast<f32>(rect.y + rect.height),
-      0.0f,
-      1.0f
-    ));
-    state.addScissorRect(nvrhi::Rect(
-      static_cast<int>(rect.x),
-      static_cast<int>(rect.x + rect.width),
-      static_cast<int>(rect.y),
-      static_cast<int>(rect.y + rect.height)
-    ));
-    return state;
+    const math::uvec2 size = view->size();
+    return viewport_state_of(math::urect{0, 0, size.x, size.y});
+}
+
+nvrhi::ViewportState pass_shared::placed_viewport_state() const noexcept {
+    return viewport_state_of(view->viewport);
+}
+
+nvrhi::ViewportState pass_shared::ldr_viewport_state() const noexcept {
+    return graph.ldrIsTarget ? placed_viewport_state() : viewport_state();
 }
 
 namespace {
@@ -150,8 +164,9 @@ graph_texture_desc pass_shared::target_desc(
   const char *debugName
 ) const noexcept {
     graph_texture_desc desc = {};
-    desc.width = view->targetSize.x;
-    desc.height = view->targetSize.y;
+    const math::uvec2 size = view->size();
+    desc.width = size.x;
+    desc.height = size.y;
     desc.sampleCount = sampleCount;
     desc.format = format;
     desc.isRenderTarget = true;

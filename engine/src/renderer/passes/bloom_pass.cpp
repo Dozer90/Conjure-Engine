@@ -12,9 +12,9 @@ using namespace conjure;
 using namespace conjure::renderer;
 
 namespace {
-    [[nodiscard]] math::uvec2 mip_size(const math::uvec2 &target, u32 mip) noexcept {
+    [[nodiscard]] math::uvec2 mip_size(const math::uvec2 &view, u32 mip) noexcept {
         const u32 shift = mip + 1;
-        return math::uvec2(std::max<u32>(target.x >> shift, 1), std::max<u32>(target.y >> shift, 1));
+        return math::uvec2(std::max<u32>(view.x >> shift, 1), std::max<u32>(view.y >> shift, 1));
     }
 
     void dispatch_bloom(
@@ -65,7 +65,7 @@ const char *bloom_down_pass::name() const noexcept {
 }
 
 void bloom_down_pass::setup(pass_builder &builder) {
-    const math::uvec2 size = mip_size(mShared.view->targetSize, mMip);
+    const math::uvec2 size = mip_size(mShared.view->size(), mMip);
     graph_texture_desc desc = {};
     desc.width = size.x;
     desc.height = size.y;
@@ -86,7 +86,7 @@ void bloom_down_pass::execute(pass_context &context) {
       compute_variant::BLOOM_DOWN,
       source,
       destination,
-      mip_size(mShared.view->targetSize, mMip),
+      mip_size(mShared.view->size(), mMip),
       mMip == 0 ? gpu::DRAW_FLAG_KARIS_AVERAGE : 0u
     );
 }
@@ -120,7 +120,7 @@ void bloom_up_pass::execute(pass_context &context) {
       compute_variant::BLOOM_UP,
       context.texture(mShared.graph.bloomMips[mMip + 1]),
       context.texture(mShared.graph.bloomMips[mMip]),
-      mip_size(mShared.view->targetSize, mMip),
+      mip_size(mShared.view->size(), mMip),
       0
     );
 }

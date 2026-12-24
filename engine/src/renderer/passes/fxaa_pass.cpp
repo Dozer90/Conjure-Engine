@@ -1,9 +1,9 @@
 #include "renderer/passes/passes.h"
 
-// FXAA (anti-aliasing design 2.2 decision 6, 2.3): a fullscreen triangle over the view's viewport that filters
-// the tonemapped ldr_scene into the LDR image (the target itself when it is RGBA8_SRGB), after tonemap and
-// before the screen sprites, so the HUD is never blurred. fxaa.hlsl clamps every tap to the viewport, returns
-// flat regions and the alpha unchanged and blends in linear space through the linear clamp sampler.
+// FXAA (anti-aliasing design 2.2 decision 6, 2.3): a fullscreen triangle over the view that filters the
+// tonemapped ldr_scene into the LDR image (the target itself when that is RGBA8_SRGB and the view fills it),
+// after tonemap and before the screen sprites, so the HUD is never blurred. fxaa.hlsl clamps every tap to the
+// view, returns flat regions and the alpha unchanged and blends in linear space through the linear clamp sampler.
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -41,7 +41,7 @@ void fxaa_pass::execute(pass_context &context) {
     nvrhi::GraphicsState state = {};
     state.pipeline = pipeline;
     state.framebuffer = framebuffer;
-    state.viewport = mShared.viewport_state();
+    state.viewport = mShared.ldr_viewport_state();
     state.addBindingSet(set);
     context.command_list().setGraphicsState(state);
     gpu::draw_constants constants = {};

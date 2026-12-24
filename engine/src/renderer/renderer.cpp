@@ -1783,8 +1783,9 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
           state.tileData.size() * sizeof(gpu::shadow_tile)
         );
     }
-    const u32 tilesX = (stateOfView.targetSize.x + LIGHT_TILE_SIZE - 1) / LIGHT_TILE_SIZE;
-    const u32 tilesY = (stateOfView.targetSize.y + LIGHT_TILE_SIZE - 1) / LIGHT_TILE_SIZE;
+    const math::uvec2 viewSize = stateOfView.size();
+    const u32 tilesX = (viewSize.x + LIGHT_TILE_SIZE - 1) / LIGHT_TILE_SIZE;
+    const u32 tilesY = (viewSize.y + LIGHT_TILE_SIZE - 1) / LIGHT_TILE_SIZE;
     static_cast<void>(
       state.frame.ensure_tile_list_capacity(stateOfView.viewIndex, tilesX * tilesY * gpu::TILE_LIST_STRIDE)
     );
@@ -1798,10 +1799,10 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
     constants.viewFromClip = glm::inverse(clipFromView);
     constants.cameraPosition = math::vec4(view.cameraPosition, 1.0f);
     constants.viewportSize = math::vec4(
-      static_cast<f32>(stateOfView.targetSize.x),
-      static_cast<f32>(stateOfView.targetSize.y),
-      1.0f / static_cast<f32>(stateOfView.targetSize.x),
-      1.0f / static_cast<f32>(stateOfView.targetSize.y)
+      static_cast<f32>(viewSize.x),
+      static_cast<f32>(viewSize.y),
+      1.0f / static_cast<f32>(viewSize.x),
+      1.0f / static_cast<f32>(viewSize.y)
     );
     f32 manualExposure = 1.0f;
     if (stateOfView.postProcess && settings.postProcess.exposure == exposure_mode::MANUAL) {
@@ -1888,15 +1889,9 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
       detail::srgb_to_linear(static_cast<f32>(view.background.g) / 255.0f),
       detail::srgb_to_linear(static_cast<f32>(view.background.b) / 255.0f)
     );
-    // The viewport in target pixels (x1, y1 exclusive), which the MSAA resolves and FXAA address pixels against,
-    // and the anti-aliasing the view renders with.
-    const math::urect &rect = stateOfView.viewport;
-    constants.viewportRect = math::vec4(
-      static_cast<f32>(rect.x),
-      static_cast<f32>(rect.y),
-      static_cast<f32>(rect.x + rect.width),
-      static_cast<f32>(rect.y + rect.height)
-    );
+    // The view's rectangle in its own textures (x1, y1 exclusive), which the MSAA resolve and FXAA address pixels
+    // against, and the anti-aliasing the view renders with.
+    constants.viewportRect = math::vec4(0.0f, 0.0f, static_cast<f32>(viewSize.x), static_cast<f32>(viewSize.y));
     constants.antiAliasingParams = math::vec4(
       static_cast<f32>(stateOfView.msaaSampleCount),
       effective_anti_aliasing(state).fxaaSubpixel,
@@ -1990,15 +1985,16 @@ void refuse_unavailable_msaa_targets(renderer_state &state, const frame_view_sta
 
 /// <summary>
 /// Adds ui_pass to the view's graph when prepare_ui_lists gave the view lists (19_ui_system.md 13.3): their targets
-/// are display-referred, so never the LDR the tonemap wrote directly. Lists the device cannot draw (no pipeline, no
-/// buffers) are refused and counted like the others, never dropped silently (13.8). True when the pass was added.
+/// are display-referred (prepare_ui_lists refuses any other), so never the LDR image. Lists the device cannot draw
+/// (no pipeline, no buffers) are refused and counted like the others, never dropped silently (13.8). True when the
+/// pass was added.
 /// </summary>
 bool add_ui_pass(renderer_state &state, const frame_view_state &stateOfView) {
     if (stateOfView.uiDraws.empty()) {
         return false;
     }
     nvrhi::IGraphicsPipeline *uiPipeline = nullptr;
-    if (!state.shared.graph.ldrIsTarget) {
+    if (ui_target_is_display_referred(stateOfView.targetFormat)) {
         core::result<nvrhi::IGraphicsPipeline *> found = state.pipelines->ui(stateOfView.targetFormat);
         uiPipeline = found.has_value() ? found.value() : nullptr;
     }
@@ -2029,7 +2025,9 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
     graph.reset();
     view_resources &resourcesOfView = state.frame.view(stateOfView.viewIndex);
     shared.graph.target = graph.import_texture(stateOfView.targetTexture, "target");
-    if (stateOfView.targetDepth != nullptr) {
+    // A view smaller than its target renders with a transient depth of its own size.
+    const bool drawsTargetDepth = stateOfView.targetDepth != nullptr && stateOfView.fills_target();
+    if (drawsTargetDepth) {
         shared.graph.depth = graph.import_texture(stateOfView.targetDepth, "target_depth");
     }
     shared.graph.instances = graph.import_buffer(state.frame.instances(), "instances");
@@ -2042,7 +2040,8 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
     shared.graph.exposureState = graph.import_buffer(resourcesOfView.exposureState, "exposure_state");
     shared.graph.spriteVertices = graph.import_buffer(state.frame.sprite_vertices(), "sprite_vertices");
     shared.graph.debugVertices = graph.import_buffer(state.frame.debug_vertices(), "debug_vertices");
-    shared.graph.ldrIsTarget = stateOfView.targetFormat == rhi::texture_format::RGBA8_SRGB;
+    shared.graph.ldrIsTarget = stateOfView.targetFormat == rhi::texture_format::RGBA8_SRGB
+      && (stateOfView.fills_target() || !stateOfView.fxaa);
 
     const bool hasOpaque = stateOfView.opaqueBatchCount > 0;
     const bool hasBlended = stateOfView.main.batches.size() > stateOfView.opaqueBatchCount;
@@ -2147,11 +2146,12 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
     }
     graph.execute(*state.commandList, *state.framebuffers, stateOfView.constants, state.stats, state.timers.get());
 
-    // The owned target depth holds this frame's scene depth even when no pass bound it (a view with
-    // nothing to draw, or a pass that skipped itself): cleared to the far plane (reverse-Z: 0) instead of
-    // keeping an earlier frame's contents. Under MSAA only msaa_depth_resolve binds it (depthCleared then tells
-    // of the multisampled depth), and it says so in resolvedDepthWritten.
-    const bool targetDepthWritten = multisampled ? stateOfView.resolvedDepthWritten : stateOfView.depthCleared;
+    // The owned target depth holds this frame's scene depth even when no pass bound it (a view smaller than the
+    // target or with nothing to draw, or a pass that skipped itself): cleared to the far plane (reverse-Z: 0)
+    // instead of keeping an earlier frame's contents. Under MSAA only msaa_depth_resolve binds it (depthCleared then
+    // tells of the multisampled depth), and it says so in resolvedDepthWritten.
+    const bool depthWritten = multisampled ? stateOfView.resolvedDepthWritten : stateOfView.depthCleared;
+    const bool targetDepthWritten = drawsTargetDepth && depthWritten;
     if (stateOfView.targetDepth != nullptr && !targetDepthWritten) {
         state.commandList->clearDepthStencilTexture(
           stateOfView.targetDepth,

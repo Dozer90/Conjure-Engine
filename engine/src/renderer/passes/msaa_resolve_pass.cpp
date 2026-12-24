@@ -9,10 +9,10 @@
 // later pass already reads, so SSAO, exposure, bloom, tonemap and the render-target depth read-back do not
 // change. Neither is a hardware resolve:
 // - msaa_depth_resolve (msaa_depth_resolve.hlsl) takes each pixel's closest sample and that sample's normal, so
-//   depth and normal describe one surface. It clears both outputs over the whole attachment before drawing the
-//   viewport, as the single-sample prepass clear does, so nothing outside the viewport is left stale.
+//   depth and normal describe one surface. It clears both outputs before drawing over them, as the single-sample
+//   prepass clear does.
 // - msaa_hdr_resolve (msaa_hdr_resolve.hlsl) weights each sample by its exposed brightness, so a bright edge does
-//   not alias again after tonemap. It is dispatched over the whole target and writes 0 outside the viewport.
+//   not alias again after tonemap.
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -58,7 +58,7 @@ void msaa_depth_resolve_pass::execute(pass_context &context) {
         return;
     }
     // Not clear_targets_once: the prepass's clear of the multisampled depth already set the view's depthCleared.
-    // Both outputs are cleared whole (reverse-Z far plane 0, normals 0), then the viewport is drawn over them.
+    // Both outputs are cleared whole (reverse-Z far plane 0, normals 0), then drawn over.
     nvrhi::utils::ClearColorAttachment(&context.command_list(), framebuffer, 0, nvrhi::Color(0.0f));
     nvrhi::utils::ClearDepthStencilAttachment(&context.command_list(), framebuffer, 0.0f, 0);
     mShared.view->resolvedDepthWritten = true;
@@ -111,8 +111,9 @@ void msaa_hdr_resolve_pass::setup(pass_builder &builder) {
     builder.read(mShared.graph.exposureState);
     // Written by compute: an unordered-access texture, read as a shader resource by exposure, bloom and tonemap.
     graph_texture_desc hdr = {};
-    hdr.width = mShared.view->targetSize.x;
-    hdr.height = mShared.view->targetSize.y;
+    const math::uvec2 size = mShared.view->size();
+    hdr.width = size.x;
+    hdr.height = size.y;
     hdr.format = rhi::texture_format::RGBA16_FLOAT;
     hdr.isUnorderedAccess = true;
     hdr.debugName = "hdr";
@@ -156,8 +157,7 @@ void msaa_hdr_resolve_pass::execute(pass_context &context) {
     commandList.setComputeState(state);
     gpu::draw_constants constants = {};
     commandList.setPushConstants(&constants, sizeof(constants));
-    // The whole target, not the viewport: the shader writes 0 outside it (the 1x whole-attachment clear).
-    const math::uvec2 size = mShared.view->targetSize;
+    const math::uvec2 size = mShared.view->size();
     const u32 groupsX = (size.x + HDR_RESOLVE_GROUP_SIZE - 1) / HDR_RESOLVE_GROUP_SIZE;
     const u32 groupsY = (size.y + HDR_RESOLVE_GROUP_SIZE - 1) / HDR_RESOLVE_GROUP_SIZE;
     commandList.dispatch(groupsX, groupsY, 1);

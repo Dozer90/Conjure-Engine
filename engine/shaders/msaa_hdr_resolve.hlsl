@@ -5,11 +5,9 @@
 // channel becomes 0 before it is weighed, so one bad sample cannot poison the pixel. A pixel whose
 // samples are all equal is written as that sample, bit for bit.
 //
-// The dispatch must cover the whole target (ceil(size / 8) groups; the pass that issues it, msaa_hdr_resolve_pass
-// in renderer/passes/msaa_resolve_pass.cpp, owns that); this shader only stops at the UAV's own size. Every
-// pixel it reaches outside gView.viewportRect (x0, y0, x1, y1 in target pixels, x1 / y1 exclusive) is
-// written 0, as the 1x path's whole-attachment clear leaves it: bloom's wide filter and tonemap's
-// whole-texture uv never read stale pool contents.
+// The dispatch must cover the whole view (ceil(size / 8) groups; the pass that issues it, msaa_hdr_resolve_pass
+// in renderer/passes/msaa_resolve_pass.cpp, owns that); this shader only stops at the UAV's own size, which is
+// the view's. A pixel outside gView.viewportRect (x0, y0, x1, y1 in hdr, x1 / y1 exclusive) would be written 0.
 //
 // Exposure is the GPU exposure state adapted on the previous frame when VIEW_FLAG_AUTO_EXPOSURE is set,
 // gView.nearFarExposure.z otherwise; the one-frame lag moves only the weights, not the image's exposure.

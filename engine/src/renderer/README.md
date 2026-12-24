@@ -404,8 +404,11 @@ holding the id follows the resize.
   `test_shadow_lookup_reference.cpp`. PCSS still steps about 9 to 12 cm past a cube-face edge.
 - Radiance `.hdr` files are decoded by the engine's own reader, not stb_image (see "Image decoding and JPEG XL";
   `02_renderer.md` 3.13).
-- The exposure histogram meters the view's viewport rectangle only; its origin and size travel in
-  the draw push constants.
+- A view smaller than its target renders into textures of its own size, from pixel (0, 0); the pass that writes the
+  target places the result (`pass_shared::placed_viewport_state`). So shaders address `gView.viewportSize`, never the
+  target, and such a view shows exactly what it shows alone in a target of its size (code sweep F047). Its depth is
+  its own too: the target's depth then reads the far plane (`render_target.h`).
+- The rectangle the exposure histogram meters (the whole view) travels in the draw push constants.
 
 ## Image decoding and JPEG XL
 

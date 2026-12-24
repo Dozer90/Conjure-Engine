@@ -58,10 +58,8 @@ void cs_main(uint3 groupId : SV_GroupID, uint3 threadId : SV_DispatchThreadID, u
     }
     GroupMemoryBarrierWithGroupSync();
 
-    // The pixel is the dispatch id clamped to the target, which viewportSize describes. The viewport
-    // origin is not applied: a known split-screen issue logged by the anti-aliasing design (1.4, 7), kept
-    // unchanged here because forward's tile index comes from SV_Position the same way and the two must
-    // change together.
+    // The pixel is the dispatch id clamped to the view, whose size the depth texture has. Forward's tile index
+    // comes from SV_Position in a texture of the same size, so the two agree wherever the view goes in its target.
     uint2 size = uint2(gView.viewportSize.xy);
     uint2 pixel = min(threadId.xy, size - 1);
     uint pixelMinBits = 0xFFFFFFFF;

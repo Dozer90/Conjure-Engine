@@ -34,6 +34,7 @@
 #include <cstdlib>
 #include <limits>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -413,6 +414,180 @@ namespace {
         scene.postProcess.tonemap = tonemap_operator::NONE;
         scene.ssao.enabled = false;
         scene.shadows.enabled = false;
+    }
+
+    // The size of the views of the placement cases (code sweep F047): odd both ways, so its half-size SSAO and its
+    // bloom mips round, and no whole number of light tiles.
+    constexpr math::uvec2 PLACED_VIEW_SIZE = math::uvec2(97, 75);
+
+    /// <summary>
+    /// The scene of the placement cases, one that uses every pass whose shaders address pixels: a floor and a wall
+    /// (SSAO and a shadowing sun), three small local lights far apart on the floor (light tiles), an emissive box
+    /// (bloom), a glass box around the last light (the blended pass's light tiles), a world sprite and two screen
+    /// sprites, one of them against the view's right and bottom edges.
+    /// </summary>
+    [[nodiscard]] render_scene placement_scene(renderer_type &instance) {
+        const mesh_asset floorMesh = floor_mesh();
+        const gpu_mesh_id floor = instance.upload_mesh(test_asset_id(1), floorMesh);
+        const gpu_mesh_id cube = instance.upload_mesh(test_asset_id(2), mesh_asset::unit_cube());
+        const gpu_material_id white = instance.upload_material(test_asset_id(3), white_rough());
+        const gpu_material_id glowing = instance.upload_material(
+          test_asset_id(4),
+          unlit_emissive(math::vec3(1.0f, 0.6f, 0.2f), 6.0f)
+        );
+        material_asset glassMaterial = white_rough();
+        glassMaterial.desc().baseColourFactor.a = 0.5f;
+        glassMaterial.desc().alphaMode = alpha_mode::BLEND;
+        const gpu_material_id glass = instance.upload_material(test_asset_id(5), glassMaterial);
+
+        render_scene scene = {};
+        scene.deltaSeconds = 0.25f;
+        scene.postProcess.exposure = exposure_mode::MANUAL;
+        scene.postProcess.manualEv100 = 0.0f;
+        scene.postProcess.bloomEnabled = true;
+        scene.ssao.enabled = true;
+        scene.meshes.push_back(instance_at(floor, white, math::vec3(0.0f), floorMesh.bounds()));
+        scene.meshes.push_back(
+          box_between(cube, white, math::vec3(-3.0f, 0.0f, -2.2f), math::vec3(3.0f, 1.5f, -2.0f))
+        );
+        scene.meshes.push_back(
+          box_between(cube, glowing, math::vec3(0.8f, 0.0f, -0.5f), math::vec3(1.2f, 0.4f, -0.1f))
+        );
+        scene.meshes.push_back(
+          box_between(cube, glass, math::vec3(1.5f, 0.1f, -0.3f), math::vec3(2.0f, 0.7f, 0.4f))
+        );
+        light sun = {};
+        sun.type = light_type::DIRECTIONAL;
+        sun.direction = glm::normalize(math::vec3(-0.4f, -1.0f, -0.3f));
+        sun.intensity = 0.3f;
+        sun.castsShadows = true;
+        scene.lights.push_back(sun);
+        const std::array<math::vec3, 3> places = {
+          math::vec3(-2.0f, 0.5f, -1.0f),
+          math::vec3(0.0f, 0.5f, 1.0f),
+          math::vec3(2.2f, 0.5f, 0.5f),
+        };
+        for (usize index = 0; index < places.size(); ++index) {
+            light lamp = {};
+            lamp.type = light_type::POINT;
+            lamp.position = places[index];
+            lamp.colour = index == 0 ? math::vec3(1.0f, 0.2f, 0.2f) : math::vec3(0.2f, 0.5f, 1.0f);
+            lamp.intensity = 1.0f;
+            lamp.range = 1.2f;
+            lamp.castsShadows = false;
+            scene.lights.push_back(lamp);
+        }
+
+        sprite label = {};
+        label.space = sprite_space::WORLD;
+        label.worldFromLocal = glm::translate(math::mat4(1.0f), math::vec3(-1.0f, 1.0f, -1.0f));
+        label.size = math::vec2(0.5f);
+        label.colour = math::vec4(0.2f, 1.0f, 0.2f, 0.7f);
+        scene.sprites.push_back(label);
+        const auto addHud = [&scene](const math::vec3 &centre) {
+            sprite hud = {};
+            hud.space = sprite_space::SCREEN;
+            hud.size = math::vec2(12.0f);
+            const math::mat4 placed = glm::translate(math::mat4(1.0f), centre);
+            hud.worldFromLocal = glm::rotate(placed, 0.5f, math::vec3(0.0f, 0.0f, 1.0f));
+            scene.sprites.push_back(hud);
+        };
+        addHud(math::vec3(10.0f, 10.0f, 0.0f));
+        addHud(math::vec3(static_cast<f32>(PLACED_VIEW_SIZE.x), static_cast<f32>(PLACED_VIEW_SIZE.y), 0.0f));
+        return scene;
+    }
+
+    /// <summary>
+    /// A view of placement_scene from 'side' metres to the right of its middle.
+    /// </summary>
+    [[nodiscard]] render_view placement_view(f32 side, render_target_id target) {
+        return look_at_view(math::vec3(side, 2.0f, 4.5f), math::vec3(0.0f, 0.4f, -0.5f), target, 0.9f);
+    }
+
+    /// <summary>
+    /// How many pixels of 'image', at the size of 'alone', differ from it when read from 'origin' of 'whole'.
+    /// </summary>
+    [[nodiscard]] u32 differing_pixels(const core::image &whole, math::uvec2 origin, const core::image &alone) {
+        REQUIRE(origin.x + alone.width() <= whole.width());
+        REQUIRE(origin.y + alone.height() <= whole.height());
+        u32 count = 0;
+        for (u32 y = 0; y < alone.height(); ++y) {
+            for (u32 x = 0; x < alone.width(); ++x) {
+                count += whole.pixel(origin.x + x, origin.y + y) != alone.pixel(x, y) ? 1u : 0u;
+            }
+        }
+        return count;
+    }
+
+    /// <summary>
+    /// How many different colours the image has: a placement case that compared two blank images would prove nothing.
+    /// </summary>
+    [[nodiscard]] usize colour_count(const core::image &image) {
+        std::set<std::array<u8, 3>> colours = {};
+        for (u32 y = 0; y < image.height(); ++y) {
+            for (u32 x = 0; x < image.width(); ++x) {
+                const core::rgba8 pixel = image.pixel(x, y);
+                colours.insert({pixel.r, pixel.g, pixel.b});
+            }
+        }
+        return colours.size();
+    }
+
+    /// <summary>
+    /// Code sweep F047: draws placement_scene twice in one frame, alone in a target of the view's size and at an odd
+    /// pixel of a larger target, in both target formats, with each anti-aliasing and with automatic exposure (the
+    /// default, metered from the view), and checks that the two images are the same to the byte.
+    /// </summary>
+    void check_placed_view(headless_renderer &fixture) {
+        constexpr math::uvec2 ORIGIN = math::uvec2(13, 7);
+        constexpr math::uvec2 LARGER = math::uvec2(131, 101);
+        render_scene scene = placement_scene(*fixture);
+        const std::array<rhi::texture_format, 2> formats = {
+          rhi::texture_format::RGBA8_UNORM,     // the game's: through the blit
+          rhi::texture_format::RGBA8_SRGB,      // tonemap and the screen sprites write the target directly
+        };
+        struct variant {
+            anti_aliasing_settings filter = {};
+            exposure_mode exposure = exposure_mode::MANUAL;
+        };
+        const std::array<variant, 4> variants = {
+          variant{},
+          variant{.filter = {.post = post_anti_aliasing::FXAA}},
+          variant{.filter = {.msaaSampleCount = 4}},
+          variant{.exposure = exposure_mode::AUTOMATIC},
+        };
+        for (const rhi::texture_format format : formats) {
+            const render_target_id aloneTarget = make_target(*fixture, PLACED_VIEW_SIZE, true, format);
+            const render_target_id largerTarget = make_target(*fixture, LARGER, true, format);
+            render_view placed = placement_view(0.0f, largerTarget);
+            placed.viewport = math::urect{ORIGIN.x, ORIGIN.y, PLACED_VIEW_SIZE.x, PLACED_VIEW_SIZE.y};
+            scene.views = {placement_view(0.0f, aloneTarget), placed};
+            for (const variant &settings : variants) {
+                const bool automatic = settings.exposure == exposure_mode::AUTOMATIC;
+                CAPTURE(rhi::to_string(format));
+                CAPTURE(settings.filter.msaaSampleCount);
+                CAPTURE(settings.filter.post == post_anti_aliasing::FXAA);
+                CAPTURE(automatic);
+                fixture->set_anti_aliasing(settings.filter);
+                scene.postProcess.exposure = settings.exposure;
+                CONJURE_REQUIRE_OK(fixture->render(scene));
+                CONJURE_REQUIRE_OK(fixture->render(scene));
+                const render_stats &stats = fixture->stats();
+                CHECK(stats.count("light_cull") == 2);
+                CHECK(stats.count("ssao_gtao") == 2);
+                CHECK(stats.count("forward_blend") == 2);
+                CHECK(stats.count("exposure_histogram") == (automatic ? 2u : 0u));
+                CHECK(stats.count("bloom_down_0") == 2);
+                CHECK(stats.count("world_sprites") == 2);
+                CHECK(stats.count("screen_sprites") == 2);
+                const core::result<core::image> alone = fixture->read_back(aloneTarget);
+                const core::result<core::image> whole = fixture->read_back(largerTarget);
+                CONJURE_REQUIRE_OK(alone);
+                CONJURE_REQUIRE_OK(whole);
+                CHECK(colour_count(alone.value()) > 200);
+                CHECK(differing_pixels(whole.value(), ORIGIN, alone.value()) == 0);
+            }
+        }
     }
 
     /// <summary>
@@ -2908,14 +3083,16 @@ TEST_SUITE("renderer/gpu") {
     TEST_CASE("regression - code sweep W3-AA-L4 [gpu] a sub-viewport view under MSAA with bloom has zero HDR and no "
               "bloom outside its viewport") {
         CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
-        // The HDR resolve writes the single-sample HDR of the whole target, 0 outside the view's viewport, as the
-        // single-sample path's whole-attachment clear does. The pooled HDR texture is first filled by a full-size
-        // view of a bright quad; a resolve of the viewport alone would leave that light outside it, for bloom (and
-        // tonemap, whose uv spans the whole texture) to carry into the dark view.
+        // The HDR resolve writes every pixel of the view's single-sample HDR, as the single-sample path's clear does.
+        // The view's size is no multiple of the dispatch's 8 x 8 groups: a resolve that left out its last columns or
+        // rows would show them black in the bright view without bloom. The dark view then gets the pooled textures the
+        // bright one filled, and none of that light may stay in them for bloom to carry on.
+        constexpr math::uvec2 VIEW_SIZE = math::uvec2(61, 101);
         log_capture logs = {};
         headless_renderer fixture = make_headless_renderer(true);
         const render_target_id target = make_target(*fixture, TARGET_SIZE);
         const gpu_mesh_id quad = fixture->upload_mesh(test_asset_id(1), mesh_asset::quad(1.0f));
+        const gpu_mesh_id fillingQuad = fixture->upload_mesh(test_asset_id(4), mesh_asset::quad(4.0f));
         const gpu_material_id bright = fixture->upload_material(
           test_asset_id(2),
           unlit_emissive(math::vec3(1.0f), 20.0f)
@@ -2926,25 +3103,27 @@ TEST_SUITE("renderer/gpu") {
         );
         render_scene scene = {};
         plain_post_processing(scene);
-        scene.postProcess.bloomEnabled = true;
         fixture->set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = 4});
 
-        scene.views.push_back(edge_view(target));
-        scene.meshes.push_back(slanted_quad(quad, bright, 4.0f, 0.0f, 0.0f));
-        const core::image full = render_and_read(*fixture, scene, target);
-        CHECK(full.pixel(100, 64).r == 255);
-
-        // The left half of the target, with a black quad only: everything it shows is black.
         render_view left = edge_view(target);
-        left.viewport = math::urect{0, 0, TARGET_SIZE.x / 2, TARGET_SIZE.y};
+        left.viewport = math::urect{0, 0, VIEW_SIZE.x, VIEW_SIZE.y};
         scene.views = {left};
+        scene.meshes.push_back(slanted_quad(fillingQuad, bright, 4.0f, 0.0f, 0.0f));
+        const core::image resolved = render_and_read(*fixture, scene, target);
+        CHECK(resolved.pixel(VIEW_SIZE.x - 1, 0).r == 255);
+        CHECK(resolved.pixel(0, VIEW_SIZE.y - 1).r == 255);
+        scene.postProcess.bloomEnabled = true;
+        const core::image lightened = render_and_read(*fixture, scene, target);
+        CHECK(lightened.pixel(VIEW_SIZE.x - 1, VIEW_SIZE.y - 1).r == 255);
+
+        // The same view with a black quad only: everything it shows is black.
         scene.meshes = {slanted_quad(quad, black, 0.2f, 0.0f, 0.0f)};
         const core::image dark = render_and_read(*fixture, scene, target);
         CHECK(fixture->stats().executed("msaa_hdr_resolve"));
         CHECK(fixture->stats().executed("bloom_down_0"));
         u32 lit = 0;
-        for (u32 y = 0; y < TARGET_SIZE.y; ++y) {
-            for (u32 x = 0; x < TARGET_SIZE.x / 2; ++x) {
+        for (u32 y = 0; y < VIEW_SIZE.y; ++y) {
+            for (u32 x = 0; x < VIEW_SIZE.x; ++x) {
                 const core::rgba8 pixel = dark.pixel(x, y);
                 lit += (pixel.r | pixel.g | pixel.b) != 0 ? 1u : 0u;
             }
@@ -2955,15 +3134,13 @@ TEST_SUITE("renderer/gpu") {
 
     TEST_CASE("gpu - a split-screen view's FXAA does not read across its viewport [gpu]") {
         CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
-        // The left view's ldr_scene is the pooled texture a full-size view of a white quad filled the frame before,
-        // white where the left view's tonemap does not write. FXAA clamps its taps to the view's viewport, so the
-        // left view stays black up to its edge, next to the right view's white. The right view's own image is not
-        // checked pixel by pixel: its tonemap samples the whole HDR texture into the viewport (a known sub-viewport
-        // problem of tonemap.hlsl, anti-aliasing design 1.4, logged for a separate split-screen check).
+        // The left view sees nothing and stays black up to its edge, next to the right view's white, after a frame
+        // in which both views, at the same sizes, filled their textures with white: the pool hands those back, so
+        // light left in one would show. That each view shows what it shows alone is code sweep F047's cases, below.
         log_capture logs = {};
         headless_renderer fixture = make_headless_renderer(true);
         const render_target_id target = make_target(*fixture, TARGET_SIZE);
-        const gpu_mesh_id quad = fixture->upload_mesh(test_asset_id(1), mesh_asset::quad(1.0f));
+        const gpu_mesh_id quad = fixture->upload_mesh(test_asset_id(1), mesh_asset::quad(4.0f));
         const gpu_material_id white = fixture->upload_material(
           test_asset_id(2),
           unlit_emissive(math::vec3(1.0f), 2.0f)
@@ -2972,25 +3149,25 @@ TEST_SUITE("renderer/gpu") {
         plain_post_processing(scene);
         scene.meshes.push_back(slanted_quad(quad, white, 4.0f, 0.0f, 0.0f));
         fixture->set_anti_aliasing(anti_aliasing_settings{.post = post_anti_aliasing::FXAA});
-        scene.views.push_back(edge_view(target));
-        const core::image full = render_and_read(*fixture, scene, target);
-        CHECK(full.pixel(32, 64).r == 255);
-
-        const u32 half = TARGET_SIZE.x / 2;
+        constexpr u32 LEFT_WIDTH = 61;
+        constexpr u32 HEIGHT = 101;
         render_view left = edge_view(target);
-        left.viewport = math::urect{0, 0, half, TARGET_SIZE.y};
-        left.layerMask = 0;   // sees nothing: black
+        left.viewport = math::urect{0, 0, LEFT_WIDTH, HEIGHT};
         render_view right = edge_view(target);
-        right.viewport = math::urect{half, 0, half, TARGET_SIZE.y};
+        right.viewport = math::urect{LEFT_WIDTH, 0, TARGET_SIZE.x - LEFT_WIDTH, HEIGHT};
         scene.views = {left, right};
+        const core::image whiteViews = render_and_read(*fixture, scene, target);
+        CHECK(whiteViews.pixel(LEFT_WIDTH - 1, HEIGHT - 1).r == 255);
+
+        scene.views[0].layerMask = 0;   // sees nothing: black
         const core::image split = render_and_read(*fixture, scene, target);
         CHECK(fixture->stats().count("fxaa") == 2);
         u32 litOnLeft = 0;
         u32 whiteOnRight = 0;
-        for (u32 y = 0; y < TARGET_SIZE.y; ++y) {
+        for (u32 y = 0; y < HEIGHT; ++y) {
             for (u32 x = 0; x < TARGET_SIZE.x; ++x) {
                 const core::rgba8 pixel = split.pixel(x, y);
-                if (x < half) {
+                if (x < LEFT_WIDTH) {
                     litOnLeft += (pixel.r | pixel.g | pixel.b) != 0 ? 1u : 0u;
                 } else {
                     whiteOnRight += pixel.r == 255 ? 1u : 0u;
@@ -2999,6 +3176,82 @@ TEST_SUITE("renderer/gpu") {
         }
         CHECK(litOnLeft == 0);
         CHECK(whiteOnRight > 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - code sweep F047 [gpu] a view at an odd pixel of a larger target shows what it shows "
+              "alone") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        // The view's textures used to have the target's size: light tiles, SSAO and screen sprites were placed
+        // against the target, bloom read past the view and tonemap squeezed the whole target into the viewport.
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        check_placed_view(fixture);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - code sweep F047 [gpu] split-screen views each show what they show alone") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        // Two cameras side by side, the left one narrower: neither reads the other's pixels, tiles or bloom.
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        render_scene scene = placement_scene(*fixture);
+        constexpr math::uvec2 LEFT = math::uvec2(61, 75);
+        constexpr rhi::texture_format FORMAT = rhi::texture_format::RGBA8_UNORM;
+        const render_target_id leftTarget = make_target(*fixture, LEFT, true, FORMAT);
+        const render_target_id rightTarget = make_target(*fixture, PLACED_VIEW_SIZE, true, FORMAT);
+        const render_target_id shared = make_target(
+          *fixture,
+          math::uvec2(LEFT.x + PLACED_VIEW_SIZE.x, PLACED_VIEW_SIZE.y),
+          true,
+          FORMAT
+        );
+        render_view left = placement_view(-1.5f, shared);
+        left.viewport = math::urect{0, 0, LEFT.x, LEFT.y};
+        render_view right = placement_view(1.5f, shared);
+        right.viewport = math::urect{LEFT.x, 0, PLACED_VIEW_SIZE.x, PLACED_VIEW_SIZE.y};
+        scene.views = {
+          placement_view(-1.5f, leftTarget),
+          placement_view(1.5f, rightTarget),
+          left,
+          right,
+        };
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().viewsRendered == 4);
+        const core::result<core::image> leftAlone = fixture->read_back(leftTarget);
+        const core::result<core::image> rightAlone = fixture->read_back(rightTarget);
+        const core::result<core::image> both = fixture->read_back(shared);
+        CONJURE_REQUIRE_OK(leftAlone);
+        CONJURE_REQUIRE_OK(rightAlone);
+        CONJURE_REQUIRE_OK(both);
+        CHECK(colour_count(leftAlone.value()) > 200);
+        CHECK(colour_count(rightAlone.value()) > 200);
+        CHECK(differing_pixels(both.value(), math::uvec2(0, 0), leftAlone.value()) == 0);
+        CHECK(differing_pixels(both.value(), math::uvec2(LEFT.x, 0), rightAlone.value()) == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("gpu - a view smaller than its target leaves the target's depth at the far plane [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        // The target's depth has the target's size, so a smaller view renders with a depth of its own; the target's
+        // does not keep what an earlier frame drew.
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        render_scene scene = placement_scene(*fixture);
+        scene.views = {placement_view(0.0f, target)};
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        const auto nearestDepth = [&fixture, target]() {
+            const core::result<depth_read_back> depth = fixture->read_back_depth(target);
+            CONJURE_REQUIRE_OK(depth);
+            return *std::max_element(depth.value().depth.begin(), depth.value().depth.end());
+        };
+        CHECK(nearestDepth() > 0.0f);
+        scene.views[0].viewport = math::urect{13, 7, PLACED_VIEW_SIZE.x, PLACED_VIEW_SIZE.y};
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(nearestDepth() == 0.0f);
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
@@ -3337,6 +3590,16 @@ TEST_SUITE("renderer/gpu") {
                 CHECK(under > 0.05f);            // and keeps it from being black
             }
         }
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - code sweep F047 [gpu] Vulkan a view at an odd pixel of a larger target shows what it "
+              "shows alone") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_VULKAN_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_software_vulkan_renderer();
+        note_missing_validation(logs);
+        check_placed_view(fixture);
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 #endif

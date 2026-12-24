@@ -79,7 +79,7 @@ namespace conjure::renderer::gpu {
         math::mat4 worldFromClip = math::mat4(1.0f);
         math::mat4 viewFromClip = math::mat4(1.0f);
         math::vec4 cameraPosition = math::vec4(0.0f);
-        math::vec4 viewportSize = math::vec4(0.0f);
+        math::vec4 viewportSize = math::vec4(0.0f);     // the view's size (its textures'), then its inverse
         math::vec4 nearFarExposure = math::vec4(0.0f);
         math::uvec4 counts = math::uvec4(0);
         math::uvec4 flags = math::uvec4(0);
@@ -93,7 +93,7 @@ namespace conjure::renderer::gpu {
         math::vec4 exposureParams = math::vec4(0.0f);
         math::vec4 exposureParams2 = math::vec4(0.0f);  // max EV, background colour (linear rgb)
         math::vec4 shadowParams2 = math::vec4(0.0f);    // directional source radius (radians, PCSS), unused x3
-        math::vec4 viewportRect = math::vec4(0.0f);     // x0, y0, x1, y1 in target pixels (x1, y1 exclusive)
+        math::vec4 viewportRect = math::vec4(0.0f);     // x0, y0, x1, y1 in the view's textures (x1, y1 exclusive)
         math::vec4 antiAliasingParams = math::vec4(0.0f);  // MSAA sample count, FXAA sub-pixel, unused x2
         std::array<math::vec4, 6> reserved = {};
     };

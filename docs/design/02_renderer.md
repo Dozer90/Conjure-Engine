@@ -391,6 +391,13 @@ so casters behind the camera still cast. Layer masks are tested first.
 | `blit` | GFX | `ldr` | swapchain or `render_target` colour | culled when `ldr` is the target texture itself (an `RGBA8_SRGB` target); never for the swapchain or a headless runtime's off-screen target, both `RGBA8_UNORM` (the runtime's since U0), so a game's frame always blits (3.11, 7) |
 | `ui_pass` | GFX | the view's game UI lists (vertices, indices, glyph pages and textures) | the view's target colour (display-referred: `RGBA8_UNORM` or `BGRA8_UNORM`) | as built (U0, 19_ui_system.md 13.3): only in the last view of the frame into a list's target, and only when step 2 gave it lists, so a frame without UI keeps its pass stream; one vertex and one index write per list, then per command a scissor (`ui_command_scissor`) and one draw; no depth, premultiplied blend. As built since U1 (amended 2026-12-16; 19_ui_system.md 13.1, 13.3, 13.18): the materials are SOLID, IMAGE, SDF_TEXT and COVERAGE_TEXT (DYNAMIC text: the vertex colour, its alpha times an R8 coverage page); both text materials sample with the linear sampler; an IMAGE command whose texture does not resolve draws its vertex colour and a text command whose page does not resolve draws nothing, as `soft_raster` does; a game picture no camera view renders into gets the pass in a UI-only view |
 
+Every texture of the view's graph has the view's own size, not the target's, and the view renders from pixel (0, 0)
+of them; the pass that writes the target (`blit`, or `tonemap` and `screen_sprites` into an `RGBA8_SRGB` target)
+places the result at `render_view::viewport`. A view smaller than its target (split screen, a framed picture) so
+shows exactly what it shows alone in a target of that size, and its light tiles, SSAO, bloom and screen sprites never
+read beyond it (amended 2026-12-24, code sweep F047). Such a view with FXAA goes through `ldr` and `blit` on an
+`RGBA8_SRGB` target too, and renders with a depth of its own: the target's depth is then cleared to the far plane.
+
 A pure-2D scene (no meshes, no lights, no environment) allocates only `hdr`, `ldr` and the sprite
 buffer; everything else is culled. With `NO_POST_PROCESS`, `hdr` is still used (sprites may exceed
 1.0) but exposure is forced to 1 and the operator to `NONE`. Post-processing stays on by default for world

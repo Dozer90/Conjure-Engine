@@ -90,7 +90,7 @@ struct gpu_view_constants {
     float4x4 worldFromClip;             // 192
     float4x4 viewFromClip;              // 256
     float4 cameraPosition;              // 320: xyz camera, w unused
-    float4 viewportSize;                // 336: width, height, 1 / width, 1 / height
+    float4 viewportSize;                // 336: the view's width, height, 1 / width, 1 / height
     float4 nearFarExposure;             // 352: near, far, manual exposure, delta seconds
     uint4 counts;                       // 368: tileCountX, tileCountY, lightCount, directionalLightCount
     uint4 flags;                        // 384: view flags, cascadeCount, frameIndex, shadow light index
@@ -104,7 +104,7 @@ struct gpu_view_constants {
     float4 exposureParams;              // 848: compensation EV, speed up, speed down, min EV
     float4 exposureParams2;             // 864: max EV, background colour (linear rgb, render_view::background)
     float4 shadowParams2;               // 880: directional light source radius (radians, PCSS), unused x3
-    float4 viewportRect;                // 896: viewport x0, y0, x1, y1 in target pixels (x1, y1 exclusive)
+    float4 viewportRect;                // 896: the view's x0, y0, x1, y1 in its own textures (x1, y1 exclusive)
     float4 antiAliasingParams;          // 912: MSAA sample count, FXAA sub-pixel, unused x2
     float4 reserved[6];                 // 928 .. 1024
 };

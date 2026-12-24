@@ -69,7 +69,9 @@ namespace conjure::renderer {
         camera cameraData = {};
         math::mat4 viewFromWorld = math::mat4(1.0f);
         math::vec3 cameraPosition = math::vec3(0.0f);
-        math::urect viewport = {};                      // pixels inside the target; empty = whole target
+        // Pixels inside the target; empty = whole target. The view renders at this size and is then placed in the
+        // target: it shows what it shows alone in a target of that size, and pixels outside it are left alone.
+        math::urect viewport = {};
         render_target_id target = {};                   // invalid = swapchain
         view_flags flags = view_flags::NONE;
         u32 layerMask = 0xFFFFFFFFu;

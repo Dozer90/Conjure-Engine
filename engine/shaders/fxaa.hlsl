@@ -20,10 +20,11 @@
 //    space by the sampler, the physically correct coverage blend, and needs no UNORM view of the sRGB
 //    texture.
 //
-// Every tap, Load or sample, is clamped to gView.viewportRect (x0, y0, x1, y1 in target pixels, x1 / y1
-// exclusive) with bilinear positions kept half a texel inside it, so a split-screen view never reads
-// its neighbour. A pixel outside the rectangle (or an empty rectangle) is returned unchanged. The output
-// alpha is always the centre's alpha: LDR alpha reaches the editor viewport image and read-backs.
+// Every tap, Load or sample, is clamped to gView.viewportRect (x0, y0, x1, y1 in ldr_scene, x1 / y1
+// exclusive) with bilinear positions kept half a texel inside it. ldr_scene has the view's size, so a
+// split-screen view never reads its neighbour. A pixel outside the rectangle (or an empty rectangle) is
+// returned unchanged. The output alpha is always the centre's alpha: LDR alpha reaches the editor viewport
+// image and read-backs.
 //
 // Bindings (fullscreen layout): t0 = ldr_scene (RGBA8_SRGB), s0 = linear clamp sampler.
 

@@ -43,16 +43,15 @@ void exposure_histogram_pass::execute(pass_context &context) {
     state.pipeline = mShared.pipelines->compute(compute_variant::EXPOSURE_HISTOGRAM);
     state.addBindingSet(set);
     context.command_list().setComputeState(state);
-    // Only the view's viewport is metered: pixels of the target outside it (cleared, or another
-    // view's) must not bias the exposure. The rectangle travels in the push constants.
-    const math::urect &viewport = mShared.view->viewport;
+    // The rectangle to meter travels in the push constants: the whole hdr, which has the view's size.
+    const math::uvec2 size = mShared.view->size();
     gpu::draw_constants constants = {};
-    constants.firstInstance = viewport.x;
-    constants.flags = viewport.y;
-    constants.param0 = gpu::bits_as_float(viewport.width);
-    constants.param1 = gpu::bits_as_float(viewport.height);
+    constants.firstInstance = 0;
+    constants.flags = 0;
+    constants.param0 = gpu::bits_as_float(size.x);
+    constants.param1 = gpu::bits_as_float(size.y);
     context.command_list().setPushConstants(&constants, sizeof(constants));
-    context.command_list().dispatch((viewport.width + 15) / 16, (viewport.height + 15) / 16, 1);
+    context.command_list().dispatch((size.x + 15) / 16, (size.y + 15) / 16, 1);
     ++context.stats().dispatches;
 }
 

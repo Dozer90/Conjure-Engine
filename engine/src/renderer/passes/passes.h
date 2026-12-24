@@ -93,13 +93,16 @@ namespace conjure::renderer {
         // A view the renderer added for a game picture no camera view renders into (19_ui_system.md 13.4, 13.18):
         // it clears the target to opaque black and runs ui_pass alone.
         bool uiOnly = false;
+        // Where the view's image goes in the target, in target pixels. Only the pass that writes the target draws
+        // there (pass_shared::placed_viewport_state): every texture of the view's graph has size(), not the target's,
+        // so a view smaller than its target renders exactly what it renders alone (code sweep F047).
         math::urect viewport = {};
         math::uvec2 targetSize = math::uvec2(1, 1);
         rhi::texture_format targetFormat = rhi::texture_format::RGBA8_SRGB;
         nvrhi::ITexture *targetTexture = nullptr;
         // The render target's depth when this view owns it this frame (render_target.h): imported as the
-        // graph's depth instead of a transient one. Null for the swapchain, a target without depth and a
-        // later view of the frame into the same target.
+        // graph's depth instead of a transient one when the view fills the target, else only cleared. Null for the
+        // swapchain, a target without depth and a later view of the frame into the same target.
         nvrhi::ITexture *targetDepth = nullptr;
         gpu::view_constants constants = {};
         math::frustum frustum = {};
@@ -149,6 +152,20 @@ namespace conjure::renderer {
         bool hdrCleared = false;
         bool depthCleared = false;
         bool resolvedDepthWritten = false;
+
+        /// <summary>
+        /// The view's own size in pixels: that of its viewport and of every texture its passes render into.
+        /// </summary>
+        [[nodiscard]] math::uvec2 size() const noexcept {
+            return math::uvec2(viewport.width, viewport.height);
+        }
+
+        /// <summary>
+        /// True when the view covers its whole target.
+        /// </summary>
+        [[nodiscard]] bool fills_target() const noexcept {
+            return viewport.x == 0 && viewport.y == 0 && size() == targetSize;
+        }
 
         /// <summary>
         /// The atlas tiles this frame renders through the view (shadow_atlas_pass).
@@ -256,6 +273,8 @@ namespace conjure::renderer {
         graph_resource spriteVertices = INVALID_GRAPH_RESOURCE;
         graph_resource debugVertices = INVALID_GRAPH_RESOURCE;
         std::array<graph_resource, BLOOM_MIP_COUNT> bloomMips = {};
+        // The LDR image is the target itself: an RGBA8_SRGB target, except for FXAA in a view smaller than its
+        // target (fxaa.hlsl reads ldr_scene at the pixel it writes, so both must start at the same pixel).
         bool ldrIsTarget = false;
     };
 
@@ -293,9 +312,21 @@ namespace conjure::renderer {
         }
 
         /// <summary>
-        /// The viewport and scissor covering the view's viewport.
+        /// The viewport and scissor covering the view's own textures: (0, 0) to frame_view_state::size().
         /// </summary>
         [[nodiscard]] nvrhi::ViewportState viewport_state() const noexcept;
+
+        /// <summary>
+        /// The viewport and scissor covering the view's place in its target (frame_view_state::viewport), for the
+        /// pass that writes the target.
+        /// </summary>
+        [[nodiscard]] nvrhi::ViewportState placed_viewport_state() const noexcept;
+
+        /// <summary>
+        /// The viewport and scissor for a pass that draws into graph.ldr: the view's place in the target when that
+        /// is the target itself, else the whole transient.
+        /// </summary>
+        [[nodiscard]] nvrhi::ViewportState ldr_viewport_state() const noexcept;
 
         /// <summary>
         /// Binding set 0 of the mesh passes for the current view; 'ambientOcclusion' is the blurred
@@ -335,7 +366,7 @@ namespace conjure::renderer {
         void clear_targets_once(pass_context &context, nvrhi::IFramebuffer *framebuffer, bool hdr, bool depth) const;
 
         /// <summary>
-        /// The description of a render or depth target of the view's target size in 'format' with 'sampleCount'
+        /// The description of a render or depth target of the view's own size in 'format' with 'sampleCount'
         /// samples (1: single-sample), named 'debugName': the shape of every scene, resolve and LDR target.
         /// </summary>
         [[nodiscard]] graph_texture_desc target_desc(
@@ -358,7 +389,7 @@ namespace conjure::renderer {
 
         /// <summary>
         /// The colour attachment of the scene passes, created by the first pass that asks: the single-sample hdr
-        /// (RGBA16_FLOAT, at the target size) for a view without MSAA, msaaHdr with the view's sample count under
+        /// (RGBA16_FLOAT, at the view's size) for a view without MSAA, msaaHdr with the view's sample count under
         /// MSAA.
         /// </summary>
         [[nodiscard]] graph_resource scene_colour_attachment(pass_builder &builder);
@@ -378,7 +409,7 @@ namespace conjure::renderer {
 
         /// <summary>
         /// The LDR image the view's last full-screen pass (tonemap, or fxaa with FXAA) writes and the screen sprites
-        /// and the blit use: the target itself when ldrIsTarget, else an RGBA8_SRGB transient of the target size.
+        /// and the blit use: the target itself when ldrIsTarget, else an RGBA8_SRGB transient of the view's size.
         /// Sets graph.ldr.
         /// </summary>
         [[nodiscard]] graph_resource ldr_output(pass_builder &builder);
@@ -596,7 +627,7 @@ namespace conjure::renderer {
 
     /// <summary>
     /// Under MSAA, after the last pass that draws into the multisampled HDR: the exposure-weighted resolve into
-    /// the single-sample hdr every later pass reads, dispatched over the whole target (0 outside the viewport).
+    /// the single-sample hdr every later pass reads, dispatched over the whole view.
     /// </summary>
     class msaa_hdr_resolve_pass final : public render_pass {
         private:
