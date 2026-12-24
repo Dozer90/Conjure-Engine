@@ -244,7 +244,8 @@ in the window), `read_only` (the command changes nothing, so an inspect-only ses
 - **Undo** records every `mutates` command as one entry; `editor.batch {"commands":[...],"atomic":true}`
   makes one entry of many, `editor.begin_transaction` / `editor.end_transaction` group a client's
   commands, `history.undo {"count":n}` / `history.redo` / `history.list` drive it. Undo is frozen while
-  playing (`WRONG_PLAY_STATE`).
+  playing (`WRONG_PLAY_STATE`). While any client's transaction is open, undo, redo, `history.clear`, `scene.new`,
+  `scene.open` and `scene.close` are refused (`INVALID_REQUEST`): end yours first.
 - **A change too large to undo** (deleting or replacing a file larger than the undo limit) answers `UNDO_TOO_LARGE`
   and changes nothing; `details` say `reason`, `neededBytes`, `limitBytes`, `limit` and `allowable`. The same request
   with `"allowUnrecorded":true` beside `cmd` and `args` runs without an undo record (`"unrecorded":true` in the

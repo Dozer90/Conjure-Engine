@@ -281,6 +281,12 @@ namespace conjure::editor::support {
     [[nodiscard]] core::result<void> require_clean_or_discard(const command_invocation &invocation);
 
     /// <summary>
+    /// Refuses 'command', INVALID_REQUEST, while any client's transaction is open, the sender's own included. Its end
+    /// pushes one entry at the cursor of the history the command would move or clear (04_editor.md D4).
+    /// </summary>
+    [[nodiscard]] core::result<void> require_no_transaction(editor_context &context, std::string_view command);
+
+    /// <summary>
     /// Refuses, INVALID_ARGS, to discard changes that were made while the request waited for an export or the imports
     /// (command_invocation::mayDiscard): whoever sent it did not know of them.
     /// </summary>

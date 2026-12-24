@@ -233,9 +233,10 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    inverses are collected even while playing or while the batch is itself an undo / redo step, so the rollback
    always works, and only then is it decided whether the entry reaches the stack.
    `editor.begin_transaction` / `end_transaction` group commands per client; `history.undo`, `redo` and `clear`
-   are refused (`INVALID_REQUEST`) while any client's transaction is open. `editor.exec_file` runs its file as a
-   private client: a transaction the file leaves open is committed when the task ends, and the task stops once
-   its own request was cancelled or timed out. An `editor.wait_frames` whose request is gone leaves at once.
+   and `scene.new`, `open` and `close`, which clear the history, are refused (`INVALID_REQUEST`) while any client's
+   transaction is open, the sender's own included (`support::require_no_transaction`, F509). `editor.exec_file` runs
+   its file as a private client: a transaction the file leaves open is committed when the task ends, and the task
+   stops once its own request was cancelled or timed out. An `editor.wait_frames` whose request is gone leaves at once.
 
 Undo: `undo_stack` stores `{label, undo[], redo[], coalesceKey, clientId}`; `history.undo` dispatches the inverses
 with recording suppressed. Coalescing merges consecutive single-command entries of equal key and client (the

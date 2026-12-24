@@ -630,6 +630,16 @@ namespace conjure::editor::support {
         return invalid_args("the scene has unsaved changes: save it or pass discard: true");
     }
 
+    core::result<void> require_no_transaction(editor_context &context, std::string_view command) {
+        if (!context.undo().has_open_transaction()) {
+            return core::result<void>::success();
+        }
+        return core::make_error(
+          protocol_error_code::INVALID_REQUEST,
+          std::format("{} is refused while a transaction is open; end it first", command)
+        );
+    }
+
     core::result<void> require_current_discard(const command_invocation &invocation) {
         const editor_context &context = invocation.context;
         const bool isUnsaved = context.has_scene() && context.scene_dirty();

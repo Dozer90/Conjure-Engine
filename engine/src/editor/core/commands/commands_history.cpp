@@ -42,14 +42,9 @@ namespace conjure::editor::support {
             }
             const std::string_view verb = undo ? "Undo" : "Redo";
             const std::string_view command = undo ? "history.undo" : "history.redo";
-            if (stack.has_open_transaction()) {
-                // Ending any client's transaction pushes its entry at the cursor, which would drop what this
-                // step moves into the redo tail (D4).
-                return core::make_error(
-                  protocol_error_code::INVALID_REQUEST,
-                  std::format("{} is refused while a transaction is open; end it first", command)
-                );
-            }
+            // Ending any client's transaction pushes its entry at the cursor, which would drop what this step moves
+            // into the redo tail (D4).
+            CONJURE_TRY(require_no_transaction(context, command));
             core::json::document labels = core::json::document::array();
             core::json::document skipped = core::json::document::array();
             u32 applied = 0;
@@ -242,12 +237,7 @@ namespace conjure::editor::support {
                   "the undo stack is frozen while playing"
                 );
             }
-            if (stack.has_open_transaction()) {
-                return core::make_error(
-                  protocol_error_code::INVALID_REQUEST,
-                  "history.clear is refused while a transaction is open; end it first"
-                );
-            }
+            CONJURE_TRY(require_no_transaction(invocation.context, "history.clear"));
             const usize cleared = stack.size();
             stack.clear();
             command_outcome outcome = {};

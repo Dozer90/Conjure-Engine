@@ -79,6 +79,8 @@ namespace conjure::editor::support {
             if (path.empty() && !core::str::trim(pathText).empty()) {
                 return not_a_scene_path(pathText);
             }
+            // Another scene clears the history, and with it the open group whose end would then fail (F509).
+            CONJURE_TRY(require_no_transaction(context, "scene.new"));
             CONJURE_TRY(require_clean_or_discard(invocation));
             context.scene_manager().unload_all();
             context.scene().set_name(name);
@@ -104,6 +106,7 @@ namespace conjure::editor::support {
                 // file system, so a scene the database has not registered yet opens too.
                 return path_not_found(std::format("no scene file at '{}'", path));
             }
+            CONJURE_TRY(require_no_transaction(context, "scene.open"));
             CONJURE_TRY(require_clean_or_discard(invocation));
             const core::result<scene::scene_id> loaded =
               context.scene_manager().load_file(context.filesystem(), path, scene::load_mode::REPLACE);
@@ -184,6 +187,7 @@ namespace conjure::editor::support {
             if (!context.has_scene()) {
                 return core::make_error(protocol_error_code::SCENE_NOT_OPEN, "no scene is open");
             }
+            CONJURE_TRY(require_no_transaction(context, "scene.close"));
             CONJURE_TRY(require_clean_or_discard(invocation));
             context.scene_manager().unload_all();
             context.undo().clear();

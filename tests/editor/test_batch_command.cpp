@@ -4,11 +4,19 @@
 
 #include "conjure/core/json/document.h"
 #include "conjure/editor/command_dispatcher.h"
+#include "conjure/editor/editor_context.h"
+#include "conjure/editor/editor_error.h"
+#include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/undo_stack.h"
 
+#include <array>
+#include <format>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
+#include <utility>
 
 // editor.batch and the transaction commands (docs/design/04_editor.md 3.4, D8).
 
@@ -194,6 +202,59 @@ TEST_SUITE("editor/batch_command") {
         CHECK(editor.context().undo().cursor() == 1);
         (void) editor.ok("history.redo");
         CHECK(editor.scene().world().entity_count() == 2);
+    }
+
+    TEST_CASE("regression - code sweep F509 a new, opened or closed scene is refused while a transaction is open") {
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("Before");
+        (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/kept.scene.json"}}));
+        const u32 other = editor.context().events().register_client({});
+        u32 owner = editor.client_id();
+        SUBCASE("the sender's own") {
+        }
+        SUBCASE("another client's") {
+            owner = other;
+        }
+        const auto send_as_owner = [&](std::string_view command, core::json::document args) {
+            protocol_request request = {};
+            request.command = std::string(command);
+            request.args = std::move(args);
+            request.clientId = owner;
+            const std::optional<protocol_response> answer = editor.context().dispatcher().dispatch(request);
+            REQUIRE(answer.has_value());
+            return answer->ok;
+        };
+        REQUIRE(send_as_owner("editor.begin_transaction", core::json::object({{"label", "Grouped"}})));
+        REQUIRE(send_as_owner("entity.create", core::json::object({{"name", "Inside"}})));
+        const u64 generation = editor.context().scene_generation();
+        const std::array<std::pair<std::string_view, core::json::document>, 3> commands = {{
+          {"scene.new", core::json::object({{"name", "Other"}, {"discard", true}})},
+          {"scene.open", core::json::object({{"path", "scenes/kept.scene.json"}, {"discard", true}})},
+          {"scene.close", core::json::object({{"discard", true}})},
+        }};
+        for (const auto &[command, args] : commands) {
+            CAPTURE(command);
+            const protocol_response refused = editor.send(command, args);
+            CHECK_FALSE(refused.ok);
+            CHECK(refused.errorCode == protocol_error_code::INVALID_REQUEST);
+            CHECK(
+              refused.errorMessage == std::format("{} is refused while a transaction is open; end it first", command)
+            );
+        }
+        CHECK(editor.context().scene_generation() == generation);
+        CHECK(editor.scene().world().entity_count() == 2);
+        CHECK(editor.context().undo().size() == 1);
+
+        // The group ends as if nobody had asked, and the scene can go then.
+        CHECK(send_as_owner("editor.end_transaction", core::json::document::object()));
+        CHECK(editor.context().undo().size() == 2);
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().world().entity_count() == 1);
+        for (const auto &[command, args] : commands) {
+            CAPTURE(command);
+            CHECK(editor.send(command, args).ok);
+        }
+        editor.context().events().unregister_client(other);
     }
 
     TEST_CASE("editor.batch - inside an open transaction the batch joins the transaction entry") {
