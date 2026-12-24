@@ -247,13 +247,15 @@ namespace conjure::editor {
             /// <summary>
             /// Dispatches recorded inverses or replays with undo recording suppressed (history.undo/redo). The
             /// commands neither bump the revision nor emit scene.changed: the history command does both once per
-            /// step. outUnchanged reports a failure before any part of the step changed anything, when the
-            /// failing command explicitly confirms this. A partially applied step can never be retried.
+            /// step. outUnchanged reports a failure after which everything is as it was, so that the step can be tried
+            /// again: the failing command changed nothing, and what the step had done before it was taken back with
+            /// 'replays', the other direction of the same step (a request for each inverse).
             /// </summary>
             [[nodiscard]] core::result<void> dispatch_inverses(
               std::span<const command_inverse> inverses,
               u32 clientId,
-              bool *outUnchanged = nullptr
+              bool *outUnchanged = nullptr,
+              std::span<const command_request> replays = {}
             );
 
             /// <summary>
@@ -268,12 +270,14 @@ namespace conjure::editor {
             );
 
             /// <summary>
-            /// Replays the commands forwards. Recording, revision and outUnchanged follow dispatch_inverses.
+            /// Replays the commands forwards. Recording, revision and outUnchanged follow dispatch_inverses, with
+            /// 'inverses' to take back a step that fails halfway.
             /// </summary>
             [[nodiscard]] core::result<void> dispatch_replays(
               std::span<const command_request> replays,
               u32 clientId,
-              bool *outUnchanged = nullptr
+              bool *outUnchanged = nullptr,
+              std::span<const command_inverse> inverses = {}
             );
 
             /// <summary>
@@ -349,6 +353,19 @@ namespace conjure::editor {
             }
 
         private:
+            struct step_failure;                            // why a command of an undo or redo step failed
+
+            // The commands of one undo ('undo') or redo step. When one fails, what ran before it is taken back with the
+            // 'opposites': the request of the other direction for each of 'requests', or none.
+            template<typename Request, typename Opposite>
+            [[nodiscard]] core::result<void> dispatch_step(
+              std::span<const Request> requests,
+              std::span<const Opposite> opposites,
+              bool undo,
+              u32 clientId,
+              bool *outUnchanged
+            );
+
             [[nodiscard]] std::optional<protocol_response> dispatch_internal(
               const protocol_request &request,
               file_history_step files = {}

@@ -154,17 +154,8 @@ namespace conjure::editor::ui {
     };
 
     /// <summary>
-    /// How much redo data an undo entry holds, counted as its steps come (let_large_replays_go).
-    /// </summary>
-    struct replay_count {
-        usize counted = 0;              // the entry's replays in 'bytes'
-        usize bytes = 0;
-    };
-
-    /// <summary>
     /// Imports one file as a typed path does (asset.import's own destination and in-project rule; a file no importer
-    /// reads is refused, with a WARN), as one undo step under the drop's undo-memory rule: its redo data is let go past
-    /// a quarter of the undo budget.
+    /// reads is refused, with a WARN), as one undo step.
     /// </summary>
     void import_single(editor_context &context, const drop_file &file);
 
@@ -176,12 +167,12 @@ namespace conjure::editor::ui {
     /// record), a file inside assets through asset.import in place (recording nothing; one whose record names no
     /// importer is skipped quietly). Every step is gathered into one undo entry (command_dispatcher::run_step) pushed
     /// once at the end, "Import N files" for the N files copied; while playing the pairs go to the play controller's
-    /// file edits. Once the replays pass a quarter of the undo budget they are let go, and those of later files as
-    /// they come: the entry is then not redoable (undo_entry::redoable). A drop that copied nothing but made folders
-    /// is a step of its own (folders_label); one that did neither pushes nothing. A cancel
-    /// (drop_progress::cancelRequested) takes back every step within the same time a tick, newest first: the files,
-    /// then the folders, deepest first. Its first tick only turns to CANCELLING, so the dialog can say so.
-    /// release_engine while running takes back what is left at once; after the end it only lets go of what it holds.
+    /// file edits. The entry holds no file contents: its undo moves the files into the undo folder, where the redo
+    /// finds them (undo_payload_store.h). A drop that copied nothing but made folders is a step of its own
+    /// (folders_label); one that did neither pushes nothing. A cancel (drop_progress::cancelRequested) takes back
+    /// every step within the same time a tick, newest first: the files, then the folders, deepest first. Its first
+    /// tick only turns to CANCELLING, so the dialog can say so. release_engine while running takes back what is left
+    /// at once; after the end it only lets go of what it holds.
     /// </summary>
     class drop_import_task final : public frame_task {
         private:
@@ -192,7 +183,6 @@ namespace conjure::editor::ui {
             assets::asset_database *mHeld = nullptr;   // the database whose snapshot writes are held, or nullptr
             f64 mBudgetSeconds = 0.0;
             usize mNext = 0;                            // the next file of the plan
-            replay_count mReplays = {};                 // of mEntry
 
         public:
             drop_import_task(

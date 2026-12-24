@@ -6,6 +6,7 @@
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/reflection_path.h"
+#include "conjure/editor/undo_stack.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_types.h"
@@ -499,10 +500,22 @@ namespace conjure::editor::support {
     );
 
     /// <summary>
+    /// Whether a redo of 'entry', which has just been undone, would miss a file: the undo could not keep one that the
+    /// step had brought (undo_payload_store.h), or it was gone by then.
+    /// </summary>
+    [[nodiscard]] bool lacks_redo_files(const undo_entry &entry);
+
+    /// <summary>
     /// A coalesced drag keeps the first inverse and the final replay. They must still guard the same file.
     /// </summary>
     void name_file_edit(const std::shared_ptr<asset_edit> &edit, std::string_view command);
     [[nodiscard]] bool merge_file_edits(const command_request &first, command_request &next);
+
+    /// <summary>
+    /// Takes out of 'entry', which was undone, the deletions whose restore something else in the place still blocks:
+    /// they are in effect, and hold the only copies of their files. An entry without requests when there are none.
+    /// </summary>
+    [[nodiscard]] undo_entry take_blocked_restores(undo_entry &entry);
 
     /// <summary>
     /// Records progress through one undo, redo or rollback so a read failure before the first change

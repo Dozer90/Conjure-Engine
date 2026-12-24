@@ -320,6 +320,7 @@ nav:
                   - "asset_record": handbook/engine/assets/asset-database/asset-record.md
                   - "deferred_import_limits": handbook/engine/assets/asset-database/deferred-import-limits.md
                   - "deferred_import_progress": handbook/engine/assets/asset-database/deferred-import-progress.md
+                  - "deleted_source_keeper": handbook/engine/assets/asset-database/deleted-source-keeper.md
                   - "import_failure": handbook/engine/assets/asset-database/import-failure.md
                   - "import_report": handbook/engine/assets/asset-database/import-report.md
                   - "scan_report": handbook/engine/assets/asset-database/scan-report.md

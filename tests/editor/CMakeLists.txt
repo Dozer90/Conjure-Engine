@@ -20,6 +20,7 @@ set(CONJURE_EDITOR_TEST_SOURCES
     editor_test_support.h
     prefab_reload_support.cpp
     prefab_reload_support.h
+    test_asset_undo_files.cpp
     test_ai_builds_grid_sweeper.cpp
     test_ai_protocol_e2e.cpp
     test_batch_command.cpp

@@ -143,18 +143,20 @@ class CONJURE_API command_dispatcher
 <div class="function-declaration" id="function-dispatch-inverses-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; dispatch_inverses(
     std::span&lt;<span class="k">const</span> <a href="../editor-command/command-inverse.html">command_inverse</a>&gt; inverses,
     <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId,
-    <span class="k">bool</span> *outUnchanged = nullptr);</code></pre></div>
+    <span class="k">bool</span> *outUnchanged = nullptr,
+    std::span&lt;<span class="k">const</span> <a href="../editor-command/command-request.html">command_request</a>&gt; replays = {});</code></pre></div>
 
-<p>Dispatches recorded inverses or replays with undo recording suppressed (<code>history.undo</code>/redo). The commands neither bump the revision nor emit <code>scene.changed</code>: the history command does both once per step. <code>outUnchanged</code> reports a failure before any part of the step changed anything, when the failing command explicitly confirms this. A partially applied step can never be retried.</p>
+<p>Dispatches recorded inverses or replays with undo recording suppressed (<code>history.undo</code>/redo). The commands neither bump the revision nor emit <code>scene.changed</code>: the history command does both once per step. <code>outUnchanged</code> reports a failure after which everything is as it was, so that the step can be tried again: the failing command changed nothing, and what the step had done before it was taken back with <code>replays</code>, the other direction of the same step (a request for each inverse).</p>
 
 #### `dispatch_replays` {#function-dispatch-replays}
 
 <div class="function-declaration" id="function-dispatch-replays-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; dispatch_replays(
     std::span&lt;<span class="k">const</span> <a href="../editor-command/command-request.html">command_request</a>&gt; replays,
     <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId,
-    <span class="k">bool</span> *outUnchanged = nullptr);</code></pre></div>
+    <span class="k">bool</span> *outUnchanged = nullptr,
+    std::span&lt;<span class="k">const</span> <a href="../editor-command/command-inverse.html">command_inverse</a>&gt; inverses = {});</code></pre></div>
 
-<p>Replays the commands forwards. Recording, revision and <code>outUnchanged</code> follow <code>dispatch_inverses</code>.</p>
+<p>Replays the commands forwards. Recording, revision and <code>outUnchanged</code> follow <code>dispatch_inverses</code>, with <code>inverses</code> to take back a step that fails halfway.</p>
 
 #### `exceeds_pending_limit` {#function-exceeds-pending-limit}
 
@@ -355,6 +357,15 @@ class CONJURE_API command_dispatcher
 <div class="function-declaration" id="function-dispatch-internal-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../protocol/protocol-message/protocol-response.html">protocol_response</a>&gt; dispatch_internal(
     <span class="k">const</span> <a href="../protocol/protocol-message/protocol-request.html">protocol_request</a> &amp;request,
     <a href="../editor-command/file-history-step.html">file_history_step</a> files = {});</code></pre></div>
+
+#### `dispatch_step` {#function-dispatch-step}
+
+<div class="function-declaration" id="function-dispatch-step-1"><pre><code><span class="k">template</span>&lt;<span class="k">typename</span> Request, <span class="k">typename</span> Opposite&gt; [[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; dispatch_step(
+    std::span&lt;<span class="k">const</span> Request&gt; requests,
+    std::span&lt;<span class="k">const</span> Opposite&gt; opposites,
+    <span class="k">bool</span> undo,
+    <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId,
+    <span class="k">bool</span> *outUnchanged);</code></pre></div>
 
 #### `keep_play_edits` {#function-keep-play-edits}
 

@@ -1,6 +1,7 @@
 #include "conjure/editor/command_dispatcher.h"
 
 #include "editor/core/commands/command_support.h"
+#include "editor/core/undo_payload_store.h"
 
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
@@ -22,24 +23,32 @@ namespace conjure::editor {
         constexpr usize MAX_ECHOED_NAME_BYTES = 128;
 
         /// <summary>
-        /// Only a command that knows it left everything unchanged can offer a retry. A later failure
-        /// cannot undo earlier commands in the same step.
+        /// Whether a refused command of an undo or redo step left everything as it was. The commands that move files
+        /// say so. Any other is believed after a part of the step was taken back ('halfway'); one that is refused at
+        /// once would only be refused again.
         /// </summary>
-        [[nodiscard]] protocol_error_code history_error(
+        [[nodiscard]] bool changed_nothing(
           const protocol_request &request,
           const protocol_response &response,
-          bool pairUnchanged,
-          bool first,
-          bool *outUnchanged
+          bool halfway
         ) {
-            const bool retryable = request.command == "asset.restore" || request.command == "prefab.apply";
-            if (first && (pairUnchanged || (retryable && response.errorDetails.root()["unchanged"].as_bool()))) {
-                if (outUnchanged != nullptr) {
-                    *outUnchanged = true;
-                }
-                return response.errorCode;
+            const core::json::value unchanged = response.errorDetails.root()["unchanged"];
+            const bool mayBeHalfDone = request.command == "asset.restore" || request.command == "prefab.apply";
+            if (mayBeHalfDone || request.command == "asset.delete") {
+                return unchanged.is_valid() ? unchanged.as_bool() : halfway && !mayBeHalfDone;
             }
-            return protocol_error_code::INTERNAL;
+            return halfway;
+        }
+
+        /// <summary>
+        /// Lets the files of a change that was taken back for good be deleted: nobody can redo it.
+        /// </summary>
+        void expire_redo_files(const command_inverse &inverse) noexcept {
+            for (const std::shared_ptr<undo_payload> &payload : inverse.payloads) {
+                if (payload->use() == undo_payload_use::REDO) {
+                    payload->expire();
+                }
+            }
         }
 
         /// <summary>
@@ -94,6 +103,15 @@ namespace conjure::editor {
         }
     }
 
+    /// <summary>
+    /// Why a command of an undo or redo step failed; no 'cause' when it did not. 'unchanged' while everything is as it
+    /// was before the step.
+    /// </summary>
+    struct command_dispatcher::step_failure {
+        std::optional<core::error> cause = std::nullopt;
+        bool unchanged = false;
+    };
+
     command_dispatcher::command_dispatcher(editor_context &context, command_registry &registry, undo_stack &undo) :
         mContext(&context),
         mRegistry(&registry),
@@ -103,6 +121,7 @@ namespace conjure::editor {
 
     std::optional<protocol_response> command_dispatcher::dispatch(const protocol_request &request) {
         const editor_context::editing_work work(*mContext);
+        const undo_move_scope moving(mContext->undo_payloads());
         std::optional<protocol_response> response = dispatch_internal(request);
         if (response.has_value()) {
             response->clientId = request.clientId;
@@ -454,7 +473,9 @@ namespace conjure::editor {
         mBatch = nullptr;
 
         if (failure.has_value()) {
-            // Roll back through the recorded inverses, newest first, without recording.
+            // Roll back through the recorded inverses, newest first, without recording. As a part of an undo or redo
+            // step the batch uses the files of that step, which may be tried again.
+            const bool forGood = mSuppressRecording == 0;
             ++mSuppressRecording;
             support::history_step step = {};
             for (usize inverseIndex = batch.entry.undo.size(); inverseIndex > 0; --inverseIndex) {
@@ -482,6 +503,9 @@ namespace conjure::editor {
                     );
                 } else {
                     step.complete(*mContext, inverse.fileEdit, true);
+                    if (forGood) {
+                        expire_redo_files(inverse);
+                    }
                 }
             }
             --mSuppressRecording;
@@ -547,6 +571,7 @@ namespace conjure::editor {
         wrapped.command = request.name;
         wrapped.args = request.args;
         wrapped.clientId = request.clientId;
+        const undo_move_scope moving(mContext->undo_payloads());
         batch.entry.clientId = request.clientId;
         mBatch = &batch;
         std::optional<protocol_response> response = dispatch_internal(wrapped);
@@ -565,6 +590,7 @@ namespace conjure::editor {
         if (first >= entry.undo.size()) {
             return;
         }
+        const undo_move_scope moving(mContext->undo_payloads());
         ++mSuppressRecording;
         support::history_step step = {};
         for (usize index = entry.undo.size(); index > first; --index) {
@@ -590,6 +616,7 @@ namespace conjure::editor {
                 CONJURE_LOG_ERROR(LOG_EDITOR, "step rollback: '{}' failed: {}", inverse.name, rolledBack->errorMessage);
             } else {
                 step.complete(*mContext, inverse.fileEdit, true);
+                expire_redo_files(inverse);
             }
         }
         --mSuppressRecording;
@@ -597,51 +624,116 @@ namespace conjure::editor {
         entry.redo.erase(entry.redo.begin() + static_cast<isize>(std::min(first, entry.redo.size())), entry.redo.end());
     }
 
-    core::result<void> command_dispatcher::dispatch_inverses(
-      std::span<const command_inverse> inverses,
+    template<typename Request, typename Opposite>
+    core::result<void> command_dispatcher::dispatch_step(
+      std::span<const Request> requests,
+      std::span<const Opposite> opposites,
+      bool undo,
       u32 clientId,
       bool *outUnchanged
     ) {
-        if (outUnchanged != nullptr) {
-            *outUnchanged = false;
-        }
         ++mSuppressRecording;
         ++mSuppressRevision;
-        core::result<void> outcome = core::result<void>::success();
-        support::history_step step = {};
-        for (usize index = inverses.size(); index > 0; --index) {
-            const command_inverse &inverse = inverses[index - 1];
-            protocol_request request = {};
-            request.id = null_id();
-            request.command = inverse.name;
-            request.args = inverse.args;
-            request.clientId = clientId;
-            const auto prepared = step.prepare(*mContext, inverse.fileEdit, true, request);
+        const auto run = [&](const auto &request, support::history_step &step, bool backwards, bool &outRan) {
+            protocol_request wrapped = {};
+            wrapped.id = null_id();
+            wrapped.command = request.name;
+            wrapped.args = request.args;
+            wrapped.clientId = clientId;
+            outRan = false;
+            const core::result<bool> prepared = step.prepare(*mContext, request.fileEdit, backwards, wrapped);
             if (!prepared.has_value()) {
-                if (outUnchanged != nullptr) {
-                    *outUnchanged = !step.applied;
-                }
-                outcome = core::error(prepared.get_error());
-                break;
+                return step_failure{core::error(prepared.get_error()), true};
             }
             if (!prepared.value()) {
-                continue;
+                return step_failure{};
             }
-            const auto response = dispatch_internal(request, {inverse.fileEdit.get(), true});
+            const auto response = dispatch_internal(wrapped, {request.fileEdit.get(), backwards});
             if (response.has_value() && !response->ok) {
-                const bool pairUnchanged = !step.applied &&
-                  step.model_files_unchanged(*mContext, inverse.fileEdit, true);
-                outcome = core::make_error(
-                  history_error(request, *response, pairUnchanged, !step.applied, outUnchanged),
-                  std::format("undo of '{}' failed: {}", inverse.name, response->errorMessage)
+                const std::string message = std::format(
+                  "{} of '{}' failed: {}", backwards ? "undo" : "redo", request.name, response->errorMessage
                 );
-                break;
+                // The batch that imports a model with its prefab does not say so. Its two files do.
+                const bool pair = wrapped.command == "editor.batch" && request.fileEdit != nullptr;
+                const bool unchanged = step.model_files_unchanged(*mContext, request.fileEdit, backwards) ||
+                  (!pair && changed_nothing(wrapped, *response, step.applied));
+                return step_failure{
+                  core::make_error(
+                    unchanged ? response->errorCode : protocol_error_code::INTERNAL,
+                    std::string_view(message)
+                  ),
+                  unchanged,
+                };
             }
-            step.complete(*mContext, inverse.fileEdit, true);
+            step.complete(*mContext, request.fileEdit, backwards);
+            outRan = true;
+            return step_failure{};
+        };
+
+        const bool wasDirty = mContext->scene_dirty();
+        support::history_step step = {};
+        step_failure failure = {};
+        std::vector<usize> applied = {};
+        for (usize count = 0; count < requests.size() && !failure.cause.has_value(); ++count) {
+            const usize index = undo ? requests.size() - 1 - count : count;
+            bool ran = false;
+            failure = run(requests[index], step, undo, ran);
+            if (ran) {
+                applied.push_back(index);
+            }
+        }
+        if (failure.cause.has_value() && step.applied) {
+            // Halfway: back to where the step began, the newest change first. What cannot be taken back stays.
+            failure.unchanged = failure.unchanged && !applied.empty() && opposites.size() == requests.size();
+            if (opposites.size() != requests.size()) {
+                applied.clear();
+            }
+            for (auto index = applied.rbegin(); index != applied.rend(); ++index) {
+                support::history_step back = {};
+                bool ran = false;
+                const step_failure stuck = run(opposites[*index], back, !undo, ran);
+                if (stuck.cause.has_value()) {
+                    CONJURE_LOG_ERROR(LOG_EDITOR, "Taking back a part of the step: {}", stuck.cause->message());
+                }
+                failure.unchanged = failure.unchanged && ran;
+            }
+            if (failure.unchanged) {
+                // The scene is as it was, but its entities may be new ones: whoever follows it has to look again.
+                if (mContext->scene_dirty() != wasDirty) {
+                    mContext->set_scene_dirty(wasDirty);
+                }
+                const u64 revision = mContext->bump_revision();
+                mContext->events().emit(
+                  editor_event::SCENE_CHANGED,
+                  core::json::object({
+                    {"revision", revision},
+                    {"label", undo ? "Undo taken back" : "Redo taken back"},
+                    {"cmd", undo ? "history.undo" : "history.redo"},
+                  })
+                );
+            } else {
+                const std::string message(failure.cause->message());
+                failure.cause = core::make_error(protocol_error_code::INTERNAL, std::string_view(message));
+            }
         }
         --mSuppressRevision;
         --mSuppressRecording;
-        return outcome;
+        if (outUnchanged != nullptr) {
+            *outUnchanged = failure.cause.has_value() && failure.unchanged;
+        }
+        if (failure.cause.has_value()) {
+            return std::move(*failure.cause);
+        }
+        return core::result<void>::success();
+    }
+
+    core::result<void> command_dispatcher::dispatch_inverses(
+      std::span<const command_inverse> inverses,
+      u32 clientId,
+      bool *outUnchanged,
+      std::span<const command_request> replays
+    ) {
+        return dispatch_step(inverses, replays, true, clientId, outUnchanged);
     }
 
     std::vector<std::string> command_dispatcher::dispatch_independent_inverses(
@@ -685,47 +777,10 @@ namespace conjure::editor {
     core::result<void> command_dispatcher::dispatch_replays(
       std::span<const command_request> replays,
       u32 clientId,
-      bool *outUnchanged
+      bool *outUnchanged,
+      std::span<const command_inverse> inverses
     ) {
-        if (outUnchanged != nullptr) {
-            *outUnchanged = false;
-        }
-        ++mSuppressRecording;
-        ++mSuppressRevision;
-        core::result<void> outcome = core::result<void>::success();
-        support::history_step step = {};
-        for (const command_request &replay : replays) {
-            protocol_request request = {};
-            request.id = null_id();
-            request.command = replay.name;
-            request.args = replay.args;
-            request.clientId = clientId;
-            const auto prepared = step.prepare(*mContext, replay.fileEdit, false, request);
-            if (!prepared.has_value()) {
-                if (outUnchanged != nullptr) {
-                    *outUnchanged = !step.applied;
-                }
-                outcome = core::error(prepared.get_error());
-                break;
-            }
-            if (!prepared.value()) {
-                continue;
-            }
-            const auto response = dispatch_internal(request, {replay.fileEdit.get(), false});
-            if (response.has_value() && !response->ok) {
-                const bool pairUnchanged = !step.applied &&
-                  step.model_files_unchanged(*mContext, replay.fileEdit, false);
-                outcome = core::make_error(
-                  history_error(request, *response, pairUnchanged, !step.applied, outUnchanged),
-                  std::format("redo of '{}' failed: {}", replay.name, response->errorMessage)
-                );
-                break;
-            }
-            step.complete(*mContext, replay.fileEdit, false);
-        }
-        --mSuppressRevision;
-        --mSuppressRecording;
-        return outcome;
+        return dispatch_step(replays, inverses, false, clientId, outUnchanged);
     }
 
     /*===========================================================================*/

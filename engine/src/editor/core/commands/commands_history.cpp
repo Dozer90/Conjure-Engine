@@ -68,11 +68,15 @@ namespace conjure::editor::support {
                 std::vector<std::string> stayed = {};
                 core::result<void> done = core::result<void>::success();
                 if (!undo) {
-                    done = context.dispatcher().dispatch_replays(entry->redo, invocation.clientId, &unchanged);
+                    done = context.dispatcher().dispatch_replays(
+                      entry->redo, invocation.clientId, &unchanged, entry->undo
+                    );
                 } else if (entry->independent) {
                     stayed = context.dispatcher().dispatch_independent_inverses(entry->undo, invocation.clientId);
                 } else {
-                    done = context.dispatcher().dispatch_inverses(entry->undo, invocation.clientId, &unchanged);
+                    done = context.dispatcher().dispatch_inverses(
+                      entry->undo, invocation.clientId, &unchanged, entry->redo
+                    );
                 }
                 if (!done.has_value()) {
                     if (unchanged && !stack.keep_failed_step(undo)) {
@@ -141,13 +145,11 @@ namespace conjure::editor::support {
                     );
                     CONJURE_LOG_WARN(LOG_EDITOR, "Undo: {}.", left);
                     note(left);
-                } else if (undo && !entry->redoable) {
-                    // Pushed without its replays (too large to keep for redo): the entry cannot come back, and the
-                    // steps undone before it may need its files, so the whole redo tail goes. A bridge until F756
-                    // (batch 23) keeps big files' undo data on disk; it goes with undo_entry::redoable.
+                } else if (undo && lacks_redo_files(*entry)) {
+                    // Steps undone before this one may need the files it brought, so they go as well.
                     redoDropped += stack.drop_redo_tail();
                     const std::string gone = std::format(
-                      "'{}' cannot be redone: its files were too large to keep for redo, so redo starts again here",
+                      "'{}' cannot be redone: a file it brought could not be kept, so redo starts again here",
                       entry->label
                     );
                     CONJURE_LOG_INFO(LOG_EDITOR, "Undo: {}.", gone);
@@ -271,8 +273,9 @@ namespace conjure::editor::support {
             "A second failure without a history change skips the whole entry. Results and partial errors "
             "report applied, labels and skipped. With countSkipped, a skipped step uses up one of count. "
             "The undo of dropped files goes on past one it cannot remove (a folder something else wrote into) and the "
-            "message names what stayed. That, and an entry kept without its redo (a drop too large for undo memory), "
-            "drops the redo steps: redoDropped counts them and the message says so, for each step of count.",
+            "message names what stayed. That, and an import whose files could not be kept for redo (no room for "
+            "them, or deleted outside the editor), drops the redo steps: redoDropped counts them and the message says "
+            "so, for each step of count.",
             STEP_ARGS,
             STEP_RESULT,
             command_flags::NOT_IN_BATCH,

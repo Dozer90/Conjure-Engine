@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <fstream>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -662,17 +663,21 @@ TEST_SUITE("editor/undo_stack") {
         const editor_test::info_log_scope infoLines = {};
         editor_context &context = editor.context();
         (void) editor.create_entity("Before");
-        // A step kept without its replays, as a drop too large for undo memory is pushed.
+        // The import of a file whose undo cannot keep it for redo: a file is where the undo folder belongs.
+        const std::filesystem::path project = editor.project_directory();
+        std::string material = R"({"name": "dropped"})";
+        material.resize(undo_payload_store::REMEMBERED_FILE_LIMIT + 1, ' ');
+        std::ofstream(project / "dropped.cmat", std::ios::binary) << material;
         undo_entry big = {};
         big.label = "Import 3 files";
-        command_request create = {};
-        create.name = "entity.create";
-        create.args = core::json::object({{"name", "Dropped"}});
-        CONJURE_REQUIRE_OK(context.dispatcher().run_step(create, big));
+        command_request request = {};
+        request.name = "asset.import";
+        request.args = core::json::object({{"source", "dropped.cmat"}, {"destination", "dropped.cmat"}});
+        CONJURE_REQUIRE_OK(context.dispatcher().run_step(request, big));
         REQUIRE(big.undo.size() == 1);
-        big.redo.clear();
-        big.redoable = false;
         context.undo().push(std::move(big));
+        std::filesystem::create_directories(project / ".conjure");
+        std::ofstream(project / ".conjure" / "undo", std::ios::binary) << "in the way";
         (void) editor.create_entity("After");
         REQUIRE(context.undo().size() == 3);
 
@@ -682,10 +687,11 @@ TEST_SUITE("editor/undo_stack") {
         CHECK_FALSE(first.root().contains("message"));
         CHECK(context.undo().can_redo());
 
-        // The drop's undo takes back its entity and drops itself and the step undone before it.
+        // The import's undo takes back its file and drops itself and the step undone before it.
         editor.log().clear();
         const core::json::document second = editor.ok("history.undo");
         CHECK(second.root()["applied"].as_u64() == 1);
+        CHECK_FALSE(std::filesystem::exists(project / "assets" / "dropped.cmat"));
         CHECK(second.root()["redoDropped"].as_u64() == 2);
         CHECK(second.root()["canRedo"].as_bool(true) == false);
         CHECK(std::string(second.root()["message"].as_string()).find("'Import 3 files' cannot be redone") !=

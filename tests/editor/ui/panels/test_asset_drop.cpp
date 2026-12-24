@@ -348,7 +348,6 @@ TEST_SUITE("editor/ui/panels/asset_drop") {
         REQUIRE(editor.context().undo().size() == steps + 1);
         const undo_entry *entry = editor.context().undo().entries().back();
         CHECK(entry->label == "Import 4 files");
-        CHECK(entry->redoable);
         // The text file no importer reads is kept; the model imported after the plain files.
         const std::optional<assets::asset_record> notes = record_of(editor, "assets://Pack/notes.txt");
         REQUIRE(notes.has_value());
@@ -489,7 +488,7 @@ TEST_SUITE("editor/ui/panels/asset_drop") {
         }
     }
 
-    TEST_CASE("import_single - the model prefab counts towards the drop's replay budget") {
+    TEST_CASE("import_single - the model prefab counts towards the size limit of the drop's undo") {
         editor_test::headless_editor editor = {};
         auto &context = editor.context();
         const testing::temp_directory outside("drop");
@@ -498,25 +497,34 @@ TEST_SUITE("editor/ui/panels/asset_drop") {
         const auto plan = plan_drop(context, paths, 100);
         REQUIRE(plan.single);
         import_single(context, plan.files.front());
-        REQUIRE(context.undo().size() == 1);
-        REQUIRE(context.undo().entries().back()->redoable);
-        const auto meta = context.filesystem().read_file("assets://a.gltf.meta");
-        CONJURE_REQUIRE_OK(meta);
-        (void) editor.ok("history.undo");
-        context.undo().clear();
+        undo_stack &stack = context.undo();
+        REQUIRE(stack.size() == 1);
+        CHECK(stack.disk_size() == 0);      // both files are in the project, and nowhere else
+        const auto prefab = context.filesystem().read_file("assets://a.prefab.json");
+        CONJURE_REQUIRE_OK(prefab);
+        const usize model = TRIANGLE_GLTF.size();
+        const usize generated = prefab.value().size();
+        REQUIRE(generated > 16);
 
-        // A quarter of the budget covers the source and its sidecar in base64 plus ample room for the
-        // command and path. Only the additional prefab payload takes the drop over the limit.
-        const auto encoded = [](usize bytes) { return 4 * ((bytes + 2) / 3); };
-        context.undo().set_byte_budget(4 * (encoded(TRIANGLE_GLTF.size()) + encoded(meta.value().size()) + 256));
-        import_single(context, plan.files.front());
-        REQUIRE(context.undo().size() == 1);
-        CHECK_FALSE(context.undo().entries().back()->redoable);
-        REQUIRE(record_of(editor, "assets://a.prefab.json").has_value());
+        // The undo adds both files. With room for both it can be redone.
+        const auto held = stack.total_size();
+        stack.set_size_limit(held + model + generated + 1024);
         (void) editor.ok("history.undo");
         CHECK_FALSE(context.filesystem().exists("assets://a.gltf"));
         CHECK_FALSE(context.filesystem().exists("assets://a.prefab.json"));
-        CHECK_FALSE(context.undo().can_redo());
+        CHECK(stack.disk_size() == model + generated);
+        REQUIRE(stack.can_redo());
+        (void) editor.ok("history.redo");
+        CHECK(stack.disk_size() == 0);
+        REQUIRE(record_of(editor, "assets://a.prefab.json").has_value());
+
+        // Only the prefab takes it over a limit that has room for the model.
+        stack.set_size_limit(stack.total_size() + model + generated / 2);
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(context.filesystem().exists("assets://a.gltf"));
+        CHECK_FALSE(context.filesystem().exists("assets://a.prefab.json"));
+        CHECK_FALSE(stack.can_redo());
+        CHECK(stack.disk_size() == 0);
     }
 
     TEST_CASE("drop_import_task - a budget of time imports several files a tick, at least one") {
@@ -572,13 +580,11 @@ TEST_SUITE("editor/ui/panels/asset_drop") {
         CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "Fresh"));
     }
 
-    TEST_CASE("drop_import_task - a drop too large for undo memory is one step that cannot be redone") {
+    TEST_CASE("drop_import_task - a drop too large for the undo limit is one step that cannot be redone") {
         editor_test::headless_editor editor = {};
         const testing::temp_directory outside("drop");
         const std::array<std::string, 1> paths = {dropped_path(write_pack(outside))};
         (void) editor.create_entity("Before");
-        // A budget a quarter of which the four files' replays pass.
-        editor.context().undo().set_byte_budget(4 * KIB);
         const usize steps = editor.context().undo().size();
         auto progress = std::make_shared<drop_progress>();
         core::manual_clock clock = {};
@@ -587,16 +593,42 @@ TEST_SUITE("editor/ui/panels/asset_drop") {
         REQUIRE(progress->phase == drop_phase::DONE);
         const undo_entry *entry = editor.context().undo().entries().back();
         CHECK(entry->label == "Import 4 files");
-        CHECK_FALSE(entry->redoable);
-        CHECK(entry->redo.empty());
         CHECK(entry->undo.size() == 7);
         CHECK(editor.context().undo().size() == steps + 1);
+        // What the history holds now fits; the four files, which the undo adds, do not.
+        editor.context().undo().set_size_limit(editor.context().undo().total_size());
         const core::json::document undone = editor.ok("history.undo");
         CHECK(undone.root()["redoDropped"].as_u64() == 1);
         CHECK_FALSE(undone.root()["canRedo"].as_bool(true));
         CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "Pack"));
         // The step before it still undoes.
         CHECK(editor.context().undo().can_undo());
+    }
+
+    TEST_CASE("regression - F756 a drop whose undo passes the size limit is undone, keeps older steps and ends redo") {
+        editor_test::headless_editor editor = {};
+        const testing::temp_directory outside("drop");
+        const std::array<std::string, 1> paths = {dropped_path(write_pack(outside))};
+        (void) editor.create_entity("Before");
+        const usize steps = editor.context().undo().size();
+        auto progress = std::make_shared<drop_progress>();
+        core::manual_clock clock = {};
+        drop_import_task task(progress, plan_drop(editor.context(), paths, 100), 0.0, clock);
+        (void) tick_out(task, editor.context());
+        REQUIRE(progress->phase == drop_phase::DONE);
+        undo_stack &stack = editor.context().undo();
+        CHECK(stack.size() == steps + 1);
+        CHECK(stack.disk_size() == 0);      // the files are in the project, and nowhere else
+        // What the history holds now fits. The undo adds the four files, which do not.
+        stack.set_size_limit(stack.total_size());
+        const core::json::document undone = editor.ok("history.undo");
+        CHECK(undone.root()["applied"].as_u64() == 1);
+        CHECK(undone.root()["redoDropped"].as_u64() == 1);
+        CHECK_FALSE(undone.root()["canRedo"].as_bool(true));
+        CHECK(undone.root()["message"].as_string().find("cannot be redone") != std::string_view::npos);
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "Pack"));
+        CHECK(stack.size() == steps);
+        CHECK(stack.disk_size() == 0);
     }
 
     TEST_CASE("drop_import_task - the undo of a drop goes on past what it cannot remove, names it and ends redo") {
@@ -1068,8 +1100,6 @@ TEST_SUITE("editor/ui/panels/asset_drop") {
         const std::filesystem::path assets = editor.project_directory() / "assets";
         REQUIRE(outside.write_text("tri.gltf", std::string(TRIANGLE_GLTF) + std::string(6000, ' ')).has_value());
         (void) editor.create_entity("Before");
-        // A budget the file's replay alone passes a quarter of; whole, it would push the older step out.
-        editor.context().undo().set_byte_budget(8 * KIB);
         const usize steps = editor.context().undo().size();
         drop_plan plan = plan_drop(
           editor.context(),
@@ -1081,7 +1111,8 @@ TEST_SUITE("editor/ui/panels/asset_drop") {
         CHECK(std::filesystem::is_regular_file(assets / "tri.gltf"));
         REQUIRE(editor.context().undo().size() == steps + 1);
         CHECK(editor.context().undo().entries().back()->label == "Import 'assets://tri.gltf'");
-        CHECK_FALSE(editor.context().undo().entries().back()->redoable);
+        // What the history holds now fits; the file, which the undo adds, does not.
+        editor.context().undo().set_size_limit(editor.context().undo().total_size());
         (void) editor.ok("history.undo");
         CHECK_FALSE(std::filesystem::exists(assets / "tri.gltf"));
         CHECK(editor.context().undo().can_undo());

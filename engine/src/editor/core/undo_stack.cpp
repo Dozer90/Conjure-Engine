@@ -299,8 +299,9 @@ namespace conjure::editor {
 
     usize undo_stack::drop_redo_tail() {
         usize dropped = 0;
+        const usize blockedAt = mCursor;
         while (mEntries.size() > mCursor) {
-            drop_last_redo(false);
+            drop_last_redo(blockedAt, false);
             ++dropped;
         }
         if (dropped != 0) {
@@ -321,8 +322,9 @@ namespace conjure::editor {
             return 0;
         }
         usize dropped = 0;
+        const usize blockedAt = mCursor;
         while (is_over_size() && mEntries.size() > mCursor) {
-            drop_last_redo(true);
+            drop_last_redo(blockedAt, true);
             ++dropped;
         }
         if (dropped != 0) {
@@ -395,9 +397,10 @@ namespace conjure::editor {
     }
 
     void undo_stack::push_entry(undo_entry entry) {
-        // A new record discards the redo tail.
+        // A new record discards the redo tail. A deletion whose undo is blocked stays in effect, so it stays a step.
+        const usize blockedAt = mCursor;
         while (mEntries.size() > mCursor) {
-            drop_last_redo(true);
+            drop_last_redo(blockedAt, true);
         }
         // Who made it, told now: the client may be gone by the time the entry is shown.
         if (mSourceOf) {
@@ -435,13 +438,23 @@ namespace conjure::editor {
         }
     }
 
-    // Takes the last entry off the redo tail and deletes its files if it 'expires'.
-    void undo_stack::drop_last_redo(bool expires) {
-        subtract_size(mEntries.back());
-        if (expires) {
-            mEntries.back().expire_files();
-        }
+    // Takes the last entry off the redo tail and deletes its files if it 'expires'. The restores in it that are still
+    // blocked become an entry of their own at 'blockedAt', the cursor before the tail began to go: the oldest edit is
+    // the last to come here.
+    void undo_stack::drop_last_redo(usize blockedAt, bool expires) {
+        undo_entry entry = std::move(mEntries.back());
+        subtract_size(entry);
         mEntries.pop_back();
+        undo_entry blocked = support::take_blocked_restores(entry);
+        if (expires) {
+            entry.expire_files();
+        }
+        if (blocked.undo.empty()) {
+            return;
+        }
+        add_size(blocked);
+        mEntries.insert(mEntries.begin() + static_cast<isize>(blockedAt), std::move(blocked));
+        ++mCursor;
     }
 
     bool undo_stack::is_over_size() const noexcept {

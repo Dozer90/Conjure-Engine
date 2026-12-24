@@ -192,9 +192,10 @@ class CONJURE_API asset_database
 #### `delete_assets` {#function-delete-assets}
 
 <div class="function-declaration" id="function-delete-assets-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; delete_assets(
-    std::span&lt;<span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; ids);</code></pre></div>
+    std::span&lt;<span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; ids,
+    <a href="deleted-source-keeper.html">deleted_source_keeper</a> *keeper = nullptr);</code></pre></div>
 
-<p>Deletes distinct primary assets together. An empty list, a repeated or unknown id, a sub-asset or a read-only mount fails before any removal. A file failure rolls back the group and reports any failed recovery. Success rebuilds the indexes once and requests a single snapshot.</p>
+<p>Deletes distinct primary assets together. An empty list, a repeated or unknown id, a sub-asset or a read-only mount fails before any removal. A file failure rolls back the group and reports any failed recovery. Success rebuilds the indexes once and requests a single snapshot. <code>keeper</code> gets each source file in place of its removal (<code><a href="deleted-source-keeper.html">deleted_source_keeper</a></code>).</p>
 
 #### `dependencies_of` {#function-dependencies-of}
 

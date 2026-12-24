@@ -38,7 +38,6 @@ struct CONJURE_API undo_entry
 <tr><td>public</td><td><code class="signature">independent</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">label</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">redo</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../editor-command/command-request.html">command_<wbr>request</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">redoable</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">source</code></td><td><code class="signature"><a href="../undo-stack.html#symbol-undo-source">undo_source</a></code></td><td><code class="signature">undo_<wbr>source::<wbr>EDITOR</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">undo</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../editor-command/command-inverse.html">command_<wbr>inverse</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>

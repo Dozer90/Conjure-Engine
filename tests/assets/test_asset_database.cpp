@@ -60,6 +60,45 @@ namespace {
     }
 
     /// <summary>
+    /// Moves the sources of a deletion to "kept/<uuid>" and back, all but 'leaves', and answers an error for 'refuses'.
+    /// </summary>
+    class moving_keeper final : public deleted_source_keeper {
+        public:
+            asset_id leaves = {};
+            asset_id refuses = {};
+            std::vector<asset_id> taken = {};
+            std::vector<asset_id> returned = {};
+
+        public:
+            [[nodiscard]] core::result<bool> keep(
+              const asset_id &id,
+              core::vfs::file_system &files,
+              std::string_view path
+            ) override {
+                if (id == refuses) {
+                    return core::error(core::error_code::IO_FAILURE, "the disk is full");
+                }
+                if (id == leaves) {
+                    return false;
+                }
+                CONJURE_TRY(files.create_directories("kept"));
+                CONJURE_TRY(files.rename(path, "kept/" + id.to_string()));
+                taken.push_back(id);
+                return true;
+            }
+
+            [[nodiscard]] core::result<void> give_back(
+              const asset_id &id,
+              core::vfs::file_system &files,
+              std::string_view path
+            ) override {
+                CONJURE_TRY(files.rename("kept/" + id.to_string(), path));
+                returned.push_back(id);
+                return core::result<void>::success();
+            }
+    };
+
+    /// <summary>
     /// test_importer under another id that claims no extension and upper-cases by default: it reads the same
     /// sources but only gets one whose .meta names it, like the collision-mesh importer and a .glb.
     /// </summary>
@@ -1458,6 +1497,66 @@ TEST_SUITE("assets/asset_database") {
         CHECK(fixture.probe.count(operation::WRITE_FILE_ATOMIC, "db.bin") == 0);
         CHECK(fixture.database->record_count() == 3);
         CHECK(file_contents(*fixture.fileSystem) == before);
+    }
+
+    TEST_CASE("asset_database - a deleted_source_keeper gets the sources in place of their removal") {
+        pipeline_fixture fixture = {};
+        fixture.write_source("one.ta", std::string(32 * 1024, 'x'));
+        fixture.write_source("two.ta", "sub Part\nsecond");
+        fixture.write_source("left.ta", "not wanted");
+        fixture.scan_and_import();
+        const std::vector<asset_id> primaries = {
+          fixture.id_of("one.ta"), fixture.id_of("two.ta"), fixture.id_of("left.ta")
+        };
+        moving_keeper keeper = {};
+        keeper.leaves = primaries[2];
+        CONJURE_REQUIRE_OK(fixture.database->delete_assets(primaries, &keeper));
+        CHECK(keeper.taken == std::vector<asset_id>{primaries[0], primaries[1]});
+        CHECK(fixture.database->record_count() == 0);
+        CHECK(fixture.fileSystem->exists("kept/" + primaries[0].to_string()));
+        CHECK(fixture.fileSystem->exists("kept/" + primaries[1].to_string()));
+        CHECK_FALSE(fixture.fileSystem->exists("kept/" + primaries[2].to_string()));
+        for (const std::string_view name : {"one.ta", "two.ta", "left.ta"}) {
+            CAPTURE(name);
+            CHECK_FALSE(fixture.fileSystem->exists(std::format("assets/{}", name)));
+            CHECK_FALSE(fixture.fileSystem->exists(std::format("assets/{}.meta", name)));
+        }
+    }
+
+    TEST_CASE("asset_database - a deletion that fails after sources were kept gives them back") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        fixture.write_source("one.ta", std::string(32 * 1024, 'x'));
+        fixture.write_source("two.ta", "sub Part\nsecond");
+        fixture.scan_and_import();
+        const std::vector<asset_id> primaries = {fixture.id_of("one.ta"), fixture.id_of("two.ta")};
+        const auto before = file_contents(*fixture.fileSystem);
+        fixture.probe.reset_counts();
+        moving_keeper keeper = {};
+        SUBCASE("the keeper refuses the second source") {
+            keeper.refuses = primaries[1];
+        }
+        SUBCASE("the second .meta cannot be removed") {
+            fixture.probe.fail_call(operation::REMOVE, "", 2);
+        }
+        CHECK_FALSE(fixture.database->delete_assets(primaries, &keeper).has_value());
+        CHECK(keeper.returned == std::vector<asset_id>{primaries[0]});
+        CHECK(fixture.database->record_count() == 3);
+        CHECK(file_contents(*fixture.fileSystem) == before);
+    }
+
+    TEST_CASE("asset_database - set_aside_name names a free file beside it that no scan takes for a source") {
+        pipeline_fixture fixture = {};
+        fixture.write_source("one.ta", "one");
+        fixture.scan_and_import();
+        const core::result<std::string> name = set_aside_name(*fixture.fileSystem, "assets/one.ta");
+        CONJURE_REQUIRE_OK(name);
+        CHECK(name.value().starts_with("assets/one.ta"));
+        CHECK_FALSE(fixture.fileSystem->exists(name.value()));
+        CONJURE_REQUIRE_OK(fixture.fileSystem->rename("assets/one.ta", name.value()));
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        CHECK(fixture.database->record_count() == 1);
+        CHECK(fixture.database->records().front().status == asset_record_status::MISSING_SOURCE);
     }
 
     TEST_CASE("asset_database - add_file, create_asset and delete_asset") {

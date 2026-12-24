@@ -199,6 +199,8 @@ namespace {
         std::unique_ptr<core::vfs::file> contents = {};
         std::vector<std::byte> saved = {};
         bool removed = false;
+        asset_id source = {};       // the asset whose source it is; null for a .meta
+        bool kept = false;          // moved away by the caller's deleted_source_keeper
     };
 
     [[nodiscard]] core::result<bool> delete_file_present(
@@ -300,7 +302,8 @@ namespace {
         }
         const auto prepare = [&](
           const std::string &original,
-          const core::vfs::file_stat &before
+          const core::vfs::file_stat &before,
+          const asset_id &source
         ) -> core::result<void> {
             CONJURE_TRY_ASSIGN(std::string temporary, asset_delete_sibling(files, original));
             auto opened = files.open_read(original);
@@ -315,7 +318,8 @@ namespace {
               .path = original,
               .temporary = std::move(temporary),
               .before = before,
-              .contents = std::move(opened).value()
+              .contents = std::move(opened).value(),
+              .source = source
             };
             constexpr usize BUFFERED_SIZE = 4096;
             if (file.contents->size() <= BUFFERED_SIZE) {
@@ -331,16 +335,23 @@ namespace {
         };
         // When the source cannot be removed only the small sidecar needs to be rewritten.
         if (hasMeta) {
-            CONJURE_TRY(prepare(metaPath, metaInfo));
+            CONJURE_TRY(prepare(metaPath, metaInfo, {}));
         }
         if (hasSource) {
-            CONJURE_TRY(prepare(path, sourceInfo));
+            CONJURE_TRY(prepare(path, sourceInfo, record.id));
         }
         return core::status::success();
     }
 
-    [[nodiscard]] core::result<void> put_back_deleted_file(asset_delete_file &file, std::string &message) {
-        if (file.removed) {
+    [[nodiscard]] core::result<void> put_back_deleted_file(
+      asset_delete_file &file,
+      deleted_source_keeper *keeper,
+      std::string &message
+    ) {
+        if (file.kept) {
+            CONJURE_TRY(keeper->give_back(file.source, *file.files, file.temporary));
+            file.kept = false;
+        } else if (file.removed) {
             std::vector<std::byte> bytes = std::move(file.saved);
             if (file.contents != nullptr) {
                 CONJURE_TRY_ASSIGN(bytes, read_delete_contents(*file.contents));
@@ -373,11 +384,12 @@ namespace {
 
     [[nodiscard]] core::error roll_back_asset_delete(
       std::span<asset_delete_file> staged,
+      deleted_source_keeper *keeper,
       const core::error &failure
     ) {
         std::string message = failure.message();
         for (auto it = staged.rbegin(); it != staged.rend(); ++it) {
-            const auto restored = put_back_deleted_file(*it, message);
+            const auto restored = put_back_deleted_file(*it, keeper, message);
             if (!restored.has_value()) {
                 message += std::format(". Cannot restore '{}': {}", it->path, restored.get_error().message());
                 if (!it->removed && it->files->exists(it->temporary)) {
@@ -388,13 +400,16 @@ namespace {
         return core::make_error(assets_error::IO_ERROR, message);
     }
 
-    [[nodiscard]] core::result<void> remove_asset_files(std::vector<asset_delete_file> pending) {
+    [[nodiscard]] core::result<void> remove_asset_files(
+      std::vector<asset_delete_file> pending,
+      deleted_source_keeper *keeper
+    ) {
         usize staged = 0;
         for (asset_delete_file &file : pending) {
             const auto renamed = file.files->rename(file.path, file.temporary);
             if (!renamed.has_value()) {
                 const auto failure = io_error("stage for deletion", file.path, renamed.get_error());
-                return roll_back_asset_delete(std::span(pending).first(staged), failure);
+                return roll_back_asset_delete(std::span(pending).first(staged), keeper, failure);
             }
             ++staged;
         }
@@ -403,7 +418,7 @@ namespace {
         for (const asset_delete_file &file : pending) {
             const auto now = file.files->stat(file.temporary);
             if (!now.has_value()) {
-                return roll_back_asset_delete(pending, io_error("check", file.path, now.get_error()));
+                return roll_back_asset_delete(pending, keeper, io_error("check", file.path, now.get_error()));
             }
             if (!now.value().isRegular || now.value().size != file.before.size ||
                 now.value().writeTimeNanoseconds != file.before.writeTimeNanoseconds) {
@@ -412,13 +427,24 @@ namespace {
                   "'{}' changed during deletion",
                   file.path
                 );
-                return roll_back_asset_delete(pending, changed);
+                return roll_back_asset_delete(pending, keeper, changed);
             }
         }
         for (asset_delete_file &file : pending) {
+            if (keeper != nullptr && !file.source.is_null()) {
+                const auto kept = keeper->keep(file.source, *file.files, file.temporary);
+                if (!kept.has_value()) {
+                    return roll_back_asset_delete(pending, keeper, io_error("keep", file.path, kept.get_error()));
+                }
+                if (kept.value()) {
+                    file.kept = true;
+                    file.contents.reset();
+                    continue;
+                }
+            }
             const auto removed = file.files->remove(file.temporary);
             if (!removed.has_value()) {
-                return roll_back_asset_delete(pending, io_error("remove", file.path, removed.get_error()));
+                return roll_back_asset_delete(pending, keeper, io_error("remove", file.path, removed.get_error()));
             }
             file.removed = true;
         }
@@ -444,6 +470,10 @@ std::string_view conjure::assets::to_string(asset_record_status status) noexcept
             return "CYCLIC_DEPENDENCY";
     }
     return "UNKNOWN";
+}
+
+core::result<std::string> conjure::assets::set_aside_name(core::vfs::file_system &files, std::string_view path) {
+    return asset_delete_sibling(files, path);
 }
 
 std::optional<asset_path_parts> conjure::assets::split_asset_path(std::string_view assetPath) noexcept {
@@ -531,6 +561,9 @@ struct asset_database::source_job {
 /*===========================================================================*/
 /*===========================================================================*/
 // Constructors and destructors
+
+deleted_source_keeper::deleted_source_keeper() = default;
+deleted_source_keeper::~deleted_source_keeper() = default;
 
 asset_database::asset_database(
   core::vfs::file_system &fileSystem,
@@ -651,7 +684,7 @@ core::result<scan_report> asset_database::scan() {
                   if (is_asset_delete_sibling(path)) {
                       CONJURE_LOG_WARN(
                         LOG_ASSETS,
-                        "An interrupted asset deletion left '{}'. Check this file before removing it",
+                        "An interrupted deletion or replacement left '{}'. Check this file before removing it",
                         make_asset_path(mount.name, relative)
                       );
                   }
@@ -3218,7 +3251,7 @@ core::result<void> asset_database::delete_asset(const asset_id &id) {
     return delete_assets(std::span<const asset_id>(&id, 1));
 }
 
-core::result<void> asset_database::delete_assets(std::span<const asset_id> ids) {
+core::result<void> asset_database::delete_assets(std::span<const asset_id> ids, deleted_source_keeper *keeper) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::delete_assets is main-thread only");
     CONJURE_TRY(ensure_open());
     if (ids.empty()) {
@@ -3253,7 +3286,7 @@ core::result<void> asset_database::delete_assets(std::span<const asset_id> ids) 
           pending
         ));
     }
-    CONJURE_TRY(remove_asset_files(std::move(pending)));
+    CONJURE_TRY(remove_asset_files(std::move(pending), keeper));
 
     std::vector<asset_id> blobs = {};
     {

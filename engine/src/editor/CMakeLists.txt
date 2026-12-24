@@ -152,6 +152,8 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/user_paths.cpp
     core/user_paths.h
     core/user_settings.cpp
+    core/commands/asset_undo_files.cpp
+    core/commands/asset_undo_files.h
     core/commands/command_support.cpp
     core/commands/command_support.h
     core/commands/commands_asset.cpp

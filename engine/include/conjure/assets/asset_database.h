@@ -169,6 +169,52 @@ namespace conjure::assets {
     };
 
     /// <summary>
+    /// Takes the source files that asset_database::delete_assets() would remove, so that a caller can move them away
+    /// and bring them back later (the editor's undo). The files are staged under other names by then, and nothing has
+    /// been removed of the group's sources that come later.
+    /// </summary>
+    class CONJURE_API deleted_source_keeper {
+        public:
+            deleted_source_keeper();
+            virtual ~deleted_source_keeper();
+
+            deleted_source_keeper(const deleted_source_keeper &) = default;
+            deleted_source_keeper &operator=(const deleted_source_keeper &) = default;
+            deleted_source_keeper(deleted_source_keeper &&) noexcept = default;
+            deleted_source_keeper &operator=(deleted_source_keeper &&) noexcept = default;
+
+        public:
+            /// <summary>
+            /// The source of 'id' lies at 'path' of 'files'. True when it has been moved away from there; false leaves
+            /// it to be removed. An error puts the whole deletion back.
+            /// </summary>
+            [[nodiscard]] virtual core::result<bool> keep(
+              const asset_id &id,
+              core::vfs::file_system &files,
+              std::string_view path
+            ) = 0;
+
+            /// <summary>
+            /// Moves a source that keep() moved away back to 'path', because a later file could not be deleted.
+            /// </summary>
+            [[nodiscard]] virtual core::result<void> give_back(
+              const asset_id &id,
+              core::vfs::file_system &files,
+              std::string_view path
+            ) = 0;
+    };
+
+    /// <summary>
+    /// A free name beside the file at 'path' of 'files', for a caller that sets the file aside while it writes another
+    /// in its place: the one a deletion stages a file under. No scan takes such a file for a source, and a scan names
+    /// one in a WARN, so a file that a crash left there can be found. Creates nothing.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<std::string> set_aside_name(
+      core::vfs::file_system &files,
+      std::string_view path
+    );
+
+    /// <summary>
     /// The project's sources, their identities and their cooked state.
     /// </summary>
     class CONJURE_API asset_database {
@@ -566,9 +612,13 @@ namespace conjure::assets {
             /// <summary>
             /// Deletes distinct primary assets together. An empty list, a repeated or unknown id, a sub-asset
             /// or a read-only mount fails before any removal. A file failure rolls back the group and reports
-            /// any failed recovery. Success rebuilds the indexes once and requests a single snapshot.
+            /// any failed recovery. Success rebuilds the indexes once and requests a single snapshot. 'keeper'
+            /// gets each source file in place of its removal (deleted_source_keeper).
             /// </summary>
-            [[nodiscard]] core::result<void> delete_assets(std::span<const asset_id> ids);
+            [[nodiscard]] core::result<void> delete_assets(
+              std::span<const asset_id> ids,
+              deleted_source_keeper *keeper = nullptr
+            );
 
             /// <summary>
             /// Marks a primary (and its sub-assets) MISSING_SOURCE without a full scan: the hot

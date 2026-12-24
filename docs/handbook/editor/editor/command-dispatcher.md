@@ -28,6 +28,12 @@ kind: header
 
 ## Forward Declarations
 
+### `command_dispatcher::step_failure` {#symbol-command-dispatcher-step-failure}
+
+```cpp
+struct step_failure;
+```
+
 ### `editor_context` {#symbol-editor-context}
 
 ```cpp

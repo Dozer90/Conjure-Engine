@@ -123,7 +123,7 @@ class CONJURE_API undo_stack
 
 <div class="function-declaration" id="function-drop-redo-tail-1"><pre><code><a href="../../../engine/core/types.html#symbol-usize">usize</a> drop_redo_tail();</code></pre></div>
 
-<p>Removes every entry from the cursor up (the redo tail), with the same bookkeeping as <code>discard_at_cursor</code> (the bytes they held, one revision step when anything went). <code>history.undo</code> calls it after applying an entry that cannot be redone (<code>undo_entry::redoable</code>). Returns how many entries were removed.</p>
+<p>Removes every entry from the cursor up (the redo tail), with the same bookkeeping as <code>discard_at_cursor</code> (the bytes they held, one revision step when anything went). <code>history.undo</code> calls it after applying an entry that cannot be redone (a file it needs could not be kept). A deletion whose undo is still blocked, because something else has the place, is the only one to have its file: it becomes the next step to undo. So it does wherever else the redo tail goes. Returns how many entries left the redo tail.</p>
 
 #### `end_transaction` {#function-end-transaction}
 
@@ -280,6 +280,7 @@ class CONJURE_API undo_stack
 #### `drop_last_redo` {#function-drop-last-redo}
 
 <div class="function-declaration" id="function-drop-last-redo-1"><pre><code><span class="k">void</span> drop_last_redo(
+    <a href="../../../engine/core/types.html#symbol-usize">usize</a> blockedAt,
     <span class="k">bool</span> expires);</code></pre></div>
 
 #### `evict` {#function-evict}

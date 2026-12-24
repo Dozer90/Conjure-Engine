@@ -36,6 +36,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`asset_database`](asset-database/asset-database.md) | The project&#x27;s sources, their identities and their cooked state. |
+| [`deleted_source_keeper`](asset-database/deleted-source-keeper.md) | Takes the source files that <code>asset_database::delete_assets()</code> would remove, so that a caller can move them away and bring them back later (the editor&#x27;s undo). The files are staged under other names by then, and nothing has been removed of the group&#x27;s sources that come later. |
 
 ## Enumerations
 
@@ -76,6 +77,14 @@ struct source_job;
     std::string_view subPath = {});</code></pre></div>
 
 <p>Builds &quot;mount://relative#sub&quot; (the &#x27;#&#x27; part only when <code>subPath</code> is not empty).</p>
+
+#### `set_aside_name` {#function-set-aside-name}
+
+<div class="function-declaration" id="function-set-aside-name-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;std::string&gt; set_aside_name(
+    <a href="../core/vfs/file-system/vfs-file-system.html">core::vfs::file_system</a> &amp;files,
+    std::string_view path);</code></pre></div>
+
+<p>A free name beside the file at <code>path</code> of <code>files</code>, for a caller that sets the file aside while it writes another in its place: the one a deletion stages a file under. No scan takes such a file for a source, and a scan names one in a <code>WARN</code>, so a file that a crash left there can be found. Creates nothing.</p>
 
 #### `split_asset_path` {#function-split-asset-path}
 

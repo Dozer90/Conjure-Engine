@@ -175,51 +175,6 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// The bytes a replay keeps for redo: an import's holds its file and .meta as base64 text. Added up, not
-        /// serialised, which would copy them again only to measure them.
-        /// </summary>
-        [[nodiscard]] usize replay_bytes(const command_request &replay) {
-            const core::json::value args = replay.args.root();
-            if (replay.name == "editor.batch") {
-                // A model and its generated prefab are one step. Both restore payloads count.
-                usize bytes = replay.name.size();
-                for (const auto child : args["commands"]) {
-                    const auto files = child["args"];
-                    bytes += child["cmd"].as_string().size() + files["path"].as_string().size() +
-                      files["contentBase64"].as_string().size() + files["metaBase64"].as_string().size();
-                }
-                return bytes;
-            }
-            return replay.name.size() + args["path"].as_string().size() + args["contentBase64"].as_string().size() +
-              args["metaBase64"].as_string().size();
-        }
-
-        /// <summary>
-        /// The replays hold every copied file's bytes: past a quarter of the undo budget they would push most older
-        /// steps out, so the entry keeps its inverses only and cannot be redone (history.undo then says so). Called
-        /// after every file: a drop has no size cap, and gigabytes of replays must not pile up until the end. While
-        /// playing they stay, as the play controller keeps its file edits in pairs.
-        /// A BRIDGE until F756 (batch 23) keeps the undo data of big files on disk: removing it takes out this
-        /// function, replay_bytes, replay_count, undo_entry::redoable and the !redoable branch of history.undo
-        /// (commands_history.cpp), nothing else.
-        /// </summary>
-        void let_large_replays_go(undo_entry &entry, replay_count &count, const undo_stack &stack) {
-            if (entry.redoable) {
-                if (stack.frozen()) {
-                    return;
-                }
-                for (; count.counted < entry.redo.size(); ++count.counted) {
-                    count.bytes += replay_bytes(entry.redo[count.counted]);
-                }
-                if (count.bytes <= stack.byte_budget() / 4) {
-                    return;
-                }
-                entry.redoable = false;
-            }
-            entry.redo.clear();
-        }
-
-        /// <summary>
         /// Pushes a finished import as one undo step. While playing, the files outlive the session: the play controller
         /// pushes them at Stop, with every other file edit of the session.
         /// </summary>
@@ -230,12 +185,6 @@ namespace conjure::editor::ui {
                 entry.independent = true;
                 stack.push(std::move(entry));
                 return;
-            }
-            if (!entry.redoable) {
-                CONJURE_LOG_WARN(
-                  LOG_EDITOR,
-                  "ui: Play started while the dropped files were imported: undo cannot take them back"
-                );
             }
             for (usize index = 0; index < entry.undo.size() && index < entry.redo.size(); ++index) {
                 context.play().keep_file_edit("asset.import", entry.redo[index], entry.undo[index]);
@@ -702,8 +651,6 @@ namespace conjure::editor::ui {
             return;     // in the project already: imported where it is, with nothing to undo
         }
         entry.label = std::format("Import '{}'", file.assetPath);
-        replay_count count = {};
-        let_large_replays_go(entry, count, context.undo());
         push_import(context, std::move(entry));
     }
 
@@ -839,7 +786,6 @@ namespace conjure::editor::ui {
         if (mEntry.undo.size() > before) {
             ++mProgress->copied;
         }
-        let_large_replays_go(mEntry, mReplays, context.undo());
     }
 
     void drop_import_task::finish(editor_context &context) {

@@ -55,11 +55,6 @@ namespace conjure::editor {
         usize byteSize = 0;                                 // approximate size of undo + redo (undo_stack::measure)
         u64 diskBytes = 0;                                  // files it keeps on disk (undo_stack::size_of)
         undo_source source = undo_source::EDITOR;           // set by the stack as the entry is pushed
-        // false for an entry pushed without its replays (too large to keep for redo): history.undo drops the redo
-        // tail once it has applied it, wholly or in part (drop_redo_tail), so a later redo never replays steps that
-        // need its files. A bridge until F756 (batch 23) keeps big files' undo data on disk: the drop's task
-        // (asset_drop.cpp, drop_import_task) is the one place that sets it
-        bool redoable = true;
         // true for an entry whose inverses do not depend on each other (the files of a drop): history.undo goes on past
         // one that fails, names what stayed, and then lets the redo steps go (dispatch_independent_inverses)
         bool independent = false;
@@ -174,7 +169,9 @@ namespace conjure::editor {
             /// <summary>
             /// Removes every entry from the cursor up (the redo tail), with the same bookkeeping as discard_at_cursor
             /// (the bytes they held, one revision step when anything went). history.undo calls it after applying an
-            /// entry that cannot be redone (undo_entry::redoable). Returns how many entries were removed.
+            /// entry that cannot be redone (a file it needs could not be kept). A deletion whose undo is still blocked,
+            /// because something else has the place, is the only one to have its file: it becomes the next step to
+            /// undo. So it does wherever else the redo tail goes. Returns how many entries left the redo tail.
             /// </summary>
             usize drop_redo_tail();
 
@@ -299,7 +296,7 @@ namespace conjure::editor {
         private:
             void push_entry(undo_entry entry);
             void evict();
-            void drop_last_redo(bool expires);
+            void drop_last_redo(usize blockedAt, bool expires);
             [[nodiscard]] bool is_over_size() const noexcept;
             void add_size(undo_entry &entry);
             void subtract_size(const undo_entry &entry);

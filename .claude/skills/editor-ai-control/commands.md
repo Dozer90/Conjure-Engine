@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `df904f93335532f4`
+- schemaHash: `e9546d4e7ef81ec5`
 - commands: 130
 
 ## `asset.create_folder`
@@ -74,7 +74,7 @@ changes are dropped and the undo history cleared; undoing the delete restores th
 that file is missing, the open scene is the only copy: scene.save writes it back, and undoing the delete restores
 the record alone. Deleting the project's startup scene succeeds and emits warning {code: "STARTUP_SCENE_DELETED"}.
 previous is what an import's undo passes: the .meta (metaBase64) and the record (registered) that were there before
-the file came, which are left as they were.
+the file came, which are left as they were. keepFiles is history's too: the undo files that get the deleted files.
 
 Arguments:
 
@@ -84,6 +84,7 @@ Arguments:
 | `closeOpenScene` | `boolean` | no | |
 | `assets` | `array<string>` | no | |
 | `force` | `boolean` | no | |
+| `keepFiles` | `map<string,any>` | no | |
 | `previous` | `object` | no | |
 | `previous.metaBase64` | `string` | no | |
 | `previous.registered` | `boolean` | no | |
@@ -188,14 +189,16 @@ Result:
 
 Flags: `mutates`, `requires_project`, `on_disk`
 
-History alone may restore a deleted group via deleted or a missing record via missingUuid and missingBase64. Other
-requests require contentBase64 or metaBase64 or both. Metadata alone restores only the .meta of a registered asset
-with the same uuid. It keeps current sub-asset ids and restores old paths only if their ids are unused in this
-.meta. It overwrites external changes to the importer and settings and imports the current source unless the saved
-importer is empty. A failed metadata restore reports unchanged when it preserved the previous settings. With
-content, replaces the source and optionally its .meta. A failed import restores previous files or keeps a new file
-marked failed for another attempt. Undo restores the replaced bytes or deletes a new asset. Refreshes it and changed
-sub-assets, retrying failed loads. Restoring a different importer can change the slot's type.
+History alone may restore a deleted group via deleted or a missing record via missingUuid and missingBase64, and
+name undo files: contentFile in place of contentBase64, and keepFile for the file that is replaced, or replaces when
+that one need not be kept. Without either, a file that history brings back replaces nothing. Other requests require
+contentBase64 or metaBase64 or both. Metadata alone restores only the .meta of a registered asset with the same
+uuid. It keeps current sub-asset ids and restores old paths only if their ids are unused in this .meta. It
+overwrites external changes to the importer and settings and imports the current source unless the saved importer is
+empty. A failed metadata restore reports unchanged when it preserved the previous settings. With content, replaces
+the source and optionally its .meta. A failed import restores previous files or keeps a new file marked failed for
+another attempt. Undo restores the replaced bytes or deletes a new asset. Refreshes it and changed sub-assets,
+retrying failed loads. Restoring a different importer can change the slot's type.
 
 Arguments:
 
@@ -208,6 +211,9 @@ Arguments:
 | `missingBase64` | `string` | no | |
 | `missingUuid` | `string` | no | |
 | `recordOnly` | `boolean` | no | |
+| `contentFile` | `string` | no | |
+| `keepFile` | `string` | no | |
+| `replaces` | `boolean` | no | |
 | `metaBase64` | `string` | no | |
 
 Result:
@@ -1052,9 +1058,9 @@ Flags: `not_in_batch`
 Undoes the most recent entries. A blocked metadata restore reports blockedLabel and willSkip. A second failure
 without a history change skips the whole entry. Results and partial errors report applied, labels and skipped. With
 countSkipped, a skipped step uses up one of count. The undo of dropped files goes on past one it cannot remove (a
-folder something else wrote into) and the message names what stayed. That, and an entry kept without its redo (a
-drop too large for undo memory), drops the redo steps: redoDropped counts them and the message says so, for each
-step of count.
+folder something else wrote into) and the message names what stayed. That, and an import whose files could not be
+kept for redo (no room for them, or deleted outside the editor), drops the redo steps: redoDropped counts them and
+the message says so, for each step of count.
 
 Arguments:
 

@@ -267,8 +267,32 @@ rollback carried out to its end). In every other case the payload's destructor m
 that folder. While a file moves, a note in the session's folder names it, so the next start rescues it should the
 editor end right then. A file that cannot be reached (an unplugged drive) is not "gone": the step stays.
 
+A step that fails halfway is taken back with its other direction, newest change first (`dispatch_inverses` and
+`dispatch_replays` get both); when all of that works, the step stays and can be tried again. A deletion whose undo is
+blocked by something in its place is still in effect: wherever the redo steps go, it moves below the cursor and stays
+a step to undo.
+
+`support::matches_file` knows a file that undo moved, or an import placed, by its size, write time and file id
+(`core::vfs::identify_native_file`) and reads it only when they differ. A moved file was never hashed, so one that
+differs counts as changed and is left alone.
+
 `<project>/.conjure` holds what belongs to one machine: the undo files, the cache, the agents' tokens. The editor makes
 the folder with a `.gitignore` of `*` when a project opens (`make_state_folder`) and leaves one that is there alone.
+
+The asset commands keep a file there when the files of one request pass 1 MiB together
+(`undo_payload_store::INLINE_LIMIT`); smaller ones stay in the arguments as base64, except an imported file (below).
+`asset.restore {contentFile}` takes the source from an undo file, `{keepFile}` moves the one it replaces into another,
+and `asset.delete {keepFiles}` moves the deleted sources (`undo_file_keeper`, an `assets::deleted_source_keeper`, so
+the deletion's own rollback brings them back). Only history may pass them. An import writes nothing for its redo,
+whatever its size: its undo moves the imported file into the undo folder. The last few small files (16 KiB each, 1 MiB
+together) are also remembered in memory (`undo_payload_store::remember`), so the redo works even when the file was
+deleted outside the editor before the undo; for a larger one redo ends there and `history.undo` says so. A file is
+replaced in three moves: the new one is written and flushed beside the place, the old one is renamed beside it, the new
+one is renamed into the place; the old one goes to the undo folder after that. A file that history brings back never
+replaces one the step does not know of. `asset.set` changes its file in place, so it keeps a copy
+(`undo_payload_use::COPY`). When the undo folder cannot be written, a command keeps the file in memory with a WARN, the
+undo of an import goes through without a redo (`support::lacks_redo_files`), and the redo of a deletion fails and can
+be tried again.
 
 Edits while playing (`D21`, code sweep F089). The restore takes back the scene and nothing on disk, so the
 dispatcher sorts what a handler returned by the command's flags while the stack is frozen:
