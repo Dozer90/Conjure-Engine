@@ -104,6 +104,11 @@ bound through `asset_manager::bind<T>(id)`. `asset_handle` is `{asset_slot *mSlo
 increments `mStrongRefs`, destroy decrements, type-erased so batches, bindings and the scene
 serialiser handle any asset; `ref<T>()` / `get<T>()` check `asset_type_traits<T>::id() == mType`.
 
+Who loads what a reference names (amended 2026-12-24, #390): the scene's load batch for what its file names, and the
+editor's `scene_assets` for what an edit brings into the open scene, with a handle until the scene names it no longer
+(04 3.3). In an exported game, and for what a script adds during play, the game loads it itself. Script fields are
+loaded by neither (#393).
+
 ### 2.4 Type registration (`asset_type_registry.h`)
 
 ```cpp
@@ -1173,7 +1178,7 @@ total strong refs == 0; release: log and continue). Slots are owned by the manag
 | Reload fails | Old payload stays published, state back to LOADED, event RELOAD_FAILED; with a refresh requested during the attempt, RELOADING again at once (3.3; amended 2026-12-22, #347) |
 | Same-type `reload` while the asset is still loading (amended 2026-12-22, #347) | Queued work reads the newest blob; a stage waiting to finalise restarts; requests during a job coalesce into one more read when the attempt ends, also after a failure. The attempt's LOADED, RELOADED, RELOAD_FAILED or FAILED event can arrive with the slot already RELOADING or QUEUED (3.3) |
 | Source removed while loaded | Payload stays loaded; record `MISSING_SOURCE`; future loads FAIL `NOT_FOUND` |
-| Missing asset removed on purpose, then undone (amended 2026-12-24, #382) | `delete_asset` drops the family's records and a leftover `.meta`; `restore_missing_asset` brings both back as `MISSING_SOURCE`, never the source, and refuses a path or a uuid that is in use. An older missing record at the path stays, found by path again once the restored family is gone |
+| Missing asset removed on purpose, then undone (amended 2026-12-24, #382) | `delete_asset` drops the family's records and a leftover `.meta`; `restore_missing_asset` brings both back as `MISSING_SOURCE`, never the source, and refuses a path or a uuid that is in use. Of an asset whose path another one has (`is_shadowed()`) only the records go and come back. An older missing record at the path stays, found by path again once the restored family is gone |
 | A deletion fails part way (amended 2026-12-24, #382) | Every source and `.meta` of the list is renamed to a `.tmp-delete-<uuid>` sibling before any is removed; a failure restores names and contents and keeps the records, or names the copy left when that fails too. A scan warns of leftovers and never removes them |
 | Removed source restored (amended 2026-12-22) | Re-imported by hot reload; its loads that failed `NOT_FOUND`, the owner's and each surviving sub-asset's, are retried once even when the payload hashes are unchanged (3.7); a dropped sub-asset stays failed |
 | Cook: any import failure | Nothing written; `cook_report::mFailures` lists every failing asset |

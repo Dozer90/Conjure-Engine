@@ -153,7 +153,9 @@ a side table, sorts them by the persisted sibling index, renumbers through the l
 the `children` component together with depth tags, companions, dirty and inactive tags and the root overrides
 into one flush. Archive roots attach under `options.parent`, a live external parent or the root list. The bind
 pass then resolves every `asset_ref` through `asset_manager::bind_slot` and lists the bound ids in the
-report.
+report. `scene::on_assets_bound()` is emitted with the same ids when there are any. The prefab functions emit it for the
+prefab an instance's marker names, and so does whoever writes a component's references and binds them. A handler may
+request loads, but not change the scene.
 
 The `layer` component is a grouping label for `find_by_layer`, scripts and the editor. The renderer extraction
 never reads it: a mesh's visibility is `mesh_renderer_component::layerMask & camera_component::layerMask`, and

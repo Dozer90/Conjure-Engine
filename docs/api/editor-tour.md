@@ -208,6 +208,11 @@ If it does not happen, repair or rebuild the module, as the buttons' tooltip say
 prefab, it changes nothing, and you can redo again once the prefab is whole. When it is still not whole at the second
 try, Redo skips that step.
 
+When **Apply** cannot write the prefab, the reason appears in the error colour below the two buttons, until you change
+the scene, press **Apply** again or select something else. One reason is a prefab inside another prefab, such as a wheel
+that came into the scene as part of a car. The wheel cannot be applied there. Apply the car instead, which keeps your
+change in the car's prefab, or change a wheel that you placed in the scene on its own.
+
 The Inspector shows your scripts and their fields as well. [Your first C# script](first-csharp-script.md) covers
 them.
 
@@ -286,6 +291,10 @@ Right-click a file for its menu:
 Deleting the file of the scene you have open asks first, in a **Delete open scene** dialog: **Close and delete**
 closes the scene and deletes its file. Undo restores the file but does not reopen the scene. You cannot delete the
 open scene while the game plays.
+
+If the open scene's file is gone already, the dialog is called **Remove open scene**. What you see in the editor is then
+the only copy left. To keep it, press **Cancel** and save the scene: that writes the file again. **Remove** closes the
+scene, and Undo cannot bring it back.
 
 <!-- screenshot: editor-tour/assets-menu: the Assets panel's row menu open over a prefab row, pointer on Instantiate; feature_test sample project with scenes/feature_test.scene.json open, editing; Midnight theme, 100 % scale -->
 ![The Assets panel's row menu open over a prefab, with Instantiate highlighted](images/editor-tour/assets-menu.jxl)
@@ -373,7 +382,12 @@ along. The editor follows within a moment, or at its next start, and your scenes
   place takes over again from a copy that stood in for it, and a warning names both files.
 - **A file you delete outside the editor** stays in the list with the status **Missing source**, also after a restart.
   If the file comes back, so does the asset. Until then its folder stays in the list too, with an outlined icon when it
-  holds nothing else. **Delete** does not work on such a row yet.
+  holds nothing else.
+- **To take a missing file off the list,** right-click it and choose **Delete**. When no scene or prefab uses it, it
+  goes at once. Otherwise a **Remove missing asset** dialog names the first eight that do and says how many more there
+  are: press **Remove** to take it off all the same, or **Cancel** to keep it. If you may put the file back, keep it:
+  once it is off the list, your scenes find the file again only when its `.meta` comes back with it. **Undo** lists it
+  again; it does not bring the file back.
 
 In four cases Conjure cannot tell the original from a copy, and may use the wrong one:
 

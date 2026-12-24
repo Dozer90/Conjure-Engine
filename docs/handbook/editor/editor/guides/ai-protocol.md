@@ -797,6 +797,12 @@ keeps pinned assets, assets a handle holds and every loaded asset the open scene
 loads nothing. It answers `WRONG_PLAY_STATE` while playing or paused and `BUSY` while an import still runs, and it is
 refused inside `editor.batch`.
 
+An asset that an edit brings into the open scene is loaded without a request of its own: by `component.add`,
+`component.set`, a copy, a prefab instance, or an undo or redo. The command does not wait for the load. The editor holds
+such an asset until the scene names it no longer; a save, the start of play and `asset.unload_unused` look for that. An
+asset the project does not know yet, or whose file is missing, is loaded as soon as it is there. Assets in script fields
+are not loaded this way.
+
 The engine's own content, mounted as `engine://`, is read-only. A command that would write there answers
 `READ_ONLY_MOUNT` before it writes anything: `asset.set`, `asset.delete`, `asset.restore`, `asset.create_folder`,
 `asset.create_material`, `asset.import`, `asset.reimport` with an `importer`, `prefab.create`, `prefab.apply`,
@@ -902,16 +908,22 @@ restores the file with the same uuid ([Undo and changes made outside](#undo-and-
   is one step in the history. A member whose `.meta` is damaged or repeats another asset's uuid is refused
   (`INVALID_ARGS`), since undo could not register it: repair that `.meta` first.
 - An asset whose file is gone already is forgotten: its record and a `.meta` left behind are removed. While a scene or a
-  prefab still names it, script fields and unsaved changes of the open scene included, that is refused with
-  `INVALID_ARGS` and `details {missingSource, path, count, references}`: how many scenes and prefabs, and the paths of
-  the first 20. `force: true` forgets it all the same. Undo brings the record and the `.meta` back, so the scenes find
-  the asset again once the file returns; it does not make the file.
+  prefab still uses it, directly or through another asset such as a material, script fields and unsaved changes of the
+  open scene included, that is refused with `INVALID_ARGS` and `details {missingSource, path, count, references}`: how
+  many scenes and prefabs, and the paths of the first 20. One that only a material names, with no scene or prefab using
+  that material, goes without a refusal. `force: true` forgets it all the same. Undo brings the record and the `.meta`
+  back, so the scenes find the asset again once the file returns; it does not make the file.
+- When another asset has the path of a missing one, only the record of the missing one goes. The file and the `.meta`
+  there belong to the other asset, and neither the delete nor its undo touches them.
+- While playing or paused, the open scene counts as it was when play started, since `play.stop` brings that back.
 
 - The file behind the open scene is refused with `INVALID_ARGS` until the request says `closeOpenScene: true`.
   The command then deletes the file and closes the scene (unsaved changes are dropped). Closing clears the undo
   history, so the delete is its first entry, and undoing it restores the file without reopening the scene. A
   delete the file system refuses answers its error and leaves the scene open, unsaved changes and history
   included.
+- When the open scene's file is gone already, the open scene is the only copy left, and the refusal's message says so.
+  `scene.save` writes the file back. With `closeOpenScene: true` the scene is lost: undo restores its record alone.
 - The open scene is recognised by its file, not by how its path was spelled: a scene opened as `Scenes/Main` on
   a volume that ignores case is still the asset `assets://scenes/main.scene.json`.
 - `closeOpenScene` is refused inside `editor.batch`, an open transaction and an undo or redo step

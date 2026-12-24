@@ -147,6 +147,32 @@ before it shuts the old engine down. `editor_context::selection_payload` is the 
 (`primary` null for an empty selection): every `selection.changed` carries it through `emit_selection_changed`, the
 selection's `on_changed` handler and `play.stop` alike, and the `selection.*` answers add `entities` and `count` to it.
 
+### What an edit brings into the scene
+
+Binding a component's `asset_ref` loads nothing, and the load batch of a scene covers only what its file names. For what
+an edit adds, `editor_context` owns a `scene_assets` (`scene_assets.h`). It subscribes to `scene::on_assets_bound()`,
+asks for the load of every asset named there and holds a handle on it. Nothing waits for the load.
+
+- **Not there yet.** An asset the database does not know, has not imported or has without its file, and one whose type
+  no loaded module defines, is only remembered. `look_again()` asks for it once `asset_database::revision()` has moved,
+  and `ask_again()` after a module operation.
+- **Letting go.** Removing a component lets go of nothing, so an undo finds the asset loaded. `keep_only()` drops what
+  the scene names no longer, in `scene.save`, `scene.save_as`, `play.start` and `asset.unload_unused`, which then unload
+  what nothing holds. Everything goes when another scene is opened or none is, and when the engine stops.
+- **Deleted assets.** `asset.delete` calls `give_up()`, which drops the handle of an asset still on its way, so the load
+  can be cancelled. A loaded one stays, since the scene still shows it.
+- **Play.** While the game runs or is paused, only the editor's own edits count: a command and `tick()` open an
+  `editing_work` scope. What a script does never counts, also inside a command (`script_runtime::runs_game_code()`),
+  such as `OnCreate` in `play.start`. A game that forgets to load an asset then fails in the editor as it does once
+  exported.
+- **Modules.** A module cannot leave while an asset of one of its types is loaded. A full reload, and an unload with
+  `remove_instances`, first take the held assets of the types that the module and the modules depending on it define
+  (`let_go_of()`), and `ask_again()` requests them once the module operation is over, a failed one too. An unload with
+  `refuse_if_in_use` takes nothing, so it still finds the module in use, and a `managed_only` reload touches none. An
+  asset that a loaded prefab or the scene's own file holds still makes the module refuse.
+
+Assets in script fields are not covered: neither a scene load nor an edit loads those.
+
 ### Scene dirty state
 
 `editor_context::scene_dirty()` is true when the open scene differs from its file; the title bar's unsaved-changes

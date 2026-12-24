@@ -245,6 +245,9 @@ and never makes a source. It refuses a path where a source, a `.meta` or a live 
 backup with a uuid another asset has taken (`DUPLICATE_UUID`). Another missing asset may wait at the same path: the path
 then finds the restored one. Both calls are main-thread only.
 
+`is_shadowed(id)` is true for a missing asset whose path another asset has now. Such an asset is only its records:
+deleting, capturing and restoring it leave the file and the `.meta` at the path alone.
+
 ### A copied `.meta`
 
 A sub-asset uuid belongs to one asset too. When a copied `.meta` keeps the original's sub-asset entries (its top uuid

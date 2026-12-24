@@ -474,10 +474,16 @@ Cost for 10k entities: `instantiate_batch` ~5 ms, link + one flush ~10 ms, bind 
 `mask_of(e).for_each_set(id)`; for each `component_info::assetRefFieldOffsets` entry, `bytes = world.get_raw(e,
 id, true)`, view the field as `asset_ref_raw { assets::asset_id id; const assets::asset_slot *slot; }` and, if
 `!id.is_null()`, `slot = assets.bind_slot(id)` (main thread, never loads) and push `id` to `outIds`.
-`bind_entity(world, e, assets)` is the single-entity form the editor calls after `component_from_json`. The
+`bind_entity(world, e, assets, outIds, reported)` is the single-entity form the editor calls after
+`component_from_json`; a valid `reported` limits `outIds` to that component's references. The
 layout contract with `05_assets.md` 2.3 (`asset_ref<T>` = `{asset_id, const asset_slot *}`, standard layout,
 24 bytes) is checked by `static_assert`s on `asset_ref<binary_asset>` and a `CONJURE_VERIFY` self-test in
 `register_components` that constructs a ref and compares it with the raw view.
+
+`scene::on_assets_bound()` (amended 2026-12-24, #390) says which assets entities of the scene were just given:
+`instantiate_archive` emits it for a load, a copy, a prefab or a restored snapshot, `mark_instance` and
+`instantiate_many` for the prefab the marker names, and the editor's component writer for the component it wrote. Main
+thread; a handler may request loads, but not change the scene. The scene module itself still loads nothing.
 
 ### 3.11 Loading and unloading scenes (`scene_manager`)
 
@@ -842,8 +848,8 @@ namespace conjure::scene {
             static result<ecs::entity> instantiate_subtree(scene &target, const core::json::value &in, ecs::entity parent, bool keepGuids, u32 index = APPEND_CHILD);
             static result<ecs::entity_archive> capture_subtree(const scene &source, ecs::entity root, ecs::archive_options options = {});
             static result<ecs::entity_archive> capture_entity(const scene &source, ecs::entity entity);
-            static void bind_asset_refs(ecs::world &target, std::span<const ecs::entity> entities, assets::asset_manager &assets, std::vector<assets::asset_id> *outIds);
-            static void bind_entity(ecs::world &target, ecs::entity entity, assets::asset_manager &assets);
+            static void bind_asset_refs(ecs::world &target, std::span<const ecs::entity> entities, assets::asset_manager &assets, std::vector<assets::asset_id> *outIds, ecs::component_id reported = {});
+            static void bind_entity(ecs::world &target, ecs::entity entity, assets::asset_manager &assets, std::vector<assets::asset_id> *outIds = nullptr, ecs::component_id reported = {});
     };
 
     [[nodiscard]] core::result<scene_snapshot> capture(const scene &source);

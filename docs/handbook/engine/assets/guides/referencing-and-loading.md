@@ -119,7 +119,10 @@ type; `handle.ref<T>()` and `handle.get<T>()` give typed access and log an ERROR
 
 A reflected `asset_ref<T>` field writes its uuid as a string and reads back **unbound**; the scene module binds
 every such field after load with `asset_manager::bind_slot()`. You never bind component fields by hand after
-deserialisation. See C++ guide: [Reflection](../../core/guides/reflection.md).
+deserialisation. Binding loads nothing: a scene's load holds what its file names, and what is added later is yours to
+load. In the editor an edit's assets are loaded for you ([What an edit brings into the
+scene](../../../editor/editor.md#what-an-edit-brings-into-the-scene)), while what a script adds stays unloaded until the
+script loads it, as in an exported game. See C++ guide: [Reflection](../../core/guides/reflection.md).
 
 ### `asset_handle`
 
