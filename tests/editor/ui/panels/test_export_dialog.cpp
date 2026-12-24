@@ -7,6 +7,7 @@
 #include "kit/support/kit_test_support.h"
 #include "ui/draw_test_support.h"
 
+#include "conjure/core/executable_path.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/result.h"
 #include "conjure/editor/command_dispatcher.h"
@@ -277,6 +278,59 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK(dialog.status().starts_with("export failed:"));
         CHECK(dialog.status().find("--no-scripting") != std::string::npos);
         CHECK_FALSE(std::filesystem::exists(output));
+    }
+
+    TEST_CASE("export_dialog - an export that a font refuses shows the font, what uses it and the fix") {
+        editor_test::headless_editor_options options = exporting_editor();
+        options.extraProjectJson += R"(, "assets": {"always_include": ["assets://fonts/title.font.json"]})";
+        options.beforeStart = [](const std::filesystem::path &project) {
+            const std::filesystem::path fonts = project / "assets" / "fonts";
+            std::error_code error = {};
+            std::filesystem::create_directories(fonts, error);
+            REQUIRE_FALSE(error);
+            std::filesystem::copy_file(
+              core::executable_directory() / "engine" / "fonts" / "inter" / "Inter-Regular.ttf",
+              fonts / "title.ttf",
+              error
+            );
+            REQUIRE_FALSE(error);
+            // It declares no licence.
+            std::ofstream document(fonts / "title.font.json", std::ios::binary);
+            document << R"({"format": "conjure.font", "version": 1, "faces": {"regular": "title.ttf"}, )"
+                     << R"("render": {"mode": "DYNAMIC"}})";
+            REQUIRE(document.good());
+        };
+        editor_test::headless_editor editor(options);
+        editor.log().allow_errors();        // the cook logs what it refuses
+        (void) editor.ok("scene.save");
+        export_dialog dialog = {};
+        dialog.set_open(true);
+        const std::filesystem::path output = editor.project_directory() / "refused_font";
+        dialog.set_directory(output.generic_string());
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        dialog.start_export(editor.context());
+        finish_export(editor, dialog);
+        REQUIRE_FALSE(dialog.is_running());
+        CHECK(dialog.failed());
+        CAPTURE(dialog.status());
+        CHECK(dialog.status().starts_with("export failed:"));
+        constexpr std::string_view FONT =
+          "\n'assets://fonts/title.font.json' (used by project.json assets.always_include): its licence is not "
+          "declared: set 'licence.type' in the font document";
+        CHECK(dialog.status().find(FONT) != std::string::npos);
+        // Drawn whole, a line of the answer on a line of its own.
+        draw_dialog(editor, dialog, scope);
+        draw_dialog(editor, dialog, scope);
+        std::string drawn = {};
+        for (const kit::record_item &item : record().items()) {
+            drawn += record().text_of(item);
+            drawn += '\n';
+        }
+        CAPTURE(drawn);
+        CHECK(drawn.find("'assets://fonts/title.font.json'") != std::string::npos);
+        CHECK(drawn.find("'licence.type'") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(output / "project.json"));
     }
 
     TEST_CASE("export_dialog - without a project it only shows a hint") {

@@ -124,6 +124,13 @@ namespace {
         return std::find(report.warnings.begin(), report.warnings.end(), text) != report.warnings.end();
     }
 
+    // What a failure says of a file no importer reads and of one whose .meta cannot be used.
+    constexpr std::string_view UNREADABLE_KIND =
+      "the engine cannot read this kind of file: take it out of what names it, or save it in a format the engine reads";
+    constexpr std::string_view DAMAGED_META =
+      "its .meta file is missing or damaged, as the log says: put the right one back, or delete it for a new one, "
+      "whose new id nothing names yet";
+
     /// <summary>
     /// A cook_fixture whose pipeline also imports ".cwr" files as the COOK_WHEN_REFERENCED test type, with the
     /// given export inspector, and whose .ta type has the given inspector too (empty: none). Not scanned yet.
@@ -489,7 +496,7 @@ TEST_SUITE("assets/asset_cooker") {
         const cook_report &last = fixture.cooker.last_report();
         REQUIRE(last.failures.size() == 1);
         CHECK(last.failures[0].id == orphan);
-        CHECK(last.failures[0].message == "record is NO_IMPORTER");
+        CHECK(last.failures[0].message == UNREADABLE_KIND);
         CHECK(last.warnings.empty());
         CHECK_FALSE(fixture.pipeline.fileSystem->exists("export"));
     }
@@ -510,9 +517,103 @@ TEST_SUITE("assets/asset_cooker") {
         const cook_report &last = fixture.cooker.last_report();
         REQUIRE(last.failures.size() == 1);
         CHECK(last.failures[0].id == fixture.mid);
-        CHECK(last.failures[0].message == "record is MISSING_SOURCE");
+        CHECK(last.failures[0].message == "its file is gone: put it back, or take it out of what names it");
         CHECK(last.warnings.empty());
         CHECK_FALSE(fixture.pipeline.fileSystem->exists("export_all"));
+    }
+
+    TEST_CASE("asset_cooker - a dependency cycle fails the cook, naming the loop and what to change") {
+        cook_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        std::string_view loop = {};
+        usize expected = 2;
+        asset_id root = {};
+        SUBCASE("two assets that name each other") {
+            fixture.pipeline.write_source("one.ta", "dep-path two.ta\none");
+            fixture.pipeline.write_source("two.ta", "dep-path one.ta\ntwo");
+            loop = "'assets://one.ta' -> 'assets://two.ta' -> 'assets://one.ta'";
+        }
+        SUBCASE("the shortest way back is the one shown") {
+            fixture.pipeline.write_source("one.ta", "dep-path three.ta\ndep-path two.ta\none");
+            fixture.pipeline.write_source("three.ta", "dep-path two.ta\nthree");
+            fixture.pipeline.write_source("two.ta", "dep-path one.ta\ntwo");
+            loop = "'assets://one.ta' -> 'assets://two.ta' -> 'assets://one.ta'";
+            expected = 3;
+        }
+        CONJURE_REQUIRE_OK(fixture.pipeline.database->scan());
+        root = fixture.pipeline.id_of("one.ta");
+
+        CONJURE_CHECK_ERROR(fixture.cooker.cook(fixture.settings_for({root})), assets_error::IMPORT_FAILED);
+        const cook_report &last = fixture.cooker.last_report();
+        CHECK(last.failures.size() == expected);
+        const auto failure = std::find_if(last.failures.begin(), last.failures.end(), [&root](
+          const cook_failure &entry
+        ) {
+            return entry.id == root;
+        });
+        REQUIRE(failure != last.failures.end());
+        const std::string message = std::format(
+          "it leads back to itself ({}), so it can never load: take one asset of the loop out of the list that names "
+          "it, such as a font's 'fallback'",
+          loop
+        );
+        CHECK(failure->message == message);
+        // The log has it too.
+        CHECK(logs.contains(conjure::core::log_level::ERR, message));
+        CHECK_FALSE(fixture.pipeline.fileSystem->exists("export"));
+    }
+
+    TEST_CASE("asset_cooker - an asset whose file is there under another id is not called gone") {
+        cook_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        fixture.pipeline.write_source("user.ta", std::format("dep {}\nuser", fixture.leaf));
+        CONJURE_REQUIRE_OK(fixture.pipeline.database->scan());
+        const asset_id user = fixture.pipeline.id_of("user.ta");
+        CONJURE_REQUIRE_OK(fixture.cooker.cook(fixture.settings_for({user})));
+        SUBCASE("its .meta was deleted") {
+            CONJURE_REQUIRE_OK(fixture.pipeline.fileSystem->remove("assets/leaf.ta.meta"));
+        }
+        SUBCASE("its .meta is damaged") {
+            CONJURE_REQUIRE_OK(
+              fixture.pipeline.fileSystem->write_file("assets/leaf.ta.meta", bytes_of("<<<<<<< a merge left open"))
+            );
+        }
+        cook_settings settings = fixture.settings_for({user});
+        settings.outputDirectory = "export_again";
+        CONJURE_CHECK_ERROR(fixture.cooker.cook(settings), assets_error::IMPORT_FAILED);
+        const cook_report &last = fixture.cooker.last_report();
+        REQUIRE(last.failures.size() == 1);
+        CHECK(last.failures[0].id == fixture.leaf);
+        CHECK(
+          last.failures[0].message
+          == "its file has another id now, since its .meta was lost or cannot be read: put the old .meta back, or "
+             "choose the file again in what names it"
+        );
+        CHECK_FALSE(fixture.pipeline.fileSystem->exists("export_again"));
+    }
+
+    TEST_CASE("asset_cooker - a file whose .meta has another asset's id fails the cook, naming that asset") {
+        cook_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        // A file copied in the file manager together with its .meta.
+        const auto meta = fixture.pipeline.fileSystem->read_text_file("assets/leaf.ta.meta");
+        CONJURE_REQUIRE_OK(meta);
+        CONJURE_REQUIRE_OK(fixture.pipeline.fileSystem->write_file("assets/copy.ta", bytes_of("copy")));
+        CONJURE_REQUIRE_OK(fixture.pipeline.fileSystem->write_file("assets/copy.ta.meta", bytes_of(meta.value())));
+        cook_settings settings = fixture.settings_for({});
+        settings.includeAll = true;
+        CONJURE_CHECK_ERROR(fixture.cooker.cook(settings), assets_error::IMPORT_FAILED);
+        const cook_report &last = fixture.cooker.last_report();
+        REQUIRE(last.failures.size() == 1);
+        CHECK(last.failures[0].assetPath == "assets://copy.ta");
+        CHECK(
+          last.failures[0].message
+          == "its .meta file has the id of 'assets://leaf.ta': delete the .meta to give this file an id of its own"
+        );
+        CHECK_FALSE(fixture.pipeline.fileSystem->exists("export"));
     }
 
     TEST_CASE("asset_cooker - invalid settings and unknown roots fail before anything is written") {
@@ -707,7 +808,7 @@ TEST_SUITE("assets/asset_cooker") {
         REQUIRE(last.failures.size() == 1);
         CHECK(last.failures[0].id == strayId);
         CHECK(last.failures[0].assetPath == stray);
-        CHECK(last.failures[0].message == "record is NO_IMPORTER");
+        CHECK(last.failures[0].message == UNREADABLE_KIND);
         CHECK_FALSE(fixture.pipeline.fileSystem->exists("export"));
     }
 
@@ -995,7 +1096,7 @@ TEST_SUITE("assets/asset_cooker") {
             const cook_report &report = fixture.cooker.last_report();
             REQUIRE(report.failures.size() == 1);
             CHECK(report.failures[0].assetPath == "modules://alpha/gone.ta");
-            CHECK(report.failures[0].message == "record is META_INVALID");
+            CHECK(report.failures[0].message == DAMAGED_META);
             CHECK_FALSE(fixture.pipeline.fileSystem->exists("export/content.cpak"));
         }
     }
@@ -1042,7 +1143,7 @@ TEST_SUITE("assets/asset_cooker") {
         CONJURE_CHECK_ERROR(ran, assets_error::IMPORT_FAILED);
         REQUIRE(report.failures.size() == 1);
         CHECK(report.failures[0].assetPath == failing);
-        CHECK(report.failures[0].message == "record is META_INVALID");
+        CHECK(report.failures[0].message == DAMAGED_META);
     }
 
     TEST_CASE("asset_cooker - a .meta that lacks a new sub-asset and cannot be written is named as out of date") {

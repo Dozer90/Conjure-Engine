@@ -14,12 +14,17 @@
 
 #include <algorithm>
 #include <format>
+#include <string_view>
 #include <utility>
 
 using namespace conjure;
 using namespace conjure::engine;
 
 namespace {
+
+    // The project.json keys as the export's messages name them.
+    constexpr std::string_view DEFAULT_FONT_KEY = "project.json ui.default_font";
+    constexpr std::string_view ENGINE_FALLBACK_KEY = "project.json ui.engine_font_fallback";
 
     /// <summary>
     /// What a text node is called in an export's messages: "node 'Score' of 'assets://ui/hud.ui.json'", or its id
@@ -55,6 +60,7 @@ core::result<std::vector<assets::asset_id>> engine::detail::export_font_use::ext
 ) {
     constexpr assets::asset_type_id DOCUMENT_TYPE = assets::make_asset_type_id(ui::UI_DOCUMENT_TYPE_NAME);
     mClosure.assign(closure.begin(), closure.end());
+    mParts.clear();
     mDefaultUser.clear();
     mDefaultDocuments.clear();
     mHasOtherFont = false;
@@ -63,6 +69,9 @@ core::result<std::vector<assets::asset_id>> engine::detail::export_font_use::ext
         const std::optional<assets::asset_record> record = mDatabase->find(id);
         if (!record.has_value()) {
             continue;
+        }
+        if (record->is_sub_asset()) {
+            mParts[record->parentId].push_back(id);
         }
         if (id != mSettings.engineFont && is_font(id)) {
             mHasOtherFont = true;
@@ -102,9 +111,9 @@ core::result<std::vector<assets::asset_id>> engine::detail::export_font_use::ext
     }
     if (!noFont.empty()) {
         return refuse(std::format(
-          "UI_NO_FONT: text with no font in {}; set a font on the node, or name a font document in project.json "
-          "ui.default_font",
-          noFont
+          "UI_NO_FONT: text with no font in {}; set a font on the node, or name a font document in {}",
+          noFont,
+          DEFAULT_FONT_KEY
         ));
     }
     std::sort(mDefaultDocuments.begin(), mDefaultDocuments.end());
@@ -128,26 +137,33 @@ bool engine::detail::export_font_use::engine_fallback_cooked() const noexcept {
     return mHasOtherFont && !mSettings.engineFont.is_null() && is_cooked(mSettings.engineFont);
 }
 
+void engine::detail::export_font_use::add_use(const assets::asset_id &id, std::string user) {
+    mUses.emplace_back(id, std::move(user));
+}
+
 std::string engine::detail::export_font_use::reason_for(const assets::asset_id &id) const {
-    // What a document names itself stays in the game whatever changes in the uses below.
-    if (!is_cooked(id) || !is_font(id) || !documents_naming(id).empty()) {
+    if (!is_cooked(id) || !is_font(id)) {
+        return {};
+    }
+    // What a document or project.json names itself stays in the game whatever changes in the uses below.
+    const bool told = std::any_of(mUses.begin(), mUses.end(), [&id](const auto &use) { return use.first == id; });
+    if (told || !documents_naming(id).empty()) {
         return {};
     }
     if (id == mSettings.defaultFont && !mDefaultUser.empty()) {
-        return std::format("it is the default font of {} (project.json ui.default_font)", mDefaultUser);
+        return std::format("it is the default font of {} ({})", mDefaultUser, DEFAULT_FONT_KEY);
     }
-    // Of the fonts that reach it, the one text draws with: the font between them is only a step of its chain.
+    // Of the fonts that reach it, the one text draws with: a font between them is only a step of its chain.
     const std::vector<assets::asset_id> reaching = fonts_falling_back_to(id);
     if (!reaching.empty()) {
-        const auto drawsText = [this](const assets::asset_id &font) {
-            return !documents_naming(font).empty() || (font == mSettings.defaultFont && !mDefaultUser.empty());
-        };
-        const auto primary = std::find_if(reaching.begin(), reaching.end(), drawsText);
+        const auto primary = std::find_if(reaching.begin(), reaching.end(), [this](const assets::asset_id &font) {
+            return !direct_uses(font).empty();
+        });
         const assets::asset_id &named = primary != reaching.end() ? *primary : reaching.front();
         return std::format("it is a fallback of '{}'", path_of(named));
     }
     if (id == mSettings.engineFont && mHasOtherFont) {
-        return "project.json ui.engine_font_fallback is true";
+        return std::format("{} is true", ENGINE_FALLBACK_KEY);
     }
     return {};
 }
@@ -155,43 +171,32 @@ std::string engine::detail::export_font_use::reason_for(const assets::asset_id &
 std::vector<std::string> engine::detail::export_font_use::users_of(const assets::asset_id &id) const {
     std::vector<std::string> users = {};
     std::vector<std::string> named = {};
-    const auto add = [&users, &named](const std::string &path, std::string_view through) {
-        if (std::find(named.begin(), named.end(), path) == named.end()) {
-            named.push_back(path);
-            users.push_back(std::format("'{}'{}", path, through));
+    const auto add = [&users, &named](const asset_use &use, const std::string &fallbackOf) {
+        if (std::find(named.begin(), named.end(), use.user) != named.end()) {
+            return;
         }
+        named.push_back(use.user);
+        std::string through = use.key;
+        if (!fallbackOf.empty()) {
+            through += std::format("{}the fallback of '{}'", through.empty() ? "" : " and ", fallbackOf);
+        }
+        users.push_back(through.empty() ? use.user : std::format("{} through {}", use.user, through));
     };
-    for (const std::string &path : documents_naming(id)) {
-        add(path, "");
+    for (const asset_use &use : direct_uses(id)) {
+        add(use, {});
     }
-    if (!is_font(id)) {
-        return users;
-    }
-    if (id == mSettings.defaultFont) {
-        for (const std::string &path : mDefaultDocuments) {
-            add(path, " through project.json ui.default_font");
-        }
-    }
-    for (const assets::asset_id &font : fonts_falling_back_to(id)) {
-        const std::string fontPath = path_of(font);
-        const std::string through = std::format(" through the fallback of '{}'", fontPath);
-        const std::vector<std::string> documents = documents_naming(font);
-        for (const std::string &path : documents) {
-            add(path, through);
-        }
-        const bool isDefault = font == mSettings.defaultFont && !mDefaultDocuments.empty();
-        if (isDefault) {
-            for (const std::string &path : mDefaultDocuments) {
-                add(path, through);
+    if (is_font(id)) {
+        for (const assets::asset_id &font : fonts_falling_back_to(id)) {
+            const std::string fallbackOf = path_of(font);
+            const std::vector<asset_use> uses = direct_uses(font);
+            for (const asset_use &use : uses) {
+                add(use, fallbackOf);
+            }
+            // Cooked for no use of its own, as in a project with no startup scene: the font is then the answer.
+            if (uses.empty() && fonts_falling_back_to(font).empty()) {
+                users.push_back(std::format("'{}', whose fallback it is", fallbackOf));
             }
         }
-        // Nothing the analysis knows draws with it, so the font itself is the answer: always_include names it, say.
-        if (documents.empty() && !isDefault && fonts_falling_back_to(font).empty()) {
-            add(fontPath, ", whose fallback it is");
-        }
-    }
-    if (id == mSettings.engineFont && mHasOtherFont) {
-        users.emplace_back("project.json ui.engine_font_fallback");
     }
     return users;
 }
@@ -221,16 +226,53 @@ std::string engine::detail::export_font_use::path_of(const assets::asset_id &id)
     return mDatabase->asset_path_of(id).value_or(std::string());
 }
 
+std::vector<assets::asset_id> engine::detail::export_font_use::with_parts(const assets::asset_id &id) const {
+    std::vector<assets::asset_id> ids = {id};
+    if (const auto parts = mParts.find(id); parts != mParts.end()) {
+        ids.insert(ids.end(), parts->second.begin(), parts->second.end());
+    }
+    return ids;
+}
+
 std::vector<std::string> engine::detail::export_font_use::documents_naming(const assets::asset_id &id) const {
     const bool isFont = is_font(id);
+    const std::vector<assets::asset_id> own = with_parts(id);
     std::vector<std::string> paths = {};
-    for (const assets::asset_id &user : mDatabase->dependents_of(id)) {
-        if (is_cooked(user) && !(isFont && is_font(user))) {
-            paths.push_back(path_of(user));
+    for (const assets::asset_id &named : own) {
+        for (const assets::asset_id &user : mDatabase->dependents_of(named)) {
+            const bool isOwn = std::find(own.begin(), own.end(), user) != own.end();
+            if (is_cooked(user) && !isOwn && !(isFont && is_font(user))) {
+                paths.push_back(path_of(user));
+            }
         }
     }
     std::sort(paths.begin(), paths.end());
+    paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
     return paths;
+}
+
+std::vector<engine::detail::export_font_use::asset_use> engine::detail::export_font_use::direct_uses(
+  const assets::asset_id &id
+) const {
+    std::vector<asset_use> uses = {};
+    for (const std::string &path : documents_naming(id)) {
+        uses.push_back({std::format("'{}'", path), {}});
+    }
+    if (id == mSettings.defaultFont) {
+        for (const std::string &path : mDefaultDocuments) {
+            uses.push_back({std::format("'{}'", path), std::string(DEFAULT_FONT_KEY)});
+        }
+    }
+    const std::vector<assets::asset_id> own = with_parts(id);
+    for (const auto &[used, user] : mUses) {
+        if (std::find(own.begin(), own.end(), used) != own.end()) {
+            uses.push_back({user, {}});
+        }
+    }
+    if (id == mSettings.engineFont && mHasOtherFont) {
+        uses.push_back({std::string(ENGINE_FALLBACK_KEY), {}});
+    }
+    return uses;
 }
 
 std::vector<assets::asset_id> engine::detail::export_font_use::fonts_falling_back_to(const assets::asset_id &id) const {

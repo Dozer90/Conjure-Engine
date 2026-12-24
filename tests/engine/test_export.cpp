@@ -4402,8 +4402,249 @@ TEST_SUITE("engine/export") {
         std::string interId = {};
         const core::result<export_report> ran = export_ui_run(loaded, outputDir, interId);
         CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(ran.has_value());
+        // The answer, which project.export and the Export dialog show, says it all; the log names it too.
+        const std::string &message = ran.get_error().message();
+        CAPTURE(message);
+        CHECK(message.ends_with(std::format(
+          "1 asset cannot be cooked, so nothing was written\n'{}' (used by '{}'): its licence is not declared: set "
+          "'licence.type' in the font document",
+          EXPORT_UI_TITLE,
+          EXPORT_UI_DOCUMENT
+        )));
         CHECK(logs.contains(core::log_level::ERR, std::format("{}: its licence is not declared", EXPORT_UI_TITLE)));
         CHECK(logs.contains(core::log_level::ERR, "'licence.type'"));
+        CHECK_FALSE(std::filesystem::exists(outputDir / "cooked" / "content.cpak"));
+    }
+
+    TEST_CASE("export_pipeline - a refused export names what uses each font, five fonts at most and how many "
+              "more there are") {
+        log_capture logs = {};
+        // The cook logs what it refuses.
+        logs.allow_errors();
+        temp_directory directory("engine_export_ui_refusals");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        // Score draws with the title font and Lives with the default; no font declares a licence, and the title
+        // font falls back to five more.
+        static_cast<void>(export_ui_project(
+          directory,
+          EXPORT_UI_TITLE,
+          "assets://fonts/main.font.json",
+          "assets://ui/game.uiregistry.json",
+          true
+        ));
+        std::string fallback = {};
+        for (const std::string_view name : {"a", "b", "c", "d", "e"}) {
+            export_ui_font(directory, name, EXPORT_UI_DYNAMIC);
+            fallback += std::format(R"({}"assets://fonts/{}.font.json")", fallback.empty() ? "" : ", ", name);
+        }
+        export_ui_font(directory, "main", EXPORT_UI_DYNAMIC);
+        export_ui_font(directory, "title", std::format(R"({}, "fallback": [{}])", EXPORT_UI_DYNAMIC, fallback));
+        core::result<project> loaded = project::load(directory.path() / "project");
+        CONJURE_REQUIRE_OK(loaded);
+        const auto refused_text = [&outputDir, &loaded]() {
+            std::string interId = {};
+            const core::result<export_report> ran = export_ui_run(loaded.value(), outputDir, interId);
+            CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+            return ran.has_value() ? std::string() : std::string(ran.get_error().message());
+        };
+
+        const std::string all = refused_text();
+        CAPTURE(all);
+        CHECK(all.find("7 assets cannot be cooked, so nothing was written\n") != std::string::npos);
+        for (const std::string_view name : {"a", "b", "c", "d", "e"}) {
+            CAPTURE(name);
+            const std::string line = std::format(
+              "\n'assets://fonts/{}.font.json' (used by '{}' through the fallback of '{}'): its licence is not "
+              "declared",
+              name,
+              EXPORT_UI_DOCUMENT,
+              EXPORT_UI_TITLE
+            );
+            CHECK(all.find(line) != std::string::npos);
+        }
+        CHECK(all.ends_with("\nand 2 more, which the log names"));
+        CHECK(all.find("'assets://fonts/main.font.json'") == std::string::npos);
+        CHECK(logs.contains(core::log_level::ERR, "assets://fonts/main.font.json: its licence is not declared"));
+
+        // With the others declared, the default font is what is left: the label that names no font uses it.
+        for (const std::string_view name : {"a", "b", "c", "d", "e", "title"}) {
+            export_ui_font(directory, name, std::format("{}, {}", EXPORT_UI_OFL, EXPORT_UI_DYNAMIC));
+        }
+        const std::string rest = refused_text();
+        CAPTURE(rest);
+        const std::string used = std::format(
+          "\n'assets://fonts/main.font.json' (used by '{}' through project.json ui.default_font): ",
+          EXPORT_UI_DOCUMENT
+        );
+        CHECK(rest.find("1 asset cannot be cooked") != std::string::npos);
+        CHECK(rest.find(used) != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(outputDir / "cooked" / "content.cpak"));
+    }
+
+    TEST_CASE("export_pipeline - a refused export names failures of every type by path, five users and three lines "
+              "of each at most") {
+        log_capture logs = {};
+        // The cook logs what it refuses.
+        logs.allow_errors();
+        temp_directory directory("engine_export_ui_refused_types");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        // Seven documents draw with a font that declares no licence, one has five mistakes, and a scene is no JSON.
+        const project loaded = export_ui_project(directory, EXPORT_UI_TITLE, "");
+        export_ui_font(directory, "title", EXPORT_UI_DYNAMIC);
+        const std::string hud = file_text(directory.path() / "project" / "assets" / "ui" / "hud.ui.json");
+        constexpr std::string_view CONTRACT = "ScoreHud";
+        const usize contract = hud.find(CONTRACT);
+        REQUIRE(contract != std::string::npos);
+        std::string instances = R"({"name": "Hud", "asset": "assets://ui/hud.ui.json", "create": "STARTUP"})";
+        for (u32 index = 0; index < 6; ++index) {
+            std::string document = hud;
+            document.replace(contract, CONTRACT.size(), std::format("More{}", index));
+            CONJURE_REQUIRE_OK(directory.write_text(std::format("project/assets/ui/more{}.ui.json", index), document));
+            instances += std::format(
+              R"(, {{"name": "More{}", "asset": "assets://ui/more{}.ui.json", "create": "STARTUP"}})",
+              index,
+              index
+            );
+        }
+        // An export cooks a UI document only when something names it.
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/assets/ui/game.uiregistry.json",
+          std::format(R"({{"format": "conjure.ui_registry", "version": 1, "instances": [{}]}})", instances)
+        ));
+        // The registry does not name this one. Its import never worked, so the cook cannot know that it is a document
+        // nothing uses.
+        std::string mistaken = hud;
+        mistaken.replace(contract, CONTRACT.size(), "Mistaken");
+        constexpr std::string_view NAME = R"("name": "Score", )";
+        const usize name = mistaken.find(NAME);
+        REQUIRE(name != std::string::npos);
+        mistaken.insert(name, R"("one": 1, "two": 2, "three": 3, "four": 4, "five": 5, )");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/ui/mistaken.ui.json", mistaken));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/scenes/broken.scene.json", "no JSON"));
+
+        std::string interId = {};
+        const core::result<export_report> ran = export_ui_run(loaded, outputDir, interId);
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(ran.has_value());
+        const std::string &message = ran.get_error().message();
+        CAPTURE(message);
+        CHECK(message.find("3 assets cannot be cooked, so nothing was written\n") != std::string::npos);
+        const usize font = message.find(std::format(
+          "\n'{}' (used by '{}', 'assets://ui/more0.ui.json', 'assets://ui/more1.ui.json', "
+          "'assets://ui/more2.ui.json', 'assets://ui/more3.ui.json' and 2 more): its licence is not declared",
+          EXPORT_UI_TITLE,
+          EXPORT_UI_DOCUMENT
+        ));
+        const usize scene = message.find("\n'assets://scenes/broken.scene.json': ");
+        const usize document = message.find("\n'assets://ui/mistaken.ui.json': ");
+        REQUIRE(font != std::string::npos);
+        REQUIRE(scene != std::string::npos);
+        REQUIRE(document != std::string::npos);
+        CHECK(font < scene);
+        CHECK(scene < document);
+        // The document is the last one: the line break before it, three lines of its five and how many more.
+        const std::string_view last = std::string_view(message).substr(document);
+        CHECK(std::count(last.begin(), last.end(), '\n') == 4);
+        CHECK(last.ends_with("\n(2 more lines in the log)"));
+        CHECK(last.find("'one' is not a member of") != std::string_view::npos);
+        CHECK(last.find("'five' is not a member of") == std::string_view::npos);
+        CHECK(logs.contains(core::log_level::ERR, "'five' is not a member of"));
+    }
+
+    TEST_CASE("export_pipeline - a refused export names the keys of project.json that use the asset") {
+        log_capture logs = {};
+        // The cook logs what it refuses.
+        logs.allow_errors();
+        temp_directory directory("engine_export_ui_refused_keys");
+        static_cast<void>(export_ui_project(directory, "", EXPORT_UI_INTER));
+        export_ui_font(directory, "title", EXPORT_UI_DYNAMIC);
+        std::string text = file_text(directory.path() / "project" / "project.json");
+        constexpr std::string_view SECTION = R"("ui": {)";
+        const usize at = text.find(SECTION);
+        REQUIRE(at != std::string::npos);
+        text.insert(at, std::format(R"("assets": {{"always_include": ["{}"]}}, )", EXPORT_UI_TITLE));
+        CONJURE_REQUIRE_OK(directory.write_text("project/project.json", text));
+        const core::result<project> loaded = project::load(directory.path() / "project");
+        CONJURE_REQUIRE_OK(loaded);
+        application_desc desc = project_desc(loaded.value(), 0);
+        desc.config.editor = true;
+        application app(std::move(desc));
+        CONJURE_REQUIRE_OK(app.initialise());
+        // The registry breaks while the project is open.
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/ui/game.uiregistry.json", "no JSON"));
+        export_pipeline pipeline(app.context());
+        export_settings settings = {};
+        settings.outputDirectory = directory.path() / "out";
+        settings.buildNativeModule = false;
+        settings.publishManaged = false;
+        settings.copyRuntime = false;
+        const core::result<export_report> ran = pipeline.run(settings);
+        app.shutdown();
+
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(ran.has_value());
+        const std::string &message = ran.get_error().message();
+        CAPTURE(message);
+        const std::string font = std::format(
+          "\n'{}' (used by project.json assets.always_include): its licence is not declared",
+          EXPORT_UI_TITLE
+        );
+        CHECK(message.find(font) != std::string::npos);
+        constexpr std::string_view REGISTRY =
+          "\n'assets://ui/game.uiregistry.json' (used by project.json ui.registry): ";
+        CHECK(message.find(REGISTRY) != std::string::npos);
+    }
+
+    TEST_CASE("export_pipeline - an export that the cook refuses leaves the earlier game as it was") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_ui_refused_again");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const project loaded = export_ui_project(directory, EXPORT_UI_TITLE, "");
+        std::string interId = {};
+        CONJURE_REQUIRE_OK(export_ui_run(loaded, outputDir, interId));
+        const std::string pack = file_text(outputDir / "cooked" / "content.cpak");
+        const std::string settings = file_text(outputDir / "project.json");
+        const std::string notices = file_text(outputDir / export_pipeline::CONTENT_NOTICES_FILE_NAME);
+        REQUIRE_FALSE(pack.empty());
+        REQUIRE_FALSE(settings.empty());
+        REQUIRE_FALSE(notices.empty());
+
+        // The font loses its licence, and another file changes what the pack would hold.
+        logs.allow_errors();
+        export_ui_font(directory, "title", EXPORT_UI_DYNAMIC);
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "gold:10"));
+        CONJURE_CHECK_ERROR(export_ui_run(loaded, outputDir, interId), engine_error::EXPORT_FAILED);
+        // Compared whole, without printing a pack.
+        const bool samePack = file_text(outputDir / "cooked" / "content.cpak") == pack;
+        CHECK(samePack);
+        CHECK(file_text(outputDir / "project.json") == settings);
+        CHECK(file_text(outputDir / export_pipeline::CONTENT_NOTICES_FILE_NAME) == notices);
+        CHECK_FALSE(std::filesystem::exists(outputDir / ".conjure_export"));
+    }
+
+    TEST_CASE("export_pipeline - a font whose NOTICE file is missing refuses the export, naming the member to "
+              "correct") {
+        log_capture logs = {};
+        // The cook logs what it refuses.
+        logs.allow_errors();
+        temp_directory directory("engine_export_ui_no_notice");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const project loaded = export_ui_project(directory, EXPORT_UI_TITLE, "");
+        export_ui_font(directory, "title", std::format(
+          R"("licence": {{"type": "Apache-2.0", "file": "OFL.txt", "noticeFile": "NOTICE"}}, {})",
+          EXPORT_UI_DYNAMIC
+        ));
+        std::string interId = {};
+        const core::result<export_report> ran = export_ui_run(loaded, outputDir, interId);
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(ran.has_value());
+        const std::string &message = ran.get_error().message();
+        CAPTURE(message);
+        const std::string used = std::format("'{}' (used by '{}'): ", EXPORT_UI_TITLE, EXPORT_UI_DOCUMENT);
+        CHECK(message.find(used) != std::string::npos);
+        CHECK(message.find("'licence.noticeFile'") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(outputDir / export_pipeline::CONTENT_NOTICES_FILE_NAME));
         CHECK_FALSE(std::filesystem::exists(outputDir / "cooked" / "content.cpak"));
     }
 
@@ -4476,6 +4717,11 @@ TEST_SUITE("engine/export") {
         CAPTURE(message);
         CHECK(message.find("cook_assets") != std::string::npos);
         CHECK(message.find("UI_NO_FONT") == std::string::npos);
+        // An asset of any type is named with what uses it.
+        CHECK(
+          message.find(std::format("'{}' (used by 'assets://ui/game.uiregistry.json'): ", EXPORT_UI_DOCUMENT))
+          != std::string::npos
+        );
         CHECK(database.find(*document)->status == assets::asset_record_status::IMPORT_FAILED);
         CHECK(logs.contains(core::log_level::ERR, std::format("{}: ", EXPORT_UI_DOCUMENT)));
         CHECK_FALSE(std::filesystem::exists(outputDir / "cooked" / "content.cpak"));
@@ -4725,7 +4971,7 @@ TEST_SUITE("engine/export") {
     }
 
     TEST_CASE("export_pipeline - no note gives a fallback list or ui.engine_font_fallback as the reason for a font "
-              "that a label names") {
+              "that a label or assets.always_include names") {
         log_capture logs = {};
         temp_directory directory("engine_export_ui_named_font");
         const std::filesystem::path outputDir = directory.path() / "out";
@@ -4749,6 +4995,23 @@ TEST_SUITE("engine/export") {
               "main",
               std::format(R"({}, {}, "fallback": ["{}"])", EXPORT_UI_OFL, EXPORT_UI_RASTER, EXPORT_UI_TITLE)
             );
+            const core::result<project> loaded = project::load(directory.path() / "project");
+            CONJURE_REQUIRE_OK(loaded);
+            ran = export_ui_run(loaded.value(), outputDir, interId, export_ui_distribution(directory));
+        }
+        SUBCASE("a fallback that assets.always_include lists") {
+            static_cast<void>(export_ui_project(directory, "assets://fonts/main.font.json", ""));
+            export_ui_font(
+              directory,
+              "main",
+              std::format(R"({}, {}, "fallback": ["{}"])", EXPORT_UI_OFL, EXPORT_UI_RASTER, EXPORT_UI_TITLE)
+            );
+            std::string text = file_text(directory.path() / "project" / "project.json");
+            constexpr std::string_view SECTION = R"("ui": {)";
+            const usize at = text.find(SECTION);
+            REQUIRE(at != std::string::npos);
+            text.insert(at, std::format(R"("assets": {{"always_include": ["{}"]}}, )", EXPORT_UI_TITLE));
+            CONJURE_REQUIRE_OK(directory.write_text("project/project.json", text));
             const core::result<project> loaded = project::load(directory.path() / "project");
             CONJURE_REQUIRE_OK(loaded);
             ran = export_ui_run(loaded.value(), outputDir, interId, export_ui_distribution(directory));
@@ -7427,3 +7690,147 @@ TEST_SUITE("engine/export_script_assets") {
         CHECK(count_warnings(ran.value(), SCRIPT_ASSET_SINGLE) == 1);
     }
 }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+/*===========================================================================*/
+/*===========================================================================*/
+// A broken model in a refused export
+
+namespace {
+
+    constexpr u32 EXPORT_MODEL_MESHES = 6;
+
+    /// <summary>
+    /// A .gltf of EXPORT_MODEL_MESHES meshes, each the one triangle of an embedded buffer: three u16 indices, then
+    /// three POSITION vectors.
+    /// </summary>
+    [[nodiscard]] std::string export_model() {
+        std::string meshes = {};
+        std::string nodes = {};
+        std::string roots = {};
+        for (u32 index = 0; index < EXPORT_MODEL_MESHES; ++index) {
+            const std::string_view separator = index == 0 ? "" : ", ";
+            meshes += separator;
+            meshes += R"({"primitives": [{"attributes": {"POSITION": 1}, "indices": 0}]})";
+            nodes += std::format(R"({}{{"mesh": {}, "name": "tree {}"}})", separator, index, index);
+            roots += std::format("{}{}", separator, index);
+        }
+        return std::format(
+          R"({{
+  "asset": {{"version": "2.0"}},
+  "scene": 0,
+  "scenes": [{{"nodes": [{}]}}],
+  "nodes": [{}],
+  "meshes": [{}],
+  "buffers": [{{
+    "uri": "data:application/octet-stream;base64,AAABAAIAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAACAPwAAAAA=",
+    "byteLength": 44
+  }}],
+  "bufferViews": [
+    {{"buffer": 0, "byteOffset": 0, "byteLength": 6, "target": 34963}},
+    {{"buffer": 0, "byteOffset": 8, "byteLength": 36, "target": 34962}}
+  ],
+  "accessors": [
+    {{"bufferView": 0, "componentType": 5123, "count": 3, "type": "SCALAR", "max": [2], "min": [0]}},
+    {{"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3", "max": [1, 1, 0], "min": [0, 0, 0]}}
+  ]
+}})",
+          roots,
+          nodes,
+          meshes
+        );
+    }
+}
+
+TEST_SUITE("engine/export") {
+
+    TEST_CASE("export_pipeline - a model that cannot be cooked is one failure of a refused export, used by the scene "
+              "that names its meshes") {
+        log_capture logs = {};
+        // The cook logs what it refuses.
+        logs.allow_errors();
+        const temp_directory directory("engine_export_broken_model");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const project loaded = engine_test::write_project(directory.path() / "project", "broken_model");
+        // The .meta gives the meshes their ids, and the scene has an entity for each: more than the answer has places.
+        std::string parts = {};
+        std::string entities = {};
+        std::string roots = {};
+        for (u32 index = 0; index < EXPORT_MODEL_MESHES; ++index) {
+            const std::string_view separator = index == 0 ? "" : ", ";
+            const std::string mesh = std::format("33333333-0000-4000-8000-00000000001{}", index);
+            const std::string entity = std::format("33333333-0000-4000-8000-00000000002{}", index);
+            parts += std::format(R"({}"mesh/{}": "{}")", separator, index, mesh);
+            roots += std::format(R"({}"{}")", separator, entity);
+            entities += std::format(
+              R"({}{{"components": {{
+                "conjure.scene.guid": {{"value": "{}"}},
+                "conjure.scene.name": {{"value": "Tree {}"}},
+                "conjure.renderer.mesh_renderer": {{"mesh": "{}"}}}}}})",
+              separator,
+              entity,
+              index,
+              mesh
+            );
+        }
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/assets/scenes/level.scene.json",
+          std::format(
+            R"({{"format": "conjure.scene", "version": 1, "name": "level", "settings": {{}},
+            "roots": [{}], "archive": {{"entities": [{}]}}}})",
+            roots,
+            entities
+          )
+        ));
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/assets/models/tree.gltf.meta",
+          std::format(
+            R"({{"importer": "conjure.renderer.gltf", "importerVersion": 1, "schema": 1, "settings": {{}},
+            "subAssets": {{{}}}, "uuid": "33333333-0000-4000-8000-000000000001"}})",
+            parts
+          )
+        ));
+        const std::string whole = export_model();
+        const std::string broken = whole.substr(0, 200);
+        std::string_view reason = "";
+        bool partsFail = true;
+        SUBCASE("broken after an export, with its parts still in the cache") {
+            CONJURE_REQUIRE_OK(directory.write_text("project/assets/models/tree.gltf", whole));
+            CONJURE_REQUIRE_OK(export_content(loaded, outputDir));
+            CONJURE_REQUIRE_OK(directory.write_text("project/assets/models/tree.gltf", broken));
+            partsFail = false;
+        }
+        SUBCASE("broken on a fresh checkout, where no part has a blob in the cache") {
+            CONJURE_REQUIRE_OK(directory.write_text("project/assets/models/tree.gltf", broken));
+        }
+        SUBCASE("deleted after an export") {
+            CONJURE_REQUIRE_OK(directory.write_text("project/assets/models/tree.gltf", whole));
+            CONJURE_REQUIRE_OK(export_content(loaded, outputDir));
+            const std::filesystem::path models = directory.path() / "project" / "assets" / "models";
+            std::error_code error = {};
+            REQUIRE(std::filesystem::remove(models / "tree.gltf", error));
+            REQUIRE(std::filesystem::remove(models / "tree.gltf.meta", error));
+            reason = "its file is gone: put it back, or take it out of what names it\n";
+        }
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/textures/wood.png", "no picture"));
+
+        const core::result<export_report> ran = export_content(loaded, outputDir);
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(ran.has_value());
+        const std::string &message = ran.get_error().message();
+        CAPTURE(message);
+        CHECK(message.find("2 assets cannot be cooked, so nothing was written\n") != std::string::npos);
+        const usize model = message.find(
+          std::format("\n'assets://models/tree.gltf' (used by 'assets://scenes/level.scene.json'): {}", reason)
+        );
+        const usize texture = message.find("\n'assets://textures/wood.png': ");
+        REQUIRE(model != std::string::npos);
+        REQUIRE(texture != std::string::npos);
+        CHECK(model < texture);
+        CHECK(message.find("tree.gltf#") == std::string::npos);
+        CHECK(message.find("which the log names") == std::string::npos);
+        // The log names the parts that failed.
+        CHECK(logs.contains(core::log_level::ERR, "assets://models/tree.gltf#mesh/5") == partsFail);
+    }
+}
+#endif

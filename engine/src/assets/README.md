@@ -149,7 +149,9 @@ records that `roots` and `alwaysInclude` do not name are not roots: each one out
 under an asset path prefix a root, with or without `includeAll`, and `skipPrefixes` keeps the records under one from
 being any, without a warning: the export takes the content of the modules it ships (`modules://<name>/`) and of no
 other. A stray under a root prefix is a warning too, and so are a `COOK_WHEN_REFERENCED` record there that nothing
-reaches and a file no importer claims that has no `.meta`, in a folder where the scan can write none.
+reaches and a file no importer claims that has no `.meta`, in a folder where the scan can write none. A failure's
+message says what is wrong and what to do (`failure_text`: a dependency cycle is named as a loop of asset paths), since
+the export shows it to the maker of the game; the warning about a stray gives its status.
 
 A damaged cached file (A9-6). `asset_cache::read()` checks every field and the payload's hash. `read_header()`, which is
 what a scan asks to decide whether a source is stale, checks the header and that the file has the size the header gives,

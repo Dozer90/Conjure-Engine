@@ -17,6 +17,7 @@
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_types.h"
+#include "conjure/assets/assets_error.h"
 #include "conjure/assets/cooked_blob.h"
 #include "conjure/core/assert.h"
 #include "conjure/core/clock.h"
@@ -57,6 +58,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -1758,6 +1760,95 @@ namespace {
         }
     }
 
+    // How many of a refused cook's failures the export's answer names, and how many users and lines of each.
+    constexpr usize REFUSAL_FAILURES = 5;
+    constexpr usize REFUSAL_USERS = 5;
+    constexpr usize REFUSAL_LINES = 3;
+
+    /// <summary>
+    /// The first REFUSAL_LINES lines of a failure's message, which has one for each mistake in a document, and how
+    /// many more the log has.
+    /// </summary>
+    [[nodiscard]] std::string refusal_lines(std::string_view message) {
+        usize end = message.find('\n');
+        for (usize line = 1; line < REFUSAL_LINES && end != std::string_view::npos; ++line) {
+            end = message.find('\n', end + 1);
+        }
+        if (end == std::string_view::npos) {
+            return std::string(message);
+        }
+        const std::string_view rest = message.substr(end + 1);
+        const auto more = 1 + std::count(rest.begin(), rest.end(), '\n');
+        return std::format("{}\n({} more {} in the log)", message.substr(0, end), more, more == 1 ? "line" : "lines");
+    }
+
+    /// <summary>
+    /// What the export answers when the cook refused 'failures': the first of them by path, each with what uses the
+    /// asset, then the reason and its fix as the cook gives them, and how many more there are. A file is one failure,
+    /// whatever it holds: its parts are left out when it failed itself, as a broken model on a fresh checkout does,
+    /// and stand together under its path when it is gone, since what names a model names its parts. The cook's log
+    /// lines name every one.
+    /// </summary>
+    [[nodiscard]] std::string cook_refusal_text(
+      std::span<const assets::cook_failure> failures,
+      const assets::asset_database &database,
+      const engine::detail::export_font_use &fontUse
+    ) {
+        std::vector<assets::asset_id> failed = {};
+        for (const assets::cook_failure &failure : failures) {
+            failed.push_back(failure.id);
+        }
+        std::sort(failed.begin(), failed.end());
+        std::vector<assets::cook_failure> ordered = {};
+        for (const assets::cook_failure &failure : failures) {
+            const std::optional<assets::asset_record> record = database.find(failure.id);
+            if (!record.has_value() || !record->is_sub_asset()) {
+                ordered.push_back(failure);
+                continue;
+            }
+            if (std::binary_search(failed.begin(), failed.end(), record->parentId)) {
+                continue;
+            }
+            const std::optional<assets::asset_record> file = database.find(record->parentId);
+            if (!file.has_value() || file->status != assets::asset_record_status::MISSING_SOURCE) {
+                ordered.push_back(failure);
+                continue;
+            }
+            const bool isListed = std::any_of(ordered.begin(), ordered.end(), [&file](const auto &listed) {
+                return listed.id == file->id;
+            });
+            if (!isListed) {
+                const std::string path = database.asset_path_of(file->id).value_or(std::string());
+                ordered.push_back(assets::cook_failure{file->id, path, failure.message});
+            }
+        }
+        std::sort(ordered.begin(), ordered.end(), [](const assets::cook_failure &a, const assets::cook_failure &b) {
+            return std::tie(a.assetPath, a.id) < std::tie(b.assetPath, b.id);
+        });
+        std::string text = std::format(
+          "{} cannot be cooked, so nothing was written",
+          ordered.size() == 1 ? std::string("1 asset") : std::format("{} assets", ordered.size())
+        );
+        for (usize index = 0; index < std::min(ordered.size(), REFUSAL_FAILURES); ++index) {
+            const assets::cook_failure &failure = ordered[index];
+            const std::string name = failure.assetPath.empty() ? failure.id.to_string() : failure.assetPath;
+            const std::vector<std::string> users = fontUse.users_of(failure.id);
+            std::string usedBy = {};
+            for (usize user = 0; user < std::min(users.size(), REFUSAL_USERS); ++user) {
+                usedBy += std::format("{}{}", user == 0 ? " (used by " : ", ", users[user]);
+            }
+            if (users.size() > REFUSAL_USERS) {
+                usedBy += std::format(" and {} more", users.size() - REFUSAL_USERS);
+            }
+            usedBy += users.empty() ? "" : ")";
+            text += std::format("\n'{}'{}: {}", name, usedBy, refusal_lines(failure.message));
+        }
+        if (ordered.size() > REFUSAL_FAILURES) {
+            text += std::format("\nand {} more, which the log names", ordered.size() - REFUSAL_FAILURES);
+        }
+        return text;
+    }
+
     /// <summary>
     /// EXPORT_FAILED when step 5 is to copy shaders and the distribution directory holds no shader index: the
     /// exported game could not draw (code sweep F028).
@@ -2680,13 +2771,18 @@ core::result<void> export_run::state::cook() {
     std::vector<std::string> included = loaded.description().alwaysInclude;
     included.insert(included.end(), settings.alwaysInclude.begin(), settings.alwaysInclude.end());
     std::vector<std::pair<std::string, assets::asset_id>> listed = {};
-    for (const std::string &path : included) {
+    usize projectListed = 0;   // how many of 'listed' project.json names
+    for (usize index = 0; index < included.size(); ++index) {
+        const std::string &path = included[index];
         // The record of a file deleted while the project is open stays, marked as missing.
         const std::optional<assets::asset_id> id = database.find_by_path(path);
         const std::optional<assets::asset_record> record = id.has_value() ? database.find(*id) : std::nullopt;
         if (record.has_value() && record->status != assets::asset_record_status::MISSING_SOURCE) {
             cook.alwaysInclude.push_back(*id);
             listed.emplace_back(path, *id);
+            if (index < loaded.description().alwaysInclude.size()) {
+                ++projectListed;
+            }
         } else {
             report.warnings.push_back(std::format("always_include '{}' is not a known asset", path));
         }
@@ -2701,15 +2797,16 @@ core::result<void> export_run::state::cook() {
     // a project with no startup scene still cooks every asset; the default family joins only when text uses it, and
     // the engine font of ui.engine_font_fallback only beside another font.
     const ui_project_settings &uiSettings = loaded.description().ui;
+    std::optional<assets::asset_id> registryId = {};
     if (!uiSettings.registry.empty()) {
-        const std::optional<assets::asset_id> registry = database.find_by_path(uiSettings.registry);
-        if (!registry.has_value()) {
+        registryId = database.find_by_path(uiSettings.registry);
+        if (!registryId.has_value()) {
             return export_error(
               export_pipeline::STEP_NAMES[1],
               std::format("project.json ui.registry '{}' is not a known asset", uiSettings.registry)
             );
         }
-        cook.alwaysInclude.push_back(*registry);
+        cook.alwaysInclude.push_back(*registryId);
     }
     engine::detail::export_font_settings fontSettings = {};
     if (!uiSettings.defaultFont.empty()) {
@@ -2738,6 +2835,16 @@ core::result<void> export_run::state::cook() {
 
     core::vfs::native_file_system destination(output, false);
     engine::detail::export_font_use fontUse(database, *database.cache(), fontSettings);
+    // What the project lists comes first, as in 'included'.
+    for (usize index = 0; index < listed.size(); ++index) {
+        fontUse.add_use(
+          listed[index].second,
+          index < projectListed ? "project.json assets.always_include" : "the export's own always_include"
+        );
+    }
+    if (registryId.has_value()) {
+        fontUse.add_use(*registryId, "project.json ui.registry");
+    }
     engine::detail::script_asset_use scriptUse(database, *database.cache());
     using asset_ids = std::vector<assets::asset_id>;
     cook.extendRoots = [&fontUse, &scriptUse](std::span<const assets::asset_id> closure) -> core::result<asset_ids> {
@@ -2751,6 +2858,11 @@ core::result<void> export_run::state::cook() {
     if (!cooked.has_value()) {
         if (fontUse.refusal().has_value()) {
             return export_error(export_pipeline::STEP_NAMES[1], *fontUse.refusal());
+        }
+        // The cook's own error only counts what its report and the log name.
+        const std::vector<assets::cook_failure> &failures = cooker.last_report().failures;
+        if (cooked.get_error().is(assets::assets_error::IMPORT_FAILED) && !failures.empty()) {
+            return export_error(export_pipeline::STEP_NAMES[1], cook_refusal_text(failures, database, fontUse));
         }
         return export_error(export_pipeline::STEP_NAMES[1], cooked.get_error());
     }

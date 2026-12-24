@@ -59,9 +59,10 @@ namespace {
     }
 
     /// <summary>
-    /// Why a record that can never import is not in the pack.
+    /// Why a sub-asset that is missing while its source is there is not in the pack, and what to do; empty for any
+    /// other record.
     /// </summary>
-    std::string failure_text(const asset_database &database, const asset_record &record) {
+    std::string outdated_meta_text(const asset_database &database, const asset_record &record) {
         if (record.status == asset_record_status::MISSING_SOURCE && record.is_sub_asset()) {
             const std::optional<asset_record> source = database.find(record.parentId);
             if (source.has_value() && can_cook(source->status)) {
@@ -72,6 +73,104 @@ namespace {
                   record.subPath
                 );
             }
+        }
+        return {};
+    }
+
+    /// <summary>
+    /// Why a stray the cook leaves out is not in the pack: nothing needs it, so there is nothing to correct.
+    /// </summary>
+    std::string stray_text(const asset_database &database, const asset_record &record) {
+        const std::string outdated = outdated_meta_text(database, record);
+        return outdated.empty() ? std::format("record is {}", to_string(record.status)) : outdated;
+    }
+
+    std::string quoted_path(const asset_database &database, const asset_id &id) {
+        return std::format("'{}'", database.asset_path_of(id).value_or(id.to_string()));
+    }
+
+    /// <summary>
+    /// The shortest way from 'id' back to itself through the assets of a dependency cycle, each naming the next
+    /// ("'assets://a.font.json' -> 'assets://b.font.json' -> 'assets://a.font.json'"); empty when there is none.
+    /// </summary>
+    std::string cycle_text(const asset_database &database, const asset_id &id) {
+        struct step {
+            asset_id asset = {};
+            usize previous = 0;     // the step that led here; the first one leads to itself
+        };
+        std::vector<step> steps = {step{id, 0}};
+        core::flat_hash_map<asset_id, bool> seen = {};
+        for (usize next = 0; next < steps.size(); ++next) {
+            for (const asset_id &dependency : database.dependencies_of(steps[next].asset)) {
+                if (dependency == id) {
+                    std::string text = quoted_path(database, id);
+                    for (usize at = next; at != 0; at = steps[at].previous) {
+                        text = std::format("{} -> {}", quoted_path(database, steps[at].asset), text);
+                    }
+                    return std::format("{} -> {}", quoted_path(database, id), text);
+                }
+                if (
+                  database.status_of(dependency) == asset_record_status::CYCLIC_DEPENDENCY &&
+                  seen.try_emplace(dependency, true).second
+                ) {
+                    steps.push_back(step{dependency, next});
+                }
+            }
+        }
+        return {};
+    }
+
+    /// <summary>
+    /// True when the file of a missing asset is there and is another asset now: its .meta was lost, or cannot be read.
+    /// </summary>
+    bool has_new_id(const asset_database &database, const asset_record &record) {
+        const asset_id primary = record.is_sub_asset() ? record.parentId : record.id;
+        const std::optional<std::string> path = database.asset_path_of(primary);
+        const std::optional<asset_id> now = path.has_value() ? database.find_by_path(*path) : std::nullopt;
+        return now.has_value() && *now != primary
+          && database.status_of(*now) != asset_record_status::MISSING_SOURCE;
+    }
+
+    /// <summary>
+    /// Why a record the pack needs can never import, and what to do about it. An export shows this to the maker of
+    /// the game, who knows no status names.
+    /// </summary>
+    std::string failure_text(const asset_database &database, const asset_record &record) {
+        switch (record.status) {
+            case asset_record_status::MISSING_SOURCE: {
+                const std::string outdated = outdated_meta_text(database, record);
+                if (!outdated.empty()) {
+                    return outdated;
+                }
+                return has_new_id(database, record)
+                  ? "its file has another id now, since its .meta was lost or cannot be read: put the old .meta back, "
+                    "or choose the file again in what names it"
+                  : "its file is gone: put it back, or take it out of what names it";
+            }
+            case asset_record_status::CYCLIC_DEPENDENCY: {
+                const std::string cycle = cycle_text(database, record.id);
+                return std::format(
+                  "it leads back to itself{}, so it can never load: take one asset of the loop out of the list that "
+                  "names it, such as a font's 'fallback'",
+                  cycle.empty() ? std::string() : std::format(" ({})", cycle)
+                );
+            }
+            case asset_record_status::NO_IMPORTER:
+                return "the engine cannot read this kind of file: take it out of what names it, or save it in a format "
+                       "the engine reads";
+            case asset_record_status::META_INVALID:
+                return "its .meta file is missing or damaged, as the log says: put the right one back, or delete it "
+                       "for a new one, whose new id nothing names yet";
+            case asset_record_status::DUPLICATE_UUID: {
+                const core::result<asset_meta> meta = database.read_meta(record.id);
+                return std::format(
+                  "its .meta file has the id of {}: delete the .meta to give this file an id of its own",
+                  meta.has_value() ? quoted_path(database, meta.value().id) : std::string("another asset")
+                );
+            }
+            case asset_record_status::OK:
+            case asset_record_status::IMPORT_FAILED:
+                break;      // it has or can get a blob (can_cook)
         }
         return std::format("record is {}", to_string(record.status));
     }
@@ -419,7 +518,7 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
           path.value_or(std::string()),
           stray->status == asset_record_status::META_INVALID
             ? std::string("it has no .meta, and no importer reads it")
-            : failure_text(*mDatabase, *stray)
+            : stray_text(*mDatabase, *stray)
         );
         CONJURE_LOG_WARN(LOG_ASSETS, "cook: {}", warning);
         report.warnings.push_back(std::move(warning));

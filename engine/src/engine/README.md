@@ -355,7 +355,11 @@ analysis: the cook fails it with its import error. With `ui.engine_font_fallback
 whenever it holds another font, and never alone. A `ui.registry` or `ui.default_font` that names no asset fails step 2
 naming the key. Step 6 writes `ui.default_font` only when the pack holds that family, and `ui.engine_font_fallback` as
 true only when the engine font was cooked for it, since the game loads both from its pack at startup. `UI_NO_FONT` and
-the report's notes name a node by its name (`ui::text_node::name`), or by its id when it has none.
+the report's notes name a node by its name (`ui::text_node::name`), or by its id when it has none. When the cook
+refuses assets, the export's error names the first five by path (the parts of a file that failed or is gone count as
+that file), each with what uses it (`export_font_use::users_of`: the assets that name it or a part of it and the
+project.json key that lists it, and for a font the documents that reach it through the default or a fallback chain),
+then the reason and its fix, three lines at most, and how many more there are; the cook's log lines name them all.
 
 Step 2 writes `CONTENT_NOTICES.txt` (`export_pipeline::CONTENT_NOTICES_FILE_NAME`, 19 12.1.10) when the cook's export
 inspectors gave notices (`cook_report::notices`: a cooked font's family, licence, copyright and licence text). It holds

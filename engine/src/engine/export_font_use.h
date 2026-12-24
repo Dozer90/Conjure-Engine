@@ -3,15 +3,16 @@
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/result.h"
 
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
-#include <string_view>
+#include <utility>
 #include <vector>
 
-// Which fonts an export cooks beyond those its content names, and why it cooks each (docs/design/19_ui_system.md 12.8,
-// 12.1.10, 12.1.16). A document that names a font has it as a dependency; the two fonts project.json can add have no
-// such edge, so the export asks here.
+// Which fonts an export cooks beyond those its content names, and why it cooks each asset it says something about
+// (docs/design/19_ui_system.md 12.8, 12.1.10, 12.1.15, 12.1.16). A document that names a font has it as a dependency;
+// the two fonts project.json can add have no such edge, so the export asks here.
 
 namespace conjure::assets {
     class asset_cache;
@@ -42,9 +43,12 @@ namespace conjure::engine::detail {
             export_font_settings mSettings = {};
             std::optional<std::string> mRefusal = {};           // what extend() failed with
             std::vector<assets::asset_id> mClosure = {};        // sorted
+            std::map<assets::asset_id, std::vector<assets::asset_id>> mParts = {};      // of the closure, by primary
             std::string mDefaultUser = {};                      // the first node that uses the default
             std::vector<std::string> mDefaultDocuments = {};    // the paths of the documents with such a node, sorted
             bool mHasOtherFont = false;                         // a font that is not the engine font is cooked
+            // What else names an asset (add_use), in the order it was told.
+            std::vector<std::pair<assets::asset_id, std::string>> mUses = {};
 
         public:
             export_font_use(
@@ -87,18 +91,36 @@ namespace conjure::engine::detail {
             }
 
             /// <summary>
-            /// The first use of the cooked font 'id' that no document names itself: the text of the default font, the
-            /// font whose fallback chain reaches it, or ui.engine_font_fallback ("it is a fallback of
-            /// 'assets://fonts/hud.font.json'"). Empty for any other asset.
+            /// Tells what names the asset 'id' and is no dependency of a cooked asset: a key of project.json
+            /// ("project.json assets.always_include").
+            /// </summary>
+            void add_use(const assets::asset_id &id, std::string user);
+
+            /// <summary>
+            /// The first use of the cooked font 'id' that no document and no add_use() names itself: the text of the
+            /// default font, the font whose fallback chain reaches it, or ui.engine_font_fallback ("it is a fallback
+            /// of 'assets://fonts/hud.font.json'"). Empty for any other asset.
             /// </summary>
             [[nodiscard]] std::string reason_for(const assets::asset_id &id) const;
 
             /// <summary>
-            /// What makes the cook hold the asset 'id': the assets of the closure that name it, and for a font the
-            /// documents that use it through ui.default_font or another font's fallback chain and
-            /// ui.engine_font_fallback. Each asset is named once, the direct uses first; empty when nothing uses it.
+            /// What makes the cook hold the asset 'id': the assets of the closure that name it or, for a primary, one
+            /// of its parts (a scene names the meshes of a model), and the add_use()s; for a font also the documents
+            /// that use it through ui.default_font, everything that uses a font whose fallback chain reaches it, and
+            /// ui.engine_font_fallback. Each user is named once, the direct ones first. A script field that holds the
+            /// asset is not among them. The startup scene, a module's content and the assets of a project with no
+            /// startup scene are cooked as such: with no other use, they have none here.
             /// </summary>
             [[nodiscard]] std::vector<std::string> users_of(const assets::asset_id &id) const;
+
+        private:
+            /// <summary>
+            /// Something that uses an asset, and the project.json key it does so through; empty for none.
+            /// </summary>
+            struct asset_use {
+                std::string user = {};
+                std::string key = {};
+            };
 
         private:
             [[nodiscard]] core::error refuse(std::string detail);
@@ -111,10 +133,20 @@ namespace conjure::engine::detail {
             [[nodiscard]] std::string path_of(const assets::asset_id &id) const;
 
             /// <summary>
-            /// The paths of the cooked assets that name 'id' as a dependency, sorted; for a font without the fonts,
-            /// which name it as a fallback.
+            /// 'id' and, for a primary, its cooked parts: what other assets name when they use the file.
+            /// </summary>
+            [[nodiscard]] std::vector<assets::asset_id> with_parts(const assets::asset_id &id) const;
+
+            /// <summary>
+            /// The paths of the cooked assets that name 'id' or a part of it as a dependency, sorted, without its own
+            /// parts; for a font without the fonts, which name it as a fallback.
             /// </summary>
             [[nodiscard]] std::vector<std::string> documents_naming(const assets::asset_id &id) const;
+
+            /// <summary>
+            /// The uses of 'id' but those through another font's fallback chain.
+            /// </summary>
+            [[nodiscard]] std::vector<asset_use> direct_uses(const assets::asset_id &id) const;
 
             /// <summary>
             /// The cooked fonts whose fallback chains reach the font 'id', sorted by path.
