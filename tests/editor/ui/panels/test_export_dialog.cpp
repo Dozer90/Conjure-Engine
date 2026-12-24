@@ -167,6 +167,35 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK_FALSE(dialog.failed());
     }
 
+    TEST_CASE("export_dialog - counts the imports that the export waits for") {
+        const editor_test::busy_clock busy = {};
+        editor_test::headless_editor_options options = exporting_editor();
+        options.engineArguments = editor_test::one_worker_options().engineArguments;
+        editor_test::headless_editor editor(options);
+        (void) editor.ok("scene.save");
+        editor.context().imports().set_clock(&busy);
+        editor_test::put_off_pictures(editor, 6);
+        export_dialog dialog = {};
+        dialog.set_open(true);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        dialog.set_directory((editor.project_directory() / "waiting_export").generic_string());
+        dialog.start_export(editor.context());
+        editor.pump(1);
+        dialog.update(editor.context());
+        CHECK(dialog.status() == "Importing the assets: 2 / 6");
+        editor.pump(1);
+        dialog.update(editor.context());
+        CHECK(dialog.status() == "Importing the assets: 4 / 6");
+        draw_dialog(editor, dialog, scope);
+        draw_dialog(editor, dialog, scope);
+        check_bar(4.0f / 6.0f);
+        finish_export(editor, dialog);
+        CHECK_FALSE(dialog.failed());
+        CHECK(dialog.status().find("exported") != std::string::npos);
+        editor.context().imports().set_clock(nullptr);
+    }
+
     TEST_CASE("regression - #101 the export dialog shows the export's warnings under its status") {
         // An export that copied no runtime showed only "exported N assets", so nothing said why the game folder
         // could not start. A build tree has no player/ beside the editor: the export copies no runtime and warns.

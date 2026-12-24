@@ -1353,6 +1353,10 @@ namespace conjure::editor::kit {
           ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
     }
 
+    bool any_modal_open() noexcept {
+        return ImGui::GetCurrentContext() != nullptr && ImGui::GetTopMostPopupModal() != nullptr;
+    }
+
     void close_popup(std::string_view key) {
         if (ImGui::GetCurrentContext() == nullptr || !is_popup_open(key)) {
             return;

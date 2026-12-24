@@ -14,6 +14,7 @@
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <format>
@@ -149,8 +150,15 @@ namespace conjure::editor::ui {
             return;
         }
         mWaiting = !status.waitingFor.empty();
-        mStatus = mWaiting ? status.waitingFor : std::string(step_text(status.step));
         mProgress = status.fraction;
+        if (status.step == IMPORT_EXPORT_STEP) {
+            const assets::deferred_import_progress imports = mContext->imports().progress();
+            mStatus = std::format("Importing the assets: {} / {}", imports.total - imports.remaining, imports.total);
+            mProgress = static_cast<f32>(imports.total - imports.remaining) /
+              static_cast<f32>(std::max(imports.total, 1u));
+        } else {
+            mStatus = mWaiting ? status.waitingFor : std::string(step_text(status.step));
+        }
     }
 
     void export_dialog::draw_contents(editor_context &context, kit::panel_shell &shell) {

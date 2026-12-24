@@ -2276,6 +2276,16 @@ TEST_SUITE("editor/protocol/protocol_server") {
             CHECK(editor.application().is_quit_requested());
             CHECK(database.deferred_imports().remaining > 0);
         }
+        SUBCASE("nor does what a client needs before it can work") {
+            commands.emplace_back("session.hello", core::json::document::object());
+            core::json::document events = core::json::document::array();
+            events.push_back("progress");
+            commands.emplace_back("session.subscribe", core::json::object({{"events", events}}));
+            commands.emplace_back("project.trust_state", core::json::document::object());
+            client.send_raw(pipelined_packet(commands));
+            check_answered_in_order(pump_responses(editor, client, commands.size()), commands);
+            CHECK(database.deferred_imports().remaining > 0);
+        }
         SUBCASE("those of a client that leaves are dropped") {
             commands.emplace_back("scene.new", core::json::object({{"name", "never"}, {"discard", true}}));
             client.send_raw(pipelined_packet(commands));
@@ -2284,6 +2294,524 @@ TEST_SUITE("editor/protocol/protocol_server") {
             editor.pump(4);
             CHECK(database.deferred_imports().remaining == 0);
             CHECK(editor.context().scene_path() == editor_test::TEST_SCENE);
+        }
+        editor.context().imports().set_clock(nullptr);
+    }
+
+    TEST_CASE("protocol_server - project.open runs while imports wait, and what its client sent behind it follows") {
+        const editor_test::busy_clock busy = {};
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        (void) editor.ok("scene.save");
+        const std::filesystem::path next = editor.project_directory() / "next";
+        editor_test::write_project(next, "Next");
+        editor.context().imports().set_clock(&busy);
+        editor_test::loopback_session session(editor);
+        loopback_client &client = session.client();
+        editor_test::put_off_pictures(editor, 40);
+        const std::vector<pipelined_command> commands = {
+          {"project.trust", core::json::object({{"path", next.generic_string()}})},
+          {"project.open", core::json::object({{"path", next.generic_string()}})},
+          {"scene.new", core::json::object({{"name", "first"}, {"path", "scenes/first.scene.json"}})},
+          {"entity.create", core::json::object({{"name", "of_the_client"}})},
+          {"scene.save", core::json::document::object()},
+        };
+        client.send_raw(pipelined_packet(commands));
+        editor.pump(1);
+        CHECK(editor.context().project()->description().name == "Next");
+        check_answered_in_order(pump_responses(editor, client, commands.size()), commands);
+        CHECK(std::filesystem::is_regular_file(next / "assets" / "scenes" / "first.scene.json"));
+        editor.context().imports().set_clock(nullptr);
+    }
+
+    TEST_CASE("protocol_server - what a client sent while imports wait happens before an action of the person that "
+      "waits too") {
+        // Play and the opening of a scene used to come first: the edits then went into the running game, which Stop
+        // throws away, or into the other scene.
+        const editor_test::busy_clock busy = {};
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        (void) editor.ok("scene.save");
+        editor.context().imports().set_clock(&busy);
+        editor_test::loopback_session session(editor);
+        loopback_client &client = session.client();
+        editor_test::put_off_pictures(editor, 6);
+        background_imports &imports = editor.context().imports();
+        const auto entities = [&editor]() {
+            return editor.ok("entity.find", core::json::object({{"name", "of_the_client"}})).root()["total"].as_u64();
+        };
+        const std::vector<pipelined_command> commands = {
+          {"asset.list", core::json::document::object()},
+          {"entity.create", core::json::object({{"name", "of_the_client"}})},
+          {"scene.save", core::json::document::object()},
+        };
+        u64 found = 0;
+
+        SUBCASE("Play") {
+            client.send_raw(pipelined_packet(commands));
+            editor.pump(1);
+            REQUIRE(imports.wait_for("Play", {}, [&]() {
+                found = entities();
+                (void) editor.ok("play.start");
+            }));
+        }
+        SUBCASE("Play, asked for before the client sent them") {
+            REQUIRE(imports.wait_for("Play", {}, [&]() {
+                found = entities();
+                (void) editor.ok("play.start");
+            }));
+            editor.pump(1);
+            client.send_raw(pipelined_packet(commands));
+        }
+        SUBCASE("a scene that needs one small file") {
+            client.send_raw(pipelined_packet(commands));
+            editor.pump(1);
+            const std::optional<assets::asset_id> needed =
+              editor.context().asset_database()->find_by_path("assets://picture_5.png");
+            REQUIRE(needed.has_value());
+            REQUIRE(imports.wait_for("Open", *needed, [&]() {
+                found = entities();
+                (void) editor.ok("play.start");
+            }));
+            // Its file would be there after the next frame, but the client's edits are not.
+            editor.pump(1);
+            CHECK(imports.has_waiting_action());
+        }
+        SUBCASE("more of them than a frame takes") {
+            editor.context().set_requests_per_frame(1);
+            client.send_raw(pipelined_packet(commands));
+            editor.pump(1);
+            REQUIRE(imports.wait_for("Play", {}, [&]() {
+                found = entities();
+                (void) editor.ok("play.start");
+            }));
+        }
+        check_answered_in_order(pump_responses(editor, client, commands.size()), commands);
+        REQUIRE(editor_test::pump_until(editor, [&imports]() {
+            return !imports.has_waiting_action();
+        }));
+        CHECK(found == 1);
+        CHECK_FALSE(editor.context().play().is_editing());
+        (void) editor.ok("play.stop");
+        CHECK(entities() == 1);
+        imports.set_clock(nullptr);
+    }
+
+    TEST_CASE("protocol_server - a scene edit that waited is refused in another scene or another play session") {
+        const editor_test::busy_clock busy = {};
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        (void) editor.ok("scene.save");
+        editor.context().imports().set_clock(&busy);
+        editor_test::loopback_session session(editor);
+        loopback_client &client = session.client();
+        editor_test::put_off_pictures(editor, 4);
+        const core::json::document create = core::json::object({{"name", "of_the_client"}});
+        core::json::document steps = core::json::document::array();
+        steps.push_back(core::json::object({{"cmd", "entity.create"}, {"args", create}}));
+        std::vector<pipelined_command> commands = {};
+        const auto entities = [&editor]() {
+            return editor.ok("entity.find", core::json::object({{"name", "of_the_client"}})).root()["total"].as_u64();
+        };
+
+        SUBCASE("the person opened another scene") {
+            commands.emplace_back("entity.create", create);
+            commands.emplace_back("editor.batch", core::json::object({{"commands", steps}}));
+            commands.emplace_back("scene.save", core::json::document::object());
+            commands.emplace_back("asset.list", core::json::document::object());
+            client.send_raw(pipelined_packet(commands));
+            editor.pump(1);
+            const core::json::document other = core::json::object({{"name", "other"}, {"path", "scenes/o.scene.json"}});
+            (void) editor.ok("scene.new", other);
+            const std::vector<protocol_response> responses = pump_responses(editor, client, commands.size());
+            for (usize index = 0; index < 3; ++index) {
+                INFO(commands[index].first);
+                CHECK(responses[index].errorCode == protocol_error_code::STALE_STATE);
+                CHECK(responses[index].errorMessage.find("while the request waited") != std::string::npos);
+            }
+            CHECK(responses[3].ok);
+            CHECK(entities() == 0);
+            // Sent again, it is meant for the scene that is open now.
+            CHECK(session.request("entity.create", create).ok);
+        }
+        SUBCASE("Play began") {
+            commands.emplace_back("entity.create", create);
+            client.send_raw(pipelined_packet(commands));
+            editor.pump(2);
+            REQUIRE_FALSE(editor.context().imports().running());
+            (void) editor.ok("play.start");
+            CHECK(pump_responses(editor, client, 1).front().errorCode == protocol_error_code::STALE_STATE);
+            CHECK(entities() == 0);
+        }
+        SUBCASE("the client itself opened it: its edit is meant for that scene") {
+            commands.emplace_back("asset.list", core::json::document::object());
+            commands.emplace_back("scene.new", core::json::object({{"name", "own"}, {"path", "scenes/w.scene.json"}}));
+            commands.emplace_back("entity.create", create);
+            client.send_raw(pipelined_packet(commands));
+            check_answered_in_order(pump_responses(editor, client, commands.size()), commands);
+            CHECK(entities() == 1);
+        }
+        SUBCASE("a play.stop that ended the person's game does not free those behind it") {
+            commands.emplace_back("asset.list", core::json::document::object());
+            commands.emplace_back("play.stop", core::json::document::object());
+            commands.emplace_back("entity.create", create);
+            client.send_raw(pipelined_packet(commands));
+            editor.pump(2);
+            REQUIRE_FALSE(editor.context().imports().running());
+            (void) editor.ok("play.start");
+            const std::vector<protocol_response> responses = pump_responses(editor, client, commands.size());
+            CHECK(responses[1].ok);
+            CHECK(editor.context().play().is_editing());
+            CHECK(responses[2].errorCode == protocol_error_code::STALE_STATE);
+            CHECK(entities() == 0);
+        }
+        SUBCASE("a request that is refused itself does not free those behind it") {
+            // It started or closed the other scene, and the edit behind it was then taken for that scene's.
+            commands.emplace_back("asset.list", core::json::document::object());
+            SUBCASE("play.start") {
+                commands.emplace_back("play.start", core::json::document::object());
+            }
+            SUBCASE("scene.close") {
+                commands.emplace_back("scene.close", core::json::object({{"discard", true}}));
+            }
+            commands.emplace_back("entity.create", create);
+            client.send_raw(pipelined_packet(commands));
+            editor.pump(1);
+            const core::json::document other = core::json::object({{"name", "other"}, {"path", "scenes/o.scene.json"}});
+            (void) editor.ok("scene.new", other);
+            const std::vector<protocol_response> responses = pump_responses(editor, client, commands.size());
+            CHECK(responses[1].errorCode == protocol_error_code::STALE_STATE);
+            CHECK(responses[2].errorCode == protocol_error_code::STALE_STATE);
+            CHECK(editor.context().play().is_editing());
+            CHECK(editor.context().scene_path() == "assets://scenes/o.scene.json");
+            CHECK(entities() == 0);
+        }
+        SUBCASE("the undo history is another scene's too") {
+            core::json::document batched = core::json::document::array();
+            batched.push_back(core::json::object({{"cmd", "session.ping"}, {"args", core::json::document::object()}}));
+            batched.push_back(core::json::object({{"cmd", "history.clear"}, {"args", core::json::document::object()}}));
+            commands.emplace_back("history.undo", core::json::document::object());
+            commands.emplace_back("history.redo", core::json::document::object());
+            commands.emplace_back("history.clear", core::json::document::object());
+            commands.emplace_back("editor.batch", core::json::object({{"commands", batched}}));
+            client.send_raw(pipelined_packet(commands));
+            editor.pump(1);
+            const core::json::document other = core::json::object({{"name", "other"}, {"path", "scenes/o.scene.json"}});
+            (void) editor.ok("scene.new", other);
+            (void) editor.create_entity("of_the_person");
+            const usize undoSteps = editor.context().undo().size();
+            for (const protocol_response &response : pump_responses(editor, client, commands.size())) {
+                INFO(commands[static_cast<usize>(response.id.root().as_i64(1)) - 1].first);
+                CHECK(response.errorCode == protocol_error_code::STALE_STATE);
+            }
+            CHECK(editor.context().undo().size() == undoSteps);
+            CHECK(
+              editor.ok("entity.find", core::json::object({{"name", "of_the_person"}})).root()["total"].as_u64() == 1
+            );
+        }
+        SUBCASE("a scene that it names is opened all the same, and its edit is meant for that one") {
+            commands.emplace_back("asset.list", core::json::document::object());
+            commands.emplace_back("scene.new", core::json::object({{"name", "own"}, {"path", "scenes/w.scene.json"}}));
+            commands.emplace_back("entity.create", create);
+            client.send_raw(pipelined_packet(commands));
+            editor.pump(1);
+            const core::json::document other = core::json::object({{"name", "other"}, {"path", "scenes/o.scene.json"}});
+            (void) editor.ok("scene.new", other);
+            (void) editor.ok("scene.save");
+            check_answered_in_order(pump_responses(editor, client, commands.size()), commands);
+            CHECK(editor.context().scene_path() == "assets://scenes/w.scene.json");
+            CHECK(entities() == 1);
+        }
+        editor.context().imports().set_clock(nullptr);
+    }
+
+    TEST_CASE("editor.exec_file - the commands of a file that waited for the imports run in their scene and before "
+      "Play") {
+        // Only the file's own request counted as sent before: its commands then ran in the game, or in the scene the
+        // person opened meanwhile.
+        const editor_test::busy_clock busy = {};
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        (void) editor.ok("scene.save");
+        editor.context().imports().set_clock(&busy);
+        editor_test::loopback_session session(editor);
+        loopback_client &client = session.client();
+        editor_test::put_off_pictures(editor, 4);
+        background_imports &imports = editor.context().imports();
+        const auto entities = [&editor]() {
+            return editor.ok("entity.find", core::json::object({{"name", "of_the_file"}})).root()["total"].as_u64();
+        };
+        const auto send_file = [&editor, &client](std::string_view text) {
+            const std::filesystem::path file = editor.project_directory() / "commands.json";
+            {
+                std::ofstream output(file, std::ios::binary | std::ios::trunc);
+                REQUIRE(output.is_open());
+                output << text;
+            }
+            client.send_raw(pipelined_packet(std::vector<pipelined_command>{
+              {"editor.exec_file", core::json::object({{"path", file.generic_string()}})},
+            }));
+            editor.pump(1);
+            REQUIRE(editor.context().imports().running());
+        };
+        const core::json::document other = core::json::object({{"name", "other"}, {"path", "scenes/o.scene.json"}});
+        u64 found = 0;
+        const auto play = [&]() {
+            found = entities();
+            (void) editor.ok("play.start");
+        };
+
+        SUBCASE("Play comes after the last of them") {
+            send_file(
+              R"([{"cmd":"editor.wait_frames","args":{"frames":3}},)"
+              R"({"cmd":"entity.create","args":{"name":"of_the_file"}}])"
+            );
+            REQUIRE(imports.wait_for("Play", {}, play));
+            const protocol_response answer = pump_responses(editor, client, 1).front();
+            CHECK(answer.result.root()["failed"].as_u64(9) == 0);
+            REQUIRE(editor_test::pump_until(editor, [&imports]() {
+                return !imports.has_waiting_action();
+            }));
+            CHECK(found == 1);
+            CHECK_FALSE(editor.context().play().is_editing());
+            (void) editor.ok("play.stop");
+            CHECK(entities() == 1);
+        }
+        SUBCASE("while they take long the dialog says so, and Cancel drops Play") {
+            send_file(std::format(
+              R"([{{"cmd":"editor.wait_frames","args":{{"frames":{}}}}},)"
+              R"({{"cmd":"entity.create","args":{{"name":"of_the_file"}}}}])",
+              background_imports::QUIET_TICKS + 10
+            ));
+            REQUIRE(imports.wait_for("Play", {}, play));
+            editor.pump(4);
+            REQUIRE_FALSE(imports.running());
+            CHECK(imports.has_waiting_action());
+            CHECK_FALSE(imports.shown_wait().has_value());
+            editor.pump(background_imports::QUIET_TICKS);
+            const std::optional<import_wait_status> shown = imports.shown_wait();
+            REQUIRE(shown.has_value());
+            CHECK(shown->isForClients);
+            imports.cancel_wait();
+            CHECK(pump_responses(editor, client, 1).front().ok);
+            CHECK(editor.context().play().is_editing());
+            CHECK(entities() == 1);
+        }
+        SUBCASE("in another scene they are refused") {
+            send_file(R"([{"cmd":"entity.create","args":{"name":"of_the_file"}}])");
+            (void) editor.ok("scene.new", other);
+            const protocol_response answer = pump_responses(editor, client, 1).front();
+            CHECK(answer.result.root()["failed"].as_u64(9) == 1);
+            CHECK(entities() == 0);
+        }
+        SUBCASE("a scene the file opens is its own") {
+            send_file(
+              R"([{"cmd":"scene.new","args":{"name":"own","path":"scenes/w.scene.json"}},)"
+              R"({"cmd":"entity.create","args":{"name":"of_the_file"}}])"
+            );
+            (void) editor.ok("scene.new", other);
+            (void) editor.ok("scene.save");
+            const protocol_response answer = pump_responses(editor, client, 1).front();
+            CHECK(answer.result.root()["failed"].as_u64(9) == 0);
+            CHECK(editor.context().scene_path() == "assets://scenes/w.scene.json");
+            CHECK(entities() == 1);
+        }
+        imports.set_clock(nullptr);
+    }
+
+    TEST_CASE("protocol_server - a scene the person opens does not wait for requests that change nothing in it") {
+        // One held asset.list made it wait for the whole list.
+        const editor_test::busy_clock busy = {};
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        (void) editor.ok("scene.save");
+        editor.context().imports().set_clock(&busy);
+        editor_test::loopback_session session(editor);
+        loopback_client &client = session.client();
+        editor_test::put_off_pictures(editor, 8);
+        background_imports &imports = editor.context().imports();
+        const std::vector<pipelined_command> commands = {{"asset.list", core::json::document::object()}};
+        client.send_raw(pipelined_packet(commands));
+        editor.pump(1);
+        // The last of the list: pictures of one size have no order that a name could tell.
+        const std::vector<assets::asset_id> listed = editor.context().asset_database()->next_deferred({.sources = 8});
+        REQUIRE_FALSE(listed.empty());
+        const assets::asset_id needed = listed.back();
+        REQUIRE(imports.needs_imports(needed));
+        bool isOpen = false;
+        const auto open = [&isOpen]() {
+            isOpen = true;
+        };
+        SUBCASE("a scene, which uses one file") {
+            REQUIRE(imports.wait_for("Open", needed, open));
+            editor.pump(1);
+            CHECK(isOpen);
+            CHECK(imports.running());
+        }
+        SUBCASE("Play needs the whole list either way") {
+            REQUIRE(imports.wait_for("Play", {}, open));
+            editor.pump(1);
+            CHECK_FALSE(isOpen);
+        }
+        check_answered_in_order(pump_responses(editor, client, commands.size()), commands);
+        imports.set_clock(nullptr);
+    }
+
+    TEST_CASE("protocol_server - what waited for a project's imports is cancelled when another project opens") {
+        // The requests ran on the new project, and answered ok.
+        const editor_test::busy_clock busy = {};
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        (void) editor.ok("scene.save");
+        const std::filesystem::path previous = editor.project_directory();
+        const std::filesystem::path next = previous / "next";
+        editor_test::write_project(next, "Next");
+        editor.trust_project(next);
+        const std::string settings = editor_test::read_text_file(next / "project.json");
+        editor.context().imports().set_clock(&busy);
+        editor_test::loopback_session session(editor);
+        loopback_client &client = session.client();
+        editor_test::loopback_session other(editor);
+        editor_test::put_off_pictures(editor, 4);
+        const core::json::document open = core::json::object({{"path", next.generic_string()}});
+        const std::vector<pipelined_command> commands = {
+          {"scene.new", core::json::object({{"name", "left"}, {"path", "scenes/left.scene.json"}})},
+          {"scene.save", core::json::document::object()},
+          {"project.set_settings", core::json::object({{"settings", core::json::object({{"name", "Changed"}})}})},
+        };
+        const auto isNext = [&editor]() {
+            return editor.context().project() != nullptr && editor.context().project()->description().name == "Next";
+        };
+
+        SUBCASE("by the person") {
+            client.send_raw(pipelined_packet(commands));
+            editor.pump(1);
+            (void) editor.ok("project.open", open);
+        }
+        SUBCASE("by another client") {
+            client.send_raw(pipelined_packet(commands));
+            editor.pump(1);
+            other.client().send_raw(pipelined_packet(std::vector<pipelined_command>{{"project.open", open}}));
+        }
+        SUBCASE("by another client, in the frame that would have run them") {
+            other.client().send_raw(pipelined_packet(std::vector<pipelined_command>{
+              {"asset.list", core::json::document::object()},
+              {"project.open", open},
+            }));
+            editor.pump(1);
+            client.send_raw(pipelined_packet(commands));
+        }
+        const std::vector<protocol_response> responses = pump_responses(editor, client, commands.size());
+        for (const protocol_response &response : responses) {
+            CHECK(response.errorCode == protocol_error_code::CANCELLED);
+        }
+        editor.pump(3);
+        CHECK(isNext());
+        CHECK(editor_test::read_text_file(next / "project.json") == settings);
+        CHECK_FALSE(std::filesystem::exists(next / "assets" / "scenes" / "left.scene.json"));
+        CHECK_FALSE(std::filesystem::exists(previous / "assets" / "scenes" / "left.scene.json"));
+        editor.context().imports().set_clock(nullptr);
+    }
+
+    TEST_CASE("protocol_server - a quit behind an export that another project cancels does not close that project") {
+        const editor_test::busy_clock busy = {};
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        (void) editor.ok("scene.save");
+        const std::filesystem::path next = editor.project_directory() / "next";
+        editor_test::write_project(next, "Next");
+        editor.trust_project(next);
+        const std::filesystem::path output = editor.project_directory() / "exported";
+        editor.context().imports().set_clock(&busy);
+        editor_test::loopback_session session(editor);
+        editor_test::loopback_session other(editor);
+        editor_test::put_off_pictures(editor, 4);
+        // Held first, so that it runs first in the frame that releases both clients' requests.
+        other.client().send_raw(pipelined_packet(std::vector<pipelined_command>{
+          {"asset.list", core::json::document::object()},
+          {"project.open", core::json::object({{"path", next.generic_string()}})},
+        }));
+        editor.pump(1);
+        const std::vector<pipelined_command> commands = {
+          {"project.export", core::json::object({
+            {"directory", output.generic_string()},
+            {"copyRuntime", false},
+            {"publishManaged", false},
+          })},
+          {"editor.quit", core::json::document::object()},
+        };
+        session.client().send_raw(pipelined_packet(commands));
+        for (const protocol_response &response : pump_responses(editor, session.client(), commands.size())) {
+            CHECK(response.errorCode == protocol_error_code::CANCELLED);
+        }
+        editor.pump(3);
+        REQUIRE(editor.context().project() != nullptr);
+        CHECK(editor.context().project()->description().name == "Next");
+        CHECK_FALSE(editor.application().is_quit_requested());
+        CHECK_FALSE(std::filesystem::exists(output));
+        editor.context().imports().set_clock(nullptr);
+    }
+
+    TEST_CASE("project.export - sent while imports wait, it can be cancelled, and happens although its client leaves") {
+        const editor_test::busy_clock busy = {};
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        (void) editor.ok("scene.save");
+        editor.context().imports().set_clock(&busy);
+        editor_test::loopback_session session(editor);
+        loopback_client &client = session.client();
+        editor_test::put_off_pictures(editor, 6);
+        const std::filesystem::path output = editor.project_directory() / "exported";
+        std::vector<pipelined_command> commands = {
+          {"project.export", core::json::object({
+            {"directory", output.generic_string()},
+            {"copyRuntime", false},
+            {"publishManaged", false},
+          })},
+        };
+        const std::filesystem::path game = output / "project.json";
+
+        SUBCASE("cancelled before it began") {
+            // The cancel overtook the export, which then ran.
+            commands.emplace_back("project.cancel_export", core::json::document::object());
+            commands.emplace_back("asset.list", core::json::document::object());
+            client.send_raw(pipelined_packet(commands));
+            const std::vector<protocol_response> responses = pump_responses(editor, client, commands.size());
+            CHECK(responses[0].id.root().as_i64() == 2);
+            CHECK(responses[0].result.root()["cancelling"].as_bool());
+            CHECK(responses[1].id.root().as_i64() == 1);
+            CHECK(responses[1].errorCode == protocol_error_code::CANCELLED);
+            CHECK(responses[2].ok);
+            editor.pump(5);
+            CHECK_FALSE(std::filesystem::exists(output));
+        }
+        SUBCASE("another client's cancel leaves it alone") {
+            client.send_raw(pipelined_packet(commands));
+            editor.pump(1);
+            editor_test::loopback_session other(editor);
+            CHECK_FALSE(other.ok("project.cancel_export").root()["cancelling"].as_bool(true));
+            check_answered_in_order(pump_responses(editor, client, commands.size()), commands);
+            CHECK(std::filesystem::is_regular_file(game));
+        }
+        SUBCASE("with an editor.quit behind it, and the client leaves at once") {
+            commands.emplace_back("editor.quit", core::json::document::object());
+            client.send_raw(pipelined_packet(commands));
+            editor.pump(1);
+            client.disconnect();
+            editor.pump(1);
+            CHECK_FALSE(editor.application().is_quit_requested());
+            REQUIRE(editor_test::pump_until(editor, [&editor]() {
+                return editor.application().is_quit_requested();
+            }));
+            CHECK(std::filesystem::is_regular_file(game));
+        }
+        SUBCASE("with edits in front of it, and the client leaves at once") {
+            // The edits were dropped, and the game was exported without them.
+            const core::json::document create = core::json::object({{"name", "of_the_client"}});
+            commands.insert(commands.begin(), pipelined_command("scene.save", core::json::document::object()));
+            commands.insert(commands.begin(), pipelined_command("entity.create", create));
+            commands.emplace_back("editor.quit", core::json::document::object());
+            client.send_raw(pipelined_packet(commands));
+            editor.pump(1);
+            client.disconnect();
+            REQUIRE(editor_test::pump_until(editor, [&editor]() {
+                return editor.application().is_quit_requested();
+            }));
+            CHECK(std::filesystem::is_regular_file(game));
+            const std::string saved = editor_test::read_text_file(editor_test::test_scene_file(editor));
+            CHECK(saved.find("of_the_client") != std::string::npos);
         }
         editor.context().imports().set_clock(nullptr);
     }

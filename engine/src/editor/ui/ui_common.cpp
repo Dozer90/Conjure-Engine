@@ -47,6 +47,18 @@ namespace conjure::editor::ui::support {
         (void) run_command(context, name, std::move(args), 0);
     }
 
+    void start_play(editor_context &context) {
+        const auto start = [&context]() {
+            fire_command(context, "play.start", core::json::document::object());
+        };
+        background_imports &imports = context.imports();
+        if (!imports.running()) {
+            start();
+            return;
+        }
+        (void) imports.wait_for("Importing assets before Play", {}, start);
+    }
+
     core::result<void> run_status(editor_context &context, std::string_view name, core::json::document args) {
         const core::result<core::json::document> ran = run_command(context, name, std::move(args), 0);
         if (!ran.has_value()) {

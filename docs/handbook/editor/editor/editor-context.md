@@ -120,6 +120,12 @@ class renderer;
 class script_runtime;
 ```
 
+## Constants
+
+| Name | Type | Value | Description |
+|---|---|---|---|
+| <a id="variable-IMPORT_EXPORT_STEP"></a><code>IMPORT_EXPORT_STEP</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"import"</span></code> | The step a <code>project.export</code> tells of before those of <code>export_pipeline::STEP_NAMES</code>, while it waits for the imports that the start of the editor put off. The first of them is told when it begins, after the imports. |
+
 ## Functions
 
 ### Public
@@ -162,7 +168,6 @@ class script_runtime;
 <!-- doc-content:tests:end -->
 
 <!-- doc-legacy-anchors:start -->
-<a id="constants"></a>
 <a id="constructors"></a>
 <a id="constructors-and-destructors"></a>
 <a id="declaration-summaries"></a>
@@ -317,6 +322,5 @@ class script_runtime;
 <a id="tests"></a>
 <a id="threading-model"></a>
 <a id="type_registry"></a>
-<a id="variable-IMPORT_EXPORT_STEP"></a>
 <a id="variables-and-properties"></a>
 <!-- doc-legacy-anchors:end -->

@@ -26,6 +26,7 @@
 #include "conjure/editor/ui/panels/widget_gallery_panel.h"
 
 #include <algorithm>
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -92,6 +93,7 @@ namespace conjure::editor::ui {
         // The project trust question (D27): its dialog's popup key, opened at the workspace's own id stack level, and
         // its title.
         constexpr std::string_view TRUST_DIALOG_KEY = "trust_project";
+        constexpr std::string_view IMPORT_WAIT_KEY = "import_wait";
         constexpr std::string_view TRUST_DIALOG_TITLE = "Trust this project?";
 
         /// <summary>
@@ -316,6 +318,7 @@ namespace conjure::editor::ui {
         draw_save_as_modal(context);
         draw_dialogs(context);
         draw_trust_prompt(context);
+        draw_import_wait(context);
         // Last, over everything ImGui drew in the tab bars this frame (3.16.8).
         paint_dock_chrome();
         // Then, with this frame decorated, the tabs of the panels hidden in it leave their bars, so the next frame
@@ -548,6 +551,56 @@ namespace conjure::editor::ui {
                 break;
         }
         if (!context.trust_prompt().has_value()) {
+            dialog.close();
+        }
+    }
+
+    void editor_workspace::draw_import_wait(editor_context &context) {
+        // A stock ImGui widget in the dialog would show the canary (3.16.7): it is drawn with the kit alone.
+        const kit::stock_canary_scope canary;
+        background_imports &imports = context.imports();
+        if (context.trust_prompt().has_value()) {
+            // Nothing starts behind a question the person has not answered.
+            imports.cancel_wait();
+        }
+        const std::optional<import_wait_status> wait = imports.shown_wait();
+        // Opened over another dialog it would close that one: it waits until that is answered.
+        if (wait.has_value() && !kit::any_popup_open()) {
+            kit::open_popup(IMPORT_WAIT_KEY);
+        }
+        if (!kit::is_popup_open(IMPORT_WAIT_KEY)) {
+            return;
+        }
+        // A copy: Cancel drops the action, and its title with it, while the dialog is open.
+        const std::string title(wait.has_value() ? wait->title : std::string_view("Importing assets"));
+        kit::modal_dialog dialog(IMPORT_WAIT_KEY, {.title = title, .minWidth = support::DIALOG_WIDTH});
+        if (!dialog.open()) {
+            return;
+        }
+        if (!wait.has_value()) {
+            // The imports are there and the action was carried out, or it was dropped.
+            dialog.close();
+            return;
+        }
+        const std::string &large = imports.large_source();
+        std::string text = "The project's new and changed files are imported first.";
+        if (wait->isForClients) {
+            text = "The files are imported. What a connected program asked for before is done first.";
+        } else if (!large.empty()) {
+            text = std::format("Importing {}. The window does not answer until it is done.", large);
+        }
+        support::paragraph(
+          text,
+          kit::type_role::BODY,
+          kit::colour_token::BODY_TEXT
+        );
+        const std::string label = std::format("{} of {}", wait->done, wait->total);
+        kit::progress({
+          .fraction = static_cast<f32>(wait->done) / static_cast<f32>(std::max(wait->total, 1u)),
+          .label = label,
+        });
+        if (dialog.buttons({.cancel = "Cancel"}) == kit::dialog_choice::CANCEL) {
+            imports.cancel_wait();
             dialog.close();
         }
     }

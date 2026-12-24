@@ -7,6 +7,8 @@
 #include "conjure/core/json/document.h"
 #include "conjure/editor/background_imports.h"
 #include "conjure/editor/editor_context.h"
+#include "conjure/editor/editor_error.h"
+#include "conjure/editor/play_controller.h"
 
 #include <filesystem>
 #include <format>
@@ -218,6 +220,18 @@ TEST_SUITE("editor/background_imports") {
             CHECK(isCarriedOut);
         }
         imports.set_clock(nullptr);
+    }
+
+    TEST_CASE("play.start - is BUSY while imports are put off, since a script may load any asset") {
+        const editor_test::busy_clock busy = {};
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        editor.context().imports().set_clock(&busy);
+        editor_test::put_off_pictures(editor, 4);
+        CHECK(editor.fail("play.start") == protocol_error_code::BUSY);
+        CHECK(editor.context().play().is_editing());
+        editor.pump(2);
+        (void) editor.ok("play.start");
+        editor.context().imports().set_clock(nullptr);
     }
 
     TEST_CASE("asset.delete - of an asset that waits for its import takes it off the list, and undo brings it back") {

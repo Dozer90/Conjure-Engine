@@ -404,6 +404,12 @@ namespace conjure::editor::kit {
     [[nodiscard]] CONJURE_API bool any_popup_open() noexcept;
 
     /// <summary>
+    /// True while a modal dialog is open, whoever opened it: something waits for an answer. False without a current
+    /// ImGui context.
+    /// </summary>
+    [[nodiscard]] CONJURE_API bool any_modal_open() noexcept;
+
+    /// <summary>
     /// Closes the popup of this key when it is open at the current level of the popup stack (where its scope is drawn,
     /// as open_popup), with the popups opened from it; the focus goes back to the window under it. Nothing for an empty
     /// key or a popup that is not open there. For a popup whose opener can no longer act (an opener disabled while its

@@ -219,6 +219,9 @@ namespace conjure::editor {
         }
         CONJURE_TRY_ASSIGN(engine::application_desc desc, engine::application_desc::from_options(parsed, base));
         desc.config.editor = true;
+        // Only where somebody waits for the window: a script must find every asset imported when its first command
+        // runs. background_imports imports what the start then puts off.
+        desc.config.assets.deferStartupImports = run_by_a_person(options);
 
         if (options.headless) {
             // Scripting on the null host so script.* commands work without .NET (docs 7); --dotnet keeps the

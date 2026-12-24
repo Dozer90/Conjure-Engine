@@ -270,8 +270,12 @@ namespace conjure::editor::ui {
               .on = paused,
             };
             if (kit::toggle(PLAY_KEY, props)) {
-                const std::string_view command = editing ? "play.start" : paused ? "play.resume" : "play.pause";
-                support::fire_command(context, command, core::json::document::object());
+                if (editing) {
+                    support::start_play(context);
+                } else {
+                    const std::string_view command = paused ? "play.resume" : "play.pause";
+                    support::fire_command(context, command, core::json::document::object());
+                }
             }
             (void) kit::tooltip(
               editing  ? "Play the scene (F5)"

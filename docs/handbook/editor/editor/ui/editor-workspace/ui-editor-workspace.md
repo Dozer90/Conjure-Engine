@@ -94,6 +94,7 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">m<wbr>Saved<wbr>Open<wbr>States</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>pair&lt;<wbr>std::<wbr>string,<wbr> <span class="k">bool</span>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSceneChoice</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSceneList</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Scene<wbr>To<wbr>Ask<wbr>Again</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr>std::<wbr>string&gt;</code></td><td><code class="signature">std::<wbr>make_<wbr>shared&lt;<wbr>std::<wbr>string&gt;()</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Choice</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Classes</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Diagnostics</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="ui-editor-workspace-script-diagnostic.html">script_<wbr>diagnostic</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -546,6 +547,13 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-draw-help-menu-1"><pre><code><span class="k">void</span> draw_help_menu(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
+#### `draw_import_wait` {#function-draw-import-wait}
+
+<div class="function-declaration" id="function-draw-import-wait-1"><pre><code><span class="k">void</span> draw_import_wait(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>The dialog of an action that waits for the imports the start put off, with its Cancel.</p>
+
 #### `draw_menu_bar` {#function-draw-menu-bar}
 
 <div class="function-declaration" id="function-draw-menu-bar-1"><pre><code><span class="k">void</span> draw_menu_bar(
@@ -764,8 +772,6 @@ class CONJURE_API editor_workspace
 <!-- doc-content:notes:end -->
 
 <!-- doc-legacy-anchors:start -->
-<a id="function-draw-import-wait"></a>
-<a id="function-draw-import-wait-1"></a>
 <a id="function-guard-scene"></a>
 <a id="function-guard-scene-1"></a>
 <a id="function-load-layout-once"></a>

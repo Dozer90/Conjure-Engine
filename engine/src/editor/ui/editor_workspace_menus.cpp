@@ -29,6 +29,7 @@
 #include <array>
 #include <format>
 #include <initializer_list>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -163,11 +164,56 @@ namespace conjure::editor::ui {
         }
 
         void fire_menu_item(editor_context &context, const menu_command &item) {
+            if (item.command == PLAY_ITEM.command) {
+                support::start_play(context);
+                return;
+            }
             support::fire_command(context, item.command, menu_args(item));
         }
 
         [[nodiscard]] core::result<void> run_menu_item(editor_context &context, const menu_command &item) {
             return support::run_status(context, item.command, menu_args(item));
+        }
+
+        /// <summary>
+        /// scene.open, after the unsaved-changes prompt (guard_action): the user saved or chose Discard. A scene that
+        /// uses files whose import the start put off opens once they are imported. The dialog that asked for it is gone
+        /// by then: when it does not open, a message says why. A client's requests go first, and what they leave
+        /// unsaved in the open scene is not what the person decided about: 'askAgain' gets the path then.
+        /// </summary>
+        [[nodiscard]] core::result<void> open_scene_once_imported(
+          editor_context &context,
+          const std::string &path,
+          const std::shared_ptr<std::string> &askAgain
+        ) {
+            const auto open = [&context, path]() {
+                return support::run_status(
+                  context,
+                  "scene.open",
+                  core::json::object({{"path", path}, {"discard", true}})
+                );
+            };
+            const assets::asset_database *database = context.asset_database();
+            const std::optional<assets::asset_id> scene = database != nullptr ?
+              database->find_by_path(editor_context::normalise_scene_path(path)) :
+              std::nullopt;
+            background_imports &imports = context.imports();
+            if (!scene.has_value() || !imports.needs_imports(*scene)) {
+                return open();
+            }
+            const auto open_late = [&context, open, path, askAgain, asked = context.moment(),
+                                     edits = context.scene_edits()]() {
+                if (context.scene_dirty() && (context.moment() != asked || context.scene_edits() != edits)) {
+                    *askAgain = path;
+                    return;
+                }
+                const core::result<void> opened = open();
+                if (!opened.has_value()) {
+                    context.imports().refuse_action(opened.get_error().message());
+                }
+            };
+            (void) imports.wait_for("Importing assets before opening the scene", *scene, open_late);
+            return core::result<void>::success();
         }
 
         [[nodiscard]] std::string_view without_assets_scheme(std::string_view path) noexcept {
@@ -692,6 +738,9 @@ namespace conjure::editor::ui {
     }
 
     core::result<void> editor_workspace::guard_action(editor_context &context, pending_action action) {
+        // What waits for the imports gives way to what the person asks for now, rather than start behind a question.
+        context.imports().cancel_wait();
+        mSceneToAskAgain->clear();
         // Asked anew after each answer: a client may start an export while the unsaved-changes prompt is up.
         if (ends_engine(action.kind) && !action.mayStopExport && context.export_cancel_flag() != nullptr) {
             mPending = std::move(action);
@@ -726,12 +775,7 @@ namespace conjure::editor::ui {
             case pending_kind::CREATE_PROJECT:
                 return project_flow::create_project(context, support::path_from_utf8(action.path), action.name);
             case pending_kind::OPEN_SCENE:
-                // After the unsaved-changes prompt (guard_action): the user saved or chose Discard.
-                return support::run_status(
-                  context,
-                  "scene.open",
-                  core::json::object({{"path", action.path}, {"discard", true}})
-                );
+                return open_scene_once_imported(context, action.path, mSceneToAskAgain);
             case pending_kind::NEW_SCENE:
                 return run_menu_item(context, NEW_SCENE_ITEM);
             case pending_kind::QUIT:
@@ -783,8 +827,9 @@ namespace conjure::editor::ui {
         if (mDialog != dialog_kind::NONE || mSaveAsPending || context.trust_prompt().has_value()) {
             return;
         }
-        // Nor while the Assets panel imports a drop: an undo, a save or Play would act on half-imported files.
-        if (assets_importing()) {
+        // Nor while the Assets panel imports a drop: an undo, a save or Play would act on half-imported files. Nor
+        // while Play, a scene or a prefab waits for its imports, whose dialog holds its Cancel.
+        if (assets_importing() || context.imports().has_waiting_action()) {
             return;
         }
         if (undoPressed && context.undo().can_undo() && !undoFrozen) {
@@ -796,8 +841,10 @@ namespace conjure::editor::ui {
         if (savePressed && hasScene) {
             request_save_scene(context);
         }
+        // A panel's own question may be up, a drop's or a delete's. Behind it a Play that waits for imports would show
+        // no dialog, and start while the question is open.
         const menu_command *play = play_action(state, hasScene);
-        if (playPressed && play != nullptr) {
+        if (playPressed && play != nullptr && !kit::any_modal_open()) {
             fire_menu_item(context, *play);
         }
         if (stopPressed && state != play_state::EDITING) {

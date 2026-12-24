@@ -13,6 +13,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/core/process.h"
+#include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/editor/editor_application.h"
 #include "conjure/editor/editor_options.h"
@@ -160,6 +161,20 @@ namespace {
         std::vector<std::string> steps = {};
         for (const protocol_event &event : client.events()) {
             if (event.name == to_string(editor_event::PROGRESS)) {
+                steps.emplace_back(event.data.root()["message"].as_string(""));
+            }
+        }
+        return steps;
+    }
+
+    /// <summary>
+    /// told_steps() without the progress of anything else.
+    /// </summary>
+    std::vector<std::string> export_steps(const editor_test::parked_client &client) {
+        std::vector<std::string> steps = {};
+        for (const protocol_event &event : client.events()) {
+            if (event.name == to_string(editor_event::PROGRESS) &&
+                event.data.root()["operation"].as_string("") == "project.export") {
                 steps.emplace_back(event.data.root()["message"].as_string(""));
             }
         }
@@ -1112,6 +1127,51 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(client.reply()->ok);
         CHECK(std::filesystem::is_regular_file(output / "project.json"));
         CHECK(editor.context().frame_task_count() == 0);
+    }
+
+    TEST_CASE("project.export - waits for the imports the start put off, and can be cancelled meanwhile") {
+        const editor_test::busy_clock busy = {};
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        (void) editor.ok("scene.save");
+        editor.context().imports().set_clock(&busy);
+        editor_test::put_off_pictures(editor, 6);
+        const std::filesystem::path output = editor.project_directory() / "export_waits";
+        editor_test::parked_client client(editor);
+        REQUIRE_FALSE(client.dispatch("project.export", plain_export_args(output)).has_value());
+        editor.pump(1);
+        REQUIRE(editor.context().imports().running());
+        editor.pump(1);
+        REQUIRE(editor.context().imports().running());
+        // Told once, and no step of the pipeline has begun.
+        CHECK(export_steps(client) == std::vector<std::string>{std::string(IMPORT_EXPORT_STEP)});
+        CHECK(editor.fail("project.export", plain_export_args(output)) == protocol_error_code::BUSY);
+        SUBCASE("it goes on once they are there") {
+            CHECK(client.wait().ok);
+            CHECK_FALSE(editor.context().imports().running());
+            CHECK(std::filesystem::is_regular_file(output / "project.json"));
+            const std::vector<std::string> told = export_steps(client);
+            // The imports come first, then every step of an export that had none to wait for, once each.
+            editor_test::parked_client second(editor);
+            const std::filesystem::path plain = editor.project_directory() / "export_plain";
+            REQUIRE_FALSE(second.dispatch("project.export", plain_export_args(plain)).has_value());
+            CHECK(second.wait().ok);
+            std::vector<std::string> expected = export_steps(second);
+            expected.insert(expected.begin(), std::string(IMPORT_EXPORT_STEP));
+            CHECK(expected.size() > 2);
+            CAPTURE(core::str::join(told, ", "));
+            CAPTURE(core::str::join(expected, ", "));
+            CHECK(told == expected);
+        }
+        SUBCASE("cancelled") {
+            CHECK(editor.ok("project.cancel_export").root()["cancelling"].as_bool());
+            const protocol_response cancelled = client.wait();
+            CHECK(cancelled.errorCode == protocol_error_code::CANCELLED);
+            // Not the name of a step that never began.
+            CHECK(cancelled.errorMessage.find("while it waited for the imports") != std::string::npos);
+            CHECK(export_steps(client) == std::vector<std::string>{std::string(IMPORT_EXPORT_STEP)});
+            CHECK_FALSE(std::filesystem::exists(output));
+        }
+        editor.context().imports().set_clock(nullptr);
     }
 
     TEST_CASE("project.export - no timeout answers it, however long it takes") {

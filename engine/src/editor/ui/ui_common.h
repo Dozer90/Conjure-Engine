@@ -43,6 +43,12 @@ namespace conjure::editor::ui::support {
     void fire_command(editor_context &context, std::string_view name, core::json::document args);
 
     /// <summary>
+    /// play.start from the local UI. While imports the start put off are left it waits for them first: any script may
+    /// load any asset. background_imports carries it out, or drops it when the person cancels.
+    /// </summary>
+    void start_play(editor_context &context);
+
+    /// <summary>
     /// run_command for a caller that reads only whether the command worked: success, or its error (logged as
     /// run_command logs it).
     /// </summary>

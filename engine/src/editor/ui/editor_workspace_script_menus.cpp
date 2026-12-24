@@ -350,6 +350,18 @@ namespace conjure::editor::ui {
             show_message(std::exchange(mPrefabMessageWaiting, std::string()));
             return;
         }
+        if (std::string refusal = context.imports().take_refusal(); !refusal.empty()) {
+            show_message(std::move(refusal));
+            return;
+        }
+        if (!mSceneToAskAgain->empty()) {
+            const core::result<void> asked =
+              request_open_scene(context, std::exchange(*mSceneToAskAgain, std::string()));
+            if (!asked.has_value()) {
+                show_message(asked.get_error().message());
+            }
+            return;
+        }
         if (mScriptErrorsWaiting) {
             mScriptErrorsWaiting = false;
             open_dialog(context, dialog_kind::SCRIPT_ERRORS);

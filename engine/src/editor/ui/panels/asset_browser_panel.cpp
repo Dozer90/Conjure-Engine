@@ -89,6 +89,33 @@ namespace conjure::editor::ui {
         }};
 
         /// <summary>
+        /// Places the prefab in the open scene, once the files it uses are imported when the start put that off. Not
+        /// in another one that a client opened meanwhile, nor in a game that it started.
+        /// </summary>
+        void instantiate_prefab(editor_context &context, std::string_view uuid) {
+            const auto place = [&context, prefab = std::string(uuid)]() {
+                support::fire_command(context, "prefab.instantiate", core::json::object({{"prefab", prefab}}));
+            };
+            const std::optional<assets::asset_id> id = core::uuid::parse(uuid);
+            background_imports &imports = context.imports();
+            if (!id.has_value() || !imports.needs_imports(*id)) {
+                place();
+                return;
+            }
+            const auto place_late = [&context, place, meant = context.moment()]() {
+                if (context.moment() == meant) {
+                    place();
+                    return;
+                }
+                context.imports().refuse_action(
+                  "The prefab was not placed: another scene was opened, or Play began or ended, while its files were "
+                  "imported. Place it again to put it in what is open now."
+                );
+            };
+            (void) imports.wait_for("Importing assets before placing the prefab", *id, place_late);
+        }
+
+        /// <summary>
         /// True when the row's asset is the file behind the open scene, by the one test asset.delete itself applies
         /// (editor_context::is_open_scene), so the dialog comes up exactly when the command would refuse.
         /// </summary>
@@ -311,7 +338,7 @@ namespace conjure::editor::ui {
             return true;
         }
         if (core::str::ends_with(path, PREFAB_SUFFIX) && context.has_scene()) {
-            support::fire_command(context, "prefab.instantiate", core::json::object({{"prefab", uuid}}));
+            instantiate_prefab(context, uuid);
             return true;
         }
         return false;
@@ -1117,7 +1144,7 @@ namespace conjure::editor::ui {
             // A disabled item never presses, not even through an activation by id.
             const kit::menu_item_props instantiate = {.label = "Instantiate", .enabled = context.has_scene()};
             if (kit::menu_item(INSTANTIATE_ITEM, instantiate)) {
-                support::fire_command(context, "prefab.instantiate", core::json::object({{"prefab", row.uuid}}));
+                instantiate_prefab(context, row.uuid);
             }
         }
         if (kit::menu_item(COPY_UUID_ITEM, {.label = "Copy UUID"})) {

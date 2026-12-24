@@ -450,8 +450,9 @@ before; rings with holes are bridged and ear-clipped by the private `kit/icon_fi
 
 ## Imports the start puts off
 
-With `assets_settings::deferStartupImports` (code sweep F732) the engine imports the startup scene with what it uses, and
-lists the project's other new and changed files. `background_imports`
+An editor that a person runs in a window (not `--headless`, `--exec` or `--export`) sets
+`assets_settings::deferStartupImports` (`editor_application::make_engine_desc`, code sweep F732): the engine imports the
+startup scene with what it uses, and lists the project's other new and changed files. `background_imports`
 (`editor_context::imports()`) imports those on the main thread, in `editor_context::tick()` after the requests and before
 `scene_assets::look_again()`: batches of one source per job thread for 8 ms a frame, one batch at least. A source of
 16 MB or more is named in the status bar two frames before its import holds the window up. A `progress` event with the
@@ -461,8 +462,39 @@ start goes on with it.
 A never-imported source has no type, and nobody knows what it uses. So `scene_assets` only moves an asset that waits to
 the head of the list, and loads it when its import has changed the records; `look_again()` asks for nothing while they
 stay the same. The requests of protocol clients wait in `editor_context::mHeldRequests` until the list is done, each
-client's in their order. `session.hello`, `session.ping`, `editor.quit`, `project.open` and `project.cancel_export` run at
-once, unless the client has an earlier request waiting. The Assets panel marks such an asset "Waiting to import".
+client's in their order. `session.hello`, `session.ping`, `session.subscribe`, `project.trust`, `project.trust_state`,
+`editor.quit` and `project.open` run at once, unless the client has an earlier request waiting; `project.cancel_export`
+always does, and answers that client's own `project.export` with `CANCELLED` when it still waits. A `project.export`,
+what its client sent before it, and an `editor.quit` or `project.open` behind it, happen although their client leaves.
+The Assets panel marks an asset that waits "Waiting to import"; while the imports run its rows follow the records four
+times a second.
+
+A held request is meant for the project, the scene and the play session it was sent to. `protocol_request::heldSince`
+keeps the last two, and the dispatcher refuses a scene edit, `scene.close`, `play.start` and a step in the undo history
+with `STALE_STATE` when either changed, unless a request of the same client changed it (`follow_own_change`). A request
+that is itself stale frees what follows it only when it names its scene (`scene.open`, `scene.new`; `is_own_change`). The
+requests of an `editor.exec_file` carry the moment of the file's own. `rebind()` answers what waited for the old project's
+imports with `CANCELLED`, and with an export also the quit behind it.
+
+What a person asks for that needs listed files waits in `background_imports::wait_for()`: Play for all of them
+(`support::start_play`; `play_controller::start` is `BUSY` until then, because a script may load any asset), opening a
+scene and placing a prefab for those they use. These go first, for 100 ms a frame. With five small files or fewer they are
+imported in the next frame and nothing is shown; for more, or a large one, `editor_workspace::draw_import_wait` shows the
+count with Cancel, which drops the action and leaves the imports running. Whatever the person asks for next through
+`guard_action` drops it too.
+
+The action comes after the held requests, which were sent first (`editor_context::requests_go_first`): all of them for
+Play, and for a scene or a prefab those that can change the scene or the play state
+(`command_dispatcher::changes_scene_or_play`). While there are any it waits for the whole list. It happens in the tick
+after the last of them ran, and after what they started has ended (`protocol_request::goesFirst`): an
+`editor.exec_file` answers when its last command ran. After half a second of that alone the dialog shows, whatever the
+number of files. What such a request changed is looked at when the action's turn comes. A scene that got unsaved changes
+since the person decided is not dropped: the workspace asks for the opening anew, with its question. A prefab is not
+placed when another scene is open or the play state changed. Then, and when a scene fails to open, the window says why
+in a message (`refuse_action`).
+
+`project.export` checks its folder at once, then tells the step `import` until the list is done, and its own first step
+after that.
 
 ## The workspace and the Scene and Game pictures
 

@@ -784,12 +784,14 @@ namespace conjure::editor::support {
 
         /// <summary>
         /// Tells the clients how far a project.export is: one progress event for each step, and one more whenever the
-        /// export starts to wait for the person.
+        /// export starts to wait for the person. While imports the start put off are left, the pipeline's first step
+        /// has not begun: IMPORT_EXPORT_STEP is told in its place, and the first step once they are done.
         /// </summary>
         class export_progress {
             private:
                 editor_context *mContext = nullptr;
                 export_status mStatus = {};
+                std::string mFirstStep = "";        // told once the imports are done; empty: nothing waits for them
                 u32 mClientId = 0;
 
             public:
@@ -802,8 +804,28 @@ namespace conjure::editor::support {
 
             public:
                 void tell_step(std::string_view step, f32 fraction) {
+                    if (mContext->imports().running()) {
+                        mFirstStep = step;
+                        step = IMPORT_EXPORT_STEP;
+                        fraction = 0.0f;
+                    }
                     mStatus = {.step = std::string(step), .waitingFor = "", .fraction = fraction};
                     emit();
+                }
+
+                /// <summary>
+                /// True from the first step until go_on(), when there was something to import.
+                /// </summary>
+                [[nodiscard]] bool waits_for_imports() const noexcept {
+                    return !mFirstStep.empty();
+                }
+
+                /// <summary>
+                /// The imports are done: tells the step that waited for them.
+                /// </summary>
+                void go_on() {
+                    const std::string step = std::exchange(mFirstStep, std::string());
+                    tell_step(step, 0.0f);
                 }
 
                 /// <summary>
@@ -871,6 +893,8 @@ namespace conjure::editor::support {
         /// </summary>
         class export_task final : public frame_task {
             private:
+                static constexpr std::string_view DROPPED = "project.export was dropped before it finished";
+
                 export_request mRequest = {};
                 std::unique_ptr<engine::export_run> mRun{};     // null once the request was answered
                 std::shared_ptr<export_progress> mProgress = nullptr;
@@ -889,7 +913,7 @@ namespace conjure::editor::support {
                     mCancel(std::move(cancel)) {}
 
                 ~export_task() override {
-                    drop();
+                    drop(DROPPED);
                 }
 
             public:
@@ -898,6 +922,17 @@ namespace conjure::editor::support {
                         return true;
                     }
                     const bool isAnswered = mRequest.reply.is_valid();
+                    if (mProgress->waits_for_imports()) {
+                        // The pack takes every asset: the run has checked its folder, and works once all are imported.
+                        if (*mCancel) {
+                            drop("project.export was cancelled while it waited for the imports");
+                            return true;
+                        }
+                        if (context.imports().running()) {
+                            return false;
+                        }
+                        mProgress->go_on();
+                    }
                     if (*mCancel) {
                         mRun->cancel();
                     } else {
@@ -931,7 +966,7 @@ namespace conjure::editor::support {
 
                 void release_engine(editor_context &context) override {
                     (void) context;
-                    drop();
+                    drop(DROPPED);
                 }
 
             private:
@@ -973,19 +1008,17 @@ namespace conjure::editor::support {
                 }
 
                 /// <summary>
-                /// Ends an export that has not finished, with the folder as it was before.
+                /// Ends an export that has not finished, with the folder as it was before; 'reason' is the answer's
+                /// text.
                 /// </summary>
-                void drop() {
+                void drop(std::string_view reason) {
                     if (mRun == nullptr) {
                         return;
                     }
                     mRun.reset();
                     mRequest.note.reset();
                     log_stopped();
-                    mRequest.reply.fail(
-                      protocol_error_code::CANCELLED,
-                      "project.export was dropped before it finished"
-                    );
+                    mRequest.reply.fail(protocol_error_code::CANCELLED, std::string(reason));
                 }
 
                 void succeed(const engine::export_report &report) const {
@@ -1151,12 +1184,14 @@ namespace conjure::editor::support {
         }
 
         core::result<command_outcome> project_cancel_export(command_invocation &invocation) {
-            const std::shared_ptr<bool> cancel = invocation.context.export_cancel_flag();
+            // The client's own export may not have begun: it waits for the imports the start put off.
+            const bool wasHeld = invocation.context.cancel_held_export(invocation.clientId);
+            const std::shared_ptr<bool> cancel = wasHeld ? nullptr : invocation.context.export_cancel_flag();
             if (cancel != nullptr) {
                 *cancel = true;
             }
             command_outcome outcome = {};
-            outcome.result = core::json::object({{"cancelling", cancel != nullptr}});
+            outcome.result = core::json::object({{"cancelling", wasHeld || cancel != nullptr}});
             return outcome;
         }
     }

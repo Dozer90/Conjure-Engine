@@ -120,7 +120,8 @@ namespace conjure::editor {
             /// EDITING -> PLAYING: snapshot, with the scene manager's load records (capture_records, whose batch
             /// copies keep the loaded scenes' assets resident until stop()), the scene's dirty flag kept for stop(),
             /// freeze undo, PLAY scripts, RUNNING engine, the session's clocks back to 0. WRONG_PLAY_STATE otherwise;
-            /// a failed snapshot is INTERNAL and nothing changes.
+            /// a failed snapshot is INTERNAL and nothing changes. BUSY while a project.open is pending and while
+            /// imports the start put off are left (background_imports): a script may load any asset.
             /// </summary>
             [[nodiscard]] core::result<void> start();
 

@@ -256,6 +256,9 @@ namespace conjure::editor::ui {
             // Create prefab's prefab.create, answered once the new prefab loaded; made by the first Create.
             std::unique_ptr<support::tracked_command> mPrefabRequest{};
             std::string mPrefabMessageWaiting = "";     // a refusal that came after the dialog closed, held likewise
+            // A scene that waited for its imports while the open one got unsaved changes: its opening is asked for
+            // anew once no dialog is up, so that the person decides about them. Shared with the action that waits.
+            std::shared_ptr<std::string> mSceneToAskAgain = std::make_shared<std::string>();
             std::vector<std::string> mScriptClasses = {};   // Attach script's list, read from script.list as it opens
             std::string mDialogEntity = "";             // Attach script's and Create prefab's entity: its guid
             std::string mDialogEntityName = "";         // and its name as the dialog opened ("" for an unnamed one)
@@ -721,6 +724,11 @@ namespace conjure::editor::ui {
             void draw_panel(editor_context &context, panel_instance &entry);
             void draw_tab_menu(editor_context &context);
             void draw_trust_prompt(editor_context &context);
+
+            /// <summary>
+            /// The dialog of an action that waits for the imports the start put off, with its Cancel.
+            /// </summary>
+            void draw_import_wait(editor_context &context);
             void close_others(const editor_panel &panel);
             void hide_requested_panels();
             void retire_closed_tabs();

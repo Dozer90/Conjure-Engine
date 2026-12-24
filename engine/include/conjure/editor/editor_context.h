@@ -135,10 +135,17 @@ namespace conjure::editor {
     };
 
     /// <summary>
+    /// The step a project.export tells of before those of export_pipeline::STEP_NAMES, while it waits for the imports
+    /// that the start of the editor put off. The first of them is told when it begins, after the imports.
+    /// </summary>
+    inline constexpr std::string_view IMPORT_EXPORT_STEP = "import";
+
+    /// <summary>
     /// How far a project.export is, as its last progress event said.
     /// </summary>
     struct export_status {
-        std::string step = "";              // of export_pipeline::STEP_NAMES, "done" after the last; empty: none yet
+        std::string step = "";              // IMPORT_EXPORT_STEP or one of export_pipeline::STEP_NAMES, "done" after
+                                            // the last; empty: none yet
         std::string waitingFor = "";        // what the person has to do before the export can go on; empty: nothing
         f32 fraction = 0.0f;
     };

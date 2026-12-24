@@ -254,6 +254,27 @@ TEST_SUITE("editor/editor_application") {
         CHECK_FALSE(editor_application::make_engine_desc(options, {}).has_value());
     }
 
+    TEST_CASE("editor_application::make_engine_desc - only a person's window puts imports off at its start") {
+        const auto puts_off = [](const editor_options &options) {
+            const core::result<engine::application_desc> desc = editor_application::make_engine_desc(options, {});
+            CONJURE_REQUIRE_OK(desc);
+            return desc.value().config.assets.deferStartupImports;
+        };
+        editor_options options = {};
+        CHECK(puts_off(options));
+        // A script's first command must find every asset imported.
+        SUBCASE("--headless") {
+            options.headless = true;
+        }
+        SUBCASE("--exec") {
+            options.execFile = "commands.json";
+        }
+        SUBCASE("--export") {
+            options.exportDirectory = "exported";
+        }
+        CHECK_FALSE(puts_off(options));
+    }
+
     TEST_CASE("regression - code sweep F726 editor_application::make_engine_desc - a headless session that serves the "
       "protocol is paced to its forced delta, and batch runs are not") {
         // Before the fix no headless session was paced: one that waits for protocol requests used a whole core

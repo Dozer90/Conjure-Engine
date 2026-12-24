@@ -714,6 +714,87 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         editor.context().imports().set_clock(nullptr);
     }
 
+    TEST_CASE("asset_browser_panel - the rows follow running imports a few times a second, and their end at once") {
+        // Each import changed the records, so every frame of a long list copied and sorted all of them.
+        const editor_test::busy_clock clock(0.02);
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        editor_test::put_off_pictures(editor, 12);
+        editor.context().imports().set_clock(&clock);
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 1600.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const auto waiting = [] {
+            usize count = 0;
+            for (const kit::record_item &row : items_of(kit::widget_kind::TABLE_ROW)) {
+                count += static_cast<usize>(record().text_of(row).ends_with("Waiting to import"));
+            }
+            return count;
+        };
+        REQUIRE(waiting() == 12);
+        // A frame takes 60 ms by this clock: three looks, of which the panel's is one.
+        usize rebuilds = 0;
+        usize shown = waiting();
+        usize importing = 0;
+        while (editor.context().imports().running()) {
+            editor.pump(1);
+            draw_frame(scope, panel, editor);
+            if (editor.context().imports().running()) {
+                ++importing;
+                rebuilds += static_cast<usize>(waiting() != shown);
+                shown = waiting();
+            }
+        }
+        CHECK(importing == 5);
+        CHECK(rebuilds == 1);
+        CHECK(waiting() == 0);
+        editor.context().imports().set_clock(nullptr);
+    }
+
+    TEST_CASE("asset_browser_panel - a prefab whose import waits is placed right after it") {
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        make_prefab(editor);
+        const std::string prefab = uuid_of(editor, "prefabs/cell.prefab.json");
+        const std::filesystem::path file = editor.project_directory() / "assets" / "prefabs" / "cell.prefab.json";
+        std::ofstream(file, std::ios::binary | std::ios::app) << "\n\n";
+        editor_test::put_off_pictures(editor, 0);
+        REQUIRE(editor.context().imports().progress().remaining == 1);
+        asset_browser_panel panel = {};
+        const usize undoSteps = editor.context().undo().size();
+        CHECK(panel.open_asset(editor.context(), "assets://prefabs/cell.prefab.json", prefab));
+        CHECK(editor.context().undo().size() == undoSteps);
+        editor.pump(1);
+        CHECK_FALSE(editor.context().imports().has_waiting_action());
+        CHECK(editor_test::pump_until(editor, [&]() {
+            return editor.context().undo().size() == undoSteps + 1;
+        }));
+    }
+
+    TEST_CASE("asset_browser_panel - a prefab that waited is not placed in a scene opened meanwhile, and says so") {
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        make_prefab(editor);
+        const std::string prefab = uuid_of(editor, "prefabs/cell.prefab.json");
+        const std::filesystem::path file = editor.project_directory() / "assets" / "prefabs" / "cell.prefab.json";
+        std::ofstream(file, std::ios::binary | std::ios::app) << "\n\n";
+        editor_test::loopback_session session(editor);
+        editor_test::put_off_pictures(editor, 0);
+        asset_browser_panel panel = {};
+        CHECK(panel.open_asset(editor.context(), "assets://prefabs/cell.prefab.json", prefab));
+        background_imports &imports = editor.context().imports();
+        REQUIRE(imports.has_waiting_action());
+        // Sent while the prefab waits, so it runs first.
+        const core::json::document other = core::json::object({{"name", "other"}, {"path", "scenes/o.scene.json"}});
+        CHECK(session.request("scene.new", other).ok);
+        REQUIRE(editor_test::pump_until(editor, [&imports]() {
+            return !imports.has_waiting_action();
+        }));
+        editor.pump(5);
+        CHECK(editor.context().undo().size() == 0);
+        CHECK(editor.ok("entity.find", core::json::object({{"name", "Cell"}})).root()["total"].as_u64(9) == 0);
+        CHECK(imports.take_refusal().starts_with("The prefab was not placed"));
+        CHECK(imports.take_refusal().empty());
+    }
+
     TEST_CASE("asset_browser_panel - lists the assets mount only, never the rows of another mount") {
         editor_test::headless_editor editor = {};
         (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "one.png");

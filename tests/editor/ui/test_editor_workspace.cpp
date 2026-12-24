@@ -3505,6 +3505,241 @@ TEST_SUITE("editor/ui/editor_workspace") {
     /*===========================================================================*/
     // Switching scenes and projects: the unsaved-changes prompt (F105)
 
+    TEST_CASE("editor_workspace - Play waits for the imports the start put off, with a count and Cancel") {
+        constexpr const char *WAIT_DIALOG = "import_wait";
+        const editor_test::busy_clock busy = {};
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        editor.context().imports().set_clock(&busy);
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        const auto press_play = [&]() {
+            ImGui::GetIO().AddKeyEvent(ImGuiKey_F5, true);
+            draw_frame(editor, workspace, scope);
+            ImGui::GetIO().AddKeyEvent(ImGuiKey_F5, false);
+            draw_frame(editor, workspace, scope);
+        };
+        SUBCASE("few, small files: no dialog") {
+            editor_test::put_off_pictures(editor, 4);
+            press_play();
+            CHECK(editor.context().play().is_editing());
+            CHECK_FALSE(popup_open(editor, workspace, scope, WAIT_DIALOG));
+            editor.pump(1);
+            CHECK_FALSE(editor.context().play().is_editing());
+            CHECK_FALSE(popup_open(editor, workspace, scope, WAIT_DIALOG));
+        }
+        SUBCASE("many: the dialog, then Play") {
+            editor_test::put_off_pictures(editor, 8);
+            press_play();
+            editor.pump(1);
+            REQUIRE(popup_open(editor, workspace, scope, WAIT_DIALOG));
+            REQUIRE(popup_open(editor, workspace, scope, WAIT_DIALOG));
+            CHECK(find_text(kit::widget_kind::DIALOG, "Importing assets before Play") != nullptr);
+            CHECK(find_text(kit::widget_kind::PROGRESS, "2 of 8") != nullptr);
+            // Shortcuts wait with it: another F5 asks for nothing.
+            press_play();
+            CHECK(editor.context().play().is_editing());
+            editor.pump(3);
+            CHECK_FALSE(editor.context().play().is_editing());
+            draw_frame(editor, workspace, scope);
+            CHECK_FALSE(popup_open(editor, workspace, scope, WAIT_DIALOG));
+        }
+        SUBCASE("Cancel: no Play, and the imports go on") {
+            editor_test::put_off_pictures(editor, 8);
+            press_play();
+            editor.pump(1);
+            REQUIRE(popup_open(editor, workspace, scope, WAIT_DIALOG));
+            REQUIRE(popup_open(editor, workspace, scope, WAIT_DIALOG));
+            click_dialog_button(editor, workspace, scope, WAIT_DIALOG, "cancel");
+            CHECK_FALSE(popup_open(editor, workspace, scope, WAIT_DIALOG));
+            CHECK_FALSE(editor.context().imports().has_waiting_action());
+            CHECK(editor.context().imports().running());
+            editor.pump(4);
+            CHECK_FALSE(editor.context().imports().running());
+            CHECK(editor.context().play().is_editing());
+        }
+        SUBCASE("the person asks for something else: Play does not start behind it") {
+            editor_test::put_off_pictures(editor, 8);
+            press_play();
+            editor.pump(1);
+            workspace.request_new_scene(editor.context());
+            CHECK_FALSE(editor.context().imports().has_waiting_action());
+            editor.pump(4);
+            CHECK(editor.context().play().is_editing());
+        }
+        SUBCASE("F5 behind a panel's own question asks for nothing") {
+            // The wait's dialog could not come up, and Play began behind the question.
+            const testing::temp_directory outside("drop");
+            for (usize index = 0; index <= asset_browser_panel::IMPORT_QUESTION_THRESHOLD; ++index) {
+                REQUIRE(outside.write_text(std::format("Pack/f{}.txt", index), "x").has_value());
+            }
+            const std::u8string text = (outside.path() / "Pack").u8string();
+            const std::array<std::string, 1> drop = {std::string(text.begin(), text.end())};
+            auto *panel = dynamic_cast<asset_browser_panel *>(workspace.find_panel(asset_browser_panel::REGISTRY_NAME));
+            REQUIRE(panel != nullptr);
+            editor_test::put_off_pictures(editor, 8);
+            panel->import_files(editor.context(), drop);
+            for (int frame = 0; frame < 3; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+            REQUIRE(kit::current()->record().find(asset_browser_panel::IMPORT_DIALOG_KEY) != nullptr);
+            press_play();
+            CHECK_FALSE(editor.context().imports().has_waiting_action());
+            CHECK(panel->has_pending_import());
+            editor.pump(5);
+            CHECK(editor.context().play().is_editing());
+        }
+        editor.context().imports().set_clock(nullptr);
+    }
+
+    TEST_CASE("editor_workspace - a scene that waited for its import and does not open says why in a message") {
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        editor.log().allow_errors();
+        (void) editor.ok("scene.save");
+        const std::filesystem::path broken = editor.project_directory() / "assets" / "scenes" / "broken.scene.json";
+        std::ofstream(broken, std::ios::binary) << "<<<<<<< ours\n{}\n=======\n";
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        editor_test::put_off_pictures(editor, 0);
+        REQUIRE(editor.context().imports().running());
+        CONJURE_REQUIRE_OK(workspace.request_open_scene(editor.context(), "scenes/broken.scene.json"));
+        CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
+        editor.pump(1);
+        REQUIRE(popup_open(editor, workspace, scope, "message"));
+        REQUIRE(popup_open(editor, workspace, scope, "message"));
+        CHECK(editor.context().scene_path() == editor_test::TEST_SCENE);
+        // The same text as without a wait.
+        const core::result<void> direct = workspace.request_open_scene(editor.context(), "scenes/broken.scene.json");
+        REQUIRE_FALSE(direct.has_value());
+        bool isSaid = false;
+        for (const kit::record_item &item : kit::current()->record().items()) {
+            isSaid = isSaid || (item.kind == kit::widget_kind::LABEL &&
+                                kit::current()->record().text_of(item) == direct.get_error().message());
+        }
+        CHECK(isSaid);
+        click_dialog_button(editor, workspace, scope, "message", "confirm");
+        CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
+    }
+
+    TEST_CASE("editor_workspace - a scene that waited asks about what a client left unsaved meanwhile") {
+        // The client's edit ran first and was answered ok; opening the scene then threw it away without a question.
+        const editor_test::busy_clock busy = {};
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.new", core::json::object({{"name", "other"}, {"path", "scenes/other.scene.json"}}));
+        (void) editor.ok("scene.save");
+        const std::filesystem::path wanted = editor_test::test_scene_file(editor);
+        editor.context().imports().set_clock(&busy);
+        editor_test::loopback_session session(editor);
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        std::ofstream(wanted, std::ios::binary | std::ios::app) << "\n";
+        editor_test::put_off_pictures(editor, 6);
+        const auto send = [&session](std::string_view command, core::json::document args) {
+            protocol_request request = {};
+            request.id = make_id(1);
+            request.command = std::string(command);
+            request.args = std::move(args);
+            session.client().send_raw(serialise(request) + "\n");
+        };
+        const auto entities = [&editor]() {
+            return editor.ok("entity.find", core::json::object({{"name", "of_the_client"}})).root()["total"].as_u64();
+        };
+        CONJURE_REQUIRE_OK(workspace.request_open_scene(editor.context(), editor_test::TEST_SCENE));
+        REQUIRE(editor.context().imports().has_waiting_action());
+        send("entity.create", core::json::object({{"name", "of_the_client"}}));
+        SUBCASE("the question comes up, and the edit is there until it is answered") {
+            REQUIRE(editor_test::pump_until(editor, [&editor]() {
+                return !editor.context().imports().has_waiting_action();
+            }));
+            CHECK(editor.context().scene_path() == "assets://scenes/other.scene.json");
+            CHECK(entities() == 1);
+            for (int frame = 0; frame < 3; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+            CHECK(workspace.unsaved_prompt_pending());
+            CHECK(entities() == 1);
+            CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::DISCARD));
+            CHECK(editor.context().scene_path() == editor_test::TEST_SCENE);
+        }
+        SUBCASE("saved by the client, there is nothing to ask") {
+            send("scene.save", core::json::document::object());
+            REQUIRE(editor_test::pump_until(editor, [&editor]() {
+                return !editor.context().imports().has_waiting_action();
+            }));
+            CHECK(editor.context().scene_path() == editor_test::TEST_SCENE);
+            draw_frame(editor, workspace, scope);
+            CHECK_FALSE(workspace.unsaved_prompt_pending());
+        }
+        editor.context().imports().set_clock(nullptr);
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("editor_workspace - a scene whose files wait for their import opens once they are imported") {
+        constexpr const char *WAIT_DIALOG = "import_wait";
+        const editor_test::busy_clock busy = {};
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        const std::filesystem::path wall = editor.project_directory() / "assets" / "wall.png";
+        (void) editor_test::write_tiny_png(wall);
+        const std::string texture(
+          editor.ok("asset.import", core::json::object({{"source", "wall.png"}})).root()["uuid"].as_string("")
+        );
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", editor.create_entity("Wall")},
+          {"type", "sprite"},
+          {"value", core::json::object({{"texture", texture}})},
+        }));
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.new", core::json::object({{"name", "other"}, {"path", "scenes/other.scene.json"}}));
+        (void) editor.ok("scene.save");
+        editor.context().imports().set_clock(&busy);
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        const auto is_open = [&editor]() {
+            return editor.context().scene_path() == editor_test::TEST_SCENE;
+        };
+        SUBCASE("one small file: right after it, before the other files") {
+            std::ofstream(wall, std::ios::binary | std::ios::app) << "x";
+            editor_test::put_off_pictures(editor, 6);
+            CONJURE_REQUIRE_OK(workspace.request_open_scene(editor.context(), editor_test::TEST_SCENE));
+            CHECK_FALSE(is_open());
+            editor.pump(1);
+            CHECK(is_open());
+            CHECK(editor.context().imports().progress().remaining == 6);
+        }
+        SUBCASE("a large one: with the dialog, which names it") {
+            editor_test::write_large_png(wall);
+            editor_test::put_off_pictures(editor, 6);
+            CONJURE_REQUIRE_OK(workspace.request_open_scene(editor.context(), editor_test::TEST_SCENE));
+            editor.pump(1);
+            CHECK_FALSE(is_open());
+            REQUIRE(popup_open(editor, workspace, scope, WAIT_DIALOG));
+            REQUIRE(popup_open(editor, workspace, scope, WAIT_DIALOG));
+            CHECK(find_text(kit::widget_kind::DIALOG, "Importing assets before opening the scene") != nullptr);
+            CHECK(find_text(kit::widget_kind::PROGRESS, "0 of 1") != nullptr);
+            editor.pump(background_imports::NAMED_TICKS);
+            CHECK(is_open());
+        }
+        SUBCASE("only files it does not use: at once") {
+            editor_test::put_off_pictures(editor, 6);
+            CONJURE_REQUIRE_OK(workspace.request_open_scene(editor.context(), editor_test::TEST_SCENE));
+            CHECK(is_open());
+        }
+        editor.context().imports().set_clock(nullptr);
+    }
+#endif
+
     TEST_CASE("editor_workspace - opening a scene asks first while the scene has unsaved changes") {
         editor_test::headless_editor editor = {};
         (void) editor.create_entity("Saved");

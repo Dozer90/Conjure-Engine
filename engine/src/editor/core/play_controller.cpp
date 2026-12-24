@@ -81,6 +81,16 @@ namespace conjure::editor {
               "play.start: a project.open is pending; play after the engine has restarted"
             );
         }
+        // A script can load any asset, and one whose import waits would be imported inside that load.
+        if (mContext->imports().running()) {
+            return core::make_error(
+              protocol_error_code::BUSY,
+              std::format(
+                "play.start: {} asset(s) wait for their import; play once they are done",
+                mContext->imports().progress().remaining
+              )
+            );
+        }
         core::result<scene::scene_snapshot> snapshot = scene::capture(mContext->scene());
         if (!snapshot.has_value()) {
             return core::make_error(

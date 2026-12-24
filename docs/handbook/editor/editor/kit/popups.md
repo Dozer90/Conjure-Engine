@@ -104,6 +104,12 @@ class layout_host;
 
 ### Public
 
+#### `kit::any_modal_open` {#function-kit-any-modal-open}
+
+<div class="function-declaration" id="function-kit-any-modal-open-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> any_modal_open() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True while a modal dialog is open, whoever opened it: something waits for an answer. False without a current ImGui context.</p>
+
 #### `kit::any_popup_open` {#function-kit-any-popup-open}
 
 <div class="function-declaration" id="function-kit-any-popup-open-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> any_popup_open() <span class="k">noexcept</span>;</code></pre></div>
