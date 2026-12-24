@@ -17,8 +17,8 @@
 
 // Undo as inverse commands (docs/design/04_editor.md D3, 2.2). An entry holds the inverses (applied in reverse
 // by history.undo) and the replays (applied forwards by history.redo); the dispatcher records one entry per
-// mutating command, or appends to the client's open transaction / the running batch. Depth 1024, 256 MiB of
-// serialised arguments (oldest evicted first), coalescing of drag-style edits, frozen during play.
+// mutating command, or appends to the client's open transaction / the running batch. Depth 1024, about 256 MiB of
+// arguments (oldest evicted first), coalescing of drag-style edits, frozen during play.
 
 namespace conjure::editor {
 
@@ -39,7 +39,7 @@ namespace conjure::editor {
         std::vector<command_request> redo = {};             // replays, applied forwards
         u64 coalesceKey = 0;
         u32 clientId = 0;
-        usize byteSize = 0;                                 // serialised size of undo + redo arguments
+        usize byteSize = 0;                                 // approximate size of undo + redo (undo_stack::measure)
         undo_source source = undo_source::EDITOR;           // set by the stack as the entry is pushed
         // false for an entry pushed without its replays (too large to keep for redo): history.undo drops the redo
         // tail once it has applied it, wholly or in part (drop_redo_tail), so a later redo never replays steps that
@@ -197,7 +197,7 @@ namespace conjure::editor {
             }
 
             /// <summary>
-            /// Serialised bytes currently held.
+            /// Approximate bytes currently held.
             /// </summary>
             [[nodiscard]] usize byte_size() const noexcept {
                 return mBytes;
@@ -231,7 +231,8 @@ namespace conjure::editor {
             void clear();
 
             /// <summary>
-            /// The serialised byte size an entry accounts for.
+            /// The size an entry accounts for: its label, its command names and about what their arguments would take
+            /// as JSON text. Nothing is written out for it.
             /// </summary>
             [[nodiscard]] static usize measure(const undo_entry &entry);
 

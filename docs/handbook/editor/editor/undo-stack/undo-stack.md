@@ -83,7 +83,7 @@ class CONJURE_API undo_stack
 
 <div class="function-declaration" id="function-byte-size-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-usize">usize</a> byte_size() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Serialised bytes currently held.</p>
+<p>Approximate bytes currently held.</p>
 
 #### `can_redo` {#function-can-redo}
 
@@ -162,7 +162,7 @@ class CONJURE_API undo_stack
 <div class="function-declaration" id="function-measure-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../../engine/core/types.html#symbol-usize">usize</a> measure(
     <span class="k">const</span> <a href="undo-entry.html">undo_entry</a> &amp;entry);</code></pre></div>
 
-<p>The serialised <code><a href="../../../engine/core/types.html#symbol-byte">byte</a></code> size an entry accounts for.</p>
+<p>The size an entry accounts for: its label, its command names and about what their arguments would take as JSON text. Nothing is written out for it.</p>
 
 #### `pop_for_redo` {#function-pop-for-redo}
 

@@ -7,8 +7,66 @@
 #include <algorithm>
 #include <format>
 #include <utility>
+#include <vector>
 
 namespace conjure::editor {
+
+    namespace {
+        /// <summary>
+        /// About what 'root' would take as JSON text, without writing that text: the arguments of one step can hold
+        /// megabytes, and a drag measures its step every frame. Walks with its own stack, as documents may nest to
+        /// any depth.
+        /// </summary>
+        [[nodiscard]] usize approximate_size(const core::json::value &root) {
+            constexpr usize NULL_SIZE = 4;
+            constexpr usize BOOL_SIZE = 5;
+            constexpr usize NUMBER_SIZE = 8;
+            constexpr usize ENDS_SIZE = 2;      // the quotes of a string, the brackets of an array or an object
+            constexpr usize KEY_SIZE = 3;       // the quotes and the colon of a key
+            usize bytes = 0;
+            std::vector<core::json::value> pending = {root};
+            while (!pending.empty()) {
+                const core::json::value item = pending.back();
+                pending.pop_back();
+                switch (item.type()) {
+                    case core::json::json_type::NULL_VALUE:
+                        bytes += NULL_SIZE;
+                        break;
+                    case core::json::json_type::BOOL:
+                        bytes += BOOL_SIZE;
+                        break;
+                    case core::json::json_type::NUMBER:
+                        bytes += NUMBER_SIZE;
+                        break;
+                    case core::json::json_type::STRING:
+                        bytes += item.as_string().size() + ENDS_SIZE;
+                        break;
+                    case core::json::json_type::ARRAY:
+                        bytes += ENDS_SIZE + item.size();
+                        for (const core::json::value element : item) {
+                            pending.push_back(element);
+                        }
+                        break;
+                    case core::json::json_type::OBJECT:
+                        bytes += ENDS_SIZE + item.size();
+                        for (const auto [key, member] : item.members()) {
+                            bytes += key.size() + KEY_SIZE;
+                            pending.push_back(member);
+                        }
+                        break;
+                }
+            }
+            return bytes;
+        }
+
+        [[nodiscard]] usize size_of(const command_inverse &inverse) {
+            return inverse.name.size() + approximate_size(inverse.args.root());
+        }
+
+        [[nodiscard]] usize size_of(const command_request &replay) {
+            return replay.name.size() + approximate_size(replay.args.root());
+        }
+    }
 
     /*===========================================================================*/
     /*===========================================================================*/
@@ -31,10 +89,10 @@ namespace conjure::editor {
     usize undo_stack::measure(const undo_entry &entry) {
         usize bytes = entry.label.size();
         for (const command_inverse &inverse : entry.undo) {
-            bytes += inverse.name.size() + inverse.args.to_string().size();
+            bytes += size_of(inverse);
         }
         for (const command_request &replay : entry.redo) {
-            bytes += replay.name.size() + replay.args.to_string().size();
+            bytes += size_of(replay);
         }
         return bytes;
     }
@@ -80,9 +138,9 @@ namespace conjure::editor {
               support::merge_file_edits(top.redo.front(), replay)
             ) {
                 mBytes -= top.byteSize;
-                top.redo.front() = std::move(replay);
-                top.byteSize = measure(top);
+                top.byteSize = top.byteSize - size_of(top.redo.front()) + size_of(replay);
                 mBytes += top.byteSize;
+                top.redo.front() = std::move(replay);
                 ++mRevision;
                 return;
             }

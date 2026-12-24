@@ -1,3 +1,4 @@
+#include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/doctest.h"
 
 #include "editor_test_support.h"
@@ -10,6 +11,8 @@
 
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 // undo_stack.h: recording, cursor movement, transactions, coalescing, the budget and entries that cannot be redone.
 
@@ -189,6 +192,43 @@ TEST_SUITE("editor/undo_stack") {
         stack.record(replay_of("test.other"), inverse_of("test.other"), "d", 2, 0);
         stack.record(replay_of("test.other"), inverse_of("test.other"), "e", 2, 0);
         CHECK(stack.size() == 5);
+    }
+
+    TEST_CASE("regression - F497 a coalesced record does not serialise its entry") {
+        constexpr i64 FRAMES = 20;
+        constexpr usize LARGE = 64 * KIB;
+        const std::string text(LARGE, 'x');
+        std::vector<command_request> replays = {};
+        std::vector<command_inverse> inverses = {};
+        for (i64 frame = 0; frame <= FRAMES; ++frame) {
+            replays.push_back(replay_of("test.set", frame));
+            replays.back().args.set("text", std::string_view(text));
+            inverses.push_back(inverse_of("test.set", frame));
+        }
+        undo_stack stack = {};
+        stack.record(std::move(replays.front()), std::move(inverses.front()), "drag", 1, 7);
+        const testing::allocation_scope scope = {};
+        for (usize frame = 1; frame < replays.size(); ++frame) {
+            stack.record(std::move(replays[frame]), std::move(inverses[frame]), "drag", 1, 7);
+        }
+        CHECK(scope.allocated_bytes() < LARGE);
+        CHECK(stack.size() == 1);
+    }
+
+    TEST_CASE("undo_stack - the size of a coalesced entry equals its measure") {
+        undo_stack stack = {};
+        record_simple(stack, "before");
+        for (const usize length : {usize{10}, usize{4000}, usize{3}}) {
+            command_request replay = replay_of("test.set");
+            const std::string text(length, 'x');
+            replay.args.set("list", core::json::array({std::string_view(text), 1.5, true, nullptr}));
+            stack.record(std::move(replay), inverse_of("test.set"), "drag", 1, 7);
+            REQUIRE(stack.size() == 2);
+            const undo_entry &top = *stack.entries().back();
+            CHECK(top.byteSize == undo_stack::measure(top));
+            CHECK(top.byteSize > length);
+            CHECK(stack.byte_size() == stack.entries().front()->byteSize + top.byteSize);
+        }
     }
 
     TEST_CASE("undo_stack - the byte budget evicts the oldest entries") {
