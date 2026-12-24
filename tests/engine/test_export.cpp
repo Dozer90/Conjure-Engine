@@ -4596,6 +4596,51 @@ TEST_SUITE("engine/export") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("export_pipeline - CONTENT_NOTICES.txt has one entry for the fonts that share a notice, and each font's "
+              "NOTICE file") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_ui_notices");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const project loaded = export_ui_project(directory, EXPORT_UI_TITLE, "");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/fonts/MIT.txt", "The licence of two fonts.\n"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/fonts/APACHE.txt", "The licence of the third.\n"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/fonts/NOTICE", "What its author asks to pass on.\n"));
+        constexpr std::string_view SHARED = R"("licence": {"type": "MIT", "file": "MIT.txt", "copyright": "(c) A"})";
+        constexpr std::string_view APACHE =
+          R"("licence": {"type": "Apache-2.0", "file": "APACHE.txt", "copyright": "(c) B", "noticeFile": "NOTICE"})";
+        export_ui_font(directory, "title", std::format(
+          R"("name": "Title", {}, {}, "fallback": ["assets://fonts/body.font.json", "assets://fonts/names.font.json"])",
+          SHARED,
+          EXPORT_UI_DYNAMIC
+        ));
+        export_ui_font(directory, "body", std::format(R"("name": "Body", {}, {})", SHARED, EXPORT_UI_DYNAMIC));
+        export_ui_font(directory, "names", std::format(R"("name": "Names", {}, {})", APACHE, EXPORT_UI_DYNAMIC));
+        std::string interId = {};
+        CONJURE_REQUIRE_OK(export_ui_run(loaded, outputDir, interId));
+
+        const std::string text = file_text(outputDir / export_pipeline::CONTENT_NOTICES_FILE_NAME);
+        CAPTURE(text);
+        constexpr std::string_view RULE =
+          "================================================================================";
+        const std::string expected = std::format(
+          "   1. Body (assets://fonts/body.font.json)\n"
+          "      Title (assets://fonts/title.font.json)\n"
+          "   2. Names (assets://fonts/names.font.json)\n"
+          "\n{0}\n"
+          "1. Body (assets://fonts/body.font.json)\n"
+          "   Title (assets://fonts/title.font.json)\n"
+          "{0}\n"
+          "MIT License\n(c) A\n\nThe licence of two fonts.\n"
+          "\n{0}\n"
+          "2. Names (assets://fonts/names.font.json)\n"
+          "{0}\n"
+          "Apache License 2.0\n(c) B\n\nThe licence of the third.\n\nWhat its author asks to pass on.\n",
+          RULE
+        );
+        CHECK(text.ends_with(std::format("\n\n{}", expected)));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
     TEST_CASE("export_pipeline - a game whose families are RASTER and SDF ships no conjure_freetype and no engine "
               "asset") {
         log_capture logs = {};

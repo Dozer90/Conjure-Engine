@@ -1514,9 +1514,18 @@ namespace {
     }
 
     /// <summary>
+    /// An entry of the content notices: the assets that share a notice's text, each by the notice's heading line.
+    /// </summary>
+    struct content_notice {
+        std::vector<std::string_view> headings = {};
+        std::string_view text = {};
+    };
+
+    /// <summary>
     /// The text of export_pipeline::CONTENT_NOTICES_FILE_NAME for the cook's notices (assets::cook_report::notices:
-    /// a heading line, then the notice's text), numbered in the cook's order: a list of the headings, then each
-    /// notice under its heading framed by rules, as THIRD_PARTY_NOTICES.txt lays out its entries.
+    /// a heading line, then the notice's text): notices with the same text are one entry, in the cook's order of its
+    /// first heading (docs/design/19_ui_system.md 12.1.10). A numbered list of the entries' headings comes first, then
+    /// each entry under its headings framed by rules, as THIRD_PARTY_NOTICES.txt lays out its entries.
     /// </summary>
     [[nodiscard]] std::string content_notices_text(std::span<const std::string> notices) {
         constexpr std::string_view RULE =
@@ -1528,18 +1537,35 @@ namespace {
                            "Their licences ask that these notices travel with every copy of the game; the export\n"
                            "wrote them from the licences the assets declare.\n"
                            "\n";
-        const auto headingOf = [](std::string_view notice) {
-            return notice.substr(0, notice.find('\n'));
-        };
-        for (usize index = 0; index < notices.size(); ++index) {
-            text += std::format("{:>4}. {}\n", index + 1, headingOf(notices[index]));
+        std::vector<content_notice> entries = {};
+        for (const std::string_view notice : notices) {
+            const usize end = std::min(notice.find('\n'), notice.size());
+            const std::string_view noticeText = notice.substr(std::min(end + 1, notice.size()));
+            auto entry = std::find_if(entries.begin(), entries.end(), [noticeText](const content_notice &known) {
+                return known.text == noticeText;
+            });
+            if (entry == entries.end()) {
+                entry = entries.insert(entries.end(), content_notice{.text = noticeText});
+            }
+            entry->headings.push_back(notice.substr(0, end));
         }
-        for (usize index = 0; index < notices.size(); ++index) {
-            const std::string_view notice = notices[index];
-            text += std::format("\n{}\n{}. {}\n{}\n", RULE, index + 1, headingOf(notice), RULE);
-            const usize body = notice.find('\n');
-            if (body != std::string_view::npos) {
-                text += notice.substr(body + 1);
+        // An entry's headings, one a line, under each other after its number.
+        const auto add_headings = [&text](const content_notice &entry, const std::string &number) {
+            for (usize index = 0; index < entry.headings.size(); ++index) {
+                text += index == 0 ? number : std::string(number.size(), ' ');
+                text += entry.headings[index];
+                text += '\n';
+            }
+        };
+        for (usize index = 0; index < entries.size(); ++index) {
+            add_headings(entries[index], std::format("{:>4}. ", index + 1));
+        }
+        for (usize index = 0; index < entries.size(); ++index) {
+            text += std::format("\n{}\n", RULE);
+            add_headings(entries[index], std::format("{}. ", index + 1));
+            text += std::format("{}\n", RULE);
+            if (!entries[index].text.empty()) {
+                text += entries[index].text;
                 text += '\n';
             }
         }

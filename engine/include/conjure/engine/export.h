@@ -420,8 +420,9 @@ namespace conjure::engine {
 
             /// <summary>
             /// The file step 2 writes into the output when a cooked asset's licence asks for a notice: one entry per
-            /// notice the cook's export inspectors gave (a font's family, licence, copyright and licence text), in
-            /// the cook's sorted order (docs/design/19_ui_system.md 12.1.10).
+            /// text of the notices the cook's export inspectors gave (a font's licence, copyright and licence text),
+            /// under the names of the assets that share it (a font's family and document), in the cook's sorted order
+            /// (docs/design/19_ui_system.md 12.1.10).
             /// </summary>
             static constexpr std::string_view CONTENT_NOTICES_FILE_NAME = "CONTENT_NOTICES.txt";
 

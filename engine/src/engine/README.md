@@ -359,16 +359,16 @@ the report's notes name a node by its name (`ui::text_node::name`), or by its id
 
 Step 2 writes `CONTENT_NOTICES.txt` (`export_pipeline::CONTENT_NOTICES_FILE_NAME`, 19 12.1.10) when the cook's export
 inspectors gave notices (`cook_report::notices`: a cooked font's family, licence, copyright and licence text). It holds
-a numbered list of the headings, then each notice in full. Step 5 copies the library of each runtime component the cook
-needs (`cook_report::runtimeComponents`, e.g. `freetype` for a DYNAMIC family) and appends that component's
-`THIRD_PARTY_NOTICES.<id>.txt` to the game's `THIRD_PARTY_NOTICES.txt` after a blank line. A missing library or
-fragment fails the export as `EXPORT_FAILED`, naming `copy_runtime`, the component and the file. Step 6 lists each
-copied component in `runtime_components` with its file identity. An export that copies no runtime ships and lists no
-component, and warns that the game lacks it. `export_report::notes` say why an optional piece ships: the default family
-and the first node that uses it, the engine font of `ui.engine_font_fallback` unless a document names it, and each
-component with the asset that needs it and, for a font no document names, why that font is cooked
-(`export_font_use::reason_for`: the default's node, the font whose fallback chain reaches it, or the setting). Each
-note is logged once at INFO with the `export: ` prefix.
+a numbered list of the headings, then each notice in full; fonts whose notices have the same text share one entry. Step
+5 copies the library of each runtime component the cook needs (`cook_report::runtimeComponents`, e.g. `freetype` for a
+DYNAMIC family) and appends that component's `THIRD_PARTY_NOTICES.<id>.txt` to the game's `THIRD_PARTY_NOTICES.txt`
+after a blank line. A missing library or fragment fails the export as `EXPORT_FAILED`, naming `copy_runtime`, the
+component and the file. Step 6 lists each copied component in `runtime_components` with its file identity. An export
+that copies no runtime ships and lists no component, and warns that the game lacks it. `export_report::notes` say why
+an optional piece ships: the default family and the first node that uses it, the engine font of
+`ui.engine_font_fallback` unless a document names it, and each component with the asset that needs it and, for a font
+no document names, why that font is cooked (`export_font_use::reason_for`: the default's node, the font whose fallback
+chain reaches it, or the setting). Each note is logged once at INFO with the `export: ` prefix.
 
 Step 5 also ships the licence notices (06 D15, code sweep F200): `THIRD_PARTY_NOTICES.txt`
 (`export_pipeline::NOTICES_FILE_NAME`), which every build writes next to `conjure_runtime` with Conjure's own
