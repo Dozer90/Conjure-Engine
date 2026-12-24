@@ -196,7 +196,8 @@ namespace conjure::core::vfs::internal {
 
     /// <summary>
     /// The system's part of vfs::move_native_entry, whose comment has the rule: 'target' was free a moment ago and the
-    /// folder above it exists. 'displayPath' is the source in messages.
+    /// folder above it exists. ALREADY_EXISTS when something has come there since. 'displayPath' is the source in
+    /// messages.
     /// </summary>
     [[nodiscard]] result<void> move_entry(
       const std::filesystem::path &source,

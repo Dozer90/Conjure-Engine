@@ -35,6 +35,20 @@ namespace {
         return make_error(error_code::IO_FAILURE, std::format("{} '{}': {}", operation, displayPath, code.message()));
     }
 
+    // rename(2) that fails with EEXIST instead of replacing 'target'. ENOSYS where the system has none.
+    int rename_to_free(const std::filesystem::path &source, const std::filesystem::path &target) noexcept {
+#if defined(RENAME_NOREPLACE)
+        return ::renameat2(AT_FDCWD, source.c_str(), AT_FDCWD, target.c_str(), RENAME_NOREPLACE);
+#elif defined(RENAME_EXCL)
+        return ::renamex_np(source.c_str(), target.c_str(), RENAME_EXCL);
+#else
+        static_cast<void>(source);
+        static_cast<void>(target);
+        errno = ENOSYS;
+        return -1;
+#endif
+    }
+
     // Writes all of 'data' at the descriptor's file position. Returns the errno value, 0 when every
     // byte was taken.
     int write_all(int descriptor, std::span<const std::byte> data) noexcept {
@@ -351,8 +365,19 @@ result<void> internal::move_entry(
   const std::filesystem::path &target,
   std::string_view displayPath
 ) {
-    if (::rename(source.c_str(), target.c_str()) != 0) {
+    int moved = rename_to_free(source, target);
+    if (moved != 0 && (errno == EINVAL || errno == ENOSYS || errno == ENOTSUP)) {
+        // A file system or a kernel without such a rename (NFS): then what came to 'target' in this moment is lost.
+        moved = ::rename(source.c_str(), target.c_str());
+    }
+    if (moved != 0) {
         const int errorNumber = errno;
+        if (errorNumber == EEXIST) {
+            return make_error(
+              error_code::ALREADY_EXISTS,
+              std::format("'{}' is already there", path_to_utf8(target))
+            );
+        }
         if (errorNumber == ENOENT || errorNumber == ENOTDIR) {
             return not_found(displayPath);
         }

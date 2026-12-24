@@ -67,6 +67,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <random>
@@ -820,9 +821,12 @@ TEST_SUITE("editor/commands_asset_prefab") {
         const auto first = read_tree(folder);
         write_file(editor.project_directory() / "incoming.gltf", padded_to_undo_file(renamed_triangle()));
         (void) editor.ok("asset.import", tree_import_args(true));
+        const auto second = read_tree(folder);
         std::string_view name = "";
+        bool prefabRescued = false;
         SUBCASE("the model") {
             name = "tree.gltf";
+            prefabRescued = true;       // without its model nothing could generate the newer prefab again
         }
         SUBCASE("the prefab") {
             name = "tree.prefab.json";
@@ -840,7 +844,73 @@ TEST_SUITE("editor/commands_asset_prefab") {
         REQUIRE(std::filesystem::remove(folder / name));
         (void) editor.ok("history.undo");
         CHECK(read_tree(folder) == first);
-        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / ".conjure" / "recovered"));
+        const auto recovered = editor.project_directory() / ".conjure" / "recovered";
+        REQUIRE(std::filesystem::exists(recovered) == prefabRescued);
+        if (prefabRescued) {
+            const std::filesystem::directory_iterator files(recovered);
+            CHECK(std::distance(begin(files), end(files)) == 1);
+            CHECK(editor_test::read_text_file(recovered / "tree.prefab.json") == second.prefab);
+        }
+    }
+
+    TEST_CASE("regression - F756 a refused undo of a large pair without its model can be tried again") {
+        editor_test::headless_editor editor = {};
+        const auto folder = editor.project_directory() / "assets" / "props";
+        import_large_tree(editor);
+        const auto first = read_tree(folder);
+        write_file(editor.project_directory() / "incoming.gltf", padded_to_undo_file(renamed_triangle()));
+        (void) editor.ok("asset.import", tree_import_args(true));
+        const auto second = read_tree(folder);
+        const auto cursor = editor.context().undo().cursor();
+        REQUIRE(std::filesystem::remove(folder / "tree.gltf"));
+        {
+            const editor_test::replace_blocker blocked(folder / "tree.prefab.json");
+            if (!blocked.active()) {
+                return;
+            }
+            CHECK(editor.fail("history.undo") == protocol_error_code::IO_ERROR);
+        }
+        CHECK(editor.context().undo().cursor() == cursor);
+        CHECK_FALSE(std::filesystem::exists(folder / "tree.gltf"));
+        CHECK(editor_test::read_text_file(folder / "tree.prefab.json") == second.prefab);
+        CHECK(tree_undo_files(editor) == 2);
+        CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        CHECK(read_tree(folder) == first);
+    }
+
+    TEST_CASE("regression - F756 undo of import settings waits for a model that is gone") {
+        editor_test::headless_editor editor = {};
+        const auto folder = editor.project_directory() / "assets" / "props";
+        import_large_tree(editor);
+        const auto first = read_tree(folder);
+        (void) editor.ok("asset.import", core::json::object({
+          {"source", TREE_MODEL}, {"options", core::json::object({{"scale", 2.0}})},
+        }));
+        const auto second = read_tree(folder);
+        REQUIRE(second.modelMeta != first.modelMeta);
+        REQUIRE(second.prefab != first.prefab);
+        REQUIRE(tree_undo_files(editor) == 1);
+        const auto away = editor.project_directory() / "away";
+        std::filesystem::create_directory(away);
+        for (const std::string_view name : {"tree.gltf", "tree.gltf.meta"}) {
+            std::filesystem::rename(folder / name, away / name);
+        }
+        {
+            const testing::log_capture logs = {};
+            (void) editor.ok("history.undo");
+            CHECK(logs.contains(core::log_level::WARN, "Put it back as it was"));
+        }
+        CHECK_FALSE(std::filesystem::exists(folder / "tree.gltf"));
+        CHECK_FALSE(std::filesystem::exists(folder / "tree.gltf.meta"));
+        CHECK(editor_test::read_text_file(folder / "tree.prefab.json") == second.prefab);
+        CHECK(tree_undo_files(editor) == 1);
+        // What the message says.
+        for (const std::string_view name : {"tree.gltf", "tree.gltf.meta"}) {
+            std::filesystem::rename(away / name, folder / name);
+        }
+        (void) editor.ok("history.redo");
+        (void) editor.ok("history.undo");
+        CHECK(read_tree(folder) == first);
     }
 
     TEST_CASE("asset.import - a model and its model prefab too large to undo together are refused as a whole") {
@@ -1758,7 +1828,7 @@ TEST_SUITE("editor/commands_asset_prefab") {
             CHECK_FALSE(std::filesystem::exists(root / "stone.cmat"));
             CHECK_FALSE(std::filesystem::exists(root / "stone.cmat.meta"));
             CHECK(database.asset_path_of(*id) == previous);
-            CHECK(logs.contains(core::log_level::WARN, "Move it away, then Redo, then Undo"));
+            CHECK(logs.contains(core::log_level::WARN, "Move it back to 'assets://stone.cmat'"));
             CHECK_FALSE(logs.contains(core::log_level::WARN, "until the path is free"));
         } else {
             CHECK(logs.count(core::log_level::WARN) == 0);

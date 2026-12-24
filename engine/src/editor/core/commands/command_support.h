@@ -549,6 +549,8 @@ namespace conjure::editor::support {
         bool outsideSettings = false;
         bool modelGone = false;
         bool prefabGone = false;
+        bool modelFree = false;         // the file was gone and its place free, so its undo went ahead (is_place_free)
+        bool prefabFree = false;
 
         /// <summary>
         /// A failed model import can be retried if both files and records are still as they were before replay.

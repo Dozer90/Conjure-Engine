@@ -972,6 +972,149 @@ TEST_SUITE("editor/asset_undo_files") {
         CHECK_FALSE(std::filesystem::exists(recovered_folder(editor)));
     }
 
+    TEST_CASE("regression - F756 a deletion of a large file renamed on disk can be redone") {
+        editor_test::headless_editor editor = {};
+        const std::string text = padded_material(0.5f);
+        import_text(editor, "large.cmat", text);
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        std::string name = "large.cmat";
+        for (const std::string_view next : {"second.cmat", "third.cmat", "fourth.cmat"}) {
+            CAPTURE(next);
+            const std::string renamed(next);
+            std::filesystem::rename(asset_file(editor, name), asset_file(editor, renamed));
+            std::filesystem::rename(asset_file(editor, name + ".meta"), asset_file(editor, renamed + ".meta"));
+            CONJURE_REQUIRE_OK(database.scan());
+            name = renamed;
+            const std::filesystem::path file = asset_file(editor, name);
+            const testing::log_capture logs = {};
+            delete_asset(editor, name);
+            for (usize round = 0; round < 2; ++round) {
+                CAPTURE(round);
+                (void) editor.ok("history.undo");
+                CHECK(editor_test::read_text_file(file) == text);
+                (void) editor.ok("history.redo");
+                CHECK_FALSE(std::filesystem::exists(file));
+            }
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::read_text_file(file) == text);
+            CHECK(logs.count(core::log_level::WARN) == 0);
+        }
+        CHECK_FALSE(std::filesystem::exists(recovered_folder(editor)));
+    }
+
+    TEST_CASE("regression - F756 a change that failed leaves a large file the one an earlier step knows") {
+        editor_test::headless_editor editor = {};
+        editor.log().allow_errors();
+        // In the project before the editor saw it, so nothing but a deletion has given it a number.
+        const std::string text = padded_material(0.25f);
+        const std::filesystem::path file = asset_file(editor, "large.cmat");
+        write_file(file, text);
+        (void) editor.ok("asset.import", core::json::object({{"source", "large.cmat"}}));
+        delete_asset(editor, "large.cmat");
+        (void) editor.ok("history.undo");
+        REQUIRE(editor_test::read_text_file(file) == text);
+        SUBCASE("an import over it") {
+            const std::filesystem::path source = editor.project_directory() / "incoming" / "broken.cmat";
+            write_file(source, R"({"name": "broken", "alphaMode": "sideways"})");
+            REQUIRE_FALSE(editor.send("asset.import", core::json::object({
+              {"source", source.generic_string()}, {"destination", "large.cmat"}, {"overwrite", true},
+            })).ok);
+        }
+        SUBCASE("asset.set") {
+            REQUIRE_FALSE(editor.send("asset.set", core::json::object({
+              {"asset", "large.cmat"}, {"path", "alphaMode"}, {"value", "sideways"},
+            })).ok);
+        }
+        SUBCASE("a batch that had changed it") {
+            const core::json::document change = core::json::object({
+              {"asset", "large.cmat"}, {"path", "metallicFactor"}, {"value", 0.75},
+            });
+            const core::json::document commands = core::json::array({
+              core::json::object({{"cmd", "asset.set"}, {"args", change}}),
+              core::json::object({
+                {"cmd", "asset.delete"}, {"args", core::json::object({{"asset", "nothing.cmat"}})},
+              }),
+            });
+            REQUIRE_FALSE(editor.send("editor.batch", core::json::object({{"commands", commands}})).ok);
+        }
+        CHECK(editor_test::read_text_file(file) == text);
+        REQUIRE(editor.context().undo().can_redo());
+        const testing::log_capture logs = {};
+        (void) editor.ok("history.redo");
+        CHECK_FALSE(std::filesystem::exists(file));
+        CHECK(undo_files(editor).size() == 1);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == text);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        CHECK_FALSE(std::filesystem::exists(recovered_folder(editor)));
+    }
+
+    TEST_CASE("regression - F756 a redo of an import over a large file that failed can be tried again") {
+        editor_test::headless_editor editor = {};
+        editor.log().allow_errors();
+        const std::string before = padded_material(0.25f);
+        const std::string after = padded_material(0.75f);
+        import_text(editor, "large.cmat", before);
+        import_text(editor, "large.cmat", after);
+        const std::filesystem::path file = asset_file(editor, "large.cmat");
+        (void) editor.ok("history.undo");
+        const usize cursor = editor.context().undo().cursor();
+        {
+            // On Windows the asset can be replaced and its .meta cannot. On POSIX neither can.
+            const editor_test::replace_blocker blocker(asset_file(editor, "large.cmat.meta"));
+            if (!blocker.active()) {
+                return;
+            }
+            CHECK(editor.fail("history.redo") == protocol_error_code::IO_ERROR);
+        }
+        CHECK(editor_test::read_text_file(file) == before);
+        CHECK(editor.context().undo().cursor() == cursor);
+        const testing::log_capture logs = {};
+        for (usize round = 0; round < 2; ++round) {
+            CAPTURE(round);
+            (void) editor.ok("history.redo");
+            CHECK(editor_test::read_text_file(file) == after);
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::read_text_file(file) == before);
+        }
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        CHECK_FALSE(std::filesystem::exists(recovered_folder(editor)));
+    }
+
+    TEST_CASE("regression - F756 an undo of an import whose asset was moved says to move it back") {
+        editor_test::headless_editor editor = {};
+        const std::string before = padded_material(0.25f);
+        const std::string after = padded_material(0.75f, 64);
+        import_text(editor, "large.cmat", before);
+        import_text(editor, "large.cmat", after);
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto move = [&](std::string_view from, std::string_view to) {
+            for (const std::string_view extension : {"", ".meta"}) {
+                std::filesystem::rename(
+                  asset_file(editor, std::format("{}{}", from, extension)),
+                  asset_file(editor, std::format("{}{}", to, extension))
+                );
+            }
+            CONJURE_REQUIRE_OK(database.scan());
+        };
+        move("large.cmat", "moved.cmat");
+        {
+            const testing::log_capture logs = {};
+            (void) editor.ok("history.undo");
+            CHECK(logs.contains(core::log_level::WARN, "Move it back to 'assets://large.cmat'"));
+            CHECK_FALSE(logs.contains(core::log_level::WARN, "Move it away"));
+        }
+        CHECK(editor_test::read_text_file(asset_file(editor, "moved.cmat")) == after);
+        CHECK(undo_files(editor).size() == 1);
+        // What the message says.
+        move("moved.cmat", "large.cmat");
+        (void) editor.ok("history.redo");
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(asset_file(editor, "large.cmat")) == before);
+        REQUIRE(undo_files(editor).size() == 1);        // the one a redo needs
+        CHECK(editor_test::read_text_file(undo_files(editor).front()) == after);
+    }
+
     TEST_CASE("asset.restore - a file undo brings back never replaces one that came to its place") {
         editor_test::headless_editor editor = {};
         const std::string text = padded_material(0.5f);

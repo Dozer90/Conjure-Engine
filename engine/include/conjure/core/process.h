@@ -10,8 +10,8 @@
 #include <utility>
 #include <vector>
 
-// Child processes, the operating system's identifier of the calling process (current_process_id) and the name of
-// the computer it runs on (computer_name).
+// Child processes, the operating system's identifier of the calling process (current_process_id), whether another one
+// runs (is_process_running) and the name of the computer (computer_name).
 //
 //   process_desc desc = {};
 //   desc.executable = "dotnet";
@@ -301,6 +301,13 @@ namespace conjure::core {
     /// The operating system's identifier of the calling process (GetCurrentProcessId / getpid).
     /// </summary>
     [[nodiscard]] CONJURE_API u32 current_process_id() noexcept;
+
+    /// <summary>
+    /// Whether a process with the identifier 'processId' runs on this computer now, whoever started it. The system
+    /// gives the identifier of one that ended to a later one, so true does not say that it is the same. False for 0
+    /// and for a number no process can have.
+    /// </summary>
+    [[nodiscard]] CONJURE_API bool is_process_running(u32 processId) noexcept;
 
     /// <summary>
     /// The computer's own name in UTF-8, which tells it from others that share a folder with it (the DNS host name of

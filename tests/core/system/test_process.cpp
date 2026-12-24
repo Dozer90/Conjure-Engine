@@ -1364,6 +1364,26 @@ TEST_SUITE("core/process") {
         CHECK(reported == operating_system_process_id());
     }
 
+    TEST_CASE("process - is_process_running knows a process that runs from one that ended and one that never was") {
+        CHECK(is_process_running(current_process_id()));
+        CHECK_FALSE(is_process_running(0));
+        CHECK_FALSE(is_process_running(2'147'483'647));     // no system gives such a number
+        CHECK_FALSE(is_process_running(4'294'967'295));
+        // The first process of the system, which belongs to somebody else.
+        CHECK(is_process_running(CONJURE_PLATFORM_WINDOWS == 1 ? 4U : 1U));
+
+        result<process> started = process::start(child({"sleep", "10000"}));
+        REQUIRE(started.has_value());
+        const u32 id = started->process_id();
+        CHECK(is_process_running(id));
+#if CONJURE_PLATFORM_WINDOWS
+        CHECK_FALSE(is_process_running(id + 1));        // Windows itself takes it for the same process
+#endif
+        started->kill();
+        REQUIRE(started->wait().has_value());
+        CHECK_FALSE(is_process_running(id));
+    }
+
     TEST_CASE("process - computer_name is the calling computer's name, the same each time") {
         const std::string name = computer_name();
         CHECK_FALSE(name.empty());

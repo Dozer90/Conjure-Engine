@@ -533,11 +533,12 @@ namespace conjure::editor::support {
 
         /// <summary>
         /// Whether the file a step put in the place of another one is gone, and nothing else has the place: the undo
-        /// then brings the other one back all the same.
+        /// then brings the other one back all the same. Never for a step that only changed import settings, which has
+        /// no file to put there.
         /// </summary>
         [[nodiscard]] core::result<bool> is_place_free(editor_context &context, const asset_edit &edit) {
             const assets::asset_database *database = context.asset_database();
-            if (database == nullptr || edit.removal || !edit.previous.has_value() ||
+            if (database == nullptr || edit.removal || edit.settingsOnly || !edit.previous.has_value() ||
               (!edit.together.empty() && !model_pair(edit))) {
                 return false;
             }
@@ -714,6 +715,23 @@ namespace conjure::editor::support {
         }
 
         /// <summary>
+        /// The number of the contents that a command is about to take from 'filePath', to be handed on with the file
+        /// (undo_payload::set_contents): under another name nothing would find it again. History ('fromHistory') has
+        /// compared the file with its step by the noted number, so that one stays even if something but the contents
+        /// has changed since.
+        /// </summary>
+        [[nodiscard]] u64 contents_before(
+          editor_context &context,
+          const core::vfs::file_system &files,
+          std::string_view filePath,
+          bool fromHistory
+        ) {
+            undo_payload_store &store = context.undo_payloads();
+            const std::optional<u64> noted = fromHistory ? store.noted_contents(files, filePath) : std::nullopt;
+            return noted.has_value() ? *noted : store.contents_at(files, filePath);
+        }
+
+        /// <summary>
         /// The source bytes and .meta text of a primary asset, for asset.restore. With 'contents' the request names
         /// that undo file in place of the bytes, which are not read, however large: the caller moves the source there.
         /// </summary>
@@ -749,9 +767,10 @@ namespace conjure::editor::support {
                     if (!status.has_value()) {
                         return read_failure(*filePath, status.get_error());
                     }
-                    source = stamp_of_unread(
-                      status.value().size, context.undo_payloads().contents_at(files, *filePath)
-                    );
+                    // A step of history has named the payload before, and its file.
+                    const bool fromHistory = contents->contents().has_value();
+                    contents->set_contents(contents_before(context, files, *filePath, fromHistory));
+                    source = stamp_of_unread(status.value().size, *contents->contents());
                 }
                 inverse.args.set("contentFile", contents->name());
                 inverse.payloads.push_back(contents);
@@ -837,7 +856,7 @@ namespace conjure::editor::support {
             bool registered = false;                                          // the database held a record for it
             bool large = false;             // a file too large to hold in 'content' was there
             u64 largeSize = 0;              // its size
-            u64 largeContents = 0;          // the number of its contents (undo_payload_store::contents_at)
+            u64 contents = 0;               // the number of its contents, of a small one too (contents_before)
             std::optional<core::vfs::native_file_identity> identity = std::nullopt;     // back_up_replaced; if known
             std::string aside = "";         // where it lies while the command writes its place (set_aside)
 
@@ -907,8 +926,9 @@ namespace conjure::editor::support {
             edit->settings = current_settings(context, path);
             edit->previousSettings = before.meta.has_value() ? settings_of(*before.meta) : edit->settings;
             if (before.has_file()) {
-                edit->previous = before.large ? stamp_of_unread(before.largeSize, before.largeContents) :
+                edit->previous = before.large ? stamp_of_unread(before.largeSize, before.contents) :
                   stamp(*before.content);
+                edit->previous->contents = before.contents;
             } else if (before.meta.has_value()) {
                 edit->previousMeta = stamp(*before.meta);
             }
@@ -920,11 +940,14 @@ namespace conjure::editor::support {
         /// has a record for it. The errors of current_contents().
         /// </summary>
         [[nodiscard]] core::result<source_backup> back_up_source(
+          editor_context &context,
           assets::asset_database &database,
-          std::string_view filePath
+          std::string_view filePath,
+          bool fromHistory = false
         ) {
             source_backup backup = {};
             backup.filePath = std::string(filePath);
+            backup.contents = contents_before(context, database.vfs(), filePath, fromHistory);
             CONJURE_TRY_ASSIGN(backup.content, current_contents(database.vfs(), filePath));
             CONJURE_TRY_ASSIGN(backup.meta, current_contents(database.vfs(), assets::meta_path_of(filePath)));
             backup.registered = database.find_by_file_path(filePath).has_value();
@@ -938,7 +961,8 @@ namespace conjure::editor::support {
         [[nodiscard]] core::result<source_backup> back_up_replaced(
           editor_context &context,
           assets::asset_database &database,
-          std::string_view filePath
+          std::string_view filePath,
+          bool fromHistory = false
         ) {
             core::vfs::file_system &files = database.vfs();
             const std::optional<core::vfs::native_file_identity> identity = identify_file(files, filePath);
@@ -946,7 +970,7 @@ namespace conjure::editor::support {
             const bool large = context.undo_payloads().available() && status.has_value() &&
               status.value().isRegular && status.value().size > undo_payload_store::INLINE_LIMIT;
             if (!large) {
-                CONJURE_TRY_ASSIGN(source_backup whole, back_up_source(database, filePath));
+                CONJURE_TRY_ASSIGN(source_backup whole, back_up_source(context, database, filePath, fromHistory));
                 whole.identity = identity;
                 return whole;
             }
@@ -954,7 +978,7 @@ namespace conjure::editor::support {
             backup.filePath = std::string(filePath);
             backup.large = true;
             backup.largeSize = status.value().size;
-            backup.largeContents = context.undo_payloads().contents_at(files, filePath);
+            backup.contents = contents_before(context, files, filePath, fromHistory);
             backup.identity = identity;
             CONJURE_TRY_ASSIGN(backup.meta, current_contents(files, assets::meta_path_of(filePath)));
             backup.registered = database.find_by_file_path(filePath).has_value();
@@ -1097,12 +1121,13 @@ namespace conjure::editor::support {
         }
 
         /// <summary>
-        /// Notes the source that put_back_source() has written anew, as every write of one (note_placed). One that lay
-        /// aside is still the file it was.
+        /// Notes the source that is in its place again with the number it had: by now the note of its path is of the
+        /// file that took the place. A large one that never lay aside never left, and whatever another program made of
+        /// it meanwhile is not ours.
         /// </summary>
         void note_put_back(editor_context &context, core::vfs::file_system &files, const source_backup &backup) {
-            if (backup.aside.empty() && backup.content.has_value()) {
-                context.undo_payloads().note_placed(files, backup.filePath, stamp(*backup.content).contents);
+            if (backup.content.has_value() || !backup.aside.empty()) {
+                context.undo_payloads().note_placed(files, backup.filePath, backup.contents);
             }
         }
 
@@ -1219,8 +1244,8 @@ namespace conjure::editor::support {
         }
 
         /// <summary>
-        /// Moves the file that lies aside into 'payload', or removes it when it cannot be moved but only copied. An
-        /// error leaves it where it is.
+        /// Moves the file that lies aside into 'payload', with the number of its contents, or removes it when it cannot
+        /// be moved but only copied. An error leaves it where it is.
         /// </summary>
         [[nodiscard]] core::result<void> keep_aside(
           editor_context &context,
@@ -1228,6 +1253,7 @@ namespace conjure::editor::support {
           source_backup &backup,
           undo_payload &payload
         ) {
+            payload.set_contents(backup.contents);
             CONJURE_TRY_ASSIGN(const bool moved, context.undo_payloads().take(payload, files, backup.aside));
             if (!moved) {
                 drop_aside(files, backup);
@@ -1374,6 +1400,7 @@ namespace conjure::editor::support {
         /// name back.
         /// </summary>
         [[nodiscard]] core::error refused_write(
+          editor_context &context,
           core::vfs::file_system &files,
           std::string_view path,
           const source_backup &backup,
@@ -1393,6 +1420,7 @@ namespace conjure::editor::support {
                       putBack.get_error().message()
                     ));
                 }
+                note_put_back(context, files, backup);
             }
             return io_error(std::format("cannot write '{}': {}", path, failure.message()));
         }
@@ -2019,7 +2047,7 @@ namespace conjure::editor::support {
             const core::result<void> written = outBackup.large ? replace_source(database.vfs(), outBackup, bytes) :
               context.filesystem().write_file_atomic(assetPath, bytes);
             if (!written.has_value()) {
-                return refused_write(database.vfs(), assetPath, outBackup, written.get_error());
+                return refused_write(context, database.vfs(), assetPath, outBackup, written.get_error());
             }
             if (keeps_undo_record(invocation)) {
                 // Before the import, which takes long: what another program writes meanwhile is not ours.
@@ -2937,6 +2965,18 @@ namespace conjure::editor::support {
                 return core::result<void>::success();
             };
             const auto remove = [&]() -> core::result<void> {
+                for (const delete_target &target : targets) {
+                    // A payload of history has the number of the time before, or none.
+                    const std::shared_ptr<undo_payload> kept = keeper.payload_of(target.id);
+                    if (kept != nullptr && !target.missing) {
+                        kept->set_contents(contents_before(
+                          context,
+                          source_files(*database, target.id),
+                          database->file_path_of(target.id).value_or(""),
+                          true
+                        ));
+                    }
+                }
                 if (!group) {
                     return remove_asset(invocation, *database, ids.front(), keeper);
                 }
@@ -3189,12 +3229,13 @@ namespace conjure::editor::support {
         /// <summary>
         /// Moves large contents of the asset.restore 'inverse' from its args to an undo file. A copy, unlike everywhere
         /// else: asset.set changes the file where it is, and its redo sets the value anew. Without an undo file they
-        /// stay in the args, with a WARN, or are too large for that (admit_in_memory).
+        /// stay in the args, with a WARN, or are too large for that (admit_in_memory). 'contents' is their number.
         /// </summary>
         [[nodiscard]] core::result<void> copy_contents_to_disk(
           command_invocation &invocation,
           command_inverse &inverse,
-          std::string_view label
+          std::string_view label,
+          u64 contents
         ) {
             undo_payload_store &store = invocation.context.undo_payloads();
             const core::json::value args = inverse.args.root();
@@ -3212,7 +3253,7 @@ namespace conjure::editor::support {
                 }
                 return core::result<void>::success();
             }
-            payload->set_contents(stamp(bytes).contents);
+            payload->set_contents(contents);
             inverse.args.set("contentFile", payload->name());
             (void) inverse.args.erase("contentBase64");
             inverse.payloads.push_back(std::move(payload));
@@ -3270,10 +3311,10 @@ namespace conjure::editor::support {
             }
             // A value the asset's importer refuses is found only by the import after the write: the source and its
             // .meta then get these bytes back and the asset is cooked from them again (D4).
-            CONJURE_TRY_ASSIGN(const source_backup backup, back_up_source(*database, *filePath));
+            CONJURE_TRY_ASSIGN(const source_backup backup, back_up_source(context, *database, *filePath));
             const std::string updated = parsed.value().to_string(true);
             if (outcome.inverse.has_value()) {
-                CONJURE_TRY(copy_contents_to_disk(invocation, *outcome.inverse, outcome.label));
+                CONJURE_TRY(copy_contents_to_disk(invocation, *outcome.inverse, outcome.label, backup.contents));
             }
             // The copy for undo is no use while the file still has the same contents.
             const auto drop_copy = [&outcome]() {
@@ -3322,6 +3363,7 @@ namespace conjure::editor::support {
                 if (backup.content.has_value()) {
                     // read_text_file strips a UTF-8 BOM. Undo restores the original bytes, including that marker.
                     edit.previous = stamp(*backup.content);
+                    edit.previous->contents = backup.contents;
                 }
             }
             return outcome;
@@ -3503,7 +3545,7 @@ namespace conjure::editor::support {
                   keep_aside(context, files, backup, *undoFiles.keep);
                 if (kept.has_value()) {
                     if (backup.content.has_value()) {
-                        undoFiles.keep->set_contents(stamp(*backup.content).contents);
+                        undoFiles.keep->set_contents(backup.contents);
                     }
                     replaced = undoFiles.keep;
                 } else if (undoFiles.keep->use() == undo_payload_use::REDO) {
@@ -3609,7 +3651,9 @@ namespace conjure::editor::support {
                     return invalid_args("the destination or its sidecar is no longer a regular file or a free name");
                 }
             }
-            CONJURE_TRY_ASSIGN(source_backup backup, back_up_replaced(context, *database, filePath));
+            CONJURE_TRY_ASSIGN(
+              source_backup backup, back_up_replaced(context, *database, filePath, invocation.takingBack)
+            );
             if (generated != nullptr) {
                 std::optional<std::vector<std::byte>> large = std::nullopt;
                 if (backup.large) {
@@ -3656,7 +3700,7 @@ namespace conjure::editor::support {
               : replace_source(database->vfs(), backup, content);
             if (!written.has_value()) {
                 unchanged = true;
-                return refused_write(database->vfs(), filePath, backup, written.get_error());
+                return refused_write(context, database->vfs(), filePath, backup, written.get_error());
             }
             unchanged = false;
             const file_stamp placed = stamp(content);
@@ -4070,13 +4114,17 @@ namespace conjure::editor::support {
         if (!edit || (!model_pair(*edit) && !edit->generated)) {
             return false;
         }
-        const auto unchanged = [&](const asset_edit &member, bool wasGone) {
+        const auto unchanged = [&](const asset_edit &member, bool wasGone, bool wasFree) {
+            if (wasFree) {
+                const auto isFree = is_place_free(context, member);
+                return isFree.has_value() && isFree.value();
+            }
             file_check check = {};
             const auto matches = matches_edit(context, member, undo, check);
             return matches.has_value() && matches.value() && check.gone == wasGone;
         };
-        return edit->generated ? unchanged(*edit, false) :
-          unchanged(*edit, modelGone) && unchanged(edit->together.front(), prefabGone);
+        return edit->generated ? unchanged(*edit, false, false) :
+          unchanged(*edit, modelGone, modelFree) && unchanged(edit->together.front(), prefabGone, prefabFree);
     }
 
     core::result<command_outcome> create_model_prefab(command_invocation &invocation, std::string path) {
@@ -4375,16 +4423,18 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(const bool matches, matches_edit(context, *edit, undo, check));
             const bool gone = check.gone;
             const bool holdsFile = undo && holds_undo_file(context, request.args.root());
-            const asset_edit *conflict = matches ? nullptr : edit.get();
-            if (conflict != nullptr && holdsFile && check.moved.empty()) {
-                CONJURE_TRY_ASSIGN(const bool isFree, is_place_free(context, *edit));
-                conflict = isFree ? nullptr : conflict;
+            bool isFree = false;
+            bool isPrefabFree = false;
+            if (!matches && holdsFile && check.moved.empty()) {
+                CONJURE_TRY_ASSIGN(isFree, is_place_free(context, *edit));
             }
+            const asset_edit *conflict = matches || isFree ? nullptr : edit.get();
             if (conflict == nullptr) {
                 for (const auto &member : edit->together) {
                     CONJURE_TRY_ASSIGN(bool same, matches_edit(context, member, undo, check));
                     if (!same && holdsFile && model_pair(*edit) && check.moved.empty()) {
-                        CONJURE_TRY_ASSIGN(same, is_place_free(context, member));
+                        CONJURE_TRY_ASSIGN(isPrefabFree, is_place_free(context, member));
+                        same = isPrefabFree;
                     }
                     if (!same || (check.gone && !model_pair(*edit))) {
                         conflict = &member;
@@ -4398,6 +4448,8 @@ namespace conjure::editor::support {
                     // The last check was the sibling's. A previously absent member stays absent on rollback.
                     step.modelGone = gone;
                     step.prefabGone = check.gone;
+                    step.modelFree = isFree;
+                    step.prefabFree = isPrefabFree;
                 }
                 if (undo && edit->sourceOnly && request.args.root().contains("metaBase64")) {
                     // asset.set only edited the source. Its saved sidecar is a fallback for a lost uuid.
@@ -4432,11 +4484,12 @@ namespace conjure::editor::support {
                     CONJURE_LOG_WARN(
                       LOG_EDITOR,
                       "Undo left '{}' alone because the asset now lives at '{}'. Skipped {} {}. "
-                      "Move it away, then Redo, then Undo to restore the selection.",
+                      "Move it back to '{}' to have it where it was.",
                       path,
                       check.moved,
                       count,
-                      count == 1 ? "file" : "files"
+                      count == 1 ? "file" : "files",
+                      path
                     );
                 }
                 return false;
@@ -4446,10 +4499,21 @@ namespace conjure::editor::support {
             edit->blockedRestore = holdsFile;
             const auto reason = check.moved.empty() ? std::format("'{}' changed", path) :
               std::format("'{}' moved to '{}'", path, check.moved);
+            std::string advice = "";
+            if (holdsFile) {
+                std::string first = check.sidecar ? std::format("Move '{}' away", conflict->path) : "Move it away";
+                if (!check.moved.empty()) {
+                    first = std::format("Move it back to '{}'", path);
+                } else if (conflict->settingsOnly) {
+                    first = "Put it back as it was";
+                }
+                advice = std::format(
+                  " {}, then Redo, then Undo to bring back the file that was there before.", first
+                );
+            }
             CONJURE_LOG_WARN(
               LOG_EDITOR, "{} left {} {} alone because {}.{}",
-              undo ? "Undo" : "Redo", count, count == 1 ? "file" : "files", reason,
-              holdsFile ? " Move it away, then Redo, then Undo to bring back the file that was there before." : ""
+              undo ? "Undo" : "Redo", count, count == 1 ? "file" : "files", reason, advice
             );
             return restore_kept_prefab(step, context, *edit, undo);
         }

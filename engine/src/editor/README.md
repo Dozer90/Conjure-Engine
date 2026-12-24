@@ -280,19 +280,20 @@ discarded; a message then says why nothing happened. **Cancel** leaves no trace.
 up is only logged. "Don't show this again" sets `warnUnrecorded` false once the person continues, and such changes then
 run at once; the commands flagged `deletes` always ask, so their question has no such box.
 
-Files undo keeps on disk (F756). `undo_payload_store` holds them in `<project>/.conjure/undo/s<process>-<random>/`,
-one folder per editor session, made when the first file comes, marked by a lock file and removed with the store; the
-folder of an editor that crashed goes when the project is opened next, with a line in the log. `computer.txt` says whose
-folder it is: each computer cleans up its own only, since the lock of another one that shares the project may not be
-seen. A file is **moved** in when a command takes it out of the project and moved back when a step brings it back, so
+Files undo keeps on disk (F756). `undo_payload_store` holds them in `<project>/.conjure/undo/s<process>-<random>/`, one
+folder per editor session, made when the first file comes, marked by a lock file and removed with the store; the folder
+of an editor that crashed goes when the project is opened next, with a line in the log. `computer.txt` says whose folder
+it is: each computer cleans up its own only, since the lock of another one that shares the project may not be seen. It
+names the folders of others in the log at every start, with their size, because nobody cleans up after a computer that
+got a new name. A folder whose process still runs here stays too: a file server that lost its connection gives the lock
+away. A file is **moved** in when a command takes it out of the project and moved back when a step brings it back, so
 neither direction takes time or a second copy; it is copied only when the assets are on another drive or their mount is
-no folder on disk, under a `.part` name until the copy is complete. An
-`undo_payload` is the place of one such file, empty while the file is in the project. A request names it in its
-arguments and holds it in `command_request::payloads` / `command_inverse::payloads`; the arguments alone
-(`editor.batch`, `support::batch_args`) are not enough to carry one. Because steps move files, `history.undo` and
-`redo` count each step they applied anew (`undo_stack::settle_step`): over the limit the redo steps furthest away go
-first, then the oldest undo steps. A redone step above the limit stays, and only a limit that is lowered drops it: it
-may hold the only copy of a file.
+no folder on disk, under a `.part` name until the copy is complete. An `undo_payload` is the place of one such file,
+empty while the file is in the project. A request names it in its arguments and holds it in `command_request::payloads`
+/ `command_inverse::payloads`; the arguments alone (`editor.batch`, `support::batch_args`) are not enough to carry one.
+Because steps move files, `history.undo` and `redo` count each step they applied anew (`undo_stack::settle_step`): over
+the limit the redo steps furthest away go first, then the oldest undo steps. A redone step above the limit stays, and
+only a limit that is lowered drops it: it may hold the only copy of a file.
 
 **A file that was moved out of the project is never deleted because its last holder goes.** Deleting is an act of its
 own: a limit pushes the step out, the history is cleared or starts new, a new edit drops the redo steps, the editor
@@ -304,7 +305,7 @@ names it. No sweep touches that folder. While a file moves, a note in the sessio
 rescues it should the editor end right then. A file that cannot be rescued is renamed in its place to
 `kept-<number>-<name>`, which takes no room on a full drive: no sweep deletes such a file, and every later one tries to
 rescue it. A folder whose note cannot be read stays as it is. A file that cannot be reached (an unplugged drive) is not
-"gone": the step stays.
+"gone": the step stays. It is gone when the folder of the project answers and the file does not.
 
 A step that fails halfway is taken back with its other direction, newest change first (`dispatch_inverses` and
 `dispatch_replays` get both); when all of that works, the step stays and can be tried again. A deletion whose undo is
@@ -314,9 +315,12 @@ bring back (`asset_edit::blockedRestore`). A model and the prefab generated besi
 
 `support::matches_file` knows a file the editor has written or moved by its size, write time and file id
 (`core::vfs::identify_native_file`) and reads it only when they differ. The store gives the contents of a file a number
-and notes, per path, which file has them (`undo_payload_store::note_placed`, `contents_at`). Every write the editor makes
-to an asset renews that note, so a step still knows its file after other steps wrote it anew. A moved file was never
-hashed, so one that differs counts as changed and is left alone.
+and notes, per path, which file has them (`undo_payload_store::note_placed`, `contents_at`). Every write the editor
+makes to an asset renews that note, so a step still knows its file after other steps wrote it anew. **Whoever takes a
+file out of the project, or sets it aside, hands its number on with it** (`source_backup::contents`,
+`undo_payload::set_contents`), and whoever puts it back notes that number: by then the note of the path belongs to the
+file that took the place, so a search would find the wrong one or none. A moved file was never hashed, so one that
+differs counts as changed and is left alone.
 
 `<project>/.conjure` holds what belongs to one machine: the undo files, the cache, the agents' tokens. The editor makes
 the folder with a `.gitignore` of `*` when a project opens (`make_state_folder`) and leaves one that is there alone.

@@ -1466,6 +1466,23 @@ TEST_SUITE("core/native_file_system") {
         }
     }
 
+    TEST_CASE("regression - F756 a file that came to the place in the last moment is not replaced by a move") {
+        const testing::temp_directory directory("core_vfs_move_onto");
+        CONJURE_REQUIRE_OK(directory.write_text("source.txt", "source"));
+        CONJURE_REQUIRE_OK(directory.write_text("target.txt", "somebody else's"));
+        const std::filesystem::path source = directory.file("source.txt");
+        const std::filesystem::path target = directory.file("target.txt");
+        // Past the check of move_native_entry, which saw a free place.
+        const result<void> refused = internal::move_entry(source, target, "source.txt");
+        CHECK(code_of(refused) == error_code::ALREADY_EXISTS);
+        CHECK(read_native(source) == "source");
+        CHECK(read_native(target) == "somebody else's");
+        CONJURE_REQUIRE_OK(remove_native_entry(target));
+        CONJURE_REQUIRE_OK(internal::move_entry(source, target, "source.txt"));
+        CHECK(read_native(target) == "source");
+        CHECK_FALSE(std::filesystem::exists(source));
+    }
+
     TEST_CASE("remove_native_entry - a link to a folder is removed as a link and what it points at stays") {
         const testing::temp_directory directory("core_vfs_remove_link");
         CONJURE_REQUIRE_OK(directory.write_text("target/keep.txt", "kept"));

@@ -974,6 +974,18 @@ conjure::u32 conjure::core::current_process_id() noexcept {
     return GetCurrentProcessId();
 }
 
+bool conjure::core::is_process_running(conjure::u32 processId) noexcept {
+    const HANDLE process = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
+    if (process == nullptr) {
+        return GetLastError() == ERROR_ACCESS_DENIED;       // there is one, of another user or the system
+    }
+    // OpenProcess overlooks the last two bits, which are 0 in every real identifier. A process that ended is still
+    // there while somebody has a handle to it.
+    const bool isRunning = GetProcessId(process) == processId && WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
+    CloseHandle(process);
+    return isRunning;
+}
+
 std::string conjure::core::computer_name() {
     std::array<wchar_t, 256> name = {};
     DWORD length = static_cast<DWORD>(name.size());

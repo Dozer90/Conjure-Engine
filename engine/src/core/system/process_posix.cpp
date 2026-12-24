@@ -23,6 +23,7 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <limits>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -928,6 +929,15 @@ conjure::u32 process::process_id() const noexcept {
 
 conjure::u32 conjure::core::current_process_id() noexcept {
     return static_cast<conjure::u32>(::getpid());
+}
+
+bool conjure::core::is_process_running(conjure::u32 processId) noexcept {
+    // For kill(2), 0 and the negative numbers mean whole groups of processes.
+    if (processId == 0 || processId > static_cast<conjure::u32>(std::numeric_limits<pid_t>::max())) {
+        return false;
+    }
+    // Signal 0 sends nothing. EPERM: there is one, of another user.
+    return ::kill(static_cast<pid_t>(processId), 0) == 0 || errno == EPERM;
 }
 
 std::string conjure::core::computer_name() {

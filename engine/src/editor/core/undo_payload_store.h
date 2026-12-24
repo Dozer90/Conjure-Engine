@@ -5,9 +5,11 @@
 #include "conjure/core/types.h"
 #include "conjure/core/vfs/native_file_system.h"
 
+#include <array>
 #include <cstddef>
 #include <deque>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -48,7 +50,7 @@ namespace conjure::editor {
     /// </summary>
     enum class undo_file_state : u8 {
         INTACT,         // it is there, in the size it was stored with, or its contents are in memory
-        GONE,           // the undo folder is there and the file is not
+        GONE,           // the file is not there, and the project's folder answers
         CHANGED,        // something else has the file's name, or another program wrote on it
         UNREACHABLE     // nobody can tell: the drive or the share does not answer
     };
@@ -139,15 +141,16 @@ namespace conjure::editor {
             }
 
             /// <summary>
-            /// The number of the contents it has or had last (undo_payload_store::contents_at): take() sets it, and
-            /// give_back() notes the file under it.
+            /// The number of the contents it has or had last (undo_payload_store::contents_at): give_back() notes the
+            /// file under it.
             /// </summary>
             [[nodiscard]] std::optional<u64> contents() const noexcept {
                 return mContents;
             }
 
             /// <summary>
-            /// The same for contents that came from memory.
+            /// Whoever takes a file out of the project says which contents it has: by the time it gets here it may have
+            /// another name, and another file its place. undo_payload_store::take() keeps the number.
             /// </summary>
             void set_contents(u64 contents) noexcept {
                 mContents = contents;
@@ -236,6 +239,15 @@ namespace conjure::editor {
                 u64 contents = 0;
             };
 
+            /// <summary>
+            /// What tells a file from any other, whatever its name: its volume and its id there.
+            /// </summary>
+            using file_key = std::array<u64, 3>;
+
+            [[nodiscard]] static file_key file_key_of(const core::vfs::native_file_identity &identity) noexcept {
+                return {identity.volume, identity.file[0], identity.file[1]};
+            }
+
             std::filesystem::path mProject = {};    // empty without a project
             std::shared_ptr<undo_session> mSession = {};
             core::file_lock mLock = {};             // on the session folder's lock file
@@ -243,6 +255,7 @@ namespace conjure::editor {
             usize mPruneAt = 64;                    // how many of them let reserve() drop those that are gone
             std::deque<std::weak_ptr<undo_payload>> mRemembered = {};       // the oldest first
             std::unordered_map<std::string, placed_file> mPlaced = {};      // by the path on disk (note_placed)
+            std::map<file_key, std::string> mPlaces = {};       // the path in mPlaced where a file was noted last
             u64 mNextIndex = 1;
 
         public:
@@ -312,7 +325,9 @@ namespace conjure::editor {
             /// Moves the file at 'path' of 'files' into the payload (one it has is rescued) and answers true. When it
             /// cannot be moved (the assets are on another drive, or it is a link) it is copied, and the answer is
             /// false: the caller removes the original. A COPY payload that has its file keeps it: false, with nothing
-            /// done. IO_ERROR, the original untouched and the payload empty, when it can neither be moved nor copied.
+            /// done. A payload that knows no number of the contents yet (set_contents) gets the noted one of the file,
+            /// or a new one. IO_ERROR, the original untouched and the payload empty, when it can neither be moved nor
+            /// copied.
             /// </summary>
             [[nodiscard]] core::result<bool> take(
               undo_payload &payload,
@@ -356,7 +371,8 @@ namespace conjure::editor {
 
             /// <summary>
             /// Notes that the editor itself has just put the file at 'path' of 'files' there, with contents of the
-            /// number 'contents': their hash for contents that were in memory. To be called after every write of an
+            /// number 'contents': the one they had before, or their hash for new contents that were in memory. A note
+            /// of the same file under a name it no longer has goes. To be called after every write of an
             /// asset's source that history can undo, because several steps may know one file, and each undo and redo of
             /// any of them writes it anew. give_back() does so itself.
             /// </summary>
@@ -368,6 +384,16 @@ namespace conjure::editor {
             /// one, and from itself once it has changed.
             /// </summary>
             [[nodiscard]] u64 contents_at(const core::vfs::file_system &files, std::string_view path);
+
+            /// <summary>
+            /// The noted number of the contents of the file at 'path' of 'files', by the rule of is_placed() without
+            /// 'strict', also when the file was noted under another name. std::nullopt when nothing is noted that
+            /// fits it.
+            /// </summary>
+            [[nodiscard]] std::optional<u64> noted_contents(
+              const core::vfs::file_system &files,
+              std::string_view path
+            ) const;
 
             /// <summary>
             /// Whether the file at 'path' of 'files' is noted there with the contents 'contents' and was not written to
@@ -391,7 +417,6 @@ namespace conjure::editor {
             );
             [[nodiscard]] core::result<void> make_session();
             void note_move(const undo_payload &payload) const;
-            [[nodiscard]] u64 contents_of(const std::filesystem::path &file) const;
             [[nodiscard]] bool file_is_intact(const undo_payload &payload) const;
             [[nodiscard]] std::filesystem::path file_of(const undo_payload &payload) const;
             void remove_dead_sessions() const;

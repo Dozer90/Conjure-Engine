@@ -68,10 +68,11 @@ namespace {
     }
 
     /// <summary>
-    /// Gives the folder of a session that has ended the name of one of another process: the next start is one.
+    /// Gives the folder of a session that has ended the name of one of another process: the next start is one. No
+    /// system gives a process the number 2147483647 (2^31 - 1), so nothing with it runs.
     /// </summary>
     std::filesystem::path rename_session(const std::filesystem::path &project, const std::filesystem::path &session) {
-        const std::filesystem::path other = undo_root(project) / "s1-0badf00d";
+        const std::filesystem::path other = undo_root(project) / "s2147483647-0badf00d";
         std::filesystem::rename(session, other);
         return other;
     }
@@ -319,13 +320,13 @@ TEST_SUITE("editor/undo_payload_store") {
 
     TEST_CASE("regression - F756 the sweep leaves a session whose note cannot be read") {
         const testing::temp_directory project("undo");
-        (void) project.write_file(".conjure/undo/s1-0badf00d/session.lock", "");
-        (void) project.write_file(".conjure/undo/s1-0badf00d/0000000000000001.tmp", "the only copy");
-        std::filesystem::create_directory(undo_root(project.path()) / "s1-0badf00d" / "moving.txt");
+        (void) project.write_file(".conjure/undo/s2147483647-0badf00d/session.lock", "");
+        (void) project.write_file(".conjure/undo/s2147483647-0badf00d/0000000000000001.tmp", "the only copy");
+        std::filesystem::create_directory(undo_root(project.path()) / "s2147483647-0badf00d" / "moving.txt");
         const testing::log_capture logs = {};
         const undo_payload_store store(project.path());
-        CHECK(text_of(undo_root(project.path()) / "s1-0badf00d" / "0000000000000001.tmp") == "the only copy");
-        CHECK(logs.contains(core::log_level::WARN, "s1-0badf00d"));
+        CHECK(text_of(undo_root(project.path()) / "s2147483647-0badf00d" / "0000000000000001.tmp") == "the only copy");
+        CHECK(logs.contains(core::log_level::WARN, "s2147483647-0badf00d"));
     }
 
     TEST_CASE("regression - F756 the sweep leaves the sessions of other computers") {
@@ -338,11 +339,57 @@ TEST_SUITE("editor/undo_payload_store") {
             (void) project.write_file(folder + "computer.txt", computer);
             (void) project.write_file(folder + "0000000000000001.tmp", "left");
         };
-        add_session("s1-0badf00d", std::format("{} {}", CONJURE_PLATFORM_NAME, name));
-        add_session("s1-0badf00e", std::format("{} {}-other", CONJURE_PLATFORM_NAME, name));
+        add_session("s2147483647-0badf00d", std::format("{} {}", CONJURE_PLATFORM_NAME, name));
+        add_session("s2147483647-0badf00e", std::format("{} {}-other", CONJURE_PLATFORM_NAME, name));
         const undo_payload_store store(project.path());
-        CHECK_FALSE(std::filesystem::exists(undo_root(project.path()) / "s1-0badf00d"));
-        CHECK(text_of(undo_root(project.path()) / "s1-0badf00e" / "0000000000000001.tmp") == "left");
+        CHECK_FALSE(std::filesystem::exists(undo_root(project.path()) / "s2147483647-0badf00d"));
+        CHECK(text_of(undo_root(project.path()) / "s2147483647-0badf00e" / "0000000000000001.tmp") == "left");
+    }
+
+    TEST_CASE("regression - F756 the folder of another computer is named, with its size, at every start") {
+        const testing::temp_directory project("undo");
+        std::string computer = "Linux another-computer\n";
+        std::string shown = "the computer 'Linux another-computer'";
+        SUBCASE("a plain name") {}
+        SUBCASE("a name that is none") {
+            computer = "Linux \x1b[31mred";
+            shown = "an unknown computer";
+        }
+        const std::string folder = ".conjure/undo/s2147483647-0badf00d/";
+        (void) project.write_file(folder + "session.lock", "");
+        (void) project.write_file(folder + "computer.txt", computer);
+        (void) project.write_file(folder + "0000000000000001.tmp", std::string(3 * MIB, 'x'));
+        for (usize start = 0; start < 2; ++start) {
+            CAPTURE(start);
+            const testing::log_capture logs = {};
+            const undo_payload_store store(project.path());
+            CHECK(logs.count(core::log_level::INFO) == 1);
+            CHECK(logs.count(core::log_level::WARN) == 0);
+            CHECK(logs.contains(core::log_level::INFO, "s2147483647-0badf00d"));
+            CHECK(logs.contains(core::log_level::INFO, shown));
+            CHECK(logs.contains(core::log_level::INFO, "3.0 MiB"));
+            CHECK(logs.contains(core::log_level::INFO, "Delete that folder"));
+        }
+        // A file its undo could not bring back.
+        (void) project.write_file(folder + "kept-0000000000000002-stone.bin", "the only copy");
+        const testing::log_capture logs = {};
+        const undo_payload_store store(project.path());
+        CHECK(logs.count(core::log_level::INFO) == 0);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.contains(core::log_level::WARN, "'kept-0000000000000002-stone.bin'"));
+        CHECK(logs.contains(core::log_level::WARN, shown));
+        CHECK(text_of(project.path() / std::filesystem::path(folder) / "kept-0000000000000002-stone.bin") ==
+          "the only copy");
+    }
+
+    TEST_CASE("regression - F756 the sweep leaves a session whose process still runs, whatever its lock says") {
+        const testing::temp_directory project("undo");
+        // The first process of the system: it runs as long as this test does.
+        const std::string session = std::format("s{}-0badf00d", CONJURE_PLATFORM_WINDOWS == 1 ? 4U : 1U);
+        (void) project.write_file(std::format(".conjure/undo/{}/session.lock", session), "");
+        (void) project.write_file(std::format(".conjure/undo/{}/0000000000000001.tmp", session), "in use");
+        const undo_payload_store store(project.path());
+        CHECK(text_of(undo_root(project.path()) / session / "0000000000000001.tmp") == "in use");
     }
 
     TEST_CASE("undo_payload_store - a session says which computer it is of") {
@@ -356,9 +403,9 @@ TEST_SUITE("editor/undo_payload_store") {
 
     TEST_CASE("regression - F756 the sweep does not rescue a copy that was not complete") {
         const testing::temp_directory project("undo");
-        (void) project.write_file(".conjure/undo/s1-0badf00d/session.lock", "");
-        (void) project.write_file(".conjure/undo/s1-0badf00d/0000000000000001.part", "cut o");
-        (void) project.write_file(".conjure/undo/s1-0badf00d/moving.txt", "0000000000000001.tmp\tstone.bin\n");
+        (void) project.write_file(".conjure/undo/s2147483647-0badf00d/session.lock", "");
+        (void) project.write_file(".conjure/undo/s2147483647-0badf00d/0000000000000001.part", "cut o");
+        (void) project.write_file(".conjure/undo/s2147483647-0badf00d/moving.txt", "0000000000000001.tmp\tstone.bin\n");
         const undo_payload_store store(project.path());
         CHECK(std::filesystem::is_empty(undo_root(project.path())));
         CHECK_FALSE(std::filesystem::exists(project.path() / ".conjure" / "recovered"));
@@ -426,6 +473,62 @@ TEST_SUITE("editor/undo_payload_store") {
         CHECK(is_placed(first));
     }
 
+    TEST_CASE("regression - F756 a file handed over with its number keeps it, whatever has its place by then") {
+        const testing::temp_directory project("undo");
+        (void) project.write_file("assets/stone.bin", "stone");
+        core::vfs::native_file_system files(project.path() / "assets");
+        undo_payload_store store(project.path());
+        const u64 first = store.contents_at(files, "stone.bin");
+        CONJURE_REQUIRE_OK(files.rename("stone.bin", "aside.bin"));
+        (void) project.write_file("assets/stone.bin", "another stone");
+        store.note_placed(files, "stone.bin", first + 1);
+        CHECK_FALSE(store.noted_contents(files, "aside.bin").has_value());
+        const std::shared_ptr<undo_payload> payload = store.reserve(undo_payload_use::UNDO, STONE);
+        payload->set_contents(first);
+        CONJURE_REQUIRE_OK(store.take(*payload, files, "aside.bin"));
+        CHECK(payload->contents() == first);
+        CONJURE_REQUIRE_OK(files.remove("stone.bin"));
+        CONJURE_REQUIRE_OK(store.give_back(*payload, files, "stone.bin"));
+        CHECK(store.noted_contents(files, "stone.bin") == first);
+    }
+
+    TEST_CASE("regression - F756 a renamed file has one note, under the name it was seen with last") {
+        const testing::temp_directory project("undo");
+        (void) project.write_file("assets/a.bin", "stone");
+        core::vfs::native_file_system files(project.path() / "assets");
+        undo_payload_store store(project.path());
+        store.note_placed(files, "a.bin", 1);
+        CONJURE_REQUIRE_OK(files.rename("a.bin", "b.bin"));
+        CHECK(store.noted_contents(files, "b.bin") == 1);
+        store.note_placed(files, "b.bin", 2);
+        CONJURE_REQUIRE_OK(files.rename("b.bin", "c.bin"));
+        CHECK(store.noted_contents(files, "c.bin") == 2);
+        // Back under its first name, nothing says 1 any more.
+        CONJURE_REQUIRE_OK(files.rename("c.bin", "a.bin"));
+        CHECK(store.noted_contents(files, "a.bin") == 2);
+        const core::result<bool> stale = store.is_placed(files, "a.bin", 1, false);
+        CONJURE_REQUIRE_OK(stale);
+        CHECK_FALSE(stale.value());
+    }
+
+    TEST_CASE("undo_payload_store - a file with two names is noted under both") {
+        const testing::temp_directory project("undo");
+        (void) project.write_file("assets/a.bin", "stone");
+        std::error_code failure = {};
+        std::filesystem::create_hard_link(
+          project.path() / "assets" / "a.bin", project.path() / "assets" / "b.bin", failure
+        );
+        if (failure) {
+            return;     // this file system has no hard links
+        }
+        core::vfs::native_file_system files(project.path() / "assets");
+        undo_payload_store store(project.path());
+        store.note_placed(files, "a.bin", 1);
+        store.note_placed(files, "b.bin", 2);
+        CHECK(store.noted_contents(files, "a.bin") == 1);
+        CHECK(store.noted_contents(files, "b.bin") == 2);
+    }
+
     TEST_CASE("undo_payload_store - the state folder is one git leaves out, unless it says otherwise") {
         const testing::temp_directory project("undo");
         const std::filesystem::path ignore = project.path() / ".conjure" / ".gitignore";
@@ -480,18 +583,39 @@ TEST_SUITE("editor/undo_payload_store") {
             REQUIRE(std::filesystem::remove(undo_files(project.path()).front()));
             CHECK(store.state_of(*payload) == undo_file_state::GONE);
         }
-        SUBCASE("the folder is away") {
-            // What an unplugged drive looks like: nothing on it is found, the session's folder neither.
+        SUBCASE("the project's state folder is gone") {
+            std::error_code ignored = {};
+            std::filesystem::remove_all(project.path() / ".conjure", ignored);      // on Windows the lock file stays
+            CHECK(store.state_of(*payload) == undo_file_state::GONE);
+        }
+        SUBCASE("the project is away") {
+            // What an unplugged drive looks like: nothing on it is found, the project's folder neither.
             std::error_code error = {};
-            const std::filesystem::path away = project.path() / ".conjure" / "away";
-            std::filesystem::rename(undo_root(project.path()), away, error);
+            std::filesystem::path away = project.path();
+            away += "-away";
+            std::filesystem::rename(project.path(), away, error);
             if (error) {
                 return;     // Windows does not let anybody rename a folder with an open file in it
             }
             CHECK(store.state_of(*payload) == undo_file_state::UNREACHABLE);
-            std::filesystem::rename(away, undo_root(project.path()));
+            std::filesystem::rename(away, project.path());
             CHECK(store.state_of(*payload) == undo_file_state::INTACT);
         }
+    }
+
+    TEST_CASE("regression - F756 nothing is rescued, or said, of files deleted with the project's state folder") {
+        const testing::temp_directory project("undo");
+        const testing::log_capture logs = {};
+        {
+            undo_payload_store store(project.path());
+            std::shared_ptr<undo_payload> payload = store.reserve(undo_payload_use::UNDO, STONE);
+            CONJURE_REQUIRE_OK(store.store(*payload, bytes_of("stone")));
+            std::error_code ignored = {};
+            std::filesystem::remove_all(project.path() / ".conjure", ignored);      // on Windows the lock file stays
+            payload.reset();
+            CHECK_FALSE(std::filesystem::exists(project.path() / ".conjure" / "recovered"));
+        }
+        CHECK(logs.count(core::log_level::WARN) == 0);
     }
 
     TEST_CASE("undo_payload_store - a file given back is known again without reading it until something changes it") {
@@ -665,51 +789,51 @@ TEST_SUITE("editor/undo_payload_store") {
     TEST_CASE("undo_payload_store - the sweep removes a session that is gone and nothing else") {
         const testing::temp_directory project("undo");
         const std::filesystem::path root = undo_root(project.path());
-        (void) project.write_file(".conjure/undo/s1-0badf00d/session.lock", "");
-        (void) project.write_file(".conjure/undo/s1-0badf00d/0000000000000001.tmp", "left");
-        (void) project.write_file(".conjure/undo/s1-0badf00e/session.lock", "");
-        (void) project.write_file(".conjure/undo/s1-0badf00f/0000000000000001.tmp", "no lock file");
-        (void) project.write_file(".conjure/undo/s1-0BADF00D0/session.lock", "");
+        (void) project.write_file(".conjure/undo/s2147483647-0badf00d/session.lock", "");
+        (void) project.write_file(".conjure/undo/s2147483647-0badf00d/0000000000000001.tmp", "left");
+        (void) project.write_file(".conjure/undo/s2147483647-0badf00e/session.lock", "");
+        (void) project.write_file(".conjure/undo/s2147483647-0badf00f/0000000000000001.tmp", "no lock file");
+        (void) project.write_file(".conjure/undo/s2147483647-0BADF00D0/session.lock", "");
         (void) project.write_file(".conjure/undo/notes/session.lock", "");
-        (void) project.write_file(".conjure/undo/s1-0badf010", "a file");
-        std::filesystem::create_directory(root / "s1-0badf011");
+        (void) project.write_file(".conjure/undo/s2147483647-0badf010", "a file");
+        std::filesystem::create_directory(root / "s2147483647-0badf011");
         const std::string own = std::format("s{}-0badf012", core::current_process_id());
         (void) project.write_file(".conjure/undo/" + own + "/session.lock", "");
         const core::result<core::file_lock> held = core::file_lock::try_acquire(
-          root / "s1-0badf00e" / "session.lock",
+          root / "s2147483647-0badf00e" / "session.lock",
           core::file_lock_open::EXISTING
         );
         CONJURE_REQUIRE_OK(held);
         REQUIRE(held.value().held());
         const testing::log_capture logs = {};
         const undo_payload_store store(project.path());
-        CHECK_FALSE(std::filesystem::exists(root / "s1-0badf00d"));
-        CHECK(logs.contains(core::log_level::INFO, "s1-0badf00d"));
+        CHECK_FALSE(std::filesystem::exists(root / "s2147483647-0badf00d"));
+        CHECK(logs.contains(core::log_level::INFO, "s2147483647-0badf00d"));
         CHECK_FALSE(std::filesystem::exists(project.path() / ".conjure" / "recovered"));
-        CHECK(std::filesystem::exists(root / "s1-0badf00e"));
-        CHECK(std::filesystem::exists(root / "s1-0badf00f" / "0000000000000001.tmp"));
-        CHECK(std::filesystem::exists(root / "s1-0BADF00D0"));
+        CHECK(std::filesystem::exists(root / "s2147483647-0badf00e"));
+        CHECK(std::filesystem::exists(root / "s2147483647-0badf00f" / "0000000000000001.tmp"));
+        CHECK(std::filesystem::exists(root / "s2147483647-0BADF00D0"));
         CHECK(std::filesystem::exists(root / "notes"));
-        CHECK(std::filesystem::exists(root / "s1-0badf010"));
-        CHECK_FALSE(std::filesystem::exists(root / "s1-0badf011"));
+        CHECK(std::filesystem::exists(root / "s2147483647-0badf010"));
+        CHECK_FALSE(std::filesystem::exists(root / "s2147483647-0badf011"));
         CHECK(std::filesystem::exists(root / own));
     }
 
     TEST_CASE("undo_payload_store - the sweep rescues what a session was moving when it ended") {
         const testing::temp_directory project("undo");
-        (void) project.write_file(".conjure/undo/s1-0badf00d/session.lock", "");
-        (void) project.write_file(".conjure/undo/s1-0badf00d/0000000000000001.tmp", "moving");
-        (void) project.write_file(".conjure/undo/s1-0badf00d/0000000000000002.tmp", "history");
-        (void) project.write_file(".conjure/undo/s1-0badf00d/0000000000000003.tmp", "outside");
+        (void) project.write_file(".conjure/undo/s2147483647-0badf00d/session.lock", "");
+        (void) project.write_file(".conjure/undo/s2147483647-0badf00d/0000000000000001.tmp", "moving");
+        (void) project.write_file(".conjure/undo/s2147483647-0badf00d/0000000000000002.tmp", "history");
+        (void) project.write_file(".conjure/undo/s2147483647-0badf00d/0000000000000003.tmp", "outside");
         // A note may come with a project from anywhere: a name in it leads to no other folder.
         (void) project.write_file(
-          ".conjure/undo/s1-0badf00d/moving.txt",
+          ".conjure/undo/s2147483647-0badf00d/moving.txt",
           "0000000000000001.tmp\tstone.bin\n../../../project.json\tevil.bin\n0000000000000003.tmp\t../../out.bin\n"
         );
         (void) project.write_file("project.json", "{}");
         const testing::log_capture logs = {};
         const undo_payload_store store(project.path());
-        CHECK_FALSE(std::filesystem::exists(undo_root(project.path()) / "s1-0badf00d"));
+        CHECK_FALSE(std::filesystem::exists(undo_root(project.path()) / "s2147483647-0badf00d"));
         CHECK(text_of(recovered_file(project.path(), "stone.bin")) == "moving");
         CHECK(text_of(recovered_file(project.path(), "out.bin")) == "outside");
         CHECK(std::distance(

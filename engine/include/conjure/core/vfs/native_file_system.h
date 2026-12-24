@@ -213,9 +213,9 @@ namespace conjure::core::vfs {
     /// and so does one that has anything below a folder open; since a virus scanner or an indexer does that for a
     /// moment, the move is tried again for about half a second. No VFS rule applies: the paths are not normalised or
     /// confined to a root, and their names not checked; the caller owns them. NOT_FOUND when nothing is at 'from',
-    /// ALREADY_EXISTS when anything is at 'to', a broken link too (another program can still put something there
-    /// between that look and the move; POSIX then replaces a file), IO_FAILURE for everything else, another volume
-    /// included. Nothing has moved after an error.
+    /// ALREADY_EXISTS when anything is at 'to', a broken link too (where a POSIX system or drive has no rename that
+    /// spares what is there, NFS for example, a file that another program puts there between that look and the move is
+    /// replaced), IO_FAILURE for everything else, another volume included. Nothing has moved after an error.
     /// </summary>
     [[nodiscard]] CONJURE_API result<void> move_native_entry(
       const std::filesystem::path &from,

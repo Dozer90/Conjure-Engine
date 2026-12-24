@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <format>
 #include <fstream>
 #include <ios>
@@ -24,7 +25,7 @@
 
 namespace conjure::editor {
 
-    namespace {
+    struct undo_session {
         /// <summary>
         /// A file of the undo folder and the name to rescue it under: a line of the note.
         /// </summary>
@@ -32,9 +33,8 @@ namespace conjure::editor {
             std::string file = "";      // "0000000000000001.tmp"; "kept-0000000000000001-stone.png" once marked
             std::string name = "";      // "stone.png"
         };
-    }
 
-    struct undo_session {
+        std::filesystem::path project = {};         // the project's folder
         std::filesystem::path recovered = {};       // <project>/.conjure/recovered
         std::filesystem::path folder = {};          // <project>/.conjure/undo/s...; empty until made and once closed
         std::vector<moved_file> stuck = {};         // files a rescue could not move: closing tries again
@@ -44,6 +44,8 @@ namespace conjure::editor {
     };
 
     namespace {
+        using moved_file = undo_session::moved_file;
+
         constexpr std::string_view STATE_FOLDER = ".conjure";
         constexpr std::string_view UNDO_FOLDER = "undo";
         constexpr std::string_view RECOVERED_FOLDER = "recovered";
@@ -86,6 +88,15 @@ namespace conjure::editor {
             outProcess = name.substr(1, name.size() - HEX_DIGITS - 2);
             return std::ranges::all_of(outProcess, isDigit) &&
               std::ranges::all_of(name.substr(name.size() - HEX_DIGITS), isHex);
+        }
+
+        /// <summary>
+        /// Whether a process with the decimal id 'digits' runs on this computer.
+        /// </summary>
+        [[nodiscard]] bool is_running(std::string_view digits) noexcept {
+            u32 id = 0;
+            const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), id);
+            return parsed.ec == std::errc{} && core::is_process_running(id);
         }
 
         /// <summary>
@@ -185,6 +196,15 @@ namespace conjure::editor {
 
         [[nodiscard]] bool is_there(const std::filesystem::path &path) {
             return core::vfs::native_kind_of(path).has_value();
+        }
+
+        /// <summary>
+        /// Whether 'file' of the folder of 'session' is gone for good. A drive that is unplugged says "not found" of
+        /// everything on it, the project's folder included; while that one answers, somebody deleted the file, alone
+        /// or with the folders above it.
+        /// </summary>
+        [[nodiscard]] bool is_gone(const undo_session &session, const std::filesystem::path &file) {
+            return is_missing(file) && (is_there(file.parent_path()) || is_there(session.project));
         }
 
         /// <summary>
@@ -324,6 +344,73 @@ namespace conjure::editor {
         }
 
         /// <summary>
+        /// The computer that the session's folder 'folder' names, for a message. The text comes with the project from
+        /// anywhere, so only its first line is shown, and not much of that.
+        /// </summary>
+        [[nodiscard]] std::string shown_computer(const std::filesystem::path &folder) {
+            constexpr usize MOST_BYTES = 100;
+            const core::result<std::string> named =
+              core::vfs::native_file_system(folder, true).read_text_file(COMPUTER_FILE_NAME);
+            const std::string_view text = named.has_value() ? std::string_view(named.value()) : std::string_view();
+            const std::string_view line = text.substr(0, text.find_first_of("\r\n"));
+            const bool isPlain = !line.empty() && line.size() <= MOST_BYTES && core::str::is_valid_utf8(line) &&
+              std::ranges::none_of(line, [](char character) {
+                  return static_cast<unsigned char>(character) < 0x20 || character == 0x7f;
+              });
+            return isPlain ? std::format("the computer '{}'", line) : std::string("an unknown computer");
+        }
+
+        /// <summary>
+        /// Says that the session's folder 'folder' stays because it is another computer's, which this one never cleans
+        /// up: after a computer got a new name, or a project a new computer, nobody else would. A WARN names the files
+        /// in it that undo could not bring back.
+        /// </summary>
+        void report_foreign(const std::filesystem::path &folder) {
+            const core::result<std::vector<core::vfs::native_entry>> entries =
+              core::vfs::list_native_directory(folder);
+            if (!entries.has_value()) {
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR,
+                  "Cannot look at the undo files of another editor in '{}': {}.",
+                  utf8_of(folder),
+                  entries.get_error().message()
+                );
+                return;
+            }
+            u64 bytes = 0;
+            std::string kept = "";
+            for (const core::vfs::native_entry &entry : entries.value()) {
+                const std::string name = utf8_of(entry.path.filename());
+                const core::result<u64> size = size_on_disk(entry.path);
+                bytes += size.has_value() ? size.value() : 0;
+                if (is_kept_name(name)) {
+                    kept += std::format("{}'{}'", kept.empty() ? "" : ", ", name);
+                }
+            }
+            const std::string computer = shown_computer(folder);
+            if (kept.empty()) {
+                CONJURE_LOG_INFO(
+                  LOG_EDITOR,
+                  "The undo files in '{}' ({}) are of an editor on {}. Delete that folder if no editor there has this "
+                  "project open.",
+                  utf8_of(folder),
+                  core::str::format_bytes(bytes),
+                  computer
+                );
+            } else {
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR,
+                  "The undo files in '{}' ({}) are of an editor on {}, which could not move {} to a safe place. Copy "
+                  "what you need, then delete that folder if no editor there has this project open.",
+                  utf8_of(folder),
+                  core::str::format_bytes(bytes),
+                  computer,
+                  kept
+                );
+            }
+        }
+
+        /// <summary>
         /// Gives a file that is stuck in 'folder' a name there that no clean-up deletes and every later one tries to
         /// rescue. Unlike a line of the note, that takes no room on a full drive. False when it cannot be renamed.
         /// </summary>
@@ -383,7 +470,7 @@ namespace conjure::editor {
                     session.rescued.push_back(shown(placed.value(), session.recovered));
                     return true;
                 }
-                return is_missing(file) && is_there(session.folder);
+                return is_gone(session, file);
             });
         }
 
@@ -608,7 +695,7 @@ namespace conjure::editor {
             }
             return;
         }
-        if (is_missing(file) && is_there(file.parent_path())) {
+        if (is_gone(*mSession, file)) {
             return;     // somebody deleted it
         }
         moved_file stuck = {mName, name};
@@ -661,6 +748,7 @@ namespace conjure::editor {
         if (projectRoot.empty()) {
             return;
         }
+        mSession->project = projectRoot;
         mSession->recovered = projectRoot / STATE_FOLDER / RECOVERED_FOLDER;
         remove_dead_sessions();
     }
@@ -801,10 +889,7 @@ namespace conjure::editor {
         }
         const core::result<core::vfs::native_entry_kind> kind = core::vfs::native_kind_of(payload.mFile);
         if (!kind.has_value()) {
-            // A drive that is unplugged says "not found" of everything on it, the folder included.
-            return is_missing(payload.mFile) && is_there(payload.mFile.parent_path())
-              ? undo_file_state::GONE
-              : undo_file_state::UNREACHABLE;
+            return is_gone(*mSession, payload.mFile) ? undo_file_state::GONE : undo_file_state::UNREACHABLE;
         }
         if (kind.value() != core::vfs::native_entry_kind::REGULAR_FILE) {
             return undo_file_state::CHANGED;
@@ -869,19 +954,6 @@ namespace conjure::editor {
         mSession->noted = true;
     }
 
-    u64 undo_payload_store::contents_of(const std::filesystem::path &file) const {
-        // By the file and not by its path: a deletion renames it before the store gets it.
-        const core::result<core::vfs::native_file_identity> identity = core::vfs::identify_native_file(file);
-        if (identity.has_value()) {
-            for (const auto &entry : mPlaced) {
-                if (entry.second.identity.same_file_and_time(identity.value())) {
-                    return entry.second.contents;
-                }
-            }
-        }
-        return core::uuid::generate().high();
-    }
-
     core::result<bool> undo_payload_store::take(
       undo_payload &payload,
       core::vfs::file_system &files,
@@ -899,7 +971,9 @@ namespace conjure::editor {
                 return undo_io_error(std::format("cannot read '{}': {}", path, bytes.get_error().message()));
             }
             CONJURE_TRY(store(payload, bytes.value()));
-            payload.mContents = core::uuid::generate().high();
+            if (!payload.mContents.has_value()) {
+                payload.mContents = core::uuid::generate().high();
+            }
             payload.mCopied = true;
             return false;
         }
@@ -908,7 +982,9 @@ namespace conjure::editor {
         const std::filesystem::path target = file_of(payload);
         // A link stays where it is, its file is copied: moved, it would name another place.
         const core::result<core::vfs::native_entry_kind> kind = core::vfs::native_kind_of(*source);
-        const u64 contents = contents_of(*source);
+        if (!payload.mContents.has_value()) {
+            payload.mContents = noted_contents(files, path).value_or(core::uuid::generate().high());
+        }
         note_move(payload);
         const bool moved = kind.has_value() && kind.value() == core::vfs::native_entry_kind::REGULAR_FILE &&
           core::vfs::move_native_entry(*source, target).has_value();
@@ -925,7 +1001,6 @@ namespace conjure::editor {
         }
         payload.mFile = target;
         payload.mByteSize = size;
-        payload.mContents = contents;
         payload.mCopied = !moved;
         return moved;
     }
@@ -1046,9 +1121,54 @@ namespace conjure::editor {
     ) {
         const std::optional<std::filesystem::path> file = path_on_disk(files, path);
         const std::optional<core::vfs::native_file_identity> identity = identify_file(files, path);
-        if (file.has_value() && identity.has_value()) {
-            mPlaced.insert_or_assign(utf8_of(*file), placed_file{*identity, contents});
+        if (!file.has_value() || !identity.has_value()) {
+            return;
         }
+        const std::string place = utf8_of(*file);
+        const auto known = mPlaces.try_emplace(file_key_of(*identity), place).first;
+        if (known->second != place) {
+            // The file was noted under another path. It was renamed, unless it has both names.
+            const auto old = mPlaced.find(known->second);
+            const core::result<core::vfs::native_file_identity> there =
+              core::vfs::identify_native_file(path_of(known->second));
+            const bool hasBoth = there.has_value() && file_key_of(there.value()) == known->first;
+            if (old != mPlaced.end() && file_key_of(old->second.identity) == known->first && !hasBoth) {
+                mPlaced.erase(old);
+            }
+            known->second = place;
+        }
+        const auto before = mPlaced.find(place);
+        if (before != mPlaced.end() && file_key_of(before->second.identity) != known->first) {
+            // The file that was here is noted nowhere now, so nothing has to find it.
+            const auto old = mPlaces.find(file_key_of(before->second.identity));
+            if (old != mPlaces.end() && old->second == place) {
+                mPlaces.erase(old);
+            }
+        }
+        mPlaced.insert_or_assign(place, placed_file{*identity, contents});
+    }
+
+    std::optional<u64> undo_payload_store::noted_contents(
+      const core::vfs::file_system &files,
+      std::string_view path
+    ) const {
+        const std::optional<std::filesystem::path> file = path_on_disk(files, path);
+        const std::optional<core::vfs::native_file_identity> identity = identify_file(files, path);
+        if (!file.has_value() || !identity.has_value()) {
+            return std::nullopt;
+        }
+        const auto noted_at = [&](const std::string &place) -> std::optional<u64> {
+            const auto found = mPlaced.find(place);
+            const bool isSame = found != mPlaced.end() && found->second.identity.same_file_and_time(*identity);
+            return isSame ? std::optional<u64>(found->second.contents) : std::nullopt;
+        };
+        const std::optional<u64> here = noted_at(utf8_of(*file));
+        if (here.has_value()) {
+            return here;
+        }
+        // It may have another name for a moment, as a file that is about to be deleted has.
+        const auto known = mPlaces.find(file_key_of(*identity));
+        return known != mPlaces.end() ? noted_at(known->second) : std::nullopt;
     }
 
     u64 undo_payload_store::contents_at(const core::vfs::file_system &files, std::string_view path) {
@@ -1121,6 +1241,12 @@ namespace conjure::editor {
             }
             // One of another computer may be in use, whatever its lock looks like from here.
             if (!names_this_computer(entry.path, computer)) {
+                report_foreign(entry.path);
+                continue;
+            }
+            // A server that lost touch with its editor gives the lock away. Another program that has the id by now
+            // only delays the clean-up.
+            if (is_running(process)) {
                 continue;
             }
             core::result<core::file_lock> lock = core::file_lock::try_acquire(
@@ -1151,6 +1277,7 @@ namespace conjure::editor {
                 continue;
             }
             undo_session dead = {};
+            dead.project = mProject;
             dead.recovered = mSession->recovered;
             dead.folder = entry.path;
             dead.stuck = std::move(noted).value();

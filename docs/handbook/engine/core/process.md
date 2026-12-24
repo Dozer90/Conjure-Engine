@@ -64,6 +64,13 @@ class state;
 
 <p>The operating system&#x27;s identifier of the calling <code><a href="process/process.html">process</a></code> (GetCurrentProcessId / getpid).</p>
 
+#### `is_process_running` {#function-is-process-running}
+
+<div class="function-declaration" id="function-is-process-running-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> is_process_running(
+    <a href="types.html#symbol-u32">u32</a> processId) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Whether a <code><a href="process/process.html">process</a></code> with the identifier <code>processId</code> runs on this computer now, whoever started it. The system gives the identifier of one that ended to a later one, so <code>true</code> does not say that it is the same. False for 0 and for a number no <code><a href="process/process.html">process</a></code> can have.</p>
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
