@@ -473,6 +473,11 @@ namespace conjure::ecs {
     template <typename ComponentType>
     [[nodiscard]] std::vector<std::byte> default_component_bytes() {
         const std::span<const std::byte> image = default_component_image<ComponentType>();
+        // The image of a tag is always empty. Without this return GCC 15 at -O3 follows the copy of a range it
+        // knows to start at null and reports it (-Wnonnull).
+        if (image.empty()) {
+            return {};
+        }
         return std::vector<std::byte>(image.begin(), image.end());
     }
 }
