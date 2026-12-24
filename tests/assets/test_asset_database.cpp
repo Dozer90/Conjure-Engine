@@ -3030,6 +3030,66 @@ TEST_SUITE("assets/asset_database") {
         CHECK(reopened.record_count() == 1);
     }
 
+    TEST_CASE("regression - F756 nothing in the folder .conjure at a mount's root is a source") {
+        // An assets folder that is the project folder: beside the cache, .conjure holds the files of the undo
+        // history and the ones the editor rescued, some of them sources with their metas.
+        pipeline_fixture fixture = {};
+        core::vfs::memory_file_system project = {};
+        core::vfs::memory_file_system module = {};
+        CONJURE_REQUIRE_OK(project.write_file("hero.ta", bytes_of("hero")));
+        CONJURE_REQUIRE_OK(project.write_file(".conjure/recovered/2026-12-24/hero.ta", bytes_of("rescued")));
+        CONJURE_REQUIRE_OK(project.write_file(".conjure/undo/s1-ab/1.ta", bytes_of("undone")));
+        CONJURE_REQUIRE_OK(project.write_file("levels/.conjure/far.ta", bytes_of("not at the root")));
+        CONJURE_REQUIRE_OK(project.write_file(".conjured/near.ta", bytes_of("another name")));
+        CONJURE_REQUIRE_OK(module.write_file(".conjure/stray.ta", bytes_of("stray")));
+        CONJURE_REQUIRE_OK(module.write_file("crate.ta", bytes_of("crate")));
+        CONJURE_REQUIRE_OK(module.write_file("Library/cache/tile.ta", bytes_of("no cache of this database")));
+        asset_database database(project, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        CONJURE_REQUIRE_OK(database.add_mount("assets", ""));
+        CONJURE_REQUIRE_OK(database.add_mount("extra", "", module, false));
+        CONJURE_REQUIRE_OK(database.open("Library/cache", "test"));
+
+        core::result<scan_report> scanned = database.scan();
+        CONJURE_REQUIRE_OK(scanned);
+        CHECK(scanned.value().filesScanned == 5);
+        for (const char *source : {
+               "assets://hero.ta", "assets://levels/.conjure/far.ta", "assets://.conjured/near.ta", "extra://crate.ta",
+               "extra://Library/cache/tile.ta",
+             }) {
+            CAPTURE(source);
+            CHECK(database.find_by_path(source).has_value());
+        }
+        CHECK_FALSE(project.exists(".conjure/recovered/2026-12-24/hero.ta.meta"));
+        CHECK_FALSE(project.exists(".conjure/undo/s1-ab/1.ta.meta"));
+        CHECK_FALSE(module.exists(".conjure/stray.ta.meta"));
+
+        CHECK(database.is_editor_path(".conjure"));
+        CHECK(database.is_editor_path("./.Conjure//undo/s1-ab/1.ta"));
+        CHECK(database.is_editor_path("Library/cache/db.bin"));
+        CHECK_FALSE(database.is_editor_path("Library/tree.ta"));
+        CHECK_FALSE(database.is_editor_path("levels/.conjure/far.ta"));
+        CHECK_FALSE(database.is_editor_path(".conjured/near.ta"));
+        CHECK_FALSE(database.is_editor_path(""));
+
+        // No edit makes one of them a source.
+        const std::optional<asset_id> hero = database.find_by_path("assets://hero.ta");
+        REQUIRE(hero.has_value());
+        CONJURE_CHECK_ERROR(
+          database.add_file("assets://.conjure/undo/s1-ab/1.ta"),
+          core::error_code::INVALID_ARGUMENT
+        );
+        CONJURE_CHECK_ERROR(
+          database.create_asset("assets://.conjure/made.ta", test_importer::ID, bytes_of("made")),
+          core::error_code::INVALID_ARGUMENT
+        );
+        CONJURE_CHECK_ERROR(
+          database.move_asset(*hero, "assets://.conjure/hero.ta"),
+          core::error_code::INVALID_ARGUMENT
+        );
+        CHECK(database.record_count() == 5);
+        CHECK(project.exists("hero.ta"));
+    }
+
     TEST_CASE("asset_database - a path inside the cache is not a source for any edit") {
         pipeline_fixture fixture = {};
         core::vfs::memory_file_system outside = {};

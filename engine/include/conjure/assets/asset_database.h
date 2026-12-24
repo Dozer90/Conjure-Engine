@@ -786,6 +786,16 @@ namespace conjure::assets {
             [[nodiscard]] bool is_cache_path(std::string_view filePath) const;
 
             /// <summary>
+            /// True when 'filePath', a path of the database's own file system, holds files of the editor's own: it is
+            /// a cache path (is_cache_path), or the folder ".conjure" at the root of a mount or something inside it,
+            /// where an assets folder that is the project folder has the undo history's files and the rescued ones.
+            /// scan(), add_file(), create_asset(), move_asset() and hot reload treat such a file as a cache file. The
+            /// rule for ".conjure" holds for every mount, also one over another file system, and ignores letter case.
+            /// Main thread.
+            /// </summary>
+            [[nodiscard]] bool is_editor_path(std::string_view filePath) const;
+
+            /// <summary>
             /// "mount://relative#sub" of a record.
             /// </summary>
             [[nodiscard]] std::optional<std::string> asset_path_of(const asset_id &id) const;
@@ -814,10 +824,11 @@ namespace conjure::assets {
             [[nodiscard]] std::string file_path_for(u32 mountIndex, std::string_view relativePath) const;
 
             /// <summary>
-            /// True when that source path of a mount lies inside the cache (is_cache_path), which only a
-            /// mount on the database's own file system can hold.
+            /// True when that path of a mount names no source but a file of the editor's own (is_editor_path): it
+            /// lies in the mount's folder ".conjure", or in the cache, which only a mount on the database's own file
+            /// system can hold.
             /// </summary>
-            [[nodiscard]] bool is_cache_source(u32 mountIndex, std::string_view relativePath) const;
+            [[nodiscard]] bool is_editor_source(u32 mountIndex, std::string_view relativePath) const;
             [[nodiscard]] core::vfs::file_system &file_system_of(u32 mountIndex) const noexcept;
             [[nodiscard]] core::result<void> ensure_writable(u32 mountIndex, std::string_view relativePath) const;
             [[nodiscard]] std::optional<u32> mount_index(std::string_view mountName) const noexcept;

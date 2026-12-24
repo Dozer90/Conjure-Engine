@@ -193,13 +193,18 @@ core::result<core::flat_hash_map<std::string, polling_file_watcher::file_state>>
 polling_file_watcher::stat_roots() const {
     core::flat_hash_map<std::string, file_state> current = {};
     for (const std::string &root : mRoots) {
+        const usize prefix = root.empty() ? 0 : root.size() + 1;
         core::result<void> enumerated = mFileSystem->enumerate(
           root,
           core::vfs::enumerate_flags::RECURSIVE | core::vfs::enumerate_flags::FILES,
-          [&current](std::string_view path, const core::vfs::file_stat &stat) {
+          [&current, prefix](std::string_view path, const core::vfs::file_stat &stat) {
               // Atomic-write temporaries come and go within a pass; reporting them would turn
               // every .meta write into ADDED + REMOVED noise for the hot reload controller.
               if (!stat.isRegular || detail::is_temporary_path(path)) {
+                  return;
+              }
+              // The undo history, the cache and the session files change all the time, and none of them is a source.
+              if (path.size() > prefix && detail::is_in_state_folder(path.substr(prefix))) {
                   return;
               }
               current.insert_or_assign(std::string(path), file_state{stat.size, stat.writeTimeNanoseconds});

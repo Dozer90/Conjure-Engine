@@ -565,13 +565,13 @@ void hot_reload_controller::collect_dirty(std::vector<asset_id> &outDirty, std::
     };
     const auto adds_a_source = [this](const file_change &change) {
         return !core::str::ends_with(change.path, META_SUFFIX) && !detail::is_temporary_path(change.path) &&
-          !mDatabase->is_cache_path(change.path) && asks_for_a_record(change);
+          !mDatabase->is_editor_path(change.path) && asks_for_a_record(change);
     };
     const cycle_check_hold cycleHold(*mDatabase);   // one check for every source this update finds moved
     mMustImport.clear();
     std::vector<std::string> gone = {};
     for (const file_change &change : mChanges) {
-        if (removes_a_source(change) && !mDatabase->is_cache_path(change.path)) {
+        if (removes_a_source(change) && !mDatabase->is_editor_path(change.path)) {
             gone.push_back(asset_path_of(*mDatabase, change.path));
         }
     }
@@ -581,7 +581,7 @@ void hot_reload_controller::collect_dirty(std::vector<asset_id> &outDirty, std::
     bool removed = false;   // a source or a meta went
     for (const file_change &change : mChanges) {
         if (change.kind == file_change_kind::REMOVED && !detail::is_temporary_path(change.path) &&
-            !mDatabase->is_cache_path(change.path)) {
+            !mDatabase->is_editor_path(change.path)) {
             removed = true;
         }
         if (removes_a_source(change)) {
@@ -645,9 +645,9 @@ void hot_reload_controller::collect_change(
     if (detail::is_temporary_path(path)) {
         return;   // an atomic write in progress, never a source
     }
-    if (mDatabase->is_cache_path(path)) {
-        // The watched root can hold the cache (an assets folder outside the project). An import writes
-        // there, so taking those files for sources would make every import the cause of the next.
+    if (mDatabase->is_editor_path(path)) {
+        // The watched root can hold the cache (an assets folder outside the project) and the editor's other files.
+        // An import writes there, so taking those files for sources would make every import the cause of the next.
         return;
     }
     const bool isMeta = core::str::ends_with(path, META_SUFFIX);

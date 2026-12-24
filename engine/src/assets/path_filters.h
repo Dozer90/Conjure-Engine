@@ -12,8 +12,9 @@
 // Paths the scan, the watcher and hot reload must never treat as sources (docs/design/05_assets.md
 // section 6: "*.tmp ignored"). Atomic writes name their temporaries "<file>.tmp" (the cache, the
 // pack) or "<file>.tmp-<uuid>" (core::vfs::write_file_atomic, used for every .meta), so a crash
-// mid-write can leave either form next to a source. And the order in which the scan and hot reload ask
-// sources for the uuids their metas name, with the line both log when an asset takes its uuid back.
+// mid-write can leave either form next to a source. The folder .conjure at the root of a mount holds the
+// editor's own files, where the assets folder is the project folder. And the order in which the scan and hot
+// reload ask sources for the uuids their metas name, with the line both log when an asset takes its uuid back.
 
 namespace conjure::assets::detail {
 
@@ -24,6 +25,20 @@ namespace conjure::assets::detail {
     [[nodiscard]] inline bool is_temporary_path(std::string_view path) noexcept {
         const std::string_view name = core::vfs::path_utils::filename(path);
         return core::str::ends_with(name, ".tmp") || name.find(".tmp-") != std::string_view::npos;
+    }
+
+    /// <summary>
+    /// The folder at the root of a project that holds what the editor keeps there: the import cache, the files of the
+    /// undo history, the files it rescued, its layout and its session files.
+    /// </summary>
+    inline constexpr std::string_view STATE_FOLDER = ".conjure";
+
+    /// <summary>
+    /// True when a path relative to the root of a mount or of a watched folder is STATE_FOLDER there or lies inside it,
+    /// in any spelling of the letters' case. A folder of that name further down is an ordinary one.
+    /// </summary>
+    [[nodiscard]] inline bool is_in_state_folder(std::string_view relativePath) noexcept {
+        return core::str::iequals(relativePath.substr(0, relativePath.find('/')), STATE_FOLDER);
     }
 
     /// <summary>

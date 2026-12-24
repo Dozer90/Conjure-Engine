@@ -354,6 +354,18 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(scenes.root()["scenes"][0].as_string() == "assets://scenes/test.scene.json");
     }
 
+    TEST_CASE("regression - F756 project.list_scenes leaves out a scene the editor rescued into .conjure") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/kept"}}));
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        const std::filesystem::path rescued = assets / ".conjure" / "recovered" / "old.scene.json";
+        std::filesystem::create_directories(rescued.parent_path());
+        std::filesystem::copy_file(assets / "scenes" / "kept.scene.json", rescued);
+        const core::json::document scenes = editor.ok("project.list_scenes");
+        REQUIRE(scenes.root()["count"].as_i64() == 1);
+        CHECK(scenes.root()["scenes"][0].as_string() == "assets://scenes/kept.scene.json");
+    }
+
     TEST_CASE("scene.open - a malformed scene file answers IO_ERROR and keeps the open scene") {
         editor_test::headless_editor editor = {};
         (void) editor.create_entity("Kept");

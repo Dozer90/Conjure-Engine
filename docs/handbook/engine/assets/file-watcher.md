@@ -25,7 +25,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`file_watcher`](file-watcher/file-watcher.md) | Produces debounced file changes. Main-thread API. |
-| [`polling_file_watcher`](file-watcher/polling-file-watcher.md) | Stat-based watcher. <code>poll()</code> schedules one stat pass per interval on the job system and collects the pass&#x27;s results; <code>scan_now()</code> runs a pass synchronously (tests, tools). Atomic-write temporaries (&quot;*.tmp&quot;, &quot;*.tmp-&lt;uuid&gt;&quot;) are never tracked or reported. |
+| [`polling_file_watcher`](file-watcher/polling-file-watcher.md) | Stat-based watcher. <code>poll()</code> schedules one stat pass per interval on the job system and collects the pass&#x27;s results; <code>scan_now()</code> runs a pass synchronously (tests, tools). Atomic-write temporaries (&quot;*.tmp&quot;, &quot;*.tmp-&lt;uuid&gt;&quot;) and what lies in a folder &quot;.conjure&quot; at a root, which holds the editor&#x27;s own files, are never tracked or reported. |
 
 ## Enumerations
 

@@ -340,7 +340,10 @@ namespace conjure::editor::support {
               core::vfs::enumerate_flags::RECURSIVE | core::vfs::enumerate_flags::FILES,
               [&scenes](std::string_view path, const core::vfs::file_stat &stat) {
                   (void) stat;
-                  if (core::str::ends_with(path, ".scene.json")) {
+                  // A scene the editor rescued into .conjure, where the assets folder is the project folder, is none
+                  // of the project's (asset_database::is_editor_path).
+                  if (core::str::ends_with(path, ".scene.json") &&
+                      !core::str::istarts_with(path, "assets://.conjure/")) {
                       scenes.emplace_back(path);
                   }
               }

@@ -609,6 +609,16 @@ TEST_SUITE("assets/hot_reload") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("regression - F756 a file the editor rescues into .conjure is not taken for an asset") {
+        reload_fixture fixture = {};
+        const usize records = fixture.pipeline.database->record_count();
+        fixture.pipeline.write_source(".conjure/recovered/texture.ta", "pixels v0");
+        fixture.tick();
+        CHECK(fixture.pipeline.database->record_count() == records);
+        CHECK_FALSE(fixture.pipeline.fileSystem->exists("assets/.conjure/recovered/texture.ta.meta"));
+        CHECK(fixture.controller.last_report().sourcesReimported == 0);
+    }
+
     TEST_CASE("hot_reload - a saved file whose .meta names an importer that is not registered says so") {
         reload_fixture fixture = {};
         fixture.pipeline.write_source("level.xyz", "one");

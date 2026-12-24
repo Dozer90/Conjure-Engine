@@ -37,7 +37,8 @@ hot reload with dependency propagation and a deterministic export pack. The bind
 Private: `asset_slot_table.{h,cpp}` (slots + `slot_data`), `completion_queue.h`, `load_pipeline.{h,cpp}`
 (`load_cpu_stage`, shared by jobs and `load_blocking`), `database_snapshot.{h,cpp}` (`db.bin`),
 `binary_io.h` (little-endian field I/O for every on-disk format), `fnv1a.h`, `path_filters.h`
-(`is_temporary_path`: `*.tmp` and `*.tmp-<uuid>` atomic-write leftovers are never sources, never watched).
+(`is_temporary_path`: `*.tmp` and `*.tmp-<uuid>` atomic-write leftovers are never sources, never watched;
+`is_in_state_folder`: neither is what lies in a folder `.conjure` at the root of a mount or of a watched folder).
 
 `importer_registry::find_for_path(path)` picks the importer whose registered extension is the longest
 suffix of the file name (a `.scene.json` importer wins over a `.json` one, R45); the database uses it at
@@ -193,17 +194,22 @@ no project a new import of everything. The hot reload controller and
 `find_by_file_path` see only the mounts on the database's own file system, the one the watcher watches.
 
 A mount's root can hold the cache: an assets folder outside the project is its own file system, mounted as `""`, and
-the cache (`.conjure/cache`) is opened inside it. Nothing at or below the cache root of the database's own file system
-is a source (`asset_database::is_cache_path`): `scan()` and hot reload skip the snapshot, the import log and the blobs,
-and `add_file()`, `create_asset()` and `move_asset()` refuse such a path with `INVALID_ARGUMENT`. Otherwise the second
-start of such a project registered its own cache files as assets, and every hot reload import, which writes there,
-set off the next. A snapshot written before this holds those files as records; the next `scan()` drops them (one INFO
-line) instead of keeping them as `MISSING_SOURCE`. The `.meta` files that were written beside the cache files stay on
-disk and are ignored. A mount over another file system has no cache, so the same path there is an ordinary source.
+the cache (`.conjure/cache`) is opened inside it. An assets folder that is the project folder also holds the rest of
+the project's `.conjure`: the files of the undo history, the ones the editor rescued (scripts, scenes and pictures with
+their `.meta`), the session files. So nothing in a folder `.conjure` at the root of a mount is a source, whatever the
+mount's file system and the spelling of its letters' case, and nothing at or below the cache root of the database's own
+file system is one (`asset_database::is_editor_path`): the watcher does not look at the first, `scan()` and hot reload
+skip the snapshot, the import log and the blobs, and `add_file()`, `create_asset()` and `move_asset()` refuse such a
+path with `INVALID_ARGUMENT`. A `.conjure` further down is an ordinary folder. Otherwise the second start of such a
+project registered its own cache files as assets, and every hot reload import, which writes there, set off the next. A
+snapshot written before this holds those files as records; the next `scan()` drops them (one INFO line) instead of
+keeping them as `MISSING_SOURCE`. The `.meta` files that were written beside the cache files stay on disk and are
+ignored. A mount over another file system has no cache, so the path of a cache elsewhere than in `.conjure` is an
+ordinary source there.
 The rule has two edges. A mount whose own root is the cache root or lies below it has no sources at all: its scan
-finds none and says nothing more, so `assets_root` must not point into the cache. And the path is compared exactly,
-letter case included, also on Windows: a cache folder whose name on disk is spelled another way than the path given
-to `open()` (`.Conjure/Cache`) is not recognised, and its files are taken for sources.
+finds none and says nothing more, so `assets_root` must not point into the cache. And outside `.conjure` the cache's
+path is compared exactly, letter case included, also on Windows: a cache folder whose name on disk is spelled another
+way than the path given to `open()` is not recognised, and its files are taken for sources.
 
 Cooked only when used (`docs/design/19_ui_system.md` 12.8, D65). Every `engine://` record is a root of a cook, except a
 record of a type registered with `asset_type_flags::COOK_WHEN_REFERENCED` (the font and UI types): it is cooked only

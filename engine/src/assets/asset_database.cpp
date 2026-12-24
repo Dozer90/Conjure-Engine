@@ -153,10 +153,10 @@ namespace {
           : std::format(" (so do {} other entries of its meta)", count);
     }
 
-    core::error inside_cache(std::string_view assetPath) {
+    core::error inside_editor_folder(std::string_view assetPath) {
         return core::error(
           core::error_code::INVALID_ARGUMENT,
-          std::format("'{}' is inside the import cache, which holds no sources", assetPath)
+          std::format("'{}' is in a folder of the editor's own files, which holds no sources", assetPath)
         );
     }
 
@@ -663,8 +663,8 @@ core::result<scan_report> asset_database::scan() {
             continue;
         }
         const std::string prefix = mount.rootPath.empty() ? std::string() : mount.rootPath + "/";
-        // A mount's root can hold the cache (an assets folder outside the project is the whole file system):
-        // the snapshot, the import log and the blobs are not sources.
+        // A mount's root can hold the editor's own files (an assets folder that is the project folder), and the cache
+        // (one outside the project is the whole file system): none of them is a source.
         const bool canHoldCache = mount.fileSystem == mFileSystem;
         core::result<void> enumerated = mount.fileSystem->enumerate(
           mount.rootPath,
@@ -673,12 +673,12 @@ core::result<scan_report> asset_database::scan() {
               if (!stat.isRegular || is_meta_path(path)) {
                   return;
               }
-              if (canHoldCache && is_at_or_below(path, mCacheRoot)) {
-                  return;
-              }
               std::string_view relative = path;
               if (core::str::starts_with(relative, prefix)) {
                   relative.remove_prefix(prefix.size());
+              }
+              if (detail::is_in_state_folder(relative) || (canHoldCache && is_at_or_below(path, mCacheRoot))) {
+                  return;
               }
               if (detail::is_temporary_path(path)) {
                   if (is_asset_delete_sibling(path)) {
@@ -1384,7 +1384,7 @@ core::result<scan_report> asset_database::scan() {
 
     // Sources that disappeared keep their records as MISSING_SOURCE so loaded payloads and
     // references stay meaningful.
-    u32 cacheRecordsDropped = 0;
+    u32 ownRecordsDropped = 0;
     for (const entry &old : previous) {
         if (claimed.contains(old.record.id)) {
             continue;
@@ -1392,10 +1392,10 @@ core::result<scan_report> asset_database::scan() {
         if (is_transient(old.record.status)) {
             continue;   // transient records are rebuilt from the files that exist
         }
-        if (is_cache_source(old.record.mountIndex, old.record.relativePath)) {
-            // A snapshot from before cache files were skipped holds them as records. They never were
+        if (is_editor_source(old.record.mountIndex, old.record.relativePath)) {
+            // A snapshot from before the editor's own files were skipped holds them as records. They never were
             // sources, so they go instead of staying as missing ones.
-            ++cacheRecordsDropped;
+            ++ownRecordsDropped;
             continue;
         }
         entry missing = old;
@@ -1405,12 +1405,12 @@ core::result<scan_report> asset_database::scan() {
         missing.record.status = asset_record_status::MISSING_SOURCE;
         next.push_back(std::move(missing));
     }
-    if (cacheRecordsDropped != 0) {
+    if (ownRecordsDropped != 0) {
         CONJURE_LOG_INFO(
           LOG_ASSETS,
-          "dropped {} record(s) of files inside the import cache '{}'",
-          cacheRecordsDropped,
-          mCacheRoot
+          "dropped {} record(s) of the editor's own files (in the import cache or a folder {})",
+          ownRecordsDropped,
+          detail::STATE_FOLDER
         );
     }
 
@@ -2485,8 +2485,8 @@ core::result<asset_id> asset_database::add_file(std::string_view assetPath) {
     if (!stays_in_mount(relative)) {
         return leaves_mount(assetPath);
     }
-    if (is_cache_source(*mountIndex, relative)) {
-        return inside_cache(assetPath);
+    if (is_editor_source(*mountIndex, relative)) {
+        return inside_editor_folder(assetPath);
     }
     // A record a scan made for a copy it left out is not the file's own: the file is asked again here, and it
     // is the asset when the one it was a copy of has gone since (an export scans in the middle of a session).
@@ -2646,8 +2646,8 @@ core::result<asset_id> asset_database::create_asset(
     if (!stays_in_mount(relative)) {
         return leaves_mount(assetPath);
     }
-    if (is_cache_source(*mountIndex, relative)) {
-        return inside_cache(assetPath);
+    if (is_editor_source(*mountIndex, relative)) {
+        return inside_editor_folder(assetPath);
     }
     // The file system refuses such a name anyway (10_core.md C12); refusing it here is a bad argument rather
     // than a failed write, and the same answer move_asset gives.
@@ -3151,8 +3151,8 @@ core::result<void> asset_database::move_asset(const asset_id &id, std::string_vi
     if (!stays_in_mount(newRelative)) {
         return leaves_mount(newAssetPath);
     }
-    if (is_cache_source(*mountIndex, newRelative)) {
-        return inside_cache(newAssetPath);
+    if (is_editor_source(*mountIndex, newRelative)) {
+        return inside_editor_folder(newAssetPath);
     }
     // Checked before anything moves (code sweep F753). The file system refuses to create a name that is not
     // portable, but the .meta of "rock." is "rock..meta", which is one: the meta would move, the source would
@@ -3544,7 +3544,7 @@ core::result<std::vector<std::byte>> asset_database::capture_missing_asset(const
     }
     const asset_record &owner = family.records.front().record;
     CONJURE_TRY(ensure_writable(owner.mountIndex, owner.relativePath));
-    if (!restorable_asset_name(owner.relativePath) || is_cache_source(owner.mountIndex, owner.relativePath)) {
+    if (!restorable_asset_name(owner.relativePath) || is_editor_source(owner.mountIndex, owner.relativePath)) {
         const std::string_view badName = first_unportable_name(owner.relativePath);
         if (!badName.empty()) {
             return unportable_delete_name(make_asset_path(mMounts[owner.mountIndex].name, owner.relativePath), badName);
@@ -3621,7 +3621,7 @@ core::result<void> asset_database::restore_missing_asset(
     const std::string &relative = owner.relativePath;
     if (owner.id != id || family.mountNames[mount] != mMounts[mount].name ||
         make_asset_path(mMounts[mount].name, relative) != assetPath ||
-        !restorable_asset_name(relative) || is_cache_source(mount, relative)) {
+        !restorable_asset_name(relative) || is_editor_source(mount, relative)) {
         return core::error(core::error_code::INVALID_ARGUMENT, "the backup does not name this primary asset");
     }
     CONJURE_TRY(ensure_writable(mount, relative));
@@ -3963,6 +3963,23 @@ bool asset_database::is_cache_path(std::string_view filePath) const {
     return is_at_or_below(path_utils::normalize(filePath), mCacheRoot);
 }
 
+bool asset_database::is_editor_path(std::string_view filePath) const {
+    const std::string normalized = path_utils::normalize(filePath);
+    if (is_at_or_below(normalized, mCacheRoot)) {
+        return true;
+    }
+    return std::any_of(mMounts.begin(), mMounts.end(), [&](const asset_mount &mount) {
+        if (mount.fileSystem != mFileSystem) {
+            return false;
+        }
+        if (mount.rootPath.empty()) {
+            return detail::is_in_state_folder(normalized);
+        }
+        return is_at_or_below(normalized, mount.rootPath) && normalized.size() > mount.rootPath.size() &&
+          detail::is_in_state_folder(std::string_view(normalized).substr(mount.rootPath.size() + 1));
+    });
+}
+
 std::optional<std::string> asset_database::asset_path_of(const asset_id &id) const {
     const std::shared_lock lock(mMutex);
     const entry *found = find_entry_locked(id);
@@ -4087,7 +4104,10 @@ std::string asset_database::file_path_for(u32 mountIndex, std::string_view relat
     return path_utils::normalize(path_utils::join(mMounts[mountIndex].rootPath, relativePath));
 }
 
-bool asset_database::is_cache_source(u32 mountIndex, std::string_view relativePath) const {
+bool asset_database::is_editor_source(u32 mountIndex, std::string_view relativePath) const {
+    if (detail::is_in_state_folder(relativePath)) {
+        return true;
+    }
     if (mountIndex >= mMounts.size() || mMounts[mountIndex].fileSystem != mFileSystem) {
         return false;   // the cache is on the database's own file system only
     }

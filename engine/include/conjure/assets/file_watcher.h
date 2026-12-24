@@ -76,7 +76,8 @@ namespace conjure::assets {
     /// <summary>
     /// Stat-based watcher. poll() schedules one stat pass per interval on the job system and
     /// collects the pass's results; scan_now() runs a pass synchronously (tests, tools).
-    /// Atomic-write temporaries ("*.tmp", "*.tmp-<uuid>") are never tracked or reported.
+    /// Atomic-write temporaries ("*.tmp", "*.tmp-<uuid>") and what lies in a folder ".conjure" at a root, which holds
+    /// the editor's own files, are never tracked or reported.
     /// </summary>
     class CONJURE_API polling_file_watcher final : public file_watcher {
         private:

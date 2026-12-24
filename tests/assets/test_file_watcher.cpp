@@ -10,6 +10,7 @@
 #include <atomic>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -147,6 +148,34 @@ TEST_SUITE("assets/file_watcher") {
         CONJURE_REQUIRE_OK(fixture.watcher.scan_now());
         CHECK(fixture.poll().empty());
         CHECK(fixture.watcher.tracked_file_count() == 2);
+    }
+
+    TEST_CASE("regression - F756 the folder .conjure at a watched root is never tracked or reported") {
+        // The second root is the whole file system, as for an assets folder that is the project folder.
+        for (const std::string_view root : {std::string_view("assets"), std::string_view()}) {
+            CAPTURE(root);
+            core::vfs::memory_file_system fileSystem = {};
+            core::jobs::job_system jobs = {};
+            CONJURE_REQUIRE_OK(jobs.start(core::jobs::job_system_desc{}));
+            const std::string folder = root.empty() ? std::string() : std::string(root) + "/";
+            CONJURE_REQUIRE_OK(fileSystem.write_file(folder + "a.ta", bytes_of("a")));
+            CONJURE_REQUIRE_OK(fileSystem.write_file(folder + ".conjure/editor_layout.ini", bytes_of("layout")));
+            polling_file_watcher watcher(fileSystem, jobs, 3600.0);
+            watcher.add_root(root);
+            CONJURE_REQUIRE_OK(watcher.snapshot());
+            CHECK(watcher.tracked_file_count() == 1);
+
+            CONJURE_REQUIRE_OK(fileSystem.write_file(folder + ".conjure/recovered/a.ta", bytes_of("rescued")));
+            CONJURE_REQUIRE_OK(fileSystem.write_file(folder + ".conjure/recovered/a.ta.meta", bytes_of("{}")));
+            CONJURE_REQUIRE_OK(fileSystem.write_file(folder + "sub/.conjure/b.ta", bytes_of("not at the root")));
+            CONJURE_REQUIRE_OK(watcher.scan_now());
+            CONJURE_REQUIRE_OK(watcher.scan_now());
+            std::vector<file_change> changes = {};
+            watcher.poll(changes);
+            REQUIRE(changes.size() == 1);
+            CHECK(changes.front() == file_change{folder + "sub/.conjure/b.ta", file_change_kind::ADDED});
+            jobs.stop();
+        }
     }
 
     TEST_CASE("polling_file_watcher - add_root while watching waits for the pass in flight") {
