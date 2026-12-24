@@ -387,7 +387,7 @@ TEST_SUITE("text/font_importer") {
         CHECK(contains(licence.get_error().message(), "OFL.txt"));
 
         // The document's own failures keep their codes.
-        fixture.write("assets/fonts/test.font.json", font_document_text("face.ttf", R"("render": {"mode": "SDF"})"));
+        fixture.write("assets/fonts/test.font.json", font_document_text("face.ttf", R"("render": {"mode": "MSDF"})"));
         core::result<assets::import_output> mode = fixture.import(FONT_IMPORTER_ID, "fonts/test.font.json");
         CONJURE_CHECK_ERROR(mode, font_error::FONT_MODE_NOT_SUPPORTED);
         CHECK(contains(mode.get_error().message(), "assets://fonts/test.font.json"));

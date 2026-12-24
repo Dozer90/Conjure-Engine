@@ -355,6 +355,77 @@ TEST_SUITE("text/freetype_component") {
         CHECK(detail::installed_glyph_rasteriser() == before);
     }
 
+    TEST_CASE("text_freetype - a distance field is the coverage image and the spread round it, and leaves the face as "
+              "it was") {
+        const core::dynamic_library library = load_component(CONJURE_TEST_FREETYPE_COMPONENT);
+        counting_services services = {};
+        const conjure_freetype_api *api = create_component(library, services, identity_of(library));
+        REQUIRE(api != nullptr);
+        conjure_freetype_context *context = nullptr;
+        REQUIRE(api->create_context(api->instance, &context) == 0);
+        const std::vector<std::byte> font = make_ligature_font();
+        conjure_freetype_face *face = nullptr;
+        REQUIRE(api->create_face(context, font.data(), font.size(), &face) == 0);
+
+        conjure_freetype_glyph_request coverage = request_of(glyph_id(ligature_glyph::LETTER_A), 33.0f);
+        coverage.hinting = CONJURE_FREETYPE_HINTING_NONE;
+        conjure_freetype_glyph_image inked = {};
+        REQUIRE(api->measure_glyph(face, &coverage, &inked) == 0);
+        std::vector<u8> before = {};
+        REQUIRE(rasterise(*api, face, coverage, before) == 0);
+
+        conjure_freetype_sdf_request request = {};
+        request.glyph = coverage.glyph;
+        request.size_px = coverage.size_px;
+        for (const std::uint32_t spread : {CONJURE_FREETYPE_MIN_SPREAD_PX, 7u, CONJURE_FREETYPE_MAX_SPREAD_PX}) {
+            CAPTURE(spread);
+            request.spread_px = spread;
+            conjure_freetype_glyph_image image = {};
+            REQUIRE(api->measure_sdf(face, &request, &image) == 0);
+            CHECK(image.width == inked.width + 2 * spread);
+            CHECK(image.height == inked.height + 2 * spread);
+            CHECK(image.bearing_x == inked.bearing_x - static_cast<std::int32_t>(spread));
+            CHECK(image.bearing_y == inked.bearing_y + static_cast<std::int32_t>(spread));
+            std::vector<u8> field(static_cast<usize>(image.width) * image.height, 0);
+            REQUIRE(api->render_sdf(face, &request, field.data(), image.width, field.size()) == 0);
+            const usize middleRow = static_cast<usize>(image.height) / 2 * image.width;
+            CHECK(field.at(middleRow) < 128);
+            CHECK(field.at(middleRow + image.width / 2) > 128);
+            // The same field again, and the face's coverage unchanged by it.
+            std::vector<u8> again(field.size(), 0);
+            REQUIRE(api->render_sdf(face, &request, again.data(), image.width, again.size()) == 0);
+            CHECK(again == field);
+            std::vector<u8> after = {};
+            REQUIRE(rasterise(*api, face, coverage, after) == 0);
+            CHECK(after == before);
+            CHECK(api->render_sdf(face, &request, field.data(), image.width, field.size() - 1) ==
+                  CONJURE_FREETYPE_INVALID_ARGUMENT);
+        }
+
+        // A glyph without ink has no field, and a request outside its ranges is refused.
+        conjure_freetype_glyph_image image = {};
+        request.glyph = glyph_id(ligature_glyph::SPACE);
+        REQUIRE(api->measure_sdf(face, &request, &image) == 0);
+        CHECK(image.width == 0);
+        CHECK(image.height == 0);
+        request.glyph = coverage.glyph;
+        for (const std::uint32_t spread : {0u, 1u, 33u}) {
+            request.spread_px = spread;
+            CHECK(api->measure_sdf(face, &request, &image) == CONJURE_FREETYPE_INVALID_ARGUMENT);
+        }
+        request.spread_px = 6;
+        request.overlaps = 2;
+        CHECK(api->measure_sdf(face, &request, &image) == CONJURE_FREETYPE_INVALID_ARGUMENT);
+        request.overlaps = 0;
+        request.size_px = 0.0f;
+        CHECK(api->measure_sdf(face, &request, &image) == CONJURE_FREETYPE_INVALID_ARGUMENT);
+
+        api->destroy_face(face);
+        api->destroy_context(context);
+        api->destroy_instance(api->instance);
+        CHECK(services.live.empty());
+    }
+
     TEST_CASE("text_freetype - a font with CFF outlines draws the pixels its TrueType twin draws") {
         const core::dynamic_library library = load_component(CONJURE_TEST_FREETYPE_COMPONENT);
         counting_services services = {};
@@ -536,6 +607,7 @@ TEST_SUITE("text/freetype_component") {
         u64 state = 0x9E3779B97F4A7C15ull;
         u32 opened = 0;
         u32 rendered = 0;
+        u32 fields = 0;
         for (u32 copy = 0; copy < 10000; ++copy) {
             std::ranges::copy(original, mutated.begin());
             const u64 changes = 1 + next_random(state) % 8;
@@ -562,12 +634,29 @@ TEST_SUITE("text/freetype_component") {
                 if (rasterise(*api, face, request, pixels) == 0 && !pixels.empty()) {
                     ++rendered;
                 }
+                conjure_freetype_sdf_request field = {};
+                field.glyph = glyph;
+                field.size_px = request.size_px;
+                field.spread_px = 2;
+                field.overlaps = glyph % 2;
+                if (api->measure_sdf(face, &field, &image) != 0 || image.width > 256 || image.height > 256) {
+                    continue;
+                }
+                pixels.assign(static_cast<usize>(image.width) * image.height, 0);
+                if (!pixels.empty() &&
+                    api->render_sdf(face, &field, pixels.data(), image.width, pixels.size()) == 0) {
+                    ++fields;
+                }
             }
             api->destroy_face(face);
         }
-        MESSAGE("opened " << opened << " of 10000 mutated copies, rendered " << rendered << " glyphs");
+        MESSAGE(
+          "opened " << opened << " of 10000 mutated copies, rendered " << rendered << " glyphs and " << fields
+                    << " distance fields"
+        );
         CHECK(opened > 0);
         CHECK(rendered > 0);
+        CHECK(fields > 0);
 
         api->destroy_context(context);
         api->destroy_instance(api->instance);

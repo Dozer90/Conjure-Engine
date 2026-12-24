@@ -179,6 +179,37 @@ TEST_SUITE("testing/truetype_builder") {
         CHECK(fnv1a(make_ligature_font(alone)) == 0x0EBC0789A118BCF9ull);
     }
 
+    TEST_CASE("make_ligature_font - overlap glyphs follow the outline ones, mapped from '+', '@' and '#'") {
+        ligature_font_options options = {};
+        options.overlapGlyphs = true;
+        CHECK(overlap_glyph_id(options, overlap_glyph::CROSS) == glyph_id(ligature_glyph::COUNT));
+        options.outlineGlyphs = true;
+        const std::vector<std::byte> font = make_ligature_font(options);
+        const u16 cross = overlap_glyph_id(options, overlap_glyph::CROSS);
+        const u16 dot = overlap_glyph_id(options, overlap_glyph::DOT_IN_RING);
+        const u16 crossInRing = overlap_glyph_id(options, overlap_glyph::CROSS_IN_RING);
+        CHECK(cross == outline_glyph_id(options, outline_glyph::TRIANGLE) + 1);
+        CHECK(read_u16(font, find_table(font, "maxp").offset + 4) == crossInRing + 1u);
+
+        // The cross: two contours of four points, 50 to 550 each way.
+        const usize crossAt = glyph_offset(font, cross);
+        CHECK(read_i16(font, crossAt) == 2);
+        CHECK(read_i16(font, crossAt + 2) == 50);
+        CHECK(read_i16(font, crossAt + 4) == 50);
+        CHECK(read_i16(font, crossAt + 6) == 550);
+        CHECK(read_i16(font, crossAt + 8) == 550);
+        CHECK(read_u16(font, crossAt + 10) == 3);
+        CHECK(read_u16(font, crossAt + 12) == 7);
+        // The ring's two contours, then the square, or the two bars.
+        CHECK(read_i16(font, glyph_offset(font, dot)) == 3);
+        CHECK(read_i16(font, glyph_offset(font, crossInRing)) == 4);
+
+        // One more segment of the character map, 8 bytes, for each character.
+        options.overlapGlyphs = false;
+        const std::vector<std::byte> plain = make_ligature_font(options);
+        CHECK(find_table(font, "cmap").length == find_table(plain, "cmap").length + 3 * 8);
+    }
+
     TEST_CASE("build_kern - a version 0 table with one format 0 subtable, its pairs sorted") {
         const std::vector<std::byte> table = build_kern({{9, 7, -40}, {7, 9, -80}, {8, 8, 20}});
         REQUIRE(table.size() == 4 + 14 + 3 * 6);

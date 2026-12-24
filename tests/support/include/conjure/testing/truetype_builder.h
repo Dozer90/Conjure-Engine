@@ -287,6 +287,18 @@ namespace conjure::testing {
     };
 
     /// <summary>
+    /// The glyphs ligature_font_options::overlapGlyphs adds after the outline glyphs, in this order: shapes a distance
+    /// field of all the outline's edges, or one of each contour joined, gets wrong. Every contour is clockwise but the
+    /// ring's hole.
+    /// </summary>
+    enum class overlap_glyph : u16 {
+        CROSS = 0,              // '+': two bars that cross; one field of all the edges has seams inside it
+        DOT_IN_RING,            // '@': the ring with a square in its hole; joined fields lose the square
+        CROSS_IN_RING,          // '#': the ring with two crossing bars in its hole; neither is right
+        COUNT
+    };
+
+    /// <summary>
     /// A record of a test 'name' table: its platform, encoding, language and name ids and its text, stored as UTF-16
     /// big-endian, or as one byte per code unit on the Macintosh platform (1).
     /// </summary>
@@ -320,6 +332,8 @@ namespace conjure::testing {
         bool zeroSearchFields = false;
         // The outline glyphs of outline_glyph, mapped from 'o' and 'v' (outline_glyph_id gives their ids).
         bool outlineGlyphs = false;
+        // The glyphs of overlap_glyph, mapped from '+', '@' and '#' (overlap_glyph_id gives their ids).
+        bool overlapGlyphs = false;
         // Not empty: a 'kern' table of these pairs (sorted by the table as the format requires).
         std::vector<kern_pair> kernPairs = {};
         // Not empty: the font's GPOS table, these bytes (build_gpos).
@@ -332,7 +346,7 @@ namespace conjure::testing {
         // More tables, each a four-character tag the font does not have already and its bytes.
         std::vector<std::pair<std::string, std::vector<std::byte>>> extraTables = {};
         // The font is an OpenType .otf: a 'CFF ' table with the same boxes in place of 'glyf' and 'loca'. Not with
-        // outlineGlyphs, and for 229 glyphs at most (the predefined charset it names has no more).
+        // outlineGlyphs or overlapGlyphs, and for 229 glyphs at most (the predefined charset it names has no more).
         bool cffOutlines = false;
         // With cffOutlines: the 'CFF ' table is CID-keyed, as those of large CJK families are. Its top dictionary has
         // the registry first and numbers of every form, two font dictionaries share the glyphs, and the second half of
@@ -342,7 +356,7 @@ namespace conjure::testing {
 
     /// <summary>
     /// The characters the font maps: ' ', '!', '-', '.', '=', '>', '<', 'a', '0' and 'x' (and U+0301 to the mark, '~'
-    /// when tildeGlyph is set, and 'o' and 'v' with outlineGlyphs).
+    /// when tildeGlyph is set, 'o' and 'v' with outlineGlyphs, and '+', '@' and '#' with overlapGlyphs).
     /// </summary>
     inline constexpr std::string_view LIGATURE_FONT_CHARACTERS = " !-.=><a0x";
 
@@ -377,6 +391,16 @@ namespace conjure::testing {
     /// </summary>
     [[nodiscard]] constexpr u16 outline_glyph_id(const ligature_font_options &options, outline_glyph glyph) noexcept {
         return static_cast<u16>(glyph_id(ligature_glyph::COUNT) + options.extraGlyphs + static_cast<u16>(glyph));
+    }
+
+    /// <summary>
+    /// The glyph id of an overlap glyph in a font make_ligature_font builds with these options (overlapGlyphs on):
+    /// after the outline glyphs, when the font has them.
+    /// </summary>
+    [[nodiscard]] constexpr u16 overlap_glyph_id(const ligature_font_options &options, overlap_glyph glyph) noexcept {
+        const u16 outlines = options.outlineGlyphs ? static_cast<u16>(outline_glyph::COUNT) : u16{0};
+        const u32 first = static_cast<u32>(outline_glyph_id(options, outline_glyph::RING)) + outlines;
+        return static_cast<u16>(first + static_cast<u16>(glyph));
     }
 
     /// <summary>

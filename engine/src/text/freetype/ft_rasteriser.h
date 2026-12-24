@@ -6,8 +6,8 @@
 #include <cstdint>
 
 // The component's rasteriser behind its C table (freetype_component.h): one FreeType library per context, allocating
-// through the services, and faces that rasterise coverage glyphs with light hinting. component.cpp fills the table
-// with these functions.
+// through the services, and faces that rasterise coverage glyphs with light hinting and bake unhinted distance fields.
+// component.cpp fills the table with these functions.
 
 namespace conjure::text::detail {
 
@@ -65,6 +65,26 @@ namespace conjure::text::detail {
     [[nodiscard]] std::int32_t ft_render_glyph(
       conjure_freetype_face *face,
       const conjure_freetype_glyph_request *request,
+      std::uint8_t *pixels,
+      std::size_t pitch,
+      std::size_t size
+    ) noexcept;
+
+    /// <summary>
+    /// The image a glyph's distance field needs, without rendering it.
+    /// </summary>
+    [[nodiscard]] std::int32_t ft_measure_sdf(
+      conjure_freetype_face *face,
+      const conjure_freetype_sdf_request *request,
+      conjure_freetype_glyph_image *image
+    ) noexcept;
+
+    /// <summary>
+    /// Renders a glyph's distance field into the caller's buffer, rows top first.
+    /// </summary>
+    [[nodiscard]] std::int32_t ft_render_sdf(
+      conjure_freetype_face *face,
+      const conjure_freetype_sdf_request *request,
       std::uint8_t *pixels,
       std::size_t pitch,
       std::size_t size

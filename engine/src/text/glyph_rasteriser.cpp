@@ -109,13 +109,70 @@ namespace conjure::text {
             return converted;
         }
 
-        [[nodiscard]] core::error glyph_refusal(const detail::glyph_raster_request &request, std::int32_t code) {
+        [[nodiscard]] conjure_freetype_sdf_request component_request(const detail::glyph_sdf_request &request) {
+            conjure_freetype_sdf_request converted = {};
+            converted.glyph = request.glyph;
+            converted.size_px = request.emPx;
+            converted.spread_px = request.spreadPx;
+            converted.overlaps = request.joinContours ? 1u : 0u;
+            return converted;
+        }
+
+        [[nodiscard]] core::error glyph_refusal(u16 glyph, f32 sizePx, std::int32_t code) {
             return core::make_error(
               font_error::FONT_FACE_INVALID,
               "FreeType cannot rasterise glyph {} at {} px (FreeType error 0x{:02x})",
-              request.glyph,
-              request.sizePx,
+              glyph,
+              sizePx,
               code
+            );
+        }
+
+        // An image as the engine keeps it, its fields 16 bits: a glyph beyond them fits no page and no text.
+        [[nodiscard]] core::result<detail::glyph_image_info> component_image(
+          const conjure_freetype_glyph_image &image,
+          u16 glyph,
+          f32 sizePx
+        ) {
+            if (image.width > 0xFFFFu || image.height > 0xFFFFu || image.bearing_x < -0x8000 ||
+                image.bearing_x > 0x7FFF || image.bearing_y < -0x8000 || image.bearing_y > 0x7FFF) {
+                return core::make_error(
+                  font_error::FONT_FACE_INVALID,
+                  "glyph {} at {} px has a {}x{} image at ({}, {}), outside what a glyph image holds",
+                  glyph,
+                  sizePx,
+                  image.width,
+                  image.height,
+                  image.bearing_x,
+                  image.bearing_y
+                );
+            }
+            detail::glyph_image_info info = {};
+            info.width = static_cast<u16>(image.width);
+            info.height = static_cast<u16>(image.height);
+            info.bearingX = static_cast<i16>(image.bearing_x);
+            info.bearingY = static_cast<i16>(image.bearing_y);
+            return info;
+        }
+
+        // INVALID_ARGUMENT for a buffer that is not the image's size.
+        [[nodiscard]] core::result<void> component_buffer_fits(
+          const conjure_freetype_glyph_image &image,
+          usize byteCount,
+          u16 glyph,
+          f32 sizePx
+        ) {
+            if (static_cast<usize>(image.width) * image.height == byteCount) {
+                return {};
+            }
+            return core::make_error(
+              core::error_code::INVALID_ARGUMENT,
+              "glyph {} at {} px needs {}x{} pixels, and the buffer holds {} bytes",
+              glyph,
+              sizePx,
+              image.width,
+              image.height,
+              byteCount
             );
         }
 
@@ -141,28 +198,9 @@ namespace conjure::text {
                     conjure_freetype_glyph_image image = {};
                     const std::int32_t code = mApi.measure_glyph(mFace, &converted, &image);
                     if (code != 0) {
-                        return glyph_refusal(request, code);
+                        return glyph_refusal(request.glyph, request.sizePx, code);
                     }
-                    // The pool's image fields are 16 bits; a glyph beyond them fits no page and no text.
-                    if (image.width > 0xFFFFu || image.height > 0xFFFFu || image.bearing_x < -0x8000 ||
-                        image.bearing_x > 0x7FFF || image.bearing_y < -0x8000 || image.bearing_y > 0x7FFF) {
-                        return core::make_error(
-                          font_error::FONT_FACE_INVALID,
-                          "glyph {} at {} px has a {}x{} image at ({}, {}), outside what a glyph image holds",
-                          request.glyph,
-                          request.sizePx,
-                          image.width,
-                          image.height,
-                          image.bearing_x,
-                          image.bearing_y
-                        );
-                    }
-                    detail::glyph_image_info info = {};
-                    info.width = static_cast<u16>(image.width);
-                    info.height = static_cast<u16>(image.height);
-                    info.bearingX = static_cast<i16>(image.bearing_x);
-                    info.bearingY = static_cast<i16>(image.bearing_y);
-                    return info;
+                    return component_image(image, request.glyph, request.sizePx);
                 }
 
                 [[nodiscard]] core::result<void> render(
@@ -173,26 +211,50 @@ namespace conjure::text {
                     conjure_freetype_glyph_image image = {};
                     const std::int32_t measured = mApi.measure_glyph(mFace, &converted, &image);
                     if (measured != 0) {
-                        return glyph_refusal(request, measured);
+                        return glyph_refusal(request.glyph, request.sizePx, measured);
                     }
-                    if (static_cast<usize>(image.width) * image.height != pixels.size()) {
-                        return core::make_error(
-                          core::error_code::INVALID_ARGUMENT,
-                          "glyph {} at {} px needs {}x{} pixels, and the buffer holds {} bytes",
-                          request.glyph,
-                          request.sizePx,
-                          image.width,
-                          image.height,
-                          pixels.size()
-                        );
-                    }
+                    CONJURE_TRY(component_buffer_fits(image, pixels.size(), request.glyph, request.sizePx));
                     if (pixels.empty()) {
                         return {};
                     }
                     const std::int32_t code =
                       mApi.render_glyph(mFace, &converted, pixels.data(), image.width, pixels.size());
                     if (code != 0) {
-                        return glyph_refusal(request, code);
+                        return glyph_refusal(request.glyph, request.sizePx, code);
+                    }
+                    return {};
+                }
+
+                [[nodiscard]] core::result<detail::glyph_image_info> measure_sdf(
+                  const detail::glyph_sdf_request &request
+                ) override {
+                    const conjure_freetype_sdf_request converted = component_request(request);
+                    conjure_freetype_glyph_image image = {};
+                    const std::int32_t code = mApi.measure_sdf(mFace, &converted, &image);
+                    if (code != 0) {
+                        return glyph_refusal(request.glyph, request.emPx, code);
+                    }
+                    return component_image(image, request.glyph, request.emPx);
+                }
+
+                [[nodiscard]] core::result<void> render_sdf(
+                  const detail::glyph_sdf_request &request,
+                  std::span<u8> pixels
+                ) override {
+                    const conjure_freetype_sdf_request converted = component_request(request);
+                    conjure_freetype_glyph_image image = {};
+                    const std::int32_t measured = mApi.measure_sdf(mFace, &converted, &image);
+                    if (measured != 0) {
+                        return glyph_refusal(request.glyph, request.emPx, measured);
+                    }
+                    CONJURE_TRY(component_buffer_fits(image, pixels.size(), request.glyph, request.emPx));
+                    if (pixels.empty()) {
+                        return {};
+                    }
+                    const std::int32_t code =
+                      mApi.render_sdf(mFace, &converted, pixels.data(), image.width, pixels.size());
+                    if (code != 0) {
+                        return glyph_refusal(request.glyph, request.emPx, code);
                     }
                     return {};
                 }

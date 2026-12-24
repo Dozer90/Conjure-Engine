@@ -8,8 +8,8 @@
 #include <vector>
 
 // font_document.h (docs/design/19_ui_system.md 12.1.2, 21.1): the font document's strict schema, its diagnostics
-// (code, JSON pointer and line), the refusals of the render modes this build cannot render, and the canonical writer's
-// byte-for-byte round trip; and the generated glyph list beside a document (12.1.13).
+// (code, JSON pointer and line), the refusal of a render mode with no renderer, the settings' defaults, and the
+// canonical writer's byte-for-byte round trip; and the generated glyph list beside a document (12.1.13).
 
 using namespace conjure;
 using namespace conjure::text;
@@ -272,26 +272,66 @@ TEST_SUITE("text/font_document") {
         CHECK(write_font_document(reparsed.value()) == written);
     }
 
-    TEST_CASE("font_document - render mode RASTER is refused as not supported, naming the pointer, line and a "
-              "later version") {
-        const font_diagnostic diagnostic = refusal(with_members("  \"render\": {\n    \"mode\": \"RASTER\"\n  },\n"));
-        CHECK(diagnostic.code == font_error::FONT_MODE_NOT_SUPPORTED);
-        CHECK(diagnostic.pointer == "/render/mode");
-        CHECK(diagnostic.line == 6);
-        CHECK(diagnostic.message.find("RASTER") != std::string::npos);
-        CHECK(diagnostic.message.find("a later version of Conjure") != std::string::npos);
-        CHECK(diagnostic.message.find("wave") == std::string::npos);
+    TEST_CASE("font_document - RASTER and SDF parse with their settings, and every bake setting has its default") {
+        const core::result<font_document> minimal = parse_font_document(MINIMAL_DOCUMENT, "body.font.json");
+        CONJURE_REQUIRE_OK(minimal);
+        const font_document &plain = minimal.value();
+        CHECK(plain.effective_raster_sizes().automatic);
+        CHECK(plain.effective_raster_scales() == std::vector<f64>{0.667, 1.0, 1.333, 2.0});
+        CHECK(plain.effective_antialias());
+        CHECK(plain.effective_bake_em_px() == 48);
+        CHECK(plain.effective_spread_px() == 6);
+        CHECK(plain.effective_page_size() == 1024);
+        CHECK(plain.effective_padding_px() == 1);
+        CHECK(plain.effective_max_pages() == 16);
+
+        const core::result<font_document> raster = parse_font_document(
+          with_members(
+            "  \"render\": {\"mode\": \"RASTER\", "
+            "\"raster\": {\"sizes\": [12, 20], \"scales\": [1, 1.5], \"antialias\": false}},\n"
+            "  \"atlas\": {\"pageSize\": 512, \"paddingPx\": 0, \"maxPages\": 3},\n"
+          ),
+          "body.font.json"
+        );
+        CONJURE_REQUIRE_OK(raster);
+        CHECK(raster.value().effective_mode() == font_render_mode::RASTER);
+        CHECK(raster.value().effective_hinting() == font_hinting::LIGHT);
+        CHECK_FALSE(raster.value().effective_raster_sizes().automatic);
+        CHECK(raster.value().effective_raster_sizes().pixels == std::vector<f64>{12.0, 20.0});
+        CHECK(raster.value().effective_raster_scales() == std::vector<f64>{1.0, 1.5});
+        CHECK_FALSE(raster.value().effective_antialias());
+        CHECK(raster.value().effective_page_size() == 512);
+        CHECK(raster.value().effective_padding_px() == 0);
+        CHECK(raster.value().effective_max_pages() == 3);
+
+        const core::result<font_document> sdf = parse_font_document(
+          with_members("  \"render\": {\"mode\": \"SDF\", \"sdf\": {\"bakeEmPx\": 64, \"spreadPx\": 8}},\n"),
+          "body.font.json"
+        );
+        CONJURE_REQUIRE_OK(sdf);
+        CHECK(sdf.value().effective_mode() == font_render_mode::SDF);
+        CHECK(sdf.value().effective_bake_em_px() == 64);
+        CHECK(sdf.value().effective_spread_px() == 8);
     }
 
-    TEST_CASE("font_document - render mode SDF is refused as not supported, naming the pointer, line and a later "
-              "version") {
-        const font_diagnostic diagnostic = refusal(with_members("  \"render\": {\"mode\": \"SDF\"},\n"));
-        CHECK(diagnostic.code == font_error::FONT_MODE_NOT_SUPPORTED);
-        CHECK(diagnostic.pointer == "/render/mode");
-        CHECK(diagnostic.line == 5);
-        CHECK(diagnostic.message.find("SDF") != std::string::npos);
-        CHECK(diagnostic.message.find("a later version of Conjure") != std::string::npos);
-        CHECK(diagnostic.message.find("wave") == std::string::npos);
+    TEST_CASE("font_document - an SDF family is unhinted, and one that asks for LIGHT hinting is refused") {
+        const core::result<font_document> unhinted =
+          parse_font_document(with_members("  \"render\": {\"mode\": \"SDF\"},\n"), "body.font.json");
+        CONJURE_REQUIRE_OK(unhinted);
+        CHECK(unhinted.value().effective_hinting() == font_hinting::NONE);
+        CONJURE_CHECK_OK(parse_font_document(
+          with_members("  \"render\": {\"mode\": \"SDF\", \"hinting\": \"NONE\"},\n"),
+          "body.font.json"
+        ));
+
+        // The mode may come after the hinting it does not go with.
+        const font_diagnostic diagnostic = refusal(
+          with_members("  \"render\": {\n    \"hinting\": \"LIGHT\",\n    \"mode\": \"SDF\"\n  },\n")
+        );
+        CHECK(diagnostic.code == font_error::FONT_VALUE_INVALID);
+        CHECK(diagnostic.pointer == "/render/hinting");
+        CHECK(diagnostic.line == 6);
+        CHECK(diagnostic.message.find("NONE") != std::string::npos);
     }
 
     TEST_CASE("font_document - a reserved mode is not supported and an unknown one is an invalid value") {
@@ -671,7 +711,7 @@ TEST_SUITE("text/font_document") {
 
     TEST_CASE("font_document - one parse reports every failure, in line order") {
         const std::string text = with_members(
-          "  \"render\": {\"mode\": \"SDF\", \"hinting\": \"FULL\"},\n  \"origin\": {},\n  \"extra\": 1,\n"
+          "  \"render\": {\"mode\": \"MSDF\", \"hinting\": \"FULL\"},\n  \"origin\": {},\n  \"extra\": 1,\n"
         );
         std::vector<font_diagnostic> diagnostics = {};
         const core::result<font_document> parsed = parse_font_document(text, "a.font.json", diagnostics);
@@ -743,6 +783,8 @@ TEST_SUITE("text/font_document") {
         CHECK(font_error_name(font_error::FONT_FACE_INVALID) == "FONT_FACE_INVALID");
         CHECK(font_error_name(font_error::FONT_LICENCE_INVALID) == "FONT_LICENCE_INVALID");
         CHECK(font_error_name(font_error::FONT_RASTERISER_MISMATCH) == "FONT_RASTERISER_MISMATCH");
+        CHECK(font_error_name(font_error::FONT_RASTERISER_MISSING) == "FONT_RASTERISER_MISSING");
+        CHECK(font_error_name(font_error::FONT_BAKE_FAILED) == "FONT_BAKE_FAILED");
         CHECK(font_error_name(font_error::COUNT).empty());
         CHECK(core::make_error(font_error::FONT_PATH_INVALID).category_name() == "text.font");
 

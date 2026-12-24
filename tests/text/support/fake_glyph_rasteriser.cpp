@@ -100,25 +100,50 @@ namespace conjure::text::testing {
             public:
                 core::result<detail::glyph_image_info> measure(const detail::glyph_raster_request &request) override {
                     const fake_context_use use(*mBusy, *mCounters);
-                    if (mCounters->measureGate && !mCounters->measureGate(*mCounters)) {
-                        return core::error(core::error_code::INVALID_ARGUMENT, "the fake's measure gate timed out");
-                    }
-                    if (request.glyph == FAKE_REFUSED_GLYPH) {
-                        return core::error(core::error_code::INVALID_ARGUMENT, "the fake refuses this glyph");
-                    }
+                    CONJURE_TRY(admit(request.glyph));
                     return fake_glyph_image(request);
+                }
+
+                core::result<detail::glyph_image_info> measure_sdf(const detail::glyph_sdf_request &request) override {
+                    const fake_context_use use(*mBusy, *mCounters);
+                    CONJURE_TRY(admit(request.glyph));
+                    return fake_sdf_image(request);
                 }
 
                 core::result<void> render(const detail::glyph_raster_request &request, std::span<u8> pixels) override {
                     const fake_context_use use(*mBusy, *mCounters);
                     const u8 programByte = fake_program_byte(mProgram, request.glyph);
-                    const std::vector<u8> drawn = fake_pixels(mSeed, programByte, request);
+                    return deliver(request.glyph, fake_pixels(mSeed, programByte, request), pixels);
+                }
+
+                core::result<void> render_sdf(const detail::glyph_sdf_request &request, std::span<u8> pixels) override {
+                    const fake_context_use use(*mBusy, *mCounters);
+                    return deliver(request.glyph, fake_sdf_pixels(request), pixels);
+                }
+
+            private:
+                // Refuses a glyph the fake refuses, or every glyph while the gate is shut.
+                [[nodiscard]] core::result<void> admit(u16 glyph) const {
+                    if (mCounters->measureGate && !mCounters->measureGate(*mCounters)) {
+                        return core::error(core::error_code::INVALID_ARGUMENT, "the fake's measure gate timed out");
+                    }
+                    if (glyph == FAKE_REFUSED_GLYPH) {
+                        return core::error(core::error_code::INVALID_ARGUMENT, "the fake refuses this glyph");
+                    }
+                    return {};
+                }
+
+                [[nodiscard]] core::result<void> deliver(
+                  u16 glyph,
+                  const std::vector<u8> &drawn,
+                  std::span<u8> pixels
+                ) const {
                     if (drawn.size() != pixels.size()) {
                         return core::error(core::error_code::INVALID_ARGUMENT, "the buffer does not match the image");
                     }
                     std::copy(drawn.begin(), drawn.end(), pixels.begin());
                     if (mCounters->renderObserver) {
-                        mCounters->renderObserver(request.glyph, pixels);
+                        mCounters->renderObserver(glyph, pixels);
                     }
                     ++mCounters->glyphsRendered;
                     return {};
@@ -169,6 +194,41 @@ namespace conjure::text::testing {
 
     std::vector<u8> fake_glyph_pixels(std::span<const std::byte> program, const detail::glyph_raster_request &request) {
         return fake_pixels(fake_program_seed(program), fake_program_byte(program, request.glyph), request);
+    }
+
+    detail::glyph_image_info fake_sdf_image(const detail::glyph_sdf_request &request) {
+        detail::glyph_raster_request box = {};
+        box.glyph = request.glyph;
+        box.sizePx = request.emPx;
+        detail::glyph_image_info image = fake_glyph_image(box);
+        if (image.width != 0) {
+            image.width = static_cast<u16>(image.width + 2 * request.spreadPx);
+            image.height = static_cast<u16>(image.height + 2 * request.spreadPx);
+            image.bearingX = static_cast<i16>(image.bearingX - static_cast<i32>(request.spreadPx));
+            image.bearingY = static_cast<i16>(image.bearingY + static_cast<i32>(request.spreadPx));
+        }
+        return image;
+    }
+
+    std::vector<u8> fake_sdf_pixels(const detail::glyph_sdf_request &request) {
+        const detail::glyph_image_info image = fake_sdf_image(request);
+        std::vector<u8> pixels(static_cast<usize>(image.width) * image.height, u8{0});
+        const f32 spread = static_cast<f32>(request.spreadPx);
+        for (u32 y = 0; y < image.height; ++y) {
+            for (u32 x = 0; x < image.width; ++x) {
+                // How far the pixel's centre lies past the nearer of the box's two edges, each way: negative inside.
+                const f32 centreX = static_cast<f32>(x) + 0.5f;
+                const f32 centreY = static_cast<f32>(y) + 0.5f;
+                const f32 pastX = std::max(spread - centreX, centreX - (static_cast<f32>(image.width) - spread));
+                const f32 pastY = std::max(spread - centreY, centreY - (static_cast<f32>(image.height) - spread));
+                const f32 outside = std::hypot(std::max(pastX, 0.0f), std::max(pastY, 0.0f));
+                const f32 inside = std::min(std::max(pastX, pastY), 0.0f);
+                const f32 value = 128.0f - (outside + inside) * 128.0f / spread;
+                pixels[static_cast<usize>(y) * image.width + x] =
+                  static_cast<u8>(std::lround(std::clamp(value, 0.0f, 255.0f)));
+            }
+        }
+        return pixels;
     }
 
     fake_glyph_rasteriser::fake_glyph_rasteriser() :

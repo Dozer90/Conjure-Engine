@@ -5,10 +5,11 @@
 # document (12.1.2), whose parser reads yyjson directly (privately): core::json keeps no positions, and every
 # diagnostic names the line of its member; then the font importers, the cooked font family, single-line layout and
 # the asset registration (12.1.14, 12.2); then the DYNAMIC glyph pool and the internal rasteriser interface the
-# component is installed behind (12.1.7, 12.1.8). Linking conjure::thirdparty::engine_content installs <bin>/engine
-# (the engine font behind the engine:// mount, 12.8) before any executable that links the module is built. freetype/
-# builds the conjure_freetype component itself; conjure_text depends on it without linking it, so every executable
-# that links the module finds the library next to it.
+# component is installed behind (12.1.7, 12.1.8), and the bake of RASTER and SDF families through that interface
+# (12.1.3). Linking conjure::thirdparty::engine_content installs <bin>/engine (the engine font behind the engine://
+# mount, 12.8) before any executable that links the module is built. freetype/ builds the conjure_freetype component
+# itself; conjure_text depends on it without linking it, so every executable that links the module finds the library
+# next to it.
 
 conjure_add_module(text
     PUBLIC_HEADERS
@@ -29,6 +30,8 @@ conjure_add_module(text
         font_importer.cpp
         font_importers.h
         font_licence.cpp
+        glyph_bake.cpp
+        glyph_bake.h
         glyph_pool.cpp
         glyph_rasteriser.cpp
         glyph_rasteriser.h

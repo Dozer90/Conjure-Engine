@@ -1,5 +1,7 @@
 #include "font_family_data.h"
 #include "font_importers.h"
+#include "glyph_bake.h"
+#include "glyph_rasteriser.h"
 
 #include "conjure/text/byte_reader.h"
 #include "conjure/text/font_check.h"
@@ -9,12 +11,14 @@
 #include "conjure/assets/asset_types.h"
 #include "conjure/assets/assets_error.h"
 #include "conjure/core/error.h"
+#include "conjure/core/jobs/job_system.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/path_utils.h"
 
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <format>
 #include <memory>
@@ -29,13 +33,15 @@
 // 12.1.10, 12.1.13, 12.1.14). The import reads the document, then its faces, its licence and NOTICE texts and its
 // generated glyph list as side files of the document, so a change of any of them re-imports the family. It checks each
 // face as a rasteriser would read it, and cooks what layout reads at run time: per face its characters, every glyph's
-// advance and kerning, with the face's font program; the regular face's line metrics; and the licence record.
+// advance and kerning; the regular face's line metrics; the licence record; and the faces' font programs, or, for a
+// baked family (RASTER, SDF), the glyph images made from them (glyph_bake.h) and no program.
 //
 // A DYNAMIC family draws every character its faces have (12.1.3), so each face's whole character map is cooked: text a
 // player types is in no list. A baked family draws what was baked, so it keeps the characters the document lists: those
-// of its glyph sets, its ranges and its glyph list together. One that a face lacks draws the missing glyph. It is no
-// import warning (12.1.2 counts such characters in `font.get`): a block holds format characters and rare marks few
-// faces map, so the engine font, Inter, would warn at every import of every project.
+// of its glyph sets, its ranges and its glyph list together, and bakes their glyphs and the missing glyph of each
+// face. One that a face lacks draws the missing glyph. It is no import warning (12.1.2 counts such characters in
+// `font.get`): a block holds format characters and rare marks few faces map, so the engine font, Inter, would warn at
+// every import of every project.
 //
 // The font check refuses a face that maps a listed character to a glyph it does not have. For a character no list names
 // such a mapping only means that the face lacks it: the cooked map holds glyphs of the face alone, a rasteriser is
@@ -214,16 +220,21 @@ namespace conjure::text::detail {
             return std::optional<std::string>(text);
         }
 
-        // The characters of the generated list beside the document; none when the document takes no list, or while
-        // the project has none. A list that is not one fails the import: a family without the characters it lists
+        // True for a document that has a generated glyph list, or gets one once something draws text with it.
+        [[nodiscard]] bool font_importer_takes_list(std::string_view sourcePath, const font_document &document) {
+            return !is_engine_font_document(sourcePath) && document.effective_closure();
+        }
+
+        // The generated list beside the document; an empty one when the document takes no list, or while the project
+        // has none. A list that is not one fails the import: a family without the characters it lists
         // would draw tofu with nothing to say why.
-        [[nodiscard]] core::result<std::vector<char32_t>> font_importer_read_glyph_list(
+        [[nodiscard]] core::result<font_glyph_list> font_importer_read_glyph_list(
           assets::import_context &context,
           const font_document &document
         ) {
             const std::string_view sourcePath = context.source_path();
-            if (is_engine_font_document(sourcePath) || !document.effective_closure()) {
-                return std::vector<char32_t>();
+            if (!font_importer_takes_list(sourcePath, document)) {
+                return font_glyph_list();
             }
             const std::string name = font_importer_document_stem(sourcePath) + std::string(FONT_GLYPH_LIST_EXTENSION);
             const core::result<std::vector<std::byte>> bytes = context.read_side_file(name);
@@ -237,18 +248,11 @@ namespace conjure::text::detail {
                       )
                     );
                 }
-                return std::vector<char32_t>();
+                return font_glyph_list();
             }
             const std::string_view folder =
               sourcePath.substr(0, sourcePath.size() - core::vfs::path_utils::filename(sourcePath).size());
-            core::result<font_glyph_list> list = parse_font_glyph_list(
-              font_importer_text_of(bytes.value()),
-              std::format("{}{}", folder, name)
-            );
-            if (!list.has_value()) {
-                return std::move(list).get_error();
-            }
-            return std::move(list).value().characters;
+            return parse_font_glyph_list(font_importer_text_of(bytes.value()), std::format("{}{}", folder, name));
         }
 
         // True for a code point text can hold. A surrogate is no character, and the last two code points of each plane
@@ -440,6 +444,188 @@ namespace conjure::text::detail {
         [[nodiscard]] i16 font_importer_line_gap(const opentype_font &face) noexcept {
             return read_i16(face.table(opentype_tag("hhea")), 8);
         }
+
+        /*-------------------------------------------------------------------*/
+        // The bake of a RASTER or SDF family
+
+        // The size a RASTER family with AUTO sizes is baked at while no list names one: body text.
+        constexpr f64 FONT_IMPORTER_AUTO_SIZE_PX = 16.0;
+
+        // The sizes a family is baked at, in quarter pixels, ascending. A DYNAMIC family draws a glyph at the nearest
+        // quarter pixel, so a RASTER family's size times scale is rounded the same way and draws the same pixels. A
+        // product outside the sizes text is laid out at is left out; empty when all are.
+        [[nodiscard]] std::vector<u16> font_importer_buckets(
+          assets::import_context &context,
+          const font_document &document,
+          std::span<const f64> listedSizes
+        ) {
+            if (document.effective_mode() == font_render_mode::SDF) {
+                return {static_cast<u16>(document.effective_bake_em_px() * 4)};
+            }
+            const font_raster_sizes sizes = document.effective_raster_sizes();
+            std::vector<f64> pixels = sizes.pixels;
+            if (sizes.automatic) {
+                pixels.assign(listedSizes.begin(), listedSizes.end());
+            }
+            if (pixels.empty()) {
+                pixels.push_back(FONT_IMPORTER_AUTO_SIZE_PX);
+                if (!font_importer_takes_list(context.source_path(), document)) {
+                    context.add_warning(
+                      std::format(
+                        "'render.raster.sizes' is AUTO and this document has no glyph list to take sizes from, so the "
+                        "family is baked for text of {} px; name its sizes",
+                        FONT_IMPORTER_AUTO_SIZE_PX
+                      )
+                    );
+                }
+            }
+            std::vector<u16> buckets = {};
+            for (const f64 size : pixels) {
+                for (const f64 scale : document.effective_raster_scales()) {
+                    const f64 quarters = std::round(size * scale * 4.0);
+                    // Text is laid out from 1 px on. The comparison is false for a product that is not finite.
+                    if (quarters >= 4.0 && quarters <= static_cast<f64>(FONT_ATLAS_MAX_BUCKET_QUARTER_PX)) {
+                        buckets.push_back(static_cast<u16>(quarters));
+                    }
+                }
+            }
+            std::sort(buckets.begin(), buckets.end());
+            buckets.erase(std::unique(buckets.begin(), buckets.end()), buckets.end());
+            return buckets;
+        }
+
+        // The missing glyph, then the glyphs of the characters in code point order, each once.
+        [[nodiscard]] std::vector<u16> font_importer_baked_glyphs(const font_face_data &face) {
+            std::vector<bool> seen(face.advances.size(), false);
+            std::vector<u16> glyphs = {0};
+            seen[0] = true;
+            for (const auto &[character, glyph] : face.characters) {
+                if (!seen[glyph]) {
+                    seen[glyph] = true;
+                    glyphs.push_back(glyph);
+                }
+            }
+            return glyphs;
+        }
+
+        // "U+00E9", the first character a glyph draws; "the missing glyph" for glyph 0.
+        [[nodiscard]] std::string font_importer_glyph_name(const font_face_data &face, u16 glyph) {
+            for (const auto &[character, drawn] : face.characters) {
+                if (drawn == glyph) {
+                    return std::format("U+{:04X}", static_cast<u32>(character));
+                }
+            }
+            return "the missing glyph";
+        }
+
+        void font_importer_report_faults(
+          assets::import_context &context,
+          const font_face_data &face,
+          std::string_view name,
+          std::string_view path,
+          const glyph_bake_faults &faults
+        ) {
+            if (faults.refused != 0) {
+                context.add_warning(
+                  std::format(
+                    "{} glyph(s) of faces.{} '{}' cannot be baked and draw as a box, the first {}: {}",
+                    faults.refused,
+                    name,
+                    path,
+                    font_importer_glyph_name(face, faults.firstRefused),
+                    faults.refusal
+                  )
+                );
+            }
+            if (faults.flawed != 0) {
+                context.add_warning(
+                  std::format(
+                    "{} glyph(s) of faces.{} '{}' have contours no distance field shows correctly, the first {}; "
+                    "RASTER and DYNAMIC draw them as they are",
+                    faults.flawed,
+                    name,
+                    path,
+                    font_importer_glyph_name(face, faults.firstFlawed)
+                  )
+                );
+            }
+        }
+
+        // Bakes the family's glyph images from its faces' font programs, and drops the programs.
+        [[nodiscard]] core::result<void> font_importer_bake(
+          assets::import_context &context,
+          const font_document &document,
+          std::span<const f64> listedSizes,
+          font_family_data &data
+        ) {
+            const std::shared_ptr<glyph_rasteriser> rasteriser = installed_glyph_rasteriser();
+            if (rasteriser == nullptr) {
+                return core::make_error(
+                  font_error::FONT_RASTERISER_MISSING,
+                  "{}: a {} family is baked at import, and the font rasteriser (the conjure_freetype library) is not "
+                  "loaded",
+                  context.source_path(),
+                  to_string(data.head.mode)
+                );
+            }
+            glyph_bake_desc desc = {};
+            desc.mode = data.head.mode;
+            desc.hinting = data.head.hinting;
+            desc.antialias = document.effective_antialias();
+            desc.subpixelBelowPx = data.head.subpixelBelowPx;
+            desc.spreadPx = data.head.mode == font_render_mode::SDF ? document.effective_spread_px() : 0;
+            desc.pageSize = document.effective_page_size();
+            desc.paddingPx = document.effective_padding_px();
+            desc.maxPages = document.effective_max_pages();
+            desc.bucketsQuarterPx = font_importer_buckets(context, document, listedSizes);
+            if (desc.bucketsQuarterPx.empty()) {
+                return core::make_error(
+                  font_error::FONT_BAKE_FAILED,
+                  "{}: no size of 'render.raster' times a scale is from 1 to {} px",
+                  context.source_path(),
+                  FONT_ATLAS_MAX_BUCKET_QUARTER_PX / 4
+                );
+            }
+            for (usize index = 0; index < data.faces.size(); ++index) {
+                if (data.faces[index].present()) {
+                    glyph_bake_face &face = desc.faces.emplace_back();
+                    face.style = static_cast<font_face_style>(index);
+                    face.program = data.faces[index].program;
+                    face.glyphs = font_importer_baked_glyphs(data.faces[index]);
+                }
+            }
+
+            glyph_bake_failure failure = {};
+            std::optional<glyph_bake_result> baked =
+              bake_glyphs(*rasteriser, desc, core::jobs::job_system::current(), failure);
+            if (!baked.has_value()) {
+                const std::string *path = document.faces.path_of(failure.style);
+                return core::make_error(
+                  failure.code,
+                  "{}: faces.{} '{}' cannot be baked: {}",
+                  context.source_path(),
+                  to_string(failure.style),
+                  path == nullptr ? std::string_view() : std::string_view(*path),
+                  failure.message
+                );
+            }
+            for (usize index = 0; index < data.faces.size(); ++index) {
+                const font_face_style style = static_cast<font_face_style>(index);
+                const std::string *path = document.faces.path_of(style);
+                if (path != nullptr) {
+                    font_importer_report_faults(
+                      context,
+                      data.faces[index],
+                      to_string(style),
+                      *path,
+                      baked->faults[index]
+                    );
+                }
+                data.faces[index].program = {};
+            }
+            data.atlas = std::move(baked->atlas);
+            return {};
+        }
     }
 
     /*=======================================================================*/
@@ -469,11 +655,12 @@ namespace conjure::text::detail {
         }
         const font_document document = std::move(parsed).value();
 
-        core::result<std::vector<char32_t>> listed = font_importer_read_glyph_list(context, document);
-        if (!listed.has_value()) {
-            return std::move(listed).get_error();
+        core::result<font_glyph_list> read = font_importer_read_glyph_list(context, document);
+        if (!read.has_value()) {
+            return std::move(read).get_error();
         }
-        const std::vector<code_point_range> ranges = font_importer_ranges(document, listed.value());
+        const font_glyph_list listed = std::move(read).value();
+        const std::vector<code_point_range> ranges = font_importer_ranges(document, listed.characters);
         const std::vector<font_glyph_set> sets = document.effective_glyph_sets();
 
         font_family_data data = {};
@@ -566,6 +753,9 @@ namespace conjure::text::detail {
         }
         if (data.head.familyName.empty()) {
             data.head.familyName = font_importer_document_stem(sourcePath);
+        }
+        if (data.head.mode != font_render_mode::DYNAMIC) {
+            CONJURE_TRY(font_importer_bake(context, document, listed.sizesPx, data));
         }
 
         data.head.licenceType = document.effective_licence_type();

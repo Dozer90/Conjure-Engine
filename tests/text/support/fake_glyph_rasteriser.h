@@ -63,6 +63,12 @@ namespace conjure::text::testing {
       const detail::glyph_raster_request &request
     );
 
+    /// <summary>
+    /// The image and the pixels the fake gives a glyph's distance field: that of its coverage box.
+    /// </summary>
+    [[nodiscard]] detail::glyph_image_info fake_sdf_image(const detail::glyph_sdf_request &request);
+    [[nodiscard]] std::vector<u8> fake_sdf_pixels(const detail::glyph_sdf_request &request);
+
     class fake_glyph_rasteriser final : public detail::glyph_rasteriser {
         private:
             std::shared_ptr<fake_rasteriser_counters> mCounters = {};

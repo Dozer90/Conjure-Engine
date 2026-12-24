@@ -5,6 +5,7 @@
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 
+#include <array>
 #include <optional>
 #include <span>
 #include <string>
@@ -16,9 +17,9 @@
 // writer; the importer, the cooked family and the glyph sources live elsewhere in conjure_text. It also reads the
 // generated glyph list beside a document, `<name>.glyphs.json` (12.1.13).
 //
-// The schema is strict: an unknown member fails, and `render.mode` RASTER or SDF fails with FONT_MODE_NOT_SUPPORTED,
-// never a silent fallback to DYNAMIC. Every failure is a font_diagnostic carrying the file, the member's JSON pointer
-// and the line of its key, so a game maker finds the member in the file.
+// The schema is strict: an unknown member fails, and so does a `render.mode` with no renderer (MSDF, which is
+// FONT_MODE_NOT_SUPPORTED), never a silent fallback to DYNAMIC. Every failure is a font_diagnostic carrying the file,
+// the member's JSON pointer and the line of its key, so a game maker finds the member in the file.
 //
 // The canonical writer keeps the members a document holds, and only those, in one fixed order (doc 19 18.2): objects
 // one member per line with two-space indentation, arrays of plain values on one line, LF line ends and a final line
@@ -29,8 +30,8 @@
 namespace conjure::text {
 
     /// <summary>
-    /// Failures of a font document, of the font importer that reads it and of the rasteriser's installation (doc 19
-    /// 12.1.2, 12.1.14, 12.1.15).
+    /// Failures of a font document, of the font importer that reads it and bakes its glyphs, and of the rasteriser's
+    /// installation (doc 19 12.1.2, 12.1.3, 12.1.14, 12.1.15).
     /// </summary>
     enum class font_error : u16 {
         NONE = 0,
@@ -47,6 +48,8 @@ namespace conjure::text {
         FONT_FACE_INVALID,          // a face file is not a font a rasteriser can read (the font check refuses it)
         FONT_LICENCE_INVALID,       // the licence or NOTICE file the document names is not UTF-8 text
         FONT_RASTERISER_MISMATCH,   // a rasteriser component of another build: its identity differs from the engine's
+        FONT_RASTERISER_MISSING,    // a RASTER or SDF family is imported and no rasteriser component is loaded
+        FONT_BAKE_FAILED,           // a RASTER or SDF family's glyphs do not fit the atlas pages the document allows
         COUNT
     };
 
@@ -88,6 +91,7 @@ namespace conjure::text {
     inline constexpr u32 DEFAULT_ATLAS_PAGE_SIZE = 1024;
     inline constexpr u32 DEFAULT_ATLAS_PADDING_PX = 1;
     inline constexpr u32 DEFAULT_ATLAS_MAX_PAGES = 16;
+    inline constexpr std::array<f64, 4> DEFAULT_RASTER_SCALES = {0.667, 1.0, 1.333, 2.0};
 
     /// <summary>
     /// The ranges the schema allows for the numeric settings (doc 19 12.1.2; the spread is the range FreeType's sdf
@@ -116,13 +120,13 @@ namespace conjure::text {
     inline constexpr u32 MAX_SDF_BAKE_EM_PX = MAX_ATLAS_PAGE_SIZE;
 
     /// <summary>
-    /// How a family's glyph images are made (doc 19 12.1.3). This build renders DYNAMIC only; RASTER and SDF are
-    /// refused with FONT_MODE_NOT_SUPPORTED until a later version of Conjure adds them.
+    /// How a family's glyph images are made (doc 19 12.1.3): while the game runs, or at import, which leaves the font
+    /// file and its rasteriser out of an exported game.
     /// </summary>
     enum class font_render_mode : u8 {
-        DYNAMIC = 0,
-        RASTER,
-        SDF
+        DYNAMIC = 0,        // rasterised at first use, at the size drawn
+        RASTER,             // baked coverage, at the document's sizes and scales
+        SDF                 // one baked distance field a glyph, drawn at any size
     };
 
     /// <summary>
@@ -302,7 +306,7 @@ namespace conjure::text {
     };
 
     /// <summary>
-    /// `render.raster`: read when the mode is RASTER (a later version); validated and kept otherwise.
+    /// `render.raster`: read when the mode is RASTER; validated and kept otherwise.
     /// </summary>
     struct font_raster_settings {
         std::optional<font_raster_sizes> sizes = {};
@@ -313,7 +317,7 @@ namespace conjure::text {
     };
 
     /// <summary>
-    /// `render.sdf`: read when the mode is SDF (a later version); validated and kept otherwise.
+    /// `render.sdf`: read when the mode is SDF; validated and kept otherwise.
     /// </summary>
     struct font_sdf_settings {
         std::optional<u32> bakeEmPx = {};               // 1 to MAX_SDF_BAKE_EM_PX
@@ -382,7 +386,7 @@ namespace conjure::text {
         /// <summary>
         /// The settings with their defaults applied (DYNAMIC, LIGHT, DEFAULT_SUBPIXEL_BELOW_PX, LATIN_1 and
         /// GENERAL_PUNCTUATION, UNDECLARED, and the glyph list included, which holds for a project's document only:
-        /// an engine document has no list).
+        /// an engine document has no list). An SDF family's hinting is always NONE.
         /// </summary>
         [[nodiscard]] font_render_mode effective_mode() const noexcept;
         [[nodiscard]] font_hinting effective_hinting() const noexcept;
@@ -390,6 +394,19 @@ namespace conjure::text {
         [[nodiscard]] std::vector<font_glyph_set> effective_glyph_sets() const;
         [[nodiscard]] font_licence_type effective_licence_type() const noexcept;
         [[nodiscard]] bool effective_closure() const noexcept;
+
+        /// <summary>
+        /// The bake settings with their defaults applied: `render.raster` (AUTO, DEFAULT_RASTER_SCALES, antialiased),
+        /// `render.sdf` and `atlas`.
+        /// </summary>
+        [[nodiscard]] font_raster_sizes effective_raster_sizes() const;
+        [[nodiscard]] std::vector<f64> effective_raster_scales() const;
+        [[nodiscard]] bool effective_antialias() const noexcept;
+        [[nodiscard]] u32 effective_bake_em_px() const noexcept;
+        [[nodiscard]] u32 effective_spread_px() const noexcept;
+        [[nodiscard]] u32 effective_page_size() const noexcept;
+        [[nodiscard]] u32 effective_padding_px() const noexcept;
+        [[nodiscard]] u32 effective_max_pages() const noexcept;
     };
 
     /// <summary>

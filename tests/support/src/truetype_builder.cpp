@@ -272,6 +272,30 @@ namespace {
         };
     }
 
+    /// <summary>
+    /// A clockwise box contour.
+    /// </summary>
+    [[nodiscard]] std::vector<outline_point> box_contour(i32 left, i32 bottom, i32 right, i32 top) {
+        return {{left, bottom, true}, {left, top, true}, {right, top, true}, {right, bottom, true}};
+    }
+
+    /// <summary>
+    /// The contours of an overlap glyph.
+    /// </summary>
+    [[nodiscard]] std::vector<std::vector<outline_point>> overlap_contours(testing::overlap_glyph glyph) {
+        if (glyph == testing::overlap_glyph::CROSS) {
+            return {box_contour(50, 250, 550, 350), box_contour(250, 50, 350, 550)};
+        }
+        std::vector<std::vector<outline_point>> contours = outline_contours(testing::outline_glyph::RING);
+        if (glyph == testing::overlap_glyph::DOT_IN_RING) {
+            contours.push_back(box_contour(250, 250, 350, 350));
+            return contours;
+        }
+        contours.push_back(box_contour(180, 250, 420, 350));
+        contours.push_back(box_contour(250, 180, 350, 420));
+        return contours;
+    }
+
     struct character_glyph {
         u16 character = 0;
         u16 glyph = 0;
@@ -1148,13 +1172,19 @@ namespace conjure::testing {
     std::vector<std::byte> make_ligature_font(const ligature_font_options &options) {
         const u32 boxGlyphs = static_cast<u32>(NAMED_GLYPHS) + options.extraGlyphs;
         const u32 outlineCount = options.outlineGlyphs ? static_cast<u32>(outline_glyph::COUNT) : 0u;
-        const u32 glyphCount = boxGlyphs + outlineCount;
+        const u32 overlapCount = options.overlapGlyphs ? static_cast<u32>(overlap_glyph::COUNT) : 0u;
+        const u32 overlapStart = boxGlyphs + outlineCount;
+        const u32 glyphCount = overlapStart + overlapCount;
 
         // Long glyph locations, so every glyph may be any number of bytes.
         byte_writer glyf = {};
         byte_writer loca = {};
         for (u32 glyph = 0; glyph < glyphCount; ++glyph) {
             (void) loca.u32v(static_cast<u32>(glyf.size()));
+            if (glyph >= overlapStart) {
+                put_contours(glyf, overlap_contours(static_cast<overlap_glyph>(glyph - overlapStart)));
+                continue;
+            }
             if (glyph >= boxGlyphs) {
                 put_contours(glyf, outline_contours(static_cast<outline_glyph>(glyph - boxGlyphs)));
                 continue;
@@ -1207,7 +1237,7 @@ namespace conjure::testing {
         byte_writer hmtx = {};
         for (u32 glyph = 0; glyph < glyphCount; ++glyph) {
             if (glyph >= boxGlyphs) {
-                // Both outline glyphs are one cell wide; the bearing is the outline's left edge.
+                // These glyphs are one cell wide; the bearing is the outline's left edge.
                 const bool triangle = static_cast<outline_glyph>(glyph - boxGlyphs) == outline_glyph::TRIANGLE;
                 (void) hmtx.u16(LIGATURE_FONT_CELL);
                 (void) hmtx.i16(triangle ? 100 : 50);
@@ -1238,6 +1268,11 @@ namespace conjure::testing {
         if (options.outlineGlyphs) {
             mapping.push_back(character_glyph{0x6F, outline_glyph_id(options, outline_glyph::RING)});
             mapping.push_back(character_glyph{0x76, outline_glyph_id(options, outline_glyph::TRIANGLE)});
+        }
+        if (options.overlapGlyphs) {
+            mapping.push_back(character_glyph{0x2B, overlap_glyph_id(options, overlap_glyph::CROSS)});
+            mapping.push_back(character_glyph{0x40, overlap_glyph_id(options, overlap_glyph::DOT_IN_RING)});
+            mapping.push_back(character_glyph{0x23, overlap_glyph_id(options, overlap_glyph::CROSS_IN_RING)});
         }
         if (options.tildeGlyph != 0) {
             mapping.push_back(character_glyph{0x7E, options.tildeGlyph});
@@ -1316,6 +1351,7 @@ namespace conjure::testing {
         if (options.cffOutlines) {
             constexpr u32 LARGEST_PREDEFINED_CHARSET = 229;
             REQUIRE_FALSE(options.outlineGlyphs);
+            REQUIRE_FALSE(options.overlapGlyphs);
             REQUIRE(glyphCount <= LARGEST_PREDEFINED_CHARSET);
             std::vector<std::vector<std::byte>> outlines = {};
             for (u32 glyph = 0; glyph < glyphCount; ++glyph) {

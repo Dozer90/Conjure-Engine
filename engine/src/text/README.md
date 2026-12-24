@@ -6,22 +6,24 @@ Fonts and text for the game UI and, later, world text (`docs/design/19_ui_system
 build.
 
 U0 holds the skeleton: the log category and the ImGui-free OpenType reader and font check, moved out of the editor kit
-(3.5), which the kit's typography and code ligatures now use. U1 adds kerning to the reader (GPOS pair adjustment,
-else the legacy `kern` table; 12.1.5) and the font document (`.font.json`, 12.1.2): its strict parser, which names the
-JSON pointer and line of every failure, and its canonical writer; the font importers (12.1.14): a `.font.json`
-document cooks its faces' character maps (whole for a DYNAMIC family), advances and kerning (between the characters of
-its glyph sets, its ranges and the generated glyph list beside it, `<name>.glyphs.json`), the regular face's line
-metrics, the font programs and the licence record into a `font_family`, a `.ttf` or `.otf` keeps its facts (names,
-licence, embedding, weight, slant, coverage), a licence text is checked to be UTF-8; the asset registration
-(`conjure.text.font` cooked only when referenced, with the tofu family as its pinned fallback and an export inspector
-naming `freetype` and the licence notice); and single-line layout with kerning and `measure()` through a
-fixed-capacity cache (12.2, 12.4); and the DYNAMIC glyph pool (12.1.7, 12.1.8): R8 pages filled on demand through the
-internal rasteriser interface, rasterised across the job system and packed in request order, with page eviction, the
-per-frame budget and the face lifetime rule across a font reload; and the `conjure_freetype` component behind that
-interface (12.1.6, 12.1.15). The other render modes, fallback chains and line breaking follow (27): the document's
-`fallback` list and `render.dynamic.prewarm` are read, checked and kept, and nothing draws with them yet. Layout sets
-every run in the regular face; a family's bold and italic faces are cooked and answer through the `font_face_style`
-parameter of `font_family`'s accessors.
+(3.5), which the kit's typography and code ligatures now use. U1 adds kerning to the reader (GPOS pair adjustment, else
+the legacy `kern` table; 12.1.5) and the font document (`.font.json`, 12.1.2): its strict parser, which names the JSON
+pointer and line of every failure, and its canonical writer; the font importers (12.1.14): a `.font.json` document cooks
+its faces' character maps (whole for a DYNAMIC family), advances and kerning (between the characters of its glyph sets,
+its ranges and the generated glyph list beside it, `<name>.glyphs.json`), the regular face's line metrics, the font
+programs and the licence record into a `font_family`, a `.ttf` or `.otf` keeps its facts (names, licence, embedding,
+weight, slant, coverage), a licence text is checked to be UTF-8; the asset registration (`conjure.text.font` cooked only
+when referenced, with the tofu family as its pinned fallback and an export inspector naming `freetype` and the licence
+notice); and single-line layout with kerning and `measure()` through a fixed-capacity cache (12.2, 12.4); and the
+DYNAMIC glyph pool (12.1.7, 12.1.8): R8 pages filled on demand through the internal rasteriser interface, rasterised
+across the job system and packed in request order, with page eviction, the per-frame budget and the face lifetime rule
+across a font reload; and the `conjure_freetype` component behind that interface (12.1.6, 12.1.15). U2 adds the baked
+render modes (12.1.3): the import of a RASTER or SDF family makes its glyph images with the installed rasteriser,
+coverage at every size times scale or one distance field a glyph, and cooks them as R8 pages with the metrics and
+without the font programs, so an exported game needs neither the font nor FreeType. Fallback chains and line breaking
+follow (27): the document's `fallback` list and `render.dynamic.prewarm` are read, checked and kept, and nothing draws
+with them yet. Layout sets every run in the regular face; a family's bold and italic faces are cooked and answer through
+the `font_face_style` parameter of `font_family`'s accessors.
 
 ## Public headers (`conjure/text/`)
 
@@ -38,12 +40,13 @@ parameter of `font_family`'s accessors.
 
 Private files: `opentype_font.cpp`, `font_check.cpp`, `font_document.cpp`, `log_category.cpp`; `font_family.cpp` and
 `font_family_data.h` (the family and its little-endian payload), `font_importers.h` with `font_importer.cpp` (the
-document importer and the family loader), `font_file_importer.cpp` (the `.ttf` and `.otf` importer and the `name`
-table reader), `font_licence.cpp`, `register.cpp`, `layout_cache.cpp`; `glyph_pool.cpp` (the pool);
-`glyph_rasteriser.h` with `glyph_rasteriser.cpp` (`detail::glyph_rasteriser`, its per-slot contexts and faces, the
-process's installation point, and the component's install and uninstall, with the adapter from the component's C
-table: the identity check, the services that route the component's memory to `core::memory` and its log to
-`LOG_TEXT`).
+document importer and the family loader), `font_file_importer.cpp` (the `.ttf` and `.otf` importer and the `name` table
+reader), `font_licence.cpp`, `register.cpp`, `layout_cache.cpp`; `glyph_pool.cpp` (the pool); `glyph_bake.h` and
+`glyph_bake.cpp` (the bake of RASTER and SDF families: measure, pack in one order, render on the job system, and check
+each distance field against the glyph's coverage); `glyph_rasteriser.h` with `glyph_rasteriser.cpp`
+(`detail::glyph_rasteriser`, its per-slot contexts and faces, the process's installation point, and the component's
+install and uninstall, with the adapter from the component's C table: the identity check, the services that route the
+component's memory to `core::memory` and its log to `LOG_TEXT`).
 
 ## The `conjure_freetype` component (`freetype/`)
 
@@ -55,7 +58,8 @@ FreeType's (hidden at link time on Linux and macOS, `freetype/CMakeLists.txt`):
 `conjure_freetype_create` (the function table, given the services and the identity the caller expects). Only the C
 types of `freetype_component.h` cross the boundary: the engine lends allocate, free and log; faces are opaque handles;
 glyph images are written into the caller's buffers. `component.cpp` holds the entry points, `ft_rasteriser.cpp` the
-FreeType calls (one `FT_Library` per context, light hinting, the subpixel phase as a load transform). FreeType's
+FreeType calls (one `FT_Library` per context, light hinting, the subpixel phase as a load transform, and unhinted
+distance fields from FreeType's `sdf` module). FreeType's
 headers are included only here (`test_freetype_includes.cpp` holds the rule), the component's link closure holds no
 engine library and `conjure_shared`'s holds no FreeType (`conjure_forbid_dependency`, held to its names in
 `tests/text/CMakeLists.txt`). Its notice is a component notice: `THIRD_PARTY_NOTICES.freetype.txt`, never part of the
@@ -66,19 +70,19 @@ base file (`cmake/ConjureNotices.cmake`).
 Free functions and value types: no shared state, so any thread may call them on its own data. An `opentype_font` is
 movable, not copyable, and read-only after `parse()`, so its `kerning()` and `kerning_pairs()` may be called from any
 thread. A `font_family` is a read-only shared payload: copies may be read from any thread, and a family's identity is a
-process counter, never an address. The importers and the loader's `load_cpu` run on asset workers; registration and a
+process counter, never an address. The importers and the loader's `load_cpu` run on asset workers; a bake runs on the
+job system of the worker it was called on, alone on any other thread, with the same result; registration and a
 `layout_cache` are main-thread only. A `glyph_pool` is main-thread only except the jobs its `rasterise()` hands the job
-system. Each slot owns a rasteriser context, its faces and a scratch buffer. One thread uses the slot
-throughout a batch. After the join, a different thread can use it in the next batch. The pool uses
-`parallel_slot_count` to size and clear only the slots the batch can use. `parallel_for_slots` gives
-the caller slot zero and assigns workers and outside waiters distinct slots in order of arrival.
-Keep the worker count fixed throughout `rasterise()`. The buffers stay valid until the main thread
-packs all images after the join. `create_context()`
-can run on several threads at once. The main thread releases unused faces in `begin_frame()` once nothing
-outside the pool holds their payload. The installed rasteriser changes on the main thread between frames.
-A pool keeps its rasteriser, contexts and faces until its next `begin_frame()` or destruction, so shutdown
-ends the pool before the component's library unloads. A pool whose `glyph_pool_desc::installedRasteriser`
-is false (its owner does not hold the component's library) never picks the installed rasteriser up.
+system. Each slot owns a rasteriser context, its faces and a scratch buffer. One thread uses the slot throughout a
+batch. After the join, a different thread can use it in the next batch. The pool uses `parallel_slot_count` to size and
+clear only the slots the batch can use. `parallel_for_slots` gives the caller slot zero and assigns workers and outside
+waiters distinct slots in order of arrival. Keep the worker count fixed throughout `rasterise()`. The buffers stay valid
+until the main thread packs all images after the join. `create_context()` can run on several threads at once. The main
+thread releases unused faces in `begin_frame()` once nothing outside the pool holds their payload. The installed
+rasteriser changes on the main thread between frames. A pool keeps its rasteriser, contexts and faces until its next
+`begin_frame()` or destruction, so shutdown ends the pool before the component's library unloads. A pool whose
+`glyph_pool_desc::installedRasteriser` is false (its owner does not hold the component's library) never picks the
+installed rasteriser up.
 
 ## Dependencies
 
@@ -91,7 +95,8 @@ module is built. `conjure::ui` and the editor kit (`conjure_editor_kit`) depend 
 ## Testing
 
 `tests/text/` (`conjure_text_tests`), one file per public header plus `test_font_importer.cpp` (the importers and the
-loader; `text_test_support.h` registers the types over a memory file system) and `test_engine_content.cpp` (the
+loader; `text_test_support.h` registers the types over a memory file system), `test_glyph_bake.cpp` (the bake and the
+baked payload) and `test_engine_content.cpp` (the
 installed `<bin>/engine`: a committed meta for every file, and the engine font imported through a read-only mount);
 the other fonts are built by hand (`conjure/testing/truetype_builder.h`), so no case needs a downloaded font. The
 pool's cases install the fake rasteriser of `tests/text/support/` (the static library `conjure_text_test_fakes`:

@@ -43,6 +43,8 @@ namespace conjure::text {
             "FONT_FACE_INVALID",
             "FONT_LICENCE_INVALID",
             "FONT_RASTERISER_MISMATCH",
+            "FONT_RASTERISER_MISSING",
+            "FONT_BAKE_FAILED",
         };
 
         constexpr std::array<std::string_view, 3> FONT_DOCUMENT_MODE_NAMES = {"DYNAMIC", "RASTER", "SDF"};
@@ -920,28 +922,16 @@ namespace conjure::text {
             if (yyjson_is_str(member.value)) {
                 const std::string_view name(yyjson_get_str(member.value), yyjson_get_len(member.value));
                 const u32 line = reader.line_of(member.value, reader.line_of(member.key, 1));
-                if (name == "DYNAMIC") {
-                    return font_render_mode::DYNAMIC;
-                }
-                if (name == "RASTER" || name == "SDF") {
-                    reader.fail(
-                      font_error::FONT_MODE_NOT_SUPPORTED,
-                      pointer,
-                      line,
-                      std::format(
-                        "render mode {} is not built in this version of the engine; a later version of Conjure "
-                        "adds it. Use DYNAMIC",
-                        name
-                      )
-                    );
-                    return std::nullopt;
+                const usize mode = font_document_find_name(FONT_DOCUMENT_MODE_NAMES, name);
+                if (mode < FONT_DOCUMENT_MODE_NAMES.size()) {
+                    return static_cast<font_render_mode>(mode);
                 }
                 if (name == "MSDF") {
                     reader.fail(
                       font_error::FONT_MODE_NOT_SUPPORTED,
                       pointer,
                       line,
-                      "render mode MSDF is a reserved name with no renderer yet. Use DYNAMIC"
+                      "render mode MSDF is a reserved name with no renderer yet. Use SDF"
                     );
                     return std::nullopt;
                 }
@@ -964,12 +954,14 @@ namespace conjure::text {
                 return std::nullopt;
             }
             font_render_settings render = {};
+            u32 hintingLine = 1;
             for (const font_document_member &child :
                  reader.members(member.value, pointer, FONT_DOCUMENT_RENDER_MEMBERS)) {
                 const std::string childPointer = font_document_child(pointer, child.name);
                 if (child.name == "mode") {
                     render.mode = font_document_read_mode(reader, child, childPointer);
                 } else if (child.name == "hinting") {
+                    hintingLine = reader.line_of(child.key, 1);
                     const std::optional<usize> hinting =
                       reader.read_name(child, childPointer, FONT_DOCUMENT_HINTING_NAMES);
                     if (hinting.has_value()) {
@@ -984,6 +976,15 @@ namespace conjure::text {
                 } else {
                     render.sdf = font_document_read_sdf(reader, child, childPointer);
                 }
+            }
+            // A distance field is drawn at every size, so there is no pixel grid to snap its outlines to.
+            if (render.mode == font_render_mode::SDF && render.hinting == font_hinting::LIGHT) {
+                reader.fail(
+                  font_error::FONT_VALUE_INVALID,
+                  font_document_child(pointer, "hinting"),
+                  hintingLine,
+                  "an SDF family is baked without hinting: leave 'hinting' out or set it to NONE"
+                );
             }
             return render;
         }
@@ -1695,6 +1696,9 @@ namespace conjure::text {
     }
 
     font_hinting font_document::effective_hinting() const noexcept {
+        if (effective_mode() == font_render_mode::SDF) {
+            return font_hinting::NONE;
+        }
         return render.has_value() && render->hinting.has_value() ? *render->hinting : font_hinting::LIGHT;
     }
 
@@ -1703,6 +1707,50 @@ namespace conjure::text {
             return *render->subpixelBelowPx;
         }
         return DEFAULT_SUBPIXEL_BELOW_PX;
+    }
+
+    font_raster_sizes font_document::effective_raster_sizes() const {
+        if (render.has_value() && render->raster.has_value() && render->raster->sizes.has_value()) {
+            return *render->raster->sizes;
+        }
+        return {};
+    }
+
+    std::vector<f64> font_document::effective_raster_scales() const {
+        if (render.has_value() && render->raster.has_value() && render->raster->scales.has_value()) {
+            return *render->raster->scales;
+        }
+        return std::vector<f64>(DEFAULT_RASTER_SCALES.begin(), DEFAULT_RASTER_SCALES.end());
+    }
+
+    bool font_document::effective_antialias() const noexcept {
+        return !render.has_value() || !render->raster.has_value() || render->raster->antialias.value_or(true);
+    }
+
+    u32 font_document::effective_bake_em_px() const noexcept {
+        if (render.has_value() && render->sdf.has_value()) {
+            return render->sdf->bakeEmPx.value_or(DEFAULT_SDF_BAKE_EM_PX);
+        }
+        return DEFAULT_SDF_BAKE_EM_PX;
+    }
+
+    u32 font_document::effective_spread_px() const noexcept {
+        if (render.has_value() && render->sdf.has_value()) {
+            return render->sdf->spreadPx.value_or(DEFAULT_SDF_SPREAD_PX);
+        }
+        return DEFAULT_SDF_SPREAD_PX;
+    }
+
+    u32 font_document::effective_page_size() const noexcept {
+        return atlas.has_value() ? atlas->pageSize.value_or(DEFAULT_ATLAS_PAGE_SIZE) : DEFAULT_ATLAS_PAGE_SIZE;
+    }
+
+    u32 font_document::effective_padding_px() const noexcept {
+        return atlas.has_value() ? atlas->paddingPx.value_or(DEFAULT_ATLAS_PADDING_PX) : DEFAULT_ATLAS_PADDING_PX;
+    }
+
+    u32 font_document::effective_max_pages() const noexcept {
+        return atlas.has_value() ? atlas->maxPages.value_or(DEFAULT_ATLAS_MAX_PAGES) : DEFAULT_ATLAS_MAX_PAGES;
     }
 
     std::vector<font_glyph_set> font_document::effective_glyph_sets() const {

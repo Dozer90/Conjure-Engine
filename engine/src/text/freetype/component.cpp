@@ -123,5 +123,7 @@ CONJURE_FREETYPE_API const conjure_freetype_api *conjure_freetype_create(
     api.destroy_face = ft_destroy_face;
     api.measure_glyph = ft_measure_glyph;
     api.render_glyph = ft_render_glyph;
+    api.measure_sdf = ft_measure_sdf;
+    api.render_sdf = ft_render_sdf;
     return &instance->api;
 }

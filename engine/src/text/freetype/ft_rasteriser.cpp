@@ -3,6 +3,7 @@
 #include <ft2build.h>
 #include <freetype/freetype.h>
 #include <freetype/ftmodapi.h>
+#include <freetype/ftoutln.h>
 
 #include <climits>
 #include <cmath>
@@ -141,6 +142,72 @@ namespace conjure::text::detail {
             face.loaded = request;
             face.hasLoaded = true;
             return 0;
+        }
+
+        // Copies the slot's rendered bitmap into the caller's buffer, rows top first.
+        [[nodiscard]] std::int32_t copy_bitmap(
+          const FT_Bitmap &bitmap,
+          std::uint8_t *pixels,
+          std::size_t pitch,
+          std::size_t size
+        ) noexcept {
+            if (bitmap.width == 0 || bitmap.rows == 0) {
+                return 0;
+            }
+            if (bitmap.pixel_mode != FT_PIXEL_MODE_GRAY || bitmap.width > pitch) {
+                return CONJURE_FREETYPE_INVALID_ARGUMENT;
+            }
+            // The last row ends at (rows - 1) x pitch + width, compared without overflowing.
+            const std::size_t rows = bitmap.rows;
+            if (size < bitmap.width || rows - 1 > (size - bitmap.width) / pitch) {
+                return CONJURE_FREETYPE_INVALID_ARGUMENT;
+            }
+
+            // A negative pitch stores the rows bottom first; the caller's buffer is top first either way.
+            const std::size_t sourcePitch = static_cast<std::size_t>(bitmap.pitch < 0 ? -bitmap.pitch : bitmap.pitch);
+            for (std::size_t row = 0; row < rows; ++row) {
+                const std::size_t sourceRow = bitmap.pitch < 0 ? rows - 1 - row : row;
+                std::memcpy(pixels + row * pitch, bitmap.buffer + sourceRow * sourcePitch, bitmap.width);
+            }
+            return 0;
+        }
+
+        int walk_to(const FT_Vector *, void *) {
+            return 0;
+        }
+
+        int walk_conic(const FT_Vector *, const FT_Vector *, void *) {
+            return 0;
+        }
+
+        int walk_cubic(const FT_Vector *, const FT_Vector *, const FT_Vector *, void *) {
+            return 0;
+        }
+
+        // Whether FreeType can walk the outline. Its sdf module does not free what it made of an outline it then
+        // refuses, so a damaged one is refused before the module sees it.
+        [[nodiscard]] FT_Error walk_outline(FT_Outline &outline) {
+            FT_Outline_Funcs functions = {};
+            functions.move_to = walk_to;
+            functions.line_to = walk_to;
+            functions.conic_to = walk_conic;
+            functions.cubic_to = walk_cubic;
+            return FT_Outline_Decompose(&outline, &functions, nullptr);
+        }
+
+        // The outline a distance field is made of: unhinted and unshifted.
+        [[nodiscard]] conjure_freetype_glyph_request sdf_outline(const conjure_freetype_sdf_request &request) noexcept {
+            conjure_freetype_glyph_request outline = {};
+            outline.glyph = request.glyph;
+            outline.size_px = request.size_px;
+            outline.hinting = CONJURE_FREETYPE_HINTING_NONE;
+            return outline;
+        }
+
+        [[nodiscard]] bool valid_sdf_request(const conjure_freetype_sdf_request &request) noexcept {
+            return request.spread_px >= CONJURE_FREETYPE_MIN_SPREAD_PX &&
+              request.spread_px <= CONJURE_FREETYPE_MAX_SPREAD_PX && request.overlaps <= 1u &&
+              valid_request(sdf_outline(request));
         }
     }
 
@@ -306,25 +373,69 @@ namespace conjure::text::detail {
             face->rendered = true;
         }
 
-        const FT_Bitmap &bitmap = face->face->glyph->bitmap;
-        if (bitmap.width == 0 || bitmap.rows == 0) {
-            return 0;
-        }
-        if (bitmap.pixel_mode != FT_PIXEL_MODE_GRAY || bitmap.width > pitch) {
+        return copy_bitmap(face->face->glyph->bitmap, pixels, pitch, size);
+    }
+
+    std::int32_t ft_measure_sdf(
+      conjure_freetype_face *face,
+      const conjure_freetype_sdf_request *request,
+      conjure_freetype_glyph_image *image
+    ) noexcept {
+        if (face == nullptr || request == nullptr || image == nullptr || !valid_sdf_request(*request)) {
             return CONJURE_FREETYPE_INVALID_ARGUMENT;
         }
-        // The last row ends at (rows - 1) x pitch + width, compared without overflowing.
-        const std::size_t rows = bitmap.rows;
-        if (size < bitmap.width || rows - 1 > (size - bitmap.width) / pitch) {
+        const conjure_freetype_glyph_request outline = sdf_outline(*request);
+        const std::int32_t measured = ft_measure_glyph(face, &outline, image);
+        if (measured != 0 || image->width == 0) {
+            return measured;
+        }
+        // The sdf module pads the coverage image by the spread on every side (ftsdfrend.c).
+        image->width += 2 * request->spread_px;
+        image->height += 2 * request->spread_px;
+        image->bearing_x -= static_cast<std::int32_t>(request->spread_px);
+        image->bearing_y += static_cast<std::int32_t>(request->spread_px);
+        return 0;
+    }
+
+    std::int32_t ft_render_sdf(
+      conjure_freetype_face *face,
+      const conjure_freetype_sdf_request *request,
+      std::uint8_t *pixels,
+      std::size_t pitch,
+      std::size_t size
+    ) noexcept {
+        if (face == nullptr || request == nullptr || pixels == nullptr || !valid_sdf_request(*request)) {
             return CONJURE_FREETYPE_INVALID_ARGUMENT;
+        }
+        // The properties are the library's, and each context has its own.
+        const FT_Int spread = static_cast<FT_Int>(request->spread_px);
+        const FT_Bool overlaps = request->overlaps != 0 ? FT_Bool{1} : FT_Bool{0};
+        const FT_Library library = face->context->library;
+        const FT_Error spreadSet = FT_Property_Set(library, "sdf", "spread", &spread);
+        const FT_Error overlapsSet = FT_Property_Set(library, "sdf", "overlaps", &overlaps);
+        if (spreadSet != 0 || overlapsSet != 0) {
+            return spreadSet != 0 ? spreadSet : overlapsSet;
         }
 
-        // A negative pitch stores the rows bottom first; the caller's buffer is top first either way.
-        const std::size_t sourcePitch = static_cast<std::size_t>(bitmap.pitch < 0 ? -bitmap.pitch : bitmap.pitch);
-        for (std::size_t row = 0; row < rows; ++row) {
-            const std::size_t sourceRow = bitmap.pitch < 0 ? rows - 1 - row : row;
-            std::memcpy(pixels + row * pitch, bitmap.buffer + sourceRow * sourcePitch, bitmap.width);
+        // A render turns the slot's outline into a bitmap, so a slot that was rendered is loaded again.
+        if (face->rendered) {
+            face->hasLoaded = false;
         }
-        return 0;
+        const std::int32_t loaded = load(*face, sdf_outline(*request));
+        if (loaded != 0) {
+            return loaded;
+        }
+        const FT_GlyphSlot slot = face->face->glyph;
+        const FT_Error walked = walk_outline(slot->outline);
+        if (walked != 0) {
+            return walked;
+        }
+        const FT_Error rendered = FT_Render_Glyph(slot, FT_RENDER_MODE_SDF);
+        // The slot holds no coverage, whatever happened: the next call loads the outline it needs.
+        face->hasLoaded = false;
+        if (rendered != 0) {
+            return rendered;
+        }
+        return copy_bitmap(slot->bitmap, pixels, pitch, size);
     }
 }

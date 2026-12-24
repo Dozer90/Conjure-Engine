@@ -112,6 +112,17 @@ TEST_SUITE("text/register") {
         );
     }
 
+    TEST_CASE("font export inspector - a baked family needs no rasteriser in the exported game") {
+        const scoped_fake_rasteriser fake = {};
+        text_import_fixture fixture = {};
+        for (const std::string_view mode : {R"("render": {"mode": "SDF"})", R"("render": {"mode": "RASTER"})"}) {
+            CAPTURE(mode);
+            const assets::asset_export_inspection inspection = inspect(fixture, font_payload(fixture, mode));
+            CHECK(inspection.refusal.empty());
+            CHECK(inspection.runtimeComponents.empty());
+        }
+    }
+
     TEST_CASE("font export inspector - DYNAMIC names freetype and an open licence lists copyright and text") {
         text_import_fixture fixture = {};
         const assets::asset_export_inspection inspection = inspect(

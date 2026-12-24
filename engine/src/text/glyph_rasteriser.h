@@ -9,11 +9,11 @@
 #include <memory>
 #include <span>
 
-// The text module's internal rasteriser interface (docs/design/19_ui_system.md 12.1.8, 12.1.15). The glyph pool and,
-// later, the importers' bakes call it; its one engine implementation adapts the conjure_freetype component's C table.
-// The process installs one rasteriser (register.h installs the component). Each pool slot owns a context
-// and its faces. Only one thread uses the slot in a batch. The join orders access before another thread
-// can reuse that slot in the next batch or the main thread can destroy its faces between frames.
+// The text module's internal rasteriser interface (docs/design/19_ui_system.md 12.1.8, 12.1.15). The glyph pool and the
+// font importer's bake (glyph_bake.h) call it; its one engine implementation adapts the conjure_freetype component's C
+// table. The process installs one rasteriser (register.h installs the component). Each slot of a pool or a bake owns a
+// context and its faces. Only one thread uses the slot in a batch. The join orders access before another thread can
+// reuse that slot in the next batch or the main thread can destroy its faces between frames.
 
 namespace conjure::text::detail {
 
@@ -29,8 +29,21 @@ namespace conjure::text::detail {
     };
 
     /// <summary>
-    /// A rasterised glyph's coverage image: its size in pixels (0 for a glyph with no ink) and the bearing of its top
-    /// left corner from the pen position (x to the right, y up).
+    /// What to bake as a signed distance field: a glyph of the face, unhinted, at an em of 'emPx' pixels, whose 128
+    /// steps on either side of the outline stand for 'spreadPx' pixels (MIN_SDF_SPREAD_PX to MAX_SDF_SPREAD_PX).
+    /// 'joinContours' makes a field of each contour and joins them: right where contours overlap, and wrong where one
+    /// lies in a hole of another.
+    /// </summary>
+    struct glyph_sdf_request {
+        u16 glyph = 0;
+        f32 emPx = 0.0f;
+        u32 spreadPx = DEFAULT_SDF_SPREAD_PX;
+        bool joinContours = false;
+    };
+
+    /// <summary>
+    /// A rasterised glyph's image, coverage or distances: its size in pixels (0 for a glyph with no ink) and the
+    /// bearing of its top left corner from the pen position (x to the right, y up).
     /// </summary>
     struct glyph_image_info {
         u16 width = 0;
@@ -64,6 +77,20 @@ namespace conjure::text::detail {
             /// </summary>
             [[nodiscard]] virtual core::result<void> render(
               const glyph_raster_request &request,
+              std::span<u8> pixels
+            ) = 0;
+
+            /// <summary>
+            /// The image a glyph's distance field needs: its unhinted coverage image with the spread added on every
+            /// side.
+            /// </summary>
+            [[nodiscard]] virtual core::result<glyph_image_info> measure_sdf(const glyph_sdf_request &request) = 0;
+
+            /// <summary>
+            /// Renders a glyph's distance field into 'pixels' as render() does: 128 on the outline, more inside it.
+            /// </summary>
+            [[nodiscard]] virtual core::result<void> render_sdf(
+              const glyph_sdf_request &request,
               std::span<u8> pixels
             ) = 0;
     };

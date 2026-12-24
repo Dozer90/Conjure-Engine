@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <format>
 #include <utility>
 
@@ -263,6 +264,9 @@ namespace conjure::text {
             if (mode == font_render_mode::DYNAMIC && face.program.empty()) {
                 return "a DYNAMIC family carries no font program for a face";
             }
+            if (mode != font_render_mode::DYNAMIC && !face.program.empty()) {
+                return "a baked family carries a font program";
+            }
             return {};
         }
 
@@ -298,6 +302,132 @@ namespace conjure::text {
             face.program.assign(program.begin(), program.end());
             return face;
         }
+
+        /*-------------------------------------------------------------------*/
+        // The atlas of a baked family
+
+        constexpr usize FONT_FAMILY_ATLAS_IMAGE_BYTES = 20;
+
+        void write_font_atlas(font_payload_writer &writer, const detail::font_atlas_data &atlas) {
+            writer.u16_value(static_cast<u16>(atlas.pageSize));
+            writer.u8_value(static_cast<u8>(atlas.spreadPx));
+            writer.u8_value(atlas.antialias ? u8{1} : u8{0});
+            writer.u16_value(static_cast<u16>(atlas.bucketsQuarterPx.size()));
+            for (const u16 bucket : atlas.bucketsQuarterPx) {
+                writer.u16_value(bucket);
+            }
+            writer.u32_value(static_cast<u32>(atlas.images.size()));
+            for (const detail::font_atlas_image &image : atlas.images) {
+                writer.u8_value(image.key.face);
+                writer.u8_value(image.key.phase);
+                writer.u16_value(image.key.bucket);
+                writer.u16_value(image.key.glyph);
+                writer.u16_value(image.placement.page);
+                writer.u16_value(image.placement.x);
+                writer.u16_value(image.placement.y);
+                writer.u16_value(image.placement.width);
+                writer.u16_value(image.placement.height);
+                writer.i16_value(image.placement.bearingX);
+                writer.i16_value(image.placement.bearingY);
+            }
+            writer.u16_value(static_cast<u16>(atlas.page_count()));
+            writer.bytes(std::as_bytes(std::span<const u8>(atlas.pixels)));
+        }
+
+        /// <summary>
+        /// Reads an atlas but its pages; the caller checks the reader, then font_atlas_problem(), then reads the pages.
+        /// </summary>
+        [[nodiscard]] detail::font_atlas_data read_font_atlas(font_payload_reader &reader, u32 &outPageCount) {
+            detail::font_atlas_data atlas = {};
+            atlas.pageSize = reader.u16_value();
+            atlas.spreadPx = reader.u8_value();
+            atlas.antialias = reader.u8_value() != 0;
+            const u32 bucketCount = reader.u16_value();
+            for (u32 index = 0; index < bucketCount && !reader.failed(); ++index) {
+                atlas.bucketsQuarterPx.push_back(reader.u16_value());
+            }
+            const u32 imageCount = reader.count(FONT_FAMILY_ATLAS_IMAGE_BYTES);
+            atlas.images.reserve(imageCount);
+            for (u32 index = 0; index < imageCount; ++index) {
+                detail::font_atlas_image image = {};
+                image.key.face = reader.u8_value();
+                image.key.phase = reader.u8_value();
+                image.key.bucket = reader.u16_value();
+                image.key.glyph = reader.u16_value();
+                image.placement.page = reader.u16_value();
+                image.placement.x = reader.u16_value();
+                image.placement.y = reader.u16_value();
+                image.placement.width = reader.u16_value();
+                image.placement.height = reader.u16_value();
+                image.placement.bearingX = reader.i16_value();
+                image.placement.bearingY = reader.i16_value();
+                atlas.images.push_back(image);
+            }
+            outPageCount = reader.u16_value();
+            return atlas;
+        }
+
+        [[nodiscard]] bool font_atlas_place_valid(
+          const glyph_placement &place,
+          u32 pageSize,
+          u32 pageCount
+        ) noexcept {
+            if (place.width == 0 || place.height == 0) {
+                return place == glyph_placement{};
+            }
+            return place.page < pageCount && static_cast<u32>(place.x) + place.width <= pageSize &&
+              static_cast<u32>(place.y) + place.height <= pageSize;
+        }
+
+        /// <summary>
+        /// What is wrong with a baked family's atlas; "" when every lookup into it is safe.
+        /// </summary>
+        [[nodiscard]] std::string_view font_atlas_problem(const detail::font_family_data &data, u32 pageCount) {
+            const detail::font_atlas_data &atlas = data.atlas;
+            const bool sdf = data.head.mode == font_render_mode::SDF;
+            if (atlas.pageSize < MIN_ATLAS_PAGE_SIZE || atlas.pageSize > MAX_ATLAS_PAGE_SIZE ||
+                !std::has_single_bit(atlas.pageSize)) {
+                return "the atlas page size is not a power of two from 256 to 4096";
+            }
+            const bool spreadValid = sdf ? atlas.spreadPx >= MIN_SDF_SPREAD_PX && atlas.spreadPx <= MAX_SDF_SPREAD_PX
+                                         : atlas.spreadPx == 0;
+            if (!spreadValid) {
+                return "the distance spread is outside its values";
+            }
+            const std::vector<u16> &buckets = atlas.bucketsQuarterPx;
+            if (buckets.empty() || (sdf && (buckets.size() != 1 || buckets.front() % 4 != 0))) {
+                return "the bake sizes do not match the mode";
+            }
+            for (usize index = 0; index < buckets.size(); ++index) {
+                if (buckets[index] == 0 || buckets[index] > detail::FONT_ATLAS_MAX_BUCKET_QUARTER_PX ||
+                    (index > 0 && buckets[index - 1] >= buckets[index])) {
+                    return "the bake sizes are not in ascending order";
+                }
+            }
+            for (usize index = 0; index < atlas.images.size(); ++index) {
+                const detail::font_atlas_image &image = atlas.images[index];
+                if (image.key.face >= data.faces.size() || image.key.bucket >= buckets.size() ||
+                    image.key.glyph >= data.faces[image.key.face].advances.size()) {
+                    return "a glyph image names no glyph of the family";
+                }
+                const u32 phases = detail::font_atlas_phases(
+                  data.head.mode,
+                  atlas.antialias,
+                  buckets[image.key.bucket],
+                  data.head.subpixelBelowPx
+                );
+                if (image.key.phase >= phases) {
+                    return "a glyph image names no phase of its size";
+                }
+                if (index > 0 && atlas.images[index - 1].key >= image.key) {
+                    return "the glyph images are not in ascending order";
+                }
+                if (!font_atlas_place_valid(image.placement, atlas.pageSize, pageCount)) {
+                    return "a glyph image lies outside its page";
+                }
+            }
+            return {};
+        }
     }
 
     /*=======================================================================*/
@@ -308,6 +438,26 @@ namespace conjure::text {
 
         u64 next_font_family_identity() noexcept {
             return fontFamilyIdentityCounter.fetch_add(1, std::memory_order_relaxed) + 1;
+        }
+
+        const glyph_placement *font_atlas_data::find(const font_atlas_key &key) const noexcept {
+            const auto found = std::lower_bound(
+              images.begin(),
+              images.end(),
+              key,
+              [](const font_atlas_image &image, const font_atlas_key &value) { return image.key < value; }
+            );
+            return found != images.end() && found->key == key ? &found->placement : nullptr;
+        }
+
+        u32 font_atlas_phases(
+          font_render_mode mode,
+          bool antialias,
+          u32 bucketQuarterPx,
+          u32 subpixelBelowPx
+        ) noexcept {
+            const bool phased = mode == font_render_mode::RASTER && antialias && bucketQuarterPx < subpixelBelowPx * 4;
+            return phased ? GLYPH_SUBPIXEL_PHASES : 1;
         }
 
         std::vector<std::byte> encode_font_family(const font_family_data &data) {
@@ -336,6 +486,9 @@ namespace conjure::text {
                 if (data.faces[style].present()) {
                     write_font_face(writer, static_cast<font_face_style>(style), data.faces[style]);
                 }
+            }
+            if (data.head.mode != font_render_mode::DYNAMIC) {
+                write_font_atlas(writer, data.atlas);
             }
             return out;
         }
@@ -377,8 +530,25 @@ namespace conjure::text {
                 data.faces[style] = std::move(face);
                 nextStyle = style + 1;
             }
+            if (data.head.mode != font_render_mode::DYNAMIC) {
+                u32 pageCount = 0;
+                data.atlas = read_font_atlas(reader, pageCount);
+                if (reader.failed()) {
+                    return font_payload_error("the atlas is truncated");
+                }
+                const std::string_view problem = font_atlas_problem(data, pageCount);
+                if (!problem.empty()) {
+                    return font_payload_error(problem);
+                }
+                const std::span<const std::byte> pages = reader.take(data.atlas.page_bytes() * pageCount);
+                if (reader.failed()) {
+                    return font_payload_error("the atlas pages are truncated");
+                }
+                const u8 *pixels = reinterpret_cast<const u8 *>(pages.data());
+                data.atlas.pixels.assign(pixels, pixels + pages.size());
+            }
             if (!reader.at_end()) {
-                return font_payload_error("bytes follow the last face");
+                return font_payload_error("bytes follow the family's last part");
             }
             return data;
         }
