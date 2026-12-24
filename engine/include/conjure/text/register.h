@@ -26,6 +26,12 @@
 // for the open licences that require their text (nothing more for CC0-1.0), and last a blank line and licence.notice
 // whenever it is not empty (the whole notice of the commercial types). A family whose licence.notice is empty gives no
 // notice when its type lists nothing or only that notice (the commercial types).
+//
+// The inspector refuses the export of a font that may not ship (12.1.10): a licence that is not declared or lets no
+// game ship the font, one that allows baked glyphs only with a DYNAMIC document, and an open licence that requires its
+// text when that text, or the NOTICE file the document names, cannot be read. The refusal gives every reason with its
+// fix. Import, preview and editing work under every type, and a font no export reaches is never inspected.
+//
 // Import failures join font_error (FONT_FACE_MISSING, FONT_FACE_INVALID, FONT_LICENCE_INVALID,
 // FONT_RASTERISER_MISSING, FONT_BAKE_FAILED), and so does a refused component (FONT_RASTERISER_MISMATCH). The
 // installed rasteriser is the one the DYNAMIC glyph pool uses (glyph_pool.h) and the import of a RASTER or SDF family

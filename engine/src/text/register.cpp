@@ -30,24 +30,39 @@ namespace conjure::text {
             NOTHING
         };
 
-        [[nodiscard]] register_notice_kind register_notice_rule(font_licence_type type) noexcept {
+        // What a licence type lets a game ship of a font: its baked glyphs and its font program, the glyphs alone, or
+        // nothing.
+        enum class register_ship_kind : u8 {
+            GLYPHS_AND_PROGRAM,
+            GLYPHS_ONLY,
+            NOTHING
+        };
+
+        // A licence type's row of 12.1.10's table.
+        struct register_licence_rule {
+            register_ship_kind ships = register_ship_kind::NOTHING;
+            register_notice_kind notice = register_notice_kind::NOTHING;
+        };
+
+        [[nodiscard]] register_licence_rule register_rule_of(font_licence_type type) noexcept {
             switch (type) {
                 case font_licence_type::OFL_1_1:
                 case font_licence_type::APACHE_2_0:
                 case font_licence_type::MIT:
                 case font_licence_type::UBUNTU_FONT_1_0:
-                    return register_notice_kind::COPYRIGHT_AND_TEXT;
+                    return {register_ship_kind::GLYPHS_AND_PROGRAM, register_notice_kind::COPYRIGHT_AND_TEXT};
                 case font_licence_type::CC0_1_0:
-                    return register_notice_kind::NAME_ONLY;
+                    return {register_ship_kind::GLYPHS_AND_PROGRAM, register_notice_kind::NAME_ONLY};
                 case font_licence_type::COMMERCIAL_EMBED:
+                    return {register_ship_kind::GLYPHS_AND_PROGRAM, register_notice_kind::NOTICE_ONLY};
                 case font_licence_type::COMMERCIAL_BAKED:
-                    return register_notice_kind::NOTICE_ONLY;
+                    return {register_ship_kind::GLYPHS_ONLY, register_notice_kind::NOTICE_ONLY};
                 case font_licence_type::COMMERCIAL_DESKTOP:
                 case font_licence_type::UNDECLARED:
                 case font_licence_type::COUNT:
                     break;
             }
-            return register_notice_kind::NOTHING;
+            return {};
         }
 
         // 'text' without its final line ends.
@@ -60,7 +75,7 @@ namespace conjure::text {
 
         // The family's notice (register.h states the form); empty when the licence lists nothing.
         [[nodiscard]] std::string register_family_notice(const detail::font_family_head &head, std::string_view path) {
-            const register_notice_kind rule = register_notice_rule(head.licenceType);
+            const register_notice_kind rule = register_rule_of(head.licenceType).notice;
             const std::string_view notice = register_trim_line_ends(head.notice);
             const bool listsFamily =
               rule == register_notice_kind::COPYRIGHT_AND_TEXT || rule == register_notice_kind::NAME_ONLY;
@@ -87,6 +102,55 @@ namespace conjure::text {
             return text;
         }
 
+        // Why an export must not ship the family, each reason with its fix (12.1.10, 12.1.16), joined with "; "; empty
+        // when it may. The cook names the font document before it.
+        [[nodiscard]] std::string register_family_refusal(const detail::font_family_head &head) {
+            std::string reasons = {};
+            const auto refuse = [&reasons](std::string_view reason) {
+                reasons += reasons.empty() ? "" : "; ";
+                reasons += reason;
+            };
+            const register_licence_rule rule = register_rule_of(head.licenceType);
+            const std::string_view licence = display_name(head.licenceType);
+            if (head.licenceType == font_licence_type::UNDECLARED) {
+                refuse("its licence is not declared: set 'licence.type' in the font document");
+            } else if (rule.ships == register_ship_kind::NOTHING) {
+                refuse(std::format(
+                  "its licence ({}) does not let a game ship the font: use another font, or set 'licence.type' to the "
+                  "licence the game has",
+                  licence
+                ));
+            } else if (rule.ships == register_ship_kind::GLYPHS_ONLY && head.mode == font_render_mode::DYNAMIC) {
+                refuse(std::format(
+                  "its licence ({}) does not let a game ship the font file, which a DYNAMIC font does: set "
+                  "'render.mode' to RASTER or SDF",
+                  licence
+                ));
+            }
+            if (rule.notice == register_notice_kind::COPYRIGHT_AND_TEXT) {
+                if (register_trim_line_ends(head.licenceText).empty()) {
+                    refuse(std::format(
+                      "its licence ({}) goes with the game, and the export has no text of it: set 'licence.file' to a "
+                      "text file that holds it",
+                      licence
+                    ));
+                }
+                if (head.noticeFileUnread) {
+                    refuse(
+                      "the NOTICE file its licence names cannot be read: put the file back, or correct "
+                      "'licence.noticeFile'"
+                    );
+                }
+            }
+            if (!head.missingFallback.empty()) {
+                refuse(std::format(
+                  "its fallback '{}' is not in the project: add that font document, or take it out of 'fallback'",
+                  head.missingFallback
+                ));
+            }
+            return reasons;
+        }
+
         [[nodiscard]] assets::asset_export_inspection register_inspect_font(
           const assets::cooked_blob &blob,
           std::string_view assetPath
@@ -97,11 +161,8 @@ namespace conjure::text {
                 inspection.refusal = std::format("the cooked font cannot be read: {}", head.get_error().message());
                 return inspection;
             }
-            if (!head.value().missingFallback.empty()) {
-                inspection.refusal = std::format(
-                  "its fallback '{}' is not in the project: add that font document, or take it out of 'fallback'",
-                  head.value().missingFallback
-                );
+            inspection.refusal = register_family_refusal(head.value());
+            if (!inspection.refusal.empty()) {
                 return inspection;
             }
             std::string notice = register_family_notice(head.value(), assetPath);

@@ -25,8 +25,9 @@
 
 // register.h (docs/design/19_ui_system.md 12.1.10, 12.1.14, 12.1.15): the three asset types with their flags, the
 // importers and the extensions they claim (none for a licence text), the font type's tofu fallback and export
-// inspector (the "freetype" component for DYNAMIC, one notice per family by its licence rule), the types importing
-// in an asset database, and the rasteriser's install and uninstall.
+// inspector (the "freetype" component for DYNAMIC, one notice per family by its licence rule, a refusal of what the
+// licence does not let a game ship), the types importing in an asset database, and the rasteriser's install and
+// uninstall.
 
 using namespace conjure;
 using namespace conjure::text;
@@ -116,9 +117,11 @@ TEST_SUITE("text/register") {
     TEST_CASE("font export inspector - a baked family needs no rasteriser in the exported game") {
         const scoped_fake_rasteriser fake = {};
         text_import_fixture fixture = {};
-        for (const std::string_view mode : {R"("render": {"mode": "SDF"})", R"("render": {"mode": "RASTER"})"}) {
+        for (const std::string_view mode : {"SDF", "RASTER"}) {
             CAPTURE(mode);
-            const assets::asset_export_inspection inspection = inspect(fixture, font_payload(fixture, mode));
+            const std::string members =
+              R"("licence": {"type": "CC0-1.0"}, "render": {"mode": ")" + std::string(mode) + R"("})";
+            const assets::asset_export_inspection inspection = inspect(fixture, font_payload(fixture, members));
             CHECK(inspection.refusal.empty());
             CHECK(inspection.runtimeComponents.empty());
         }
@@ -126,9 +129,81 @@ TEST_SUITE("text/register") {
 
     TEST_CASE("font export inspector - a font whose fallback is not in the project is refused, naming it") {
         text_import_fixture fixture = {};
-        const std::string_view members = R"("fallback": ["assets://fonts/gone.font.json"])";
+        const std::string_view members =
+          R"("licence": {"type": "CC0-1.0"}, "fallback": ["assets://fonts/gone.font.json"])";
         const assets::asset_export_inspection inspection = inspect(fixture, font_payload(fixture, members));
         CHECK(inspection.refusal.find("assets://fonts/gone.font.json") != std::string::npos);
+        CHECK(inspection.refusal.find("licence") == std::string::npos);
+    }
+
+    TEST_CASE("font export inspector - a font ships by its licence type and its render mode") {
+        const scoped_fake_rasteriser fake = {};
+        struct licence_case {
+            std::string_view type = {};     // "" for a document that declares no licence
+            bool dynamicShips = false;
+            bool bakedShips = false;
+            std::string_view fix = {};      // the member the refusal of a DYNAMIC document names
+        };
+        constexpr licence_case CASES[] = {
+          {.type = "OFL-1.1", .dynamicShips = true, .bakedShips = true},
+          {.type = "Apache-2.0", .dynamicShips = true, .bakedShips = true},
+          {.type = "MIT", .dynamicShips = true, .bakedShips = true},
+          {.type = "Ubuntu-font-1.0", .dynamicShips = true, .bakedShips = true},
+          {.type = "CC0-1.0", .dynamicShips = true, .bakedShips = true},
+          {.type = "COMMERCIAL_EMBED", .dynamicShips = true, .bakedShips = true},
+          {.type = "COMMERCIAL_BAKED", .dynamicShips = false, .bakedShips = true, .fix = "'render.mode'"},
+          {.type = "COMMERCIAL_DESKTOP", .fix = "'licence.type'"},
+          {.type = "UNDECLARED", .fix = "'licence.type'"},
+          {.type = "", .fix = "'licence.type'"},
+        };
+        text_import_fixture fixture = {};
+        for (const licence_case &tested : CASES) {
+            for (const std::string_view mode : {"DYNAMIC", "SDF", "RASTER"}) {
+                CAPTURE(tested.type);
+                CAPTURE(mode);
+                std::string members = R"("render": {"mode": ")" + std::string(mode) + R"("})";
+                if (!tested.type.empty()) {
+                    members += R"(, "licence": {"type": ")" + std::string(tested.type) + R"(", "file": "OFL.txt"})";
+                }
+                const assets::asset_export_inspection inspection = inspect(fixture, font_payload(fixture, members));
+                const bool dynamic = mode == "DYNAMIC";
+                CHECK(inspection.refusal.empty() == (dynamic ? tested.dynamicShips : tested.bakedShips));
+                if (!inspection.refusal.empty()) {
+                    CHECK(inspection.refusal.find(tested.fix) != std::string::npos);
+                    CHECK(inspection.notices.empty());
+                    CHECK(inspection.runtimeComponents.empty());
+                }
+            }
+        }
+    }
+
+    TEST_CASE("font export inspector - a licence that requires its text is refused without it or its NOTICE file") {
+        text_import_fixture fixture = {};
+        fixture.write("assets/fonts/EMPTY.txt", "\n\n");
+        // font_payload() writes OFL.txt; no case writes the others.
+        const auto refusal_of = [&fixture](std::string_view licence) {
+            const std::string members = R"("licence": )" + std::string(licence);
+            return inspect(fixture, font_payload(fixture, members)).refusal;
+        };
+        CHECK(refusal_of(R"({"type": "MIT", "file": "OFL.txt"})").empty());
+        for (const std::string_view licence : {R"({"type": "MIT"})", R"({"type": "MIT", "file": "gone.txt"})",
+               R"({"type": "MIT", "file": "EMPTY.txt"})"}) {
+            CAPTURE(licence);
+            CHECK(refusal_of(licence).find("'licence.file'") != std::string::npos);
+        }
+        const std::string notice =
+          refusal_of(R"({"type": "Apache-2.0", "file": "OFL.txt", "noticeFile": "gone-NOTICE"})");
+        CHECK(notice.find("'licence.noticeFile'") != std::string::npos);
+        CHECK(notice.find("'licence.file'") == std::string::npos);
+
+        // Both reasons at once, so one export shows all there is to mend.
+        const std::string both = refusal_of(R"({"type": "Apache-2.0", "noticeFile": "gone-NOTICE"})");
+        CHECK(both.find("'licence.file'") != std::string::npos);
+        CHECK(both.find("'licence.noticeFile'") != std::string::npos);
+
+        // A type that lists no licence text needs none.
+        CHECK(refusal_of(R"({"type": "CC0-1.0", "file": "gone.txt"})").empty());
+        CHECK(refusal_of(R"({"type": "COMMERCIAL_EMBED"})").empty());
     }
 
     TEST_CASE("font export inspector - DYNAMIC names freetype and an open licence lists copyright and text") {
@@ -187,15 +262,13 @@ TEST_SUITE("text/register") {
           "Portions by B.\n\nThanks."
         );
 
-        // A type that lists nothing, or only a notice it does not have, gives no notice.
-        const assets::asset_export_inspection undeclared = inspect(fixture, font_payload(fixture, {}));
-        CHECK(undeclared.notices.empty());
-        CHECK(undeclared.runtimeComponents.size() == 1);
+        // A type that lists only a notice the document does not have gives no notice.
         const assets::asset_export_inspection silent = inspect(
           fixture,
           font_payload(fixture, R"("name": "Paid", "licence": {"type": "COMMERCIAL_EMBED", "notice": ""})")
         );
         CHECK(silent.notices.empty());
+        CHECK(silent.runtimeComponents.size() == 1);
 
         // Without a "name" the family is named by the face's 'name' table, and without one by the document's file.
         ligature_font_options named = {};

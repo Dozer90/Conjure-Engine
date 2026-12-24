@@ -4346,6 +4346,26 @@ TEST_SUITE("engine/export") {
         cooked.shutdown();
     }
 
+    TEST_CASE("export_pipeline - a font that declares no licence refuses the export, naming the font and the fix") {
+        log_capture logs = {};
+        // The cook logs what it refuses.
+        logs.allow_errors();
+        temp_directory directory("engine_export_ui_no_licence");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const project loaded = export_ui_project(directory, EXPORT_UI_TITLE, EXPORT_UI_INTER);
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/assets/fonts/title.font.json",
+          R"({"format": "conjure.font", "version": 1, "faces": {"regular": "title.ttf"},
+          "render": {"mode": "DYNAMIC"}})"
+        ));
+        std::string interId = {};
+        const core::result<export_report> ran = export_ui_run(loaded, outputDir, interId);
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        CHECK(logs.contains(core::log_level::ERR, std::format("{}: its licence is not declared", EXPORT_UI_TITLE)));
+        CHECK(logs.contains(core::log_level::ERR, "'licence.type'"));
+        CHECK_FALSE(std::filesystem::exists(outputDir / "cooked" / "content.cpak"));
+    }
+
     TEST_CASE("export_pipeline - a label with no font and no ui.default_font refuses the export with UI_NO_FONT") {
         log_capture logs = {};
         temp_directory directory("engine_export_ui_no_font");

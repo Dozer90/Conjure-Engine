@@ -14,7 +14,7 @@ its ranges and the generated glyph list beside it, `<name>.glyphs.json`), the re
 programs and the licence record into a `font_family`, a `.ttf` or `.otf` keeps its facts (names, licence, embedding,
 weight, slant, coverage), a licence text is checked to be UTF-8; the asset registration (`conjure.text.font` cooked only
 when referenced, with the tofu family as its pinned fallback and an export inspector naming `freetype` and the licence
-notice); and single-line layout with kerning and `measure()` through a fixed-capacity cache (12.2, 12.4); and the
+notice, and refusing a font its licence does not let a game ship); and single-line layout with kerning and `measure()` through a fixed-capacity cache (12.2, 12.4); and the
 DYNAMIC glyph pool (12.1.7, 12.1.8): R8 pages filled on demand through the internal rasteriser interface, rasterised
 across the job system and packed in request order, with page eviction, the per-frame budget and the face lifetime rule
 across a font reload; and the `conjure_freetype` component behind that interface (12.1.6, 12.1.15). U2 adds the baked
