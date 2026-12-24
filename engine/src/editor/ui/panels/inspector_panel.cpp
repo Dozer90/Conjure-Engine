@@ -723,6 +723,7 @@ namespace conjure::editor::ui {
         }
         const auto show_nothing = [&](std::string_view hint) {
             forget_markers();
+            forget_apply();     // the same entity selected later starts afresh
             (void) kit::empty_state("empty", {.text = hint});
         };
         if (!context.has_scene()) {
@@ -922,12 +923,25 @@ namespace conjure::editor::ui {
         const f32 nameHeight = kit::height_of(kit::field_height::REGULAR, tokens);
         const f32 bannerHeight = kit::banner_height(kit::tone::PREFAB, shownSpans, metrics, tokens);
         const f32 applyHeight = kit::height_of(kit::control_height::SMALL, tokens);
+        take_apply_answer(context, guid);
+        // A copy: a press of Apply below changes it, and the block is measured for this one.
+        const std::string problem = prefabPath.empty() ? std::string() : mApplyProblem;
+        const f32 problemWidth = std::max(1.0f, grid.width() - 2.0f * side);
+        const f32 problemLine = metrics.measure(kit::type_role::BODY, "Ag").y;
+        f32 problemHeight = 0.0f;
+        const auto count_line = [&problemHeight, problemLine](std::string_view) {
+            problemHeight += problemLine;
+        };
+        kit::detail::for_each_wrapped_line(problem, problemWidth, metrics, kit::type_role::BODY, count_line);
         f32 content = nameHeight;
         if (!selectionNote.empty()) {
             content += caption + gap;
         }
         if (!prefabPath.empty()) {
             content += gap + bannerHeight + gap + applyHeight;
+        }
+        if (!problem.empty()) {
+            content += gap + problemHeight;
         }
         if (createdInPlay) {
             content += gap + caption;
@@ -1055,10 +1069,20 @@ namespace conjure::editor::ui {
             }
             const kit::button_props apply = {.label = "Apply", .height = kit::control_height::SMALL, .fill = true};
             if (kit::button(APPLY_PREFAB_KEY, apply, applySlot)) {
-                support::fire_command(context, "prefab.apply", core::json::object({{"entity", guidText}}));
+                apply_prefab(context, guid);
             }
             (void) kit::tooltip(prefabIncomplete ? INCOMPLETE_PREFAB_TEXT :
                                                    "Write this instance's changes back into its prefab");
+        }
+        if (problemHeight > 0.0f) {
+            const kit::rect area = lines.take(problemHeight);
+            f32 lineTop = area.min.y;
+            const auto draw_line = [&](std::string_view line) {
+                const kit::rect at{math::vec2(area.min.x, lineTop), math::vec2(area.max.x, lineTop + problemLine)};
+                kit::label({line, kit::type_role::BODY, kit::colour_token::ERR}, at);
+                lineTop += problemLine;
+            };
+            kit::detail::for_each_wrapped_line(problem, problemWidth, metrics, kit::type_role::BODY, draw_line);
         }
 
         if (createdInPlay) {
@@ -1326,6 +1350,49 @@ namespace conjure::editor::ui {
             (void) mDrawers->draw_json(title, shown, true, section, walk);
         } else {
             section.note("No editable data.");
+        }
+    }
+
+    void inspector_panel::apply_prefab(editor_context &context, const core::uuid &guid) {
+        mApply = std::make_unique<support::tracked_command>();
+        mApplyEntity = guid;
+        mApplyScene = context.scene_generation();
+        mApplyEditing = context.play().is_editing();
+        mApplyProblem.clear();
+        (void) mApply->start(context, "prefab.apply", core::json::object({{"entity", guid.to_string()}}));
+        if (mApply->waiting()) {
+            return;     // for the prefab, which still loads; the dispatcher logs a refusal that comes later
+        }
+        take_apply_answer(context, guid);
+        if (!mApplyProblem.empty()) {
+            CONJURE_LOG_WARN(LOG_EDITOR, "ui: prefab.apply failed: {}", mApplyProblem);
+        }
+    }
+
+    void inspector_panel::forget_apply() {
+        mApply.reset();
+        mApplyEntity = {};
+        mApplyProblem.clear();
+    }
+
+    void inspector_panel::take_apply_answer(editor_context &context, const core::uuid &shown) {
+        // Opening a scene and changing the play state move no revision, and an entity keeps its id over both.
+        if (mApplyEntity != shown || mApplyScene != context.scene_generation() ||
+            mApplyEditing != context.play().is_editing()) {
+            forget_apply();
+            return;
+        }
+        if (mApply != nullptr) {
+            const std::optional<protocol_response> answer = mApply->take();
+            if (answer.has_value()) {
+                mApplyProblem = answer->ok ? std::string() : answer->errorMessage;
+                mApplyRevision = context.revision();
+            }
+            if (!mApply->waiting()) {
+                mApply.reset();
+            }
+        } else if (mApplyRevision != context.revision()) {
+            mApplyProblem.clear();
         }
     }
 

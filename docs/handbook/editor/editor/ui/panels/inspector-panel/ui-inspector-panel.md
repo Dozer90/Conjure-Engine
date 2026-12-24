@@ -66,6 +66,12 @@ class CONJURE_API inspector_panel final : public editor_panel
 <tr><td>public</td><td><code class="signature">LAYER_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"layer"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Add<wbr>Component<wbr>Filter</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mAdvanced</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mApply</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../inspector-panel.html">support::<wbr>tracked_<wbr>command</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Apply<wbr>Editing</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mApplyEntity</code></td><td><code class="signature"><a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Apply<wbr>Problem</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Apply<wbr>Revision</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mApplyScene</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Components<wbr>Drawn</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDrawers</code></td><td><code class="signature"><span class="k">const</span> <a href="../../property-drawer/ui-property-drawer-registry.html">property_<wbr>drawer_<wbr>registry</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Fields<wbr>Marked</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -193,6 +199,12 @@ class CONJURE_API inspector_panel final : public editor_panel
 
 ### Private
 
+#### `apply_prefab` {#function-apply-prefab}
+
+<div class="function-declaration" id="function-apply-prefab-1"><pre><code><span class="k">void</span> apply_prefab(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a> &amp;guid);</code></pre></div>
+
 #### `draw_add_component` {#function-draw-add-component}
 
 <div class="function-declaration" id="function-draw-add-component-1"><pre><code><span class="k">void</span> draw_add_component(
@@ -269,6 +281,10 @@ class CONJURE_API inspector_panel final : public editor_panel
 <div class="function-declaration" id="function-draw-settings-1"><pre><code><span class="k">void</span> draw_settings(
     <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;bounds);</code></pre></div>
 
+#### `forget_apply` {#function-forget-apply}
+
+<div class="function-declaration" id="function-forget-apply-1"><pre><code><span class="k">void</span> forget_apply();</code></pre></div>
+
 #### `marker_of` {#function-marker-of}
 
 <div class="function-declaration" id="function-marker-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="ui-inspector-panel-component-marker.html">component_marker</a> &amp;marker_of(
@@ -288,6 +304,12 @@ class CONJURE_API inspector_panel final : public editor_panel
 <div class="function-declaration" id="function-refresh-marker-key-1"><pre><code><span class="k">void</span> refresh_marker_key(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> <a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a> &amp;guid);</code></pre></div>
+
+#### `take_apply_answer` {#function-take-apply-answer}
+
+<div class="function-declaration" id="function-take-apply-answer-1"><pre><code><span class="k">void</span> take_apply_answer(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a> &amp;shown);</code></pre></div>
 
 <!-- doc-content:notes:start -->
 

@@ -25,6 +25,14 @@ kind: header
 |---|---|
 | [`ui::inspector_panel`](inspector-panel/ui-inspector-panel.md) |  |
 
+## Forward Declarations
+
+### `ui::support::tracked_command` {#symbol-ui-support-tracked-command}
+
+```cpp
+class tracked_command;
+```
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->

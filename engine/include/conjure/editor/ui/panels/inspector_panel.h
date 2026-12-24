@@ -11,6 +11,7 @@
 #include "conjure/core/types.h"
 #include "conjure/core/uuid.h"
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -31,8 +32,10 @@
 //   item off at every launch (panel state, never saved or on the protocol); for a prefab instance's root the prefab
 //   banner (the prefab's path, kept outside Advanced as it names what Revert and Apply act on, and the overrides
 //   prefab.revert would drop, counted once per scene revision) with Revert (prefab.revert, disabled without an
-//   override) and Apply (prefab.apply); a note when the entity was created in play. The mockup's Open is left out:
-//   the editor cannot open a prefab for editing (no prefab edit mode exists). The guid is not shown here.
+//   override) and Apply (prefab.apply), below them why Apply was refused, until the next press, a change of the scene,
+//   another scene, the start or stop of play, or another selection; a note when the entity was created in play. The
+//   mockup's Open is left out: the editor cannot open a prefab for editing (no prefab edit mode exists). The guid is
+//   not shown here.
 // - The Entity section (open by default, styled as a component's): the Layer row, an enum field of the project's layer
 //   names (13_scene.md S15: a grouping index, set through component.set or component.add, so undo puts back the
 //   entity's layer component as it was), and in Advanced the read-only Guid row and the entity's parent link, prefab
@@ -63,6 +66,10 @@
 // kit context.
 
 namespace conjure::editor::ui {
+
+    namespace support {
+        class tracked_command;
+    }
 
     class CONJURE_API inspector_panel final : public editor_panel {
         public:
@@ -142,6 +149,15 @@ namespace conjure::editor::ui {
             u64 mOverridesSeenRevision = 0;
             u64 mOverridesFrame = 0;
             u32 mOverrideCounts = 0;
+            // Apply's prefab.apply while its answer is on the way (it waits for a prefab that still loads), the
+            // instance it was pressed for, and why it was refused, with the scene revision that answer is about.
+            // Braces, not '= nullptr': GCC needs tracked_command complete for the copy-initialised form.
+            std::unique_ptr<support::tracked_command> mApply{};
+            core::uuid mApplyEntity = {};
+            std::string mApplyProblem = "";
+            u64 mApplyRevision = 0;
+            u64 mApplyScene = 0;                        // editor_context::scene_generation() at the press
+            bool mApplyEditing = true;                  // whether the scene was being edited then, or played
             u32 mComponentsDrawn = 0;
             u32 mFieldsMarked = 0;
             u32 mMarkerReads = 0;
@@ -267,6 +283,9 @@ namespace conjure::editor::ui {
               const core::uuid &guid,
               std::string_view typeName
             );
+            void apply_prefab(editor_context &context, const core::uuid &guid);
+            void take_apply_answer(editor_context &context, const core::uuid &shown);
+            void forget_apply();
             [[nodiscard]] std::optional<u32> override_count(editor_context &context, const core::uuid &guid);
             void draw_component(
               editor_context &context,

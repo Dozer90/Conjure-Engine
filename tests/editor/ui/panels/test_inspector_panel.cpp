@@ -10,6 +10,7 @@
 #include "ui/draw_test_support.h"
 #include "ui/panel_test_support.h"
 
+#include "conjure/assets/asset_manager.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/reflect/reflect.h"
 #include "conjure/core/uuid.h"
@@ -19,6 +20,7 @@
 #include "conjure/editor/persist_list.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/play_edit_log.h"
+#include "conjure/editor/scene_assets.h"
 #include "conjure/editor/selection_set.h"
 #include "conjure/editor/theme.h"
 #include "conjure/editor/theme_library.h"
@@ -1161,6 +1163,124 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(before.find("Renamed cell") == std::string::npos);
         activate(editor, panel, scope, apply->id);
         CHECK(editor_test::read_text_file(file).find("Renamed cell") != std::string::npos);
+    }
+
+    TEST_CASE("inspector_panel - says below Apply why a prefab inside another one was not applied") {
+        editor_test::headless_editor editor = {};
+        const testing::log_capture logs = {};
+        const std::string source = editor.create_entity("Wheel");
+        const std::string wheel = std::string(editor.ok(
+          "prefab.create",
+          core::json::object({{"entity", source}, {"path", "wheel"}})
+        ).root()["uuid"].as_string());
+        const std::string car = editor.create_entity("Car");
+        const std::string nested = std::string(editor.ok(
+          "prefab.instantiate",
+          core::json::object({{"prefab", wheel}, {"parent", car}})
+        ).root()["guids"][0].as_string());
+        (void) editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}}));
+        (void) editor.ok("scene.save");
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        // The lines in the error colour between the buttons and the end of the entity block.
+        const auto problem = [&] {
+            std::string text = {};
+            const kit::record_item *block = record().find(inspector_panel::ENTITY_BLOCK_KEY);
+            const kit::record_item *apply = record().find(inspector_panel::APPLY_PREFAB_KEY);
+            REQUIRE(block != nullptr);
+            for (const kit::record_item &item : record().items()) {
+                if (item.kind == kit::widget_kind::LABEL && item.text == kit::colour_token::ERR && apply != nullptr) {
+                    CHECK(item.bounds.min.y >= apply->bounds.max.y);
+                    CHECK(item.bounds.max.y <= block->bounds.max.y);
+                    CHECK(item.bounds.max.x <= block->bounds.max.x);
+                    text += (text.empty() ? "" : " ") + std::string(text_of(item));
+                }
+            }
+            return text;
+        };
+        const auto press = [&] {
+            const kit::record_item *apply = record().find(inspector_panel::APPLY_PREFAB_KEY);
+            REQUIRE(apply != nullptr);
+            activate(editor, panel, scope, apply->id);
+        };
+        select(editor, nested);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(problem().empty());
+        press();
+        REQUIRE(editor_test::pump_until(editor, [&] {
+            draw(editor, panel, scope);
+            return !problem().empty();
+        }));
+        const std::string refusal = problem();
+        CHECK_MESSAGE(refusal.find("'wheel' is part of the prefab 'car' here") == 0, refusal);
+        CHECK_MESSAGE(refusal.ends_with("on an instance of its own."), refusal);
+        CHECK(logs.messages(core::log_level::WARN).size() == 1);
+        draw(editor, panel, scope);
+        CHECK(problem() == refusal);
+
+        SUBCASE("another entity selected and back") {
+            select(editor, source);
+            draw(editor, panel, scope);
+            CHECK(problem().empty());
+            select(editor, nested);
+            draw(editor, panel, scope);
+            CHECK(problem().empty());
+        }
+        SUBCASE("nothing selected and back") {
+            (void) editor.ok("selection.clear");
+            draw(editor, panel, scope);
+            select(editor, nested);
+            draw(editor, panel, scope);
+            CHECK(problem().empty());
+        }
+        SUBCASE("pressed again on the same entity") {
+            // The prefab has to load again, so the answer is on the way for a while: no line stands there meanwhile.
+            assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+            (void) editor.context().assets_of_scene().clear();
+            (void) manager.collect();
+            REQUIRE(manager.state_of(uuid_of(wheel)) == assets::asset_state::UNLOADED);
+            press();
+            CHECK(problem().empty());
+            CHECK(editor_test::pump_until(editor, [&] {
+                draw(editor, panel, scope);
+                return problem() == refusal;
+            }));
+        }
+        SUBCASE("the scene opened again, in which the entity has the same id") {
+            (void) editor.ok("scene.open", core::json::object({{"path", editor.context().scene_path()}}));
+            select(editor, nested);
+            draw(editor, panel, scope);
+            CHECK(problem().empty());
+        }
+        SUBCASE("play started and stopped") {
+            (void) editor.ok("play.start");
+            draw(editor, panel, scope);
+            CHECK(problem().empty());
+            press();
+            CHECK(editor_test::pump_until(editor, [&] {
+                draw(editor, panel, scope);
+                return !problem().empty();
+            }));
+            (void) editor.ok("play.stop");
+            draw(editor, panel, scope);
+            CHECK(problem().empty());
+        }
+        SUBCASE("the scene changed") {
+            (void) editor.ok("entity.rename", core::json::object({{"entity", nested}, {"name", "Other"}}));
+            draw(editor, panel, scope);
+            CHECK(problem().empty());
+        }
+        SUBCASE("an Apply that works") {
+            select(editor, source);
+            draw(editor, panel, scope);
+            press();
+            editor.pump(3);
+            draw(editor, panel, scope);
+            CHECK(problem().empty());
+        }
     }
 
     /*-----------------------------------------------------------------------*/
