@@ -27,7 +27,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <vector>
 
 // Shared helpers of the command implementations (engine/src/editor/core/commands/*.cpp): argument readers
@@ -420,16 +419,10 @@ namespace conjure::editor::support {
     [[nodiscard]] bool merge_file_edits(const command_request &first, command_request &next);
 
     /// <summary>
-    /// Local to one undo, redo or rollback. A missing source and sidecar can mean a rename ahead of
-    /// the watcher. Read the mount just once, even if hundreds of members need that check.
+    /// Records progress through one undo, redo or rollback so a read failure before the first change
+    /// can be retried. A later failure skips just that file.
     /// </summary>
     struct history_step {
-        struct mount_index {
-            std::unordered_map<assets::asset_id, std::string> sources = {};
-            std::optional<core::error> failure = std::nullopt;
-        };
-
-        std::unordered_map<std::string, mount_index> mounts = {};
         bool applied = false;
         bool outsideSettings = false;
 

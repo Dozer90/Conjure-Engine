@@ -500,7 +500,7 @@ namespace conjure::editor::support {
 
         /// <summary>
         /// Create links each member to its own guid. Apply assigns a fresh entry guid to a new child or
-        /// repeated link. Capture uses the same pre-order as collect_subtree, even across nested instances.
+        /// repeated link. Skip nested instances in the scene while retaining their indices in the archive.
         /// </summary>
         [[nodiscard]] core::result<std::unique_ptr<prefab_history>> prefab_changes(
           editor_context &context,
@@ -519,8 +519,13 @@ namespace conjure::editor::support {
             }
             std::vector<ecs::entity> members = {};
             scene.tree().collect_subtree(root, members);
-            for (usize index = 0; index < members.size(); ++index) {
+            for (usize index = 0; index < members.size();) {
                 const auto member = members[index];
+                if (applied != nullptr && member != root && scene.world().has_raw(member, scene.ids().prefabInstance)) {
+                    // A repeated wheel gets distinct entries in the car but retains its own links in the scene.
+                    index += scene.tree().subtree_size(member);
+                    continue;
+                }
                 CONJURE_TRY_ASSIGN(const auto guid, scene.ensure_guid(member));
                 if (member == root) {
                     edit->root = guid;
@@ -538,6 +543,7 @@ namespace conjure::editor::support {
                     const auto before = link != nullptr ? std::optional(link->assetGuid) : std::nullopt;
                     edit->links.push_back({guid, before, next.assetGuid});
                 }
+                ++index;
             }
             return edit;
         }
@@ -779,6 +785,19 @@ namespace conjure::editor::support {
             return outcome;
         }
 
+        [[nodiscard]] std::string prefab_name(const assets::asset_database &database, const assets::asset_id &id) {
+            const auto path = database.asset_path_of(id);
+            if (!path.has_value()) {
+                return id.to_string();
+            }
+            auto name = core::vfs::path_utils::filename(*path);
+            constexpr std::string_view SUFFIX = ".prefab.json";
+            if (core::str::iends_with(name, SUFFIX)) {
+                name.remove_suffix(SUFFIX.size());
+            }
+            return std::string(name);
+        }
+
         /// <summary>
         /// Writes the instance holding 'entity' back into prefab 'id' as the instance is now, unless the entity
         /// was destroyed or no longer belongs to an instance of that prefab (STALE_STATE).
@@ -789,7 +808,6 @@ namespace conjure::editor::support {
           editor_context &context,
           const scene::prefab_asset &asset
         ) {
-            (void) asset;
             scene::scene &scene = context.scene();
             if (!scene.contains(entity)) {
                 return stale("prefab.apply", "the entity was destroyed");
@@ -803,6 +821,25 @@ namespace conjure::editor::support {
                 return stale("prefab.apply", "the entity stopped being part of an instance of the prefab");
             }
             CONJURE_TRY_ASSIGN(assets::asset_database *database, require_database(context));
+            // Until nested prefabs can keep both identities (#395), an enclosing prefab can own
+            // this link. Applying through it would replace the entry ids of the inner prefab.
+            const auto *link = scene.world().get<scene::prefab_link>(root);
+            if (link == nullptr || link->assetGuid != asset.rootGuid) {
+                const auto name = prefab_name(*database, id);
+                const auto outer = scene::prefab::instance_root_of(scene, scene.tree().parent_of(root));
+                if (!outer.is_null()) {
+                    const auto *parent = scene.world().get<scene::prefab_instance>(outer);
+                    const auto enclosing = prefab_name(*database, parent->prefab.id());
+                    return invalid_args(std::format(
+                      "'{0}' is part of the prefab '{1}' here, so applying it would give '{0}' new ids. "
+                      "Apply '{1}', or change '{0}' on an instance of its own.", name, enclosing
+                    ));
+                }
+                return invalid_args(std::format(
+                  "This instance no longer matches the root of '{0}'. Applying it would give '{0}' new ids. "
+                  "Change '{0}' on an instance of its own.", name
+                ));
+            }
             const core::result<scene::prefab_document> document = scene::prefab::apply(scene, root);
             if (!document.has_value()) {
                 return wrap(document.get_error());

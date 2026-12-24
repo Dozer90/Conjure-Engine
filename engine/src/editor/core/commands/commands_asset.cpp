@@ -328,62 +328,6 @@ namespace conjure::editor::support {
             return false;
         }
 
-        [[nodiscard]] core::result<void> index_mount(
-          core::vfs::file_system &files,
-          const std::string &root,
-          history_step::mount_index &index
-        ) {
-            std::vector<std::string> sidecars = {};
-            const auto listed = files.enumerate(
-              root, core::vfs::enumerate_flags::RECURSIVE | core::vfs::enumerate_flags::FILES,
-              [&](std::string_view path, const core::vfs::file_stat &info) {
-                  if (info.isRegular && assets::is_meta_path(path)) {
-                      sidecars.emplace_back(path);
-                  }
-              }
-            );
-            if (!listed.has_value()) {
-                return read_failure(root, listed.get_error());
-            }
-            for (const auto &path : sidecars) {
-                const auto bytes = files.read_file(path);
-                if (!bytes.has_value()) {
-                    return cannot_verify(path);
-                }
-                const auto meta = parse_metadata(bytes.value());
-                if (meta.has_value()) {
-                    const auto extension = path.rfind('.');
-                    index.sources.try_emplace(meta.value().id, path.substr(0, extension));
-                }
-            }
-            return core::result<void>::success();
-        }
-
-        [[nodiscard]] core::result<std::string> moved_before_scan(
-          history_step &step,
-          core::vfs::file_system &files,
-          const asset_edit &edit
-        ) {
-            const auto parts = assets::split_asset_path(edit.path);
-            if (!parts.has_value()) {
-                return cannot_verify(edit.path);
-            }
-            const std::string root = std::format("{}://", parts->mount);
-            const auto [position, inserted] = step.mounts.try_emplace(root);
-            auto &index = position->second;
-            if (inserted) {
-                const auto indexed = index_mount(files, root, index);
-                if (!indexed.has_value()) {
-                    index.failure = indexed.get_error();
-                }
-            }
-            if (index.failure.has_value()) {
-                return core::error(*index.failure);
-            }
-            const auto found = index.sources.find(edit.id);
-            return found == index.sources.end() ? std::string() : found->second;
-        }
-
         struct file_check {
             bool gone = false;
             bool sidecar = false;
@@ -391,7 +335,6 @@ namespace conjure::editor::support {
         };
 
         [[nodiscard]] core::result<bool> matches_edit(
-          history_step &step,
           editor_context &context,
           const asset_edit &edit,
           bool undo,
@@ -427,24 +370,15 @@ namespace conjure::editor::support {
                 if (edit.previousMeta.has_value()) {
                     return matches_file(context, metaPath, *edit.previousMeta);
                 }
-                CONJURE_TRY_ASSIGN(const bool noMeta, vacant(files, metaPath));
-                if (noMeta && edit.removal && !owner.has_value()) {
-                    // A checkout can put a deleted pair back elsewhere before the watcher reports it.
-                    CONJURE_TRY_ASSIGN(check.moved, moved_before_scan(step, files, edit));
-                    check.sidecar = false;
-                    return check.moved.empty();
-                }
-                return noMeta;
+                // Only a registered move claims this id. A refused copy may have the very same
+                // sidecar and is waiting for this restore to return ownership to the original (F299).
+                return vacant(files, metaPath);
             }
             if (atPath.has_value() && *atPath != edit.id) {
                 return false;
             }
             CONJURE_TRY_ASSIGN(const bool noMeta, vacant(files, metaPath));
             if (missing && noMeta && !edit.previous.has_value() && !edit.missing) {
-                CONJURE_TRY_ASSIGN(check.moved, moved_before_scan(step, files, edit));
-                if (!check.moved.empty()) {
-                    return false;
-                }
                 // A client may already have removed the record as well as the file.
                 gone = !owner.has_value() && !atPath.has_value();
                 return gone || (owner == edit.path && atPath == edit.id);
@@ -2953,7 +2887,7 @@ namespace conjure::editor::support {
 
         /// <summary>
         /// An outside change protects the files in both directions. Create still has a scene half.
-        /// Reattach only if the uuid still belongs to a prefab, even before a rename reaches the watcher.
+        /// Reattach only if the registered path still belongs to this prefab.
         /// </summary>
         [[nodiscard]] core::result<bool> restore_kept_prefab(
           history_step &step,
@@ -2974,14 +2908,7 @@ namespace conjure::editor::support {
                 const auto path = database->asset_path_of(edit.id).value_or(edit.path);
                 CONJURE_TRY_ASSIGN(const bool present, prefab_at(files, path, edit.id));
                 if (!present) {
-                    CONJURE_TRY_ASSIGN(const auto moved, moved_before_scan(step, files, edit));
-                    if (moved.empty() || moved == path) {
-                        return false;
-                    }
-                    CONJURE_TRY_ASSIGN(const bool found, prefab_at(files, moved, edit.id));
-                    if (!found) {
-                        return false;
-                    }
+                    return false;
                 }
             }
             if (edit.prefab->restore(context, undo)) {
@@ -3031,12 +2958,12 @@ namespace conjure::editor::support {
                 return prepare_folder(context, edit->path, request.command == "asset.create_folder", independent);
             }
             file_check check = {};
-            CONJURE_TRY_ASSIGN(const bool matches, matches_edit(step, context, *edit, undo, check));
+            CONJURE_TRY_ASSIGN(const bool matches, matches_edit(context, *edit, undo, check));
             const bool gone = check.gone;
             const asset_edit *conflict = matches ? nullptr : edit.get();
             if (matches) {
                 for (const auto &member : edit->together) {
-                    CONJURE_TRY_ASSIGN(const bool same, matches_edit(step, context, member, undo, check));
+                    CONJURE_TRY_ASSIGN(const bool same, matches_edit(context, member, undo, check));
                     if (!same || check.gone) {
                         conflict = &member;
                         break;
@@ -3079,7 +3006,8 @@ namespace conjure::editor::support {
                 } else {
                     CONJURE_LOG_WARN(
                       LOG_EDITOR,
-                      "Undo left '{}' alone because the asset now lives at '{}'. Skipped {} {}.",
+                      "Undo left '{}' alone because the asset now lives at '{}'. Skipped {} {}. "
+                      "Move it away, then Redo, then Undo to restore the selection.",
                       path,
                       check.moved,
                       count,
